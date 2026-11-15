@@ -5,14 +5,21 @@ import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { asRefusal } from "./errorMessage.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
-import { gitOk } from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
 import { currentBranch, isAncestor, repositoryRoot, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitTree } from "./gitTree.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { loadPlan } from "./plan.ts"
-import { PLAN_ROLLUP_RECORD, planRecordDir, requirePublishedPlan } from "./planPaths.ts"
+import {
+  PLAN_AUTHORIZATION_RECORD,
+  PLAN_ROLLUP_RECORD,
+  planRecordDir,
+  requirePublishedPlan,
+} from "./planPaths.ts"
+import { planRecordChanges } from "./planRecord.ts"
 import {
   assertNoGitOperation,
   checkoutCurrent,
@@ -95,21 +102,55 @@ async function refreshAmendmentBudgets(root: string, checkpoint: Checkpoint): Pr
  * plan record after it, so recovery refreshes records from that repaired
  * record; returns whether it did. Without the repair option the drift still
  * refuses in {@link recoveryContext}.
+ * @throws {Error} A `refused:` error naming every record file the amendment
+ *   changed that the repaired record left as the saved base had it, since
+ *   superseding would silently revert those files.
  */
 async function supersedeAmendmentForRepair(
   root: string,
   checkpoint: Checkpoint,
-  base: string,
+  bases: { saved: string; current: string },
   options: RecoveryOptions,
 ): Promise<boolean> {
-  if (!(options.repairSupersedesAmendment && checkpoint.planApproved)) {
+  const approved = checkpoint.planApproved
+  if (!(options.repairSupersedesAmendment && approved)) {
     return false
   }
-  if ((await amendmentDrift(root, checkpoint, checkpoint.planApproved, base)).length === 0) {
+  if ((await amendmentDrift(root, checkpoint, approved, bases.current)).length === 0) {
     return false
+  }
+  const dropped = await droppedAmendmentPaths(root, checkpoint.planDir, approved, bases)
+  if (dropped.length > 0) {
+    throw new Error(
+      asRefusal(
+        `the repaired published plan record would revert the run's in-run amendment ${shortOid(approved)} of ${dropped.join(", ")}, which the repair left unchanged; carry each amended file, with its ${PLAN_AUTHORIZATION_RECORD} entry, into the published record before recovery`,
+      ),
+    )
   }
   checkpoint.planApproved = undefined
   return true
+}
+
+/**
+ * The record paths the amendment changed from the saved base that the repaired
+ * record still holds as the saved base did; empty when the saved base was
+ * deleted by a history rewrite, which re-anchoring has already handled.
+ */
+async function droppedAmendmentPaths(
+  root: string,
+  planDir: string,
+  approved: string,
+  bases: { saved: string; current: string },
+): Promise<string[]> {
+  if (await commitVanished(root, bases.saved)) {
+    return []
+  }
+  const [amended, repaired] = await Promise.all([
+    planRecordChanges(root, planDir, bases.saved, approved),
+    planRecordChanges(root, planDir, bases.saved, bases.current),
+  ])
+  const touched = new Set(repaired.map((change) => change.path))
+  return [...new Set(amended.map((change) => change.path))].filter((path) => !touched.has(path))
 }
 
 /**
@@ -166,7 +207,12 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   const saved = structuredClone(checkpoint)
   const baseMoved = checkpoint.base !== base
   const rewritten = await reanchorRewrittenRun(root, plan, checkpoint, { head: base, ...options })
-  const superseded = await supersedeAmendmentForRepair(root, checkpoint, base, options)
+  const superseded = await supersedeAmendmentForRepair(
+    root,
+    checkpoint,
+    { saved: saved.base, current: base },
+    options,
+  )
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "recover",

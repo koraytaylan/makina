@@ -3,7 +3,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, shortOid } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { loadPlan } from "../src/plan.ts"
@@ -77,6 +77,43 @@ test("a repair's recovery lets its changed published plan record supersede the i
   expect(saved?.base).toBe(repaired)
   expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Repaired published scope\n")
   await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("a repair's recovery refuses to revert an amended record file the repair left unchanged", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  const amendment = await commitAll(h.path, "chore: fixture")
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, REL, "NOTES.md"), "# Repair notes\n")
+  await commitAll(h.root, "chore: fixture")
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await expect(recoverRepairedRun(h.root, SLUG)).rejects.toThrow(
+    `refused: the repaired published plan record would revert the run's in-run amendment ${shortOid(amendment)} of ${REL}/SCOPE.md, which the repair left unchanged`,
+  )
+  expect(await revParse(h.path, "HEAD")).toBe(amendment)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+  const saved = await loadCheckpoint(h.root, SLUG)
+  expect(saved?.planApproved).toBe(amendment)
+  expect(saved?.base).toBe(h.checkpoint.base)
+  expect(JSON.parse(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8"))).toEqual(
+    JSON.parse(state),
+  )
+})
+
+test("a repair that carries the amended file into the published record supersedes the amendment", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  const amendment = await commitAll(h.path, "chore: fixture")
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, REL, "SCOPE.md"), "# Amended scope\n")
+  await writeFile(join(h.root, REL, "NOTES.md"), "# Repair notes\n")
+  const repaired = await commitAll(h.root, "chore: fixture")
+  expect(await recoverRepairedRun(h.root, SLUG)).toContain(`Recovered ${SLUG} at ${repaired}`)
+  expect((await loadCheckpoint(h.root, SLUG))?.planApproved).toBeUndefined()
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+  expect(await readFile(join(h.path, REL, "NOTES.md"), "utf8")).toBe("# Repair notes\n")
 })
 
 test("a repair's recovery skips a plan without a recoverable saved run", async () => {

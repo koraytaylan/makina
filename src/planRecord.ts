@@ -78,9 +78,27 @@ async function verifyPlanRecordReadiness(
     }
   }
 }
+
+/** {@link planRecordChanges}, each worded as `<path>: <issue>`. */
+async function planRecordIntegrityIssues(
+  repo: string,
+  planRelPath: string,
+  approvedRef: string,
+  currentRef: string,
+): Promise<string[]> {
+  const changes = await planRecordChanges(repo, planRelPath, approvedRef, currentRef)
+  return changes.map(({ path, issue }) => `${path}: ${issue}`)
+}
+
+/** One plan-record path that changed between two revisions, and how. */
+interface PlanRecordChange {
+  path: string
+  issue: string
+}
+
 /**
  * Compare a plan directory's record between the approved revision and the run's
- * current revision, returning one issue per change the factory did not make
+ * current revision, returning one change per path the factory did not change
  * itself. The only host-owned edits are the `status` frontmatter field (PLAN.md,
  * STATUS.md, and each task packet), a task packet's `merged_as`, and run notes
  * appended to the end of STATUS.md's Factory runs section; every other
@@ -88,25 +106,25 @@ async function verifyPlanRecordReadiness(
  * frontmatter boundary, a deleted or added packet — requires repair and fresh
  * verification before landing.
  */
-async function planRecordIntegrityIssues(
+async function planRecordChanges(
   repo: string,
   planRelPath: string,
   approvedRef: string,
   currentRef: string,
-): Promise<string[]> {
+): Promise<PlanRecordChange[]> {
   const [approved, current] = await Promise.all([
     planRecordEntries(repo, approvedRef, planRelPath),
     planRecordEntries(repo, currentRef, planRelPath),
   ])
-  const issues: string[] = []
+  const issues: PlanRecordChange[] = []
   for (const path of approved.keys()) {
     if (!current.has(path)) {
-      issues.push(`${path}: deleted from the plan record`)
+      issues.push({ path, issue: "deleted from the plan record" })
     }
   }
   for (const path of current.keys()) {
     if (!approved.has(path)) {
-      issues.push(`${path}: added to the plan record`)
+      issues.push({ path, issue: "added to the plan record" })
     }
   }
   // Tree identities avoid spawning two Git processes per unchanged file; changed
@@ -117,14 +135,14 @@ async function planRecordIntegrityIssues(
       return
     }
     if (before.mode !== after.mode) {
-      issues.push(`${path}: changed plan record file mode`)
+      issues.push({ path, issue: "changed plan record file mode" })
       return
     }
     if (before.oid === after.oid) {
       return
     }
     if (!progressDocument(path, planRelPath)) {
-      issues.push(`${path}: changed beyond the factory's status fields`)
+      issues.push({ path, issue: BEYOND_STATUS_FIELDS })
       return
     }
     const approvedText = await gitOk(repo, ["show", `${approvedRef}:${path}`])
@@ -137,15 +155,18 @@ async function planRecordIntegrityIssues(
       preserved = maskPlanDocument(kind, approvedText) === maskPlanDocument(kind, currentText)
     }
     if (!preserved) {
-      issues.push(`${path}: changed beyond the factory's status fields`)
+      issues.push({ path, issue: BEYOND_STATUS_FIELDS })
     }
   })
   return issues
 }
 
+const BEYOND_STATUS_FIELDS = "changed beyond the factory's status fields"
+
 export type { PlanRecordEntry }
 export {
   approvedPlanRef,
+  planRecordChanges,
   planRecordEntries,
   planRecordIntegrityIssues,
   restorePlanRecord,
