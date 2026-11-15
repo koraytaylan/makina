@@ -14,6 +14,7 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { ErrorBoundary } from "solid-js"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { writeFactoryActivity } from "../src/progress.ts"
 import { editRunCheckpoint, useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { sidebarClaim, sidebarContext, waitForFrame } from "./tuiSidebarFixture.ts"
@@ -23,6 +24,9 @@ const scratch = scratchDirectories("makina-sidebar-")
 const WIDTH = 60
 
 const HEIGHT = 30
+
+/** Gates of the fixture run's final sweep. */
+const SWEEP_GATES = 9
 
 let setup: TestRendererSetup | undefined
 
@@ -140,5 +144,58 @@ test("the run panel names a plan's automatic repair as repairing and lists no ta
     expect(frame).toContain("repairing")
     expect(frame).not.toContain("RUNNING")
     expect(frame).not.toContain("develop")
+  })
+})
+
+test("the run panel names the final plan gates of a run whose tasks are all landed", async () => {
+  await withDashboardState(scratch, "sidebar-gates", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      checkpoint.phase = "integrating"
+      for (const task of Object.values(checkpoint.tasks)) {
+        task.stage = "done"
+      }
+    })
+    const now = Date.now()
+    await writeFactoryActivity(root, "0001-add-widget", {
+      stage: "gates",
+      label: "widget/look-budget",
+      completed: 2,
+      total: SWEEP_GATES,
+      startedAt: now,
+      updatedAt: now,
+      lastProgressAt: now,
+    })
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["Final plan gates", "widget/look-budget"])
+    expect(frame).toContain(`Final plan gates 3/${SWEEP_GATES} · 0001-add-widget`)
+    expect(frame).toContain("elapsed")
+    expect(frame).not.toContain("Automatic repair")
+  })
+})
+
+test("the run panel names an automatic repair and the blocker it repairs", async () => {
+  await withDashboardState(scratch, "sidebar-repair-blocker", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      checkpoint.phase = "failed"
+      checkpoint.failureReason = "final plan gate look-budget failed"
+    })
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["Automatic repair", "Blocker:"])
+    expect(frame).toContain("Automatic repair · 0001-add-widget")
+    expect(frame).toContain("Blocker: final plan gate look-budget failed")
+    expect(frame).toContain("the run resumes by itself")
+    expect(frame).not.toContain("Final plan gates")
   })
 })

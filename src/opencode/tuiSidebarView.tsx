@@ -1,8 +1,9 @@
 /**
  * The Makina run panel's drawing for OpenCode: the live runs' tasks drawn the way
  * the second host's dashboard pane draws them — a header with the run state, a progress
- * bar with the counter, the percentage and the tally of every status, then the tasks in
- * three groups: a card for the work under way, a dim row for what waits and a row for
+ * bar with the counter, the percentage and the tally of every status, what the host is
+ * doing for a run that works no task (its final plan gates, an automatic repair), then the
+ * tasks in three groups: a card for the work under way, a dim row for what waits and a row for
  * what is done. The vocabulary and the arithmetic come from the shared run view
  * (`../runTaskView.ts`), so a task reads the same as in the second host's pane.
  */
@@ -15,6 +16,7 @@ import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "../dashboardTypes.ts"
 import { ignoreRejection } from "../noop.ts"
+import { type FactoryActivity, readFactoryActivity } from "../progress.ts"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
@@ -25,6 +27,7 @@ import {
   runTaskTally,
   runTaskTallyCount,
 } from "../runTaskView.ts"
+import { type RunPhase, runPhase } from "./runPhase.ts"
 import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import {
   type LiveTask,
@@ -35,6 +38,7 @@ import {
   taskStyles,
 } from "./taskStageDraw.ts"
 import { invokingLocation } from "./tuiCommand.ts"
+import { PhaseBlocks } from "./tuiSidebarPhase.tsx"
 import { TaskGroup } from "./tuiSidebarTasks.tsx"
 
 /** How often the sidebar polls the checkout's plans while it is open. */
@@ -65,9 +69,26 @@ function liveRuns(plans: readonly DashboardPlan[]): LiveTask[] {
     )
 }
 
-/** The plans of the session's checkout, the refresh count and the last load error, polled while mounted. */
+/** The host phases of the live runs among `plans`, read with each run's activity record. */
+async function livePhases(root: string, plans: readonly DashboardPlan[]): Promise<RunPhase[]> {
+  const live = plans.filter((plan) => executionMayBeLive(plan.execution))
+  const activities = await Promise.all(
+    live.map((plan): Promise<FactoryActivity | undefined> => readFactoryActivity(root, plan.slug)),
+  )
+  const now = Date.now()
+  return live.flatMap((plan, index) => {
+    const phase = runPhase(plan, activities[index], now)
+    return (phase && [phase]) || []
+  })
+}
+
+/**
+ * The plans of the session's checkout, their live runs' host phases, the refresh count and
+ * the last load error, polled while mounted.
+ */
 function useLivePlans(context: TuiContext, sessionId: string) {
   const [plans, setPlans] = createSignal<DashboardPlan[]>([])
+  const [phases, setPhases] = createSignal<RunPhase[]>([])
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
   const location = () =>
@@ -75,7 +96,10 @@ function useLivePlans(context: TuiContext, sessionId: string) {
   const load = async () => {
     try {
       const root = await checkoutRoot(location())
-      setPlans(await loadDashboardPlans(root))
+      const loaded = await loadDashboardPlans(root)
+      const loadedPhases = await livePhases(root, loaded)
+      setPlans(loaded)
+      setPhases(loadedPhases)
       setError("")
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -87,7 +111,7 @@ function useLivePlans(context: TuiContext, sessionId: string) {
     onCleanup(() => clearInterval(timer))
     ignoreRejection(load())
   })
-  return { plans, frame, error }
+  return { plans, phases, frame, error }
 }
 
 /**
@@ -101,7 +125,7 @@ export function RunSidebarView(props: {
   restMessage?: string
 }) {
   const { context } = props
-  const { plans, frame, error } = useLivePlans(context, props.sessionID)
+  const { plans, phases, frame, error } = useLivePlans(context, props.sessionID)
   const [measured, setMeasured] = createSignal(0)
   const width = createMemo(() => runViewContentWidth(measured()))
   const palette = sidebarPalette(context)
@@ -139,6 +163,7 @@ export function RunSidebarView(props: {
             theme={theme}
           />
           <ProgressRows tally={tally()} width={width()} palette={palette} theme={theme} />
+          <PhaseBlocks phases={phases()} width={width()} palette={palette} theme={theme} />
           <For each={RUN_TASK_GROUPS}>
             {(group) => (
               <TaskGroup
