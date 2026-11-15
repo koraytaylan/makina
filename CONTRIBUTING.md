@@ -498,6 +498,17 @@ reviewers must check these manually:
   that was already red before the task is a plan-level fact the plan's
   repo-wide gates record at the plan tier, never a task finding. A timeout, a
   failed setup or a host-detected violation is never a gate's own verdict.
+- A gate may declare one approved `fix` command, on a configured gate or an
+  approved `checks` entry only. The host alone runs it, never a role, and only
+  when the gate's own command failed in a sweep that judges work (a task's
+  acceptance sweep or the final plan gates): never after a timeout, a failed
+  setup or a host-detected violation, and at most once per gate per sweep. The
+  sweep then starts again from its first gate, so every gate judges the tree the
+  fix left. On the task tier the fix's edits are part of the snapshot the
+  independent review judges; on the plan tier the host commits them on the plan
+  branch before the sweep starts again. A fix that fails, moves HEAD, changes
+  shared Git state or changes a plan record fails its gate closed, and on the
+  plan tier the plan checkout is returned to the commit the sweep was judging.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
   refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
   sandbox with the repository read-only except that checkout and its own Git

@@ -1,11 +1,15 @@
+import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { excerpt } from "./excerpt.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import { integrationGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
-import { runGates } from "./gates.ts"
+import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
 import { revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import { commitAll } from "./gitTree.ts"
+import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { formatDuration } from "./progress.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -16,7 +20,9 @@ import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
  * on the plan checkout, and any failure fails the plan closed. The sweep keeps
  * going past a failed gate, so one failure names every failing gate for the
  * repair that follows. Every task was already accepted against its own gates
- * when it landed on the plan branch.
+ * when it landed on the plan branch. A failed gate's approved fix is applied
+ * and committed by the host, and the whole sweep then judges the fixed tree
+ * from its first gate.
  * @returns The plan-branch head that completion records and landing use.
  */
 async function runFinalGates(
@@ -41,11 +47,16 @@ async function runFinalGates(
     total: gates.length,
     startedAt: started,
   })
-  const results = await runGates(gates, integrationWorktree, deps.log, {
+  let pass: CheckoutState | undefined
+  const { results } = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
     signal: deps.signal,
     onProgress: integrationGateReporter(deps, started),
     rejectCheckoutChanges: true,
     continueAfterFailure: true,
+    beforePass: async () => {
+      pass = await checkoutState(integrationWorktree)
+    },
+    settleFixes: (fixes) => commitGateFixes(deps, integrationWorktree, fixes),
   })
   const failures = results.flatMap((result, index) => {
     if (result.passed) {
@@ -54,6 +65,10 @@ async function runFinalGates(
     return [{ name: gates[index]?.name ?? "unknown gate", output: result.output }]
   })
   if (failures.length > 0) {
+    // A refused fix leaves its edits behind; a checkout that was clean when the pass began is returned to it.
+    if (pass !== undefined) {
+      await restoreCheckout(integrationWorktree, pass, { allowDetached: false })
+    }
     return finalGateFailure(failures, results.length, gates.length)
   }
   await roleMilestone(
@@ -65,6 +80,32 @@ async function runFinalGates(
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`final plan gates passed (${gates.length}/${gates.length}); landing the plan.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/**
+ * Commit the fixes one pass applied, exactly as they left the plan checkout, so
+ * the next pass judges a tree the plan branch holds. A fix that touched the
+ * protected plan records is refused uncommitted.
+ * @returns The refusal, or undefined once the fixes are committed or changed nothing.
+ */
+async function commitGateFixes(
+  deps: FactoryDeps,
+  integrationWorktree: string,
+  fixes: readonly AppliedFix[],
+): Promise<string | undefined> {
+  const names = fixes.map((fix) => `'${fix.gate}'`).join(", ")
+  if (await protectedPlanRecordsDirty(integrationWorktree)) {
+    return `The approved fix of gate ${names} changed protected plan records; a fix may only rewrite project files.`
+  }
+  if (await statusClean(integrationWorktree)) {
+    return undefined
+  }
+  // Hook-free, so the committed tree is exactly the tree the fix left for the next pass.
+  await commitAll(integrationWorktree, `chore: apply the approved fix of gate ${names}`, {
+    withoutHooks: true,
+  })
+  deps.log(`final plan gates: committed the approved fix of gate ${names} on the plan branch`)
+  return undefined
 }
 
 /** Failing final gates whose output a failure report quotes; later ones are named only. */

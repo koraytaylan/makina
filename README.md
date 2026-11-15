@@ -1192,6 +1192,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
+| `gates.fix` | absent | optional command that corrects what the gate checks, such as the formatter behind a formatter check; the host runs it itself when the gate fails (see [Gate fixes](#gate-fixes)) |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.orchestrator` | main chat's model | task orchestrator subagent model; stays valid on Claude Code, where no coordinator runs, so it has no effect and is never looked up |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
@@ -1333,6 +1334,44 @@ requests (which run checked, like host sweeps), host verification, and reviews o
 the same checkout. Failures, cancellations, and runs whose inputs change during
 execution are never cached. Retries and resumes rerun only the
 proofs whose inputs changed.
+
+### Gate fixes
+
+Developers and reviewers have no shell, so a failure that a command corrects
+(formatting, an import order, a generated file) would otherwise cost a model
+turn to correct by hand, or, at the plan tier, a whole automatic repair. A gate
+may therefore name the command that corrects it:
+
+```toml
+[[gates]]
+name = "format"
+scope = "task"
+command = "cargo fmt --all -- --check"
+fix = "cargo fmt --all"
+```
+
+An approved `checks` entry in a task packet or in `PLAN.md` accepts the same
+`fix` key; `setup_checks`, `preflight_checks` and execution witnesses refuse it,
+because they judge no work.
+
+- Only the host runs a fix, and only when the gate's own command failed in a
+  sweep that judges work: a task's acceptance sweep or the final plan gates. A
+  timeout, a failed setup and a gate the host itself failed are never fixed, and
+  each gate's fix runs at most once per sweep.
+- After a fix the sweep starts again from its first gate, so every gate judges
+  the tree the fix left; a gate that still fails is an ordinary failure.
+- On a task, the fix's edits are part of the work: the independent review reads
+  them in the task's diff and they land with it. A fix spends no gate
+  correction and no retry.
+- On the final plan gates, the host commits the fix's edits on the plan branch
+  (`chore: apply the approved fix of gate '<name>'`) before the sweep starts
+  again, and they land with the plan.
+- A fix that exits non-zero, moves HEAD, changes shared Git state (config,
+  hooks) or changes a plan record fails its gate; on the final plan gates the
+  plan checkout is returned to the commit the sweep was judging.
+- `makina_verify` never runs a fix. A role that requests a failing check with a
+  fix is told the host corrects it, so it neither corrects it by hand nor
+  reports it as a failure.
 
 ### Role confinement
 
@@ -1576,6 +1615,8 @@ and may not even be callable).
   combined plan tree. A failed gate does not end the sweep (only a gate that changed
   the checkout does), so the failure names every failing gate and quotes the bounded
   output of the first three, which the automatic repair receives with the blocker. A
+  failed gate that declares a `fix` is corrected by the host first and the sweep runs
+  again on the committed result (see [Gate fixes](#gate-fixes)). A
   failure fails the plan closed: nothing is merged to the base branch, every task
   stays landed, and resuming reruns only the final gates.
 - **Landing**: completion is stamped in both records a dependent plan's start is

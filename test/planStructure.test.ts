@@ -124,8 +124,8 @@ describe("unknown keys inside proof entries", () => {
     const { plan, issues } = await validatePlan(planDir)
     expect(plan).toBeUndefined()
     expect(issues).toEqual([
-      "PLAN.md: preflight_checks[1]: unknown key 'timout_ms' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
-      "PLAN.md: setup_checks[0]: unknown key 'input' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
+      "PLAN.md: preflight_checks[1]: unknown key 'timout_ms' (allowed keys: name, command, scope, inputs, timeout_ms, fix) — a misspelled key silently drops its constraint",
+      "PLAN.md: setup_checks[0]: unknown key 'input' (allowed keys: name, command, scope, inputs, timeout_ms, fix) — a misspelled key silently drops its constraint",
     ])
   })
 
@@ -138,7 +138,7 @@ describe("unknown keys inside proof entries", () => {
     ])
     const { issues } = await validatePlan(planDir)
     expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
-      "0101-a.md: setup_checks[0]: unknown key 'scopes' (allowed keys: name, command, scope, inputs, timeout_ms) — a misspelled key silently drops its constraint",
+      "0101-a.md: setup_checks[0]: unknown key 'scopes' (allowed keys: name, command, scope, inputs, timeout_ms, fix) — a misspelled key silently drops its constraint",
     ])
   })
 

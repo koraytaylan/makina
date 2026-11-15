@@ -137,10 +137,11 @@ records or saved baselines alone does not establish the pending plan's feasibili
 Existing project checks in .makina/factory.toml remain supported: lightweight
 checks use scope = "task"; full suites use scope = "integration"; missing task
 proof routes refuse before workers start, and default true is not a project proof.
-Integration-scoped checks and gates still judge every task as it lands, excusing
-only a failure the task's base already has: keep every one green after each task,
-updating a test a change breaks within that task or ignoring it in an earlier task
-that names the later task re-proving it; never plan a test failing until later.
+A task is judged only by its own checks and the task-scoped gates; integration-scoped
+checks and gates judge the combined plan tree once, after the last task lands. A
+repo-wide check any task can break (a formatter, a linter) therefore belongs in
+that task's checks or in a task-scoped gate, and a check a command can correct
+declares it as fix: the host runs the fix itself when the check fails.
 Reviews must reject proofs requiring forbidden worker shell access, missing setup
 ownership, and work no authorized architect can safely complete within approved scope.
 Task role defaults to developer; declare role: architect for bootstrap, initial

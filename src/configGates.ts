@@ -3,7 +3,7 @@ import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Every field {@link parseGate} reads from a gate entry; any other key is ignored by it. */
-const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms"] as const
+const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms", "fix"] as const
 
 /** Validate a shell gate before binding it to host-owned execution. */
 function parseGate(
@@ -14,7 +14,7 @@ function parseGate(
   if (!isPlainRecord(gate)) {
     throw new Error(`${where}[${index}] must be a table`)
   }
-  const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate
+  const { name, command, timeout_ms: timeoutMs, scope, inputs, fix } = gate
   if (typeof name !== "string" || name.trim() === "") {
     throw new Error(`${where}[${index}] needs a non-empty name`)
   }
@@ -30,6 +30,7 @@ function parseGate(
     throw new Error(`${where}[${index}].timeout_ms ${GATE_TIMEOUT_RULE}`)
   }
   validateGateScope(scope, index, where)
+  validateGateFix(fix, `${where}[${index}] (${name})`)
   if (inputs !== undefined && !validGateInputs(inputs)) {
     throw new Error(
       `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
@@ -41,6 +42,17 @@ function parseGate(
     ...(timeoutMs !== undefined && { timeoutMs }),
     ...(scope !== undefined && { scope }),
     ...(inputs !== undefined && { inputs: inputs as string[] }),
+    ...(fix !== undefined && { fix }),
+  }
+}
+
+/** A gate's fix is a shell command like the gate's own: non-empty, with no NUL byte. */
+function validateGateFix(fix: unknown, gate: string): asserts fix is string | undefined {
+  if (fix === undefined) {
+    return
+  }
+  if (typeof fix !== "string" || fix.trim() === "" || fix.includes("\0")) {
+    throw new Error(`${gate} fix must be a non-empty command without a NUL byte`)
   }
 }
 

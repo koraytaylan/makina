@@ -5,6 +5,7 @@ import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import type { MakinaTool } from "./pluginContract.ts"
+import type { Gate } from "./types.ts"
 import {
   CHECK_SELECTION_ERROR,
   NON_BOOLEAN_ALL_ERROR,
@@ -26,7 +27,7 @@ const MAX_SWEEP_FAILURE_CHARACTERS = 6000
 function verifyToolDefinition(): MakinaTool {
   return {
     name: "verify",
-    description: `List approved checks, run one by name, or run every check that judges this role's work in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; a check marked requestOnly runs only by name, and identical inputs reuse host evidence.`,
+    description: `List approved checks, run one by name, or run every check that judges this role's work in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; a check marked requestOnly runs only by name, identical inputs reuse host evidence, and a failed check that lists a fix is corrected by the host when it judges the work.`,
     input: {
       type: "object",
       properties: { name: { type: "string" }, [VERIFY_ALL_ARGUMENT]: { type: "boolean" } },
@@ -84,13 +85,29 @@ async function sweep(
   signal: AbortSignal,
 ): Promise<GateResult[] | { ok: false; error: string }> {
   try {
-    return await runGates(policy.gates, policy.directory, noop, {
+    const results = await runGates(policy.gates, policy.directory, noop, {
       signal,
       rejectCheckoutChanges: true,
     })
+    return results.map((result, index) => withFixNotice(result, policy.gates[index]))
   } catch (error) {
     signal.throwIfAborted()
     return { ok: false, error: errorMessage(error) }
+  }
+}
+
+/**
+ * A failed check's result, saying when the host corrects it: a role never runs a
+ * fix, so without this it would hand-correct, or report, a failure the host's own
+ * sweep removes.
+ */
+function withFixNotice(result: GateResult, gate: Gate | undefined): GateResult {
+  if (result.passed || gate?.fix === undefined) {
+    return result
+  }
+  return {
+    ...result,
+    output: `${result.output}\nThe host corrects this failure itself: it runs this check's approved fix (${gate.fix}) when it judges the work. Do not correct it by hand and do not report it as a failure.`,
   }
 }
 

@@ -133,6 +133,11 @@ export interface Gate {
   inputs?: string[]
   /** Execution deadline in milliseconds; absent uses the host default. */
   timeoutMs?: number
+  /**
+   * Approved command that corrects what this gate checks (a formatter for a formatter
+   * check). The host alone runs it, when the gate fails in a sweep that judges work.
+   */
+  fix?: string
   /** Host-resolved preparation, not a directly authorable/configurable gate field. */
   setup?: Gate[]
   /** Host-resolved: an architect runs this diagnostic by name; it judges no task, so no sweep spends on it. */

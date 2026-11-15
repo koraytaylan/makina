@@ -5,6 +5,8 @@ import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
 const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
 const FACTORY_CONFIGURATION = "factory configuration"
+/** The one authored proof list whose gates judge work, and so may carry a `fix`. */
+const FIXABLE_FIELD = "checks"
 
 /**
  * Parse approval-bound commands; packet location, never a worker, assigns their scope.
@@ -13,7 +15,7 @@ const FACTORY_CONFIGURATION = "factory configuration"
 function parsePlanChecks(
   value: unknown,
   scope: "task" | "integration",
-  field = "checks",
+  field = FIXABLE_FIELD,
 ): Gate[] | undefined {
   if (value === undefined) {
     return undefined
@@ -25,6 +27,11 @@ function parsePlanChecks(
     const gate = parseGate(raw, index, field)
     if (gate.scope !== undefined && gate.scope !== scope) {
       throw new Error(`${field}[${index}] (${gate.name}) in this document must have ${scope} scope`)
+    }
+    if (gate.fix !== undefined && field !== FIXABLE_FIELD) {
+      throw new Error(
+        `${field}[${index}] (${gate.name}) cannot declare fix; only ${FIXABLE_FIELD} judge work a fix can correct`,
+      )
     }
     if (NO_OP_COMMAND.test(gate.command.trim())) {
       throw new Error(
@@ -128,7 +135,7 @@ function configuredTaskGates(config: FactoryConfig): Gate[] {
 
 /**
  * Drop a plan-tier gate that repeats an earlier plan-tier gate exactly: the
- * same command with the same declared inputs and the same setup proves the
+ * same command with the same declared inputs, setup and fix proves the
  * same thing, so it is run once. Two declarations of one command under
  * different names are one gate, not two, and the first declaration keeps its
  * name. A task-scoped gate is never merged with a plan-tier gate: it judges one
@@ -157,7 +164,7 @@ function planTierKey(gate: Gate): string | undefined {
   if (gate.scope === "task") {
     return undefined
   }
-  return JSON.stringify([gate.command, gate.inputs ?? [], gate.setup ?? []])
+  return JSON.stringify([gate.command, gate.inputs ?? [], gate.setup ?? [], gate.fix ?? ""])
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {

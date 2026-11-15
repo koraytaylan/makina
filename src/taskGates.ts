@@ -3,8 +3,8 @@ import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
+import { runGatesApplyingFixes } from "./gateFix.ts"
 import { type GateResult, gateBlocker } from "./gateResult.ts"
-import { runGates } from "./gates.ts"
 import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
@@ -34,7 +34,7 @@ import { unclaimedChanges } from "./touchClaims.ts"
  * changes behind that no individual gate's own checkout guard reported.
  */
 const GATE_MUTATION_OUTPUT =
-  "Task gates changed project files in the checkout; gates must not modify the code they prove, so this proof is invalid. Keep formatters and generators out of task gates, or commit their output as implementation work."
+  "Task gates changed project files in the checkout; gates must not modify the code they prove, so this proof is invalid. Keep formatters and generators out of task gates: declare one as its check's fix, or commit its output as implementation work."
 
 const GATE_MUTATION_RESULT: GateResult = {
   passed: false,
@@ -141,7 +141,9 @@ async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
  * shared task checkout. Gates prove the tree they were given: a moved HEAD or
  * plan-record change fails closed, and any other project-file change (ignored
  * build output excepted) turns the sweep into a failed proof, so gate-produced
- * edits are never committed as the reviewed snapshot.
+ * edits are never committed as the reviewed snapshot. A failed gate's approved
+ * fix is the one exception: the host applies it and the sweep starts again, so
+ * its edits are judged by every gate and by the review like the task's own.
  */
 async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { config } = context.deps
@@ -151,14 +153,17 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await taskStage(context.deps, "gate")
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
-  const before = await checkoutSnapshot(worktree)
-  const results = await runGates(
+  let before = ""
+  const { results } = await runGatesApplyingFixes(
     acceptanceChecks(context.task, config),
     worktree,
     context.deps.log,
     {
       signal: context.deps.taskSignal,
       rejectCheckoutChanges: true,
+      beforePass: async () => {
+        before = await checkoutSnapshot(worktree)
+      },
     },
   )
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a

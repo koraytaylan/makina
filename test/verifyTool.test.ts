@@ -59,3 +59,33 @@ test("a failure's output in an all sweep stays within its bound", async () => {
   expect(row?.output).toContain("characters omitted")
   expect(row?.output.length).toBeLessThanOrEqual(MAX_SWEEP_FAILURE_CHARACTERS)
 })
+
+test("a failed check with a fix tells the role the host corrects it, by name and in an all sweep", async () => {
+  bindVerification(SESSION, await committedRepository(), [
+    { name: "style", command: "echo unformatted; exit 1", scope: "task", fix: "fmt --write" },
+    { name: "broken", command: "exit 3", scope: "task" },
+  ])
+  const notice =
+    "The host corrects this failure itself: it runs this check's approved fix (fmt --write)"
+  const [named] = (await verify({ name: "style" })) as { passed: boolean; output: string }[]
+  expect(named?.passed).toBe(false)
+  expect(named?.output).toContain("unformatted")
+  expect(named?.output).toContain(notice)
+  const [swept] = (await verify({ all: true })) as { output: string }[]
+  expect(swept?.output).toContain(notice)
+  // The role never runs the fix: the check still fails in its checkout.
+  const [again] = (await verify({ name: "style" })) as { passed: boolean }[]
+  expect(again?.passed).toBe(false)
+})
+
+test("a failed check without a fix, and a passing check with one, carry no fix notice", async () => {
+  bindVerification(SESSION, await committedRepository(), [
+    { name: "style", command: "true", scope: "task", fix: "fmt --write" },
+    { name: "broken", command: "exit 3", scope: "task" },
+  ])
+  const rows = (await verify({ name: "broken" })) as { output: string }[]
+  expect(rows[0]?.output).not.toContain("approved fix")
+  const [passing] = (await verify({ name: "style" })) as { passed: boolean; output: string }[]
+  expect(passing?.passed).toBe(true)
+  expect(passing?.output).not.toContain("approved fix")
+})
