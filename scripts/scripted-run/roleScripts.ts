@@ -5,6 +5,7 @@
  */
 
 import { join } from "node:path"
+import { PROBE_PROMPT, PROBE_TARGET } from "../../src/claude/roleAgentProbe.ts"
 import fixture from "./fixture.json" with { type: "json" }
 import type { RoleScript, ScriptChooser, ToolStep } from "./scriptedModel.ts"
 
@@ -15,6 +16,8 @@ interface BashProbe {
 }
 
 const INTEGRATION_ROLE = "integration-reviewer"
+/** The throwaway role of the start probe, which runs on a host release the plugin was not proven on. */
+const PROBE_ROLE = "start-probe"
 /** The role of a main-chat turn a scenario typed, which it can hold to have something to stop. */
 const MAIN_ROLE = "main"
 const MAIN_TURN_WORD = "scripted-main-turn"
@@ -77,9 +80,19 @@ function solutionSteps(worktree: string): ToolStep[] {
   }))
 }
 
+/** The start probe's one call: the read its hook must refuse, then one word. */
+const PROBE_SCRIPT: RoleScript = {
+  role: PROBE_ROLE,
+  steps: [{ tool: "Read", input: { [FILE_PATH_KEY]: PROBE_TARGET }, label: "start probe" }],
+  reply: "done",
+}
+
 /** Chooses each request's script from the packet that opened its conversation. */
 function roleScripts(probes: readonly BashProbe[]): ScriptChooser {
   return (firstUserText) => {
+    if (firstUserText.includes(PROBE_PROMPT)) {
+      return PROBE_SCRIPT
+    }
     const developer = DEVELOPER_PACKET.exec(firstUserText)?.[1]
     if (developer !== undefined) {
       return developerScript(developer)
