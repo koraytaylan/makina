@@ -165,4 +165,4 @@ async function fileHash(
   }
 }
 
-export { proofDigest }
+export { proofDigest, sortedProcessEnvironment }

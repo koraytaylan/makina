@@ -7,7 +7,9 @@ import { implementationAdmission } from "../src/feasibilityAdmission.ts"
 import { runPlanPreflight } from "../src/feasibilityPreflight.ts"
 import { feasibilityIssue } from "../src/feasibilitySection.ts"
 import { gitOk } from "../src/git.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import { READINESS_PROOFS_REGISTRY } from "../src/readinessProof.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { SHARED_CONTROL_CHANGE } from "../src/sharedGitState.ts"
 import { LOCK_SCRATCH_COMMAND, removeFixtures, unlockScratch } from "./execution.ts"
@@ -240,6 +242,8 @@ test("preflight cleanup failures reach planning, repair and admission sinks with
     expect(repair.at(-1)).toContain(cleanupLine)
     const logged: string[] = []
     const config = parseFactoryConfig('base_branch="main"')
+    // The repair proved these exact inputs; forget that so admission runs its own proof.
+    reloadSafeRegistry(READINESS_PROOFS_REGISTRY, () => new Map<string, unknown>()).clear()
     const outcome = await implementationAdmission(root, plan, config, {
       modelGrammar: OPENCODE_MODEL_GRAMMAR,
       log: (line) => logged.push(line),

@@ -701,6 +701,15 @@ reviewers must check these manually:
   same checkout; never reuse failures, cancellations, results whose inputs
   changed during execution, or results from another checkout.
 
+- A readiness proof (the preflight and the execution witnesses) runs in fresh
+  checkouts of pinned commits, so it is a function of those commits, the plan as
+  admitted, the settings and the host environment, never of a working checkout.
+  A later admission in the same host process reuses the plan's latest passed
+  proof only when every one of those inputs is identical, and still runs every
+  cheap check and the baseline-unchanged check; a failed or interrupted proof is
+  never remembered and nothing is persisted. The gate proof cache's rule against
+  reusing another checkout's result is unchanged.
+
 ## Commits
 
 - Use focused commits with Conventional Commit subjects, such as

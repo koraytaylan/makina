@@ -15,6 +15,7 @@ import { noop } from "./noop.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { juniorTaskIssues } from "./planTaskGrain.ts"
+import { provenReadiness, type ReadinessInputs, recordReadiness } from "./readinessProof.ts"
 import { verifiedExecutionBaseline } from "./recoverAdmission.ts"
 import type { ModelGrammar } from "./sessionShapes.ts"
 import { planStatusError } from "./statusDependencies.ts"
@@ -170,7 +171,12 @@ async function implementationAdmission(
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
 
-/** Plan-record, saved-baseline, contract and witness proof after the cheap checks passed. */
+/**
+ * Plan-record, saved-baseline, contract and witness proof after the cheap checks
+ * passed. The fresh-checkout proofs are skipped only when the plan's latest
+ * passed proof ran on identical inputs; every cheap check and the
+ * baseline-unchanged check still run.
+ */
 async function witnessAdmission(
   root: string,
   plan: Plan,
@@ -199,6 +205,21 @@ async function witnessAdmission(
   if (executionError) {
     return refused(`refused: ${executionError}`)
   }
+  const inputs: ReadinessInputs = {
+    root,
+    plan: baseline.plan,
+    config,
+    ref: baseline.ref,
+    approvalRef: baseline.approvalRef,
+  }
+  const proven = provenReadiness(inputs)
+  if (proven !== undefined) {
+    await baseline.unchanged()
+    options.log(
+      `Readiness proof reused for ${plan.slug}: the plan, the settings, the environment and both baseline commits are the ones it last passed on`,
+    )
+    return { kind: "ready", evidence: proven }
+  }
   const preflight = await preflightAt({
     plan: baseline.plan,
     directory: root,
@@ -218,7 +239,9 @@ async function witnessAdmission(
     onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, cleanupLog),
   })
   await baseline.unchanged()
-  return { kind: "ready", evidence: [...preflight, ...execution] }
+  const evidence = [...preflight, ...execution]
+  recordReadiness(inputs, evidence)
+  return { kind: "ready", evidence }
 }
 
 export type { AdmissionOptions, AdmissionOutcome, AdmissionPrecheck }

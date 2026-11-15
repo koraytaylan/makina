@@ -391,6 +391,14 @@ history for their prerequisites, while the `$integration` feasibility witness us
 the pinned published approval baseline, where its baseline-only assumptions were
 approved. The final plan gates still run against the
 saved implementation, never the approval baseline or a prototype witness.
+The preflight and these witnesses run in fresh checkouts of pinned commits, so
+their result depends only on those commits, the plan as admitted, the settings
+and the host environment. A start or resume whose inputs are all identical to
+the plan's last passed readiness proof in the same host process reuses that
+proof and logs `Readiness proof reused for <plan>`; this is how the resume that
+follows an accepted repair skips the proof the repair's own acceptance just
+ran. Any difference, a new commit included, proves readiness again; a failed
+proof is never reused, and nothing is kept across a restart.
 Each task is accepted by its own gates and independent review before it lands on
 the plan branch, so the plan branch always holds only accepted work. After the last
 task lands, the host runs the plan-tier gates once on the combined plan tree; a
