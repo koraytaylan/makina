@@ -1370,7 +1370,9 @@ because they judge no work.
   the tree the fix left; a gate that still fails is an ordinary failure.
 - On a task, the fix's edits are part of the work: the independent review reads
   them in the task's diff and they land with it. A fix spends no gate
-  correction and no retry.
+  correction and no retry. A fix that rewrites a file outside the task's
+  `touches` is refused like any other out-of-scope change, so scope a fix to
+  what its gate checks.
 - On the final plan gates, the host commits the fix's edits on the plan branch
   (`chore: apply the approved fix of gate '<name>'`) before the sweep starts
   again, and they land with the plan.

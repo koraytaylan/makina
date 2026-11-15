@@ -1,4 +1,9 @@
-import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
+import {
+  type CheckoutState,
+  checkoutState,
+  restoreCheckout,
+  sameCheckout,
+} from "./checkoutSnapshot.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { excerpt } from "./excerpt.ts"
 import { publishProgress } from "./factoryActivity.ts"
@@ -65,10 +70,7 @@ async function runFinalGates(
     return [{ name: gates[index]?.name ?? "unknown gate", output: result.output }]
   })
   if (failures.length > 0) {
-    // A refused fix leaves its edits behind; a checkout that was clean when the pass began is returned to it.
-    if (pass !== undefined) {
-      await restoreCheckout(integrationWorktree, pass, { allowDetached: false })
-    }
+    await discardFixLeftovers(deps, integrationWorktree, pass)
     return finalGateFailure(failures, results.length, gates.length)
   }
   await roleMilestone(
@@ -80,6 +82,26 @@ async function runFinalGates(
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`final plan gates passed (${gates.length}/${gates.length}); landing the plan.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/**
+ * Return the plan checkout to the commit the failed pass was judging when a
+ * refused fix left edits behind. A checkout that was already dirty when the
+ * pass began holds work this never discards.
+ */
+async function discardFixLeftovers(
+  deps: FactoryDeps,
+  integrationWorktree: string,
+  pass: CheckoutState | undefined,
+): Promise<void> {
+  if (!pass?.clean || sameCheckout(pass, await checkoutState(integrationWorktree))) {
+    return
+  }
+  if (!(await restoreCheckout(integrationWorktree, pass, { allowDetached: false }))) {
+    deps.log(
+      "final plan gates: the plan checkout could not be returned to the commit the sweep judged; the changes a refused fix left stay there as unaccepted edits",
+    )
+  }
 }
 
 /**
