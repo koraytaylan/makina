@@ -14,7 +14,6 @@ const ROLE_TOOL_RULES: readonly PermissionRule[] = [
   { action: MAKINA_PERMISSIONS.verify, resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
   { action: MAKINA_PERMISSIONS.implement, resource: "*", effect: "deny" },
-  { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "deny" },
 ]
 
 /**
@@ -76,8 +75,6 @@ function reviewerRules(plan: Plan): PermissionRule[] {
  * planning run would mutate host-owned Git and run state from inside a role.
  */
 const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
-  // Only a coordinator holds the task tool, and a host that drives its own stages has none to offer.
-  MAKINA_PERMISSIONS.task,
   MAKINA_PERMISSIONS.implement,
   MAKINA_PERMISSIONS.repair,
   MAKINA_PERMISSIONS.repairFeedback,

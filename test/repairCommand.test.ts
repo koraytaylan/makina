@@ -1,4 +1,4 @@
-/** Repair command admission: the spawned orchestrator, its pinned models, forwarded requests and refusals before spawning. */
+/** Repair command admission: the announced workflow, the pinned role models, forwarded requests and refusals before spawning. */
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -15,7 +15,6 @@ import {
 import {
   architectRules,
   closeRepairFixtures,
-  coordinatorFinishes,
   EXPECTED_ROLE_TURNS,
   fixture,
   lastNotice,
@@ -31,34 +30,26 @@ const TASK = '---\nid: ground\nstatus: planned\nmerged_as: ""\ngated: false\n---
 afterEach(closeRepairFixtures)
 
 test.each(["", `/${REPAIR_COMMAND_NAME}`, REPAIR_COMMAND_NAME, " /MAKINA-REPAIR \n"])(
-  "repair %j spawns only an orchestrator and announces the reviewed workflow without blocking",
+  "repair %j spawns no session and announces the reviewed workflow without blocking",
   async (text) => {
     const h = await fixture({ nested: true })
     await h.invoke(text)
-    expect(h.create).toHaveBeenCalledTimes(1)
-    expect(h.create.mock.calls[0]?.[0]).toMatchObject({
-      [PARENT_ID_KEY]: "invoking-session",
-      title: "Repair orchestrator: Makina repair · test/main#high",
-      agent: "build",
-      model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "high" },
-      location: { directory: h.root },
-    })
+    expect(h.create).not.toHaveBeenCalled()
     expect(h.prompt).toHaveBeenCalledTimes(1)
     expect(h.contextMessages).not.toHaveBeenCalled()
     const coordination = h.prompt.mock.calls[0]?.[0].text
-    expect(coordination).toContain("orchestrator has been spawned")
+    expect(coordination).toContain("Makina has admitted this repair and drives it itself")
     expect(coordination).not.toContain("developer")
     expect(coordination).toContain("another architect")
     expect(coordination).toContain("architect")
     expect(coordination).toContain("makina_repair_feedback exactly once")
-    expect(h.synthetic.mock.calls[0]?.[0].description).toContain(
-      "update you based on verified feedback",
-    )
+    expect(coordination).toContain("update them based on this workflow's verified feedback")
+    expect(h.synthetic).not.toHaveBeenCalled()
     expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
   },
 )
 
-test("the orchestrator runs repair then independent review architects and relays verified evidence", async () => {
+test("the host runs repair then independent review architects and relays verified evidence", async () => {
   const h = await fixture()
   await h.invoke("repair plan 4")
   const result = JSON.parse((await h.feedback()).content)
@@ -67,19 +58,17 @@ test("the orchestrator runs repair then independent review architects and relays
   expect(result.feedback).toContain("git diff --check")
   const created = h.create.mock.calls.map(([input]) => input)
   expect(created.map((input) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
   ])
-  expect(created.slice(1).every((input) => input?.parentID === "repair-child")).toBe(true)
-  expect(created[0]?.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
-  expect(created[0]?.permissions).toContainEqual({
-    action: "makina_task",
-    resource: "*",
-    effect: "allow",
+  expect(created.every((input) => input?.[PARENT_ID_KEY] === "invoking-session")).toBe(true)
+  expect(created[0]).toMatchObject({
+    agent: "build",
+    model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "high" },
+    location: { directory: h.root },
   })
-  expect(created[1]?.permissions).toEqual(architectRules())
-  expect(created[2]?.permissions).toEqual(reviewRules())
+  expect(created[0]?.permissions).toEqual(architectRules())
+  expect(created[1]?.permissions).toEqual(reviewRules())
   await Promise.all(
     h.shellEnvironments.map(async (input) => {
       const scratch = input.variables.TMPDIR
@@ -98,7 +87,6 @@ test("each nested role uses its own model override, without needing an inherited
   await h.configure(
     [
       "[models]",
-      'orchestrator = "test/orchestrator"',
       'developer = "test/developer#careful"',
       'reviewer = "test/reviewer"',
       'architect = "test/architect"',
@@ -108,12 +96,10 @@ test("each nested role uses its own model override, without needing an inherited
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.model)).toEqual([
-    { [PROVIDER_ID_KEY]: "test", id: "orchestrator" },
     { [PROVIDER_ID_KEY]: "test", id: "architect" },
     { [PROVIDER_ID_KEY]: "test", id: "architect" },
   ])
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/orchestrator",
     "Architect: Makina repair · test/architect",
     "Architect review: Makina repair · test/architect",
   ])
@@ -134,7 +120,7 @@ test("repair and review architects execute shell and integration gates without s
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(ids).toHaveLength(2)
   expect(ids.every((id) => !verificationBound(id))).toBe(true)
-  const [, architect, reviewer] = h.create.mock.calls.map(([input]) => input?.permissions)
+  const [architect, reviewer] = h.create.mock.calls.map(([input]) => input?.permissions)
   expect(architect).toEqual(architectRules())
   expect(reviewer).toEqual(reviewRules())
 })
@@ -153,7 +139,7 @@ test("a refused repair scope is reported and durably recorded with its reason", 
 })
 
 test.each(["check plan 4 against 17", `/${REPAIR_COMMAND_NAME} check plan 4 against 17`])(
-  "repair forwards %j and original attachment offsets to the orchestrator and its workers",
+  "repair forwards %j and original attachment offsets to its workers",
   async (text) => {
     const h = await fixture()
     const original = `${text} @evidence @investigation @reviewer`
@@ -191,25 +177,6 @@ test.each(["check plan 4 against 17", `/${REPAIR_COMMAND_NAME} check plan 4 agai
     }
   },
 )
-
-test("an early coordinator continuation does not reuse attachment offsets against rewritten text", async () => {
-  const h = await fixture()
-  h.endEarlyOnce("I stopped before the host reviewed the repair")
-  const text = "repair @evidence"
-  const files = [
-    {
-      uri: "file:///evidence.md",
-      mention: { start: text.indexOf("@evidence"), end: text.length, text: "@evidence" },
-    },
-  ]
-  await h.invoke(text, "steer", { files })
-  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
-  const turns = h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-child")
-  expect(turns).toHaveLength(2)
-  expect(turns[0]?.[0].files).toEqual(files)
-  expect(turns[1]?.[0].files).toBeUndefined()
-  expect(coordinatorFinishes(h)).toBe(1)
-})
 
 async function legacyPlan(root: string): Promise<void> {
   await mkdir(join(root, PLAN_PATH, "tasks"), { recursive: true })
@@ -269,22 +236,19 @@ test("repair admission refuses a named plan that is not published, before spawni
   expect(h.create).not.toHaveBeenCalled()
 })
 
-test("the orchestrator protocol carries the host-required targets between its contract and the packet", async () => {
+test("a repair role's brief carries the host-required targets after the repair packet", async () => {
   const h = await fixture()
   await h.invoke("repair 0004-target")
   await h.feedback()
-  const protocol = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-child")?.[0]
-    .text
-  if (!protocol) {
-    throw new Error("the orchestrator was never prompted")
+  const brief = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-role-1")?.[0].text
+  if (!brief) {
+    throw new Error("the repair architect was never prompted")
   }
-  const contract = protocol.indexOf("You are the Makina repair orchestrator")
-  const notice = protocol.indexOf(
+  const packet = brief.indexOf("You are a Makina repair specialist")
+  const notice = brief.indexOf(
     "# Host-required repair targets\n0004-target: the independent review must name every one",
   )
-  const packet = protocol.indexOf("# Worker repair protocol")
-  expect(protocol.startsWith("repair 0004-target")).toBe(true)
-  expect(contract).toBeGreaterThan(0)
-  expect(notice).toBeGreaterThan(contract)
-  expect(packet).toBeGreaterThan(notice)
+  expect(brief.startsWith("repair 0004-target")).toBe(true)
+  expect(packet).toBeGreaterThan(0)
+  expect(notice).toBeGreaterThan(packet)
 })

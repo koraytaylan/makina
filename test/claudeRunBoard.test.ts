@@ -17,6 +17,8 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "../src/taskStages.ts"
 import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 
+/** The checkout every stage report of these tests names. */
+const ROOT = "/repo"
 const PLAN = "0001-add-widget"
 const TASK = "T1"
 const KEY = boardKey(PLAN, TASK)
@@ -33,7 +35,7 @@ function liveRun(overrides: Partial<DashboardTask> = {}, execution = "running" a
 
 /** One stage report of the task. */
 function report(stage: string, at = STARTED_AT, more: { note?: string; model?: string } = {}) {
-  recordTaskStage({ plan: PLAN, task: TASK, stage, at, ...more })
+  recordTaskStage({ root: ROOT, plan: PLAN, task: TASK, stage, at, ...more })
 }
 
 /** The task's card at `now`. */
@@ -156,7 +158,13 @@ test("a stage the pane does not know is kept and counts as running work", () => 
 test("the board drops the task least recently heard of past its bound", () => {
   report("develop")
   for (let index = 0; index < MAX_BOARD_ENTRIES; index += 1) {
-    recordTaskStage({ plan: PLAN, task: `other-${index}`, stage: "develop", at: STARTED_AT })
+    recordTaskStage({
+      root: ROOT,
+      plan: PLAN,
+      task: `other-${index}`,
+      stage: "develop",
+      at: STARTED_AT,
+    })
   }
   const held = reloadSafeRegistry(RUN_BOARD_REGISTRY_NAME, () => new Map())
   expect(held.size).toBe(MAX_BOARD_ENTRIES)
@@ -183,7 +191,7 @@ test("the board's agents are bounded, the least recently heard dropped first", (
 
 test("a scripted stage stays on its card with its steps after the task moved on, then the card catches up", () => {
   const stage = (name: string, at: number, note?: string) =>
-    recordTaskStage({ plan: PLAN, task: TASK, stage: name, at, note })
+    recordTaskStage({ root: ROOT, plan: PLAN, task: TASK, stage: name, at, note })
   stage("setup", STARTED_AT, "ownership")
   stage("setup", STARTED_AT, "worktree")
   stage("develop", STARTED_AT + 1)
@@ -206,8 +214,8 @@ test("a scripted stage stays on its card with its steps after the task moved on,
 })
 
 test("a run at rest keeps its finished tasks' cards and drops a stage that died with it", () => {
-  recordTaskStage({ plan: PLAN, task: TASK, stage: "done", at: STARTED_AT })
-  recordTaskStage({ plan: PLAN, task: "T2", stage: "develop", at: STARTED_AT })
+  recordTaskStage({ root: ROOT, plan: PLAN, task: TASK, stage: "done", at: STARTED_AT })
+  recordTaskStage({ root: ROOT, plan: PLAN, task: "T2", stage: "develop", at: STARTED_AT })
   const rest = planFixture({
     slug: PLAN,
     tasks: [dashboardTask({ id: TASK }), dashboardTask({ id: "T2" })],
@@ -219,13 +227,20 @@ test("a run at rest keeps its finished tasks' cards and drops a stage that died 
 
 test("a repair's card shows with no live run, and an integration's only while its run lives", () => {
   recordTaskStage({
+    root: ROOT,
     plan: PLAN,
     task: REPAIR_CARD,
     stage: "repair",
     at: STARTED_AT,
     note: "pass 1",
   })
-  recordTaskStage({ plan: PLAN, task: INTEGRATION_CARD, stage: "gates", at: STARTED_AT })
+  recordTaskStage({
+    root: ROOT,
+    plan: PLAN,
+    task: INTEGRATION_CARD,
+    stage: "gates",
+    at: STARTED_AT,
+  })
   const rest = planFixture({ slug: PLAN, tasks: [] })
   const cards = runBoardView([rest], STARTED_AT)
   expect(cards.get(boardKey(PLAN, REPAIR_CARD))?.stage).toBe("repair")

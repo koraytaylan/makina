@@ -45,8 +45,6 @@ interface AdmissionOptions {
   cleanupLog?: (message: string) => void
   signal?: AbortSignal
   modelExists?: ReadinessModelLookup
-  /** The host drives its stages, so the configured role models it checks leave out the orchestrator. */
-  drivesStages?: true
   /** The host grammar that words a configured model the host does not offer. */
   modelGrammar: ModelGrammar
   /**
@@ -163,7 +161,6 @@ async function implementationAdmission(
     grammar: options.modelGrammar,
     modelExists: options.modelExists,
     signal: options.signal,
-    drivesStages: options.drivesStages,
   })
   if (modelIssue) {
     return { kind: "refused", reason: modelIssue, repairable: false }

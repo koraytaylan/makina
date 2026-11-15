@@ -9,8 +9,8 @@ import { noop } from "./noop.ts"
 import { amendPlanForTask } from "./planAmendment.ts"
 import { inPathTree } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { failTask } from "./taskFailure.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import {
   failureHistoryPacket,
   type TaskDriveState,
@@ -36,14 +36,14 @@ async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<T
     taskId: task.id,
     taskWorktree: worktree,
     tstate,
-    evidence: `${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+    evidence: `${evidence}\n${failureHistoryPacket(tstate)}`,
     serialized,
   })
   if ("blocked" in result) {
     return terminalTaskProgress(
       await failTask(
         context,
-        `Plan amendment not applied: ${result.blocked}; authorized stopped-run repair is required if the approved contract must change.\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+        `Plan amendment not applied: ${result.blocked}; authorized stopped-run repair is required if the approved contract must change.\n${evidence}\n${failureHistoryPacket(tstate)}`,
       ),
     )
   }
@@ -53,7 +53,7 @@ async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<T
   await enterTaskStage(state, "architect")
   return taskProgress(
     state,
-    `The plan amendment architect amended the approved plan record and recorded it in the plan's authorization record; implement the task under the amended contract.\n${failureHistoryPacket(tstate, deps)}`,
+    `The plan amendment architect amended the approved plan record and recorded it in the plan's authorization record; implement the task under the amended contract.\n${failureHistoryPacket(tstate)}`,
   )
 }
 

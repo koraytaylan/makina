@@ -35,14 +35,14 @@ test("a repair whose budget is spent asks the user the reviewer's findings inste
   })
   const { signal } = new AbortController()
   try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-    const progress = await repair.advance("", signal)
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+    const progress = await repair.advance(signal)
     expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
     expect(progress.outcome?.questions).toEqual([
       "0009 witness covers one task only in docs/plans/0009-stream-protocol-types/PLAN.md. Proposed fix: Run every task's check. Apply it, or answer differently?",
     ])
     expect(progress.evidence).toContain("The repair needs your answers before it can continue")
-    expect(await repair.advance("", signal)).toBe(progress)
+    expect(await repair.advance(signal)).toBe(progress)
     expect(sessions.create).toHaveBeenCalledTimes(2)
   } finally {
     await repair.dispose()
@@ -69,9 +69,9 @@ test("a host-side failure that spends the budget still asks the latest reviewer 
   })
   const { signal } = new AbortController()
   try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "architect", done: false })
-    const progress = await repair.advance("", signal)
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+    expect(await repair.advance(signal)).toMatchObject({ stage: "architect", done: false })
+    const progress = await repair.advance(signal)
     expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
     expect(progress.outcome?.questions).toEqual([
       "0009 witness covers one task only in docs/plans/0009-stream-protocol-types/PLAN.md. Proposed fix: Run every task's check. Apply it, or answer differently?",
@@ -91,7 +91,7 @@ test("a repair whose budget is spent without any reviewer finding fails and asks
   })
   const { signal } = new AbortController()
   try {
-    const progress = await repair.advance("", signal)
+    const progress = await repair.advance(signal)
     expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
     expect(progress.outcome?.questions).toBeUndefined()
     expect(progress.evidence).toContain(

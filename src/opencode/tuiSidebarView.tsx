@@ -10,13 +10,10 @@
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { TextAttributes } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { countOf } from "../countText.ts"
-import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "../dashboardTypes.ts"
-import { ignoreRejection } from "../noop.ts"
-import { type FactoryActivity, readFactoryActivity } from "../progress.ts"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
@@ -27,22 +24,13 @@ import {
   runTaskTally,
   runTaskTallyCount,
 } from "../runTaskView.ts"
-import { type RunPhase, restingRun, runPhase } from "./runPhase.ts"
+import { restingRun } from "./runPhase.ts"
+import { recentStageLines } from "./runStageNotes.ts"
 import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
-import {
-  type LiveTask,
-  progressBar,
-  type SidebarPalette,
-  sidebarTaskStatus,
-  spanProps,
-  taskStyles,
-} from "./taskStageDraw.ts"
-import { invokingLocation } from "./tuiCommand.ts"
-import { PhaseBlocks } from "./tuiSidebarPhase.tsx"
+import { progressBar, type SidebarPalette, spanProps, taskStyles } from "./taskStageDraw.ts"
+import { liveRuns, useLivePlans } from "./tuiSidebarLive.ts"
+import { PhaseBlocks, RecentBlock } from "./tuiSidebarPhase.tsx"
 import { TaskGroup } from "./tuiSidebarTasks.tsx"
-
-/** How often the sidebar polls the checkout's plans while it is open. */
-const SIDEBAR_REFRESH_INTERVAL_MS = 2000
 
 /** The theme tokens the sidebar draws with, resolved once from the active theme. */
 function sidebarPalette(context: TuiContext): SidebarPalette {
@@ -58,67 +46,6 @@ function sidebarPalette(context: TuiContext): SidebarPalette {
   }
 }
 
-/** The live runs of `plans`, with each run's marked tasks. */
-function liveRuns(plans: readonly DashboardPlan[]): LiveTask[] {
-  return plans
-    .filter((plan) => executionMayBeLive(plan.execution))
-    .flatMap((plan) =>
-      plan.tasks
-        .filter((task) => task.gated !== true)
-        .map((task) => ({
-          task,
-          plan: plan.slug,
-          status: sidebarTaskStatus(task),
-          cause: plan.checkpoint?.tasks[task.id]?.failureReason,
-        })),
-    )
-}
-
-/** The host phases of the live runs among `plans`, read with each run's activity record. */
-async function livePhases(root: string, plans: readonly DashboardPlan[]): Promise<RunPhase[]> {
-  const live = plans.filter((plan) => executionMayBeLive(plan.execution))
-  const activities = await Promise.all(
-    live.map((plan): Promise<FactoryActivity | undefined> => readFactoryActivity(root, plan.slug)),
-  )
-  const now = Date.now()
-  return live.flatMap((plan, index) => {
-    const phase = runPhase(plan, activities[index], now)
-    return (phase && [phase]) || []
-  })
-}
-
-/**
- * The plans of the session's checkout, their live runs' host phases, the refresh count and
- * the last load error, polled while mounted.
- */
-function useLivePlans(context: TuiContext, sessionId: string) {
-  const [plans, setPlans] = createSignal<DashboardPlan[]>([])
-  const [phases, setPhases] = createSignal<RunPhase[]>([])
-  const [frame, setFrame] = createSignal(0)
-  const [error, setError] = createSignal("")
-  const location = () =>
-    context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
-  const load = async () => {
-    try {
-      const root = await checkoutRoot(location())
-      const loaded = await loadDashboardPlans(root)
-      const loadedPhases = await livePhases(root, loaded)
-      setPlans(loaded)
-      setPhases(loadedPhases)
-      setError("")
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    }
-    setFrame((value) => value + 1)
-  }
-  createEffect(() => {
-    const timer = setInterval(() => ignoreRejection(load()), SIDEBAR_REFRESH_INTERVAL_MS)
-    onCleanup(() => clearInterval(timer))
-    ignoreRejection(load())
-  })
-  return { plans, phases, frame, error }
-}
-
 /**
  * The run view for one session: the live runs' task cards and bars, or nothing at rest
  * unless `restMessage` is given. It measures its own width and fits its parts to it, so it
@@ -130,12 +57,13 @@ export function RunSidebarView(props: {
   restMessage?: string
 }) {
   const { context } = props
-  const { plans, phases, frame, error } = useLivePlans(context, props.sessionID)
+  const { plans, live, frame, error } = useLivePlans(context, props.sessionID)
   const [measured, setMeasured] = createSignal(0)
   const width = createMemo(() => runViewContentWidth(measured()))
   const palette = sidebarPalette(context)
   const theme = context.theme
-  const tasks = createMemo(() => liveRuns(plans()))
+  const tasks = createMemo(() => liveRuns(plans(), live()))
+  const recent = createMemo(() => recentStageLines([...live().records.values()], live().at))
   const tally = createMemo(() => runTaskTally(tasks().map((entry) => entry.status)))
   const resting = createMemo(() => {
     const run = restingRun(plans())
@@ -180,7 +108,7 @@ export function RunSidebarView(props: {
             theme={theme}
           />
           <ProgressRows tally={tally()} width={width()} palette={palette} theme={theme} />
-          <PhaseBlocks phases={phases()} width={width()} palette={palette} theme={theme} />
+          <PhaseBlocks phases={live().phases} width={width()} palette={palette} theme={theme} />
           <For each={RUN_TASK_GROUPS}>
             {(group) => (
               <TaskGroup
@@ -193,6 +121,7 @@ export function RunSidebarView(props: {
               />
             )}
           </For>
+          <RecentBlock lines={recent()} width={width()} theme={theme} />
         </Show>
       </box>
     </Show>
@@ -226,7 +155,7 @@ function RunHeader(props: {
     <box flexDirection="column">
       <box flexDirection="row" justifyContent="space-between">
         <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          {"⬢ Makina"}
+          ⬢ Makina
         </text>
         <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
           {`${runTaskSpinnerFrame(props.frame)} ${props.state}`}

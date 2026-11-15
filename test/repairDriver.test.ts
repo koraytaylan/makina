@@ -37,7 +37,7 @@ test.each(["before", "after"] as const)(
     })
     const repair = repairDriverOver(root, sessions)
     try {
-      const progress = await repair.advance("", new AbortController().signal)
+      const progress = await repair.advance(new AbortController().signal)
       expect(progress).toMatchObject({ stage: "architect", done: false })
       expect(progress.evidence).toContain("Host repair snapshot failed")
       expect(progress.evidence).not.toContain("Role execution failed")
@@ -86,13 +86,13 @@ test("a reviewer's malformed ACCEPT repeats the independent review, and never fa
   })
   const { signal } = new AbortController()
   try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-    const first = await repair.advance("", signal)
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+    const first = await repair.advance(signal)
     expect(first).toMatchObject({ stage: "review", done: false })
     expect(first.evidence).toContain("a fresh independent reviewer must verify it")
     expect(first.evidence).toContain("no valid targeted-plan proof record")
     expect(reviews).toBe(1)
-    const second = await repair.advance("", signal)
+    const second = await repair.advance(signal)
     expect(second).toMatchObject({ stage: "review", done: false })
     expect(reviews).toBe(2)
     expect(second.evidence).toContain("Invalid independent review report")
@@ -119,9 +119,9 @@ test("malformed independent reviews exhaust the review budget instead of looping
   })
   const { signal } = new AbortController()
   try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review", done: false })
-    const progress = await repair.advance("", signal)
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review", done: false })
+    const progress = await repair.advance(signal)
     expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
     expect(progress.evidence).toContain("Independent review budget exhausted")
   } finally {
@@ -141,7 +141,7 @@ test("a format correction that changes the repository is still the role's failur
   })
   const repair = repairDriverOver(root, sessions)
   try {
-    const progress = await repair.advance("", new AbortController().signal)
+    const progress = await repair.advance(new AbortController().signal)
     expect(progress.stage).toBe("architect")
     expect(progress.evidence).toContain(
       "Role execution failed: Report format correction changed the repository",
@@ -158,34 +158,11 @@ test("a repository change between repair and review is rejected before any revie
   const repair = repairDriverOver(root, sessions)
   const { signal } = new AbortController()
   try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
+    expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
     await writeFile(join(root, "drift.txt"), "changed after repair\n")
-    const progress = await repair.advance("", signal)
+    const progress = await repair.advance(signal)
     expect(progress.done).toBe(false)
     expect(progress.evidence).toContain("Repository changed after repair; re-establish")
-    expect(sessions.create).toHaveBeenCalledTimes(1)
-  } finally {
-    await repair.dispose()
-  }
-})
-
-test("an escalation at the architect pass ceiling exhausts the repair budget", async () => {
-  const { root } = await repository()
-  const sessions = repairSessionHarness(root)
-  sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
-  const repair = repairDriverOver(root, sessions, {
-    ...parseFactoryConfig(""),
-    integrationReviewIterations: 1,
-  })
-  const { signal } = new AbortController()
-  try {
-    expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-    expect(await repair.escalate("Take over directly", signal)).toMatchObject({
-      stage: "architect",
-    })
-    const progress = await repair.advance("", signal)
-    expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
-    expect(progress.evidence).toContain("Architect repair/review budget exhausted")
     expect(sessions.create).toHaveBeenCalledTimes(1)
   } finally {
     await repair.dispose()
@@ -204,7 +181,7 @@ test("an abort after a role session spawns is the turn's error and the session i
   })
   const repair = repairDriverOver(root, sessions)
   try {
-    await expect(repair.advance("", controller.signal)).rejects.toBe(stop)
+    await expect(repair.advance(controller.signal)).rejects.toBe(stop)
     expect(sessions.prompt).not.toHaveBeenCalled()
     expect(sessions.interrupt.mock.calls.map(([input]) => input.sessionID)).toEqual([
       "repair-child",
@@ -229,16 +206,16 @@ test("a repair architect's shell keeps the toolchains the repair's targets decla
       clearEnvironment: () => Promise.resolve(),
     },
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair the targeted plan",
     config: parseFactoryConfig(""),
-    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    models: { architect: "test/main#high" },
     turns: { retries: 0, backoffMs: 0 },
     requiredTargets: [],
     toolchains: ["bun", "git"],
   })
   try {
-    await repair.advance("", new AbortController().signal)
+    await repair.advance(new AbortController().signal)
     expect(variables.length).toBeGreaterThan(0)
     expect(variables[0]?.[ROLE_TOOLCHAINS_VARIABLE]).toBe(["bun", "git"].join(delimiter))
   } finally {
@@ -265,9 +242,8 @@ test("a host-driven repair reports each pass for the target's card", async () =>
     models: { architect: "test/main#high" },
     turns: { retries: 0, backoffMs: 0 },
     requiredTargets: ["0001-plan"],
-    drivesStages: true,
     reportStage: (stage, note) => stages.push(`${stage}: ${note}`),
   })
-  await repair.advance("", signal)
+  await repair.advance(signal)
   expect(stages).toEqual(["repair: pass 1"])
 })

@@ -35,8 +35,6 @@ setDefaultTimeout(E2E_TEST_TIMEOUT_MS)
 const scratch = scratchDirectories("claude-host-stages-")
 /** The fixture plan's first task. */
 const FIRST_TASK = "add-math-functions"
-/** The title every coordinator session would carry, for either a task or a repair. */
-const COORDINATOR_TITLE = /orchestrator/iu
 /** Polls of the role answer loop, a bound well past the test timeout. */
 const ANSWER_TICKS = 20_000
 const ANSWER_TICK_MS = 10
@@ -94,7 +92,7 @@ function roleTitles(h: Harness): string[] {
   return h.processes.flatMap((fake) => fake.started.map((spec) => spec.title))
 }
 
-test("/makina-implement lands a plan on the second host with no coordinator and no task tool", async () => {
+test("/makina-implement lands a plan on the second host through the developer and reviewer of each task", async () => {
   const root = await buildRepo("second-host-implement", "true")
   const { h, unload } = await loadedEngine(root)
   try {
@@ -111,8 +109,6 @@ test("/makina-implement lands a plan on the second host with no coordinator and 
     const titles = roleTitles(h)
     expect(titles.some((title) => title.startsWith("Developer: 0101"))).toBe(true)
     expect(titles.some((title) => title.startsWith("Reviewer: 0101"))).toBe(true)
-    expect(titles.filter((title) => COORDINATOR_TITLE.test(title))).toEqual([])
-    expect(h.offered.flat()).not.toContain("task")
     // The engine's own listener heard the run: the card of a landed task reads done.
     const live = planFixture({
       slug: PLAN_SLUG,
@@ -127,7 +123,7 @@ test("/makina-implement lands a plan on the second host with no coordinator and 
   }
 })
 
-test("/makina-repair on the second host starts its architect directly, with no repair coordinator", async () => {
+test("/makina-repair on the second host starts its architect directly, as its only role session", async () => {
   const root = await buildRepo("second-host-repair", "true")
   const { h, unload } = await loadedEngine(root)
   try {

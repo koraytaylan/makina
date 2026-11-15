@@ -6,12 +6,13 @@ import { acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { PARENT_ID_KEY } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
 import type { MakinaHost } from "../src/pluginContract.ts"
 import { REPORT_FRAME } from "../src/sessionActivity.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
+import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import { completeReport } from "./developerReport.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
@@ -70,8 +71,7 @@ async function directInstance(
 test("a direct implementation start returns once admitted and the run reports when it settles", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { direct, tools } = await directInstance(neutralView(api), root)
-  api.taskTool = tools.get("task")
+  const { direct } = await directInstance(neutralView(api), root)
   const started = await direct.startImplementation({ sessionId: "parent", plan: "1" })
   expect(started.failed).toBeUndefined()
   expect(started.started).toBe(true)
@@ -193,24 +193,17 @@ test("a failed direct binding removes the installed tools and fails the setup", 
   expect(tools.size).toBe(0)
 })
 
-const HOST_DRIVEN = { toolCalling: "direct", drivesStages: true } as const
-const TASK_ORCHESTRATOR_TITLE = "Task orchestrator"
+const DIRECT_CALLING = { toolCalling: "direct" } as const
 
-/** Role children a host that drives its stages must never create: coordinators, or any child off the conversation. */
+/** Role children the host must never create: any child off the conversation. */
 function strayRoles(api: CommandSessions): Record<string, unknown>[] {
-  return api.children.filter(
-    (child) =>
-      child.parentID !== "parent" ||
-      [TASK_ORCHESTRATOR_TITLE, REPAIR_ORCHESTRATOR_TITLE].some((title) =>
-        String(child.title).startsWith(title),
-      ),
-  )
+  return api.children.filter((child) => child[PARENT_ID_KEY] !== "parent")
 }
 
-test("a host that drives its stages implements a plan with no coordinator and no task tool call", async () => {
+test("a direct-calling host implements a plan with every role parented on the conversation", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { direct } = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  const { direct } = await directInstance(neutralView(api), root, DIRECT_CALLING)
   const started = await direct.startImplementation({ sessionId: "parent", plan: "1" })
   expect(started.started).toBe(true)
   await api.waitForReportContaining("completed: plan 0001-result")
@@ -218,10 +211,10 @@ test("a host that drives its stages implements a plan with no coordinator and no
   expect(strayRoles(api)).toEqual([])
 })
 
-test("a host that drives its stages resumes an unloaded run with no coordinator", async () => {
+test("a direct-calling host resumes an unloaded run and reports its stages", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const first = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  const first = await directInstance(neutralView(api), root, DIRECT_CALLING)
   api.onDevelop = unloadFixtureRun
   await first.direct.startImplementation({ sessionId: "parent", plan: "1" })
   expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) !== undefined)).toBe(true)
@@ -229,7 +222,7 @@ test("a host that drives its stages resumes an unloaded run with no coordinator"
   api.onDevelop = undefined
   const stages: string[] = []
   await directInstance(neutralView(api), root, {
-    ...HOST_DRIVEN,
+    ...DIRECT_CALLING,
     onTaskStage: (event) => stages.push(event.stage),
   })
   await api.waitForReportContaining("completed: plan 0001-result")
@@ -237,10 +230,10 @@ test("a host that drives its stages resumes an unloaded run with no coordinator"
   expect(stages).toEqual(expect.arrayContaining(["setup", "develop", "teardown", "done"]))
 })
 
-test("a host that drives its stages repairs with no coordinator and reports the verified outcome", async () => {
+test("a direct-calling host repairs with every role parented on the conversation and reports the verified outcome", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { direct } = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  const { direct } = await directInstance(neutralView(api), root, DIRECT_CALLING)
   api.repairWorker = (role) => {
     if (role === "reviewer") {
       return Promise.resolve(

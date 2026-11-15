@@ -14,7 +14,7 @@ import { anchorFailureNotice } from "../src/opencode/plugin.ts"
 import type { RepairEnd, RunDependencies } from "../src/pluginContract.ts"
 import type { PluginLifetime } from "../src/pluginLifetime.ts"
 import { repairEnd } from "../src/pluginSelfRepair.ts"
-import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
+import { CommandSessions, REPAIR_ARCHITECT_TITLE, RESULT_SLUG } from "./commandSessions.ts"
 import { completeReport } from "./developerReport.ts"
 import {
   cleanUpCommandFixtures,
@@ -70,10 +70,14 @@ test("a run that settles failed is repaired automatically in its conversation un
   expect(report).toContain("Makina factory report for docs/plans/0001-result:")
   expect(report).toContain("failed:")
   expect(repairs).toBe(1)
-  const repair = api.children.find((child) => String(child.title).startsWith("Repair orchestrator"))
-  expect(repair?.parentID).toBe("parent")
-  // The anchor held the location through the repair and was released only after it.
-  expect(api.removedAnchors).toEqual(["anchor-1"])
+  const repair = api.children.find((child) =>
+    String(child.title).startsWith(REPAIR_ARCHITECT_TITLE),
+  )
+  // The repair's roles hang under the run's anchor, whose held turn no completion notice wakes.
+  expect(repair?.parentID).toBe("anchor-1")
+  // The anchor held the location through the repair, was released only after it, and is kept.
+  expect(api.anchorInterrupts).toEqual(["anchor-1"])
+  expect(api.removedAnchors).toEqual([])
 })
 
 test("a repair that spent its budget stops the run for good, and no later load repairs it again", async () => {
@@ -272,7 +276,7 @@ test("a failed run is repaired automatically, resumed, and reported once, when i
   // The failure was repaired rather than reported; only the completed run is.
   expect(factoryReports(api)).toEqual([report])
   expect(
-    api.children.filter((child) => String(child.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)),
+    api.children.filter((child) => String(child.title).startsWith(REPAIR_ARCHITECT_TITLE)),
   ).toHaveLength(1)
   expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
     "status: completed",

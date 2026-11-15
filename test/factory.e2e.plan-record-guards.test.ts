@@ -1,16 +1,11 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { gitOk, shortOid } from "../src/git.ts"
-import {
-  ORCHESTRATOR_WORKTREE,
-  PLAN_RECORD_PATH,
-  REQUIRED_DELEGATE,
-  registerFactoryE2eHooks,
-} from "./factoryE2eFixtures.ts"
+import { PLAN_RECORD_PATH, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 import { SHOW_UNTRACKED_FILES_KEY } from "./factoryE2eTaskHelpers.ts"
@@ -39,21 +34,21 @@ test.each([
 )
 
 test("task edits between accepted review and landing cannot bypass verification", async () => {
-  const h = await harness("late-task-edit", "true", {
-    orchestrate: async ({ prompt }) => {
-      if (prompt.includes("# Current stage\nland")) {
-        const worktree = ORCHESTRATOR_WORKTREE.exec(prompt)?.[1]
-        if (!worktree) {
-          throw new Error("Missing task worktree in orchestration fixture")
-        }
-        await writeFile(join(worktree, "src/mathmod.ts"), "late unverified edit\n")
-      }
-      return JSON.stringify({ role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer" })
-    },
-    develop: DEVELOP,
-    review: ACCEPT,
+  const h = await harness("late-task-edit", "true", { develop: DEVELOP, review: ACCEPT })
+  // The edit lands after the review's own guard proved the checkout, as the landing begins.
+  const runState = await import("../src/taskRunState.ts")
+  const original = runState.assertOwnedTaskBranch
+  const spy = spyOn(runState, "assertOwnedTaskBranch").mockImplementation((context, action) => {
+    if (action === "land the task") {
+      writeFileSync(join(context.worktree, "src/mathmod.ts"), "late unverified edit\n")
+    }
+    return original(context, action)
   })
-  expect(await h.run()).toContain("Task checkout changed after review")
+  try {
+    expect(await h.run()).toContain("Task checkout changed after review")
+  } finally {
+    spy.mockRestore()
+  }
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
 

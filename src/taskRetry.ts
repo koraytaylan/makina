@@ -8,6 +8,7 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { developerFailurePacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { amendTaskPlan } from "./taskAmendment.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { failTask } from "./taskFailure.ts"
 import {
   consultationAvailable,
@@ -15,7 +16,6 @@ import {
   recordConsultation,
   retryAfterConsultation,
 } from "./taskFailureConsult.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import {
   failureHistoryPacket,
   rethrowIfStopping,
@@ -61,7 +61,7 @@ function rerouteTask(
   return retryTaskImplementation(state, "develop", reroute.evidence)
 }
 
-/** Append one failed implementation attempt, with its instructions, report and host evidence, to the task's durable history. */
+/** Append one failed implementation attempt, with its report and host evidence, to the task's durable history. */
 function recordDeveloperFailure(
   tstate: TaskCheckpoint,
   stage: DeveloperFailure["stage"],
@@ -70,7 +70,6 @@ function recordDeveloperFailure(
   const failures = tstate.developerFailures ?? []
   failures.push({
     stage,
-    instructions: tstate.implementation?.instructions ?? "",
     report: tstate.implementation?.report || NO_IMPLEMENTATION_REPLY,
     evidence,
   })
@@ -95,7 +94,7 @@ async function escalateTaskBlocker(
   }: Pick<WorkerReroute, "planBlocker" | "stalled"> & { consult?: boolean } = {},
 ): Promise<TaskProgress> {
   const { context } = state
-  const { deps, tstate } = context
+  const { tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     if (planBlocker) {
@@ -121,7 +120,7 @@ async function escalateTaskBlocker(
   await enterTaskStage(state, "architect")
   return taskProgress(
     state,
-    `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate, deps)}`,
+    `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate)}`,
   )
 }
 
@@ -143,7 +142,7 @@ async function collectFailureDiagnosis(
     const reply = await promptAndExtract(
       deps.api,
       developerSessionId,
-      developerFailurePacket(evidence, deps),
+      developerFailurePacket(evidence),
       taskTurnOptions(deps, implementationRole(context)),
     )
     const report = parseDeveloperReport(reply)
@@ -169,7 +168,7 @@ async function failStalledTask(state: TaskDriveState, evidence: string): Promise
   return terminalTaskProgress(
     await failTask(
       context,
-      `No further architect was started: ${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+      `No further architect was started: ${evidence}\n${failureHistoryPacket(tstate)}`,
     ),
   )
 }
@@ -207,9 +206,9 @@ async function retryTaskImplementation(
   let decision: string
   if (tstate.architectTakenOver) {
     decision =
-      "Developer retry budget exhausted; advance to let the architect implement this task itself with the entire failure history."
+      "Developer retry budget exhausted; the architect implements this task itself with the entire failure history."
   } else {
-    decision = `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries}; include the failure reason and a corrective direction in your next instructions.`
+    decision = `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries} with the entire failure history.`
   }
   deps.log(`task ${context.task.id}: ${decision}`)
   let choice5: "develop" | "architect"
@@ -219,7 +218,7 @@ async function retryTaskImplementation(
     choice5 = "develop"
   }
   await enterTaskStage(state, choice5)
-  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate, deps)}`)
+  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
 }
 
 function developerBudgetExhausted(context: TaskRunContext): boolean {
@@ -258,14 +257,14 @@ async function retryArchitect(
     await returnToArchitect(state)
     return taskProgress(
       state,
-      `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate, deps)}`,
+      `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
     )
   }
   await saveCheckpoint(deps.root, checkpoint)
   return terminalTaskProgress(
     await failTask(
       context,
-      `Architect takeover failed at ${stage}: ${openClasses(tstate)}\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+      `Architect takeover failed at ${stage}: ${openClasses(tstate)}\n${evidence}\n${failureHistoryPacket(tstate)}`,
     ),
   )
 }
@@ -296,14 +295,14 @@ async function retryAssignedArchitect(
     return terminalTaskProgress(
       await failTask(
         context,
-        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate)}`,
       ),
     )
   }
   await returnToArchitect(state)
   return taskProgress(
     state,
-    `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate, deps)}`,
+    `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
   )
 }
 

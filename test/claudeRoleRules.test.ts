@@ -67,7 +67,7 @@ function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
 /** A tool the role MCP server contributes, spelled through the production server name. */
 const roleTool = (tool: string): string => mcpToolName(MAKINA_MCP_SERVER, tool)
 
-test("a developer's rules allow its file tools and verify, never Bash, delegation or task", () => {
+test("a developer's rules allow its file tools and verify, never Bash or delegation", () => {
   const { allowedTools, disallowedTools } = roleFlags(developerSpec())
   expect(allowedTools).toEqual(
     expect.arrayContaining([
@@ -80,9 +80,9 @@ test("a developer's rules allow its file tools and verify, never Bash, delegatio
       roleTool("verify"),
     ]),
   )
-  expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task", roleTool("task")]))
+  expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task"]))
   expect(disallowedTools).toEqual(
-    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents", roleTool("task")]),
+    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents"]),
   )
 })
 
@@ -108,7 +108,6 @@ test("a read-only architect keeps shell and verification but loses edits, delega
       roleTool("implement"),
       roleTool("plan"),
       roleTool("config"),
-      roleTool("task"),
     ]),
   )
 })

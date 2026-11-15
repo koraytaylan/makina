@@ -35,7 +35,7 @@ export const PLAIN_ARCHITECTURE =
 /** The baseline preflight an implementation-ready plan declares, matching {@link READY_ARCHITECTURE}. */
 export const READY_PREFLIGHT = 'preflight_checks: [{name: baseline, command: "git diff --check"}]\n'
 
-export const EXPECTED_ROLE_CHILDREN = 3
+export const EXPECTED_ROLE_CHILDREN = 2
 export const AUTO_RESUME_POLLS = 200
 export const AUTO_RESUME_POLL_MS = 25
 /** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
@@ -142,10 +142,6 @@ export async function command(
   const stop = commands.get(STOP_PLAN_COMMAND_TEXT.name)
   if (!stop) {
     throw new Error("stop command missing")
-  }
-  api.taskTool = tools.get("task")
-  if (!api.taskTool) {
-    throw new Error("task tool missing")
   }
   return { command: selected, tool, stop, dispose, commands, tools, shell: hooks.shell }
 }

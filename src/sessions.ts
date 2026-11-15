@@ -1,12 +1,12 @@
 /**
- * Session helpers for orchestrator-owned commands and isolated factory roles.
+ * Session helpers for the commands a chat starts and the isolated factory roles.
  *
  * The chat-side contract of every makina command: planning uses the invoking
- * chat as orchestrator, repair uses a visible coordinator child, and the invoking
- * session coordinates factory control; implementation work runs in task-orchestrator children,
- * which delegate to nested role children pinned to a model override or the
- * main chat's selection.
- * Synthetic milestones do not wake the orchestrator, and completed children
+ * chat as its orchestrator, and the invoking session starts repairs and
+ * implementation runs. The host drives every repair and task stage itself, in
+ * role children of the invoking session pinned to a model override or the main
+ * chat's selection.
+ * Synthetic milestones do not wake the invoking chat's model, and completed children
  * retain their transcripts; the host-owned implement tool returns once the
  * background run is admitted, and the verified final report is later delivered
  * to the invoking conversation as a REPORT_FRAME relay prompt through
@@ -103,7 +103,14 @@ interface SessionApi {
   ownsCompactedTurn?: (input: { [SESSION_ID_FIELD]: string; [PROMPT_ID_KEY]: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */
   foreignAdmission?: SessionApi["ownsCompactedTurn"]
-  /** Record a visible milestone without waking the orchestrator's model loop. */
+  /**
+   * The session a role spawned for the conversation `sessionId` is made a child of, and the one
+   * told of that role's start, result and finish. A host that tells a conversation of every
+   * child's completion, which wakes its model, names a model-silent session of the run here;
+   * absent or undefined, the conversation itself is the parent.
+   */
+  roleParent?: (sessionId: string) => string | undefined
+  /** Record a visible milestone without waking the invoking chat's model loop. */
   synthetic?: (
     input: {
       [SESSION_ID_FIELD]: string
@@ -144,7 +151,7 @@ interface SpawnOptions {
    * session is resolved by the host to an arbitrary catalog default the
    * caller never chose, so every spawn must carry an explicit model — the
    * role's configured override, or the invoking chat's selected model
-   * including its variant (the orchestrator and roles without an override).
+   * including its variant (a role without an override).
    */
   model: string
   /** Optional user-facing startup notice; the host still supplies child and model metadata. */
@@ -182,10 +189,9 @@ interface PromptOptions {
   signal?: AbortSignal
   /**
    * Wall-clock bound for the whole prompt, retries included; expiry interrupts the session and
-   * fails the turn terminally. Defaults to {@link ROLE_TURN_LIMIT_MS}; `null` lifts it for a
-   * coordinator whose turn legitimately spans its entire task.
+   * fails the turn terminally. Defaults to {@link ROLE_TURN_LIMIT_MS}.
    */
-  turnLimitMs?: number | null
+  turnLimitMs?: number
   /** Receives the tokens each turn's new messages report, once per message even across retries. */
   onUsage?: (tokens: TokenTotals) => void
 }

@@ -38,7 +38,6 @@ test("malformed completion is corrected once in the same architect session witho
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
   ])
@@ -52,7 +51,7 @@ test("persistent invalid reports stop after one format correction instead of thr
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Invalid repair report")
   expect(result.error).toContain("The single format correction did not produce a valid report.")
-  expect(h.create.mock.calls).toHaveLength(2)
+  expect(h.create.mock.calls).toHaveLength(1)
   expect(h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-role-1")).toHaveLength(
     2,
   )
@@ -93,7 +92,7 @@ test.each([true, false])(
     })
     await h.invoke()
     expect(JSON.parse((await h.feedback()).content).ok).toBe(lossless)
-    expect(h.create.mock.calls).toHaveLength((lossless && EXPECTED_ROLE_TURNS) || 2)
+    expect(h.create.mock.calls).toHaveLength((lossless && EXPECTED_ROLE_TURNS) || 1)
   },
 )
 
@@ -148,7 +147,7 @@ test.each([
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Invalid repair report")
   expect(turns).toBe(2)
-  expect(h.create).toHaveBeenCalledTimes(2)
+  expect(h.create).toHaveBeenCalledTimes(1)
 })
 
 test("an architect format correction may serialize attempted records without fabricating evidence", async () => {

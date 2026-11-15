@@ -132,7 +132,6 @@ function implementationChecks(context: TaskRunContext, role: "developer" | "arch
 
 /** What one implementation turn adds to its packet: the guidance, a session title's suffix and a stage note. */
 interface DevelopOptions {
-  readonly instructions?: string
   readonly titleSuffix?: string
   readonly note?: string
   /** What the turn starts from; a conflict resolution's merge has no such state to name. */
@@ -182,7 +181,7 @@ function spawnImplementationSession(
 async function developTask(
   context: TaskRunContext,
   prompt: string,
-  { instructions = "", titleSuffix, note, workAtStart }: DevelopOptions = {},
+  { titleSuffix, note, workAtStart }: DevelopOptions = {},
 ): Promise<string> {
   const { deps, checkpoint, task, tstate } = context
   const { api, config, invokingSessionID, log, root } = deps
@@ -199,7 +198,7 @@ async function developTask(
     log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
   }
   tstate.stage = stage
-  tstate.implementation = { role, instructions, report: "", workAtStart }
+  tstate.implementation = { role, report: "", workAtStart }
   await saveCheckpoint(root, checkpoint)
   await taskStage(deps, stage, { note: note ?? implementationNote(context), model })
   context.developerSessionId ??= await spawnImplementationSession(context, role, model, titleSuffix)

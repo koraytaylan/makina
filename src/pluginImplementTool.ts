@@ -29,7 +29,7 @@ function implementToolDefinition(dependencies: ImplementDependencies): MakinaToo
   return {
     name: "implement",
     description:
-      "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing. Returns after the background run is admitted; the verified final report is delivered to this conversation when the run settles, so a tool or session interruption does not discard landed work or require restarting the run.",
+      "Execute or resume the requested Makina plan through the host-owned factory: host-driven task stages, isolated role agents, gates, reviews, and safe landing. Returns after the background run is admitted; the verified final report is delivered to this conversation when the run settles, so a tool or session interruption does not discard landed work or require restarting the run.",
     input: {
       type: "object",
       properties: {
@@ -87,7 +87,6 @@ async function implementTool(
         root,
         [INVOKING_SESSION_ID_KEY]: execution.sessionID,
         toolCalling: dependencies.toolCalling,
-        drivesStages: dependencies.drivesStages,
         onTaskStage: dependencies.onTaskStage,
       },
       input.plan.trim(),
@@ -211,7 +210,7 @@ function repairingStart(planPath: string, message: string): MakinaToolResult {
 /**
  * A pre-admission outcome the factory returned rather than threw. A structural
  * refusal reads exactly like a thrown one, so the same kind of refusal never
- * reaches the coordinator in two shapes; any other outcome (a safe stop before
+ * reaches the invoking chat in two shapes; any other outcome (a safe stop before
  * admission) keeps the plan's report frame.
  */
 function refusedStart(

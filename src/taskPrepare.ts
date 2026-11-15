@@ -54,9 +54,6 @@ async function setupFailure(
   step: string,
   error: unknown,
 ): Promise<unknown> {
-  if (!deps.drivesStages) {
-    return error
-  }
   const cause = errorMessage(error)
   const named = `setup: ${step}: ${refusalReason(cause)}`
   let stage = "failed"

@@ -138,7 +138,7 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
       return "Looks fine to me."
     },
   })
-  // Task-scoped milestones address the coordinator, whose inbox the role API keeps quiet.
+  // Every milestone the run publishes, recorded as it is sent.
   const activityModule = await import("../src/sessionActivity.ts")
   const original = activityModule.roleMilestone
   const milestones: string[] = []

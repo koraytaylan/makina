@@ -12,10 +12,7 @@ import { parseVerdict } from "./verdict.ts"
 const INVALID_REPAIR_REPORT =
   "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics, with none missing or contradictory."
 
-function reportFormatIssue(
-  role: Exclude<RepairRole, "orchestrator">,
-  reply: string,
-): string | undefined {
+function reportFormatIssue(role: RepairRole, reply: string): string | undefined {
   if (role === "architect") {
     if (parseDeveloperReport(reply)) {
       return undefined

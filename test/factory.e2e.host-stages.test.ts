@@ -1,4 +1,4 @@
-/** A whole run whose host drives its stages: no coordinator session, the same budgets, recovery and stops. */
+/** A whole run under the host's stage drive: its stage reports, budgets, recovery and stops. */
 import { expect, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
@@ -18,18 +18,16 @@ registerFactoryE2eHooks()
 
 const PLAN = "0001-add-math-module"
 const FIRST_TASK = "add-math-functions"
-const COORDINATOR_TITLE = "Task orchestrator"
 const INVOKING_CHAT = "fake-parent"
-const ORCHESTRATOR_MODEL = "test/orchestrator-model"
+const RETIRED_MODEL = "test/orchestrator-model"
 /** The stages no role works, which the stage tests here leave out; the card tests pin them. */
 const SCRIPTED_STAGES: ReadonlySet<string> = new Set(["queued", "setup", "teardown"])
 
-/** A harness run as a host that drives its stages, collecting its stage reports. */
+/** A harness run that collects its stage reports. */
 async function hostDriven(name: string, script: Script, configText?: string) {
   const events: TaskStageEvent[] = []
   const h = await harness(name, "true", script, {
     configText,
-    drivesStages: true,
     onTaskStage: (event) => events.push(event),
   })
   const stagesOf = (task: string) =>
@@ -42,7 +40,7 @@ async function hostDriven(name: string, script: Script, configText?: string) {
 }
 
 test(
-  "a run whose host drives its stages lands every task with no coordinator session",
+  "a run lands every task through the host's stages, every role parented on the invoking chat",
   async () => {
     const run = await hostDriven("host-stages", {
       develop: DEVELOP,
@@ -51,19 +49,17 @@ test(
     const { h } = run
     expect(await h.run()).toStartWith("completed:")
     const titles = h.api.created.map((entry) => String(entry.title))
-    expect(titles.filter((title) => title.startsWith(COORDINATOR_TITLE))).toEqual([])
     expect(titles.some((title) => title.startsWith("Developer: 0101"))).toBe(true)
     expect(h.api.created.every((entry) => entry.parentID === INVOKING_CHAT)).toBe(true)
-    expect(h.api.prompts.filter((text) => text.includes("orchestrator instructions"))).toEqual([])
     expect(run.stagesOf(FIRST_TASK)).toEqual(["develop", "gate", "review", "land", "done"])
     expect(run.events.find((event) => event.stage === "develop")).toEqual({
+      root: h.root,
       plan: PLAN,
       task: FIRST_TASK,
       stage: "develop",
       model: expect.any(String),
       at: expect.any(Number),
     })
-    expect((await run.taskState())?.orchestratorSessionID).toBeUndefined()
     const milestones = run.milestones()
     expect(milestones).toContain(`Task ${FIRST_TASK}: review.`)
     expect(milestones.filter((text) => text.startsWith(`Task ${FIRST_TASK} done: `))).toHaveLength(
@@ -71,13 +67,13 @@ test(
     )
     const [models] = milestones.filter((text) => text.startsWith("Models: "))
     expect(models).toStartWith("Models: developer ")
-    expect(models).not.toContain("orchestrator")
+    expect(models).not.toContain(RETIRED_MODEL)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a run with no coordinator never resolves or looks up its configured orchestrator model",
+  "a run never looks up the model of a retired [models].orchestrator key",
   async () => {
     const lookups: string[] = []
     const h = await harness(
@@ -86,39 +82,20 @@ test(
       { develop: DEVELOP, review: ACCEPT },
       {
         configText: MODELS_ALL,
-        drivesStages: true,
         modelExists: (model) => {
           lookups.push(model)
-          return Promise.resolve(model !== ORCHESTRATOR_MODEL)
+          return Promise.resolve(model !== RETIRED_MODEL)
         },
       },
     )
     expect(await h.run()).toStartWith("completed:")
-    expect(lookups).not.toContain(ORCHESTRATOR_MODEL)
+    expect(lookups).not.toContain(RETIRED_MODEL)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a run whose host does not drive its stages keeps its coordinator and reports no stage",
-  async () => {
-    const events: TaskStageEvent[] = []
-    const h = await harness(
-      "coordinator-stages",
-      "true",
-      { develop: DEVELOP, review: ACCEPT },
-      { onTaskStage: (event) => events.push(event) },
-    )
-    expect(await h.run()).toStartWith("completed:")
-    const titles = h.api.created.map((entry) => String(entry.title))
-    expect(titles.some((title) => title.startsWith(COORDINATOR_TITLE))).toBe(true)
-    expect(events).toEqual([])
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a stop during a host-driven stage keeps its stage and budgets, and the run resumes",
+  "a stop during a stage keeps its stage and budgets, and the run resumes",
   async () => {
     let developers = 0
     const run = await hostDriven("host-stages-stop", {
@@ -173,7 +150,7 @@ test(
 )
 
 test(
-  "a fresh developer retry receives the failure history and no orchestrator direction",
+  "a fresh developer retry receives the failure history",
   async () => {
     let developers = 0
     const run = await hostDriven("host-stages-retry", {
@@ -189,14 +166,13 @@ test(
     expect(await run.h.run()).toStartWith("completed:")
     const retry = run.h.api.prompts.find((text) => text.includes("# Failed implementation history"))
     expect(retry).toContain("did not return a valid report")
-    expect(retry).not.toContain("rchestrator instructions")
     expect((await run.taskState())?.developerFailureCount).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a plan amendment and a task's failure report name no orchestrator direction with no coordinator",
+  "a plan amendment receives the failed implementation history of a task that fails",
   async () => {
     const blocked = () => planBlockerReport("Contract blocks it", ["Read it"], ["gate A vs B"])
     const amendments: string[] = []
@@ -210,15 +186,13 @@ test(
     })
     const outcome = await run.h.run()
     expect(outcome).toStartWith("failed:")
-    expect(outcome).not.toContain("Orchestrator instructions")
     expect(amendments[0]).toContain("# Failed implementation history")
-    expect(amendments[0]).not.toContain("Orchestrator instructions")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a failed host-driven task reports its stage once and publishes one failure milestone",
+  "a failed task reports its stage once and publishes one failure milestone",
   async () => {
     const blocked = () => failedReport("Cannot be built", ["Tried"], ["proof: exit 1"])
     const run = await hostDriven(
@@ -238,7 +212,7 @@ test(
 )
 
 test(
-  "an escalated plan blocker still reaches its architect with no coordinator",
+  "an escalated plan blocker reaches its architect",
   async () => {
     const run = await hostDriven("host-stages-blocker", {
       develop: () => planBlockerReport("Criteria contradict", ["Read the plan"], ["gate A vs B"]),
@@ -260,7 +234,6 @@ test(
       "true",
       { develop: DEVELOP, review: ACCEPT },
       {
-        drivesStages: true,
         onTaskStage: () => {
           throw new Error("board unavailable")
         },

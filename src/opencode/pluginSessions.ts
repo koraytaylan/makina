@@ -24,10 +24,18 @@ const ADAPTER_CLEANUP_LABEL = "makina session adapter"
 /** Adapt native sessions using supported tool/shell hooks; native SessionDomain has no environment setter. */
 async function pluginSessions(context: PluginContext): Promise<{
   api: OpenCodeSessionApi
+  /**
+   * Names a held session as a parent of the roles of the runs a conversation started, and
+   * returns what forgets it. OpenCode tells a parent of every child's completion and that wakes
+   * its model, so a run's roles hang under a run's own anchor, which never sends a request. A
+   * conversation with several live runs keeps each one's anchor; a role takes the newest.
+   */
+  holdRoleParent: (conversationId: string, anchorId: string) => () => void
   dispose: () => Promise<void>
 }> {
   const registry = environmentRegistry()
   const owner = Symbol("makina-plugin-session-owner")
+  const roleParents = new Map<string, string[]>()
   const shell = await context.shell.hook("create.before", (event) => {
     const role = registry.execution.getStore()
     if (!role) {
@@ -55,7 +63,18 @@ async function pluginSessions(context: PluginContext): Promise<{
   try {
     const tools = await registerToolHooks(context, registry)
     return {
-      api: sessionAdapter(context, registry, owner),
+      api: sessionAdapter(context, registry, { owner, roleParents }),
+      holdRoleParent: (conversationId, anchorId) => {
+        roleParents.set(conversationId, [...(roleParents.get(conversationId) ?? []), anchorId])
+        return () => {
+          const kept = (roleParents.get(conversationId) ?? []).filter((id) => id !== anchorId)
+          if (kept.length === 0) {
+            roleParents.delete(conversationId)
+          } else {
+            roleParents.set(conversationId, kept)
+          }
+        }
+      },
       dispose: () =>
         disposeInOrder(
           [
@@ -103,7 +122,7 @@ async function registerToolHooks(context: PluginContext, registry: EnvironmentRe
 function sessionAdapter(
   context: PluginContext,
   registry: EnvironmentRegistry,
-  owner: symbol,
+  { owner, roleParents }: { owner: symbol; roleParents: ReadonlyMap<string, readonly string[]> },
 ): OpenCodeSessionApi {
   const members = new Map<PropertyKey, unknown>([
     ...Object.entries(neutralSessionMembers(context.session)),
@@ -123,6 +142,9 @@ function sessionAdapter(
       }
       if (key === "foreignAdmission") {
         return foreignAdmission(registry)
+      }
+      if (key === "roleParent") {
+        return (sessionId: string) => roleParents.get(sessionId)?.at(-1)
       }
       if (key === "holdExecution") {
         return (input: { [SESSION_ID_FIELD]: string }) =>

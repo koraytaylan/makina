@@ -37,7 +37,6 @@ function chatWorkflows(host: MakinaHost, log: Log) {
       api: host.sessions.api,
       modelExists: host.modelExists,
       toolCalling: toolCallingOf(host),
-      drivesStages: host.drivesStages,
       onTaskStage: host.onTaskStage,
     },
     tracking,
@@ -78,7 +77,6 @@ function pluginWorkflows(
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
     toolCalling: toolCallingOf(host),
-    drivesStages: host.drivesStages,
     onTaskStage: host.onTaskStage,
   }
 }

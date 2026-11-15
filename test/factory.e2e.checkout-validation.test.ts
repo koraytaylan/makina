@@ -76,7 +76,7 @@ test(
     const strayHead = (await sh(h.root, "git rev-parse stray")).output.trim()
     const report = await h.run().catch((error: unknown) => String(error))
     expect(report).toContain(
-      `refused: task add-math-functions checkout ${stray} is on branch stray, not its owned branch makina/0001-add-math-module/add-math-functions; refusing to resume the task; stopped-run recovery is required before the run can continue`,
+      `refused: task add-math-functions setup: worktree: task add-math-functions checkout ${stray} is on branch stray, not its owned branch makina/0001-add-math-module/add-math-functions; refusing to resume the task; stopped-run recovery is required before the run can continue`,
     )
     // Nothing was claimed or committed on the foreign branch.
     expect((await sh(h.root, "git rev-parse stray")).output.trim()).toBe(strayHead)

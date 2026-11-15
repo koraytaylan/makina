@@ -52,12 +52,15 @@ function workPhase(plan: DashboardPlan, activity: FactoryActivity, now: number):
   }
 }
 
-/** The phase of a run under automatic repair: how long, and the blocker being repaired. */
-function repairPhase(plan: DashboardPlan, now: number): RunPhase {
+/** The phase of a run under automatic repair: how long, what the repair is on, and the blocker being repaired. */
+function repairPhase(plan: DashboardPlan, now: number, stage: string): RunPhase {
   const detail: string[] = []
   const failedAt = plan.checkpoint?.updatedAt
   if (failedAt !== undefined) {
     detail.push(`repairing for ${formatDuration(now - failedAt)}; the run resumes by itself`)
+  }
+  if (stage !== "") {
+    detail.push(stage)
   }
   const blocker = plan.checkpoint?.failureReason
   if (blocker !== undefined) {
@@ -70,16 +73,18 @@ function repairPhase(plan: DashboardPlan, now: number): RunPhase {
  * The host phase of `plan`'s live run, or undefined while its tasks are the work under
  * way (the task cards show that) and for a run that is not live. `activity` is the
  * run's activity record; it is read only for a run in its integrating phase, because
- * the record outlives the sweep that wrote it.
+ * the record outlives the sweep that wrote it. `repairStage` is what the run's stage record
+ * says its repair is doing, or the empty string.
  */
 function runPhase(
   plan: DashboardPlan,
   activity: FactoryActivity | undefined,
   now: number,
+  repairStage = "",
 ): RunPhase | undefined {
   switch (plan.execution) {
     case "repairing":
-      return repairPhase(plan, now)
+      return repairPhase(plan, now, repairStage)
     case "starting":
       return {
         plan: plan.slug,

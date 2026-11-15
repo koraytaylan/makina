@@ -49,9 +49,6 @@ test(
           .filter((entry) => String(entry.title).startsWith(prefix))
           .map((entry) => JSON.stringify(entry.model)),
       )
-    expect(modelsFor("Task orchestrator:")).toEqual(
-      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" })]),
-    )
     expect(modelsFor("Developer:")).toEqual(
       new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "dev-model" })]),
     )
@@ -98,7 +95,7 @@ test("a fresh run whose base checkout turns dirty after admission logs the defer
   // The admitted run announces its role models before the migration; a user
   // edit landing then must defer the migration, never be swept into it.
   h.api.synthetic = (input) => {
-    if (String(input.text).includes("Models: orchestrator ")) {
+    if (String(input.text).includes("Models: developer ")) {
       writeFileSync(join(h.root, "untracked.txt"), "user data\n")
     }
     h.api.activity.push(input)
@@ -125,7 +122,7 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
     },
   )
   await expect(h.run()).rejects.toThrow(
-    "refused: orchestrator/developer/architect model test/parent-model#high is unavailable; select an available main-chat model or orchestrator/developer/architect override",
+    "refused: developer/architect model test/parent-model#high is unavailable; select an available main-chat model or developer/architect override",
   )
   expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])

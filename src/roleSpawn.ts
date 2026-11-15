@@ -142,7 +142,7 @@ async function prepareRoleSession(
  * `Session.NotFoundError`.
  */
 async function createRoleSession(api: SessionApi, options: SpawnOptions): Promise<{ id: string }> {
-  const parentId = await liveParentId(api, options.parentID)
+  const parentId = await liveParentId(api, api.roleParent?.(options.parentID) ?? options.parentID)
   try {
     return await createChildSession(api, options, parentId)
   } catch (error) {

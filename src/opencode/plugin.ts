@@ -11,12 +11,13 @@ import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { PARENT_ID_KEY } from "../externalKeys.ts"
 import type { ReadinessModelLookup } from "../feasibilityModels.ts"
-import { ignoreRejection } from "../noop.ts"
+import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { startMakina } from "../plugin.ts"
 import type { MakinaHost, MakinaSetupOptions } from "../pluginContract.ts"
 import { notifier } from "../sessionActivity.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
+import { stageRecorder } from "../stageRecord.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { parseModelRef } from "./modelGrammar.ts"
 import { pluginSessions } from "./pluginSessions.ts"
@@ -38,6 +39,8 @@ function openCodeHost(
     },
     modelExists: modelLookup(context),
     stopPlanDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
+    // The TUI draws the run view in its own process, so the stages reach it through each run's record.
+    onTaskStage: stageRecorder(appendDiagnostic),
     registerTools: (tools) =>
       context.tool.transform((editor) => {
         editor.namespace(MAKINA_TOOL_NAMESPACE)
@@ -59,20 +62,32 @@ function openCodeHost(
     keepRunLocationLoaded: ({ invokingSessionID, log, plan, root }) => {
       const { slug, relPath: planPath } = plan
       const notify = notifier(api, invokingSessionID)
-      return startRunStatus(api, {
+      let forgetRoleParent: () => void = noop
+      const release = startRunStatus(api, {
         [PARENT_ID_KEY]: invokingSessionID,
         root,
         slug,
         report: (message) => appendDiagnostic(`run status for ${slug}: ${message}`),
-        onHeld: (sessionId) =>
-          appendDiagnostic(`location anchor ${sessionId} holds the location of ${slug}`),
-        onLost: (message) => appendDiagnostic(`location anchor for ${slug} lost: ${message}`),
+        onHeld: (sessionId) => {
+          // The run's roles hang under its anchor, which no completion notice can wake.
+          forgetRoleParent()
+          forgetRoleParent = sessions.holdRoleParent(invokingSessionID, sessionId)
+          appendDiagnostic(`location anchor ${sessionId} holds the location of ${slug}`)
+        },
+        onLost: (message) => {
+          forgetRoleParent()
+          appendDiagnostic(`location anchor for ${slug} lost: ${message}`)
+        },
         onFailure: (message) => {
           appendDiagnostic(`location anchor for ${slug} failed: ${message}`)
           log(`makina location anchor for ${slug} failed: ${message}`)
           ignoreRejection(notify.notice(anchorFailureNotice(planPath, message)))
         },
       })
+      return async () => {
+        forgetRoleParent()
+        await release()
+      }
     },
   }
 }

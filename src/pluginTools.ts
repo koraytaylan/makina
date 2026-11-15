@@ -1,6 +1,4 @@
-/** Every model-facing tool in registration order, with the planning, repair and task tool definitions. */
-import { errorMessage, isRefusal } from "./errorMessage.ts"
-import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { PLANNING_ACTIONS, type Planning, type PlanningAction } from "./planning.ts"
 import { planToolCallingNote } from "./planningPrompts.ts"
 import { configToolDefinition } from "./pluginConfigTool.ts"
@@ -11,23 +9,17 @@ import { validatePlanToolDefinition } from "./pluginValidateTool.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import type { RepairAgents } from "./repairAgent.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
-import { boundedProgress, executeTaskAction } from "./taskAction.ts"
-import { TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestratorTypes.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** Every model-facing tool, in registration order. */
 function makinaTools(workflows: PluginWorkflows, toolCalling: ToolCalling): MakinaTool[] {
-  const { api, log, planning, repairs, drivesStages } = workflows
+  const { api, log, planning, repairs } = workflows
   const tools = [
     validatePlanToolDefinition(api),
     planningToolDefinition(api, planning, toolCalling),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
   ]
-  // Only a coordinator calls the task tool, and a host that drives its own stages runs none.
-  if (!drivesStages) {
-    tools.push(taskToolDefinition(api))
-  }
   tools.push(repairToolDefinition(api))
   // repair_feedback is admitted only by the /makina-repair spawn, a command the direct host does not register.
   if (toolCalling === "direct") {
@@ -110,7 +102,7 @@ function repairFeedbackToolDefinition(api: SessionApi, repairs: RepairAgents): M
   return {
     name: "repair_feedback",
     description:
-      "Drive this conversation's repair orchestrator and its nested repair architect and independent review architect loop, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
+      "Wait for this conversation's admitted repair, which the host drives itself through a repair architect and an independent review architect, returning success only after independent targeted-plan validation; cancels all roles on interruption and retains transcripts, without starting implementation.",
     input: { type: "object", properties: {}, additionalProperties: false },
     permission: MAKINA_PERMISSIONS.repairFeedback,
     execute: (_input, execution) =>
@@ -155,51 +147,6 @@ function repairToolDefinition(api: SessionApi): MakinaTool {
           work: () => recoverFactoryRun(root, plan),
         })
       }),
-  }
-}
-
-function taskToolDefinition(api: SessionApi): MakinaTool {
-  return {
-    name: "task",
-    description:
-      "Task/repair-orchestrator control: advance this caller's bound workflow through its next host-authorized developer, architect, gate, reviewer, or landing stage, spawning and awaiting nested role children; failures guide retries and exhausted developer retries transfer actual work to the architect with full history; action=architect requests a task consultation or deadlocked repair takeover; done=true requires a verified terminal outcome; other sessions cannot use it.",
-    input: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: [TASK_ACTION.advance, TASK_ACTION.architect] },
-        instructions: {
-          type: "string",
-          maxLength: TASK_INSTRUCTIONS_LIMIT,
-          description:
-            "A short corrective direction for the worker, or a brief question for the architect; never paste reports, logs or code, since the host forwards the evidence itself",
-        },
-      },
-      required: ["action"],
-      additionalProperties: false,
-    },
-    permission: MAKINA_PERMISSIONS.task,
-    execute: async (input, execution) => {
-      try {
-        return toolResult(
-          boundedProgress(
-            await withActivity({
-              api,
-              execution,
-              text: "Task workflow is still active; the host is running a role stage.",
-              notify: false,
-              work: () => executeTaskAction(execution.sessionID, input, execution.signal),
-            }),
-          ),
-        )
-      } catch (error) {
-        // Only a refusal is a tool result; a stop or abort must unwind the caller.
-        const message = errorMessage(error)
-        if (!isRefusal(message)) {
-          throw error
-        }
-        return toolResult({ ok: false, error: message })
-      }
-    },
   }
 }
 

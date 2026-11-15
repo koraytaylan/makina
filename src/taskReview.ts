@@ -15,7 +15,7 @@ import {
 } from "./reviewChangedLines.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
   advanceLedger,
@@ -43,13 +43,10 @@ import type { Verdict } from "./types.ts"
  */
 const MAX_REVIEW_DELIVERY_RETRIES = 2
 
-async function advanceTaskReview(
-  state: TaskDriveState,
-  instructions: string,
-): Promise<TaskProgress> {
+async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   let review: TaskReview
   try {
-    review = await requestTaskReview(state.context, instructions)
+    review = await requestTaskReview(state.context)
   } catch (error) {
     await rethrowIfStopping(state.context.deps, error)
     if (!(error instanceof ReviewDeliveryError)) {
@@ -248,7 +245,7 @@ async function selectReviewScopes(
  * reviewer, and the scopes' findings are aggregated into the task's defect classes. After a
  * rejection, only the change since the rejected snapshot is judged, in the scopes it touches.
  */
-async function requestTaskReview(context: TaskRunContext, instructions = ""): Promise<TaskReview> {
+async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
   const { deps, task, worktree, checkpoint, tstate } = context
   const { log, plan, root } = deps
   // The host commits the review snapshot on HEAD, so HEAD must be the owned branch.
@@ -299,7 +296,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   }
   const provenance = reviewProvenance(review, rejectedHead)
   const round = await judgeReviewRound(
-    { context, pinned, diff, instructions, ledger, provenance, changesOnly, crossCutting },
+    { context, pinned, diff, ledger, provenance, changesOnly, crossCutting },
     scopes,
   )
   return { kind: "judged", round, reviewedHead, changed: later?.lines }

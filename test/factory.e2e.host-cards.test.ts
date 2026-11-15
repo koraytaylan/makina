@@ -39,7 +39,7 @@ const SETUP_STEPS = [
 /** The stage reports of a run: every event, one task's, and its `stage (note)` lines. */
 function stageLog() {
   const events: TaskStageEvent[] = []
-  const listener = { drivesStages: true as const, onTaskStage: events.push.bind(events) }
+  const listener = { onTaskStage: events.push.bind(events) }
   const of = (task: string) => events.filter((event) => event.task === task)
   const noted = (task: string) =>
     of(task).flatMap((event) => {
@@ -70,19 +70,6 @@ test(
     ])
     const models = log.of(FIRST_TASK).filter((event) => event.model !== undefined)
     expect(models.map((event) => event.stage)).toEqual(["develop", "review"])
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a host with no stage drive runs the same setup and teardown and reports neither",
-  async () => {
-    const events: TaskStageEvent[] = []
-    const h = await harness("cards-coordinator", "true", ACCEPTING, {
-      onTaskStage: (event) => events.push(event),
-    })
-    expect(await h.run()).toStartWith("completed:")
-    expect(events).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

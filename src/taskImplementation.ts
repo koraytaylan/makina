@@ -5,11 +5,10 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { dirtyPlanRecordPaths } from "./integrationEdits.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { reviewCorrectionPacket } from "./prompts.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { rerouteTask } from "./taskRetry.ts"
 import {
   failureHistoryPacket,
-  focusedPacket,
   rethrowIfStopping,
   type TaskDriveState,
   taskProgress,
@@ -24,21 +23,15 @@ import {
   type WorkerReroute,
 } from "./taskWorker.ts"
 
-async function advanceTaskImplementation(
-  state: TaskDriveState,
-  instructions: string,
-): Promise<TaskProgress> {
+async function advanceTaskImplementation(state: TaskDriveState): Promise<TaskProgress> {
   const { context } = state
   const { reviewCorrection } = state
   state.reviewCorrection = undefined
-  const prompt = focusedPacket(
-    context.deps,
+  const prompt =
     (reviewCorrection &&
       reviewCorrectionPacket(reviewCorrection, context.worktree, context.deps.toolCalling)) ||
-      `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate, context.deps)}`,
-    instructions,
-  )
-  const turn = await implementationTurn(state, prompt, instructions)
+    `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate)}`
+  const turn = await implementationTurn(state, prompt)
   if ("progress" in turn) {
     return turn.progress
   }
@@ -54,14 +47,13 @@ async function advanceTaskImplementation(
 async function implementationTurn(
   state: TaskDriveState,
   prompt: string,
-  instructions: string,
   note?: string,
 ): Promise<{ progress: TaskProgress } | { reply: string }> {
   const { context } = state
   const workAtStart = await implementationWork(context)
   let reply: string
   try {
-    reply = await developTask(context, prompt, { instructions, note, workAtStart })
+    reply = await developTask(context, prompt, { note, workAtStart })
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) {

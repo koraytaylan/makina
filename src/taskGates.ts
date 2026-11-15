@@ -1,6 +1,7 @@
 /** Task gate stage: the acceptance gate sweep, touch confinement and in-session gate corrections. */
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
+import { countOf } from "./countText.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
 import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
@@ -18,8 +19,8 @@ import { gateCorrectionPacket } from "./prompts.ts"
 import { reviewBaseline } from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { implementationTurn } from "./taskImplementation.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
   assertOwnedTaskBranch,
@@ -29,6 +30,7 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole } from "./taskWorker.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
+import type { Gate } from "./types.ts"
 
 /**
  * Failed proof recorded when a passing task gate sweep still left project-file
@@ -100,7 +102,6 @@ async function correctGatesInSession(
       deps.toolCalling,
       implementationRole(context) === "architect",
     ),
-    tstate.implementation?.instructions ?? "",
     `gate correction ${tstate.gateCorrections}/${deps.config.gateCorrections}`,
   )
   if ("progress" in turn) {
@@ -184,20 +185,16 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const gateHead = await revParse(worktree, "HEAD")
   let before = ""
   let outsideBefore: string[] = []
-  const { results } = await runGatesApplyingFixes(
-    acceptanceChecks(context.task, config),
-    worktree,
-    context.deps.log,
-    {
-      signal: context.deps.taskSignal,
-      rejectCheckoutChanges: true,
-      beforePass: async () => {
-        outsideBefore = await outOfScopeChanges(context)
-        before = await checkoutSnapshot(worktree)
-      },
-      settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
+  const gates = acceptanceChecks(context.task, config)
+  const { results } = await runGatesApplyingFixes(gates, worktree, context.deps.log, {
+    signal: context.deps.taskSignal,
+    rejectCheckoutChanges: true,
+    beforePass: async () => {
+      outsideBefore = await outOfScopeChanges(context)
+      before = await checkoutSnapshot(worktree)
     },
-  )
+    settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
+  })
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
   // self-ignoring record can hide a gate-created plan-record file from this refusal.
   const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)
@@ -221,7 +218,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
-    results.map((result) => result.output).join("\n"),
+    gateSweepSummary(context.task.id, gates, results),
     {
       task: context.task.id,
       stage: "gate",
@@ -229,6 +226,28 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     },
   )
   return results
+}
+
+/**
+ * One line for the invoking conversation on a task's gate sweep: how many gates passed, or which
+ * failed. The gates' output stays with the role that must act on it and in the review evidence;
+ * the conversation's model gains nothing from reading it.
+ */
+function gateSweepSummary(
+  task: string,
+  gates: readonly Gate[],
+  results: readonly GateResult[],
+): string {
+  const failed = results.flatMap((result, index) => {
+    if (result.passed) {
+      return []
+    }
+    return [gates[index]?.name ?? "host check"]
+  })
+  if (failed.length === 0) {
+    return `Task ${task}: ${countOf(results.length, "gate")} passed.`
+  }
+  return `Task ${task}: ${countOf(failed.length, "gate")} failed: ${failed.join(", ")}.`
 }
 
 /**

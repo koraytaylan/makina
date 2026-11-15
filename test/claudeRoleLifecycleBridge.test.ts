@@ -19,7 +19,7 @@ const REFUSED_CALL_ID = 3
 const CALL_ID = 4
 
 /** The tool names the bridge's installed definitions carry. */
-const TASK_TOOL = MAKINA_PERMISSIONS.task
+const VALIDATE_TOOL = MAKINA_PERMISSIONS.validatePlan
 const VERIFY_TOOL = MAKINA_PERMISSIONS.verify
 
 /** The session each registered bearer token belongs to, so requests carry the header the bridge checks. */
@@ -64,12 +64,12 @@ function callRequest(id: number, name: string, args: Record<string, unknown>): s
 }
 
 test("the role bridge refuses a request without a registered bearer token and invokes nothing", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const recorder = recordingInvoker()
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r1,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recorder.invoke,
     })
     const missing = await within(post(bridge, undefined, initializeRequest(INITIALIZE_ID)), LABEL)
@@ -83,12 +83,12 @@ test("the role bridge refuses a request without a registered bearer token and in
 })
 
 test("the role bridge lists and calls only the tools its role registered", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL), fixtureTool(VERIFY_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL), fixtureTool(VERIFY_TOOL)])
   try {
     const recorder = recordingInvoker()
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r2,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recorder.invoke,
     })
     const send = (body: string) => within(post(bridge, token, body), LABEL)
@@ -97,25 +97,25 @@ test("the role bridge lists and calls only the tools its role registered", async
       await send(JSON.stringify({ jsonrpc: "2.0", id: LIST_ID, method: "tools/list" })),
     )
     const { tools } = listed.result as { tools: { name: string }[] }
-    expect(tools.map((tool) => tool.name)).toEqual([TASK_TOOL])
+    expect(tools.map((tool) => tool.name)).toEqual([VALIDATE_TOOL])
     const refused = await replyOf(await send(callRequest(REFUSED_CALL_ID, VERIFY_TOOL, {})))
     expect(refused.error).toBeDefined()
     expect(recorder.calls).toEqual([])
-    const called = await replyOf(await send(callRequest(CALL_ID, TASK_TOOL, { step: 1 })))
-    expect(called.result).toEqual(textAnswer(`ran ${TASK_TOOL}`))
-    expect(recorder.calls).toEqual([{ name: TASK_TOOL, args: { step: 1 } }])
+    const called = await replyOf(await send(callRequest(CALL_ID, VALIDATE_TOOL, { step: 1 })))
+    expect(called.result).toEqual(textAnswer(`ran ${VALIDATE_TOOL}`))
+    expect(recorder.calls).toEqual([{ name: VALIDATE_TOOL, args: { step: 1 } }])
   } finally {
     await within(bridge.close(), LABEL)
   }
 })
 
 test("a request body past the line cap is refused before any tool runs", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const recorder = recordingInvoker()
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r3,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recorder.invoke,
     })
     const oversize = await within(post(bridge, token, "x".repeat(MAX_MCP_LINE_BYTES + 1)), LABEL)
@@ -127,11 +127,11 @@ test("a request body past the line cap is refused before any tool runs", async (
 })
 
 test("a notification is accepted without a reply body", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r7,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recordingInvoker().invoke,
     })
     await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)
@@ -146,11 +146,11 @@ test("a notification is accepted without a reply body", async () => {
 })
 
 test("unregistering a role revokes its bearer token", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r4,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recordingInvoker().invoke,
     })
     expect(
@@ -166,15 +166,19 @@ test("unregistering a role revokes its bearer token", async () => {
 })
 
 test("registration refuses an uninstalled tool or a repeated session before any state changes", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const { invoke } = recordingInvoker()
     expect(() =>
       registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [MAKINA_PERMISSIONS.plan], invoke }),
     ).toThrow(`role tool ${MAKINA_PERMISSIONS.plan} is not an installed tool`)
-    const { token } = registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke })
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r5,
+      tools: [VALIDATE_TOOL],
+      invoke,
+    })
     expect(() =>
-      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke }),
+      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [VALIDATE_TOOL], invoke }),
     ).toThrow(`role session ${ROLE_IDS.r5} is already registered`)
     expect(
       (await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)).status,
@@ -185,11 +189,11 @@ test("registration refuses an uninstalled tool or a repeated session before any 
 })
 
 test("the role bridge refuses a non-POST method and an unknown path", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   try {
     const { token } = registerRole(bridge, {
       sessionId: ROLE_IDS.r6,
-      tools: [TASK_TOOL],
+      tools: [VALIDATE_TOOL],
       invoke: recordingInvoker().invoke,
     })
     const get = await within(fetch(bridge.url, { headers: requestHeaders(token) }), LABEL)
@@ -209,7 +213,7 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
 })
 
 test("closing the role bridge stops its listener and is idempotent", async () => {
-  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(VALIDATE_TOOL)])
   const { url } = bridge
   await within(bridge.close(), LABEL)
   await within(bridge.close(), LABEL)

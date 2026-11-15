@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
+import { RETIRED_ROLE_MESSAGE } from "../src/claude/settingsCommands.ts"
 import {
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -10,7 +10,6 @@ import {
   MODEL_RESET_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
-import { editedRoleModel } from "../src/configModelEdit.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { command, configFile, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -28,8 +27,13 @@ const BASE_BRANCH_LINE = /^base_branch = \S+$/mu
 const LAND_STRATEGY_LINE = /^land_strategy = \S+$/mu
 const CONCURRENCY_LINE = /^concurrency = \d+$/mu
 
-/** A settings file with the one role override this host never uses, valid as OpenCode keeps it. */
-const MODELS_WITH_ORCHESTRATOR = editedRoleModel("", "orchestrator", "haiku#low")
+/** A settings file that still carries the retired coordinator's key beside a live override. */
+const MODELS_WITH_RETIRED_ROLE = [
+  "[models]",
+  'orchestrator = "haiku#low"',
+  'reviewer = "haiku#low"',
+  "",
+].join("\n")
 
 /** The usage line /makina-model prints without its arguments. */
 const MODEL_USAGE = /^Usage: /u
@@ -97,16 +101,17 @@ test(`/${MODEL_COMMAND_NAME} refuses an unknown role and prints usage for a miss
 })
 
 test.each(["orchestrator", "orchestrator sonnet#high", "orchestrator inherit", "orchestrator a b"])(
-  `/${MODEL_COMMAND_NAME} %s refuses with the one line saying this host has no coordinator and writes nothing`,
+  `/${MODEL_COMMAND_NAME} %s refuses with the one line saying the role is retired and writes nothing`,
   async (args) => {
     const root = await repository(scratch)
     await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
     const seeded = await configFile(root)
     const refused = await command(root, MODEL_COMMAND_NAME, args)
     expect(reasonOf(refused)).toBe("command-failed")
-    expect(refused.ok === false && refused.message).toContain(NO_COORDINATOR_MESSAGE)
-    expect(NO_COORDINATOR_MESSAGE).toContain("this host has no coordinator")
-    expect(NO_COORDINATOR_MESSAGE).not.toContain("\n")
+    expect(refused.ok === false && refused.message).toContain(RETIRED_ROLE_MESSAGE)
+    expect(RETIRED_ROLE_MESSAGE).toBe(
+      "the host drives every stage itself, so the orchestrator role is retired and takes no model",
+    )
     expect(await configFile(root)).toBe(seeded)
   },
 )
@@ -119,11 +124,11 @@ test(`/${MODEL_COMMAND_NAME} lists no orchestrator among the roles of an unknown
   )
 })
 
-test(`/${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} also removes a models.orchestrator a settings file keeps`, async () => {
+test(`/${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} resets the roles of a settings file that keeps a retired models.orchestrator`, async () => {
   const root = await repository(scratch)
   await mkdir(join(root, ".makina"), { recursive: true })
-  await writeFile(join(root, ".makina", "factory.toml"), MODELS_WITH_ORCHESTRATOR)
-  expect((await loadFactoryConfig(root)).models.orchestrator).toBe("haiku#low")
+  await writeFile(join(root, ".makina", "factory.toml"), MODELS_WITH_RETIRED_ROLE)
+  expect((await loadFactoryConfig(root)).models).toEqual({ reviewer: "haiku#low" })
   expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, CONFIRM_FLAG))).toBe(
     "All roles use the main chat model now; the chat model is unchanged.",
   )

@@ -7,7 +7,7 @@ import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { promptAndExtract } from "./promptTurn.ts"
-import { taskRoleApi } from "./sessionActivity.ts"
+import { planningRoleApi } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
 
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
@@ -100,7 +100,7 @@ async function role(
   } = options
   const release = await run.pool.acquire(run.controller.signal)
   const binding: PlanningBinding = { run, plan, release, nested: 0, packets: new Set() }
-  const api = taskRoleApi(state.api, parent)
+  const api = planningRoleApi(state.api, parent)
   let id: string | undefined
   try {
     let choice5: "architect" | "reviewer"

@@ -6,7 +6,6 @@ import { gitOk } from "../src/git.ts"
 import { withFrontmatter } from "../src/planFrontmatter.ts"
 import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
 import { completeReport } from "./developerReport.ts"
-import type { FakeApi } from "./factoryE2eFakeApi.ts"
 import {
   MATHMOD_TS,
   MATHOPS_TS,
@@ -50,25 +49,6 @@ export async function assignArchitect(root: string): Promise<void> {
   )
   await gitOk(root, ["add", "--", packet, planFile])
   await gitOk(root, ["commit", "-qm", "test: assign first task to architect"])
-}
-
-/** Delete the live task coordinator for one task file, as the host would on a session deletion. */
-export function loseCoordinator(api: FakeApi, taskFile: string): string {
-  const index = api.created.findLastIndex((entry) =>
-    String(entry.title).startsWith(`Task orchestrator: ${taskFile}`),
-  )
-  if (index < 0) {
-    throw new Error(`no coordinator was created for ${taskFile}`)
-  }
-  const id = `child-${index + 1}`
-  api.loseSession(id)
-  return id
-}
-
-export function coordinatorsOf(api: FakeApi, taskFile: string): Record<string, unknown>[] {
-  return api.created.filter((entry) =>
-    String(entry.title).startsWith(`Task orchestrator: ${taskFile}`),
-  )
 }
 
 /** Persist a dashboard stop and end the role turn as the host's interruption does, before the stop poll. */

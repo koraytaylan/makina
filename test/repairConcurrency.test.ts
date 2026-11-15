@@ -6,9 +6,6 @@ import { completeReport } from "./developerReport.ts"
 import { closeRepairFixtures, fixture, lastNotice } from "./repairCommandFixture.ts"
 import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
 
-/** One model catalog lookup per distinct repair role model at admission. */
-const CATALOG_LOOKUPS = 2
-
 afterEach(closeRepairFixtures)
 
 test("only the invoking conversation can await feedback, and duplicate commands do not spawn competitors", async () => {
@@ -30,43 +27,33 @@ test("only the invoking conversation can await feedback, and duplicate commands 
   await started
   await h.invoke()
   expect(h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])).toEqual([
-    "Repair orchestrator: Makina repair",
     "Architect: Makina repair",
   ])
-  expect(lastNotice(h)).toContain("already pending")
+  expect(lastNotice(h)).toContain("a repair is already pending in this conversation")
   expect(h.interrupt).not.toHaveBeenCalledWith(
-    expect.objectContaining({ [SESSION_ID_FIELD]: "repair-child" }),
+    expect.objectContaining({ [SESSION_ID_FIELD]: "repair-role-1" }),
   )
   proceed()
   expect(JSON.parse((await pending).content).ok).toBe(true)
 })
 
-test("an unclaimed coordinator is finished when the command is reissued, never blocking the chat", async () => {
+test("an unclaimed repair is superseded when the command is reissued, never blocking the chat", async () => {
   const h = await fixture()
   await h.invoke()
-  expect(h.interrupt).not.toHaveBeenCalled()
   await h.invoke()
-  const titles = h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])
-  expect(titles).toEqual([
-    "Repair orchestrator: Makina repair",
-    "Repair orchestrator: Makina repair",
-  ])
-  const stopped = h.interrupt.mock.calls.map(([input]) => input.sessionID)
-  expect(stopped).toEqual(["repair-child"])
-  expect(lastNotice(h)).not.toContain("Makina repair handoff failed")
+  expect(h.create).not.toHaveBeenCalled()
+  expect(h.interrupt).not.toHaveBeenCalled()
+  expect(h.synthetic).not.toHaveBeenCalled()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
-  const orchestratorTurns = h.prompt.mock.calls.filter(
-    ([input]) => input.sessionID === "repair-child",
-  )
-  expect(orchestratorTurns).toHaveLength(0)
+  const titles = h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])
+  expect(titles).toEqual(["Architect: Makina repair", "Architect review: Makina repair"])
 })
 
-test("coordination admission failure and cancellation stop the spawned orchestrator", async () => {
+test("an admission failure is reported, and a cancelled feedback fails", async () => {
   const h = await fixture()
   h.prompt.mockRejectedValueOnce(new Error("coordination admission failed"))
   await h.invoke()
   expect(lastNotice(h)).toContain("coordination admission failed")
-  expect(h.interrupt).toHaveBeenCalled()
   await h.invoke()
   const cancellation = new AbortController()
   cancellation.abort()
@@ -75,16 +62,16 @@ test("coordination admission failure and cancellation stop the spawned orchestra
   )
 })
 
-test("plugin unload cleans the coordinator even before feedback begins", async () => {
+test("plugin unload discards an admitted repair before feedback begins", async () => {
   const h = await fixture()
   await h.invoke()
   await h.dispose()
-  expect(h.interrupt).toHaveBeenCalled()
+  expect(h.create).not.toHaveBeenCalled()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(false)
 })
 
 test.each(["cancellation", "plugin unload"])(
-  "%s stops nested workers and settles the scoped orchestration loop",
+  "%s stops nested workers and settles the repair's stage drive",
   async (kind) => {
     const h = await fixture()
     const { promise: started, resolve: ready } = Promise.withResolvers<void>()
@@ -109,8 +96,7 @@ test.each(["cancellation", "plugin unload"])(
     }
     expect(JSON.parse((await pending).content).ok).toBe(false)
     const stopped = h.interrupt.mock.calls.map(([input]) => input.sessionID)
-    expect(stopped).toContain("repair-child")
-    expect(stopped).toContain("repair-role-1")
+    expect(new Set(stopped)).toEqual(new Set(["repair-role-1"]))
     await Promise.all(
       h.shellEnvironments.map(async (input) => {
         const scratch = input.variables.TMPDIR
@@ -123,27 +109,24 @@ test.each(["cancellation", "plugin unload"])(
   },
 )
 
-test("a superseding repair cancels the previous admission's pending model catalog lookups", async () => {
+test("a superseding repair cancels the previous admission's pending model catalog lookup", async () => {
   const h = await fixture()
-  // A pinned architect gives the two repair roles distinct models, so both are looked up.
   await h.configure(["[models]", 'architect = "test/architect#careful"', ""].join("\n"))
   const pending = new Set<AbortSignal>()
   const lookups = Promise.withResolvers<void>()
   const hang = ((_input: unknown, options: { signal: AbortSignal }) => {
     pending.add(options.signal)
-    if (pending.size === CATALOG_LOOKUPS) {
-      lookups.resolve()
-    }
+    lookups.resolve()
     return new Promise((_resolve, reject) => {
       options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true })
     })
   }) as unknown as Parameters<typeof h.models.mockImplementationOnce>[0]
-  // One catalog lookup per distinct role model (orchestrator and architect), both left hanging.
-  h.models.mockImplementationOnce(hang).mockImplementationOnce(hang)
+  // The one catalog lookup of the repair's architect model, left hanging.
+  h.models.mockImplementationOnce(hang)
   const superseded = h.invoke()
   await lookups.promise
   await h.invoke()
   await superseded
-  expect([...pending].every((signal) => signal.aborted)).toBe(true)
+  expect([...pending].map((signal) => signal.aborted)).toEqual([true])
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
 })

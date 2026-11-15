@@ -161,8 +161,6 @@ export interface PermissionRule {
  * still execute in isolated child sessions.
  */
 export interface FactoryModels {
-  /** Task orchestrator subagents; defaults to the invoking session's model. */
-  orchestrator?: string
   /** Developer subagents: develop turns, gate feedback, conflict resolution. */
   developer?: string
   /** Independent, read-only reviewer subagents. */
@@ -184,7 +182,7 @@ export const DEFAULT_BASE_BRANCH = "develop"
 export interface FactoryConfig {
   baseBranch: string
   landStrategy: LandStrategy
-  /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
+  /** Maximum concurrent tasks; plan-branch landings remain serialized. */
   concurrency: number
   /** Gate executions allowed to run at the same time across the whole process. */
   gateSlots: number

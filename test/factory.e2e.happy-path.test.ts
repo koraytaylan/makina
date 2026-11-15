@@ -55,7 +55,7 @@ test(
     expect(board).toContain("| 2/2 |")
     const activity = h.api.activity.map((entry) => String(entry.description))
     expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
-    const models = activity.filter((entry) => entry.includes("Models: orchestrator"))
+    const models = activity.filter((entry) => entry.includes("Models: developer"))
     expect(models).toHaveLength(1)
     // Every role is pinned before dispatch, so no role is announced as unresolved.
     expect(models[0]).not.toContain("inherited")
@@ -87,7 +87,7 @@ test(
     for (const task of tasks) {
       expect(task.startedAt).toBeGreaterThanOrEqual(before)
       expect(task.finishedAt).toBeGreaterThanOrEqual(task.startedAt ?? Number.POSITIVE_INFINITY)
-      // Developer, reviewer and coordinator turns each report whole multiples of the fake usage.
+      // Developer and reviewer turns each report whole multiples of the fake usage.
       expect(totalTokens(task.tokens ?? emptyTokens()) % E2E_TURN_TOTAL).toBe(0)
       expect(totalTokens(task.tokens ?? emptyTokens())).toBeGreaterThan(0)
       // The stages split the same spend: nothing is counted twice or lost.
@@ -102,7 +102,7 @@ test(
 )
 
 test(
-  "default roles inherit the selected model while the main chat only orchestrates",
+  "default roles inherit the selected model and are parented on the main chat, which is never prompted",
   async () => {
     const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
@@ -115,14 +115,16 @@ test(
         .filter((entry) => entry.parentID === "fake-parent")
         .map((entry) => String(entry.title).split(" · ")[0]),
     ).toEqual([
-      "Task orchestrator: 0101-add-math-functions",
-      "Task orchestrator: 0102-add-negate-function",
+      "Developer: 0101-add-math-functions",
+      "Reviewer: 0101-add-math-functions",
+      "Developer: 0102-add-negate-function",
+      "Reviewer: 0102-add-negate-function",
     ])
     expect(
       h.api.created
         .filter((entry) => String(entry.title).startsWith("Developer:"))
         .map((entry) => entry.parentID),
-    ).toEqual(["child-1", "child-4"])
+    ).toEqual(["fake-parent", "fake-parent"])
     expect(
       h.api.created.every(
         (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),

@@ -53,7 +53,7 @@ function hangingCatalog(onCall: () => void): () => Promise<unknown> {
 /** Configure a role model so the witness preflight itself queries the host catalog. */
 async function configureRoleModel(): Promise<void> {
   const path = join(root, ".makina/factory.toml")
-  await writeFile(path, `${await Bun.file(path).text()}[models]\norchestrator = "test/chosen"\n`)
+  await writeFile(path, `${await Bun.file(path).text()}[models]\ndeveloper = "test/chosen"\n`)
 }
 
 test("a tool-call interruption during preflight refuses and cancels the pending preflight", async () => {

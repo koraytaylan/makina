@@ -175,11 +175,10 @@ async function judgeReviewRound(
   input: ReviewRoundInput,
   scopes: TaskReviewScope[],
 ): Promise<TaskReviewRound> {
-  const { context, pinned, diff, instructions, ledger, provenance, changesOnly, crossCutting } =
-    input
+  const { context, pinned, diff, ledger, provenance, changesOnly, crossCutting } = input
   const verdicts = deliveredVerdicts(context, roundInputsKey(input))
   if (scopes.length === 0) {
-    const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }))}\n\n${provenance}`
+    const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, ledger, changesOnly }))}\n\n${provenance}`
     const judged = await judgeDeliveredScope(context, verdicts, "the whole change", {
       context,
       pinned,
@@ -200,7 +199,7 @@ async function judgeReviewRound(
     judgedScopes.push(crossCuttingScope())
   }
   await forEachSequentially(judgedScopes, async (scope) => {
-    const packet = `${taskScopePacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
+    const packet = `${taskScopePacket(reviewPacketInput(context, { diff, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
     const judged = await judgeDeliveredScope(context, verdicts, scope.id, {
       context,
       pinned,
@@ -227,19 +226,10 @@ async function judgeReviewRound(
  * same content under a new id, and its verdicts still apply.
  */
 function roundInputsKey(
-  input: Pick<
-    ReviewRoundInput,
-    "diff" | "instructions" | "ledger" | "changesOnly" | "crossCutting"
-  >,
+  input: Pick<ReviewRoundInput, "diff" | "ledger" | "changesOnly" | "crossCutting">,
 ): string {
   return sha256Hex(
-    JSON.stringify([
-      input.diff,
-      input.instructions,
-      input.ledger ?? "",
-      input.changesOnly,
-      input.crossCutting,
-    ]),
+    JSON.stringify([input.diff, input.ledger ?? "", input.changesOnly, input.crossCutting]),
   )
 }
 
@@ -290,7 +280,6 @@ interface ReviewRoundInput {
   pinned: CheckoutState
   /** The whole diff under review. */
   diff: string
-  instructions: string
   /** The ledger of the classes still open, when the task has one. */
   ledger?: string
   /** The host's provenance of the reviewed snapshot. */
@@ -307,10 +296,10 @@ type TaskReviewPacketInput = Parameters<typeof taskReviewPacket>[0]
 /** What one bounded scope's packet carries. */
 type ReviewScopeInput = Parameters<typeof taskScopePacket>[1]
 
-/** The brief's own inputs for one review packet, with the host's evidence and instructions. */
+/** The brief's own inputs for one review packet, with the host's evidence. */
 function reviewPacketInput(
   context: TaskRunContext,
-  input: { diff: string; instructions: string; ledger?: string; changesOnly: boolean },
+  input: { diff: string; ledger?: string; changesOnly: boolean },
 ): TaskReviewPacketInput {
   const { deps, task } = context
   return {
@@ -326,8 +315,6 @@ function reviewPacketInput(
     ...(context.contractDrift && { drift: context.contractDrift }),
     ...(input.ledger !== undefined && { ledger: input.ledger }),
     ...(input.changesOnly && { changesOnly: true }),
-    orchestratorInstructions: input.instructions,
-    drivesStages: deps.drivesStages === true,
   }
 }
 

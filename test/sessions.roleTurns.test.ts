@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
-import { roleMilestone, takeActivityWarnings, taskRoleApi } from "../src/sessionActivity.ts"
+import { planningRoleApi, roleMilestone, takeActivityWarnings } from "../src/sessionActivity.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
@@ -13,7 +13,7 @@ const EXPECTED_WAIT_SLICES = EXPIRED_WAIT_SLICES + 1
 
 const LONG_BACKOFF_MS = 60_000
 
-test.each(["developer", "reviewer", "architect", "orchestrator"])(
+test.each(["developer", "reviewer", "architect"])(
   "%s turns renew expired wait requests by default without interrupting or resubmitting work",
   async (role) => {
     const api = new Fake()
@@ -145,7 +145,7 @@ test("a task tool's cancellation signal interrupts its unbounded developer witho
   expect(api.prompts).toHaveLength(1)
 })
 
-test("task worker activity is returned via tool results instead of breaking the coordinator loop with new inputs", async () => {
+test("planning role activity is returned via tool results instead of breaking the planning chat's loop with new inputs", async () => {
   const messages: Record<string, unknown>[] = []
   const api = new Fake()
   const sessionApi: SessionApi = api
@@ -153,8 +153,8 @@ test("task worker activity is returned via tool results instead of breaking the 
     messages.push(input)
     return Promise.resolve()
   }
-  const scoped = taskRoleApi(api, "orchestrator")
-  await roleMilestone(scoped, "orchestrator", "developer finished")
+  const scoped = planningRoleApi(api, "planning-chat")
+  await roleMilestone(scoped, "planning-chat", "author finished")
   await roleMilestone(scoped, "main", "task finished")
   await scoped.prompt({ [SESSION_ID_FIELD]: "developer", text: "build" })
   expect(messages).toHaveLength(1)
@@ -162,10 +162,10 @@ test("task worker activity is returned via tool results instead of breaking the 
   expect(api.prompts).toHaveLength(1)
 })
 
-test("scoped task activity warnings remain visible through the original host API", async () => {
+test("scoped planning activity warnings remain visible through the original host API", async () => {
   const api: SessionApi = new Fake()
   api.synthetic = () => Promise.reject(new Error("delivery failed"))
-  const scoped = taskRoleApi(api, "orchestrator")
+  const scoped = planningRoleApi(api, "planning-chat")
   await roleMilestone(scoped, "main", "task finished")
   expect(takeActivityWarnings(api, "main")).toEqual(["delivery failed"])
 })

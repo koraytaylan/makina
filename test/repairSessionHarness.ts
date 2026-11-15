@@ -1,4 +1,4 @@
-/** The repair session fake: an OpenCode-native session API whose prompts run scripted orchestrator and worker turns. */
+/** The repair session fake: an OpenCode-native session API whose prompts run scripted worker turns. */
 import { mock } from "bun:test"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -9,7 +9,6 @@ import type { RepairRole } from "../src/repairRoles.ts"
 import type { PromptInput } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
 import { neutralView } from "./neutralSession.ts"
-import { runTaskModel } from "./taskModel.ts"
 
 const ACCEPT_REPAIR = JSON.stringify({
   verdict: "ACCEPT",
@@ -24,9 +23,6 @@ interface MockRepairState {
   info: Record<string, unknown>
   worker: (role: RepairRole, text: string, signal: AbortSignal) => Promise<string>
   probe?: (sessionId: string) => Promise<unknown>
-  earlySummary?: string
-  earlyOnce?: boolean
-  takeover: boolean
   /** Directory each session was last moved to; sessions start in the invoking root. */
   locations: Map<string, string>
 }
@@ -43,51 +39,14 @@ async function simulateRepairTurn(
   before.push({ type: "user", id: input.id, content: [{ type: "text", text: input.text }] })
   state.messages.set(input.sessionID, before)
   const title = String(state.sessions.get(input.sessionID)?.title)
-  const { earlySummary } = state
-  if (title.startsWith("Repair orchestrator") && state.earlyOnce) {
-    state.earlySummary = undefined
-    state.earlyOnce = false
-  }
   let role: "architect" | "reviewer"
   if (title.startsWith("Architect review")) {
     role = "reviewer"
   } else {
     role = "architect"
   }
-  if (!title.startsWith("Repair orchestrator")) {
-    await state.probe?.(input.sessionID)
-  }
-  let text: string
-  if (title.startsWith("Repair orchestrator")) {
-    text =
-      earlySummary ??
-      (await runTaskModel({
-        sessionId: input.sessionID,
-        prompt: input.text,
-        signal,
-        decide: (packet) => {
-          if (state.takeover) {
-            state.takeover = false
-            return JSON.stringify({
-              role: "architect",
-              instructions: "The repair is deadlocked; take over directly.",
-            })
-          }
-          let choice: "developer" | "reviewer"
-          if (packet.includes("# Required delegate\nreviewer")) {
-            choice = "reviewer"
-          } else {
-            choice = "developer"
-          }
-          return JSON.stringify({
-            role: choice,
-            instructions: "Use the actual accumulated findings and verify the targeted repair.",
-          })
-        },
-      }))
-  } else {
-    text = await state.worker(role, input.text, signal)
-  }
+  await state.probe?.(input.sessionID)
+  const text = await state.worker(role, input.text, signal)
   before.push({
     type: "assistant",
     id: `reply-${before.length}`,
@@ -142,12 +101,7 @@ function repairMethodMocks(
   state: MockRepairState,
 ) {
   const create = mock((input: Record<string, unknown> = {}) => {
-    let id: string
-    if (sessions.size > 0) {
-      id = `repair-role-${sessions.size}`
-    } else {
-      id = "repair-child"
-    }
+    const id = `repair-role-${sessions.size + 1}`
     sessions.set(id, input)
     return Promise.resolve({ id })
   })
@@ -175,7 +129,6 @@ function repairSessionHarness(root: string) {
     messages,
     info: modelInfo(root),
     worker,
-    takeover: false,
     locations: new Map(),
   }
   const { create, prompt, wait, interrupt, synthetic, contextMessages } = repairMethodMocks(
@@ -206,18 +159,8 @@ function repairSessionHarness(root: string) {
     setWorker: (handler: MockRepairState["worker"]) => {
       state.worker = handler
     },
-    endEarly: (text: string) => {
-      state.earlySummary = text
-    },
-    endEarlyOnce: (text: string) => {
-      state.earlySummary = text
-      state.earlyOnce = true
-    },
     setProbe: (probe: NonNullable<MockRepairState["probe"]>) => {
       state.probe = probe
-    },
-    deadlock: () => {
-      state.takeover = true
     },
   }
 }
@@ -227,7 +170,6 @@ function repairDriverOver(
   root: string,
   sessions: ReturnType<typeof repairSessionHarness>,
   config = parseFactoryConfig(""),
-  drivesStages?: true,
 ): RepairDriver {
   return new RepairDriver({
     api: {
@@ -236,13 +178,12 @@ function repairDriverOver(
       clearEnvironment: () => Promise.resolve(),
     },
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair the targeted plan",
     config,
-    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    models: { architect: "test/main#high" },
     turns: { retries: 0, backoffMs: 0 },
     requiredTargets: [],
-    drivesStages,
   })
 }
 

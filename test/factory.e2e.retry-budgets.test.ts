@@ -11,7 +11,6 @@ import {
   IMPLEMENTING_ARCHITECT_RULES,
   LONG_FAILURE_DETAILS,
   MODELS_ALL,
-  REQUIRED_DELEGATE,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -34,14 +33,6 @@ test(
       "failure-history",
       "bun run checks/verify-mathmod.ts",
       {
-        orchestrate: ({ prompt }) =>
-          JSON.stringify({
-            role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
-            instructions:
-              (prompt.includes("Previous stage evidence:") &&
-                "Use the reported failure cause; implement a different approach, preserving the proof.") ||
-              "Implement the approved API and report the real proof output.",
-          }),
         develop: ({ task, ordinal, prompt }) => {
           if (task !== "0101-add-math-functions") {
             return devWork(prompt)
@@ -67,7 +58,6 @@ test(
           expect(prompt).toContain("Address this task yourself")
           expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain("do not merely advise")
-          expect(prompt).toContain("implement a different approach")
           return devWork(prompt)
         },
         review: ACCEPT,
@@ -116,7 +106,7 @@ test("architect takeover uses its configured model with only lifecycle and check
       String(entry.title).split(" · ")[0] === "Architect: 0101-add-math-functions — takeover",
   )
   expect(architect).toMatchObject({
-    [PARENT_ID_KEY]: "child-1",
+    [PARENT_ID_KEY]: "fake-parent",
     model: { [PROVIDER_ID_KEY]: "test", id: "arch-model" },
   })
   expect(architect?.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)

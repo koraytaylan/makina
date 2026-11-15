@@ -32,12 +32,6 @@ const INTERRUPT_WAIT = { attempts: 200, intervalMs: 5 }
 const REJECTION = verdictReply("REJECT", [{ title: "the proof is weaker than the contract" }])
 const blocked = blockTask0101(() => failedReport("A structural blocker", ["Tried"], ["It fails"]))
 
-/** Each way a task is driven: by a coordinator (OpenCode) or by the host's own stages (Claude Code). */
-const DRIVES = [
-  { host: "a coordinator", drivesStages: undefined },
-  { host: "the host's own stages", drivesStages: true as const },
-]
-
 /** Sessions created whose title starts with `role`. */
 function sessionsOf(api: FakeApi, role: string): number {
   return api.created.filter((entry) => String(entry.title).startsWith(`${role}: 0101-`)).length
@@ -48,37 +42,32 @@ async function savedTask(root: string) {
   return (await loadCheckpoint(root, PLAN_SLUG))?.tasks[TASK]
 }
 
-test.each(DRIVES)(
-  "under $host a live architect fixes its own review rejection in the same session",
-  async ({ drivesStages }) => {
+test(
+  "a live architect fixes its own review rejection in the same session",
+  async () => {
     let reviews = 0
-    const h = await harness(
-      `live-review-correction-${drivesStages ?? false}`,
-      "true",
-      {
-        develop: blocked,
-        takeover: async ({ prompt, ordinal }) => {
-          if (ordinal === 1) {
-            return devWork(prompt)
-          }
-          expect(prompt).toContain(REVIEW_CORRECTION_LEAD)
-          expect(prompt).toContain("the proof is weaker than the contract")
-          await writeFile(join(checkoutOf(prompt), "corrected"), "the finding is closed\n")
-          return completeReport("Closed the finding.")
-        },
-        review: ({ prompt }) => {
-          if (!prompt.includes("# Task 0101-")) {
-            return verdictReply("ACCEPT")
-          }
-          reviews += 1
-          if (reviews === 1) {
-            return REJECTION
-          }
-          return verdictReply("ACCEPT")
-        },
+    const h = await harness("live-review-correction", "true", {
+      develop: blocked,
+      takeover: async ({ prompt, ordinal }) => {
+        if (ordinal === 1) {
+          return devWork(prompt)
+        }
+        expect(prompt).toContain(REVIEW_CORRECTION_LEAD)
+        expect(prompt).toContain("the proof is weaker than the contract")
+        await writeFile(join(checkoutOf(prompt), "corrected"), "the finding is closed\n")
+        return completeReport("Closed the finding.")
       },
-      { drivesStages },
-    )
+      review: ({ prompt }) => {
+        if (!prompt.includes("# Task 0101-")) {
+          return verdictReply("ACCEPT")
+        }
+        reviews += 1
+        if (reviews === 1) {
+          return REJECTION
+        }
+        return verdictReply("ACCEPT")
+      },
+    })
     expect(await h.run()).toStartWith("completed:")
     expect(sessionsOf(h.api, "Architect")).toBe(1)
     expect(reviews).toBe(2)
@@ -88,9 +77,9 @@ test.each(DRIVES)(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test.each(DRIVES)(
-  "under $host an architect reporting COMPLETE on the rejected work fails the task without gates, review or another architect",
-  async ({ drivesStages }) => {
+test(
+  "an architect reporting COMPLETE on the rejected work fails the task without gates, review or another architect",
+  async () => {
     let reviews = 0
     const script: Script = {
       develop: blocked,
@@ -105,9 +94,7 @@ test.each(DRIVES)(
         return REJECTION
       },
     }
-    const h = await harness(`rejected-work-resubmitted-${drivesStages ?? false}`, "true", script, {
-      drivesStages,
-    })
+    const h = await harness("rejected-work-resubmitted", "true", script)
     expect(await h.run()).toStartWith("failed:")
     const task = await savedTask(h.root)
     expect(task?.stage).toBe("failed")

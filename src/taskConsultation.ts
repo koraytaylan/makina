@@ -1,4 +1,4 @@
-/** The task orchestrator's one read-only architect consultation and the checkout judgement that guards it. */
+/** A read-only architect consultation in a task checkout and the checkout judgement that guards it. */
 import {
   type CheckoutState,
   checkoutState,
@@ -6,8 +6,6 @@ import {
   sameCheckout,
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
-import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { branchLabel } from "./factoryContext.ts"
 import {
   finishTrackedSession,
@@ -16,11 +14,7 @@ import {
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
 import { shortOid } from "./git.ts"
-import { promptAndExtract } from "./promptTurn.ts"
-import { taskRoleApi } from "./sessionActivity.ts"
 import type { SessionApi, SpawnOptions } from "./sessions.ts"
-import type { ActiveTask } from "./taskOrchestratorTypes.ts"
-import { readOnlyArchitectRules } from "./verification.ts"
 
 /**
  * Where a consultation runs and where it records a mutation the host could not undo: the owner
@@ -71,47 +65,6 @@ async function runReadOnlyConsultation<T>(
     throw outcome.error
   }
   return outcome.value
-}
-
-/** Run the one read-only architecture consultation the task orchestrator asks for. */
-async function consultArchitect(
-  entry: ActiveTask,
-  question: string,
-  signal: AbortSignal,
-): Promise<string> {
-  const { task } = entry
-  // Role-scoped API, with the coordinator's stop-monitor registration.
-  const tracked = {
-    api: taskRoleApi(task.api, task.id),
-    trackSession: task.trackSession,
-    untrackSession: task.untrackSession,
-  }
-  const advice = await runReadOnlyConsultation(
-    { worktree: task.worktree, slot: entry },
-    {
-      tracked,
-      parentId: task.id,
-      spawn: {
-        ...task.spawn,
-        [PARENT_ID_KEY]: task.id,
-        directory: task.worktree,
-        title: `Architect: ${task.file ?? task.slug}`,
-        model: task.architectModel,
-        verification: task.architectGates ?? [],
-        unrestrictedVerification: true,
-        // The consultation is read-only: edits, delegation and lifecycle runs are denied up front.
-        permissions: readOnlyArchitectRules(),
-      },
-      turn: (api, id) =>
-        promptAndExtract(
-          api,
-          id,
-          `You are a read-only task architect advising the task orchestrator; do not implement, edit, approve, or spawn agents; you are exempt from worker verification restrictions and may run bounded shell diagnostics or heavy checks when needed, preserving host-owned Git and plan-record boundaries.\n\n${task.brief}\n\nQuestion:\n${question}`,
-          { ...task.turns, signal },
-        ),
-    },
-  )
-  return excerpt(advice, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
 /**
@@ -176,4 +129,4 @@ async function assertReadOnlyConsultation(
 }
 
 export type { ConsultationSite }
-export { consultArchitect, runReadOnlyConsultation }
+export { runReadOnlyConsultation }

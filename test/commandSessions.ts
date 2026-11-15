@@ -1,8 +1,5 @@
-import type { Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ANCHOR_TITLE_SUFFIX } from "../src/opencode/locationAnchor.ts"
-import type { MakinaTool } from "../src/pluginContract.ts"
-import { TaskActors } from "./commandSessionActors.ts"
 import { scriptedDeveloperReply } from "./commandSessionDeveloper.ts"
 import { ACTIVITY_FRAME_PREFIX, REPAIR_ROLE_TITLES } from "./commandSessionTitles.ts"
 import {
@@ -38,11 +35,11 @@ export class CommandSessions {
   readonly anchorPrompts: string[] = []
   readonly anchorInterrupts: string[] = []
   readonly removedAnchors: string[] = []
-  /** How many anchors were already removed when each framed final report arrived. */
-  readonly removedAnchorsAtReports: number[] = []
+  /** How many anchors were already released when each framed final report arrived. */
+  readonly releasedAnchorsAtReports: number[] = []
   /** When set, every anchor creation fails, as on a host refusing new sessions. */
   failAnchorCreation = false
-  /** Runs when a repair orchestrator is spawned, such as an automatic repair of a failed run. */
+  /** Runs when a repair architect is spawned, such as by an automatic repair of a failed run. */
   onRepair?: () => void | Promise<void>
   /** Replies for repair architect and review architect turns; unset, they get the default reply. */
   repairWorker?: (role: "architect" | "reviewer") => Promise<string>
@@ -61,10 +58,8 @@ export class CommandSessions {
   failActivity = false
   /** Runs once, when a preflight milestone is delivered: the admission is then in flight. */
   onPreflight?: () => void | Promise<void>
-  taskTool?: ToolInfo | MakinaTool
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
-  private readonly actors = new TaskActors(() => this.taskTool)
 
   /** Place a session in another folder, such as one outside Git. */
   locate(sessionId: string, directory: string): void {
@@ -93,7 +88,7 @@ export class CommandSessions {
       return { id: `anchor-${this.anchors.length}` }
     }
     this.children.push(input ?? {})
-    if (String(input?.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)) {
+    if (String(input?.title).startsWith(REPAIR_ARCHITECT_TITLE)) {
       await this.onRepair?.()
     }
     const id = `child-${this.children.length}`
@@ -161,7 +156,7 @@ export class CommandSessions {
       this.parentInputs.push(input)
       if (text.includes("[makina final report")) {
         this.reports.push(text)
-        this.removedAnchorsAtReports.push(this.removedAnchors.length)
+        this.releasedAnchorsAtReports.push(this.anchorInterrupts.length)
         for (const resolve of this.reportWaiters.splice(0)) {
           resolve(text)
         }
@@ -184,12 +179,6 @@ export class CommandSessions {
     const directory = this.directories.get(sessionId)
     if (!directory) {
       throw new Error("missing effective child location")
-    }
-    if (
-      text.startsWith("You are the task orchestrator") ||
-      String(creation.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)
-    ) {
-      return this.actors.admit(sessionId, text, String(input.id), messages)
     }
     let reply = await this.repairReply(String(creation.title))
     if (IMPLEMENTATION_PACKETS.some((packet) => text.startsWith(packet))) {
@@ -216,8 +205,8 @@ export class CommandSessions {
     return Promise.resolve('{"verdict":"ACCEPT","findings":[]}')
   }
 
-  wait({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    return this.actors.turn(sessionID)
+  wait(): Promise<unknown> {
+    return Promise.resolve(undefined)
   }
   context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
@@ -288,13 +277,12 @@ export class CommandSessions {
       return undefined
     }
     this.interrupted.push(sessionID)
-    this.actors.abort(sessionID)
     await this.heldInterrupts
     return undefined
   }
 }
 
-/** Title of the coordinator every repair, automatic or requested, spawns. */
-export const REPAIR_ORCHESTRATOR_TITLE = "Repair orchestrator: Makina repair"
+/** Title of the architect every repair pass, automatic or requested, spawns; `Architect review` never starts with it. */
+export const REPAIR_ARCHITECT_TITLE = "Architect: Makina repair"
 
 export const RESULT_SLUG = "0001-result"

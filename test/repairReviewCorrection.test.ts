@@ -42,7 +42,6 @@ test("an annotated negative proof is corrected by its original reviewer, not ano
   await h.invoke("4 and onwards")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
   ])

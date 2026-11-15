@@ -2,7 +2,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { closeRepairFixtures, FAST_RETRIES, fixture, REJECT } from "./repairCommandFixture.ts"
@@ -53,7 +52,6 @@ test("review findings return to a fresh architect with the accumulated evidence"
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
@@ -92,24 +90,6 @@ test("a rejected architect review guides a fresh repair architect and independen
   )
 })
 
-test("an orchestrator can request immediate architect takeover for a deadlock, without bypassing review", async () => {
-  const h = await fixture()
-  await h.configure(["[models]", 'architect = "test/architect#careful"', ""].join("\n"))
-  h.deadlock()
-  await h.invoke()
-  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
-  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
-    "Architect: Makina repair · test/architect#careful",
-    "Architect review: Makina repair · test/architect#careful",
-  ])
-  expect(h.create.mock.calls[1]?.[0]?.model).toEqual({
-    [PROVIDER_ID_KEY]: "test",
-    id: "architect",
-    variant: "careful",
-  })
-})
-
 test("failed architect repair exhausts its bounded budget without spawning developers", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
@@ -137,8 +117,7 @@ test("failed architect repair exhausts its bounded budget without spawning devel
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("baseline conflict")
-  expect(h.create.mock.calls.slice(-2).map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
+  expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Architect: Makina repair · test/main#high",
   ])
 })
@@ -190,7 +169,6 @@ test("prose-wrapped architect completion reaches a real independent reviewer wit
   await h.invoke("repair plan 4 and onwards")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
-    "Repair orchestrator: Makina repair · test/main#high",
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
   ])

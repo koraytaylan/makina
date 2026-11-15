@@ -1,4 +1,4 @@
-/** What a host that drives a repair's stages shows on the target plan's card. */
+/** What a repair's stages show on the target plan's card. */
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { RepairModels } from "./repairRoles.ts"
@@ -15,24 +15,25 @@ function repairPassNote(pass: number, lastFailure?: string): string {
 
 /** The stage report of a repair, on the card of its first target plan; a repair of a draft has none. */
 function repairStageReport(
-  host: {
-    readonly drivesStages?: true
-    readonly onTaskStage?: (event: TaskStageEvent) => void
+  host: { readonly onTaskStage?: (event: TaskStageEvent) => void },
+  run: {
+    readonly root: string
+    readonly targets: readonly string[]
+    readonly models: RepairModels
   },
-  run: { readonly targets: readonly string[]; readonly models: RepairModels },
 ): RepairStageReport | undefined {
   const [plan] = run.targets
   const { onTaskStage } = host
-  if (!host.drivesStages || plan === undefined || onTaskStage === undefined) {
+  if (plan === undefined || onTaskStage === undefined) {
     return undefined
   }
   const model = run.models.architect
   return (stage, note) => {
-    onTaskStage({ plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
+    onTaskStage({ root: run.root, plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
   }
 }
 
-/** Report how a host-driven repair ended, then hand on its result or failure unchanged. */
+/** Report how a repair ended, then hand on its result or failure unchanged. */
 async function reportedRepairDrive<
   Result extends { readonly outcome: { ok: boolean; detail: string } },
 >(drive: Promise<Result>, report: RepairStageReport | undefined): Promise<Result> {

@@ -32,7 +32,7 @@ test(
         },
         review: ACCEPT,
       },
-      { drivesStages: true },
+      {},
     )
     expect(await h.run()).toStartWith("completed:")
     expect(developers).toBe(1)

@@ -15,7 +15,6 @@ test("tool permission names keep their external spelling", () => {
     "makina_plan",
     "makina_repair",
     "makina_repair_feedback",
-    "makina_task",
     "makina_validate_plan",
     "makina_verify",
   ])
@@ -35,7 +34,6 @@ const BARE_TOOL_NAMES: Record<keyof typeof MAKINA_PERMISSIONS, string> = {
   repairFeedback: "repair_feedback",
   config: "config",
   implement: "implement",
-  task: "task",
   verify: "verify",
   validatePlan: "validate_plan",
 }

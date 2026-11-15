@@ -103,7 +103,7 @@ test("idle workers remain available when a dependency unlocks parallel tasks", a
     { fanout: true, configText: MODELS_ALL.replace("concurrency = 1", "concurrency = 2") },
   )
   expect(await h.run()).toStartWith("completed:")
-  expect(h.api.maxConcurrentTaskActors).toBeGreaterThanOrEqual(2)
+  expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
   expect((await sh(h.root, "bun run checks/verify-other.ts")).code).toBe(0)
 })
 

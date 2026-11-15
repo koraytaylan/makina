@@ -12,7 +12,6 @@ export const MAKINA_PERMISSIONS = {
   repairFeedback: "makina_repair_feedback",
   config: "makina_config",
   implement: "makina_implement",
-  task: "makina_task",
   verify: "makina_verify",
   validatePlan: "makina_validate_plan",
 } as const

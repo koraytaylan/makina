@@ -148,7 +148,6 @@ export const DEVELOPER_RULES: PermissionRule[] = [
   { action: "shell", resource: "*", effect: "deny" },
   { action: MAKINA_PERMISSIONS.verify, resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
-  { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "deny" },
 ]
 
 /** Claude Code's stdin for one tool call. */

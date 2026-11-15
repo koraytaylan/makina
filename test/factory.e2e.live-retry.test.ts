@@ -12,22 +12,16 @@ registerFactoryE2eHooks()
 const FAILING = "add-math-functions"
 const RUNNING = "add-negate-function"
 
-/** Each way a task is driven: by a coordinator (OpenCode) or by the host's own stages (Claude Code). */
-const DRIVES = [
-  { host: "a coordinator", drivesStages: undefined },
-  { host: "the host's own stages", drivesStages: true as const },
-]
-
 const failed = (): string => failedReport("A structural blocker", ["Tried"], ["It fails"])
 
-test.each(DRIVES)(
-  "under $host a task that failed is retried in its live run with a fresh budget and lands",
-  async ({ drivesStages }) => {
+test(
+  "a task that failed is retried in its live run with a fresh budget and lands",
+  async () => {
     const outcomes: LiveTaskRetryOutcome[] = []
     let takeovers = 0
     const retry = (id: string) => retryLiveTask(h.root, PLAN_SLUG, id)
     const h = await harness(
-      `live-retry-${drivesStages ?? false}`,
+      "live-retry",
       "true",
       {
         develop: async ({ prompt }) => {
@@ -51,7 +45,7 @@ test.each(DRIVES)(
         },
         review: ACCEPT,
       },
-      { independent: true, drivesStages },
+      { independent: true },
     )
     expect(await h.run()).toStartWith("completed:")
     // A running task has not failed, an unknown one is named, and a queued retry is not repeated.

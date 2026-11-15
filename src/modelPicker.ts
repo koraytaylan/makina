@@ -12,7 +12,6 @@ export const INHERIT_MODEL = "inherit"
 export const ROLE_LABELS: Record<ModelRole, string> = {
   architect: "Architect",
   developer: "Developer",
-  orchestrator: "Orchestrator",
   reviewer: "Reviewer",
 }
 

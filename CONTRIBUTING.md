@@ -260,7 +260,7 @@ reviewers must check these manually:
   `test/env.ts`, `test/init.ts`, `test/timing.ts`, `test/sessionApi.ts`,
   `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts` (with
   `test/repairSessionHarness.ts` and `test/pluginSessionsFixture.ts`),
-  `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, the engine
+  `test/developerReport.ts`, `test/moveEvents.ts`, the engine
   harnesses `test/claudeBridgeHarness.ts` (with `test/claudeBridgeQueueHarness.ts` and
   `test/claudeModUiHarness.ts`), `test/claudeLifecycleFixtures.ts`,
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
@@ -369,6 +369,16 @@ reviewers must check these manually:
 - The host owns Git branches/worktrees, commits, task transitions, landing OIDs,
   checkpoint state, and completion records; do not move authority into prompts
   or let model reports directly mark work accepted or complete.
+- The host drives every stage of every task and repair itself, on both hosts:
+  no model session coordinates stages, chooses the next one or relays between
+  roles, so no model's ended, idle or lost turn can leave a host-verified task
+  or repair open. A role session works exactly one stage's turn. It is a child
+  of the invoking conversation, or, on a host that tells a conversation of every
+  child's completion (OpenCode), of the run's own held session
+  (`SessionApi.roleParent`), which sends no model request and is kept after the
+  run so the role transcripts stay. What one role session did (its start,
+  report, verdict and finish) is told to that parent; the invoking conversation
+  receives task-level milestones only, never a gate's output.
 - No role authors the evidence that judges it: the host pins the plans a repair
   must fix, and a plan amendment architect that records its own amendment's
   authorization never judges it; fresh host gates and an independent review do.
@@ -531,9 +541,8 @@ reviewers must check these manually:
   PreToolUse command hook, so enforcement holds with no mod loaded; that hook
   refuses on every failure, on a missing binding, and once its role's stop marker
   exists or its engine is gone.
-- Every factory role (planning roles, developers, reviewers, architects, the
-  task orchestrator and the repair coordinator, on a host that runs them,
-  architect and reviewer) reaches only its own checkout and the trees its spawn names readable: its rules end
+- Every factory role (planning roles, developers, reviewers and architects)
+  reaches only its own checkout and the trees its spawn names readable: its rules end
   with a blanket `external_directory` deny, both hosts refuse every file-tool
   path outside the checkout, and its shell runs in a bubblewrap sandbox. On
   OpenCode, where no sandbox is available, a role's shell keeps the plain write

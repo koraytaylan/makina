@@ -98,36 +98,3 @@ test("the repair contract retains evidence, completion, lifecycle, and user-work
     expect(packet).toContain(rule)
   }
 })
-
-test("the orchestrator may only delegate through makina_task; every other side effect is denied", () => {
-  const rules = repairPermissions("orchestrator")
-  const decision = (action: string) =>
-    rules.findLast((rule) => new Bun.Glob(rule.action).match(action))?.effect
-  expect(decision("makina_task")).toBe("allow")
-  for (const action of [
-    "shell",
-    "edit",
-    "subagent",
-    "makina_implement",
-    "makina_repair",
-    "makina_repair_feedback",
-    "makina_config",
-    "makina_plan",
-    "makina_validate_plan",
-    "makina_verify",
-    "webfetch",
-    "websearch",
-    "an_unlisted_future_tool",
-    // Nothing outside the coordinator's checkout is reached.
-    "external_directory",
-  ]) {
-    expect(decision(action)).toBe("deny")
-  }
-  for (const action of ["read", "grep", "glob", "execute"]) {
-    expect(decision(action)).toBe("allow")
-  }
-  expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
-  expect(rules.filter((rule) => rule.action === "makina_task")).toEqual([
-    { action: "makina_task", resource: "*", effect: "allow" },
-  ])
-})

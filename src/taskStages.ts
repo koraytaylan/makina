@@ -1,29 +1,38 @@
-/** Stages a host drives itself: the advance loop that replaces a coordinator, and the task stage reports it keeps. */
+/** The host's stage drive: the loop that advances a task or a repair to its verified outcome, and the stage reports it keeps. */
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskStageEvent } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type { TaskDriveResult } from "./taskOrchestrator.ts"
-import { outcomeStage } from "./taskOrchestratorReport.ts"
-import type { TaskDriver } from "./taskOrchestratorTypes.ts"
+import type { TaskDriveResult, TaskDriver } from "./taskDriveTypes.ts"
 
 /**
- * Advance `driver` to its verified terminal outcome with no coordinator: the driver's own budgets
- * bound the loop, and its session recovery still restarts a lost role. The result carries no
- * summary, because no model wrote one.
+ * Advance `driver` to its verified terminal outcome: the driver's own budgets bound the loop, and
+ * its session recovery restarts a lost role. No model drives a stage, so none can end a task
+ * that is still open.
  * @throws {Error} What `driver` throws for a stop, or a refusal when it ends with no verified outcome.
  */
 function driveHostStages(driver: TaskDriver, signal: AbortSignal): Promise<TaskDriveResult> {
   return repeatSequentially(async () => {
-    const progress = await driver.advance("", signal)
+    const progress = await driver.advance(signal)
     if (!progress.done) {
       return REPEAT
     }
     if (!progress.outcome) {
       throw new Error(`refused: host stages ended at ${progress.stage} with no verified outcome`)
     }
-    return { outcome: progress.outcome, summary: "" }
+    return { outcome: progress.outcome }
   })
+}
+
+/** Terminal stage label: a stopped task is resumable, never reported as failed. */
+function outcomeStage(outcome: { ok: boolean; stopped?: boolean }): "done" | "failed" | "stopped" {
+  if (outcome.ok) {
+    return "done"
+  }
+  if (outcome.stopped) {
+    return "stopped"
+  }
+  return "failed"
 }
 
 /** The card of a run's integration, reported like a task of that name. */
@@ -41,28 +50,30 @@ function stageNoteOf(deps: Pick<FactoryDeps, "stageNote">, note?: string): strin
   return [note, deps.stageNote].filter((part) => part !== undefined).join(" · ") || undefined
 }
 
-/**
- * Tell a stage-driving host's listener about one stage; a coordinator's host hears nothing, and a
- * listener failure is logged and never changes the task.
- */
+/** Tell the host's listener about one stage; a listener failure is logged and never changes the task. */
 function reportTaskStage(
   deps: FactoryDeps,
   task: string,
   stage: string,
   detail: TaskStageDetail = {},
 ): void {
-  if (!deps.drivesStages) {
-    return
-  }
   try {
     const note = stageNoteOf(deps, detail.note)
-    deps.onTaskStage?.({ plan: deps.plan.slug, task, stage, at: Date.now(), ...detail, note })
+    deps.onTaskStage?.({
+      root: deps.root,
+      plan: deps.plan.slug,
+      task,
+      stage,
+      at: Date.now(),
+      ...detail,
+      note,
+    })
   } catch (error) {
     deps.log(`task ${task}: the ${stage} stage report failed: ${errorMessage(error)}`)
   }
 }
 
-/** Announce a stage of the task these deps drive; deps outside a host-driven task announce nothing. */
+/** Announce a stage of the task these deps drive; deps outside a task's own drive announce nothing. */
 async function announceHostStage(
   deps: FactoryDeps,
   stage: string,

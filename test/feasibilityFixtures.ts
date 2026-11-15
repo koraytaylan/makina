@@ -25,7 +25,6 @@ export const signal = () => new AbortController().signal
 export const models = {
   architect: "test/architect",
   reviewer: "test/architect",
-  orchestrator: "test/main",
 }
 
 export async function fixture(command = "git diff --check") {

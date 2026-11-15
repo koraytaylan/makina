@@ -16,7 +16,7 @@ import { requestStop } from "../src/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
+import { CommandSessions, REPAIR_ARCHITECT_TITLE, RESULT_SLUG } from "./commandSessions.ts"
 import { completeReport } from "./developerReport.ts"
 import {
   BROAD_TOUCHES,
@@ -82,7 +82,7 @@ test("a start refused for a defect of the plan is repaired automatically, then s
   const report = await api.waitForReportContaining("completed: plan 0001-result")
   expect(factoryReports(api)).toEqual([report])
   expect(
-    api.children.filter((child) => String(child.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)),
+    api.children.filter((child) => String(child.title).startsWith(REPAIR_ARCHITECT_TITLE)),
   ).toHaveLength(1)
 })
 

@@ -12,8 +12,8 @@ import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
 
 /**
- * Task-level budget of fresh-session restarts for lost or silent role sessions
- * and coordinators: it accumulates across stages and survives checkpoint
+ * Task-level budget of fresh-session restarts for lost or silent role sessions:
+ * it accumulates across stages and survives checkpoint
  * resumes (persisted as `transientRetries`), and only an explicit retry of a
  * failed task resets it. A lost host session is not a code failure.
  * `factoryIntegration.ts` reuses the same value for the run-level integration

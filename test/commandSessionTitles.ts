@@ -1,4 +1,4 @@
-/** Title prefixes of the repair roles the coordinator drives; the host appends the model. */
+/** Title prefixes of the repair roles the host drives; the host appends the model. */
 export const REPAIR_ROLE_TITLES = [
   ["Architect: Makina repair", "architect"],
   ["Architect review: Makina repair", "reviewer"],

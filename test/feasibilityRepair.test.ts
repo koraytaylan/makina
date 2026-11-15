@@ -55,7 +55,7 @@ test.each([
     plan,
     config,
     api: h.api,
-    [INVOKING_SESSION_ID_KEY]: "coordinator",
+    [INVOKING_SESSION_ID_KEY]: "conversation",
     toolCalling: "code-mode",
     log: () => undefined,
   })
@@ -65,19 +65,19 @@ test.each([
   await expect(
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
   ).rejects.toThrow(refusal.replace(REFUSAL_PREFIX, ""))
-  h.sessions.set("coordinator", { title: "coordinator" })
+  h.sessions.set("conversation", { title: "conversation" })
   const driver = new RepairDriver({
     api: h.api,
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair original admission refusal",
     config: { ...config, integrationReviewIterations: 1 },
     models,
     turns: { retries: 1, backoffMs: 1 },
     requiredTargets: await repairRequiredTargets(root, ""),
   })
-  expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
-  const outcome = await driver.advance("", signal())
+  expect(await driver.advance(signal())).toMatchObject({ stage: "review" })
+  const outcome = await driver.advance(signal())
   expect(outcome.outcome?.ok).toBe(false)
   expect(outcome.evidence).toContain(message)
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
@@ -98,7 +98,7 @@ test(
       plan,
       config,
       api: h.api,
-      [INVOKING_SESSION_ID_KEY]: "coordinator",
+      [INVOKING_SESSION_ID_KEY]: "conversation",
       toolCalling: "code-mode",
       log: () => undefined,
     })
@@ -168,19 +168,19 @@ test("repair independently executes baseline witnesses for never-started plans b
   const { root } = await fixture("printf 'witness executed'")
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
-  h.sessions.set("coordinator", { title: "coordinator" })
+  h.sessions.set("conversation", { title: "conversation" })
   const driver = new RepairDriver({
     api: h.api,
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Prove a never-started plan can begin",
     config: parseFactoryConfig('base_branch="main"'),
     models,
     turns: { retries: 1, backoffMs: 1 },
     requiredTargets: await repairRequiredTargets(root, ""),
   })
-  expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
-  const accepted = await driver.advance("", signal())
+  expect(await driver.advance(signal())).toMatchObject({ stage: "review" })
+  const accepted = await driver.advance(signal())
   expect(accepted.outcome?.ok).toBe(true)
   // The rerun witness's own output reaches repair evidence, not only progress lines.
   expect(accepted.evidence).toContain(`Preflight '${SLUG}'`)

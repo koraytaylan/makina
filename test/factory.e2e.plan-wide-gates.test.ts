@@ -3,12 +3,12 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
 import { architectTaskChecks } from "../src/planChecks.ts"
+import { failedReport } from "./developerReport.ts"
 import { sh } from "./execution.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
   HOURS_LONG_PROOF_MS,
   IMPLEMENTING_ARCHITECT_RULES,
-  REQUIRED_DELEGATE,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -167,20 +167,14 @@ test(
   "hours-long reviewer and architect turns survive observation retries and still require acceptance before landing",
   async () => {
     const h = await harness("hours-long-reviews", "bun run checks/verify-mathmod.ts", {
-      orchestrate: ({ ordinal, prompt }) => {
-        let choice5: string
-        if (ordinal === 1) {
-          choice5 = "architect"
-        } else {
-          choice5 = REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"
+      // The first task's developer fails, so an architect takes the task over and turns too.
+      develop: ({ task, prompt }) => {
+        if (task === "0101-add-math-functions") {
+          return failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
         }
-        return JSON.stringify({
-          role: choice5,
-          instructions: "Follow the approved packet and prove the actual result.",
-        })
+        return devWork(prompt)
       },
-      architect: () => "Implement the approved API and run its proof.",
-      develop: DEVELOP,
+      takeover: ({ prompt }) => devWork(prompt),
       review: ({ ordinal }) => {
         if (ordinal === 1) {
           return "Invalid verdict"
@@ -194,6 +188,7 @@ test(
         return verdictReply("ACCEPT")
       },
     })
+    h.config.developerRetries = 0
     let now = Date.now()
     const clock = spyOn(Date, "now").mockImplementation(() => now)
     const observed = new Set<string>()
@@ -220,6 +215,7 @@ test(
     }
     const reviewers = h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer:"))
     const architects = h.api.created.filter((entry) => String(entry.title).startsWith("Architect:"))
+    expect(architects.length).toBeGreaterThan(0)
     expect(observed.size).toBe(reviewers.length + architects.length)
     expect(
       h.api.prompts.filter((text) => text.startsWith("Your reply was not a valid verdict")),

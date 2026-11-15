@@ -49,6 +49,8 @@ interface LiveTask {
   readonly status: RunTaskStatus
   /** Why the task failed, when its run recorded a cause. */
   readonly cause?: string
+  /** The note, model and stage clock of the task's stage, from the run's stage record; empty without one. */
+  readonly detail: string
 }
 
 /**

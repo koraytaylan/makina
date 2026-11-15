@@ -24,6 +24,7 @@ import { planningCoordinator } from "../src/planningPrompts.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
 import { SessionTransportError } from "../src/sessionTransportError.ts"
 import { sh } from "./execution.ts"
+import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
 import {
   DRAFT_NAME,
@@ -41,9 +42,11 @@ import {
   TAKEN_NAME,
 } from "./parityFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
+import { stageScenarios } from "./parityStages.ts"
 import { MATH_ARCHITECTURE } from "./planFixture.ts"
 
 const { hostFor, approvalRoot } = parityLifecycle()
+registerFactoryE2eHooks()
 
 /** The plan the factory scenarios run, loaded from the host's repository. */
 async function loadedPlan(root: string) {
@@ -251,5 +254,6 @@ for (const hostName of [OPENCODE, SECOND_HOST]) {
     handoffScenarios(hostName)
     refusalScenarios(hostName)
     connectionScenarios(hostName)
+    stageScenarios(hostName)
   })
 }

@@ -10,7 +10,7 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { architectTaskChecks } from "./planChecks.ts"
 import { consultationFormatPacket, consultationPacket } from "./promptsConsult.ts"
 import { runReadOnlyConsultation } from "./taskConsultation.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import {
   failureHistoryPacket,
   rethrowIfStopping,
@@ -81,7 +81,7 @@ async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureCon
               taskId: task.id,
               worktree,
               brief: implementationBrief(context),
-              history: failureHistoryPacket(tstate, deps),
+              history: failureHistoryPacket(tstate),
             }),
             retryPacket: consultationFormatPacket(),
             options: taskTurnOptions(deps, "consultation"),
@@ -137,7 +137,7 @@ async function retryAfterConsultation(
   const decision = `The architect consultation found a viable developer path (consultation ${tstate.consultations}/${MAX_CONSULTATIONS}); fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries} under its direction.`
   deps.log(`task ${context.task.id}: ${decision}`)
   await enterTaskStage(state, "develop")
-  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate, deps)}`)
+  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
 }
 
 export type { FailureConsultation }

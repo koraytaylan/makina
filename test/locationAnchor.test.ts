@@ -90,7 +90,7 @@ function recorder() {
   return { options, held, lost, failures }
 }
 
-test("an anchor holds its parent's location until stopped, then is interrupted, released and removed", async () => {
+test("an anchor holds its parent's location until stopped, then is interrupted and released, and its session is kept", async () => {
   const host = anchorHost()
   const events = recorder()
   const stop = startLocationAnchor(host.api, events.options)
@@ -108,12 +108,8 @@ test("an anchor holds its parent's location until stopped, then is interrupted, 
   ])
   expect(host.calls).toEqual(["prompt anchor-1"])
   await within(stop(), "the anchor to stop")
-  expect(host.calls).toEqual([
-    "prompt anchor-1",
-    "interrupt anchor-1",
-    "release anchor-1",
-    "remove anchor-1",
-  ])
+  // The session stays: the run's role sessions are its children, and removing it would remove them.
+  expect(host.calls).toEqual(["prompt anchor-1", "interrupt anchor-1", "release anchor-1"])
   expect(events.held).toEqual(["anchor-1"])
   expect(events.lost).toEqual([])
   expect(events.failures).toEqual([])
@@ -151,10 +147,10 @@ test("anchors that stop executing early are replaced up to the start cap, then t
   expect(events.failures).toEqual([
     `the anchor session stopped executing; ${MAX_ANCHOR_STARTS} anchor sessions ended before the run settled`,
   ])
-  // Every early anchor was still released and removed rather than left behind.
+  // Every early anchor was still released, and kept with whatever roles it parented.
   for (let index = 1; index <= MAX_ANCHOR_STARTS; index += 1) {
     expect(host.calls).toContain(`release anchor-${index}`)
-    expect(host.calls).toContain(`remove anchor-${index}`)
+    expect(host.calls).not.toContain(`remove anchor-${index}`)
   }
   await stop()
 })

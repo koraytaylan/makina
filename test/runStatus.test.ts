@@ -148,7 +148,8 @@ test("the run anchor is the live status session and each host sweep gets an exec
   expect([...order].sort((left, right) => left - right)).toEqual(order)
   await until(() => String(h.host.titles.get("held-1")).endsWith("· working"), "the idle run title")
   await within(h.stop(), "the run status to stop")
-  expect(h.host.calls).toContain("remove held-1")
+  expect(h.host.calls).toContain("release held-1")
+  expect(h.host.calls).not.toContain("remove held-1")
   expect(h.reports).toEqual([])
 })
 
@@ -175,7 +176,8 @@ test("a new stage closes the previous sweep, and stopping closes the current one
   expect(h.host.calls).toContain("release held-3")
   expect(h.host.notes.some((note) => note.sessionID === "held-3")).toBe(true)
   expect(h.host.calls).not.toContain("remove held-3")
-  expect(h.host.calls).toContain("remove held-1")
+  expect(h.host.calls).toContain("release held-1")
+  expect(h.host.calls).not.toContain("remove held-1")
 })
 
 test("a sweep log lists every step in order with its wall-clock time", () => {

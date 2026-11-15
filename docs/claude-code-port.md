@@ -46,7 +46,7 @@ Claude Code session
 └─ stdio MCP server (bun src/claude/server.ts)            │
     ├─ the unchanged core (factory, planning, repair) ◄───┘
     ├─ model-facing tools: makina_plan, makina_implement, makina_repair,
-    │   makina_config, makina_validate_plan, makina_task, makina_verify, ...
+    │   makina_config, makina_validate_plan, makina_verify, ...
     └─ ClaudeSessionApi: SessionApi over the bridge
 ```
 
@@ -132,8 +132,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      | Compaction | `system/compact_boundary`, automatic and manual |
 
    - Resume across an engine restart: the core never reattaches a role session
-     after its engine restarts. Checkpoints record the reviewer and orchestrator
-     session ids but nothing reads them back, and developer sessions live in
+     after its engine restarts. Checkpoints record the reviewer session id
+     but nothing reads it back, and developer sessions live in
      memory, so a resumed run starts fresh role sessions. This follows the core's
      contract and is a decision to confirm, not a waiver.
    - Roles still appear in other sessions' peer listings, which is unavoidable

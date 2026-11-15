@@ -178,11 +178,10 @@ test("repair recovers the stale saved baseline itself, so one architect pass and
       clearEnvironment: () => Promise.resolve(),
     },
     root: h.root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair interrupted implementation",
     config: parseFactoryConfig(""),
     models: {
-      orchestrator: "test/main#high",
       architect: "test/main#high",
     },
     turns: { retries: 0, backoffMs: 0 },
@@ -190,10 +189,10 @@ test("repair recovers the stale saved baseline itself, so one architect pass and
   })
   const { signal } = new AbortController()
   try {
-    const repaired = await driver.advance("", signal)
+    const repaired = await driver.advance(signal)
     expect(repaired.stage).toBe("review")
     expect(repaired.evidence).toContain(`Host baseline recovery:\nRecovered ${SLUG}`)
-    expect((await driver.advance("Verify safe continuation", signal)).outcome?.ok).toBe(true)
+    expect((await driver.advance(signal)).outcome?.ok).toBe(true)
     await verifyFactoryRunRecovery(h.root, SLUG)
     expect(sessions.create).toHaveBeenCalledTimes(ONE_REPAIR_REVIEW_ROUND)
   } finally {
@@ -235,10 +234,10 @@ test("a repository change during the final continuation proof is rejected after 
       clearEnvironment: () => Promise.resolve(),
     },
     root: h.root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair interrupted implementation",
     config: { ...parseFactoryConfig(DEVELOP_FACTORY_CONFIG), integrationReviewIterations: 1 },
-    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    models: { architect: "test/main#high" },
     turns: { retries: 0, backoffMs: 0 },
     // A shared Git control edit during the proof changes the repair snapshot without dirtying status.
     modelExists: async (_model, root) => {
@@ -249,8 +248,8 @@ test("a repository change during the final continuation proof is rejected after 
   })
   const { signal } = new AbortController()
   try {
-    expect(await driver.advance("", signal)).toMatchObject({ stage: "review" })
-    const outcome = await driver.advance("", signal)
+    expect(await driver.advance(signal)).toMatchObject({ stage: "review" })
+    const outcome = await driver.advance(signal)
     expect(outcome.outcome?.ok).toBe(false)
     expect(outcome.evidence).toContain(
       "Repository changed during the final continuation proof; obtain fresh review",

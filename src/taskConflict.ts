@@ -82,13 +82,10 @@ async function runConflictImplementation(
   conflicts: string[],
 ): Promise<boolean> {
   const { deps, worktree, tstate } = context
-  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate, deps)}`
+  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
   try {
-    reply = await developTask(context, packet, {
-      instructions: `Resolve conflicts in ${conflicts.join(", ")}`,
-      titleSuffix: " — conflict resolution",
-    })
+    reply = await developTask(context, packet, { titleSuffix: " — conflict resolution" })
   } catch (error) {
     await rethrowIfStopping(deps, error)
     if (isRecoverableRoleSession(error)) {
@@ -218,10 +215,7 @@ async function verifyReplayRounds(state: TaskDriveState, advance: StageAdvance):
   if (state.stage === "land") {
     return
   }
-  const progress = await advance(
-    state,
-    "Verify and repair the merged task without repeating failed approaches.",
-  )
+  const progress = await advance(state)
   throwIfTerminal(progress)
   return verifyReplayRounds(state, advance)
 }

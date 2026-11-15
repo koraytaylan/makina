@@ -201,7 +201,7 @@ async function runAutoTarget(
   target: AutoTarget,
   notify: Notifier,
 ): Promise<RunEnding> {
-  const { api, lifetime, log, toolCalling, drivesStages, onTaskStage } = dependencies
+  const { api, lifetime, log, toolCalling, onTaskStage } = dependencies
   try {
     const deps = await runDependencies(
       {
@@ -210,7 +210,6 @@ async function runAutoTarget(
         root: input.root,
         [INVOKING_SESSION_ID_KEY]: input.sessionId,
         toolCalling,
-        drivesStages,
         onTaskStage,
       },
       target.slug,

@@ -102,7 +102,7 @@ function repairCommandDefinition(api: SessionApi, repairs: RepairAgents): Makina
   return {
     name: REPAIR_COMMAND_NAME,
     description:
-      "Spawn a repair orchestrator that delegates repairs to an architect and independent read-only validation to another architect, then reports the verified outcome here without starting implementation.",
+      "Start a host-driven repair: an architect repairs the targeted plans and another architect validates them independently and read-only; the verified outcome is reported here without starting implementation.",
     execute: (input) => repairCommand(api, repairs, input),
   }
 }
@@ -159,7 +159,7 @@ function implementCommandDefinition(workflows: PluginWorkflows): MakinaCommand {
   return {
     name: IMPLEMENT_COMMAND_NAME,
     description:
-      "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards. Without a plan, it starts auto mode: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left.",
+      "Run a Makina plan from this chat: the host drives each task through developer, reviewer, and architect subagents, with role-and-task-ID titles, and reports here. Without a plan, it starts auto mode: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left.",
     execute: (input) => implementCommand(workflows, input),
   }
 }
@@ -198,7 +198,7 @@ async function implementCommand(workflows: PluginWorkflows, input: CommandReques
       ...input.prompt,
       [SESSION_ID_FIELD]: input.sessionID,
       delivery: mode,
-      text: `/${IMPLEMENT_COMMAND_NAME} ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
+      text: `/${IMPLEMENT_COMMAND_NAME} ${raw}\n\nThis chat starts this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, every task's stages, the developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
     })
   } catch (error) {
     // Like plan and repair, a failed handoff is a notice, never a rejection to the host.

@@ -20,6 +20,7 @@ import { loadFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from
 import { CAP_KEYS } from "../configCaps.ts"
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
+import { RETIRED_MODEL_ROLE } from "../configModels.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
@@ -33,7 +34,6 @@ import {
   parseClaudeModelReference,
 } from "./sessionModel.ts"
 import {
-  COORDINATOR_ROLE,
   encodeSettingsModel,
   parseSettingsModel,
   SETTINGS_ROLES,
@@ -41,8 +41,8 @@ import {
   type SettingsRole,
 } from "./settingsPane.ts"
 
-/** The one line that refuses the coordinator role's model. */
-const NO_COORDINATOR_MESSAGE = `this host has no coordinator, so the ${COORDINATOR_ROLE} role takes no model`
+/** The one line that refuses a model for the retired coordinator role. */
+const RETIRED_ROLE_MESSAGE = `the host drives every stage itself, so the ${RETIRED_MODEL_ROLE} role is retired and takes no model`
 
 /** Shows the factory settings, or sets one of them as `<key> <value>`. */
 async function runConfig(args: string, context: CommandContext): Promise<string> {
@@ -85,13 +85,13 @@ function isModelRole(word: string): word is SettingsRole {
 }
 
 /**
- * Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. The coordinator
- * role is refused however it is asked: its key stays valid in the settings file, for OpenCode.
+ * Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. The retired
+ * coordinator role is refused however it is asked: its key only stays loadable in a settings file.
  */
 async function runModel(args: string, context: CommandContext): Promise<string> {
   const [role = "", reference = "", ...extra] = argumentWords(args)
-  if (role === COORDINATOR_ROLE) {
-    throw new Error(asRefusal(NO_COORDINATOR_MESSAGE))
+  if (role === RETIRED_MODEL_ROLE) {
+    throw new Error(asRefusal(RETIRED_ROLE_MESSAGE))
   }
   const usage = commandUsage(MODEL_COMMAND_NAME)
   if (role === "" || reference === "" || extra.length > 0) {
@@ -181,7 +181,7 @@ async function settingsPaneReply(context: CommandContext): Promise<string> {
 }
 
 export {
-  NO_COORDINATOR_MESSAGE,
+  RETIRED_ROLE_MESSAGE,
   runConfig,
   runModel,
   runModelReset,

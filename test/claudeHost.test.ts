@@ -160,7 +160,7 @@ test("the engine serves the core tools, including verify, and lists every core c
   try {
     const served = parts.tools().map((definition) => toMcpTool(definition).name)
     // repair_feedback is left out: its only admission path is the /makina-repair command, which this host does not
-    // register; task is left out because this host drives its own stages, so no coordinator calls it.
+    // register.
     expect([...served].sort(compareCodeUnits)).toEqual([
       "config",
       "implement",
@@ -204,7 +204,7 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
   )
   expect(unkeyed).toBe("tool plan is not keyed by its MAKINA_PERMISSIONS entry")
   const misnamed = await settleTo(
-    host.registerTools([tool("plan", MAKINA_PERMISSIONS.task)]),
+    host.registerTools([tool("plan", MAKINA_PERMISSIONS.repair)]),
     () => undefined,
     errorMessage,
   )
@@ -258,9 +258,8 @@ test("the Claude host declares its role-process cap as the concurrent subagent c
   expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
 })
 
-test("the Claude host drives its own task and repair stages and feeds its run board", () => {
+test("the Claude host feeds its run board with every task and repair stage", () => {
   const { host } = createClaudeHost(engineConfig("/repo"))
-  expect(host.drivesStages).toBe(true)
   expect(host.onTaskStage).toBe(recordTaskStage)
 })
 

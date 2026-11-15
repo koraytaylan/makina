@@ -15,7 +15,6 @@ test("every permission maps to its bare name with no makina prefix", () => {
     "plan",
     "repair",
     "repair_feedback",
-    "task",
     "validate_plan",
     "verify",
   ])
@@ -63,7 +62,6 @@ test("tools/list advertises exactly the core tool names", async () => {
     stub("repair", MAKINA_PERMISSIONS.repair),
     stub("config", MAKINA_PERMISSIONS.config),
     stub("implement", MAKINA_PERMISSIONS.implement),
-    stub("task", MAKINA_PERMISSIONS.task),
     stub("validate_plan", MAKINA_PERMISSIONS.validatePlan),
     verifyToolDefinition(),
   ]

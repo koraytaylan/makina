@@ -1,14 +1,14 @@
-/** Stages a host drives itself: the advance loop, its model check and the role packets it leaves out the orchestrator of. */
+/** Stages the host drives itself: the advance loop, its model check and the failure history its roles read. */
 import { expect, test } from "bun:test"
 import type { TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { configuredModelIssue } from "../src/feasibilityModels.ts"
-import type { TaskDriver, TaskProgress } from "../src/taskOrchestratorTypes.ts"
-import { failureHistoryPacket, focusedPacket } from "../src/taskRunState.ts"
+import type { TaskDriver, TaskProgress } from "../src/taskDriveTypes.ts"
+import { failureHistoryPacket } from "../src/taskRunState.ts"
 import { driveHostStages } from "../src/taskStages.ts"
 import { neutralView } from "./neutralSession.ts"
 
-const ORCHESTRATOR_MODEL = "test/orchestrator-model"
+const RETIRED_MODEL = "test/orchestrator-model"
 const PROGRESS: TaskProgress = { stage: "develop", done: false, evidence: "next" }
 const LANDED = {
   stage: "done",
@@ -17,13 +17,13 @@ const LANDED = {
   outcome: { ok: true, detail: "landed" },
 } satisfies TaskProgress
 
-/** A driver that answers each advance with the next of `steps`, recording what it was given. */
+/** A driver that answers each advance with the next of `steps`, recording the signal it was given. */
 function scriptedDriver(steps: readonly TaskProgress[]) {
-  const calls: Array<{ instructions: string; signal: AbortSignal }> = []
+  const calls: AbortSignal[] = []
   const driver: TaskDriver = {
     initial: PROGRESS,
-    advance: (instructions, signal) => {
-      calls.push({ instructions, signal })
+    advance: (signal) => {
+      calls.push(signal)
       const step = steps[calls.length - 1]
       if (!step) {
         return Promise.reject(new Error("the host advanced past the terminal outcome"))
@@ -34,12 +34,11 @@ function scriptedDriver(steps: readonly TaskProgress[]) {
   return { driver, calls }
 }
 
-test("the host loop advances with no instructions until the driver's verified outcome", async () => {
+test("the host loop advances until the driver's verified outcome", async () => {
   const { driver, calls } = scriptedDriver([PROGRESS, PROGRESS, LANDED])
   const { signal } = new AbortController()
-  expect(await driveHostStages(driver, signal)).toEqual({ outcome: LANDED.outcome, summary: "" })
-  expect(calls.map((call) => call.instructions)).toEqual(["", "", ""])
-  expect(calls.every((call) => call.signal === signal)).toBe(true)
+  expect(await driveHostStages(driver, signal)).toEqual({ outcome: LANDED.outcome })
+  expect(calls).toEqual([signal, signal, signal])
 })
 
 test("a terminal stage with no verified outcome is refused, never advanced again", async () => {
@@ -56,7 +55,7 @@ test("a stop the driver throws rejects the loop with no further stage", async ()
   let advances = 0
   const driver: TaskDriver = {
     initial: PROGRESS,
-    advance: (_instructions, signal) => {
+    advance: (signal) => {
       advances += 1
       controller.abort(stop)
       return Promise.reject(signal.reason)
@@ -66,8 +65,8 @@ test("a stop the driver throws rejects the loop with no further stage", async ()
   expect(advances).toBe(1)
 })
 
-test("a configured model check names no orchestrator on a host that drives its stages", async () => {
-  const config = parseFactoryConfig(`[models]\norchestrator = "${ORCHESTRATOR_MODEL}"\n`)
+test("a configured model check never looks up a retired orchestrator model", async () => {
+  const config = parseFactoryConfig(`[models]\norchestrator = "${RETIRED_MODEL}"\n`)
   const { modelGrammar: grammar } = neutralView({} as never)
   const lookups: string[] = []
   const options = {
@@ -77,34 +76,16 @@ test("a configured model check names no orchestrator on a host that drives its s
       return Promise.resolve(false)
     },
   }
-  expect(await configuredModelIssue("/repo", config, options)).toContain("orchestrator")
-  expect(lookups).toEqual([ORCHESTRATOR_MODEL])
-  lookups.length = 0
-  expect(
-    await configuredModelIssue("/repo", config, { ...options, drivesStages: true }),
-  ).toBeUndefined()
+  expect(await configuredModelIssue("/repo", config, options)).toBeUndefined()
   expect(lookups).toEqual([])
 })
 
-test("a role packet names no orchestrator on a host that drives its stages, and is unchanged otherwise", () => {
-  expect(focusedPacket({ drivesStages: true }, "packet", "")).toBe("packet")
-  expect(focusedPacket({}, "packet", "")).toStartWith(
-    "packet\n\n# Task orchestrator instructions\n",
-  )
+test("the failure history quotes each worker's report and never an old checkpoint's orchestrator instructions", () => {
   const failure = { stage: "gate", report: "report", evidence: "evidence" } as const
-  const history = (instructions: string) =>
-    ({ developerFailures: [{ ...failure, instructions }] }) as unknown as TaskCheckpoint
-  const driven = failureHistoryPacket(history(""), { drivesStages: true })
-  expect(driven).toContain("## Failure 1 (gate)\nWorker report and diagnosis:\nreport\n")
-  expect(driven).not.toContain("Orchestrator instructions")
-  // The conflict path records the host's own direction, which no orchestrator gave.
-  expect(failureHistoryPacket(history("Resolve conflicts in a.ts"), { drivesStages: true })).toBe(
-    driven,
-  )
-  expect(failureHistoryPacket(history("focus"), {})).toContain(
-    "Orchestrator instructions:\nfocus\n",
-  )
-  expect(failureHistoryPacket(history(""), {})).toContain(
-    "Orchestrator instructions:\n\nWorker report and diagnosis:\n",
-  )
+  const history = (kept: object) =>
+    ({ developerFailures: [{ ...failure, ...kept }] }) as unknown as TaskCheckpoint
+  const packet = failureHistoryPacket(history({}))
+  expect(packet).toContain("## Failure 1 (gate)\nWorker report and diagnosis:\nreport\n")
+  expect(packet).not.toContain("Orchestrator instructions")
+  expect(failureHistoryPacket(history({ instructions: "focus" }))).toBe(packet)
 })

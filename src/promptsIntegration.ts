@@ -26,10 +26,6 @@ interface TaskReviewPacketInput extends ReviewPacketInput {
   drift?: string
   /** The ledger of the defect classes still open, when the task has one. */
   ledger?: string
-  /** The orchestrator's instructions, which narrow the review without changing its authority. */
-  orchestratorInstructions: string
-  /** Whether a host drives its own task stages, and so has no orchestrator to name. */
-  drivesStages: boolean
 }
 
 /** The reviewer packet for one bounded scope of a task's changed content. */
@@ -41,11 +37,7 @@ function reviewScopePacket(input: ReviewPacketInput, scope: ReviewScopeInput): s
 function reviewPacketTail(packet: string, input: TaskReviewPacketInput): string {
   const history = (input.ledger && `\n\n${input.ledger}`) || ""
   const drift = (input.drift && `\n\n${input.drift}`) ?? ""
-  const body = `${packet}${drift}\n\n# Host task gate evidence\n${input.evidence}\n\n${DEFECT_CLASS_RULE}${history}`
-  if (input.drivesStages) {
-    return body
-  }
-  return `${body}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${input.orchestratorInstructions}`
+  return `${packet}${drift}\n\n# Host task gate evidence\n${input.evidence}\n\n${DEFECT_CLASS_RULE}${history}`
 }
 
 /** The task review packet, whole or scoped. */

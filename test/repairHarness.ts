@@ -24,7 +24,7 @@ interface Tool {
 function repairRegistry(api: NativeSession) {
   const models = mock(() =>
     Promise.resolve({
-      data: ["main", "orchestrator", "developer", "reviewer", "architect"].map((id) => ({
+      data: ["main", "developer", "reviewer", "architect"].map((id) => ({
         enabled: true,
         [PROVIDER_ID_KEY]: "test",
         id,

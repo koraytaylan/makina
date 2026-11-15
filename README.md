@@ -16,18 +16,17 @@ All plans are incrementally committed on an isolated `plans/<slug>` branch;
 `/makina` browses that batch in the dashboard, and
 `/makina-approve` squash-merges it into the configured base branch,
 retaining the planning branch; `/makina-implement`
-executes it with the factory state machine. The invoking conversation remains
-the implementation coordinator; each dependency-ready task gets its own
-orchestrator subagent, titled with its role, numbered task ID, and current stage, which
-requests nested developer, reviewer, and architect subagents (read-only advice or direct takeover)
-through its own session-scoped task tool, running the per-role models configured in
+executes it with the factory state machine. The host drives every stage of
+every dependency-ready task itself (see
+[Implementation ownership](#implementation-ownership)): it starts a developer,
+reviewer or architect subagent for exactly one stage's turn, titled with its
+role and numbered task ID, on the per-role models configured in
 `.makina/factory.toml [models]` (local settings, ignored by Git; an unset role inherits the main chat's selected
-model, never its work turns).
+model, never its work turns). No model coordinates the stages.
 
-The same core also runs as a Claude Code plugin, the second host, where no
-coordinator runs: the host advances each task and repair itself (see
-[Implementation ownership](#implementation-ownership)). Its install, commands and
-limits are in [Claude Code plugin](#claude-code-plugin).
+The same core also runs as a Claude Code plugin, the second host, with the same
+stage drive. Its install, commands and limits are in
+[Claude Code plugin](#claude-code-plugin).
 
 ## Commands
 
@@ -39,20 +38,19 @@ limits are in [Claude Code plugin](#claude-code-plugin).
 | `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval; a plan whose `depends_on` dependencies are not yet complete shows a `· blocked` suffix, a `Blocked:` line on its detail page, and is refused on `i` with each blocker named, exactly as a run's admission judges it. In the dashboard, `i` runs or resumes the selected plan, `s` stops its live run after a confirmation, and `t` retries the selected failed task after a `Retry it ✓` confirmation: a live run takes the task back at once, and with no run live the run resumes through `/makina-implement`, which retries every failed task. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs, pressing a running task's card opens its role's agent in the main view, a plan row's `start`, `resume` or `stop` button runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` after a confirmation dialog, a `blocked` button says which dependencies keep its plan from starting, and a failed task's `retry` button runs `/makina-retry-task <plan> <task>` after its `Retry it ✓` dialog; where no pane is drawn, it prints the text summary below. |
 | dashboard pane (Claude Code) | Not a command: the pane `/makina` opens in an interactive session, titled `Makina`. Its header names the state (a spinner and `running` while a run is live or this conversation's planning is under way, `◼ stopping` once every live run was asked to stop, `✗ error` when nothing is live and a plan's run failed or cannot be read, else `○ idle`), and the summary header line; then a progress bar and tally of the live runs' tasks; the tasks in `RUNNING`, `WAITING` and `DONE` sections (at most 16, running first, then `+N more`); `PLANNING` with this conversation's planning phase and the branches awaiting approval; the newest run events under `RECENT`; `PLANS` with every plan of the checkout; and a footer naming `/makina-stop`. `PLANS` comes right under the header at rest, and last, below the work, while a run or this conversation's planning works or stops. It lists every plan, live runs included, newest first, its heading counting them, as one table row per plan: a mark in the plan's color (`●` running, `◼` stopping, `✓` done, `✗` failed, `⏸` stopped, `○` waiting, `◇` awaiting approval, `?` unknown, for unreadable state or an unverified run lock), the slug in bold and its title dim, then its status and progress in aligned columns, with its run time and token spend in a last column while every row still keeps half the width for its name. Where the terminal draws buttons, a row ends in its button, right-aligned in a column of its own: `start` for a plan auto mode would offer that has no run yet, `resume` for one whose run stopped, failed or was interrupted, and `stop` for a live run, a run under its automatic repair or a run behind an unverified lock; a plan that would show `start` or `resume` shows `blocked` instead while a plan its `depends_on` names is missing, unreadable or not yet complete in both its own `STATUS.md` and the roll-up, exactly as a run's admission judges it; a stopping, landed, completed, proposed or unreadable plan has none. A `blocked` press asks nothing and runs nothing: it shows `<plan> cannot start yet:` followed by each blocking dependency, as a toast and on the transcript. A press asks first in a dialog (`Start implementing <plan>?`, `Resume implementing <plan>?` or `Stop <plan>? Active work is interrupted and landed work is preserved.`), and only its `Start it ✓`, `Resume it ✓` or `Stop it ✓` option runs anything: it runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` exactly as typed, with the same refusals, and shows the result, a refusal included, as a toast and on the transcript; a cancel, a dismissal or typed text runs nothing and says so. A press of a plan whose earlier press is still running does nothing. While a row draws a button, the footer leads with `Press start or stop on a plan`. Under `DONE`, a failed task whose id and plan name are shown whole ends in a `retry` button: a press asks `Retry task <task> of <plan> with a fresh budget?`, and only its `Retry it ✓` option runs `/makina-retry-task <plan> <task>`, shown the same way; while its press is still running a second press does nothing, and the footer then also says `Press retry on a failed task`. The cause of a stopped, failed or interrupted run, or what cannot be read, sits dim under its row. Until its rows arrive the section reads `Loading plans...`, and an empty checkout shows the no-plans text; a list taller than the pane scrolls. Under `RUNNING` each task is a card with a dim round border in its stage's color: a spinner with the task's id and title; the stage in bold with its note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or `replay`), the role's model and the time in that stage; then a track of six cells (setup, develop, gates, review, land, teardown), done cells green, the current one in the stage's color and the rest faint, with the task's total run time and token spend after `Σ`. The stages and their colors: `setup` subtle, `develop` suggestion, `architect` claude, `amend` remember, `gates` plan-mode, `review` auto-accept, `land` permission, `teardown` success; a gate correction or conflict replay moves back to its real cell. After a plugin reload a running task shows the stage its checkpoint holds, and its stage clock restarts. `WAITING` rows are dim. `DONE` rows show `✓` done, `✗` failed or `⏸` stopped with the run time and spend at right, and a failed or stopped task's cause under its row. Sections with nothing to show are left out. It refreshes about once a second while open. Where the terminal is too narrow to draw it, `/makina` prints the text summary instead. |
 | progress band (Claude Code) | Not a command: while a run may be live, an interactive session shows a band above the prompt with the run's plan, phase and task counts, for example `0001-add-widget · running · ████░░░░░░ 2/5`. It draws nothing when no run is live, and shows `makina: run progress could not be read` when the run progress cannot be read. It refreshes about once a second while a run is live. |
-| run panel (OpenCode) | Not a command: the wide session panel shows the same view the Claude Code dashboard pane shows, while any run may be live: a header naming the run state (a spinner and the live state, `running`, or `repairing` for a plan whose automatic repair holds its run), then a progress bar that fills all the width its counter leaves, with the counter and percentage and a tally of every task status, then what the host itself is doing for a run that works no task, as one `◆` block per run with the plan's name: `Final plan gates 57/129` with the gate under way, the time spent and the time left (`Landing the plan` once they passed), `Automatic repair` with how long it has run and the `Blocker:` it repairs, `Starting` while a start proves readiness, and `Stopping` once a stop was requested; then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right, and a failed task's cause dim under its row. The panel renders `No Makina run is live.` at rest and refreshes every two seconds; under it, the most recently saved run that failed, stopped or was interrupted is named (`Run failed`, `Run stopped` or `Run interrupted` with its plan), with its cause and the `/makina-implement <plan>` that resumes it, so a run whose automatic repairs were spent says so there. The view measures the width it is given and fits itself to it: a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in a narrow panel. The palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens and closes the panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size). The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
-| `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself, with no task orchestrator (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left. A start an automatic repair takes over is not unfinished until that repair ends: the mode waits for the repair and the run it hands over before it moves on. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
+| run panel (OpenCode) | Not a command: the wide session panel shows the same view the Claude Code dashboard pane shows, while any run may be live: a header naming the run state (a spinner and the live state, `running`, or `repairing` for a plan whose automatic repair holds its run), then a progress bar that fills all the width its counter leaves, with the counter and percentage and a tally of every task status, then what the host itself is doing for a run that works no task, as one `◆` block per run with the plan's name: `Final plan gates 57/129` with the gate under way, the time spent and the time left (`Landing the plan` once they passed), `Automatic repair` with how long it has run and the `Blocker:` it repairs, `Starting` while a start proves readiness, and `Stopping` once a stop was requested; then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, a dim line with the stage's note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or a setup step), the role's model and the time in that stage, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. An automatic repair's block names its current pass the same way, and under the tasks `RECENT` lists the six newest stage events of the live runs, newest first, with how long ago each happened. The note, model and events come from the run's stage record (`.makina/factory/<plan>/stages.json`), which the host writes as it drives each stage. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right, and a failed task's cause dim under its row. The panel renders `No Makina run is live.` at rest and refreshes every two seconds; under it, the most recently saved run that failed, stopped or was interrupted is named (`Run failed`, `Run stopped` or `Run interrupted` with its plan), with its cause and the `/makina-implement <plan>` that resumes it, so a run whose automatic repairs were spent says so there. The view measures the width it is given and fits itself to it: a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in a narrow panel. The palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens and closes the panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size). The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
+| `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left. A start an automatic repair takes over is not unfinished until that repair ends: the mode waits for the repair and the run it hands over before it moves on. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main chat acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; the host drives each ready task's stages itself, up to `concurrency`, through developer, reviewer and architect subagents titled with their role and task ID, without plan slugs; each stage and task result reaches the conversation as a milestone. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
 | `/makina-stop` | **TUI only on OpenCode**: lists every relevant running session — the current conversation's sessions plus the sessions of live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also requests stops for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. Unrelated sessions and their subagents are excluded. No model turn is started. On Claude Code, a bare `/makina-stop` in an interactive session asks in a dialog first (its `Stop runs ✓` choice or Cancel; only the picked confirm choice stops, so typed text never does, and cancelling requests no stop and aborts nothing), and otherwise runs only with `--yes`. |
 | `/makina-retry-task <plan> <task>` | **Claude Code only** as a typed command, without a model turn; the dashboard pane's `retry` button on a failed task runs it. On OpenCode the dashboard's `t` key on a selected failed task does the same after its confirmation. While the plan's run is live and still claiming tasks, the failed task joins its queue again at once and retries with a fresh budget, keeping its failure history, the defect classes its review has not closed and any architect takeover (`Retrying <task> of <plan> in its live run with a fresh budget.`); with no run live, the run resumes, which retries every failed task. A task the run does not know, one that has not failed, and a run that holds its lock but can no longer take a task back (it is stopping, under automatic repair or past its task stage) are refused, retrying nothing. |
 | `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host requests the stop, interrupts active work, and preserves landed work. Pass the plan explicitly; use `/makina-stop` to stop every run and plan approval in the checkout: on OpenCode it asks for confirmation in a dialog, and on Claude Code it asks in a dialog in an interactive session and otherwise runs only with `--yes`. |
-| `/makina-config` | **TUI only on OpenCode**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. On Claude Code it runs in this session without a model turn as `/makina-config [<setting> <value>]`; a bare `/makina-config` in an interactive session opens the focused `Makina settings` panel (Escape closes it): the base branch, land strategy and concurrency as text fields saved with Enter, the `[caps]` read-only (they change only in the settings file), and one picker per role model (architect, developer and reviewer; this host has no coordinator, so no orchestrator picker) offering `inherit`, every `<alias>#<effort>` and the role's own current model. Each save runs the typed `/makina-config` or `/makina-model` and shows its answer, a refusal included, on the panel's message line; settings too long for the panel are refused there with a pointer to the typed commands. A surface without text fields or pickers shows the values and the typed commands instead, and a panel that cannot open leaves the bare command to print the settings. In other headless clients, ask the agent to change settings with the `makina_config` tool instead. |
-| `/makina-model <role> <model#effort>` or `inherit` | **Claude Code only**: sets one role's model override directly, with `<role>` one of `architect`, `developer` or `reviewer`, validated as the picker validates it. `/makina-model orchestrator` is refused with `this host has no coordinator, so the orchestrator role takes no model` and changes nothing. A bare `/makina-model` in an interactive session opens the `Makina settings` panel (see `/makina-config`) with the keyboard on the role pickers, where a pick saves that role's model. A non-interactive session prints the usage text. |
-| `/makina-orchestrator-model` | **TUI only** (Claude Code has no coordinator, so no such setting): the same searchable model/variant selector, saving only `models.orchestrator`; this selects the model for task orchestrator subagents, and **Use main chat model** removes the override. |
-| `/makina-model` | **TUI only on OpenCode** (on Claude Code, a bare `/makina-model` opens the `Makina settings` panel above): a dialog listing every role (architect, developer, orchestrator and reviewer) with its selected model, or **Use main chat model** when it inherits. Picking a role opens the same model and variant selector as its `/makina-<role>-model` command; the dialog then reopens with that role focused, so several roles can be changed in one visit. **Done** or Escape closes it. Writes only the role picked, and never changes the main chat's model. |
+| `/makina-config` | **TUI only on OpenCode**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. On Claude Code it runs in this session without a model turn as `/makina-config [<setting> <value>]`; a bare `/makina-config` in an interactive session opens the focused `Makina settings` panel (Escape closes it): the base branch, land strategy and concurrency as text fields saved with Enter, the `[caps]` read-only (they change only in the settings file), and one picker per role model (architect, developer and reviewer) offering `inherit`, every `<alias>#<effort>` and the role's own current model. Each save runs the typed `/makina-config` or `/makina-model` and shows its answer, a refusal included, on the panel's message line; settings too long for the panel are refused there with a pointer to the typed commands. A surface without text fields or pickers shows the values and the typed commands instead, and a panel that cannot open leaves the bare command to print the settings. In other headless clients, ask the agent to change settings with the `makina_config` tool instead. |
+| `/makina-model <role> <model#effort>` or `inherit` | **Claude Code only**: sets one role's model override directly, with `<role>` one of `architect`, `developer` or `reviewer`, validated as the picker validates it. `/makina-model orchestrator` is refused with `the host drives every stage itself, so the orchestrator role is retired and takes no model` and changes nothing. A bare `/makina-model` in an interactive session opens the `Makina settings` panel (see `/makina-config`) with the keyboard on the role pickers, where a pick saves that role's model. A non-interactive session prints the usage text. |
+| `/makina-model` | **TUI only on OpenCode** (on Claude Code, a bare `/makina-model` opens the `Makina settings` panel above): a dialog listing every role (architect, developer and reviewer) with its selected model, or **Use main chat model** when it inherits. Picking a role opens the same model and variant selector as its `/makina-<role>-model` command; the dialog then reopens with that role focused, so several roles can be changed in one visit. **Done** or Escape closes it. Writes only the role picked, and never changes the main chat's model. |
 | `/makina-architect-model` | **TUI only** (Claude Code: `/makina-model architect`): a searchable, provider-grouped model selector, followed by a variant selector when applicable; saves only `models.architect` in `.makina/factory.toml`, without changing the main chat's model or making model calls. Choose **Use main chat model** to remove the override; Escape at either selector cancels without writing. Uses OpenCode's documented `ui.dialog.select()` and model catalog APIs, not its private `/models` picker. |
 | `/makina-developer-model` | **TUI only** (Claude Code: `/makina-model developer`): the same model/variant selector, saving only `models.developer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-reviewer-model` | **TUI only** (Claude Code: `/makina-model reviewer`): the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
-| `/makina-model-reset` | **TUI only on OpenCode**; on Claude Code it asks in a dialog first in an interactive session (dismissing it changes nothing) and otherwise runs in this session without a model turn and acts only with `--yes`. It removes every role model override (`orchestrator`, `developer`, `reviewer`, `architect`) in one edit, so all roles inherit the main chat's selected model; preserves other settings and never changes the chat model. |
-| `/makina-repair [what to check and how]` | **On Claude Code** `/makina-repair [plan]` runs in this session without a model turn: a repair of a plan whose run or automatic repair is live is refused, otherwise one start line is printed (`Repairing 0001-add-widget; its verified outcome arrives as a summary.`, or `Repairing every plan with an unfinished run; ...` when none is named) and the verified outcome arrives as a summary; the host advances the repair itself, with no repair orchestrator; the `repair` tool (`mcp__plugin_makina_makina__repair`) is served and `repair_feedback` is not. **On OpenCode** it preserves the request in the main conversation and spawns a **repair orchestrator** that delegates repairs to an architect and independent read-only validation to another architect; the main chat announces the workflow and relays its verified outcome. The host-verified repair targets are the plans the request names explicitly as `NNNN-slug` or `docs/plans/<slug>` (bare plan numbers and dates are not bound, and a named plan that does not exist is refused); if none are named, the targets are every published plan with an unlanded saved run. An unapproved planning batch is repaired by naming it as `planning:<branch-slug>/<NNNN-slug>` (for example `planning:minimal-theme-reviewed/0002-minimal-theme-workspace`): the repair runs in that batch's planning checkout, every plan of the batch must pass the same proofs approval requires, and an independent ACCEPT records the repaired commit as reviewed so `/makina-approve` can land it; a request cannot name a batch together with published plans. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
+| `/makina-model-reset` | **TUI only on OpenCode**; on Claude Code it asks in a dialog first in an interactive session (dismissing it changes nothing) and otherwise runs in this session without a model turn and acts only with `--yes`. It removes every role model override (`developer`, `reviewer`, `architect`) in one edit, so all roles inherit the main chat's selected model; preserves other settings and never changes the chat model. |
+| `/makina-repair [what to check and how]` | **On Claude Code** `/makina-repair [plan]` runs in this session without a model turn: a repair of a plan whose run or automatic repair is live is refused, otherwise one start line is printed (`Repairing 0001-add-widget; its verified outcome arrives as a summary.`, or `Repairing every plan with an unfinished run; ...` when none is named) and the verified outcome arrives as a summary; the host advances the repair itself; the `repair` tool (`mcp__plugin_makina_makina__repair`) is served and `repair_feedback` is not. **On OpenCode** it preserves the request in the main conversation and admits the repair, which the host drives itself: an architect repairs and another architect validates independently and read-only; the main chat announces the workflow, waits on `makina_repair_feedback` and relays the verified outcome. The host-verified repair targets are the plans the request names explicitly as `NNNN-slug` or `docs/plans/<slug>` (bare plan numbers and dates are not bound, and a named plan that does not exist is refused); if none are named, the targets are every published plan with an unlanded saved run. An unapproved planning batch is repaired by naming it as `planning:<branch-slug>/<NNNN-slug>` (for example `planning:minimal-theme-reviewed/0002-minimal-theme-workspace`): the repair runs in that batch's planning checkout, every plan of the batch must pass the same proofs approval requires, and an independent ACCEPT records the repaired commit as reviewed so `/makina-approve` can land it; a request cannot name a batch together with published plans. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
 On Claude Code the plugin's commands `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`, `/makina-model <role> <model#effort|inherit>`, `/makina-model-reset`, `/makina-approve`, `/makina`, `/makina-plan`, `/makina-implement`, `/makina-repair` and `/makina-retry-task` run in this session and print their result as text, without a model turn. `/makina-plan`, `/makina-implement` and `/makina-repair` need the main chat's session id and refuse, starting nothing, when Claude Code did not report one. In an interactive session, a `/makina-plan`, `/makina-implement` or `/makina-repair` that starts also opens the dashboard pane, and its start line stays the command's only output. A final report of a run, repair or planning is shown on the transcript line by line (up to 200 lines, the rest counted on its last line), with a toast of its first line, and starts no model turn, whichever way the work was started; a final report that arrives while a Makina command runs is shown after that command's reply. A role milestone is kept only for the dashboard pane's recent events, not the transcript, and a command notice is a toast and a recent event. An interactive session's bare `/makina` opens the dashboard pane instead, titled `Makina`, as the dashboard pane row above describes; it lists every plan, reading the list in pages of one 4096-character reply each, and when the rest of the pane would not fit one such reply, rows are left out and counted, the oldest run events first, then tasks and planning. The pane refreshes about once a second while it is open. A non-interactive session, a pane the terminal is too narrow to draw, or a `/makina [page]` prints the text summary instead, which is the `/makina` text described here: a header that says whether a run is live (`makina: idle; no run is live; N plans.` or `makina: N runs live; ...`), then one line per plan with its status, run state, progress, run time, token spend, the cause of a stopped, failed or interrupted run, and any unreadable state. A checkout with no plans prints only `No Makina plans in this checkout yet.`, with no header line. A plan title longer than 120 characters is shortened with an omission marker so every plan keeps its line. A summary too long for one 4096-character reply is paged on whole plan lines: each page repeats the header and ends with a footer naming the plans it shows and, when more follow, `run /makina N for the next page.` with N the next page number, so every plan appears on exactly one page and none is dropped. `/makina 2` shows the second page, a page the summary does not have is refused, and any other argument is refused with the usage line. A command whose argument text is longer than 1024 characters is refused by name, and nothing runs. Control characters in a command's reply or refusal, whether they come from argument text or stored state, show as spaces, so each line stays on one line; a reply keeps its own line breaks. On Claude Code in an interactive session, a bare `/makina-stop` or `/makina-model-reset` first asks in a dialog, and cancelling it changes nothing; otherwise they act only with `--yes`, and without it they name what they would change. A confirmed `/makina-stop` that requests at least one stop also aborts the session's current turn; a stop that requests none (nothing running, or every request failed) is refused with its reason and aborts nothing. `/makina-init` scaffolds and commits, then asks you to restart Claude Code in the new folder, because a session cannot move itself. On Claude Code nothing is pinned under the prompt: Claude Code draws a plugin status as a pinned notice, so the plugin shows none and clears a line an earlier version pinned when the session starts. While a run is live, a progress band sits above the prompt with the run's plan, phase and task counts (for example `0001-add-widget · running · ████░░░░░░ 2/5`); it draws nothing when no run is live, names unreadable plan state beside its counts, and shows `makina: run progress could not be read` when it cannot be read. Each command result and notice also appears as a toast of at most 200 characters, cut at its end with `…`; each summary line on the transcript keeps up to 2000 characters, shortened with an omission marker. Routine mod failures, such as a dashboard pane or progress band that could not be refreshed, go to the debug log (`claude --debug`), not the transcript. A bare `/makina-config` or `/makina-model` in an interactive session opens the `Makina settings` panel the command table describes; a non-interactive session prints the settings or the usage text instead, and the typed forms run as before. The Claude Code plugin is tested against Claude Code 2.1.312.
 
@@ -173,7 +171,7 @@ when a proof fails.
   invocation: a repeated `discover` returns the host-cached decomposition without
   spending another architect, and the host publishes discovery and authoring
   outcomes as activity milestones so a dropped Code Mode return cannot be mistaken
-  for a failed factory. Every Code Mode role packet and coordinator prompt also
+  for a failed factory. Every Code Mode role packet also
   tells the model to call a tool at the top level of its `execute` code: a tool
   called only inside a function the code never calls (an uncalled `main()`)
   runs nothing and returns `null`, and the model must correct that call rather
@@ -199,52 +197,32 @@ approval always targets a branch unless `legacy/` is explicitly requested.
 
 ### Implementation ownership
 
-1. The main chat is the plan orchestrator and selects dependency-ready tasks,
-   bounded by the configured `concurrency`.
-2. It starts a task orchestrator subagent titled `Task orchestrator: NNNN-task-id`;
-   children use `Developer: NNNN-task-id`, `Reviewer: NNNN-task-id`, or
-   `Architect: NNNN-task-id`, without a plan slug.
-3. That subagent stays in its own model/tool loop, calling `makina_task` to spawn
-   and await its nested developer, run gates, and spawn an independent reviewer;
-   each result returns to the task orchestrator through the tool, with fixes and
-   optional read-only architect advice handled there as needed; failed developers
-   report their reasons, attempted approaches, and specific failed checks, which
-   the orchestrator forwards to each fresh retry along with corrective instructions.
-4. Only a verified terminal outcome lets the task orchestrator finish and report
-   upwards to the main chat; the main chat never takes over its task execution.
-   Once the outcome is verified, the host gives the orchestrator's model two
-   minutes to send its final report and then interrupts its turn, adopting the
-   verified outcome without a summary, so a model that keeps looping after a
-   terminal result cannot run (and consume host memory) indefinitely.
-   Likewise, a task orchestrator that makes no `makina_task` call for ten minutes
-   is interrupted and told to call the tool (at most twice more; then the task
-   fails naming the idle bound), so a model that waits or polls on its own cannot
-   spin inside the host.
-   Every other role turn (developer, reviewer, architect) is bounded at four
-   hours: past that the session is interrupted and the turn fails with a
-   message naming the bound, instead of looping unattended.
-5. The main orchestrator selects the next available task until none remain, then
-   runs the plan-tier gates and landing.
+1. The host selects dependency-ready tasks, bounded by the configured
+   `concurrency`. The invoking chat starts the run and stays free for steering;
+   it drives nothing.
+2. For each task the host itself advances the stages: scripted setup, develop,
+   the task's gates, independent review, landing and scripted teardown, with the
+   retry, recovery and merge budgets described below. No model session stands
+   between stages, so there is no coordinator that could end its turn, idle or be
+   lost while a task is still open.
+3. Each stage that needs a model gets one subagent for that stage's turn, a
+   child of the invoking chat titled `Developer: NNNN-task-id`,
+   `Reviewer: NNNN-task-id` or `Architect: NNNN-task-id`, without a plan slug,
+   working in the task's isolated worktree. A failed developer reports its
+   reasons, attempted approaches and specific failed checks, and the host hands
+   every fresh retry the complete failure history.
+4. Only a host-verified terminal outcome ends a task. Every role turn is bounded
+   at four hours: past that the session is interrupted and the turn fails with
+   a message naming the bound, instead of looping unattended.
+5. When no task is left, the host runs the final plan gates and lands the plan.
 
-Task orchestrators use the stable repository location so their own running tool
-never needs to move or wait on its session while its task checkout is removed;
-their developer/reviewer children run in the isolated task worktree.
+Both hosts run exactly this drive, with the same checkpoint format, and a task's
+stages reach the conversation as milestones. A settings file may still carry
+`models.orchestrator` from when a coordinator model drove each task; the key
+loads and is ignored (see [Factory config](#factory-config)).
 
-**On Claude Code no coordinator runs.** The host itself advances each task through
-the same stages, with the same retry, recovery and merge budgets, and every
-developer, reviewer and architect is a child of the invoking chat. Wherever this
-guide gives a step to a task orchestrator or repair coordinator, on Claude Code the
-host takes that step. So there is no `Task orchestrator` or `Repair orchestrator`
-session, no `task` tool and no `models.orchestrator` lookup, and a task's stages
-still reach the conversation as run events. Two things exist only on OpenCode: an
-orchestrator's corrective instructions to a fresh developer, and its optional
-read-only architect consultation before development. A Claude Code retry still
-receives the full failure history, and the host's own architect escalation,
-takeover and plan amendment are unchanged. The checkpoint format is the same on
-both hosts.
-
-On Claude Code a task's setup and teardown are named stages the host scripts, with
-no model, and the dashboard pane shows them on the task's card. Setup checks
+A task's setup and teardown are named stages the host scripts, with
+no model, and each host's run view shows them on the task's card. Setup checks
 ownership, records the task's start, attaches its worktree, proves a reviewable
 baseline, merges in any landed dependency a saved branch lacks, claims the task
 and collects its instruction files. Teardown removes the
@@ -316,10 +294,9 @@ report and a turn the provider's content filter blocked (a fresh developer is a
 different request that may pass) share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three
 fresh developer retries, without resetting the count when an intermediate check
-passes; each retry receives the complete accumulated reports, any orchestrator
-instructions (OpenCode only: Claude Code runs no coordinator) and host evidence,
+passes; each retry receives the complete accumulated reports and host evidence,
 retained in the checkpoint across resumes.
-Once exhausted, the task orchestrator advances to an editable architect child on
+Once exhausted, the host hands the task to an editable architect child on
 `models.architect`, which must implement the task itself rather than offer advice
 or redelegate; gates and a fresh independent reviewer still must accept its work.
 An unsuccessful architect takeover returns to the same architect, never another
@@ -536,7 +513,8 @@ session activity, unless one of its sessions is executing; plugin title updates
 and synthetic messages do not count. While a run is unsettled it therefore keeps
 a visible `Makina run <plan> · …` child of the invoking session executing: the
 host holds that child's single turn before any model request, so it never spends
-tokens, and interrupts and removes it when the run settles. That child is also
+tokens, and interrupts it when the run settles; the session is kept, as the parent
+of the run's role sessions. That child is also
 the run's live status (see [Watching a background run](#watching-a-background-run)). An anchor that stops early is replaced up to four starts; when none can
 hold the location, the invoking conversation is told that the run may be
 interrupted and resumed. Only the invoking conversation's location is anchored,
@@ -570,9 +548,19 @@ spinner:
   invoking chat.
 
 These sessions never send a model request, and like the run session their
-executing turn also keeps the location loaded. Task work stays visible as before
-through each task's orchestrator and its developer, reviewer and architect
-sessions.
+executing turn also keeps the location loaded.
+
+- **Role sessions under the run session.** Every developer, reviewer and
+  architect session of a run is a child of its run session, not of the invoking
+  chat. OpenCode tells a session of each child's completion, and that would wake
+  the invoking chat's model once per role; the run session holds its one step,
+  so those notices wait in its inbox and no model reads them. What one role did
+  (its start, its report, a reviewer's verdict, its finish) is sent there too.
+  The invoking chat receives only task-level milestones: each task's stages, one
+  line per gate sweep (`Task <id>: 3 gates passed.` or the names of the gates
+  that failed), landings, the final plan gates and the final report. When the
+  run settles the run session stops executing and is kept, so every role's
+  transcript stays under it; an anchor replaced mid-run is kept the same way.
 
 Loads that find no automatic resume request leave saved runs alone without logging anything. When the request cannot be written or the reload cap is spent, the stop
 is reported as final with the manual `/makina-implement` command. When the
@@ -605,8 +593,7 @@ run's phase.
 **Automatic repair.** A run that settles failed — a task or integration budget
 spent, a refused or exhausted plan amendment, a gate or review the run could not
 close — is not reported as final. The host runs the same repair workflow as
-`/makina-repair` itself, without the main chat: a visible `Repair orchestrator`
-child of the invoking session (on Claude Code, the host itself) drives a repair
+`/makina-repair` itself, without the main chat: the host drives a repair
 architect and a fresh independent review architect against the recorded blocker, under the plan owner's standing
 authorization to correct a contradictory, infeasible or erroneous requirement
 while preserving the plan's objective and safety constraints. Each correction is
@@ -666,12 +653,12 @@ before any run was saved asks for `/makina-implement` again.
 and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
 
-On OpenCode, `/makina-repair` is a server command that immediately spawns a visible
-`Repair orchestrator: Makina repair` child and announces that the main chat will
-update the user from the independently reviewed outcome; the main chat awaits
-`makina_repair_feedback` instead of doing the repair itself.
-Like implementation task orchestrators, the repair coordinator drives the
-host-owned `makina_task` loop: an architect investigates and repairs, then a
+On OpenCode, `/makina-repair` is a server command that admits the repair at once
+and announces that the main chat will update the user from the independently
+reviewed outcome; the main chat awaits `makina_repair_feedback` instead of doing
+the repair itself.
+As with a task's stages, the host drives the repair itself: an architect
+investigates and repairs, then a
 fresh read-only architect independently checks the targeted plans, landing and
 dependency evidence, original refusal, and relevant executable proofs.
 A COMPLETE worker report is not acceptance: the host requires an ACCEPT with
@@ -684,8 +671,8 @@ without restarting the audit or consuming another repair pass; persistent format
 errors stop with an explicit blocker rather than commissioning new repair architects.
 Corrections cannot rewrite recorded findings, targets or command results, or relabel
 a failed proof; a negative proof must declare `expectedExitCode` as a JSON field.
-The returned host stage determines the next role: a rejected repair stays in
-`architect`, not `review`, regardless of how many calls the coordinator made.
+The host's own stage determines the next role: a rejected repair stays in
+`architect`, not `review`.
 Repair aims to make implementation safe to continue, not merely fix a document:
 before accepting any targeted plan, including a plan refused before a saved run
 exists, the host reruns the same repository admission checks as implementation:
@@ -734,9 +721,7 @@ An automatic repair repairs exactly the plan whose run failed: the blocker it
 quotes (reviewer and provider text included) is never read for plan names or
 numbers, so words such as `lines 121 onward` in it can neither refuse the repair
 nor widen its scope.
-Findings and failed approaches return to a fresh repair architect; on OpenCode the
-orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`,
-a step Claude Code does not have, since the host alone advances its repairs.
+Findings and failed approaches return to a fresh repair architect.
 Every repair still requires a fresh independent review architect and is bounded by
 `integration_review_iterations`; an unclosed repair reports a concrete blocker,
 never a fabricated success or an endless retry loop.
@@ -744,11 +729,10 @@ A repair architect whose turn ends with no report at all continues its repair on
 in the same session; a report with any status other than `COMPLETE` or `FAILED`
 (such as `blocked`) is corrected to `FAILED` and returns to a fresh architect, while
 a report still malformed after its single format correction ends the repair.
-On Claude Code a repair role session that is lost, stays silent or loses its provider
+A repair role session that is lost, stays silent or loses its provider
 connection restarts its stage in a fresh session without spending a pass, up to
-three restarts per repair; on OpenCode it returns to the repair architect as a
-failed pass.
-An OpenCode coordinator uses `models.orchestrator`; both repair and review use
+three restarts per repair.
+Both repair and review use
 `models.architect` (or the main chat's selected model), with the same `build`
 agent used by implementation roles and no substitution; developer/reviewer
 overrides are not used for repair.
@@ -756,13 +740,13 @@ Repair architects keep shell diagnostics, all configured gates and edit
 authority, but the host denies nested `makina_implement`, `makina_plan` and
 `makina_repair_feedback` runs; only `makina_repair` stays allowed for the locked
 recovery path. Repair review architects keep shell diagnostics and gates, but
-edits, subagent/`makina_task` delegation, nested lifecycle tools and
+edits, subagent delegation, nested lifecycle tools and
 `makina_config` settings changes are denied up front, and host snapshots still
 reject any mutation (for example via shell) before acceptance.
 Original requests and attachments remain visible in the main conversation and
-reach the coordinator and its nested workers.
-The command returns after spawning and handing off coordination, not after repair;
-cancellation, admission failure, and plugin unload stop coordinators and nested
+reach the repair's workers.
+The command returns after admission, not after repair;
+cancellation, admission failure, and plugin unload stop the repair's
 workers and dispose scratch space while retaining their transcripts.
 Duplicate requests in one conversation cannot spawn competing repair workflows.
 The protocol covers legacy `SCOPE.md` plans, missing stop or resume requests, stale task progress,
@@ -832,9 +816,9 @@ recorded it) and the tokens its role sessions spent (input, output, reasoning an
 cache, as the provider reported them, summed across retries and resumes). A plan's
 line shows the run's elapsed time and total tokens, including the amendment roles, and the plan details break the total down by
 token kind and, on OpenCode, by stage (`developer`, `architect`, `consultation`,
-`reviewer`, `orchestrator` and `amendment`),
+`reviewer` and `amendment`; a run saved while a coordinator model drove each task also lists its `orchestrator` spend),
 each task's and the integration's stage tally being kept in its checkpoint beside its
-total. A consultation the task orchestrator requests itself counts under `orchestrator`. A run that is not live is timed to its last checkpoint save, and
+total. A run that is not live is timed to its last checkpoint save, and
 elapsed time includes any time a stopped run sat idle before it was resumed.
 
 ## Use
@@ -864,7 +848,7 @@ no repository runs to stop.
 /makina-implement docs/plans/0012-retry-budget
 /makina-implement 12
 /makina-implement                                           # auto mode: resume the stopped runs, then implement the rest
-/makina-repair                                        # orchestrated repair + independent review, feedback here
+/makina-repair                                        # host-driven repair + independent review, feedback here
 /makina-repair check why 0018-retry-metrics is blocked by 0012-retry-budget; inspect Git history and run the relevant task proofs
 ```
 
@@ -1176,7 +1160,7 @@ afterward). Unknown keys — obsolete keys left by an older schema — are ignor
 so existing files survive schema changes; zero caps, empty gate arrays, and
 empty gate names/commands fail closed, exactly as in Makina.
 
-Use `/makina-orchestrator-model`, `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
+Use `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
 in the TUI to set that role's override interactively;
 each picker edits only its key in a conventional `[models]` table and preserves other settings,
 while inline/dotted table representations are refused rather than rewritten.
@@ -1210,16 +1194,15 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `gates.fix` | absent | optional command that corrects what the gate checks, such as the formatter behind a formatter check; the host runs it itself when the gate fails (see [Gate fixes](#gate-fixes)) |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
-| `models.orchestrator` | main chat's model | task orchestrator subagent model; stays valid on Claude Code, where no coordinator runs, so it has no effect and is never looked up |
+| `models.orchestrator` | — | retired: the model of the coordinator that once drove each task. The host drives every stage itself now, so the key still loads from an existing settings file, is checked for shape, and is otherwise ignored: never looked up, never offered by a picker, and a reset of every role model (`/makina-model-reset`, or the picker's reset) removes it with the role overrides |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
 | `models.reviewer` | main chat's model | subagent model for independent task review rounds and planning reviews |
 | `models.architect` | main chat's model | subagent model for task consultations, takeover and repair architects |
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
-task orchestrators request role children on those models, while the final plan
-gates remain host work; task orchestrators use `models.orchestrator`
-when set, otherwise the main chat's selected model.
+the host starts each stage's role child on its role's model, while the final plan
+gates remain host work.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
 Subagents are never spawned model-less.
@@ -1479,8 +1462,7 @@ write a role makes to that main working tree is detected after its command runs,
 not prevented: the command fails with the refusal, and the role's file stays
 written, so that role must restore it.
 
-Every factory role (planning roles, developers, reviewers, architects, the task
-orchestrator and the repair coordinator, architect and reviewer) is confined
+Every factory role (planning roles, developers, reviewers and architects) is confined
 further, to its own checkout and nothing else, so a run spends no
 tokens wandering into Makina's code, OpenCode's database or logs, other
 projects or your home directory:
@@ -1544,11 +1526,11 @@ start whose roles inherit the main chat's model is refused until a turn has run.
 
 The invoking session's model is the pipeline's default: `/makina-plan` authors
 in that conversation, while `/makina-implement` admits a visible coordination
-prompt and the main model invokes `makina_implement` to delegate work to
-task-orchestrator sessions with nested developer, reviewer, or architect children;
+prompt and the main model invokes `makina_implement`, after which the host drives
+each task's stages through developer, reviewer, or architect children;
 `[models]` overrides only the corresponding role's model, never whether it delegates.
-Admission reports the resolved orchestrator/developer/reviewer/architect models
-(on Claude Code, no orchestrator) and warns when developer and reviewer share one model; configure a stronger
+Admission reports the resolved developer/reviewer/architect models
+and warns when developer and reviewer share one model; configure a stronger
 `[models].reviewer` for a large plan rather than assuming the inherited model
 will independently catch the same blind spots. Task developers and reviewers
 receive the approved plan, architecture and frozen-record paths; a focused
@@ -1566,8 +1548,8 @@ task is never accepted on a partial review. A scope that delivers no verdict
 is judged again by a fresh reviewer, and a round that still leaves a range
 unreviewed is reviewed again on the same snapshot; a delivery failure is not a
 defect, so only an exhausted delivery reaches an architect. The main chat receives task stages
-and completion reports without doing the role's work; full role results stay in their task coordinator's
-conversation (on Claude Code, in the role's own), and all completed sessions retain inspectable transcripts.
+and completion reports without doing the role's work; full role results stay in the role's own
+conversation, and all completed sessions retain inspectable transcripts.
 A long role turn resends its whole conversation with every model step, so on
 OpenCode a factory role's request is bounded: once it exceeds about 120k tokens
 of messages, its oldest tool outputs (beyond the eight most recent) and the text
@@ -1617,7 +1599,7 @@ and may not even be callable).
   reads directly from the reviewer child;
   malformed verdict JSON gets one free retry, and a finding titled by `summary` or
   explained by `detail` or `evidence` is read as its `title` and `note`; failures return the developer's
-  diagnosis and host evidence to the orchestrator and its next fresh developer.
+  diagnosis and host evidence to the next fresh developer.
   Exhausting the shared developer retry budget transfers implementation to the
   architect, followed by gates and fresh independent acceptance; reviewers never edit.
   Acceptance requires an empty findings list; every unresolved finding, even
@@ -1699,8 +1681,7 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
   fails the role's turn rather than restarting it. Each limit is recorded in
   `docs/claude-code-port.md` (Known gaps).
 
-OpenCode task orchestrator turns have no overall deadline, but are nudged after ten idle
-minutes as described above; every other role turn (development, reviews,
+Every role turn (development, reviews,
 architect consultations and takeover, conflict resolution, and the final plan gates) is
 interrupted after four hours with a failure naming that bound. Host-run gates are
 bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`

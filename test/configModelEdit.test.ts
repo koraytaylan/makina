@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
 import { ConfigEditError } from "../src/configEditValues.ts"
-import { editedRoleModel } from "../src/configModelEdit.ts"
-import { MODEL_ROLES } from "../src/configModels.ts"
+import { editedAllRoleModels, editedRoleModel } from "../src/configModelEdit.ts"
+import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "../src/configModels.ts"
 
 const editedArchitectModel = (text: string, model: string | null) =>
   editedRoleModel(text, "architect", model)
@@ -217,4 +217,27 @@ test("a model id TOML cannot hold raw is refused by the post-edit parse", () => 
   // JSON escaping leaves U+007F raw, which TOML basic strings forbid.
   expect(() => editedArchitectModel(WITH_MODELS, "example/del\u007f")).toThrow()
   expect(() => editedArchitectModel("", "example/del\u007f")).toThrow()
+})
+
+test("a reset of every role model removes the retired orchestrator declaration with the overrides", () => {
+  const next = editedAllRoleModels(WITH_MODELS)
+  expect(next).toBe(
+    WITH_MODELS.replace('developer = "example/developer" # Keep this comment\n', "")
+      .replace('architect = "example/old"\n', "")
+      .replace('reviewer = "example/reviewer"\n', "")
+      .replace('orchestrator = "example/orchestrator"\n', ""),
+  )
+  expect(parseFactoryConfig(next).models).toEqual({})
+})
+
+test("a reset removes a retired declaration that is the table's only one, and leaves a file without it untouched", () => {
+  expect(editedAllRoleModels(`[models]\n${RETIRED_MODEL_ROLE} = "old"\n`)).toBe("[models]\n")
+  const text = "[caps]\ngate_iterations = 4\n"
+  expect(editedAllRoleModels(text)).toBe(text)
+})
+
+test("a reset refuses a retired declaration it cannot edit line by line", () => {
+  expect(() => editedAllRoleModels('models = { orchestrator = "example/old" }\n')).toThrow(
+    new ConfigEditError("Use a [models] table before removing the retired orchestrator model."),
+  )
 })

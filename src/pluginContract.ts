@@ -88,12 +88,7 @@ interface MakinaHost {
   readonly beforeAdoption?: (signal: AbortSignal) => Promise<boolean>
   /** Called before a marked run is judged, for what a resume needs that may arrive just after a load. */
   readonly beforeResume?: (signal: AbortSignal) => Promise<void>
-  /**
-   * This direct-calling host drives task and repair stages itself, with no coordinator model: the
-   * core advances each driver in a loop. Absent, a coordinator session drives them.
-   */
-  readonly drivesStages?: true
-  /** Receives each stage of a task this host drives. Absent, stages are reported to no one. */
+  /** Receives each stage of every task and repair the core drives. Absent, stages are reported to no one. */
   readonly onTaskStage?: (event: TaskStageEvent) => void
   /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
   readonly concurrencyCeiling?: number
@@ -125,9 +120,7 @@ interface PluginWorkflows {
   keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
   /** How the host's model calls the core tools, which shapes the advice the run notices give. */
   toolCalling: ToolCalling
-  /** The host's own stage drive, bound to every run. */
-  drivesStages: MakinaHost["drivesStages"]
-  /** The host's listener for those stages, bound to every run. */
+  /** The host's listener for task and repair stages, bound to every run. */
   onTaskStage: MakinaHost["onTaskStage"]
 }
 
@@ -159,7 +152,6 @@ type ImplementDependencies = Pick<
   | "repairs"
   | "keepRunLocationLoaded"
   | "toolCalling"
-  | "drivesStages"
   | "onTaskStage"
 >
 

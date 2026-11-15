@@ -175,7 +175,8 @@ function validImplementation(value: unknown): boolean {
   const record = value
   return (
     isImplementationRole(record.role) &&
-    typeof record.instructions === "string" &&
+    // A checkpoint saved while a coordinator drove tasks carries its instructions; nothing reads them.
+    isOptionalString(record.instructions) &&
     typeof record.report === "string" &&
     isOptionalString(record.workAtStart)
   )
@@ -188,7 +189,8 @@ function validDeveloperFailure(value: unknown): boolean {
   const record = value
   return (
     memberOf(DEVELOPER_FAILURE_STAGE_SET, record.stage) &&
-    ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string") &&
+    ["report", "evidence"].every((key) => typeof record[key] === "string") &&
+    isOptionalString(record.instructions) &&
     isOptionalString(record.consultation)
   )
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
+import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "../src/configModels.ts"
 
 const modelsTableRefusal = /models must be a table/u
 /** One character past the longest model reference a [models] entry may hold. */
@@ -11,21 +12,35 @@ test("[models] configures the per-role subagent models alongside the legacy spaw
   const config = parseFactoryConfig(`
 [models]
 spawn = true
-orchestrator = "ollama-cloud/glm-5.3-flash#max"
 developer = "ollama-cloud/deepseek-v4.1-flash#high"
 reviewer = "ollama-cloud/deepseek-v4.1-flash#high"
 architect = "ollama-cloud/glm-5.3-flash#max"
 `)
   expect(config.models).toEqual({
-    orchestrator: "ollama-cloud/glm-5.3-flash#max",
     developer: "ollama-cloud/deepseek-v4.1-flash#high",
     reviewer: "ollama-cloud/deepseek-v4.1-flash#high",
     architect: "ollama-cloud/glm-5.3-flash#max",
   })
-  expect(config.models.orchestrator).toBe("ollama-cloud/glm-5.3-flash#max")
   expect(config.models.developer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.reviewer).toBe("ollama-cloud/deepseek-v4.1-flash#high")
   expect(config.models.architect).toBe("ollama-cloud/glm-5.3-flash#max")
+})
+
+test("[models] loads the retired orchestrator key without retaining it", () => {
+  const config = parseFactoryConfig(
+    `[models]\n${RETIRED_MODEL_ROLE} = "test/coordinator#high"\nreviewer = "test/rev"\n`,
+  )
+  expect(config.models).toEqual({ reviewer: "test/rev" })
+  expect(RETIRED_MODEL_ROLE in config.models).toBe(false)
+  expect(MODEL_ROLES).toEqual(["architect", "developer", "reviewer"])
+})
+
+test("[models] still fails closed on a malformed retired orchestrator value", () => {
+  for (const value of ["5", '"has space"', '""']) {
+    expect(() => parseFactoryConfig(`[models]\n${RETIRED_MODEL_ROLE} = ${value}\n`)).toThrow(
+      "factory.toml: models.orchestrator must be a model reference of 1 to 96 printable characters",
+    )
+  }
 })
 
 test("[models] is optional and the legacy spawn key is accepted without being retained", () => {

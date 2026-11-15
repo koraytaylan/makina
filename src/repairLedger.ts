@@ -1,7 +1,7 @@
 /** The repair/review loop's stage, bounded pass counts, accumulated failure history and terminal outcome. */
 import { excerpt } from "./excerpt.ts"
 import { MAX_ROLE_SESSION_RECOVERIES } from "./factoryRoleSessions.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** Most questions one paused repair asks, so the answers fit one reply. */

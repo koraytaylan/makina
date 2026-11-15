@@ -28,7 +28,7 @@ export async function conflictingReadmeHarness(
       join(checkoutOf(prompt), "bun.lock"),
       `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
     ),
-  host: { drivesStages?: true; onTaskStage?: FactoryDeps["onTaskStage"] } = {},
+  host: { onTaskStage?: FactoryDeps["onTaskStage"] } = {},
 ): Promise<Harness> {
   const h = await harness(
     name,
@@ -165,22 +165,22 @@ export const tamper: ScriptHandler = async ({ prompt }) => {
 }
 
 /**
- * Request a dashboard stop when the landed first task's coordinator is
- * interrupted at the end of its drive, then fail that interruption, so the
- * coordinator lifecycle rejects its pool worker after the landing and the pool
- * raises that rejection in an AggregateError.
+ * Request a dashboard stop when, after the first task landed, the second
+ * task's developer session is finished, then fail that interruption, so the
+ * task's drive rejects its pool worker after a landing and the pool raises
+ * that rejection in an AggregateError.
  */
-export function failLandedCoordinatorInterrupt(h: Harness, failure: () => Error): () => boolean {
+export function failRoleInterruptAfterLanding(h: Harness, failure: () => Error): () => boolean {
   const interrupt = h.api.interrupt.bind(h.api)
   let failed = false
   h.api.interrupt = async (input: { [SESSION_ID_FIELD]: string }): Promise<unknown> => {
-    const coordinator = h.api.created.findIndex((entry) =>
-      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions"),
+    const developer = h.api.created.findIndex((entry) =>
+      String(entry.title).startsWith("Developer: 0102-add-negate-function"),
     )
     const landed =
       (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]?.stage ===
       "done"
-    if (!failed && landed && input.sessionID === `child-${coordinator + 1}`) {
+    if (!failed && landed && input.sessionID === `child-${developer + 1}`) {
       failed = true
       await requestStop(h.root, "0001-add-math-module", "dashboard")
       throw failure()

@@ -37,8 +37,6 @@ export const CHECKOUT_PUNCTUATION = /\.$/u
 
 export const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
 
-export const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
-
 /** Any chat milestone that announces how many approved gates are about to run. */
 export const GATE_COUNT_ANNOUNCEMENT = /running \d+ approved/u
 
@@ -47,9 +45,8 @@ export const FACTORY_TEST_TIMEOUT_MS = 180_000
 /** How long a sibling review may stay in flight after a batch failure before the test gives up. */
 export const SIBLING_ABORT_DEADLINE_MS = 10_000
 
-export const EXPECTED_SESSION_OPERATIONS = 6
-
-export const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
+/** The role sessions a two-task run creates: a developer and a reviewer per task. */
+export const EXPECTED_SESSION_OPERATIONS = 4
 
 export const CANCELLATION_POLL_INTERVAL_MS = 150
 
@@ -66,7 +63,7 @@ export const REVIEWS_WITH_ONE_LOST_SESSION = 3
 /** One amendment call plus its in-call replacements, all lost, before the round restarts. */
 export const AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART = 4
 
-/** Task-level lost-session restarts shared by stages and coordinators. */
+/** Task-level lost-session restarts every stage of a task shares. */
 export const ROLE_SESSION_RECOVERY_BUDGET = 3
 
 /** In-call replacements of one integration-scope session (`MAX_SCOPE_SESSION_RESTARTS`). */
@@ -222,7 +219,6 @@ export const READ_ONLY_ARCHITECT_RULES = [
     "makina_implement",
     "makina_repair",
     "makina_repair_feedback",
-    "makina_task",
     "makina_plan",
     "makina_config",
   ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
@@ -254,17 +250,13 @@ export const INTEGRATION_REVIEWER_RULES = [
 /** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
 export const IMPLEMENTING_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
-  ...[
-    "makina_task",
-    "makina_implement",
-    "makina_repair",
-    "makina_repair_feedback",
-    "makina_plan",
-  ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+  ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
+    (action) => ({ action, resource: "*", effect: "deny" as const }),
+  ),
   ...HOST_CHECKOUT_ONLY_RULES,
 ]
 
 export const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
-/** One role override: other workers and task coordinators inherit the selected main-chat model. */
+/** One role override: the other roles inherit the selected main-chat model. */
 export const MODELS_REVIEWER_ONLY = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\nreviewer = "test/rev-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`

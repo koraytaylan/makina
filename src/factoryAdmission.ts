@@ -37,12 +37,6 @@ function unrepairable(message: string): AdmissionRefusal {
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
 function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
-  let coordinator: string
-  if (deps.drivesStages) {
-    coordinator = ""
-  } else {
-    coordinator = `orchestrator ${resolvedRoleModel(roleDeps.config, "orchestrator")}; `
-  }
   const developer = resolvedRoleModel(roleDeps.config, "developer")
   const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
   const architect = resolvedRoleModel(roleDeps.config, "architect")
@@ -60,7 +54,7 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
     roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Models: ${coordinator}developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
+      `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
       { stage: "preflight" },
     ),
   )
@@ -193,11 +187,8 @@ async function recordedAdmissionRefusal(deps: FactoryDeps, message: string): Pro
 /** Pinned role dependencies, or the refusal of a configured model the catalog lacks. */
 type RoleModelResolution = AdmissionRefusal | { kind: "admitted"; roleDeps: FactoryDeps }
 
-/** Roles every run pins; a host that drives its own stages has no others. */
+/** Roles every run pins; an unset one inherits the main-chat selection, in refusal-precedence order. */
 const WORKER_ROLES = ["developer", "reviewer", "architect"] as const
-
-/** Roles whose unset model inherits the main-chat selection, in refusal-precedence order. */
-const INHERITING_ROLES = ["orchestrator", ...WORKER_ROLES] as const
 
 /**
  * Catalog availability for model references, looking each distinct reference
@@ -234,21 +225,14 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
   const refusal = await configuredModelIssue(deps.root, deps.config, {
     grammar: deps.api.modelGrammar,
     modelExists: (model) => available(model),
-    drivesStages: deps.drivesStages,
   })
   if (refusal) {
     return unrepairable(refusal)
   }
-  let roles: typeof INHERITING_ROLES | typeof WORKER_ROLES
-  if (deps.drivesStages) {
-    roles = WORKER_ROLES
-  } else {
-    roles = INHERITING_ROLES
-  }
   const models = await resolveRoleModels({
     api: deps.api,
     sessionId: deps.invokingSessionID,
-    roles,
+    roles: WORKER_ROLES,
     overrides: configured,
     available,
   })

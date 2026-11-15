@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import type { FakeSession, Script, SessionMoveInput } from "./factoryE2eFakeSession.ts"
@@ -14,7 +13,6 @@ export class FakeApiCore {
   /** Session creations: title, model, directory, permissions. */
   readonly created: Record<string, unknown>[] = []
   readonly environments: { [SESSION_ID_FIELD]: string; stepLimit?: number }[] = []
-  readonly creators: Array<string | undefined> = []
   /** Session IDs the factory removed. */
   readonly removed: string[] = []
   readonly interrupted: string[] = []
@@ -27,9 +25,6 @@ export class FakeApiCore {
   maxInFlight = 0
   /** Role subagents run their own conversations — they may overlap. */
   maxConcurrentSessions = 0
-  maxConcurrentTaskActors = 0
-  readonly taskToolCalls: Array<{ owner: string; stage: string; active: boolean }> = []
-  protected readonly taskToolOwner = new AsyncLocalStorage<string>()
 
   protected readonly sessions = new Map<string, FakeSession>()
 
@@ -63,7 +58,6 @@ export class FakeApiCore {
 
   /** Simulate the host deleting one session (and, for a parent, its future spawns); its turn ends. */
   loseSession(sessionId: string): void {
-    this.sessions.get(sessionId)?.actorSignal?.abort()
     this.sessions.delete(sessionId)
   }
 
@@ -71,7 +65,6 @@ export class FakeApiCore {
     const record = input ?? {}
     const id = `child-${this.created.length + 1}`
     this.created.push(record)
-    this.creators.push(this.taskToolOwner.getStore())
     // V2 links children at their parent's location, ignoring create.location.
     const parent = this.sessions.get(String(record.parentID))
     this.session(id, String(record.title ?? ""), parent?.directory ?? "")
@@ -123,7 +116,6 @@ export class FakeApiCore {
 
   interrupt(input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
     this.interrupted.push(input.sessionID)
-    this.sessions.get(input.sessionID)?.actorSignal?.abort()
     return Promise.resolve(undefined)
   }
 }

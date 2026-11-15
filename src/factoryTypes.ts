@@ -5,7 +5,6 @@ import type { HostLoad } from "./hostLoad.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
-import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { FactoryConfig, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
@@ -18,17 +17,13 @@ interface FactoryDeps {
   [INVOKING_SESSION_ID_KEY]: string
   /** How the host's model calls the core tools, which shapes the resume advice a stopped run reports. */
   toolCalling: ToolCalling
-  /** Present only in the host-owned execution context of one task. */
-  taskOrchestrator?: TaskOrchestrator
-  /** The host drives each task's stages itself: no coordinator session, and no orchestrator model. */
-  drivesStages?: true
-  /** The task id, in the task-scoped copy of a run whose host drives its stages. */
+  /** The task id, in the task-scoped copy of a run. */
   drivenTask?: string
-  /** Receives every task's stages on a host that drives them: queued, setup through teardown, then its outcome. */
+  /** Receives every task's stages: queued, setup through teardown, then its outcome. */
   onTaskStage?: (event: TaskStageEvent) => void
   /** Why this task-scoped copy reports its stages: a conflict replay says `replay` on each. */
   stageNote?: string
-  /** Cancellation of the running task stage: the task tool call, or the host's stage drive. */
+  /** Cancellation of the running task stage, from the host's stage drive. */
   taskSignal?: AbortSignal
   /** Run cancellation: dashboard stop, plugin unload, or caller interruption. */
   signal?: AbortSignal
@@ -50,11 +45,13 @@ interface FactoryDeps {
 }
 
 /**
- * One stage a host-driven task reached. `note` qualifies it, as a retry or round count does, and
+ * One stage a task reached. `note` qualifies it, as a retry or round count does, and
  * names the step or cause of a setup, teardown or terminal report; `model` is the role's model on a
  * stage a model works.
  */
 interface TaskStageEvent {
+  /** The checkout the run belongs to. */
+  root: string
   plan: string
   task: string
   stage: string

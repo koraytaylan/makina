@@ -9,7 +9,6 @@ import {
   CANCELLATION_POLL_INTERVAL_MS,
   FACTORY_TEST_TIMEOUT_MS,
   MODELS_REVIEWER_ONLY,
-  REQUIRED_DELEGATE,
   registerFactoryE2eHooks,
   sleep,
   WHITESPACE_CHECK,
@@ -132,13 +131,6 @@ test(
       "parallel-models",
       "true",
       {
-        orchestrate: async ({ prompt }) => {
-          await sleep(CANCELLATION_POLL_INTERVAL_MS)
-          return JSON.stringify({
-            role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
-            instructions: "Follow the packet.",
-          })
-        },
         develop: async ({ prompt }) => {
           await sleep(CANCELLATION_POLL_INTERVAL_MS)
           return devWork(prompt)
@@ -155,7 +147,7 @@ test(
 
     expect(report).toStartWith("completed:")
     // Two subagents were in flight at the same time...
-    expect(h.api.maxConcurrentTaskActors).toBeGreaterThanOrEqual(2)
+    expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
     // ...but no single conversation ever answered two prompts at once.
     expect(h.api.maxInFlight).toBe(1)
     const gate = await sh(h.root, "bun run checks/verify-mathmod.ts")

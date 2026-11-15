@@ -127,7 +127,7 @@ test("a configured model issue names the first missing role in role order and sk
       "[models]",
       'reviewer = "test/missing-reviewer"',
       'developer = "test/missing-developer"',
-      'orchestrator = "test/present"',
+      'architect = "test/present"',
     ].join("\n"),
   )
   const lookups: string[] = []
@@ -209,19 +209,19 @@ test("repair cannot accept a consistent saved run whose unstarted task remains i
   ).rejects.toThrow("Plan feasibility failed")
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
-  h.sessions.set("coordinator", { title: "coordinator" })
+  h.sessions.set("conversation", { title: "conversation" })
   const driver = new RepairDriver({
     api: h.api,
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Repair every pending task",
     config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
     models,
     turns: { retries: 1, backoffMs: 1 },
     requiredTargets: await repairRequiredTargets(root, ""),
   })
-  expect(await driver.advance("", signal())).toMatchObject({ stage: "review" })
-  const outcome = await driver.advance("", signal())
+  expect(await driver.advance(signal())).toMatchObject({ stage: "review" })
+  const outcome = await driver.advance(signal())
   expect(outcome.outcome?.ok).toBe(false)
   expect(outcome.evidence).toContain("Plan feasibility failed")
   await driver.dispose()

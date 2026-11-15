@@ -23,7 +23,6 @@ import {
   MODEL_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { editedRoleModel } from "../src/configModelEdit.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/gitStatus.ts"
 import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
@@ -89,10 +88,10 @@ test("the engine's settings model carries the factory settings, every cap, each 
   }))
 
 test("the panel hides a kept models.orchestrator, refuses a model naming that role, and leaves the key in the file", () =>
-  withStateHome("claude-settings-pane-coordinator-", async () => {
+  withStateHome("claude-settings-pane-retired-", async () => {
     const root = await repository(scratch)
     const settings = join(root, LOCAL_FACTORY_SETTINGS)
-    const kept = editedRoleModel("", "orchestrator", SET_MODEL)
+    const kept = `[models]\norchestrator = "${SET_MODEL}"\n`
     await mkdir(dirname(settings), { recursive: true })
     await writeFile(settings, kept)
     const model = await engineModel(root)

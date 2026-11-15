@@ -227,7 +227,7 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   const report = await executeFactory(tool)
   expect(api.children).toEqual([])
   expect(report).toStartWith(
-    "Makina factory refused to start: orchestrator/developer/reviewer/architect model test/chosen is unavailable",
+    "Makina factory refused to start: developer/reviewer/architect model test/chosen is unavailable",
   )
   expect(report).not.toContain("refused: refused")
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)

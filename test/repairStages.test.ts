@@ -1,4 +1,4 @@
-/** Repairs a host drives itself: no coordinator, workers on the conversation, the same budgets and proofs. */
+/** Repairs the host drives itself: workers on the conversation, bounded budgets and host proofs. */
 import { afterEach, expect, test } from "bun:test"
 import { PARENT_ID_KEY } from "../src/externalKeys.ts"
 import { MAX_ROLE_SESSION_RECOVERIES } from "../src/factoryRoleSessions.ts"
@@ -18,11 +18,11 @@ const REQUEST = "repair plan 4"
 const PLAN = "0004-target"
 const MAIN_MODEL = "test/main#high"
 const ARCHITECT_MODEL = "test/architect"
-const ORCHESTRATOR_MODEL = "test/orchestrator"
-const NO_FEEDBACK = "refused: this conversation has no admitted repair subagent"
+const RETIRED_MODEL = "test/orchestrator"
+const NO_FEEDBACK = "refused: this conversation has no admitted repair"
 const TWO_PASSES = 2
 
-/** Repair agents of a host that drives its stages, over the fixture's sessions. */
+/** Repair agents of a direct-calling host, over the fixture's sessions. */
 function hostDrivenRepairs(
   h: Awaited<ReturnType<typeof fixture>>,
   modelExists: (model: string) => Promise<boolean> = () => Promise.resolve(true),
@@ -32,7 +32,7 @@ function hostDrivenRepairs(
     environment: () => Promise.resolve(),
     clearEnvironment: () => Promise.resolve(),
   }
-  return new RepairAgents({ api, modelExists, toolCalling: "direct", drivesStages: true }, {})
+  return new RepairAgents({ api, modelExists, toolCalling: "direct" }, {})
 }
 
 /** The titles and parents of every session a repair created. */
@@ -43,7 +43,7 @@ function created(h: Awaited<ReturnType<typeof fixture>>) {
   }))
 }
 
-test("a host-driven repair spawns no coordinator and parents its workers on the conversation", async () => {
+test("a repair spawns only its two roles and parents them on the conversation", async () => {
   const h = await fixture()
   const repairs = hostDrivenRepairs(h)
   const verified = await repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
@@ -57,8 +57,6 @@ test("a host-driven repair spawns no coordinator and parents its workers on the 
   expect(verified.split("Targeted plans repaired")).toHaveLength(TWO_PASSES)
   expect(verified).not.toEndWith("\n")
   expect(repairs.isPending(CONVERSATION)).toBe(false)
-  const prompts = h.prompt.mock.calls.map(([input]) => input.text)
-  expect(prompts.filter((text) => text.includes("Orchestrator focus"))).toEqual([])
   const notices = h.synthetic.mock.calls.map(([input]) => input)
   expect(notices.some((input) => input.sessionID === CONVERSATION)).toBe(true)
 })
@@ -93,12 +91,12 @@ test("an automatic repair's named scope that is no published plan is refused bef
   expect(repairs.isPending(CONVERSATION)).toBe(false)
 })
 
-test("a host-driven repair neither resolves nor proves an orchestrator model", async () => {
+test("a repair neither resolves nor proves a retired orchestrator model", async () => {
   const h = await fixture()
   await h.configure(
-    `\n[models]\narchitect = "${ARCHITECT_MODEL}"\norchestrator = "${ORCHESTRATOR_MODEL}"\n`,
+    `\n[models]\narchitect = "${ARCHITECT_MODEL}"\norchestrator = "${RETIRED_MODEL}"\n`,
   )
-  // An inherited role would read the selection, and the catalog lacks the orchestrator model.
+  // An inherited role would read the selection, and the catalog lacks the retired role's model.
   h.setInfo({})
   const lookups: string[] = []
   const repairs = hostDrivenRepairs(h, (model) => {
@@ -111,7 +109,7 @@ test("a host-driven repair neither resolves nor proves an orchestrator model", a
     }),
   ).toContain("independently verified")
   expect(lookups).toContain(ARCHITECT_MODEL)
-  expect(lookups).not.toContain(ORCHESTRATOR_MODEL)
+  expect(lookups).not.toContain(RETIRED_MODEL)
 })
 
 test("a host-driven repair stays bounded by integration_review_iterations", async () => {
@@ -218,7 +216,7 @@ test("host-driven feedback needs an admitted repair and refuses a second driver"
   )
   await expect(
     repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, { signal }),
-  ).rejects.toThrow("refused: a repair subagent is already pending in this conversation")
+  ).rejects.toThrow("refused: a repair is already pending in this conversation")
   release.resolve()
   await running.catch(noop)
   expect(repairs.isPending(CONVERSATION)).toBe(false)

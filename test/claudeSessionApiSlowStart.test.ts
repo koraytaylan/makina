@@ -73,7 +73,6 @@ test("the core admits a turn whose slow start crashed again, so the turn complet
   const reply = promptAndExtract(api, sessionId, "go", {
     retries: 3,
     backoffMs: 0,
-    turnLimitMs: null,
   })
   expect(await pollUntil(() => h.processes.length === 1, POLL)).toBe(true)
   // Past the admission window, so the admission has returned and only the turn's wait meets the failure.

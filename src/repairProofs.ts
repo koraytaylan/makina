@@ -13,7 +13,6 @@ interface RepairProofScope {
   readonly root: string
   readonly draft?: PlanningRecord
   readonly modelExists?: ReadinessModelLookup
-  readonly drivesStages?: true
 }
 
 /**
@@ -56,7 +55,6 @@ async function verifyRepairTargets(
         signal,
         modelExists: scope.modelExists,
         modelGrammar,
-        drivesStages: scope.drivesStages,
       })),
     )
   })

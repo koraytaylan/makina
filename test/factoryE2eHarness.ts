@@ -8,7 +8,7 @@ import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { commitAll } from "../src/gitTree.ts"
 import type { HostLoad } from "../src/hostLoad.ts"
 import { loadPlan } from "../src/plan.ts"
-import type { FactoryConfig, Plan } from "../src/types.ts"
+import type { FactoryConfig, Plan, ToolCalling } from "../src/types.ts"
 import { initTestRepository, sh } from "./execution.ts"
 import { FakeApi } from "./factoryE2eFakeApi.ts"
 import type { Script } from "./factoryE2eFakeSession.ts"
@@ -125,9 +125,9 @@ export async function harness(
     packetProofs?: boolean
     modelExists?: FactoryDeps["modelExists"]
     signal?: AbortSignal
-    /** Run as a host that drives its own task stages, with no coordinator. */
-    drivesStages?: true
     onTaskStage?: FactoryDeps["onTaskStage"]
+    /** How the run's host calls the core tools; Code Mode unless a host says otherwise. */
+    toolCalling?: ToolCalling
     /** Adjust the loaded plan in memory before the run sees it. */
     editPlan?: (plan: Plan) => void
   } = {},
@@ -164,12 +164,11 @@ export async function harness(
         plan,
         config,
         [INVOKING_SESSION_ID_KEY]: "fake-parent",
-        toolCalling: "code-mode",
+        toolCalling: options.toolCalling ?? "code-mode",
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
         loadSample: () => IDLE_MACHINE,
         signal: options.signal,
-        drivesStages: options.drivesStages,
         onTaskStage: options.onTaskStage,
       }),
   }

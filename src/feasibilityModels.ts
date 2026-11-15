@@ -21,8 +21,6 @@ interface ModelIssueOptions {
   readonly grammar: ModelGrammar
   readonly modelExists?: ReadinessModelLookup
   readonly signal?: AbortSignal
-  /** The host drives its stages, so `models.orchestrator` names no role and is not looked up. */
-  readonly drivesStages?: true
 }
 
 /**
@@ -34,13 +32,13 @@ interface ModelIssueOptions {
 async function configuredModelIssue(
   root: string,
   config: FactoryConfig,
-  { grammar, modelExists, signal, drivesStages }: ModelIssueOptions,
+  { grammar, modelExists, signal }: ModelIssueOptions,
 ): Promise<string | undefined> {
   if (!modelExists) {
     return undefined
   }
   signal?.throwIfAborted()
-  const roles = MODEL_ROLES.filter((role) => !(drivesStages && role === "orchestrator"))
+  const roles = MODEL_ROLES
   const invalidRole = (
     await Promise.all(
       roles.map(async (role) => {

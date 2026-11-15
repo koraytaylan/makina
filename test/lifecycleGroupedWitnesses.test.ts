@@ -140,7 +140,7 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
   await savedBlocker(root)
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
-  h.sessions.set("coordinator", { title: "coordinator" })
+  h.sessions.set("conversation", { title: "conversation" })
   h.setWorker((role) => {
     let choice6: string
     if (role === "reviewer") {
@@ -160,16 +160,16 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
   const driver = new RepairDriver({
     api: h.api,
     root,
-    parentId: "coordinator",
+    parentId: "conversation",
     brief: "Verify the complete repair",
     config: { ...parseFactoryConfig('base_branch="main"'), integrationReviewIterations: 1 },
-    models: { architect: "test/architect", orchestrator: "test/main" },
+    models: { architect: "test/architect" },
     turns: { retries: 1, backoffMs: 1 },
     requiredTargets: await repairRequiredTargets(root, ""),
   })
   try {
-    expect((await driver.advance("", new AbortController().signal)).stage).toBe("review")
-    const result = await driver.advance("", new AbortController().signal)
+    expect((await driver.advance(new AbortController().signal)).stage).toBe("review")
+    const result = await driver.advance(new AbortController().signal)
     expect(result.outcome?.ok).toBe(false)
     expect(result.evidence).toContain("original proof still fails")
   } finally {

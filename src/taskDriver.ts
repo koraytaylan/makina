@@ -1,4 +1,4 @@
-/** The task driver a coordinator advances: stage dispatch, session recovery and landing of accepted work. */
+/** The task driver the host's stage drive advances: stage dispatch, session recovery and landing of accepted work. */
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -12,11 +12,11 @@ import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import type { TaskDriver, TaskProgress } from "./taskDriveTypes.ts"
 import { failTask } from "./taskFailure.ts"
 import { advanceTaskGates } from "./taskGates.ts"
 import { advanceTaskImplementation } from "./taskImplementation.ts"
 import { landTask } from "./taskLanding.ts"
-import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
 import { advanceTaskReview } from "./taskReview.ts"
 import {
   assertOwnedTaskBranch,
@@ -29,7 +29,7 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole, removeDeveloper } from "./taskWorker.ts"
 
-/** Only the task-orchestrator's native tool or the host's own stage drive invokes these transitions; the main scheduler waits. */
+/** Only the host's own stage drive invokes these transitions; the main scheduler waits. */
 function createTaskDriver(context: TaskRunContext): TaskDriver {
   const state: TaskDriveState = {
     context,
@@ -37,15 +37,12 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
     accepted: false,
   }
   return {
-    initial: taskProgress(
-      state,
-      `Task ready for its orchestrator.\n${failureHistoryPacket(context.tstate, context.deps)}`,
-    ),
-    advance: async (instructions, signal) => {
+    initial: taskProgress(state, `Task ready.\n${failureHistoryPacket(context.tstate)}`),
+    advance: async (signal) => {
       context.deps = { ...context.deps, taskSignal: signal }
       try {
         signal.throwIfAborted()
-        const progress = await advanceTaskWithSessionRecovery(state, instructions)
+        const progress = await advanceTaskWithSessionRecovery(state)
         if (!progress.done) {
           signal.throwIfAborted()
         }
@@ -58,7 +55,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
           throw error
         }
         if (signal.aborted || (await runStopRequested(context.deps))) {
-          // An interrupted tool call, lost coordinator or run stop is not a task failure: keep the
+          // An interrupted stage or run stop is not a task failure: keep the
           // persisted stage and every retry budget, and retire only the interrupted worker.
           await removeDeveloper(context).catch((cleanupError: unknown) =>
             context.deps.log(
@@ -73,7 +70,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
   }
 }
 
-/** Resume at the persisted stage so a replacement orchestrator cannot replay landed or reviewed work. */
+/** Resume at the persisted stage so a resumed run cannot replay landed or reviewed work. */
 function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
   const persisted = context.tstate.stage
   if (persisted === "review" || persisted === "land") {
@@ -90,17 +87,14 @@ function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
 
 /**
  * Retry one stage after its role session disappeared or never replied. Session
- * recovery draws from the task-level {@link MAX_ROLE_SESSION_RECOVERIES} budget,
- * shared with coordinator replacement, and never consumes the developer-retry
+ * recovery draws from the task-level {@link MAX_ROLE_SESSION_RECOVERIES} budget
+ * and never consumes the developer-retry
  * or merge budget; cancellation (the stage signal or a run stop) is never recovered.
  */
-function advanceTaskWithSessionRecovery(
-  state: TaskDriveState,
-  instructions: string,
-): Promise<TaskProgress> {
+function advanceTaskWithSessionRecovery(state: TaskDriveState): Promise<TaskProgress> {
   return repeatSequentially(async () => {
     try {
-      return await advanceTaskStage(state, instructions)
+      return await advanceTaskStage(state)
     } catch (error) {
       const { context } = state
       const { deps, tstate, checkpoint } = context
@@ -134,18 +128,15 @@ function advanceTaskWithSessionRecovery(
   })
 }
 
-async function advanceTaskStage(
-  state: TaskDriveState,
-  instructions: string,
-): Promise<TaskProgress> {
+async function advanceTaskStage(state: TaskDriveState): Promise<TaskProgress> {
   switch (state.stage) {
     case "develop":
     case "architect":
-      return advanceTaskImplementation(state, instructions)
+      return advanceTaskImplementation(state)
     case "gate":
       return advanceTaskGates(state)
     case "review":
-      return advanceTaskReview(state, instructions)
+      return advanceTaskReview(state)
     case "land": {
       if (!state.accepted) {
         throw new Error("refused: landing requires independent review acceptance")

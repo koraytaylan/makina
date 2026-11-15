@@ -14,7 +14,6 @@ import {
   checkpointModule,
   MATHMOD_TS,
   MATHOPS_TS,
-  REQUIRED_DELEGATE,
   REVIEW_CHECKOUT,
   REVIEW_ID_PATTERN,
   TASK_WORKTREE_PATTERN,
@@ -28,31 +27,6 @@ function revisedSource(worktree: string, source: string): string {
   const pass = (PASSES.get(worktree) ?? 0) + 1
   PASSES.set(worktree, pass)
   return (pass === 1 && source) || `${source}// revision ${pass}\n`
-}
-
-export function orchestratorDispatch(
-  script: Script,
-  prompt: string,
-): { kind: Kind; handler: ScriptHandler | undefined } | undefined {
-  if (
-    !(
-      prompt.startsWith("You are the task orchestrator") ||
-      prompt.startsWith("Invalid task delegation") ||
-      prompt.startsWith("Task orchestration finished")
-    )
-  ) {
-    return undefined
-  }
-  return {
-    kind: "orchestrate",
-    handler:
-      script.orchestrate ??
-      (({ prompt: text }) =>
-        JSON.stringify({
-          role: REQUIRED_DELEGATE.exec(text)?.[1] ?? "developer",
-          instructions: "Follow the approved packet and report actual proof output.",
-        })),
-  }
 }
 
 export function integrationDispatch(

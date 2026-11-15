@@ -67,11 +67,6 @@ test("/makina-model lists every role's model and reopens on the role just change
         description: "example/developer",
       }),
       expect.objectContaining({
-        title: "Orchestrator",
-        value: "orchestrator",
-        description: "Use main chat model",
-      }),
-      expect.objectContaining({
         title: "Reviewer",
         value: "reviewer",
         description: "Use main chat model",

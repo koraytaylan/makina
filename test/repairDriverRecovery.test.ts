@@ -1,4 +1,4 @@
-/** A host-driven repair's session recovery: a lost role spends no pass, and a stop, drift or failed finish still wins. */
+/** A repair's session recovery: a lost role spends no pass, and a stop, drift or failed finish still wins. */
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -26,20 +26,16 @@ const LOST_SESSIONS: readonly [string, Error][] = [
 ]
 
 test.each(LOST_SESSIONS)(
-  "a host-driven role that %s keeps its pass, and the coordinator path spends it",
+  "a role that %s keeps its pass of a one-pass repair",
   async (label, loss) => {
     const { root } = await repository()
     const sessions = repairSessionHarness(root)
     sessions.setWorker(() => Promise.reject(loss))
     const { signal } = new AbortController()
-    const driven = repairDriverOver(root, sessions, ONE_PASS, true)
-    const restarted = await driven.advance("", signal)
+    const repair = repairDriverOver(root, sessions, ONE_PASS)
+    const restarted = await repair.advance(signal)
     expect(restarted).toMatchObject({ stage: "architect", done: false })
     expect(restarted.evidence).toContain(`A repair architect role session ${label}`)
-    const coordinated = repairDriverOver(root, sessions, ONE_PASS)
-    const judged = await coordinated.advance("", signal)
-    expect(judged).toMatchObject({ stage: "failed", done: true })
-    expect(judged.evidence).toContain(`Role execution failed: ${loss.message}`)
   },
 )
 
@@ -53,11 +49,11 @@ test("a reviewer lost after changing the repository is rejected, never reviewed 
     await writeFile(join(root, "reviewer-edit.txt"), "edit\n")
     throw new SessionLostError("deleted")
   })
-  const repair = repairDriverOver(root, sessions, parseFactoryConfig(""), true)
+  const repair = repairDriverOver(root, sessions)
   const { signal } = new AbortController()
-  expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-  expect(await repair.advance("", signal)).toMatchObject({ stage: "review", done: false })
-  const rejected = await repair.advance("", signal)
+  expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+  expect(await repair.advance(signal)).toMatchObject({ stage: "review", done: false })
+  const rejected = await repair.advance(signal)
   expect(rejected).toMatchObject({ stage: "architect", done: false })
   expect(rejected.evidence).toContain("Repository changed after repair")
 })
@@ -71,8 +67,8 @@ test("a role lost to a stop is not restarted", async () => {
     controller.abort(stop)
     return Promise.reject(new SessionLostError("deleted"))
   })
-  const repair = repairDriverOver(root, sessions, parseFactoryConfig(""), true)
-  await expect(repair.advance("", controller.signal)).rejects.toBe(stop)
+  const repair = repairDriverOver(root, sessions)
+  await expect(repair.advance(controller.signal)).rejects.toBe(stop)
   expect(sessions.create).toHaveBeenCalledTimes(1)
 })
 
@@ -81,8 +77,8 @@ test("a lost role whose finish cannot be confirmed fails the repair rather than 
   const sessions = repairSessionHarness(root)
   sessions.setWorker(() => Promise.reject(new SessionLostError("deleted")))
   sessions.interrupt.mockImplementation(() => Promise.reject(new Error("host unavailable")))
-  const repair = repairDriverOver(root, sessions, parseFactoryConfig(""), true)
-  const failed = await repair.advance("", new AbortController().signal)
+  const repair = repairDriverOver(root, sessions)
+  const failed = await repair.advance(new AbortController().signal)
   expect(failed).toMatchObject({ stage: "failed", done: true })
   expect(failed.evidence).toContain("Role cleanup could not be confirmed")
   expect(sessions.create).toHaveBeenCalledTimes(1)

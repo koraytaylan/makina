@@ -155,7 +155,7 @@ test("a role is offered only the bridge tools its rules allow", async () => {
     parentId: undefined,
     directory,
     model: SONNET_HIGH,
-    rules: [{ action: "makina_task", resource: "*", effect: "allow" }],
+    rules: [{ action: "makina_verify", resource: "*", effect: "allow" }],
   })
   await api.environment?.({
     [SESSION_ID_FIELD]: created.id,
@@ -163,7 +163,7 @@ test("a role is offered only the bridge tools its rules allow", async () => {
     checkout: directory,
   })
   await api.prompt({ [SESSION_ID_FIELD]: created.id, text: "do the task", id: "msg_1" })
-  expect(h.offered).toEqual([["task"]])
+  expect(h.offered).toEqual([["verify"]])
 })
 
 test("a prompt queued behind a remove is refused, and it revives neither the process nor the bridge token", async () => {

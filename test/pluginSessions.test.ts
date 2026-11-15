@@ -3,7 +3,7 @@ import { access, rm } from "node:fs/promises"
 import { join } from "node:path"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { buildDirectory } from "../src/execution.ts"
-import { PROMPT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { PARENT_ID_KEY, PROMPT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gateResult.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
@@ -192,4 +192,24 @@ test("a host failure running a role's catalog is refused as ok:false rather than
   ) as { ok: boolean; error: string }
   expect(refused.ok).toBe(false)
   expect(refused.error).toContain(outside)
+})
+
+test("roles of a conversation's runs are created under the newest held session named for it, and under the conversation once none is", async () => {
+  const h = await fixture()
+  const created = () => h.native.create.mock.calls.map(([input]) => input?.[PARENT_ID_KEY])
+  expect(h.isolated.api.roleParent?.("parent")).toBeUndefined()
+  const forgetFirst = h.isolated.holdRoleParent("parent", "anchor-1")
+  const forgetSecond = h.isolated.holdRoleParent("parent", "anchor-2")
+  expect(h.isolated.api.roleParent?.("parent")).toBe("anchor-2")
+  expect(h.isolated.api.roleParent?.("another conversation")).toBeUndefined()
+  await h.spawn()
+  // A run that settles forgets only its own anchor; the other run's roles keep theirs.
+  forgetSecond()
+  expect(h.isolated.api.roleParent?.("parent")).toBe("anchor-1")
+  await h.spawn()
+  forgetFirst()
+  forgetFirst()
+  expect(h.isolated.api.roleParent?.("parent")).toBeUndefined()
+  await h.spawn()
+  expect(created()).toEqual(["anchor-2", "anchor-1", "parent"])
 })

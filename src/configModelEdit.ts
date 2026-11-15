@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
 import { parseFactoryConfig } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
-import { MODEL_ROLES, type ModelRole } from "./configModels.ts"
+import { MODEL_ROLES, type ModelRole, RETIRED_MODEL_ROLE } from "./configModels.ts"
 import {
   declarationLength,
   insertionBeforeTrailingBlanks,
@@ -62,7 +62,7 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
 }
 
 /** Parsed settings without one role override: everything an edit of it must keep. */
-function withoutRoleModel(text: string, role: ModelRole): Record<string, unknown> {
+function withoutRoleModel(text: string, role: string): Record<string, unknown> {
   const { models, ...settings } = parse(text) as Record<string, unknown>
   if (!isPlainRecord(models)) {
     if (models === undefined) {
@@ -83,14 +83,14 @@ function withoutRoleModel(text: string, role: ModelRole): Record<string, unknown
  * characters, so JSON escaping covers the common cases and the post-edit
  * `parseFactoryConfig` check refuses any result TOML would reject (raw U+007F).
  */
-function roleDeclaration(role: ModelRole, model: string, comment = ""): string {
+function roleDeclaration(role: string, model: string, comment = ""): string {
   return `${role} = ${JSON.stringify(model)}${comment}`
 }
 
 function editModelTable(
   split: TomlLines,
   header: number,
-  role: ModelRole,
+  role: string,
   model: string | null,
 ): void {
   const { lines } = split
@@ -117,11 +117,47 @@ function editModelTable(
 }
 
 /**
+ * Remove the retired role's leftover declaration, which names no role and no edit can set, so a
+ * reset leaves a table that says only what the factory reads. Like any role edit it refuses a
+ * representation it cannot edit line by line, and any result that changes another setting.
+ */
+function withoutRetiredModel(text: string): string {
+  const { models } = parse(text)
+  if (!isPlainRecord(models) || models[RETIRED_MODEL_ROLE] === undefined) {
+    return text
+  }
+  const split = splitTomlLines(text)
+  const header = split.lines.findIndex((line) => modelsHeaderPattern.test(line))
+  if (header === -1) {
+    throw new ConfigEditError(
+      `Use a [models] table before removing the retired ${RETIRED_MODEL_ROLE} model.`,
+    )
+  }
+  editModelTable(split, header, RETIRED_MODEL_ROLE, null)
+  const next = joinTomlLines(split)
+  const after = parse(next).models
+  if (
+    (isPlainRecord(after) && after[RETIRED_MODEL_ROLE] !== undefined) ||
+    !isDeepStrictEqual(
+      withoutRoleModel(text, RETIRED_MODEL_ROLE),
+      withoutRoleModel(next, RETIRED_MODEL_ROLE),
+    )
+  ) {
+    throw new ConfigEditError(
+      `Cannot safely remove this retired ${RETIRED_MODEL_ROLE} model declaration.`,
+    )
+  }
+  return next
+}
+
+/**
  * Remove every role override so all roles inherit the main chat's selected
- * model, preserving other settings and comments.
+ * model, and the retired role's leftover with them, preserving other settings and comments.
  */
 function editedAllRoleModels(text: string): string {
-  return MODEL_ROLES.reduce((current, role) => editedRoleModel(current, role, null), text)
+  return withoutRetiredModel(
+    MODEL_ROLES.reduce((current, role) => editedRoleModel(current, role, null), text),
+  )
 }
 
 export { editedAllRoleModels, editedRoleModel }

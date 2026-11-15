@@ -33,10 +33,6 @@ test(
       h.api.created
         .filter((entry) => String(entry.title).includes(title))
         .map((entry) => entry.model)
-    expect(modelsFor("Task orchestrator:")).toEqual([
-      { [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" },
-      { [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" },
-    ])
     expect(modelsFor("Developer:")).toEqual([
       { [PROVIDER_ID_KEY]: "test", id: "dev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "dev-model" },
@@ -49,7 +45,7 @@ test(
     const dev = h.api.created.find(
       (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
     )
-    expect(dev).toMatchObject({ [PARENT_ID_KEY]: "child-1", agent: "build" })
+    expect(dev).toMatchObject({ [PARENT_ID_KEY]: "fake-parent", agent: "build" })
     expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
       join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
     )

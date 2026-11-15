@@ -6,15 +6,11 @@ import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import type { PromptOptions } from "./sessions.ts"
-import { orchestratorStage } from "./taskOrchestratorReport.ts"
-import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskProgress } from "./taskDriveTypes.ts"
 import { announceHostStage, type TaskStageDetail } from "./taskStages.ts"
 import type { TokenStage } from "./tokenUsage.ts"
 
 function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): Promise<void> {
-  if (deps.taskOrchestrator) {
-    return orchestratorStage(deps.taskOrchestrator, stage)
-  }
   return announceHostStage(deps, stage, detail)
 }
 
@@ -36,7 +32,7 @@ interface TaskDriveState {
  * Advance one drive state by a stage. Landing receives it so a conflict replay
  * drives fresh gates and review without importing the task driver.
  */
-type StageAdvance = (state: TaskDriveState, instructions: string) => Promise<TaskProgress>
+type StageAdvance = (state: TaskDriveState) => Promise<TaskProgress>
 
 /** Landing options, plus the hook that adopts a conflict replay's freshly reviewed snapshot. */
 interface TaskLandingRun extends TaskRunOptions {
@@ -105,21 +101,6 @@ function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
   }
 }
 
-/**
- * Orchestrator guidance narrows the work; it never grants authority the host withholds. Stages a
- * host drives have no orchestrator to name, so the packet stands alone.
- */
-function focusedPacket(
-  deps: Pick<FactoryDeps, "drivesStages">,
-  packet: string,
-  instructions: string,
-): string {
-  if (deps.drivesStages) {
-    return packet
-  }
-  return `${packet}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${instructions}`
-}
-
 /** The architect's consultation on a failure, when the host held one before escalating. */
 function failureConsultation({ consultation }: DeveloperFailure): string {
   if (consultation === undefined) {
@@ -128,28 +109,14 @@ function failureConsultation({ consultation }: DeveloperFailure): string {
   return `\nArchitect consultation:\n${consultation}`
 }
 
-/** A failure's orchestrator direction; a role of a host that drives its stages hears of no orchestrator. */
-function failureDirection(
-  failure: DeveloperFailure,
-  { drivesStages }: Pick<FactoryDeps, "drivesStages">,
-): string {
-  if (drivesStages) {
-    return ""
-  }
-  return `Orchestrator instructions:\n${failure.instructions}\n`
-}
-
-function failureHistoryPacket(
-  tstate: TaskCheckpoint,
-  deps: Pick<FactoryDeps, "drivesStages">,
-): string {
+function failureHistoryPacket(tstate: TaskCheckpoint): string {
   const failures = tstate.developerFailures ?? []
   if (failures.length === 0) {
     return ""
   }
   return `# Failed implementation history
 The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
-${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\n${failureDirection(failure, deps)}Worker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}${failureConsultation(failure)}`).join("\n\n")}`
+${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}${failureConsultation(failure)}`).join("\n\n")}`
 }
 
 /**
@@ -171,7 +138,6 @@ export type { StageAdvance, TaskDriveState, TaskLandingRun }
 export {
   assertOwnedTaskBranch,
   failureHistoryPacket,
-  focusedPacket,
   rethrowIfStopping,
   TaskTerminalError,
   taskProgress,

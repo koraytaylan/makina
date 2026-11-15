@@ -186,8 +186,8 @@ test("a bridge tool is allowed only where the rules allow it", async () => {
   expect((await ask(f, mcpToolName(MAKINA_MCP_SERVER, "verify"), { check: "unit" })).decision).toBe(
     "allow",
   )
-  expect((await ask(f, mcpToolName(MAKINA_MCP_SERVER, "task"), { task: "x" })).reason).toBe(
-    `refused: ${mcpToolName(MAKINA_MCP_SERVER, "task")} is not allowed for this role`,
+  expect((await ask(f, mcpToolName(MAKINA_MCP_SERVER, "implement"), { plan: "x" })).reason).toBe(
+    `refused: ${mcpToolName(MAKINA_MCP_SERVER, "implement")} is not allowed for this role`,
   )
 })
 

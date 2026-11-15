@@ -68,9 +68,6 @@ async function promptAndExtract(
   text: string,
   options: PromptOptions,
 ): Promise<string> {
-  if (options.turnLimitMs === null) {
-    return promptTurn(api, sessionId, text, options)
-  }
   const limitMs = options.turnLimitMs ?? ROLE_TURN_LIMIT_MS
   const limit = AbortSignal.timeout(limitMs)
   const signals = [limit]

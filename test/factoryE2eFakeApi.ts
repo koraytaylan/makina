@@ -1,7 +1,5 @@
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { pathPresent } from "../src/fsPath.ts"
 import { GATE_CORRECTION_LEAD, REVIEW_CORRECTION_LEAD } from "../src/prompts.ts"
-import { executeTaskAction } from "../src/taskAction.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { FakeApiCore } from "./factoryE2eFakeApiCore.ts"
 import {
@@ -10,9 +8,8 @@ import {
   type Kind,
   type ScriptHandler,
 } from "./factoryE2eFakeSession.ts"
-import { REQUIRED_DELEGATE, TASK_HEADING_PATTERN } from "./factoryE2eFixtures.ts"
-import { integrationDispatch, orchestratorDispatch } from "./factoryE2eScripts.ts"
-import { runTaskModel } from "./taskModel.ts"
+import { TASK_HEADING_PATTERN } from "./factoryE2eFixtures.ts"
+import { integrationDispatch } from "./factoryE2eScripts.ts"
 
 /** Scripted `SessionApi` with prompt dispatch: the answers a fake conversation gives. */
 export class FakeApi extends FakeApiCore {
@@ -56,10 +53,6 @@ export class FakeApi extends FakeApiCore {
       }
       return { kind: "develop", handler: this.script.develop }
     }
-    const taskDispatch = orchestratorDispatch(this.script, prompt)
-    if (taskDispatch) {
-      return taskDispatch
-    }
     if (prompt.startsWith("You are a read-only task architect")) {
       return { kind: "architect", handler: this.script.architect }
     }
@@ -92,9 +85,6 @@ export class FakeApi extends FakeApiCore {
       throw new Error(`prompt to unknown session: ${String(input.sessionID)}`)
     }
     const text = String(input.text ?? "")
-    if (text.startsWith("You are the task orchestrator") || text.startsWith("Your task is still")) {
-      return this.admitTaskActor(session, text)
-    }
     session.inFlight += 1
     this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
     this.maxConcurrentSessions = Math.max(
@@ -102,12 +92,6 @@ export class FakeApi extends FakeApiCore {
       [...this.sessions.values()].filter((s) => s.inFlight > 0).length,
     )
     try {
-      if (
-        text.startsWith("Task orchestration finished") &&
-        !(await pathPresent(session.directory))
-      ) {
-        throw new Error("cannot report from a deleted checkout")
-      }
       this.prompts.push(text)
       session.prompts.push(text)
       session.turns.push({ role: "user", text })
@@ -138,62 +122,8 @@ export class FakeApi extends FakeApiCore {
     }
   }
 
-  private admitTaskActor(session: FakeSession, text: string): Promise<unknown> {
-    this.prompts.push(text)
-    session.prompts.push(text)
-    session.turns.push({ role: "user", text })
-    session.inFlight += 1
-    session.actorSignal = new AbortController()
-    this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
-    this.maxConcurrentTaskActors = Math.max(
-      this.maxConcurrentTaskActors,
-      [...this.sessions.values()].filter((record) => record.actorSignal && record.inFlight > 0)
-        .length,
-    )
-    session.actorTurn = this.answerTaskActor(session, text).finally(() => {
-      session.inFlight -= 1
-    })
-    return Promise.resolve({})
-  }
-
-  private async answerTaskActor(session: FakeSession, text: string): Promise<void> {
-    const reply = await runTaskModel({
-      sessionId: session.id,
-      prompt: text,
-      signal: session.actorSignal?.signal ?? new AbortController().signal,
-      decide: (packet) => this.actorDecision(session, packet),
-      invoke: (id, input, signal) =>
-        this.taskToolOwner.run(id, () => executeTaskAction(id, input, signal)),
-      observe: (_action, stage) =>
-        this.taskToolCalls.push({ owner: session.id, stage, active: session.inFlight > 0 }),
-    })
-    session.turns.push({ role: "assistant", text: reply })
-  }
-
-  private actorDecision(session: FakeSession, packet: string): Promise<string> | string {
-    const task = TASK_HEADING_PATTERN.exec(packet)?.[1] ?? session.lastTask
-    const key = `orchestrate:${task}`
-    const ordinal = (this.counts.get(key) ?? 0) + 1
-    this.counts.set(key, ordinal)
-    if (packet.includes("Architect guidance:")) {
-      this.prompts.push(packet)
-    }
-    return (
-      this.script.orchestrate?.({ kind: "orchestrate", prompt: packet, task, ordinal }) ??
-      JSON.stringify({
-        role: REQUIRED_DELEGATE.exec(packet)?.[1] ?? "developer",
-        instructions: "Follow the approved packet and report actual proof output.",
-      })
-    )
-  }
-
-  wait(input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    if (this.taskToolOwner.getStore() === input.sessionID) {
-      return Promise.reject(
-        new Error("task tool attempted to wait on its own running orchestrator"),
-      )
-    }
-    return this.sessions.get(input.sessionID)?.actorTurn ?? Promise.resolve(undefined)
+  wait(_input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
+    return Promise.resolve(undefined)
   }
 
   context(input: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {

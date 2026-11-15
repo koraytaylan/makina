@@ -163,13 +163,11 @@ test("failure history and architect ownership persist, while older task checkpoi
   // Every recordable failure stage survives the validated load.
   task.developerFailures = DEVELOPER_FAILURE_STAGES.map((stage) => ({
     stage,
-    instructions: "Prove the input",
     report: "Tried the existing API; missing input fails",
     evidence: `${stage} proof -> exit 1`,
   }))
   task.implementation = {
     role: "architect",
-    instructions: "Repair it yourself",
     report: "Investigating missing input",
   }
   await saveCheckpoint(root, checkpoint)

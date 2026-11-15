@@ -147,6 +147,11 @@ function TaskCard(props: {
           {elapsed}
         </text>
       </box>
+      <Show when={entry.detail !== ""}>
+        <text fg={theme.text.muted} wrapMode="none">
+          {truncateLabel(entry.detail, props.width - CARD_CHROME)}
+        </text>
+      </Show>
       <Switch>
         <Match when={shape() === "inline"}>
           <box flexDirection="row" justifyContent="space-between" columnGap={2}>

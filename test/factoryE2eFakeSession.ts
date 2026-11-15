@@ -10,7 +10,6 @@ export type Kind =
   | "finalIntegration"
   | "integrationFix"
   | "amendment"
-  | "orchestrate"
   | "architect"
 
 /** Everything a scripted handler learns about the packet it answers. */
@@ -28,7 +27,6 @@ export type ScriptHandler = (input: Scripted) => Promise<string> | string
 export type SessionMoveInput = Parameters<NonNullable<SessionApi["move"]>>[0]
 
 export interface Script {
-  orchestrate?: ScriptHandler
   architect?: ScriptHandler
   develop?: ScriptHandler
   review?: ScriptHandler
@@ -57,6 +55,4 @@ export interface FakeSession {
   lastKind: Kind
   lastTask: string
   inFlight: number
-  actorTurn?: Promise<void>
-  actorSignal?: AbortController
 }

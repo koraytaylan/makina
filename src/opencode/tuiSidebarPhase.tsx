@@ -1,18 +1,22 @@
 /**
  * The host phase part of the OpenCode run view: one block per live run that is not
  * working a task, naming what the host is doing (its final plan gates, an automatic
- * repair, a start or a stop) and, for a repair, the blocker being repaired.
+ * repair, a start or a stop) and, for a repair, the blocker being repaired; and the
+ * list of the newest stage events.
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { TextAttributes } from "@opentui/core"
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import { truncateLabel } from "../dashboardWaveLabels.ts"
 import type { RunPhase, RunPhaseTone } from "./runPhase.ts"
 import { type SidebarPalette, spanProps } from "./taskStageDraw.ts"
 
 /** The mark before a phase's headline. */
 const PHASE_MARK = "◆"
+
+/** The heading of the newest stage events. */
+const RECENT_HEADING = "RECENT"
 
 /** The indent of a phase's detail lines under its headline. */
 const DETAIL_INDENT = "  "
@@ -56,5 +60,33 @@ export function PhaseBlocks(props: {
         </box>
       )}
     </For>
+  )
+}
+
+/** The newest stage events under their heading; nothing when there are none. */
+export function RecentBlock(props: {
+  lines: readonly string[]
+  width: number
+  theme: TuiContext["theme"]
+}) {
+  const { theme } = props
+  return (
+    <Show when={props.lines.length > 0}>
+      <box flexDirection="column" marginTop={1}>
+        <text attributes={TextAttributes.BOLD}>
+          {`${RECENT_HEADING} `}
+          <span {...spanProps(theme.text.muted, TextAttributes.DIM)}>
+            {String(props.lines.length)}
+          </span>
+        </text>
+        <For each={props.lines}>
+          {(line) => (
+            <text fg={theme.text.muted} wrapMode="none">
+              {truncateLabel(line, props.width)}
+            </text>
+          )}
+        </For>
+      </box>
+    </Show>
   )
 }

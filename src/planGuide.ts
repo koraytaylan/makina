@@ -39,7 +39,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)} <plan>`,
     repair: `use /${REPAIR_COMMAND_NAME} [what to check] for independently reviewed record or continuation\nrepairs`,
-    roles: "Task orchestrators delegate to developers, reviewers, and architects;",
+    roles: "The host drives each task itself through developers, reviewers, and architects;",
   }
 }
 

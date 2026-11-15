@@ -46,12 +46,12 @@ test("the plan guide names the workflow commands and dashboard only on the code-
   expect(codeMode).toContain(`use /${REPAIR_COMMAND_NAME} [what to check] for independently`)
 })
 
-test("the plan guide gives role delegation to task orchestrators only on the code-mode host", () => {
-  const direct = planGuide("direct")
-  expect(direct).toContain("The host starts each developer, reviewer, and architect itself;")
-  expect(direct).not.toContain("Task orchestrators")
+test("the plan guide says on each host that the host itself runs the roles", () => {
+  expect(planGuide("direct")).toContain(
+    "The host starts each developer, reviewer, and architect itself;",
+  )
   expect(planGuide("code-mode")).toContain(
-    "Task orchestrators delegate to developers, reviewers, and architects;",
+    "The host drives each task itself through developers, reviewers, and architects;",
   )
 })
 

@@ -136,7 +136,7 @@ test(
         },
         review: ACCEPT,
       },
-      { drivesStages: true, onTaskStage: (event) => events.push(event) },
+      { onTaskStage: (event) => events.push(event) },
     )
     expect(await h.run()).toStartWith("completed:")
     const stages = events.filter((event) => event.task === TASK).map((event) => event.stage)

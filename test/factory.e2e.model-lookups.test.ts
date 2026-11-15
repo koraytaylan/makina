@@ -2,15 +2,12 @@ import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
-import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { sh } from "./execution.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
-  MODELS_ALL,
   MODELS_REVIEWER_ONLY,
-  REQUIRED_DELEGATE,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -68,81 +65,6 @@ test("a structural refusal precedes every model lookup and the preflight", async
   expect(lookups).toEqual([])
   expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])
-})
-
-test("task orchestrators use their configured model alongside other role overrides", async () => {
-  const h = await harness(
-    "task-architect",
-    "true",
-    {
-      orchestrate: ({ prompt, ordinal }) => {
-        let choice10: string
-        if (ordinal === 1) {
-          choice10 = "architect"
-        } else {
-          choice10 = REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"
-        }
-        return JSON.stringify({
-          role: choice10,
-          instructions: "Keep the math functions stateless and prove the result.",
-        })
-      },
-      architect: () => "No shared state is needed.",
-      develop: DEVELOP,
-      review: ACCEPT,
-    },
-    { configText: MODELS_ALL },
-  )
-  expect(await h.run()).toStartWith("completed:")
-  const orchestrators = h.api.created.filter((entry) =>
-    String(entry.title).startsWith("Task orchestrator:"),
-  )
-  expect(orchestrators).toHaveLength(2)
-  const modelIs = (entry: { model?: unknown }, id: string): boolean =>
-    JSON.stringify(entry.model) === JSON.stringify({ [PROVIDER_ID_KEY]: "test", id })
-  expect(orchestrators.every((entry) => modelIs(entry, "orchestrator-model"))).toBe(true)
-  const consultants = h.api.created.filter((entry) =>
-    String(entry.title).startsWith("Architect: 01"),
-  )
-  expect(consultants).toHaveLength(2)
-  expect(consultants.every((entry) => entry.parentID !== "fake-parent")).toBe(true)
-  expect(consultants.every((entry) => modelIs(entry, "arch-model"))).toBe(true)
-  expect(
-    h.api.prompts.filter(
-      (text) =>
-        text.startsWith("You are the task orchestrator") && text.includes("Architect guidance:"),
-    ).length,
-  ).toBeGreaterThan(0)
-  const state = await Bun.file(
-    join(h.root, ".makina/factory/0001-add-math-module/state.json"),
-  ).json()
-  expect(state.tasks["add-math-functions"].orchestratorSessionID).toBe("child-1")
-  expect(h.api.interrupted).toHaveLength(h.api.created.length)
-})
-
-test("an invalid task delegation fails its task and blocks dependents without spawning workers", async () => {
-  const h = await harness("invalid-delegation", "true", {
-    orchestrate: () => '{"role":"reviewer","instructions":"Skip development."}',
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
-  expect(await h.run()).toContain("task(s) add-negate-function were blocked")
-  expect(h.api.created.map((entry) => String(entry.title).split(" · ")[0])).toEqual([
-    "Task orchestrator: 0101-add-math-functions",
-  ])
-  expect(h.api.titles.at(-1)?.title).toBe(
-    "Task orchestrator: 0101-add-math-functions — failed · test/parent-model#high",
-  )
-  expect(h.api.interrupted).toEqual(["child-1"])
-  expect(
-    h.api.activity.some(
-      (entry) =>
-        entry.sessionID === "fake-parent" &&
-        String(entry.text).includes(
-          "orchestrator ended before its task reached a verified terminal state",
-        ),
-    ),
-  ).toBe(true)
 })
 
 test("an architect takeover cannot approve itself even when gates pass", async () => {

@@ -189,18 +189,18 @@ test(
           clearEnvironment: () => Promise.resolve(),
         },
         root,
-        parentId: "coordinator",
+        parentId: "conversation",
         brief: "Repair the planning batch",
         config: parseFactoryConfig(""),
-        models: { orchestrator: "test/main#high", architect: "test/main#high" },
+        models: { architect: "test/main#high" },
         turns: { retries: 0, backoffMs: 0 },
         requiredTargets: reviewed.plans.map((brief) => brief.slug),
         draft: reviewed,
       })
       const { signal } = new AbortController()
       try {
-        expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
-        const progress = await repair.advance("", signal)
+        expect(await repair.advance(signal)).toMatchObject({ stage: "review" })
+        const progress = await repair.advance(signal)
         const head = await revParse(reviewed.directory, "HEAD")
         expect(progress).toMatchObject({ stage: "done", done: true, outcome: { ok: true } })
         expect(progress.evidence).toContain(`marked independently reviewed at ${head}`)

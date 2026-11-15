@@ -98,7 +98,7 @@ test("developers report actionable failures and architects take over without red
   const diagnosis = developerFailurePacket("proof -> exit 1, missing input")
   expect(diagnosis).toContain("proof -> exit 1, missing input")
   expect(diagnosis).toContain("without editing, running commands, or spawning agents")
-  expect(diagnosis).toContain("report back to the task orchestrator")
+  expect(diagnosis).toContain("report back to the host")
 })
 
 test("a plan blocker is bounded to what no in-touches design can meet, for developers and architects", () => {
@@ -115,13 +115,12 @@ test("a plan blocker is bounded to what no in-touches design can meet, for devel
   }
 })
 
-test("a host that drives its own stages names no coordinator as the reader of a role's report", () => {
-  const diagnosis = developerFailurePacket("proof -> exit 1", { drivesStages: true })
+test("no packet names a coordinator as the reader of a role's report", () => {
+  const diagnosis = developerFailurePacket("proof -> exit 1")
   expect(diagnosis).toContain("report back to the host without editing")
   expect(diagnosis).not.toContain("orchestrator")
   const repair = { root: "/repo", instructions: "", toolCalling: "direct" as const }
-  expect(repairPacket(repair)).toContain("Return feedback to the invoking coordinator with")
-  const driven = repairPacket({ ...repair, drivesStages: true })
+  const driven = repairPacket(repair)
   expect(driven).toContain("Return feedback to the host with")
   expect(driven).toContain("the host will update the user")
   expect(driven).not.toContain("coordinator")

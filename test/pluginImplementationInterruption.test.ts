@@ -47,6 +47,9 @@ import {
 } from "./pluginImplementationScenarios.ts"
 import { pollUntil } from "./timing.ts"
 
+/** What only a role session's own milestones say. */
+const ROLE_CHATTER = /started on|finished|ACCEPT/u
+
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
 
@@ -160,7 +163,7 @@ test("a tool-call interruption does not abort the background run or discard its 
   expect(state.tasks.result.stage).toBe("done")
 })
 
-test("a background implementation run holds a location anchor in its invoking conversation until it settles", async () => {
+test("a background implementation run holds a location anchor that parents its roles and takes their chatter until it settles", async () => {
   await repository()
   const api = new CommandSessions(() => root)
   const { tool } = await command(api)
@@ -184,7 +187,27 @@ test("a background implementation run holds a location anchor in its invoking co
     },
   ])
   expect(api.anchorInterrupts).toEqual(["anchor-1"])
-  expect(api.removedAnchors).toEqual(["anchor-1"])
+  // The released anchor is kept: it is the parent of the run's role sessions.
+  expect(api.removedAnchors).toEqual([])
+  expect(api.children.length).toBeGreaterThan(0)
+  expect(api.children.map((child) => child[PARENT_ID_KEY])).toEqual(
+    api.children.map(() => "anchor-1"),
+  )
+  // What a role did goes to the anchor; the conversation gets one line per task stage, and a
+  // gate sweep's line carries its count, never its output.
+  const sent = api.notices.map((notice): [string, string] => [
+    String(notice[SESSION_ID_FIELD]),
+    String(notice.description),
+  ])
+  expect(sent).toContainEqual(["parent", "Task result: 2 gates passed."])
+  expect(sent).toContainEqual([
+    "anchor-1",
+    "Developer: 0101-result started on test/chosen (child-1).",
+  ])
+  expect(sent).toContainEqual(["anchor-1", "Task result: ACCEPT (0 findings)."])
+  expect(sent.filter(([session, text]) => session === "parent" && ROLE_CHATTER.test(text))).toEqual(
+    [],
+  )
   expect(api.lastNotice() ?? "").not.toContain("could not keep this location loaded")
 })
 
@@ -199,8 +222,9 @@ test("an auto-resumed run holds a new location anchor and releases it before its
   await api.waitForReportContaining("completed: plan 0001-result")
   const title = anchorTitle(RESULT_SLUG)
   expect(api.anchors.map((anchor) => anchor.title)).toEqual([title, title])
-  expect(api.removedAnchors).toEqual(["anchor-1", "anchor-2"])
-  expect(api.removedAnchorsAtReports).toEqual([api.removedAnchors.length])
+  expect(api.anchorInterrupts).toEqual(["anchor-1", "anchor-2"])
+  expect(api.removedAnchors).toEqual([])
+  expect(api.releasedAnchorsAtReports).toEqual([api.anchorInterrupts.length])
 })
 
 test("a host that can neither move a session nor anchor a location registers every tool before every command and still reports a run", async () => {
@@ -213,7 +237,6 @@ test("a host that can neither move a session nor anchor a location registers eve
     "tool plan",
     "tool config",
     "tool implement",
-    "tool task",
     "tool repair",
     "tool repair_feedback",
     `command ${INIT_COMMAND_TEXT.name}`,
@@ -223,7 +246,6 @@ test("a host that can neither move a session nor anchor a location registers eve
     `command ${REPAIR_COMMAND_NAME}`,
     `command ${STOP_PLAN_COMMAND_TEXT.name}`,
   ])
-  api.taskTool = tools.get("task")
   const implement = tools.get("implement")
   if (!implement) {
     throw new Error("factory tool missing")

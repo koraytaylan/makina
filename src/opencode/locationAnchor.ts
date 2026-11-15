@@ -61,7 +61,10 @@ async function keepAnchored(
   }
 }
 
-/** Run one anchor until its execution ends or `signal` aborts, then remove it. */
+/**
+ * Run one anchor until its execution ends or `signal` aborts, then release it. The session is
+ * kept: the run's role sessions are its children, and removing it would remove their transcripts.
+ */
 async function anchorOnce(
   api: OpenCodeSessionApi,
   hold: NonNullable<OpenCodeSessionApi["holdExecution"]>,
@@ -79,7 +82,7 @@ async function anchorOnce(
     options.onHeld(id)
     await executionEnded(api, id, signal)
   } finally {
-    await releaseHeldSession(api, id, held, { report: options.onLost })
+    await releaseHeldSession(api, id, held, { report: options.onLost, keep: true })
   }
 }
 
@@ -274,8 +277,9 @@ export function isAnchorTranscript(messages: readonly unknown[]): boolean {
 /**
  * Hold the parent's location with one executing anchor session at a time,
  * replacing an anchor that ends early up to {@link MAX_ANCHOR_STARTS} starts.
- * The returned stop interrupts, releases and removes the current anchor and
- * resolves once it is gone; it never rejects.
+ * The returned stop interrupts and releases the current anchor and resolves
+ * once it no longer executes; it never rejects. An anchor stays in the session
+ * tree as the parent of the role sessions the run started under it.
  */
 export function startLocationAnchor(
   api: OpenCodeSessionApi,

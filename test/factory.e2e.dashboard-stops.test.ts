@@ -32,7 +32,7 @@ test(
         command: `if [ ! -e '${once}' ]; then : > '${once}' && printf '%s' '{"source":"dashboard"}' > '${marker}' && sleep ${gateDelaySeconds}; fi`,
       },
     ]
-    // Even a host that cannot interrupt the coordinator's tool call must not defer the stop.
+    // Even a host that cannot interrupt a running role turn must not defer the stop.
     h.api.interrupt = (input) => {
       h.api.interrupted.push(input.sessionID)
       return Promise.resolve(undefined)

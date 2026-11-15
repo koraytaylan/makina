@@ -11,7 +11,6 @@ import type { Finding, ImplementationRole, Verdict } from "./types.ts"
 /** Latest implementation context, retained across verification and checkpoint resumes. */
 interface TaskImplementation {
   role: ImplementationRole
-  instructions: string
   report: string
   /** The work and contract this turn started from ({@link TaskCheckpoint.rejectedWork}'s identity). */
   workAtStart?: string
@@ -20,10 +19,9 @@ interface TaskImplementation {
 /** Every stage a failed implementation can be recorded at; the single source for `DeveloperFailure["stage"]`. */
 export const DEVELOPER_FAILURE_STAGES = ["develop", "gate", "review"] as const
 
-/** One failed implementation's instructions, worker report, and host-verified evidence. */
+/** One failed implementation's worker report and host-verified evidence. */
 export interface DeveloperFailure {
   stage: (typeof DEVELOPER_FAILURE_STAGES)[number]
-  instructions: string
   report: string
   evidence: string
   /** The architect's one-shot verdict on this failure, when the host consulted one before escalating. */
@@ -107,7 +105,7 @@ export interface TaskCheckpoint {
   toolchainAmendments?: number
   /**
    * Task-cumulative, resume-surviving budget of fresh-session restarts used for
-   * lost or silent role sessions and coordinators, reset only by an explicit
+   * lost or silent role sessions, reset only by an explicit
    * retry of a failed task; it never consumes the developer retry budget.
    */
   transientRetries: number
@@ -145,7 +143,7 @@ export interface TaskCheckpoint {
   /** {@link TaskCheckpoint.tokens} split by the stage that spent them. */
   tokenStages?: TokenStages
   [REVIEWER_SESSION_ID_KEY]?: string
-  /** Latest task coordinator; retries create a fresh conversation while retaining prior transcripts. */
+  /** The coordinator session of a checkpoint saved while one drove each task; nothing reads it. */
   [ORCHESTRATOR_SESSION_ID_KEY]?: string
 }
 

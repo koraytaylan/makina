@@ -8,17 +8,17 @@ import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../s
 
 const REPORTED_INPUT = 7
 
-test("the pinned orchestrator model is returned unchanged", () => {
-  const config = { models: { orchestrator: "test/orchestrator-model#high" } } as FactoryConfig
-  expect(resolvedRoleModel(config, "orchestrator")).toBe("test/orchestrator-model#high")
+test("the pinned reviewer model is returned unchanged", () => {
+  const config = { models: { reviewer: "test/reviewer-model#high" } } as FactoryConfig
+  expect(resolvedRoleModel(config, "reviewer")).toBe("test/reviewer-model#high")
 })
 
-test("an unresolved orchestrator model refuses instead of passing an empty reference", () => {
+test("an unresolved reviewer model refuses instead of passing an empty reference", () => {
   const refusal =
-    "refused: the orchestrator model was not resolved before dispatch; a role never falls back to a catalog default"
-  expect(() => resolvedRoleModel({ models: {} } as FactoryConfig, "orchestrator")).toThrow(refusal)
+    "refused: the reviewer model was not resolved before dispatch; a role never falls back to a catalog default"
+  expect(() => resolvedRoleModel({ models: {} } as FactoryConfig, "reviewer")).toThrow(refusal)
   expect(() =>
-    resolvedRoleModel({ models: { orchestrator: "" } } as FactoryConfig, "orchestrator"),
+    resolvedRoleModel({ models: { reviewer: "" } } as FactoryConfig, "reviewer"),
   ).toThrow(refusal)
 })
 
@@ -56,7 +56,6 @@ test("read-only architects keep verification authority but every side effect is 
       "makina_implement",
       "makina_repair",
       "makina_repair_feedback",
-      "makina_task",
       "makina_plan",
       "makina_config",
     ]
@@ -70,13 +69,9 @@ test("read-only architects keep verification authority but every side effect is 
 test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
   expect(implementingArchitectRules()).toEqual([
     { action: "*", resource: "*", effect: "allow" },
-    ...[
-      "makina_task",
-      "makina_implement",
-      "makina_repair",
-      "makina_repair_feedback",
-      "makina_plan",
-    ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+    ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
+      (action) => ({ action, resource: "*", effect: "deny" as const }),
+    ),
     { action: "external_directory", resource: "*", effect: "deny" },
   ])
 })

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
 import { finishRoleSession } from "../src/roleFinish.ts"
@@ -255,4 +255,33 @@ test("the frame classifier names each sent frame and recovers its body exactly",
   expect(sent.map(unframed)).toEqual([body, body, body])
   expect(framedKind(body)).toBeUndefined()
   expect(unframed(body)).toBe(body)
+})
+
+test("a milestone about one role session goes to the role parent a host names, every other one to the conversation", async () => {
+  const sent: Record<string, unknown>[] = []
+  const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    roleParent: (sessionId: string) => (sessionId === "main" && "anchor") || undefined,
+    synthetic: (input: Record<string, unknown>) => {
+      sent.push(input)
+      return Promise.resolve()
+    },
+  } as unknown as SessionApi
+  await roleMilestone(api, "main", "A role finished.", { [CHILD_SESSION_ID_KEY]: "child" })
+  await roleMilestone(api, "main", "Task a: 2 gates passed.", { task: "a" })
+  await roleMilestone(api, "other", "A role finished.", { [CHILD_SESSION_ID_KEY]: "child" })
+  expect(sent.map((input) => input[SESSION_ID_FIELD])).toEqual(["anchor", "main", "other"])
+})
+
+test("a role milestone stays with the conversation on a host that names no role parent", async () => {
+  const sent: Record<string, unknown>[] = []
+  const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    synthetic: (input: Record<string, unknown>) => {
+      sent.push(input)
+      return Promise.resolve()
+    },
+  } as unknown as SessionApi
+  await roleMilestone(api, "main", "A role finished.", { [CHILD_SESSION_ID_KEY]: "child" })
+  expect(sent.map((input) => input[SESSION_ID_FIELD])).toEqual(["main"])
 })

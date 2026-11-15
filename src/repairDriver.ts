@@ -20,9 +20,9 @@ import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
 import { forEachSequentially } from "./sequential.ts"
-import { roleMilestone, taskRoleApi } from "./sessionActivity.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
-import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
+import type { TaskDriver, TaskProgress } from "./taskDriveTypes.ts"
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
 class RepairDriver implements TaskDriver {
@@ -43,11 +43,7 @@ class RepairDriver implements TaskDriver {
   constructor(options: RepairDriverOptions) {
     this.options = options
     this.required = [...new Set(options.requiredTargets)]
-    if (options.drivesStages) {
-      this.api = options.api
-    } else {
-      this.api = taskRoleApi(options.api, options.parentId)
-    }
+    this.api = options.api
     this.ledger = new RepairLedger(options.config)
   }
 
@@ -56,17 +52,17 @@ class RepairDriver implements TaskDriver {
     return this.options.draft?.directory ?? this.options.root
   }
 
-  /** Only the bound orchestrator or the host's stage drive advances workers; success requires a fresh, unchanged review snapshot. */
-  async advance(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
+  /** Only the host's stage drive advances workers; success requires a fresh, unchanged review snapshot. */
+  async advance(signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.terminal) {
       return this.ledger.terminal
     }
     signal.throwIfAborted()
     try {
       if (this.ledger.stage === "review") {
-        return await this.review(instructions, this.required, signal)
+        return await this.review(this.required, signal)
       }
-      return await this.repair(instructions, signal)
+      return await this.repair(signal)
     } catch (error) {
       signal.throwIfAborted()
       if (this.children.size > 0) {
@@ -75,7 +71,7 @@ class RepairDriver implements TaskDriver {
       if (error instanceof HostSnapshotError) {
         return this.ledger.reject(`Host repair snapshot failed: ${error.message}`)
       }
-      if (this.options.drivesStages && isRecoverableRoleSession(error)) {
+      if (isRecoverableRoleSession(error)) {
         return this.recoverSession(error)
       }
       return this.ledger.reject(`Role execution failed: ${errorMessage(error)}`)
@@ -97,27 +93,14 @@ class RepairDriver implements TaskDriver {
     return progress
   }
 
-  /** Redirect a deadlocked repair to a fresh architect pass, never bypassing independent review. */
-  escalate(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
-    signal.throwIfAborted()
-    if (this.ledger.terminal) {
-      return Promise.resolve(this.ledger.terminal)
-    }
-    this.ledger.stage = "architect"
-    this.ledger.history.push(
-      `Orchestrator escalation: ${instructions || "Repair is deadlocked; diagnose and take over directly."}`,
-    )
-    return Promise.resolve(this.ledger.progress(this.ledger.history.join("\n\n")))
-  }
-
-  private async repair(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
+  private async repair(signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.architectBudgetSpent()) {
       return this.ledger.exhausted("Architect repair/review budget exhausted")
     }
     this.ledger.architectPasses += 1
     const { architectPasses, history } = this.ledger
     this.options.reportStage?.("repair", repairPassNote(architectPasses, history.at(-1)))
-    this.report = await this.worker("architect", instructions, signal)
+    this.report = await this.worker("architect", signal)
     const report = parseDeveloperReport(this.report)
     if (!report) {
       return this.ledger.fail(
@@ -148,11 +131,7 @@ class RepairDriver implements TaskDriver {
     return this.ledger.progress(evidence.join("\n"))
   }
 
-  private async review(
-    instructions: string,
-    required: readonly string[],
-    signal: AbortSignal,
-  ): Promise<TaskProgress> {
+  private async review(required: readonly string[], signal: AbortSignal): Promise<TaskProgress> {
     const afterRepair = await this.changedRejection(
       "Repository changed after repair; re-establish and verify the repair before review",
     )
@@ -161,7 +140,7 @@ class RepairDriver implements TaskDriver {
     }
     this.ledger.reviewPasses += 1
     this.options.reportStage?.("review", repairPassNote(this.ledger.reviewPasses))
-    const reply = await this.worker("reviewer", instructions, signal)
+    const reply = await this.worker("reviewer", signal)
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
     )
@@ -264,11 +243,7 @@ class RepairDriver implements TaskDriver {
   }
 
   /** One worker turn, prompted with this driver's brief and the evidence accumulated so far. */
-  private worker(
-    role: RepairWorkerRole,
-    instructions: string,
-    signal: AbortSignal,
-  ): Promise<string> {
+  private worker(role: RepairWorkerRole, signal: AbortSignal): Promise<string> {
     const { parentId, models, brief, turns, config } = this.options
     const context = {
       deps: this.trackedDeps(),
@@ -277,14 +252,13 @@ class RepairDriver implements TaskDriver {
       model: models.architect,
       gates: config.gates,
       toolchains: this.options.toolchains,
-      drivesStages: this.options.drivesStages,
       brief,
       turns,
       history: this.ledger.history,
       report: this.report,
       children: this.children,
     }
-    return runRepairWorker(context, role, instructions, signal)
+    return runRepairWorker(context, role, signal)
   }
 
   /** The API and tracking every worker of this driver is spawned and finished through. */

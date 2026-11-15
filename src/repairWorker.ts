@@ -18,7 +18,7 @@ const UNFINISHED_REPAIR_TURN =
   "Your turn ended without the required report, so this repair pass is not finished. Continue the repair in this session with your tools, then end your turn with the report."
 
 /** A repair worker's role: the architect repairs, the reviewer independently reviews. */
-type RepairWorkerRole = Exclude<RepairRole, "orchestrator">
+type RepairWorkerRole = RepairRole
 
 /**
  * What one worker turn needs from its driver. `deps` spawns, prompts and finishes the
@@ -33,8 +33,6 @@ interface RepairWorkerContext {
   readonly gates: Gate[]
   /** The toolchains the worker's shell keeps; absent keeps every home toolchain. */
   readonly toolchains?: readonly string[]
-  /** No coordinator drives this repair, so the prompt carries no focus section. */
-  readonly drivesStages?: true
   readonly brief: string
   readonly turns: PromptOptions
   readonly history: readonly string[]
@@ -42,19 +40,10 @@ interface RepairWorkerContext {
   readonly children: Set<string>
 }
 
-/** The coordinator's focus for one worker prompt; a repair the host drives has none. */
-function focusSection(context: RepairWorkerContext, instructions: string): string {
-  if (context.drivesStages) {
-    return ""
-  }
-  return `# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n`
-}
-
 /** Run one tracked worker turn and return its (possibly format-corrected) reply. */
 async function runRepairWorker(
   context: RepairWorkerContext,
   role: RepairWorkerRole,
-  instructions: string,
   signal: AbortSignal,
 ): Promise<string> {
   const { deps, parentId, brief, turns } = context
@@ -76,7 +65,7 @@ async function runRepairWorker(
       const reply = await promptAndExtract(
         deps.api,
         id,
-        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n${focusSection(context, instructions)}${roleContract(role)}`,
+        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n${roleContract(role)}`,
         { ...turns, signal },
       )
       return await correctRepairReport(context, { id, role }, reply, signal)

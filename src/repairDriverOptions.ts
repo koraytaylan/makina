@@ -11,6 +11,7 @@ import type { FactoryConfig } from "./types.ts"
 interface RepairDriverOptions {
   api: SessionApi
   root: string
+  /** The invoking conversation, which the workers are children of and which hears their milestones. */
   parentId: string
   brief: string
   config: FactoryConfig
@@ -33,12 +34,7 @@ interface RepairDriverOptions {
   toolchains?: readonly string[]
   /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
   tracking?: Omit<TrackedSessionDeps, "api">
-  /**
-   * The host drives this repair with no coordinator: `parentId` is the invoking conversation,
-   * which keeps the role milestones a coordinator never sees, and a lost role restarts its stage.
-   */
-  drivesStages?: true
-  /** Reports each pass on the target plan's card, on a host that drives its stages. */
+  /** Reports each pass on the target plan's card. */
   reportStage?: RepairStageReport
 }
 

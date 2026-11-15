@@ -6,7 +6,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { gitOk, shortOid } from "../src/git.ts"
 import { sh } from "./execution.ts"
 import {
-  failLandedCoordinatorInterrupt,
+  failRoleInterruptAfterLanding,
   INTEGRATION_WORKTREE_PATH,
   lastBaseSubject,
   MERGE_COMMIT_PARENTS_LINE_FIELDS,
@@ -18,14 +18,18 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
-test("a landed task's coordinator interrupted by a dashboard stop reports only the stop cause", async () => {
-  const h = await harness("landed-coordinator-stop", "true", {
+/** The log line of a task stopped beside a real role cleanup failure. */
+const TASK_STOP_WITH_FAILURE =
+  /task add-negate-function: stopped at review — stop requested from the dashboard; concurrent failure: cannot confirm interruption of a role session: host session store unavailable$/u
+
+test("a role session interrupted by a dashboard stop after a landing reports only the stop cause", async () => {
+  const h = await harness("landed-role-stop", "true", {
     develop: DEVELOP,
     review: ACCEPT,
   })
-  const failed = failLandedCoordinatorInterrupt(
+  const failed = failRoleInterruptAfterLanding(
     h,
-    () => new DOMException("coordinator interruption aborted by the stop", "AbortError"),
+    () => new DOMException("role interruption aborted by the stop", "AbortError"),
   )
   const report = await h.run()
   expect(failed()).toBe(true)
@@ -37,24 +41,20 @@ test("a landed task's coordinator interrupted by a dashboard stop reports only t
   expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
 })
 
-test("a real coordinator failure beside a dashboard stop is still named as a concurrent failure", async () => {
-  const h = await harness("landed-coordinator-failure", "true", {
+test("a real role cleanup failure beside a dashboard stop is still named as a concurrent failure of its task", async () => {
+  const h = await harness("landed-role-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
   })
-  const failed = failLandedCoordinatorInterrupt(
-    h,
-    () => new Error("host session store unavailable"),
-  )
+  const failed = failRoleInterruptAfterLanding(h, () => new Error("host session store unavailable"))
   const report = await h.run()
   expect(failed()).toBe(true)
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("stopped")
-  expect(checkpoint?.stopReason).toStartWith(
-    "stop requested from the dashboard; concurrent failure: factory workers failed: cannot confirm interruption of a role session",
-  )
-  expect(checkpoint?.stopReason).toEndWith("host session store unavailable")
+  expect(checkpoint?.stopReason).toBe("stop requested from the dashboard")
   expect(report).toContain(`reason: ${checkpoint?.stopReason};`)
+  // The interrupted task's own stop names the real failure beside the stop cause.
+  expect(h.logs).toContainEqual(expect.stringMatching(TASK_STOP_WITH_FAILURE))
 })
 
 test("a squash landing never commits force-staged local settings the plan did not change", async () => {

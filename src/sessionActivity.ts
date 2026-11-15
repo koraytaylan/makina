@@ -1,6 +1,6 @@
 /** Model-silent session notices, final-report relay, role milestones, activity warnings and heartbeats. */
 
-import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { describeHostError } from "./sessionFailure.ts"
 import {
   boundedHostRequest,
@@ -150,15 +150,6 @@ function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
   return warnings
 }
 
-/** Fold nested-task diagnostics into the main coordinator's final report. */
-function forwardActivityWarnings(api: SessionApi, childId: string, parentId: string): string[] {
-  const warnings = takeActivityWarnings(api, childId)
-  for (const warning of warnings) {
-    recordActivityWarning(api, parentId, warning)
-  }
-  return warnings
-}
-
 function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
   const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
   const warnings = sessions.get(parentId) ?? new Set<string>()
@@ -180,10 +171,15 @@ async function roleMilestone(
   if (!synthetic) {
     return
   }
+  // What one role session did belongs with the role's own parent, not the conversation's model.
+  let sessionId = parentId
+  if (metadata[CHILD_SESSION_ID_KEY] !== undefined) {
+    sessionId = api.roleParent?.(parentId) ?? parentId
+  }
   try {
     await sendSyntheticNotice(
       synthetic,
-      { sessionId: parentId, frame: ACTIVITY_FRAME, text, metadata },
+      { sessionId, frame: ACTIVITY_FRAME, text, metadata },
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -246,8 +242,11 @@ function startActivityHeartbeat(
   }
 }
 
-/** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
-function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
+/**
+ * The API a planning role is driven through: its results return through the planning tool the
+ * main chat is running, so a synthetic input queued to that chat would break its loop.
+ */
+function planningRoleApi(api: SessionApi, chatId: string): SessionApi {
   const scoped = new Proxy(api, {
     get(target, key) {
       if (key === "synthetic") {
@@ -255,7 +254,7 @@ function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
           input: Parameters<NonNullable<SessionApi["synthetic"]>>[0],
           options?: { signal?: AbortSignal },
         ) => {
-          if (input.sessionID === orchestratorId) {
+          if (input.sessionID === chatId) {
             return Promise.resolve()
           }
           return target.synthetic?.(input, options) ?? Promise.resolve()
@@ -274,40 +273,17 @@ function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
   return scoped
 }
 
-/** Rename a task child without allowing an activity-delivery failure to change its outcome. */
-async function taskSessionTitle(
-  api: SessionApi,
-  parentId: string,
-  sessionId: string,
-  title: string,
-): Promise<void> {
-  const update = api.update?.bind(api)
-  if (!update) {
-    return
-  }
-  try {
-    await boundedHostRequest(
-      (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
-      HOST_REQUEST_TIMEOUT_MS,
-    )
-  } catch (error) {
-    recordActivityWarning(api, parentId, error)
-  }
-}
-
 export type { FramedKind, Notifier, ProgressUpdate }
 export {
   admitSessionPrompt,
-  forwardActivityWarnings,
   framedKind,
   NOTICE_FRAME,
   notifier,
   OUTCOME_METADATA_KEY,
+  planningRoleApi,
   REPORT_FRAME,
   roleMilestone,
   startActivityHeartbeat,
   takeActivityWarnings,
-  taskRoleApi,
-  taskSessionTitle,
   unframed,
 }
