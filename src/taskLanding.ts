@@ -1,12 +1,14 @@
 /** Task landing: the persisted merge budget, the serialized plan-branch merge, its record and landed-checkout cleanup. */
+import { setTimeout as delay } from "node:timers/promises"
+import { doublingBackoffMs } from "./backoff.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
 import type { FactoryDeps, TaskLandingOptions } from "./factoryTypes.ts"
 import { git, gitOk, shortOid } from "./git.ts"
-import { mergeBranch } from "./gitMerge.ts"
-import { branchHead } from "./gitRepository.ts"
+import { type MergeResult, mergeBranch } from "./gitMerge.ts"
+import { branchHead, resolveRevision, revParse } from "./gitRepository.ts"
 import { commitAll } from "./gitTree.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { noop } from "./noop.ts"
@@ -23,6 +25,46 @@ import { reportTaskStage } from "./taskStages.ts"
  * failed task re-arms it.
  */
 const MAX_MERGE_ATTEMPTS = 9
+
+/** Times a plan-branch merge Git refused before it started is tried again. */
+const MAX_REFUSED_MERGE_RETRIES = 3
+
+/** Wait before the first retry of a refused merge; each later wait doubles. */
+const REFUSED_MERGE_BACKOFF_MS = 250
+
+/**
+ * Merge the verified task revision into the plan checkout. A merge Git refused
+ * before it started (no conflict, no merge in progress and the plan head where
+ * it was) left nothing behind, so it is tried again after a short doubling
+ * wait, at most {@link MAX_REFUSED_MERGE_RETRIES} times: another process that
+ * holds the checkout's index lock for a moment never fails a task. Such a
+ * retry is not a judged landing attempt and spends no merge budget.
+ */
+function mergeTaskRevision(
+  deps: FactoryDeps,
+  integrationWorktree: string,
+  taskOid: string,
+  taskId: string,
+): Promise<MergeResult> {
+  return repeatSequentially(async (attempt) => {
+    const head = await revParse(integrationWorktree, "HEAD")
+    const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${taskId}`)
+    if (result.code === 0 || result.conflicts.length > 0 || attempt >= MAX_REFUSED_MERGE_RETRIES) {
+      return result
+    }
+    const started =
+      (await resolveRevision(integrationWorktree, "MERGE_HEAD")) !== undefined ||
+      (await revParse(integrationWorktree, "HEAD")) !== head
+    if (started) {
+      return result
+    }
+    deps.log(
+      `task ${taskId}: Git refused the plan-branch merge before it started; trying again (${attempt + 1}/${MAX_REFUSED_MERGE_RETRIES})`,
+    )
+    await delay(doublingBackoffMs(REFUSED_MERGE_BACKOFF_MS, attempt + 1))
+    return REPEAT
+  })
+}
 
 /**
  * Merge the task branch into the plan branch, replaying conflicts into the task
@@ -71,7 +113,7 @@ async function attemptTaskLanding(
   const oid = await serialized(async () => {
     const taskOid = await verifiedTaskRevision(deps, options)
     // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
-    const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${task.id}`)
+    const result = await mergeTaskRevision(deps, integrationWorktree, taskOid, task.id)
     if (result.code === 0) {
       return finishTaskLanding(deps, options, taskOid)
     }
@@ -192,4 +234,4 @@ async function cleanUpLandedTask(
   })
 }
 
-export { cleanUpLandedTask, landTask }
+export { cleanUpLandedTask, landTask, MAX_REFUSED_MERGE_RETRIES }

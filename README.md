@@ -1568,7 +1568,10 @@ and may not even be callable).
   persisted merge attempts (the budget survives resumes and is re-armed only
   when a failed task is explicitly retried), and an exhausted budget fails the
   task closed; conflict edits require gates and fresh independent acceptance
-  before another landing attempt.
+  before another landing attempt. A merge Git refuses before it starts, as when
+  another process holds the plan checkout's index lock for a moment, is tried
+  again up to 3 times after a short wait and spends no merge attempt; a merge
+  that is still refused fails the task with Git's own message.
 - **Final plan gates**: after the last task lands, the plan-tier gates run once on the
   combined plan tree. A failed gate does not end the sweep (only a gate that changed
   the checkout does), so the failure names every failing gate and quotes the bounded

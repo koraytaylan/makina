@@ -73,4 +73,5 @@ async function mergeBranch(cwd: string, branch: string, message?: string): Promi
   return { ...result, conflicts }
 }
 
+export type { MergeResult }
 export { diffOmittingLockfiles, isLockfile, mergeBranch }
