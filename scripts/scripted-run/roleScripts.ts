@@ -6,6 +6,7 @@
 
 import { join } from "node:path"
 import { PROBE_PROMPT, PROBE_TARGET } from "../../src/claude/roleAgentProbe.ts"
+import { REVIEW_ID_KEY } from "../../src/externalKeys.ts"
 import fixture from "./fixture.json" with { type: "json" }
 import type { RoleScript, ScriptChooser, ToolStep } from "./scriptedModel.ts"
 
@@ -36,6 +37,18 @@ const DEVELOPER_FAILURE = {
 }
 const INTEGRATION_PACKET = "You are the integration reviewer"
 const WORKTREES_SEGMENT = "/wt/"
+
+/** The scope a review packet tells its reviewer to name, when the change is judged in scopes. */
+const SCOPE_RECEIPT = new RegExp(`"${REVIEW_ID_KEY}": ("[^"]+")`, "u")
+
+/** An accepting verdict that names the scope its packet gave, as a scoped review requires. */
+function acceptReply(packet: string): string {
+  const scope = SCOPE_RECEIPT.exec(packet)?.[1]
+  if (scope === undefined) {
+    return ACCEPT_REPLY
+  }
+  return fenced({ verdict: "ACCEPT", findings: [], [REVIEW_ID_KEY]: JSON.parse(scope) })
+}
 
 /** Matches a task role's packet, capturing its worktree. */
 function taskPacket(role: string): RegExp {
@@ -99,7 +112,7 @@ function roleScripts(probes: readonly BashProbe[]): ScriptChooser {
     }
     const reviewer = REVIEWER_PACKET.exec(firstUserText)?.[1]
     if (reviewer !== undefined) {
-      return { role: `reviewer:${taskOf(reviewer)}`, steps: [], reply: ACCEPT_REPLY }
+      return { role: `reviewer:${taskOf(reviewer)}`, steps: [], reply: acceptReply(firstUserText) }
     }
     if (firstUserText.includes(MAIN_TURN_WORD)) {
       return { role: MAIN_ROLE, steps: [], reply: "ok" }
