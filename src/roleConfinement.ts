@@ -103,9 +103,15 @@ function confinementMaskWords(
   }
 }
 
-/** `command` run by `shell` in the sandbox view `view` (its bubblewrap words), which dies with this process. */
+/**
+ * `command` run by `shell` in the sandbox view `view` (its bubblewrap words), which dies with the shell that
+ * starts it. Bubblewrap is never `exec`ed: `--die-with-parent` is a parent-death signal, which fires when the
+ * thread that forked bubblewrap exits, and a host that forks from short-lived threads (OpenCode running parallel
+ * tool calls) would SIGKILL a sandbox mid-command, leaving a Git `index.lock` behind. The trailing `exit` keeps
+ * the invoking shell bubblewrap's parent and passes its status on.
+ */
 function sandboxedShell(view: string, shell: string, command: string, file: string | undefined) {
-  return `exec ${BWRAP_PREFIX} ${view}${environmentFileOption(file)} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}${environmentFileRedirection(file)}`
+  return `${BWRAP_PREFIX} ${view}${environmentFileOption(file)} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}${environmentFileRedirection(file)}; exit $?`
 }
 
 /** The bubblewrap words of a scope's writable, held and scratch parts, in the order they must be mounted. */

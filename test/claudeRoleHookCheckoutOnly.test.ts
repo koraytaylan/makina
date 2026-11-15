@@ -43,7 +43,7 @@ test("a checkout-only role's Bash hides the home and private roots, then binds b
   expect(verdict.decision).toBe("allow")
   const command = String(verdict.input?.command)
   const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote).join(" ")
-  expect(command.startsWith(`exec ${BWRAP_PREFIX} ${namespace} `)).toBe(true)
+  expect(command.startsWith(`${BWRAP_PREFIX} ${namespace} `)).toBe(true)
   expect(command).toContain(`'--tmpfs' '/home'`)
   expect(command).toContain(`'--bind' '${f.confinement.checkout}' '${f.confinement.checkout}'`)
   expect(command).not.toContain(`'--ro-bind' '${f.confinement.repository}'`)

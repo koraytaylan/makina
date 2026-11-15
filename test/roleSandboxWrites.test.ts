@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
@@ -13,6 +15,7 @@ import {
 } from "../src/roleConfinement.ts"
 import { runShell } from "../src/runShell.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-role-writes-")
 
@@ -156,6 +159,47 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))(
       expect(run.output).not.toContain("outside-written")
       expect(await hostEntries(outside)).toEqual([])
       expect(await hostEntries(scratchDirectory)).toEqual([])
+    })
+  },
+)
+
+/** The status a sandboxed command exits with, which its invoking shell must pass on. */
+const SANDBOXED_STATUS = 3
+
+describe.skipIf(!(await sandboxAvailable(process.cwd())))(
+  "a plain role's sandbox lives as long as its own shell",
+  () => {
+    test("a sandboxed command runs to its end after the process that started its shell exits, and keeps its status", async () => {
+      const repository = await realpath(await scratch())
+      await initTestRepository(repository)
+      const confinement = await roleConfinement(repository)
+      const marker = join(repository, "finished")
+      const command = confinedCommand(
+        `sleep 0.3; printf done > ${shellQuote(marker)}`,
+        BASH_PROGRAM,
+        confinement,
+      )
+      // The starter exits while the command runs, as a host thread that forked the shell may: the sandbox must not die with it.
+      const starter = spawnSync(
+        BASH_PROGRAM,
+        ["-c", `(${command}) >/dev/null 2>&1 & sleep 0.1; exit 0`],
+        {
+          cwd: repository,
+          stdio: "ignore",
+        },
+      )
+      expect(starter.status).toBe(0)
+      expect(await pollUntil(() => existsSync(marker), { attempts: 30, intervalMs: 100 })).toBe(
+        true,
+      )
+      expect(
+        (
+          await runShell(
+            repository,
+            confinedCommand(`exit ${SANDBOXED_STATUS}`, BASH_PROGRAM, confinement),
+          )
+        ).code,
+      ).toBe(SANDBOXED_STATUS)
     })
   },
 )

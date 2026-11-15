@@ -12,7 +12,8 @@ import {
   SCRATCH_PREFIX,
   taskScratchRoot,
 } from "../src/execution.ts"
-import { TMPDIR_KEY } from "../src/externalKeys.ts"
+import { GIT_OPTIONAL_LOCKS_KEY, TMPDIR_KEY } from "../src/externalKeys.ts"
+import { runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { required } from "./required.ts"
@@ -52,4 +53,13 @@ test("test fixtures stay under the Makina cache whatever TMPDIR is, and the stat
     Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
   )
   expect(elsewhere).toEqual({ root: undefined, fixtures: join(cache, "makina", "fixtures") })
+})
+
+test("a gate's or role's Git takes no optional lock, so a status or diff never leaves an index.lock behind", async () => {
+  const root = await scratchDirectory()
+  const run = await runShell(root, `printf %s "$${GIT_OPTIONAL_LOCKS_KEY}"`)
+  expect(run).toMatchObject({ code: 0, output: "0" })
+  const environment = await executionEnvironment(root)
+  expect(environment.variables[GIT_OPTIONAL_LOCKS_KEY]).toBe("0")
+  await environment.dispose()
 })

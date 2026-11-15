@@ -158,7 +158,7 @@ test("a Bash role not confined to its checkout runs confined, role state masked,
   expect(verdict.decision).toBe("allow")
   expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })
   const command = String(verdict.input?.command)
-  expect(command.startsWith(`exec ${BWRAP_PREFIX} `)).toBe(true)
+  expect(command.startsWith(`${BWRAP_PREFIX} `)).toBe(true)
   expect(command).toContain(`'--tmpfs' '${f.stateRoot}'`)
   expect(command).toContain("-c 'make check'")
 })

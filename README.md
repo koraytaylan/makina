@@ -1364,7 +1364,7 @@ Two mechanisms enforce it:
   runs as `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --ro-bind <repository>
   … --bind <checkout> … --ro-bind <shared Git directory> … --bind <checkout's Git
   directory> … --bind <build directory> … --bind <toolchain> … --tmpfs <TMPDIR>
-  … --die-with-parent -- <shell> -c <command>`: the whole filesystem is read-only,
+  … --die-with-parent -- <shell> -c <command>; exit $?`: the whole filesystem is read-only,
   and the only writable trees are the role's checkout, its Git directory, its build
   directory, the writable trees of the plan's declared toolchains, and a private
   tmpfs over its `TMPDIR` scratch. A toolchain's bin directory and a pinned host
@@ -1378,7 +1378,8 @@ Two mechanisms enforce it:
   Git directory (`.git/worktrees/<name>`) is writable again; a write to the shared
   directory fails with `Read-only file system`. Git still reads history, objects
   and refs and updates the checkout's own index, so `git status`, `git diff` and
-  `git log` work, while `git commit`, `git stash` or any other write to shared
+  `git log` work (with Git's optional locks off, as in every gate, so a status or
+  diff never takes the checkout's `index.lock`), while `git commit`, `git stash` or any other write to shared
   objects or refs fails, as the host owns those. A repair architect in a main
   working tree is the named exception: its shared Git directory stays writable
   (through its checkout when it lies inside it, or by its own bind when it is
@@ -1386,7 +1387,10 @@ Two mechanisms enforce it:
   still refuse it.
   Writes elsewhere, including `/tmp`, system directories and caches outside those
   trees, fail with `Read-only file system`; a write to `TMPDIR` never reaches the
-  host. The shell cannot see other processes, and the network is unchanged. On
+  host. Bubblewrap is started by the role's shell, never `exec`ed in its place, so
+  it dies with that shell rather than with whichever host thread forked it; a
+  sandbox exec'ed from OpenCode's parallel shell calls was killed mid-command and
+  left Git's `index.lock` behind. The shell cannot see other processes, and the network is unchanged. On
   OpenCode the environment is unchanged too. On Claude Code the shell runs with
   exactly the role's recorded environment: yours without `CLAUDECODE`, `CLAUDE_*`,
   `ANTHROPIC_API_KEY`, `CDPATH` and `OLDPWD`, under the role's own variables and its
@@ -1431,7 +1435,7 @@ projects or your home directory:
   --dev /dev --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --ro-bind
   <~/.gitconfig> … --bind <checkout> … --ro-bind <shared Git directory> …
   --bind <build directory> … --bind <toolchain> … --die-with-parent -- <shell>
-  -c <command>`: system directories stay visible but read-only, and your home, `/home`,
+  -c <command>; exit $?`: system directories stay visible but read-only, and your home, `/home`,
   `/root`, `/tmp`, `/var/tmp`, `/mnt`, `/media`, `/srv`, `/run/user` and the
   repository's main working tree are empty, and only the checkout, its Git
   directories, its `TMPDIR` build directory, your Git configuration, the trees

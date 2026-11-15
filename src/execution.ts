@@ -1,7 +1,12 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { CARGO_BUILD_TARGET_DIR_KEY, CARGO_TARGET_DIR_KEY, TMPDIR_KEY } from "./externalKeys.ts"
+import {
+  CARGO_BUILD_TARGET_DIR_KEY,
+  CARGO_TARGET_DIR_KEY,
+  GIT_OPTIONAL_LOCKS_KEY,
+  TMPDIR_KEY,
+} from "./externalKeys.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { sha256Hex } from "./sha256.ts"
 
@@ -78,7 +83,9 @@ export function removeBuildDirectory(worktree: string): Promise<void> {
  * caches; `scratch` is the fresh directory that `variables.TMPDIR` names and `dispose`
  * deletes. The target directory is named twice: `CARGO_BUILD_TARGET_DIR` still
  * outranks a user-level `target-dir` setting when a command unsets
- * `CARGO_TARGET_DIR`, so the checkout's own build output is never bypassed.
+ * `CARGO_TARGET_DIR`, so the checkout's own build output is never bypassed. Git's optional
+ * locks are off, so a role's or gate's `git status` or `git diff` never takes an `index.lock`
+ * that a host landing in the same checkout would then find, or that a killed command leaves.
  */
 export async function executionEnvironment(worktree: string): Promise<{
   variables: Record<string, string>
@@ -93,6 +100,7 @@ export async function executionEnvironment(worktree: string): Promise<{
       [CARGO_TARGET_DIR_KEY]: join(directory, "target"),
       [CARGO_BUILD_TARGET_DIR_KEY]: join(directory, "target"),
       [TMPDIR_KEY]: scratch,
+      [GIT_OPTIONAL_LOCKS_KEY]: "0",
     },
     scratch,
     dispose: () => rm(scratch, { recursive: true, force: true }),

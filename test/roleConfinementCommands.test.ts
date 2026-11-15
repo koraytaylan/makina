@@ -45,7 +45,7 @@ test("the named Bash rule binds a main working tree's shared .git through its wr
   }
   expect(bashWritesSharedGit(mainTree)).toBe(true)
   expect(confinedCommand(COMMAND, BASH_PROGRAM, mainTree)).toBe(
-    `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
   expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
 })
@@ -89,20 +89,22 @@ test("without a sandbox, a separate-Git-directory role's write to its main worki
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 
 const COMMAND = "echo hi"
+/** What follows bubblewrap, so the invoking shell stays its parent and passes its status on. */
+const EXIT = "; exit $?"
 /** The namespace words every plain role sandbox gives its shell: its own process namespace and `/proc`. */
 const NAMESPACE = "'--unshare-pid' '--proc' '/proc'"
 const ROLE_TREES = `'--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
-const BIND_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' ${ROLE_TREES}`
-const CHECKOUT_ONLY_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--tmpfs' '/home' ${ROLE_TREES}`
+const BIND_PREFIX = `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' ${ROLE_TREES}`
+const CHECKOUT_ONLY_PREFIX = `${BWRAP_PREFIX} ${NAMESPACE} '--tmpfs' '/home' ${ROLE_TREES}`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
-    `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 
@@ -110,19 +112,19 @@ test("an environment file adds only its words: bubblewrap reads it through --arg
   const environmentFile = "/state/role/shell-environment"
   const scope = { writable: [], environmentFile }
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, scope)).toBe(
-    `${BIND_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'`,
+    `${BIND_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
   )
   expect(
     checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { ...scope, hidden: ["/home"] }),
   ).toBe(
-    `${CHECKOUT_ONLY_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'`,
+    `${CHECKOUT_ONLY_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
   )
 })
 
 test("without an environment file the checkout-only command keeps the OpenCode form exactly", () => {
   expect(
     checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], hidden: ["/home"] }),
-  ).toBe(`${CHECKOUT_ONLY_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`)
+  ).toBe(`${CHECKOUT_ONLY_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`)
 })
 
 test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
@@ -131,7 +133,7 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
     { path: "/state/role/bridge-token", kind: "file" as const },
   ]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 

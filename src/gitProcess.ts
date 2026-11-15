@@ -4,7 +4,7 @@ import { type FileHandle, open, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Writable } from "node:stream"
-import { GIT_INDEX_FILE_KEY } from "./externalKeys.ts"
+import { GIT_INDEX_FILE_KEY, GIT_OPTIONAL_LOCKS_KEY } from "./externalKeys.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
@@ -50,9 +50,6 @@ function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return environment
 }
 
-/** Git's switch for optional locks, such as the index refresh a status takes. */
-const OPTIONAL_LOCKS_VARIABLE = "GIT_OPTIONAL_LOCKS"
-
 /**
  * The environment of the host's own Git calls: the process environment minus
  * {@link INHERITED_GIT_OVERRIDES}, read per call, with optional locks disabled,
@@ -61,7 +58,7 @@ const OPTIONAL_LOCKS_VARIABLE = "GIT_OPTIONAL_LOCKS"
  */
 const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJS.ProcessEnv => ({
   ...withoutGitOverrides(environment),
-  [OPTIONAL_LOCKS_VARIABLE]: "0",
+  [GIT_OPTIONAL_LOCKS_KEY]: "0",
 })
 
 /** The environment of one Git invocation, with its private index if it has one. */

@@ -205,7 +205,7 @@ test("a checkout-only command hides the private roots before binding back the ro
     writable: ["/home/u/.cache/build"],
   })
   expect(command).toBe(
-    `exec ${BWRAP_PREFIX} '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `${BWRAP_PREFIX} '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'; exit $?`,
   )
 })
 
