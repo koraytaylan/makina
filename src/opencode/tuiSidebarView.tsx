@@ -65,7 +65,12 @@ function liveRuns(plans: readonly DashboardPlan[]): LiveTask[] {
     .flatMap((plan) =>
       plan.tasks
         .filter((task) => task.gated !== true)
-        .map((task) => ({ task, plan: plan.slug, status: sidebarTaskStatus(task) })),
+        .map((task) => ({
+          task,
+          plan: plan.slug,
+          status: sidebarTaskStatus(task),
+          cause: plan.checkpoint?.tasks[task.id]?.failureReason,
+        })),
     )
 }
 

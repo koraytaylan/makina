@@ -199,3 +199,23 @@ test("the run panel names an automatic repair and the blocker it repairs", async
     expect(frame).not.toContain("Final plan gates")
   })
 })
+
+test("the run panel shows a failed task's cause under its row", async () => {
+  await withDashboardState(scratch, "sidebar-cause", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      const task = checkpoint.tasks.widget
+      if (task) {
+        task.stage = "failed"
+        task.failureReason = "gates kept failing: widget-proof"
+      }
+    })
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["DONE", "gates kept failing"])
+    expect(frame).toContain("gates kept failing: widget-proof")
+  })
+})

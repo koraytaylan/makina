@@ -47,6 +47,8 @@ interface LiveTask {
   readonly task: DashboardTask
   readonly plan: string
   readonly status: RunTaskStatus
+  /** Why the task failed, when its run recorded a cause. */
+  readonly cause?: string
 }
 
 /**

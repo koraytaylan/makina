@@ -190,9 +190,13 @@ function WaitingRow(props: {
   )
 }
 
+/** The indent of a failed task's cause under its row. */
+const CAUSE_INDENT = "  "
+
 /**
  * A finished task's row: its icon, id and title, then its run time and spend at right. The
- * detail gives up its spend and then its run time before the title is squeezed.
+ * detail gives up its spend and then its run time before the title is squeezed. A failed
+ * task's cause sits dim under its row, cut to the width.
  */
 function FinishedRow(props: {
   entry: LiveTask
@@ -208,18 +212,26 @@ function FinishedRow(props: {
       parts.join(" · "),
       parts.slice(0, 1).join(" · "),
     ])
+  const cause = () => truncateLabel(entry.cause ?? "", props.width - CAUSE_INDENT.length)
   return (
-    <box flexDirection="row" justifyContent="space-between" columnGap={1}>
-      <text wrapMode="none" flexShrink={1}>
-        <span {...spanProps(status.color)}>{`${status.icon} `}</span>
-        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{entry.task.id}</span>
-        <span {...spanProps(theme.text.base)}>
-          {` ${titleFor(entry.task, props.width, `${status.icon} `, detail())}`}
-        </span>
-      </text>
-      <text fg={theme.text.muted} flexShrink={0}>
-        {detail()}
-      </text>
+    <box flexDirection="column">
+      <box flexDirection="row" justifyContent="space-between" columnGap={1}>
+        <text wrapMode="none" flexShrink={1}>
+          <span {...spanProps(status.color)}>{`${status.icon} `}</span>
+          <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{entry.task.id}</span>
+          <span {...spanProps(theme.text.base)}>
+            {` ${titleFor(entry.task, props.width, `${status.icon} `, detail())}`}
+          </span>
+        </text>
+        <text fg={theme.text.muted} flexShrink={0}>
+          {detail()}
+        </text>
+      </box>
+      <Show when={entry.cause !== undefined}>
+        <text fg={theme.text.muted} attributes={TextAttributes.DIM} wrapMode="none">
+          {`${CAUSE_INDENT}${cause()}`}
+        </text>
+      </Show>
     </box>
   )
 }
