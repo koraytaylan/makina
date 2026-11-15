@@ -5,11 +5,10 @@
  */
 
 import { readFileSync } from "node:fs"
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { GATE_CORRECTION_LEAD } from "../../src/prompts.ts"
-import { run } from "./liveSession.ts"
+import { headCopy } from "./headCopy.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"
 
 /** The closing line the gate requires of every file a task wrote under `src`. */
@@ -30,17 +29,6 @@ scope = "task"
 command = 'for f in ${WRITTEN}; do [ "$(tail -n 1 "$f")" = "${FORMATTED}" ] || exit 1; done'
 fix = 'for f in ${WRITTEN}; do [ "$(tail -n 1 "$f")" = "${FORMATTED}" ] || echo "${FORMATTED}" >> "$f"; done'
 `
-
-/** This checkout's committed HEAD as a plugin folder, with the checkout's dependencies linked. */
-async function headCopy(root: string): Promise<string> {
-  const checkout = fileURLToPath(new URL("../..", import.meta.url))
-  const copy = join(root, "tmp", "head-plugin")
-  await rm(copy, { recursive: true, force: true })
-  await mkdir(copy, { recursive: true })
-  run(["sh", "-c", `git archive HEAD | tar -x -C '${copy}'`], checkout)
-  await symlink(join(checkout, "node_modules"), join(copy, "node_modules"), "dir")
-  return copy
-}
 
 const gateFixApplied: Scenario = async (root) => {
   const copy = await headCopy(root)

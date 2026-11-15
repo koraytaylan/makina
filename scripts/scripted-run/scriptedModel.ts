@@ -157,7 +157,12 @@ async function answer(state: ModelState, request: Request): Promise<Response> {
   const body = fromWire(await request.json()) as MessagesRequest
   const messages = body.messages ?? []
   const firstText = messageText(messages[0])
-  const script = state.choose(firstText)
+  // A host may open a conversation with a preamble of its own before the packet.
+  const opening = messages
+    .filter((message) => message.role === "user")
+    .map(messageText)
+    .join("\n")
+  const script = state.choose(firstText) ?? state.choose(opening)
   if (script === undefined) {
     state.unclaimed.push(firstText.slice(0, UNCLAIMED_EXCERPT))
     return plainAnswer(body)

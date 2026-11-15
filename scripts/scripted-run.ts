@@ -1,7 +1,8 @@
 /**
- * Proves a role's Bash confinement live with no real model: a real Claude Code, the person's settings
- * and the deployed plugin (or a disposable, deliberately broken copy of it) run the fixture plan while a
- * loopback fake answers as every role. Not part of `bun run test`; run one scenario at a time:
+ * Live proofs with no real model: a real Claude Code with the person's settings and the deployed
+ * plugin (or a disposable copy of it), or a real OpenCode isolated from the person's own, runs
+ * the fixture plan while a loopback fake answers as every role. Not part of `bun run test`; run
+ * one scenario at a time:
  *   bun scripts/scripted-run.ts <scenario> [fixture root]
  */
 
@@ -11,6 +12,7 @@ import process from "node:process"
 import { blockedFromPane } from "./scripted-run/blockedScenario.ts"
 import { gateFixApplied } from "./scripted-run/gateFixScenario.ts"
 import { rejectedWorkResubmitted } from "./scripted-run/noProgressScenario.ts"
+import { openCodeRun } from "./scripted-run/openCodeScenario.ts"
 import { retryFromPane } from "./scripted-run/retryScenario.ts"
 import { brokenHook, refusals, type Scenario } from "./scripted-run/scenarios.ts"
 import { backgroundSession, escInAgentView, escInMainChat } from "./scripted-run/stopScenarios.ts"
@@ -25,6 +27,7 @@ const SCENARIOS: Record<string, Scenario> = {
   "retry-task": retryFromPane,
   "blocked-plan": blockedFromPane,
   "gate-fix": gateFixApplied,
+  "opencode-run": openCodeRun,
 }
 const DEFAULT_ROOT = join(homedir(), ".cache", "makina-port", "fixture-plan")
 
