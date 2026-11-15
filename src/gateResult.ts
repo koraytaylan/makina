@@ -23,6 +23,11 @@ interface GateResult {
   violation?: boolean
   /** The gate's setup failed, so the gate command itself never ran. */
   preparation?: boolean
+  /**
+   * The host could not apply the gate's approved fix (it failed, broke a host boundary or was
+   * refused by the sweep); no role can correct that, since no role runs a fix.
+   */
+  fixRefused?: true
 }
 
 /** One ordered gate about to run, exposed for bounded progress reporting. */
@@ -117,6 +122,9 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
   const failure = results.find((result) => !result.passed)
   if (failure?.timedOut) {
     return `Gate execution deadline reached; investigate the command or explicitly configure a longer timeout_ms before resuming.\n${failure.output}`
+  }
+  if (failure?.fixRefused) {
+    return `The host could not apply a gate's approved fix, which no worker can correct: the fix command itself must change in the settings or the plan.\n${failure.output}`
   }
   if (failure?.fingerprint && failure.fingerprint === previous) {
     return `Repeated identical gate failure after a corrective pass; stopping without bypassing the gate or spending another worker.\n${failure.output}`

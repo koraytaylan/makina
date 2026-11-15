@@ -1378,15 +1378,19 @@ because they judge no work.
   the tree the fix left; a gate that still fails is an ordinary failure.
 - On a task, the fix's edits are part of the work: the independent review reads
   them in the task's diff and they land with it. A fix spends no gate
-  correction and no retry. A fix that rewrites a file outside the task's
-  `touches` is refused like any other out-of-scope change, so scope a fix to
-  what its gate checks.
+  correction and no retry. A fix that changes a file outside the task's
+  `touches` is undone by the host, exactly those changes, and refused: no
+  developer could keep or remove them, so the task goes straight to an
+  architect with the refusal instead of spending developer corrections and
+  retries. Scope a fix to what its gate checks.
 - On the final plan gates, the host commits the fix's edits on the plan branch
   (`chore: apply the approved fix of gate '<name>'`) before the sweep starts
   again, and they land with the plan.
 - A fix that exits non-zero, moves HEAD, changes shared Git state (config,
   hooks) or changes a plan record fails its gate; on the final plan gates the
-  plan checkout is returned to the commit the sweep was judging.
+  plan checkout is returned to the commit the sweep was judging. A refused fix
+  on a task is never returned to a developer, who runs no fix and cannot change
+  one: it is a blocker for an architect.
 - `makina_verify` never runs a fix. A role that requests a failing check with a
   fix is told the host corrects it, so it neither corrects it by hand nor
   reports it as a failure.

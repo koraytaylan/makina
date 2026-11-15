@@ -2,7 +2,7 @@
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, LITERAL_PATHSPECS, WITHOUT_HOOKS } from "./git.ts"
 import { hasStagedChanges } from "./gitStatus.ts"
 import { loadPlan } from "./plan.ts"
 import { amendmentBoundary, movedCheckout } from "./planAmendmentBoundary.ts"
@@ -14,8 +14,6 @@ import { executionPathVariables } from "./runShell.ts"
 import { toolchainIssues } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
-/** Git's literal-pathspec switch: repository paths are never read as glob patterns. */
-const LITERAL_PATHSPECS = "--literal-pathspecs"
 /**
  * Stage and judge the architect's plan-record change and its `copies` without
  * committing them: undefined when the record did not change, the amended plan

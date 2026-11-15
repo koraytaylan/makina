@@ -1,6 +1,6 @@
 import { planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
-import { git, gitOk } from "./git.ts"
+import { git, gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { statusClean } from "./gitStatus.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
@@ -116,7 +116,7 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
  */
 async function assertRecordPinned(directory: string, recordPrefix: string, ref: string) {
   const status = await gitOk(directory, [
-    "--literal-pathspecs",
+    LITERAL_PATHSPECS,
     "status",
     "--porcelain=v1",
     "-z",
@@ -131,7 +131,7 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
     )
   }
   const diff = await git(directory, [
-    "--literal-pathspecs",
+    LITERAL_PATHSPECS,
     "diff",
     "--quiet",
     "--no-ext-diff",

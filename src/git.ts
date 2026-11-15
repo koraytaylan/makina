@@ -22,6 +22,9 @@ const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
  */
 const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
 
+/** Git's literal-pathspec switch: repository paths are never read as glob patterns. */
+const LITERAL_PATHSPECS = "--literal-pathspecs"
+
 /**
  * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
  * Output is captured in unlinked private files rather than pipes and the call
@@ -102,4 +105,4 @@ async function acquireAll<T>(
   throw failure.reason
 }
 
-export { acquireAll, git, gitOk, gitOkWithInput, shortOid, WITHOUT_HOOKS }
+export { acquireAll, git, gitOk, gitOkWithInput, LITERAL_PATHSPECS, shortOid, WITHOUT_HOOKS }

@@ -3,8 +3,9 @@ import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
-import { runGatesApplyingFixes } from "./gateFix.ts"
+import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
 import { type GateResult, gateBlocker } from "./gateResult.ts"
+import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
@@ -137,6 +138,34 @@ async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
 }
 
 /**
+ * Refuse fixes that changed files outside the task's touches, undoing exactly those changes: a
+ * role may not edit there, so it could neither keep nor remove them, and a change no role owns
+ * must not ride into review. The paths were unchanged before the fix, so they return to HEAD.
+ * @returns The refusal naming the fixes and paths, or undefined when the fixes stayed in scope.
+ */
+async function undoFixesOutsideTouches(
+  context: TaskRunContext,
+  fixes: readonly AppliedFix[],
+  outsideBefore: readonly string[],
+): Promise<string | undefined> {
+  const { worktree } = context
+  const known = new Set(outsideBefore)
+  const outside = (await outOfScopeChanges(context)).filter((path) => !known.has(path))
+  if (outside.length === 0) {
+    return undefined
+  }
+  const paths = ["--", ...outside]
+  const tracked = await gitOk(worktree, [LITERAL_PATHSPECS, "ls-files", "-z", ...paths])
+  if (tracked !== "") {
+    const restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"]
+    await gitOk(worktree, [LITERAL_PATHSPECS, ...restore, ...tracked.split("\0").filter(Boolean)])
+  }
+  await gitOk(worktree, [LITERAL_PATHSPECS, "clean", "-f", "-q", ...paths])
+  const names = fixes.map((fix) => `'${fix.gate}' (${fix.command})`).join(", ")
+  return `The approved fix of gate ${names} changed files outside this task's touches (${outside.join(", ")}), and the host undid those changes. A fix must rewrite only what its gate checks.`
+}
+
+/**
  * Persist the gate stage and run commands in configured order within the
  * shared task checkout. Gates prove the tree they were given: a moved HEAD or
  * plan-record change fails closed, and any other project-file change (ignored
@@ -154,6 +183,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
   let before = ""
+  let outsideBefore: string[] = []
   const { results } = await runGatesApplyingFixes(
     acceptanceChecks(context.task, config),
     worktree,
@@ -162,8 +192,10 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
       signal: context.deps.taskSignal,
       rejectCheckoutChanges: true,
       beforePass: async () => {
+        outsideBefore = await outOfScopeChanges(context)
         before = await checkoutSnapshot(worktree)
       },
+      settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
     },
   )
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a

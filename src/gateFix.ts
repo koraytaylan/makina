@@ -94,6 +94,7 @@ function refusedFix(results: GateResult[], index: number, refusal: FixRefusal): 
     return {
       ...result,
       passed: false,
+      fixRefused: true as const,
       output: `${result.output}\n${refusal.reason}`,
       ...(refusal.violation && { violation: true }),
     }

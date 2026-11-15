@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { DIRTY_STREAMS, frameUntrackedEntries } from "./checkoutSnapshot.ts"
-import { gitOk } from "./git.ts"
+import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { porcelainPaths } from "./gitStatus.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { frameRecord } from "./snapshotEntries.ts"
@@ -26,7 +26,7 @@ export async function dirtyPlanRecordPaths(
   ...relPaths: string[]
 ): Promise<string[]> {
   const listing = await gitOk(directory, [
-    "--literal-pathspecs",
+    LITERAL_PATHSPECS,
     "status",
     ...RECORD_STATUS_FLAGS,
     "--",

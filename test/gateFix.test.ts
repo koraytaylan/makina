@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseGate } from "../src/configGates.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
+import { gateBlocker } from "../src/gateResult.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { parsePlanChecks } from "../src/planChecks.ts"
 import type { Gate } from "../src/types.ts"
@@ -80,6 +81,9 @@ test("a fix that does not correct its gate is applied once, never in a loop", as
     (message) => log.push(message),
   )
   expect(results.map((result) => result.passed)).toEqual([false])
+  // The fix ran and the gate still fails: that is the gate's own verdict, for a worker to correct.
+  expect(results[0]?.fixRefused).toBeUndefined()
+  expect(gateBlocker(results)).toBeUndefined()
   expect(fixes).toHaveLength(1)
   expect(started(log)).toEqual(["style", "style (fix)", "style"])
 })
@@ -95,6 +99,10 @@ test("a fix command that fails leaves its gate failed with the fix's own output"
   expect(results).toHaveLength(1)
   expect(results[0]?.passed).toBe(false)
   expect(results[0]?.violation).toBeUndefined()
+  expect(results[0]?.fixRefused).toBe(true)
+  expect(gateBlocker(results)).toStartWith(
+    "The host could not apply a gate's approved fix, which no worker can correct",
+  )
   expect(results[0]?.output).toContain("The approved fix of gate 'style' failed")
   expect(results[0]?.output).toContain("formatter-crashed")
   expect(fixes).toEqual([])
@@ -200,6 +208,7 @@ test("fixes the caller refuses to settle fail their gate as a host violation", a
   })
   expect(results[0]?.passed).toBe(false)
   expect(results[0]?.violation).toBe(true)
+  expect(results[0]?.fixRefused).toBe(true)
   expect(results[0]?.output).toContain("the fix changed protected plan records")
   expect(fixes).toEqual([])
   expect(started(log)).toEqual(["style", "style (fix)"])

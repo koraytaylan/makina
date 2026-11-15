@@ -88,3 +88,25 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test(
+  "a task gate's fix that changes files outside the task's touches is undone and goes to an architect, never back to the developer",
+  async () => {
+    const h = await harness("task-gate-fix-outside", "true", { develop: DEVELOP, review: ACCEPT })
+    const fix = "echo done > formatted.marker && echo stray >> README.md"
+    h.config.gates.push({ name: "style", scope: "task", command: "test -f formatted.marker", fix })
+    await h.run()
+    // No developer was asked to correct, or retried for, what no developer can change.
+    expect(h.api.prompts.some((prompt) => prompt.includes(GATE_CORRECTION_LEAD))).toBe(false)
+    expect(h.logs.some((line) => line.includes("Fresh developer retry"))).toBe(false)
+    const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.gateCorrections ?? 0).toBe(0)
+    // The architect that takes the task over is told what the host refused and undid.
+    const takeover = h.api.prompts.find((prompt) => prompt.startsWith("You are the task architect"))
+    expect(takeover).toContain("The host could not apply a gate's approved fix")
+    expect(takeover).toContain(
+      `The approved fix of gate 'style' (${fix}) changed files outside this task's touches (README.md, formatted.marker), and the host undid those changes.`,
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

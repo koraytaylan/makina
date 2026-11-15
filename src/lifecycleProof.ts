@@ -4,7 +4,7 @@ import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { runGates } from "./gates.ts"
-import { git } from "./git.ts"
+import { git, LITERAL_PATHSPECS } from "./git.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { capitalized, type IsolatedCheckoutOptions, isolatedCheckout } from "./lifecycle.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
@@ -144,7 +144,7 @@ async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]
  */
 async function changedTrackedPaths(directory: string, paths: string[] = []): Promise<string[]> {
   // Literal pathspecs: a cited `[id]` must never match a sibling file `i` as a glob.
-  const names = ["--literal-pathspecs", ...SNAPSHOT_DIFF, "--name-only", "-z", "--no-renames"]
+  const names = [LITERAL_PATHSPECS, ...SNAPSHOT_DIFF, "--name-only", "-z", "--no-renames"]
   const scope = ["HEAD", "--", ...paths]
   // Without --exit-code a name-only diff exits 0 whether or not paths differ.
   const results = await Promise.all([

@@ -516,6 +516,9 @@ reviewers must check these manually:
   branch before the sweep starts again. A fix that fails, moves HEAD, changes
   shared Git state or changes a plan record fails its gate closed, and on the
   plan tier the plan checkout is returned to the commit the sweep was judging.
+  On the task tier a fix's change outside the task's touches is undone and
+  refused, and a refused fix is a blocker for an architect, never a correction
+  or retry charged to a developer.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
   refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
   sandbox with the repository read-only except that checkout and its own Git
