@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
-import { runPhase } from "../src/opencode/runPhase.ts"
+import { restingRun, runPhase } from "../src/opencode/runPhase.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "../src/progress.ts"
 
 const NOW = 1_800_000_000_000
@@ -87,4 +87,36 @@ test("a landing has no position, since its total is one step", () => {
   expect(runPhase(plan("running", { phase: "integrating" }), landing, NOW)?.headline).toBe(
     "Landing the plan",
   )
+})
+
+test("at rest the newest run that failed, stopped or was interrupted is named with its cause and how to resume it", () => {
+  const older = { ...plan("failed", { failureReason: "old blocker", updatedAt: NOW - MINUTE_MS }) }
+  const newest = {
+    ...plan("stopped", {
+      stopReason: "3 automatic repairs left the run no closer to done",
+      updatedAt: NOW,
+    }),
+    slug: "0019-seasons",
+  }
+  expect(restingRun([older, newest, plan("complete", { updatedAt: NOW + 1 })])).toEqual({
+    plan: "0019-seasons",
+    tone: "wait",
+    headline: "Run stopped",
+    detail: [
+      "3 automatic repairs left the run no closer to done",
+      "/makina-implement 0019-seasons resumes it",
+    ],
+  })
+  expect(restingRun([older])).toEqual({
+    plan: "0018-sculpted-aeolia",
+    tone: "failed",
+    headline: "Run failed",
+    detail: ["old blocker", "/makina-implement 0018-sculpted-aeolia resumes it"],
+  })
+})
+
+test("at rest a checkout with no run that waits for a person names none", () => {
+  expect(restingRun([])).toBeUndefined()
+  expect(restingRun([plan("complete", { updatedAt: NOW }), plan("not started")])).toBeUndefined()
+  expect(restingRun([plan("running", { updatedAt: NOW })])).toBeUndefined()
 })

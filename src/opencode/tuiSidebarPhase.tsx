@@ -19,6 +19,9 @@ const DETAIL_INDENT = "  "
 
 /** The color a phase's headline is drawn in. */
 function toneColor(tone: RunPhaseTone, palette: SidebarPalette) {
+  if (tone === "failed") {
+    return palette.error
+  }
   if (tone === "repair") {
     return palette.warning
   }

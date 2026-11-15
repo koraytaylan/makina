@@ -81,7 +81,8 @@ async function runFinalGates(
     if (result.passed) {
       return []
     }
-    return [{ name: gates[index]?.name ?? "unknown gate", output: result.output }]
+    const name = gates[index]?.name ?? "unknown gate"
+    return [{ name: `${name}${standsFor(name, repeats)}`, output: result.output }]
   })
   if (failures.length > 0) {
     await discardFixLeftovers(deps, integrationWorktree, pass)
@@ -96,6 +97,18 @@ async function runFinalGates(
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`final plan gates passed (${gates.length}/${gates.length}); landing the plan.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/**
+ * The checks a failed gate also stood for: each declares the same command, so the failure is
+ * theirs too and a repair must know every task whose proof it is.
+ */
+function standsFor(name: string, repeats: readonly { name: string; standsIn: string }[]): string {
+  const others = repeats.filter((repeat) => repeat.standsIn === name).map((repeat) => repeat.name)
+  if (others.length === 0) {
+    return ""
+  }
+  return ` (also the check ${others.join(", ")})`
 }
 
 /** What the sweep's announcement says about checks that run with another check; empty when none do. */

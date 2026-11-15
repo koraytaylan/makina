@@ -100,3 +100,17 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test(
+  "a failed gate that stood for another check of the same command names it in the failure",
+  async () => {
+    const h = await harness("final-gate-stands-for", "true", { develop: DEVELOP, review: ACCEPT })
+    // Passes in every task's worktree and fails only in the plan checkout.
+    const command = 'case "$PWD" in */wt/plan) exit 1 ;; esac'
+    h.config.gates.push({ name: "late", scope: "task", command }, { name: "budget", command })
+    const report = await h.run()
+    expect(report).toContain("final plan gate late (also the check budget) failed")
+    expect(runs(h.logs, "budget")).toBe(0)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

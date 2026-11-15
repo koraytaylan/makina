@@ -27,7 +27,7 @@ import {
   runTaskTally,
   runTaskTallyCount,
 } from "../runTaskView.ts"
-import { type RunPhase, runPhase } from "./runPhase.ts"
+import { type RunPhase, restingRun, runPhase } from "./runPhase.ts"
 import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import {
   type LiveTask,
@@ -137,6 +137,10 @@ export function RunSidebarView(props: {
   const theme = context.theme
   const tasks = createMemo(() => liveRuns(plans()))
   const tally = createMemo(() => runTaskTally(tasks().map((entry) => entry.status)))
+  const resting = createMemo(() => {
+    const run = restingRun(plans())
+    return (run && [run]) || []
+  })
   const restText = () => {
     if (error() !== "") {
       return `makina: ${error()}`
@@ -159,7 +163,15 @@ export function RunSidebarView(props: {
           setMeasured(this.width)
         }}
       >
-        <Show when={tasks().length > 0} fallback={<text fg={restColor()}>{restText()}</text>}>
+        <Show
+          when={tasks().length > 0}
+          fallback={
+            <box flexDirection="column">
+              <text fg={restColor()}>{restText()}</text>
+              <PhaseBlocks phases={resting()} width={width()} palette={palette} theme={theme} />
+            </box>
+          }
+        >
           <RunHeader
             state={liveState(plans())}
             runs={liveCount(plans())}

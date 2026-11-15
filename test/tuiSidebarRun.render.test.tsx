@@ -219,3 +219,24 @@ test("the run panel shows a failed task's cause under its row", async () => {
     expect(frame).toContain("gates kept failing: widget-proof")
   })
 })
+
+test("at rest the run panel names the run that failed, its cause and how to resume it", async () => {
+  await withDashboardState(scratch, "sidebar-rest", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      checkpoint.phase = "failed"
+      checkpoint.failureReason = "final plan gate look-budget failed"
+    })
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["Run failed", "resumes it"])
+    expect(frame).toContain("No Makina run is live.")
+    expect(frame).toContain("Run failed · 0001-add-widget")
+    expect(frame).toContain("final plan gate look-budget failed")
+    expect(frame).toContain("/makina-implement 0001-add-widget resumes it")
+  })
+})

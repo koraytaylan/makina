@@ -8,8 +8,8 @@
 import type { DashboardPlan } from "../dashboardTypes.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "../progress.ts"
 
-/** What a phase means for its color: host work, a repair, or waiting on something. */
-type RunPhaseTone = "work" | "repair" | "wait"
+/** What a phase means for its color: host work, a repair, waiting on something, or a failed run. */
+type RunPhaseTone = "work" | "repair" | "wait" | "failed"
 
 /** One live run's host phase: a headline and the lines that explain it. */
 interface RunPhase {
@@ -104,5 +104,41 @@ function runPhase(
   }
 }
 
+/** Run states at rest that wait for a person, with the headline each is shown under. */
+const RESTING_HEADLINES: Partial<Record<DashboardPlan["execution"], string>> = {
+  failed: "Run failed",
+  stopped: "Run stopped",
+  interrupted: "Run interrupted",
+}
+
+/**
+ * The run a person most likely has to act on while nothing is live: the most recently
+ * saved run that failed, stopped or was interrupted, with its cause and how to resume
+ * it. A run that stopped because its automatic repairs were spent ends here, so the
+ * panel names it instead of only saying that nothing runs. Older such runs are left to
+ * the dashboard.
+ */
+function restingRun(plans: readonly DashboardPlan[]): RunPhase | undefined {
+  const [latest] = plans
+    .filter((plan) => RESTING_HEADLINES[plan.execution] !== undefined && plan.checkpoint)
+    .toSorted(
+      (left, right) => (right.checkpoint?.updatedAt ?? 0) - (left.checkpoint?.updatedAt ?? 0),
+    )
+  const headline = latest && RESTING_HEADLINES[latest.execution]
+  if (latest === undefined || headline === undefined) {
+    return undefined
+  }
+  const cause = latest.checkpoint?.stopReason ?? latest.checkpoint?.failureReason
+  const detail = [`/makina-implement ${latest.slug} resumes it`]
+  if (cause !== undefined) {
+    detail.unshift(cause)
+  }
+  let tone: RunPhaseTone = "wait"
+  if (latest.execution === "failed") {
+    tone = "failed"
+  }
+  return { plan: latest.slug, tone, headline, detail }
+}
+
 export type { RunPhase, RunPhaseTone }
-export { runPhase }
+export { restingRun, runPhase }
