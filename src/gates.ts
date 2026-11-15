@@ -6,14 +6,18 @@ import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { reusableProof, verifiedGate } from "./verifiedGate.ts"
 
-/** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
+/**
+ * Execute ordered gates until the first failure, or with `continueAfterFailure` until the
+ * first host-detected violation, so one sweep reports every failing gate; later gates
+ * never accept a failed checkout either way.
+ */
 async function runGates(
   gates: Gate[],
   worktree: string,
   log: (message: string) => void,
   options: GateRunOptions = {},
 ): Promise<GateResult[]> {
-  const { signal, onProgress, rejectCheckoutChanges = false } = options
+  const { signal, onProgress, rejectCheckoutChanges = false, continueAfterFailure } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
   // Gate commands can depend on earlier gate effects, so they run in order.
@@ -29,7 +33,7 @@ async function runGates(
       log(`gate '${gate.name}': reused host proof for identical inputs`)
     }
     results.push(result)
-    if (result.passed) {
+    if (result.passed || (continueAfterFailure && !result.violation)) {
       return
     }
     return result

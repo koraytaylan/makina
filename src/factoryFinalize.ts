@@ -107,7 +107,7 @@ async function integrateAndLand(
   }
   if (!integration.ok) {
     const detail = await persistFailure(runDeps, checkpoint, integration.detail)
-    return `failed: final plan gates did not pass (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage`
+    return `failed: final plan gates did not pass (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage\nFailing gate output:\n${integration.evidence}`
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps

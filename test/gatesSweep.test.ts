@@ -54,6 +54,39 @@ test("a failed gate stops the sweep, and the gates after it never run", async ()
   expect(results[0]?.output).not.toContain("new-defect")
 })
 
+test("a sweep that continues after a failure runs every gate and reports each failure", async () => {
+  const gates: Gate[] = [
+    { name: "first", command: "echo old-defect; exit 1" },
+    { name: "second", command: "true" },
+    { name: "third", command: "echo new-defect; exit 1" },
+  ]
+  const results = await runGates(gates, process.cwd(), noop, { continueAfterFailure: true })
+  expect(results.map((result) => result.passed)).toEqual([false, true, false])
+  expect(results[0]?.output).toContain("old-defect")
+  expect(results[2]?.output).toContain("new-defect")
+})
+
+test("a continuing sweep still stops at a gate that changed the checkout", async () => {
+  const root = await checkout()
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const gates: Gate[] = [
+    { name: "failing", command: "exit 1" },
+    { name: "mutating", command: "echo changed > input" },
+    { name: "unneeded", command: "echo should-not-run" },
+  ]
+  const log: string[] = []
+  const results = await runGates(gates, root, (message) => log.push(message), {
+    continueAfterFailure: true,
+    rejectCheckoutChanges: true,
+  })
+  expect(results.map((result) => [result.passed, result.violation === true])).toEqual([
+    [false, false],
+    [false, true],
+  ])
+  expect(log.some((message) => message.includes("unneeded"))).toBe(false)
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
+})
+
 test("gate progress reports each ordered gate before it runs", async () => {
   const seen: [number, number, string][] = []
   const results = await runGates(

@@ -1563,8 +1563,11 @@ and may not even be callable).
   task closed; conflict edits require gates and fresh independent acceptance
   before another landing attempt.
 - **Final plan gates**: after the last task lands, the plan-tier gates run once on the
-  combined plan tree. A failure fails the plan closed: nothing is merged to the base
-  branch, every task stays landed, and resuming reruns only the final gates.
+  combined plan tree. A failed gate does not end the sweep (only a gate that changed
+  the checkout does), so the failure names every failing gate and quotes the bounded
+  output of the first three, which the automatic repair receives with the blocker. A
+  failure fails the plan closed: nothing is merged to the base branch, every task
+  stays landed, and resuming reruns only the final gates.
 - **Landing**: completion is stamped in both records a dependent plan's start is
   judged on — the plan's own `STATUS.md` (`status: completed`, with its heading and
   its Status, Progress and Integration lines rewritten to match) and its

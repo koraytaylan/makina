@@ -205,7 +205,7 @@ export function selfRepairInstructions(input: {
   const { planPath, cause, attempts } = input
   const earlier = attemptHistory(attempts)
   return `Repair the implementation run of plan ${planPath}, which stopped on this blocker:
-${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}${earlier}
+${excerpt(cause, MAX_BLOCKER_CHARACTERS)}${earlier}
 
 # Standing authorization from the plan owner
 The plan owner authorizes this automatic repair to remove whatever keeps the run of ${planPath} from completing, including correcting an approved requirement, derived bound or plan record that is contradictory, infeasible, erroneous or contradicted by the shipped code, provided the correction preserves the plan's objective and safety constraints. Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}: the superseded requirement, the contradiction, the source-backed correction and its executable witness, citing this standing authorization. A material scope or user-visible behavior change is not authorized: choose the correction closest to the plan's objective instead.
@@ -335,3 +335,9 @@ export const MAX_JUDGED_SELF_REPAIRS = 3
 
 /** Longest wait between repair attempts, so an outage is retried twice an hour. */
 export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
+
+/**
+ * Bound on the blocker a repair request quotes: room for the failing gates' own
+ * output a failed run reports, so the repair need not rerun them to see it.
+ */
+export const MAX_BLOCKER_CHARACTERS = 12_000

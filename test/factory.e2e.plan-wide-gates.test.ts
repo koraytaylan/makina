@@ -84,6 +84,32 @@ test(
 )
 
 test(
+  "one failed final sweep names every failing plan gate and reports their output",
+  async () => {
+    const h = await harness("every-final-failure", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+    })
+    h.config.gates.push(
+      { name: "first-red", command: "echo first-red-diagnostic; exit 1" },
+      { name: "green", command: "true" },
+      { name: "second-red", command: "echo second-red-diagnostic; exit 1" },
+    )
+    const report = await h.run()
+    expect(report).toStartWith(
+      "failed: final plan gates did not pass (2 final plan gates failed: first-red, second-red)",
+    )
+    expect(report).toContain("Failing gate output:\ngate 'first-red'")
+    expect(report).toContain("first-red-diagnostic")
+    expect(report).toContain("second-red-diagnostic")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.phase).toBe("failed")
+    expect(checkpoint?.failureReason).toBe("2 final plan gates failed: first-red, second-red")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a task review's evidence names the plan's repo-wide gates as the plan tier's, never a finding against the task",
   async () => {
     const h = await harness("plan-tier-named-in-evidence", "bun run checks/verify-mathmod.ts", {

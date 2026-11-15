@@ -153,9 +153,12 @@ interface TaskRunContext {
 
 /**
  * The final plan gates' outcome: the plan-branch head the gates judged, which
- * completion records and the landing merge, or the reason they did not pass.
+ * completion records and the landing merge, or the reason they did not pass
+ * with the failing gates' bounded output.
  */
-type IntegrationOutcome = { ok: true; plan: Plan; head: string } | { ok: false; detail: string }
+type IntegrationOutcome =
+  | { ok: true; plan: Plan; head: string }
+  | { ok: false; detail: string; evidence: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>

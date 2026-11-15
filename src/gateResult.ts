@@ -43,6 +43,11 @@ interface GateRunOptions {
    * project files (such as an initial lockfile) leave it unset.
    */
   rejectCheckoutChanges?: boolean
+  /**
+   * Keep running after a failed gate, stopping only at a host-detected violation,
+   * whose changed checkout no later gate may judge.
+   */
+  continueAfterFailure?: boolean
 }
 
 /** The last {@link MAX_GATE_OUTPUT_LINES} lines of gate output. */
