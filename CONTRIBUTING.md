@@ -498,6 +498,13 @@ reviewers must check these manually:
   that was already red before the task is a plan-level fact the plan's
   repo-wide gates record at the plan tier, never a task finding. A timeout, a
   failed setup or a host-detected violation is never a gate's own verdict.
+- In the final plan gates one command runs once: a check that repeats an
+  earlier check's command, inputs, setup, fix and deadline is that check, and
+  the log names every repeat. A gate whose own command failed there is run once
+  more on the unchanged tree before the plan fails; only a failure that repeats
+  fails the plan, and a gate that passed the second time is reported as not
+  deterministic, never accepted silently. A timeout, a failed setup and a
+  host-detected violation are never run again.
 - A gate may declare one approved `fix` command, on a configured gate or an
   approved `checks` entry only. The host alone runs it, never a role, and only
   when the gate's own command failed in a sweep that judges work (a task's
@@ -619,7 +626,9 @@ reviewers must check these manually:
   independent review, host continuation proof) and admits it again, retrying an
   unclosed repair or refused resume with its attempt history and a doubling,
   capped delay until the run settles any other way or three repairs are spent
-  with no task landing since the last one (a repair lost to a role delivery
+  without the run failing with fewer unfinished tasks than any failure before
+  them, so a task a repair added and the run landed never refills the budget
+  (a repair lost to a role delivery
   failure spends nothing, but one the provider rejects permanently, such as
   an exhausted credit balance, is judged and spends one). The host then
   writes the run's stop marker and reports the blocker: the run waits for a

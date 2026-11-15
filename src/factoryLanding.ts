@@ -11,7 +11,7 @@ import { gitOk, shortOid } from "./git.ts"
 import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
-import { integrationChecks } from "./planChecks.ts"
+import { finalSweepChecks } from "./planChecks.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
 
@@ -109,7 +109,7 @@ async function landCompletedPlan(
   await mergePlan({
     root,
     strategy: config.landStrategy,
-    gates: integrationChecks(plan, config),
+    gates: finalSweepChecks(plan, config).gates,
     planBranch,
     plan,
     runnable,

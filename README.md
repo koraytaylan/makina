@@ -717,8 +717,11 @@ being hidden behind a successful partial edit; user feedback explains whether
 implementation can continue without asking the user to manage internal run state.
 Replay judges the failed task's saved branch, so a correction that changes what
 the task's own proof states is committed there by the repair, exactly that change.
-After three repairs with no task landing since the last, the host stops repairing
-that run and reports the blocker; the run waits for you. A repair lost to a
+After three repairs that leave the run no closer to done, the host stops repairing
+that run and reports the blocker; the run waits for you. Closer to done means
+fewer unfinished tasks than any earlier failure of the run left: a task a repair
+added and the run then landed does not count, so a final plan gate that fails
+again after each repair is repaired at most three times, never in a circle. A repair lost to a
 provider outage does not count, but one the provider rejects permanently (an
 invalid request or any other 4xx status but a timeout or rate limit, such as an
 exhausted credit balance) does, since waiting cannot fix it.
@@ -1626,7 +1629,13 @@ and may not even be callable).
   the checkout does), so the failure names every failing gate and quotes the bounded
   output of the first three, which the automatic repair receives with the blocker. A
   failed gate that declares a `fix` is corrected by the host first and the sweep runs
-  again on the committed result (see [Gate fixes](#gate-fixes)). A
+  again on the committed result (see [Gate fixes](#gate-fixes)). One command runs once
+  in the sweep: a packet check that repeats another check's command, inputs, setup,
+  fix and deadline runs with the first one, and the log names each repeat. A gate
+  that still fails is run a second time on the unchanged tree before the plan fails:
+  a failure that repeats stands and says so, and a gate that passes the second time
+  counts as passed and is named as not deterministic in the log and the final
+  report, so a noisy timing proof does not send the plan into a repair. A
   failure fails the plan closed: nothing is merged to the base branch, every task
   stays landed, and resuming reruns only the final gates.
 - **Landing**: completion is stamped in both records a dependent plan's start is

@@ -214,23 +214,33 @@ A gate that fails only on what a command rewrites (a formatter, an import sorter
 The host resumes the run automatically once an independent review accepts this repair and its own proofs pass, so make the run resumable and leave the task work to the run.`
 }
 
-/** Judged repairs spent; a supervisor keeps one across repaired runs and refills it when a task lands. */
+/**
+ * Judged repairs spent; a supervisor keeps one across repaired runs and refills
+ * it only when fewer of the run's tasks are left than ever before.
+ */
 export interface SelfRepairBudget {
   judged: number
-  landed: number
-  /** The latest repair the provider rejected permanently; a closed repair or a landed task clears it. */
+  /** The fewest unfinished tasks any failure of this run has left. */
+  remaining: number
+  /** The latest repair the provider rejected permanently; a closed repair or progress clears it. */
   rejected?: boolean
 }
 
-/** A budget nothing has spent. */
+/** A budget nothing has spent, for a run whose failures have left no count yet. */
 export function freshBudget(): SelfRepairBudget {
-  return { judged: 0, landed: 0 }
+  return { judged: 0, remaining: Number.POSITIVE_INFINITY }
 }
 
-/** A task that landed since the last repair shows the repairs are getting somewhere. */
-export function refillOnLanding(budget: SelfRepairBudget, landed: number): void {
-  if (landed > budget.landed) {
-    budget.landed = landed
+/**
+ * Refill the budget when the failed run left fewer unfinished tasks than any
+ * failure before it: the repairs are getting somewhere. A task a repair added
+ * and the run then landed leaves the count where it was, so repairs that only
+ * trade one blocker for the next, such as a final plan gate that fails again
+ * after each one, spend the budget and the run waits for a person.
+ */
+export function refillOnProgress(budget: SelfRepairBudget, remaining: number): void {
+  if (remaining < budget.remaining) {
+    budget.remaining = remaining
     budget.judged = 0
     budget.rejected = false
   }
@@ -314,7 +324,7 @@ export function repairUntilResumed(
       return resumeWithoutRepair(options, loop.attempts)
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
-      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} did not get the run of ${planPath} past its blocker, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
+      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
       if (budget.rejected) {
         return { exhausted, rejected: true }
       }
@@ -331,7 +341,7 @@ export function repairUntilResumed(
 /** Delay before the second repair attempt; each later attempt doubles it up to the cap. */
 export const SELF_REPAIR_BACKOFF_MS = 60_000
 
-/** Repairs a run may spend without landing a task before it waits for a person. */
+/** Repairs a run may spend without leaving fewer unfinished tasks before it waits for a person. */
 export const MAX_JUDGED_SELF_REPAIRS = 3
 
 /** Longest wait between repair attempts, so an outage is retried twice an hour. */

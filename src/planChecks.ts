@@ -108,6 +108,40 @@ function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
 }
 
 /**
+ * The final plan gates as they run: {@link integrationChecks} with every command
+ * run once. Packets of one plan often share a proof (the formatter, the
+ * repo-wide check, a budget test several tasks re-prove), and on one tree one
+ * command with the same inputs, setup, fix and deadline proves one thing, so
+ * the first declaration runs, in its place, and stands for the rest. Each
+ * repeat it dropped is named with the gate that stands for it.
+ */
+function finalSweepChecks(
+  plan: Plan,
+  config: FactoryConfig,
+): { gates: Gate[]; repeats: { name: string; standsIn: string }[] } {
+  const first = new Map<string, string>()
+  const gates: Gate[] = []
+  const repeats: { name: string; standsIn: string }[] = []
+  for (const gate of integrationChecks(plan, config)) {
+    const key = JSON.stringify([
+      gate.command,
+      gate.inputs ?? [],
+      gate.setup ?? [],
+      gate.fix ?? "",
+      gate.timeoutMs ?? 0,
+    ])
+    const standsIn = first.get(key)
+    if (standsIn === undefined) {
+      first.set(key, gate.name)
+      gates.push(gate)
+    } else {
+      repeats.push({ name: gate.name, standsIn })
+    }
+  }
+  return { gates, repeats }
+}
+
+/**
  * The gates that judge the combined plan tree: every configured gate that is
  * not task-scoped, plus the plan's own approved checks. These are the
  * repo-wide gates; they judge the plan branch as a whole, never one task's
@@ -271,6 +305,7 @@ function verificationIssue(plan: Plan, config: FactoryConfig): string | undefine
 export {
   acceptanceChecks,
   architectTaskChecks,
+  finalSweepChecks,
   integrationChecks,
   parsePlanChecks,
   pendingTasks,

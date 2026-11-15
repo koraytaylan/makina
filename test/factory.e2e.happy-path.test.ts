@@ -62,12 +62,12 @@ test(
     expect(activity).toContainEqual(
       expect.stringContaining("all runnable tasks are landed; starting the final plan gates"),
     )
-    // The configured gate, the plan's integration check and both packet proofs,
-    // announced once rather than again by the phase change.
+    // The configured gate, the plan's integration check and both packet proofs are four
+    // declarations of two commands, announced once rather than again by the phase change.
     expect(activity.filter((entry) => GATE_COUNT_ANNOUNCEMENT.test(entry))).toEqual([
-      expect.stringContaining("running 4 approved gates"),
+      expect.stringContaining("running 2 approved gates (2 more repeat one of their commands)"),
     ])
-    expect(activity).toContainEqual(expect.stringContaining("Final plan gates passed: 4/4"))
+    expect(activity).toContainEqual(expect.stringContaining("Final plan gates passed: 2/2"))
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

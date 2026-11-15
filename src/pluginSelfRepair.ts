@@ -18,7 +18,7 @@ import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
   freshBudget,
   isFatalRunFault,
-  refillOnLanding,
+  refillOnProgress,
   repairUntilResumed,
   resumesDirectly,
   type SelfRepairAdmission,
@@ -58,7 +58,7 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
-    refillOnLanding(budget, await landedTasks(deps))
+    refillOnProgress(budget, await unfinishedTasks(deps))
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
@@ -74,10 +74,16 @@ function superviseRun(
   })
 }
 
-/** How many of the run's tasks have landed; an unreadable checkpoint counts none. */
-async function landedTasks(deps: RunDependencies): Promise<number> {
+/**
+ * How many of the failed run's tasks have not landed; an unreadable checkpoint
+ * shows no progress, so it counts as every task possible.
+ */
+async function unfinishedTasks(deps: RunDependencies): Promise<number> {
   const checkpoint = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
-  return Object.values(checkpoint?.tasks ?? {}).filter(({ stage }) => stage === "done").length
+  if (checkpoint === undefined) {
+    return Number.POSITIVE_INFINITY
+  }
+  return Object.values(checkpoint.tasks).filter(({ stage }) => stage !== "done").length
 }
 
 /**

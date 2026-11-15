@@ -5,20 +5,25 @@ import {
   sameCheckout,
 } from "./checkoutSnapshot.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import { integrationGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
 import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
+import type { GateResult } from "./gateResult.ts"
+import { runGates } from "./gates.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
-import { integrationChecks } from "./planChecks.ts"
+import { finalSweepChecks } from "./planChecks.ts"
 import { formatDuration } from "./progress.ts"
+import { mapSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import type { Gate } from "./types.ts"
 
 /**
  * Judge the plan tier once on the combined plan tree: the repo-wide gates run
@@ -36,13 +41,18 @@ async function runFinalGates(
   integrationWorktree: string,
 ): Promise<IntegrationOutcome> {
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
-  const gates = integrationChecks(deps.plan, deps.config)
+  const { gates, repeats } = finalSweepChecks(deps.plan, deps.config)
+  if (repeats.length > 0) {
+    deps.log(
+      `final plan gates: ${countOf(repeats.length, "repeated check")} run once, with the first check of the same command: ${repeats.map((repeat) => `${repeat.name} (${repeat.standsIn})`).join(", ")}`,
+    )
+  }
   const started = Date.now()
   reportTaskStage(deps, INTEGRATION_CARD, "gates")
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Final plan gates: running ${gates.length} approved gates on the combined plan tree before landing.`,
+    `Final plan gates: running ${gates.length} approved gates${repeatNote(repeats.length)} on the combined plan tree before landing.`,
     { stage: "gate" },
   )
   await publishProgress(deps, {
@@ -53,7 +63,7 @@ async function runFinalGates(
     startedAt: started,
   })
   let pass: CheckoutState | undefined
-  const { results } = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
+  const sweep = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
     signal: deps.signal,
     onProgress: integrationGateReporter(deps, started),
     rejectCheckoutChanges: true,
@@ -62,6 +72,10 @@ async function runFinalGates(
       pass = await checkoutState(integrationWorktree)
     },
     settleFixes: (fixes) => commitGateFixes(deps, integrationWorktree, fixes),
+  })
+  const { results, unstable } = await confirmFailures(deps, gates, sweep.results, {
+    integrationWorktree,
+    pass,
   })
   const failures = results.flatMap((result, index) => {
     if (result.passed) {
@@ -76,12 +90,76 @@ async function runFinalGates(
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Final plan gates passed: ${gates.length}/${gates.length} in ${formatDuration(Date.now() - started)}; landing the plan.`,
+    `Final plan gates passed: ${gates.length}/${gates.length} in ${formatDuration(Date.now() - started)}; landing the plan.${unstableNote(unstable)}`,
     { stage: "gate", passed: true },
   )
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`final plan gates passed (${gates.length}/${gates.length}); landing the plan.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/** What the sweep's announcement says about checks that run with another check; empty when none do. */
+function repeatNote(repeats: number): string {
+  if (repeats === 0) {
+    return ""
+  }
+  return ` (${repeats} more repeat one of their commands)`
+}
+
+/** What a passing sweep says about gates that only passed when run again; empty when none did. */
+function unstableNote(unstable: readonly string[]): string {
+  if (unstable.length === 0) {
+    return ""
+  }
+  return ` Not deterministic (failed once, passed when run again on the same tree): ${unstable.join(", ")}.`
+}
+
+/**
+ * Run every gate whose own command failed once more on the unchanged tree. A
+ * failure that repeats stands; a gate that passes the second time proved the
+ * tree can pass, so it counts as passed and is named as unstable, never
+ * silently. Nothing is confirmed on a tree that is no longer the one the pass
+ * judged (a host-detected violation, or a refused fix's leftovers), and a
+ * timeout or a failed setup is never run again.
+ */
+async function confirmFailures(
+  deps: FactoryDeps,
+  gates: readonly Gate[],
+  results: GateResult[],
+  checkout: { integrationWorktree: string; pass: CheckoutState | undefined },
+): Promise<{ results: GateResult[]; unstable: string[] }> {
+  const { integrationWorktree, pass } = checkout
+  const unstable: string[] = []
+  const judged = pass !== undefined && sameCheckout(pass, await checkoutState(integrationWorktree))
+  if (!judged || results.some((result) => result.violation)) {
+    return { results, unstable }
+  }
+  const confirmed = await mapSequentially(results, async (result, index) => {
+    const gate = gates[index]
+    if (gate === undefined || result.passed || result.preparation || result.timedOut) {
+      return result
+    }
+    deps.log(`gate '${gate.name}': failed; running it once more to confirm the failure`)
+    const [again] = await runGates([gate], integrationWorktree, deps.log, {
+      signal: deps.signal,
+      rejectCheckoutChanges: true,
+    })
+    if (!again?.passed) {
+      return {
+        ...result,
+        output: `${result.output}\nThe host ran this gate a second time on the same tree and it failed again.`,
+      }
+    }
+    deps.log(
+      `gate '${gate.name}': passed when run again on the same tree; its proof is not deterministic`,
+    )
+    unstable.push(gate.name)
+    return {
+      ...again,
+      output: `${again.output}\nThis gate failed once and passed when the host ran it again on the same tree.`,
+    }
+  })
+  return { results: confirmed, unstable }
 }
 
 /**

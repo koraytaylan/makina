@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import {
+  freshBudget,
   isFatalRunFault,
   isRoleDeliveryFailure,
   MAX_JUDGED_SELF_REPAIRS,
   MAX_SELF_REPAIR_BACKOFF_MS,
-  refillOnLanding,
+  refillOnProgress,
   repairUntilResumed,
   resumesDirectly,
   SELF_REPAIR_BACKOFF_MS,
@@ -13,6 +14,7 @@ import {
   type SelfRepairOptions,
   selfRepairInstructions,
 } from "../src/selfRepair.ts"
+import { mapSequentially } from "../src/sequential.ts"
 import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
 import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
 import { SessionTransportError } from "../src/sessionTransportError.ts"
@@ -193,7 +195,7 @@ test("a repair lost to a delivery failure spends nothing, so an outage is waited
 })
 
 test("a supervisor's budget carries over: a repaired run that fails again spends the same repairs", async () => {
-  const budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, landed: 0 }
+  const budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, remaining: 0 }
   const resumed = Promise.resolve("done")
   const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: resumed }] })
   loop.options.budget = budget
@@ -205,12 +207,16 @@ test("a supervisor's budget carries over: a repaired run that fails again spends
   expect(next.requests).toHaveLength(0)
 })
 
-test("only a newly landed task refills a spent budget", () => {
-  const budget = { judged: MAX_JUDGED_SELF_REPAIRS, landed: 1 }
-  refillOnLanding(budget, 1)
-  expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS)
-  refillOnLanding(budget, budget.landed + 1)
-  expect(budget.judged).toBe(0)
+test("a gate that fails after every repair, with every task landed each time, is repaired three times, then waits for a person", async () => {
+  const budget = freshBudget()
+  const failures = Array.from({ length: MAX_JUDGED_SELF_REPAIRS + 1 }, () => 0)
+  const repaired = await mapSequentially(failures, async (unfinished) => {
+    refillOnProgress(budget, unfinished)
+    const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: Promise.resolve("") }] })
+    loop.options.budget = budget
+    return "outcome" in ((await repairUntilResumed(loop.options)) ?? {})
+  })
+  expect(repaired).toEqual([true, true, true, false])
 })
 
 test("only the latest repair attempts are quoted, numbered by their place in the history", () => {
