@@ -7,6 +7,11 @@ a discovery architect to propose one or more plans; meaningful choices return
 to the user, otherwise authoring proceeds automatically.
 Per-plan architects delegate individual task packets to reviewer-role authors,
 then independent architects review each plan and the high-level integration.
+The integration review also receives, computed by the host from the plans' own
+records, every execution witness source of the batch that a pending task of
+another plan changes: such a witness pins a fact about a file an earlier plan
+will have rewritten by the time its plan starts, so the reviewer judges each one
+before approval instead of the plan's start being refused and repaired later.
 All plans are incrementally committed on an isolated `plans/<slug>` branch;
 `/makina` browses that batch in the dashboard, and
 `/makina-approve` squash-merges it into the configured base branch,

@@ -250,8 +250,10 @@ function planningReviewPrompt(
     choice2 = "Initial independent review of this scope."
   }
   let choice3: string
-  if (evidence) {
+  if (evidence && plan) {
     choice3 = `Host execution evidence (actual output of the approved witnesses, to audit against source):\n${evidence}`
+  } else if (evidence) {
+    choice3 = `Host evidence:\n${evidence}`
   } else {
     choice3 = ""
   }

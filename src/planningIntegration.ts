@@ -1,6 +1,7 @@
 /** Whole-plan integration review rounds: affected plans are re-authored until the review converges or its budget is exhausted. */
 import { revParse } from "./gitRepository.ts"
 import type { PlanningFinding } from "./planningFindings.ts"
+import { pinnedSourceEvidence } from "./planningOverlap.ts"
 import { authorPlan } from "./planningPass.ts"
 import { review } from "./planningReview.ts"
 import type { PlanningState } from "./planningState.ts"
@@ -45,6 +46,10 @@ async function integration(
   }
   const findings = await review(state, parent, run, {
     feedback: choice2,
+    evidence: await pinnedSourceEvidence(
+      run.record.directory,
+      run.record.plans.map((plan) => plan.slug),
+    ),
   })
   if ((await revParse(run.record.directory, "HEAD")) !== head) {
     throw new Error("planning branch changed during integration review")
