@@ -3,6 +3,7 @@ import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
+  MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
   scopeReceipt,
   scopeReceiptInstructions,
@@ -50,7 +51,7 @@ test("a small change in several files is one scope, not one per file", () => {
 })
 
 /** The changed lines a large change holds. */
-const LARGE_CHANGE_LINES = 150
+const LARGE_CHANGE_LINES = MAX_SCOPE_CHANGED_LINES * 2 + MAX_SCOPE_CHANGED_LINES / 2
 
 test("a large change is split into bounded scopes, each with its own range", () => {
   const lines = Array.from({ length: LARGE_CHANGE_LINES }, (_unused, index) => `line ${index + 1}`)
@@ -58,7 +59,7 @@ test("a large change is split into bounded scopes, each with its own range", () 
   expect(scopes.length).toBeGreaterThan(1)
   expect(scopes.map((scope) => scope.id)).toEqual(scopes.map((_scope, index) => `S${index + 1}`))
   for (const scope of scopes) {
-    expect(scope.material.length).toBeLessThanOrEqual(60)
+    expect(scope.material.length).toBeLessThanOrEqual(MAX_SCOPE_CHANGED_LINES)
     expect(scopeDescription(scope)).toContain("docs/a.md")
   }
   // Every changed line is in exactly one scope.

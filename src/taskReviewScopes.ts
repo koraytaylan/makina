@@ -8,8 +8,10 @@ import type { Finding } from "./types.ts"
 /**
  * Changed lines one scope holds. A scope small enough to judge exhaustively is the point: a reviewer
  * that sees a whole large diff reports the sites it happens to notice, and the class stays open.
+ * Every scope is a fresh reviewer that reads the whole packet first, so the bound is also what a
+ * review costs: at 60 lines three days of runs started 1,421 reviewers for 141 developer turns.
  */
-const MAX_SCOPE_CHANGED_LINES = 60
+const MAX_SCOPE_CHANGED_LINES = 120
 
 /** One changed line: the file it is in, its new-file line number, and the row a reviewer reads. */
 interface ChangedRow {

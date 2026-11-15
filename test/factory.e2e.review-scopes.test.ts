@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { requestStop } from "../src/checkpointStop.ts"
-import { CROSS_CUTTING_SCOPE_ID } from "../src/taskReviewScopes.ts"
+import { CROSS_CUTTING_SCOPE_ID, MAX_SCOPE_CHANGED_LINES } from "../src/taskReviewScopes.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -21,8 +21,8 @@ const STOP_AFTER_SCOPES = 3
 /** How long the stop waits for the in-flight reviewer to be interrupted. */
 const INTERRUPT_WAIT = { attempts: 200, intervalMs: 5 }
 
-/** Changed lines one task's change holds, enough for the host to judge it in bounded scopes. */
-const CHANGED_LINES = 150
+/** Changed lines one task's change holds: two full scopes and half of a third. */
+const CHANGED_LINES = MAX_SCOPE_CHANGED_LINES * 2 + MAX_SCOPE_CHANGED_LINES / 2
 
 /** The scope id a review packet names, so the reply can be matched to the scope it judged. */
 const SCOPE_ID = /"review_id": "([^"]+)"/u
