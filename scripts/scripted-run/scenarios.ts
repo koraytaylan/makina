@@ -63,14 +63,24 @@ function deployedSnapshot(): string {
   return join(SNAPSHOT_ROOT, hash)
 }
 
+/** What a run changes about the ordinary one: the plugin it loads and the fixture's settings. */
+interface RunSetup {
+  /** The plugin folders the session loads in place of the deployed snapshot. */
+  pluginDirectories?: readonly string[]
+  /** Adjusts the rebuilt fixture repository before the session starts. */
+  configure?: (repo: string) => Promise<void>
+}
+
 /** Starts one live session on a rebuilt fixture and asks it to implement the plan. */
 async function openRun(
   root: string,
   tag: string,
   probes: readonly BashProbe[] | ScriptChooser,
-  pluginDirectories?: readonly string[],
+  setup: RunSetup = {},
 ): Promise<OpenRun> {
+  const { pluginDirectories } = setup
   const repo = await rebuildFixture(root)
+  await setup.configure?.(repo)
   const model = startScriptedModel(chooserOf(probes))
   const session = new LiveSession({ root, modelUrl: model.url, tag, pluginDirectories }, repo)
   await session.start()
@@ -128,7 +138,7 @@ async function runPlan(
   probes: readonly BashProbe[],
   pluginDirectories?: readonly string[],
 ): Promise<{ model: ScriptedModel; failures: string[] }> {
-  const open = await openRun(root, tag, probes, pluginDirectories)
+  const open = await openRun(root, tag, probes, { pluginDirectories })
   return { model: open.model, failures: await finishRun(open) }
 }
 
@@ -274,5 +284,5 @@ async function brokenHook(root: string): Promise<string[]> {
   return failures
 }
 
-export type { OpenRun, Scenario }
+export type { OpenRun, RunSetup, Scenario }
 export { brokenHook, finishRun, openRun, refusals }
