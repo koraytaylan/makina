@@ -516,7 +516,9 @@ reviewers must check these manually:
   that was already red before the task is a plan-level fact the plan's
   repo-wide gates record at the plan tier, never a task finding. A timeout, a
   failed setup or a host-detected violation is never a gate's own verdict.
-- In the final plan gates one command runs once: a check that repeats an
+- The final plan gates run the plan tier alone: a task's own checks and the
+  task-scoped gates passed in its sweep before it landed and never run again.
+  In the final plan gates one command runs once: a check that repeats an
   earlier check's command, inputs, setup, fix and deadline is that check, and
   the log names every repeat. A gate whose own command failed there is run once
   more on the unchanged tree before the plan fails; only a failure that repeats

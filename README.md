@@ -384,7 +384,8 @@ ran. Any difference, a new commit included, proves readiness again; a failed
 proof is never reused, and nothing is kept across a restart.
 Each task is accepted by its own gates and independent review before it lands on
 the plan branch, so the plan branch always holds only accepted work. After the last
-task lands, the host runs the plan-tier gates once on the combined plan tree; a
+task lands, the host runs the plan-tier gates once on the combined plan tree; no
+task's own checks run again there, since each passed them before it landed. A
 failure fails the plan closed and nothing is merged to the base branch. There is
 no integration review, fix pass or plan-record amendment at the plan level.
 A developer's `FAILED` report, repeated/deadline task-gate failures and
@@ -1280,8 +1281,8 @@ These immutable approved commands use the same `name`, `command`, `timeout_ms`
 and optional complete `inputs` contract as configured gates; conflicting names,
 invalid scopes and no-op packet checks fail closed, and worker-supplied command
 text never grants authority; task-local names may repeat across packets.
-The host supplies their actual checkout-bound output to task review and reruns
-packet proofs with the group checks on the combined integration tree.
+The host supplies their actual checkout-bound output to task review; a packet
+proof runs only in its own task's sweep and never again in the final plan gates.
 
 `toolchains` lists every program the plan's checks, setup, witnesses and
 architect diagnostics run from a shell. Planning authors discover it from the
@@ -1616,13 +1617,16 @@ and may not even be callable).
   another process holds the plan checkout's index lock for a moment, is tried
   again up to 3 times after a short wait and spends no merge attempt; a merge
   that is still refused fails the task with Git's own message.
-- **Final plan gates**: after the last task lands, the plan-tier gates run once on the
-  combined plan tree. A failed gate does not end the sweep (only a gate that changed
+- **Final plan gates**: after the last task lands, the plan-tier gates (the configured
+  gates without `scope = "task"` and the plan's own `checks`) run once on the combined
+  plan tree. A task's own checks and the task-scoped gates are not run again: each task
+  passed them in its own sweep before it landed. A plan that declares no plan-tier gate
+  lands without a sweep, and the conversation is told so. A failed gate does not end the sweep (only a gate that changed
   the checkout does), so the failure names every failing gate and quotes the bounded
   output of the first three, which the automatic repair receives with the blocker. A
   failed gate that declares a `fix` is corrected by the host first and the sweep runs
   again on the committed result (see [Gate fixes](#gate-fixes)). One command runs once
-  in the sweep: a packet check that repeats another check's command, inputs, setup,
+  in the sweep: a plan-tier gate that repeats another check's command, inputs, setup,
   fix and deadline runs with the first one, and the log names each repeat. A gate
   that still fails is run a second time on the unchanged tree before the plan fails:
   a failure that repeats stands and says so, and a gate that passes the second time

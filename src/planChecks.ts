@@ -75,10 +75,11 @@ function taskChecks(task: Task, config: FactoryConfig): Gate[] {
 }
 
 /**
- * At integration run configured gates and all approved plan and task proofs
- * against the combined tree. Packet proofs keep only author-declared `inputs`:
- * a task's `touches` are mutation hints, not a dependency closure, so a proof
- * without a declared closure is never cached and reruns every round.
+ * Every configured gate and every approved plan and task proof, named for the
+ * combined tree: the catalog an integration-scoped architect may run by name.
+ * Packet proofs keep only author-declared `inputs`: a task's `touches` are
+ * mutation hints, not a dependency closure, so a proof without a declared
+ * closure is never cached and reruns every round.
  */
 function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
   // Task-local names may repeat with different commands; keep each command rather than aliasing it.
@@ -108,12 +109,13 @@ function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
 }
 
 /**
- * The final plan gates as they run: {@link integrationChecks} with every command
- * run once. Packets of one plan often share a proof (the formatter, the
- * repo-wide check, a budget test several tasks re-prove), and on one tree one
- * command with the same inputs, setup, fix and deadline proves one thing, so
- * the first declaration runs, in its place, and stands for the rest. Each
- * repeat it dropped is named with the gate that stands for it.
+ * The final plan gates as they run: the plan tier alone, with the plan's setup
+ * checks, and every command run once. A task's own checks and the configured
+ * task-scoped gates already passed in that task's sweep before it landed, so
+ * they never run again here. On one tree one command with the same inputs,
+ * setup, fix and deadline proves one thing, so the first declaration runs, in
+ * its place, and stands for the rest. Each repeat it dropped is named with the
+ * gate that stands for it.
  */
 function finalSweepChecks(
   plan: Plan,
@@ -122,7 +124,7 @@ function finalSweepChecks(
   const first = new Map<string, string>()
   const gates: Gate[] = []
   const repeats: { name: string; standsIn: string }[] = []
-  for (const gate of integrationChecks(plan, config)) {
+  for (const gate of withSetup(planTierDeclarations(plan, config), plan.setupChecks)) {
     const key = JSON.stringify([
       gate.command,
       gate.inputs ?? [],
@@ -149,12 +151,15 @@ function finalSweepChecks(
  * branch lives. The plan's own setup checks are applied where the tier runs.
  */
 function planScopedChecks(plan: Plan, config: FactoryConfig): Gate[] {
-  return dedupePlanTier(
-    mergeChecks(
-      config.gates.filter((gate) => gate.scope !== "task"),
-      plan.checks ?? [],
-      FACTORY_CONFIGURATION,
-    ),
+  return dedupePlanTier(planTierDeclarations(plan, config))
+}
+
+/** The plan tier as declared: the configured gates that are not task-scoped, then the plan's own checks. */
+function planTierDeclarations(plan: Plan, config: FactoryConfig): Gate[] {
+  return mergeChecks(
+    config.gates.filter((gate) => gate.scope !== "task"),
+    plan.checks ?? [],
+    FACTORY_CONFIGURATION,
   )
 }
 

@@ -25,16 +25,6 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Gate } from "./types.ts"
 
-/**
- * Judge the plan tier once on the combined plan tree: the repo-wide gates run
- * on the plan checkout, and any failure fails the plan closed. The sweep keeps
- * going past a failed gate, so one failure names every failing gate for the
- * repair that follows. Every task was already accepted against its own gates
- * when it landed on the plan branch. A failed gate's approved fix is applied
- * and committed by the host, and the whole sweep then judges the fixed tree
- * from its first gate.
- * @returns The plan-branch head that completion records and landing use.
- */
 /** Announce, then settle, the plan record against the integration checkout before the final gates. */
 async function checkFinalPlanRecord(
   deps: FactoryDeps,
@@ -50,6 +40,16 @@ async function checkFinalPlanRecord(
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
 }
 
+/**
+ * Judge the plan tier once on the combined plan tree: the repo-wide gates and
+ * the plan's own checks run on the plan checkout, and any failure fails the
+ * plan closed. No task's own checks run here: every task already passed them
+ * in its own sweep before it landed on the plan branch. The sweep keeps going
+ * past a failed gate, so one failure names every failing gate for the repair
+ * that follows. A failed gate's approved fix is applied and committed by the
+ * host, and the whole sweep then judges the fixed tree from its first gate.
+ * @returns The plan-branch head that completion records and landing use.
+ */
 async function runFinalGates(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
@@ -57,6 +57,9 @@ async function runFinalGates(
 ): Promise<IntegrationOutcome> {
   await checkFinalPlanRecord(deps, checkpoint, integrationWorktree)
   const { gates, repeats } = finalSweepChecks(deps.plan, deps.config)
+  if (gates.length === 0) {
+    return landWithoutPlanTier(deps, integrationWorktree)
+  }
   if (repeats.length > 0) {
     deps.log(
       `final plan gates: ${countOf(repeats.length, "repeated check")} run once, with the first check of the same command: ${repeats.map((repeat) => `${repeat.name} (${repeat.standsIn})`).join(", ")}`,
@@ -112,6 +115,21 @@ async function runFinalGates(
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`final plan gates passed (${gates.length}/${gates.length}); landing the plan.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/** Accept a plan that declares no plan-tier gate: every task passed its own gates, so nothing runs. */
+async function landWithoutPlanTier(
+  deps: FactoryDeps,
+  integrationWorktree: string,
+): Promise<IntegrationOutcome> {
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    "Final plan gates: the plan declares no repo-wide gate; every task passed its own gates, so landing the plan.",
+    { stage: "gate", passed: true },
+  )
+  deps.log("final plan gates: no plan-tier gate is declared; landing the plan.")
+  return { ok: true, plan: deps.plan, head: await revParse(integrationWorktree, "HEAD") }
 }
 
 /**

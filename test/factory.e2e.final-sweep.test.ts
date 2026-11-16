@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test"
+import { readFile, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
+import { loadPlan } from "../src/plan.ts"
 import { finalSweepChecks } from "../src/planChecks.ts"
+import { sh } from "./execution.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks, roots } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
+
+/** The plan's own `checks` line in the fixture's PLAN.md frontmatter. */
+const PLAN_CHECKS_LINE = /^checks: .*\n/mu
 
 /** A deadline a sleeping gate cannot meet. */
 const SHORT_TIMEOUT_MS = 50
@@ -79,37 +86,73 @@ test(
 )
 
 test(
-  "packet checks that repeat one command run once in the final sweep, and the log names each repeat",
+  "the final sweep runs only the plan tier: no task's own checks or task-scoped gates run again after the task landed",
   async () => {
-    const h = await harness("final-gate-repeats-command", "true", {
+    const h = await harness("final-gate-plan-tier-only", "true", {
       develop: DEVELOP,
       review: ACCEPT,
     })
-    const { gates, repeats } = finalSweepChecks(h.plan, h.config)
-    // Both packets and the plan itself prove `git diff --check`: one command, three declarations.
-    expect(repeats.map((repeat) => repeat.name)).toContain("add-negate-function/whitespace")
-    expect(new Set(gates.map((gate) => gate.command)).size).toBe(gates.length)
+    const { gates } = finalSweepChecks(h.plan, h.config)
+    expect(gates.map((gate) => gate.name)).toEqual(["integration-whitespace"])
     expect(await h.run()).toStartWith("completed:")
-    for (const gate of gates) {
-      expect(runs(h.logs, gate.name)).toBe(1)
+    expect(runs(h.logs, "integration-whitespace")).toBe(1)
+    // The task tier passed in each task's own sweep before it landed.
+    expect(h.logs.some((line) => line.includes("gate 'unit': started"))).toBe(true)
+    for (const name of ["unit", "whitespace"]) {
+      expect(runs(h.logs, name)).toBe(0)
     }
-    for (const repeat of repeats) {
-      expect(runs(h.logs, repeat.name)).toBe(0)
-      expect(finalSweep(h.logs).join("\n")).toContain(`${repeat.name} (${repeat.standsIn})`)
-    }
+    expect(finalSweep(h.logs).join("\n")).not.toContain("/whitespace")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "a failed gate that stood for another check of the same command names it in the failure",
+  "a plan with no plan-tier gate lands after its tasks without a final sweep, and says so",
+  async () => {
+    const h = await harness("final-gate-empty-tier", "true", { develop: DEVELOP, review: ACCEPT })
+    // With no plan check to execute, the integration witness cites a pinned source instead.
+    const planFile = join(h.root, h.plan.relPath, "PLAN.md")
+    const text = await readFile(planFile, "utf8")
+    await writeFile(
+      planFile,
+      text
+        .replace(PLAN_CHECKS_LINE, "")
+        .replace(
+          'role: architect, command: "git diff --check"}',
+          'role: architect, command: "git diff --check", constraints: [{task: "$integration", name: readme, sources: [README.md], checks: [{name: readme-proof, command: "git diff --check"}]}]}',
+        ),
+    )
+    await sh(h.root, "git commit -qam 'chore: drop the plan check'")
+    // The run reads this plan object, so it takes the committed record in place.
+    Object.assign(h.plan, {
+      checks: undefined,
+      ...(await loadPlan(dirname(planFile))),
+      relPath: h.plan.relPath,
+    })
+    expect(finalSweepChecks(h.plan, h.config).gates).toEqual([])
+    expect(await h.run()).toStartWith("completed:")
+    expect(finalSweep(h.logs).filter((line) => line.includes("': started"))).toEqual([])
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("final plan gates: no plan-tier gate is declared; landing the plan."),
+    )
+    expect(JSON.stringify(h.api.activity)).toContain("the plan declares no repo-wide gate")
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "plan-tier gates that repeat one command run once in the final sweep, and a failure names the check it stood for",
   async () => {
     const h = await harness("final-gate-stands-for", "true", { develop: DEVELOP, review: ACCEPT })
-    // Passes in every task's worktree and fails only in the plan checkout.
-    const command = 'case "$PWD" in */wt/plan) exit 1 ;; esac'
-    h.config.gates.push({ name: "late", scope: "task", command }, { name: "budget", command })
+    const command = "echo measured-over-budget; exit 1"
+    h.config.gates.push({ name: "late", command }, { name: "budget", command })
+    expect(finalSweepChecks(h.plan, h.config).repeats).toEqual([
+      { name: "budget", standsIn: "late" },
+    ])
     const report = await h.run()
     expect(report).toContain("final plan gate late (also the check budget) failed")
+    expect(finalSweep(h.logs).join("\n")).toContain("budget (late)")
     expect(runs(h.logs, "budget")).toBe(0)
   },
   FACTORY_TEST_TIMEOUT_MS,
