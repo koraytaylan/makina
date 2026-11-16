@@ -5,6 +5,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { runExecutionChecks } from "./executionWitness.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { isAbsentPathError } from "./fsPath.ts"
+import { gateProgressLine } from "./gateRun.ts"
 import { checkoutAt } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
@@ -128,7 +129,18 @@ async function approvalPreflight(
     log(`approval proof ${index + 1}/${record.plans.length}: ${brief.slug}`)
     progress(`Proving plan ${index + 1} of ${record.plans.length}: ${brief.slug}`)
     const plan = await loadPlan(planDirPath(directory, brief.slug))
-    await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: true, signal })
+    // Gate start and exit lines reach the conversation too; every other line stays in the log.
+    const gateLog = (message: string): void => {
+      log(message)
+      const line = gateProgressLine(message)
+      if (line !== undefined) {
+        progress(line)
+      }
+    }
+    await proveApprovalReadiness(directory, plan, gateLog, {
+      requireExecutionChecks: true,
+      signal,
+    })
   })
 }
 
