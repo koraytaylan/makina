@@ -66,6 +66,9 @@ async function endRole(state: AgentState, role: RoleSession, signal?: AbortSigna
   if (pending !== undefined && signal !== undefined) {
     await unlessAborted(pending.settled, signal)
   }
+  if (pending !== undefined) {
+    state.options.notify("Waiting for a starting role's agent to settle before stopping it.")
+  }
   await pending?.settled
   await stopRunning(state, role, signal)
 }
@@ -150,6 +153,9 @@ async function sweepAgents(state: AgentState, signal: AbortSignal): Promise<bool
     const orphans = answer.agents.filter(
       ({ id, status }) => !(ENDED_AGENT_STATUSES.has(status) || state.live.has(id)),
     )
+    if (orphans.length > 0) {
+      state.options.notify(`Stopping ${orphans.length} role agent(s) left by an earlier engine.`)
+    }
     await forEachSequentially(orphans, ({ id }) => stopAgent(state, id, signal))
     await pruneBindings(state.options.stateRoot)
     return true

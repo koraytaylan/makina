@@ -45,6 +45,7 @@ import {
 } from "./roleSession.ts"
 import { failSession } from "./roleSessionRecords.ts"
 import { sendControl, settlesWithin } from "./roleSessionWrites.ts"
+import { recordRunEvent } from "./runEvents.ts"
 
 /** The variable that turns the CLI's auto memory off for a role process, and its value to set it to. */
 const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
@@ -94,6 +95,7 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
     throw new Error(asRefusal(exitedBefore(session, session.exitRecord, "its start completed")))
   }
   trackRoleProcess(handle)
+  recordRunEvent("Waiting for the role process to answer its initialize handshake.")
   const response = await sendControl(
     session,
     { subtype: "initialize" },
@@ -162,6 +164,7 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
   await readRoleRecord(spec)
   assertRoleNotLive(spec.sessionId)
   // A record another live engine supervises is left untouched, so this start must not run beside it.
+  recordRunEvent("Checking the role's previous process record before starting it.")
   if ((await reapRecordedRoleProcess(spec.stateDir)) === "owned") {
     throw new Error(
       asRefusal(

@@ -222,6 +222,7 @@ function createRoleAgents(options: RoleAgentOptions): RoleAgents {
     live: new Map(),
     started: new Set(),
     spawnInOrder: createSerializer(),
+    launchesPending: 0,
     prove: createHostProof({
       ask: (payload, signal) => askMod(state, payload, signal),
       notify: options.notify,

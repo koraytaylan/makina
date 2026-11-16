@@ -43,6 +43,7 @@ import {
   type RoleCredentials,
 } from "./roleRegistry.ts"
 import { removeOrphanState } from "./roleStateOwner.ts"
+import { recordRunEvent } from "./runEvents.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { type RouterContext, serverRouter } from "./toolRouter.ts"
@@ -215,6 +216,7 @@ async function loadEngine(
 ): Promise<LoadedEngine> {
   try {
     if (deps.roleStateRoot !== undefined) {
+      recordRunEvent("Reaping role processes left by an earlier engine.")
       await reapOrphanRoles(deps.roleStateRoot)
     }
     const parts = deps.createHost(config)

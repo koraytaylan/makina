@@ -5,6 +5,7 @@
 
 import { failStartedRole, watchExit } from "./roleProcessClose.ts"
 import { type LiveRole, launchRole, type SupervisorState } from "./roleSupervisorState.ts"
+import { recordRunEvent } from "./runEvents.ts"
 
 /** Restarts a role may spend, each with the same spec (the driver resumes), after an unexpected exit. */
 const MAX_ROLE_RESTARTS = 3
@@ -26,6 +27,9 @@ async function superviseRole(role: LiveRole, state: SupervisorState): Promise<vo
     return
   }
   role.restarts += 1
+  recordRunEvent(
+    `Restarting role ${sessionId} after its process exited (${role.restarts} of ${MAX_ROLE_RESTARTS}).`,
+  )
   // A restart has no caller to cancel it; closing the role cancels it instead.
   const restart = launchRole(options, records, role.spec, role.cancel.signal)
   role.launch = restart

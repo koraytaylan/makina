@@ -56,6 +56,7 @@ import { panePlansReply } from "./panePlans.ts"
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
 import { runRetryTask } from "./retryTaskCommand.ts"
+import { recordRunEvent } from "./runEvents.ts"
 import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
 import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
@@ -76,6 +77,7 @@ function folderOrUndefined(folder: string): string | undefined {
  */
 async function runInit(args: string, context: CommandContext): Promise<string> {
   const folder = args.trim()
+  recordRunEvent("Initializing makina: creating the plan scaffold and its initial commit.")
   const { directory, report } = await initializeMakina(
     context.projectDir,
     folderOrUndefined(folder),

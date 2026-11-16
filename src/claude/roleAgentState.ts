@@ -81,6 +81,8 @@ interface AgentState {
   readonly started: Set<RoleSession>
   /** One spawn at a time waits for a slot, in the order they came. */
   readonly spawnInOrder: ReturnType<typeof createSerializer>
+  /** Launches accepted into `spawnInOrder` that have not finished; above one, a launch is queued. */
+  launchesPending: number
   /** Proves the host build before a first spawn. */
   prove: ReturnType<typeof createHostProof>
   /** The person was told a stop of the session is holding roles back. */

@@ -163,7 +163,8 @@ test("a stray agent that cannot be confirmed stopped keeps every resume marker",
     await within(running, WAIT_LABEL)
   })
   expect(readAutoResumeMarker(root, slug)).toBeDefined()
-  expect(calls).toEqual([])
+  // The only synthetic host call on load is the notice that the interrupted-run scan shows.
+  expect(calls.filter((call) => call !== "synthetic")).toEqual([])
 })
 
 test("a run stopped under the old system, with a process coordinator, a failed task and a stop marker, is not adopted", async () => {
@@ -205,7 +206,8 @@ test("a run stopped under the old system, with a process coordinator, a failed t
     controller.abort()
     await within(running, WAIT_LABEL)
   })
-  expect(calls).toEqual([])
+  // The only synthetic host call on load is the notice that the interrupted-run scan shows.
+  expect(calls.filter((call) => call !== "synthetic")).toEqual([])
   expect(readAutoResumeMarker(root, slug)).toBeUndefined()
   expect(await stopRequested(root, slug)).toBeTruthy()
   const kept = await loadCheckpoint(root, slug)

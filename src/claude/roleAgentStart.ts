@@ -9,7 +9,6 @@ import { rm } from "node:fs/promises"
 import { roleSpawnDescription } from "../../claude-guard/hooks/guardSupport.ts"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { failAfterCleanup } from "../dispose.ts"
-import { noop } from "../noop.ts"
 import { abortableDelay } from "../pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import {
@@ -165,9 +164,13 @@ async function launchAgent(
     resolve: request,
     reject: withdraw,
   } = Promise.withResolvers<RoleSpawnRequest>()
+  state.launchesPending += 1
+  if (state.launchesPending > 1) {
+    state.options.notify(`Queuing the launch of role ${role.sessionId} behind earlier role starts.`)
+  }
   const spawned = state.spawnInOrder(async () => spawnWhenFree(state, await requested, signal))
   // A launch that fails before its request withdraws it; the failure is its own, thrown below.
-  spawned.catch(noop)
+  spawned.then(launchFinished(state), launchFinished(state))
   try {
     const credential = options.credentials.add(role.sessionId)
     const prepared = await prepareRoleAgent(options, { ...start, credential }, signal).catch(
@@ -224,6 +227,13 @@ function sendTurn(
     agent.turns.push(turn)
     watchTurns(state)
   })
+}
+
+/** The settlement of one queued launch: it no longer waits behind any other. */
+function launchFinished(state: { launchesPending: number }): () => void {
+  return () => {
+    state.launchesPending -= 1
+  }
 }
 
 export { launchAgent, sendTurn }
