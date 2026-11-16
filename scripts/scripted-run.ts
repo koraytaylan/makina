@@ -10,6 +10,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { blockedFromPane } from "./scripted-run/blockedScenario.ts"
+import { planGateCorrected } from "./scripted-run/correctionScenario.ts"
 import { gateFixApplied } from "./scripted-run/gateFixScenario.ts"
 import { rejectedWorkResubmitted } from "./scripted-run/noProgressScenario.ts"
 import { openCodeRun } from "./scripted-run/openCodeScenario.ts"
@@ -27,6 +28,7 @@ const SCENARIOS: Record<string, Scenario> = {
   "retry-task": retryFromPane,
   "blocked-plan": blockedFromPane,
   "gate-fix": gateFixApplied,
+  "plan-gate-correction": planGateCorrected,
   "opencode-run": openCodeRun,
 }
 const DEFAULT_ROOT = join(homedir(), ".cache", "makina-port", "fixture-plan")

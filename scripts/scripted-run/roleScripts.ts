@@ -134,6 +134,7 @@ export {
   DEVELOPER_FAILURE,
   DEVELOPER_PACKET,
   developerReply,
+  FILE_PATH_KEY,
   fenced,
   INTEGRATION_ROLE,
   MAIN_ROLE,
