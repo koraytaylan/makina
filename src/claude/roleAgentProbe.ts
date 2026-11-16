@@ -15,7 +15,12 @@ import { refusal } from "./sessionErrors.ts"
 import type { RoleSession } from "./sessionState.ts"
 
 /** The releases the agent services were proven live on. */
-const PROVEN_HOST_RELEASES: ReadonlySet<string> = new Set(["2.1.318", "2.1.319"])
+const PROVEN_HOST_RELEASES: ReadonlySet<string> = new Set([
+  "2.1.318",
+  "2.1.319",
+  // Proven live: every start probe on this release refused the probe's out-of-checkout Read, as designed.
+  "2.1.325",
+])
 /** How long a probe's one turn may take. */
 const PROBE_TURN_MS = 180_000
 const PROBE_TITLE = "Makina start probe"

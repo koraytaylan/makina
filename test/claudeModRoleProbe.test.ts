@@ -46,5 +46,6 @@ test("the host's release is named, and null for a build that states none", async
       LIVE_SIGNAL,
     )
   expect(await release("2.1.319")).toEqual({ outcome: "host", release: "2.1.319" })
+  expect(await release("2.1.325")).toEqual({ outcome: "host", release: "2.1.325" })
   expect(await release()).toEqual({ outcome: "host", release: null })
 })
