@@ -11,10 +11,9 @@ import {
   roleSessionLossLabel,
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
-import type { GateProgress } from "./gateResult.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { repairResumeBlockers } from "./repairBlockers.ts"
-import { repairPassNote } from "./repairCard.ts"
+import { repairPassNote, repairProofReport } from "./repairCard.ts"
 import type { RepairDriverOptions } from "./repairDriverOptions.ts"
 import { openRepairJournal, type RepairJournalFile } from "./repairJournal.ts"
 import { RepairJournalError } from "./repairJournalError.ts"
@@ -257,8 +256,7 @@ class RepairDriver implements TaskDriver {
         {
           signal,
           modelGrammar: this.api.modelGrammar,
-          onProgress: (progress: GateProgress) =>
-            this.options.reportStage?.("proof", progress.gate.name),
+          onProgress: repairProofReport(this.api, this.options.parentId, this.options.reportStage),
         },
       )
       await this.note("host continuation proof passed")

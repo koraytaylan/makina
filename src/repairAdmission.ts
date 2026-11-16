@@ -2,8 +2,10 @@
 import { loadFactoryConfig } from "./config.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal } from "./errorMessage.ts"
+import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
+import { repairAdmissionReport } from "./repairCard.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { checkoutOf, type RepairRun } from "./repairRun.ts"
 import { namedRepairPlans, publishedRepairTargets, repairRequiredTargets } from "./repairTargets.ts"
@@ -22,11 +24,15 @@ async function admitRepairRun(
   deps: {
     readonly api: SessionApi
     readonly modelExists: ReadinessModelLookup
+    readonly onTaskStage?: (event: TaskStageEvent) => void
   },
   parentId: string,
   run: RepairRun,
 ): Promise<void> {
+  const report = repairAdmissionReport(deps, parentId, run)
+  await report("is loading the factory settings")
   const config = await loadFactoryConfig(run.root)
+  await report("is checking the architect model")
   // Review passes run on the architect model; the factory reviewer override does not apply.
   const models = await resolveRoleModels({
     api: deps.api,
@@ -40,8 +46,10 @@ async function admitRepairRun(
   const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
   try {
     if (run.scope) {
+      await report("is reading the plans it repairs")
       run.targets = await publishedRepairTargets(run.root, run.scope)
     } else {
+      await report("is resolving the repair's scope from its request")
       const draft = await draftRepairScope(run.root, instructions)
       if (draft && namedRepairPlans(instructions).length > 0) {
         throw new Error(
@@ -53,6 +61,7 @@ async function admitRepairRun(
       run.draft = draft?.record
       run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
     }
+    await report("is reading the plans' toolchains")
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)
   } catch (error) {
     throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)

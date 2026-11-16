@@ -1,7 +1,10 @@
 /** What a repair's stages show on the target plan's card. */
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { GateProgress } from "./gateResult.ts"
 import type { RepairModels } from "./repairRoles.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import type { SessionApi } from "./sessions.ts"
 import { REPAIR_CARD } from "./taskStages.ts"
 
 /** Reports one stage of a repair, with what the card says about it. */
@@ -13,23 +16,94 @@ function repairPassNote(pass: number, lastFailure?: string): string {
   return [`pass ${pass}`, cause].filter(Boolean).join(": ")
 }
 
+/**
+ * The plan whose card a repair reports on: its first target once admission has settled them,
+ * else the scope an automatic repair names. A chat repair's plan is unknown until admission.
+ */
+function repairCardPlan(run: {
+  readonly targets?: readonly string[]
+  readonly scope?: readonly string[]
+}): string | undefined {
+  return run.targets?.[0] ?? run.scope?.[0]
+}
+
 /** The stage report of a repair, on the card of its first target plan; a repair of a draft has none. */
 function repairStageReport(
   host: { readonly onTaskStage?: (event: TaskStageEvent) => void },
   run: {
     readonly root: string
-    readonly targets: readonly string[]
-    readonly models: RepairModels
+    readonly targets?: readonly string[]
+    readonly scope?: readonly string[]
+    readonly models?: RepairModels
   },
 ): RepairStageReport | undefined {
-  const [plan] = run.targets
+  const plan = repairCardPlan(run)
   const { onTaskStage } = host
   if (plan === undefined || onTaskStage === undefined) {
     return undefined
   }
-  const model = run.models.architect
+  const model = run.models?.architect
   return (stage, note) => {
     onTaskStage({ root: run.root, plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
+  }
+}
+
+/** The stage a repair's admission reports under: the card's first track cell, set-up. */
+const ADMISSION_STAGE = "setup"
+
+/**
+ * Show one admission step of a repair while it runs. Admission (settings, the model lookup,
+ * scope, toolchains) happens before the host's stage drive, so without this a repair card
+ * and its run show nothing for as long as those steps take. The step reaches the card of its
+ * plan when known and the conversation as a milestone either way.
+ */
+function repairAdmissionReport(
+  host: { readonly onTaskStage?: (event: TaskStageEvent) => void; readonly api: SessionApi },
+  parentId: string,
+  run: {
+    readonly root: string
+    readonly targets?: readonly string[]
+    readonly scope?: readonly string[]
+  },
+): (note: string) => Promise<void> {
+  const report = repairStageReport(host, run)
+  return async (note) => {
+    report?.(ADMISSION_STAGE, note)
+    await roleMilestone(host.api, parentId, `Repair ${note}.`, {
+      task: REPAIR_CARD,
+      stage: ADMISSION_STAGE,
+    })
+  }
+}
+
+/** How a proof command's progress reads: a setup step is being prepared, a gate is being run. */
+const PROOF_VERB: Readonly<Record<GateProgress["phase"], string>> = {
+  setup: "preparing",
+  gate: "running",
+}
+
+/**
+ * The report of one host continuation proof command as it starts: its step and exact command on
+ * the repair card, and the same line in the main chat, awaited so the report precedes the command.
+ */
+function repairProofReport(
+  api: SessionApi,
+  parentId: string,
+  report: RepairStageReport | undefined,
+): (progress: GateProgress) => Promise<void> {
+  return async (progress) => {
+    const step = `${PROOF_VERB[progress.phase]} ${progress.step}: ${progress.command}`
+    if (progress.kind === "output") {
+      // A live line only refreshes the card; it posts no chat milestone and awaits nothing.
+      report?.("proof", `${step} · ${progress.output ?? ""}`)
+      return
+    }
+    report?.("proof", step)
+    await roleMilestone(api, parentId, `Repair proof ${step}`, {
+      stage: "proof",
+      gate: progress.gate.name,
+      phase: progress.phase,
+    })
   }
 }
 
@@ -52,4 +126,10 @@ async function reportedRepairDrive<
 }
 
 export type { RepairStageReport }
-export { repairPassNote, repairStageReport, reportedRepairDrive }
+export {
+  repairAdmissionReport,
+  repairPassNote,
+  repairProofReport,
+  repairStageReport,
+  reportedRepairDrive,
+}

@@ -44,7 +44,9 @@ test.each(["", `/${REPAIR_COMMAND_NAME}`, REPAIR_COMMAND_NAME, " /MAKINA-REPAIR 
     expect(coordination).toContain("architect")
     expect(coordination).toContain("makina_repair_feedback exactly once")
     expect(coordination).toContain("update them based on this workflow's verified feedback")
-    expect(h.synthetic).not.toHaveBeenCalled()
+    // Admission is shown to the main chat: every notice is a repair admission step.
+    const admissionNotices = h.synthetic.mock.calls.map(([input]) => input.description)
+    expect(admissionNotices.every((notice) => (notice ?? "").startsWith("Repair "))).toBe(true)
     expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
   },
 )

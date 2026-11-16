@@ -43,7 +43,9 @@ test("an unclaimed repair is superseded when the command is reissued, never bloc
   await h.invoke()
   expect(h.create).not.toHaveBeenCalled()
   expect(h.interrupt).not.toHaveBeenCalled()
-  expect(h.synthetic).not.toHaveBeenCalled()
+  // Admission is shown to the main chat: every notice is a repair admission step.
+  const admissionNotices = h.synthetic.mock.calls.map(([input]) => input.description)
+  expect(admissionNotices.every((notice) => (notice ?? "").startsWith("Repair "))).toBe(true)
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   const titles = h.create.mock.calls.map(([input]) => String(input?.title).split(" · ")[0])
   expect(titles).toEqual(["Architect: Makina repair", "Architect review: Makina repair"])
