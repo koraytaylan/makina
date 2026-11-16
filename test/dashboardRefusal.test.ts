@@ -120,6 +120,11 @@ test("a staged proposal names the exact approval command, or why its record cann
     title: "Proposal not runnable",
     message: "Not runnable: checkpoint is malformed",
   })
+  expect(staged({ planningBranch: "plans/math", planningAuthoring: true })).toEqual({
+    title: "Proposal not runnable",
+    message:
+      "Authoring: planning branch plans/math has no reviewed head yet, so it cannot be approved",
+  })
   expect(staged({})).toEqual({
     title: "Proposal not runnable",
     message: `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/refusal-plan`,

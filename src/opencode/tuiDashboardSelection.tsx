@@ -161,7 +161,10 @@ function planDetailLines(plan: DashboardPlan): string[] {
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
     (plan.planningBranch && `**Planning branch:** ${plan.planningBranch}`) || "",
-    (plan.planningBranch && `**Approve:** /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`) || "",
+    (plan.planningBranch &&
+      !plan.planningAuthoring &&
+      `**Approve:** /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`) ||
+      "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     ...(plan.dependencyBlockers === undefined

@@ -102,10 +102,23 @@ function phaseRow(planning: DirectPlanningPhase): string | undefined {
   return undefined
 }
 
+/** A planning batch's row wording: one still authoring has no reviewed head to approve yet. */
+function batchWording(plan: DashboardPlan): string {
+  if (plan.planningAuthoring) {
+    return "authoring"
+  }
+  return "awaiting approval"
+}
+
 /** The planning rows: the conversation's phase while it works, then each pending planning branch once. */
 function planningRows(plans: readonly DashboardPlan[], planning?: DirectPlanningPhase): string[] {
-  const branches = new Set(plans.flatMap((plan) => plan.planningBranch ?? []))
-  const rows = [...branches].map((branch) => paneText(`${branch}: awaiting approval`))
+  const branches = new Map<string, string>()
+  for (const plan of plans) {
+    if (plan.planningBranch) {
+      branches.set(plan.planningBranch, batchWording(plan))
+    }
+  }
+  const rows = [...branches].map(([branch, state]) => paneText(`${branch}: ${state}`))
   if (planning === undefined) {
     return rows
   }

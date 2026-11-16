@@ -159,6 +159,18 @@ test("the planning section names the conversation's working phase, then each pen
   expect(dashboardPaneModel(pending).planning.rows).toEqual(["plans/widget: awaiting approval"])
 })
 
+test("a planning batch still authoring is listed as authoring, never as awaiting approval", () => {
+  const authoring = [
+    numberedPlan(1, {
+      staged: true,
+      planningBranch: "plans/widget",
+      planningAuthoring: true,
+      status: "Authoring",
+    }),
+  ]
+  expect(dashboardPaneModel(authoring).planning.rows).toEqual(["plans/widget: authoring"])
+})
+
 test("run events are listed newest first, each one bounded printable line", () => {
   const events = ["first", `second\nline ${"z".repeat(LONG_TEXT_LENGTH)}`, "third"]
   const model = dashboardPaneModel([], { events })

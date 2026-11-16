@@ -41,7 +41,8 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
     expect(plans[0]).toMatchObject({
       staged: true,
       planningBranch: batch.branch,
-      status: "Pending approval",
+      planningAuthoring: true,
+      status: "Authoring",
       execution: "not started",
       scope: "# Pending scope",
       files: [
@@ -50,6 +51,12 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
         { path: "tasks/0101-review.md", content: "# Pending task" },
       ],
     })
+    await savePlanningRecord({ ...batch, readyOid: "reviewed" })
+    expect((await loadDashboardPlans(root))[0]).toMatchObject({
+      planningBranch: batch.branch,
+      status: "Pending approval",
+    })
+    expect((await loadDashboardPlans(root))[0]?.planningAuthoring).toBeUndefined()
     await savePlanningRecord({ ...batch, approvedOid: "approved" })
     expect((await loadDashboardPlans(root)).map((plan) => plan.slug)).toEqual(["0001-inherited"])
   }))

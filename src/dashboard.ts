@@ -115,11 +115,25 @@ async function dependencyBlockersOf(
   return await planDependencyBlockers(root, parsePlanText(scope, false).dependsOn)
 }
 
+/**
+ * The status and flags of a plan read from a planning batch: unreviewed authoring is not an
+ * approvable proposal, so it is never shown as pending approval.
+ */
+function planningBatchFields(source: {
+  branch: string
+  readyOid?: string
+}): Pick<DashboardPlan, "planningBranch" | "planningAuthoring" | "status"> {
+  if (source.readyOid === undefined) {
+    return { planningBranch: source.branch, planningAuthoring: true, status: "Authoring" }
+  }
+  return { planningBranch: source.branch, status: "Pending approval" }
+}
+
 async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
-  source?: { directory: string; branch: string },
+  source?: { directory: string; branch: string; readyOid?: string },
 ): Promise<DashboardPlan> {
   const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
     readPlanCheckpoint(root, slug, staged),
@@ -147,8 +161,8 @@ async function readPlan(
     tasks,
     files,
     staged,
-    // A planning-branch proposal awaits approval rather than sitting as a legacy staged draft.
-    ...(source && { planningBranch: source.branch, status: "Pending approval" }),
+    // A planning-branch proposal is a batch: it awaits approval only once its authoring reached a reviewed head.
+    ...(source && planningBatchFields(source)),
     checkpoint,
     ...metrics,
     ...(checkpointError && { checkpointError }),

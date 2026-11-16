@@ -9,6 +9,8 @@ import { truncateReason } from "../dashboardWaveLabels.ts"
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 /** Sidebar suffix for a plan still on an unapproved planning branch. */
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
+/** Sidebar suffix for a planning branch whose authoring has no reviewed head yet. */
+const PLAN_ENTRY_AUTHORING_SUFFIX = " · authoring"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
 const PLAN_ENTRY_BLOCKED_SUFFIX = " · blocked"
@@ -172,6 +174,9 @@ function planEntrySuffix(plan: DashboardPlan): string {
     return ""
   }
   if (plan.planningBranch) {
+    if (plan.planningAuthoring) {
+      return PLAN_ENTRY_AUTHORING_SUFFIX
+    }
     return PLAN_ENTRY_PENDING_SUFFIX
   }
   return PLAN_ENTRY_DRAFT_SUFFIX

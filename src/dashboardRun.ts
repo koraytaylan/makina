@@ -263,6 +263,9 @@ function offeredForImplementation(plan: DashboardPlan): boolean {
 
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
+  if (plan.planningAuthoring) {
+    return `Authoring: planning branch ${plan.planningBranch} has no reviewed head yet, so it cannot be approved`
+  }
   if (plan.planningBranch) {
     return `Pending approval: run /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`
   }

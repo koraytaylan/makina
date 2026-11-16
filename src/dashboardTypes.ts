@@ -75,6 +75,8 @@ interface DashboardPlan {
   staged: boolean
   /** Pending batch's branch; approval remains an explicit command outside the dashboard. */
   planningBranch?: string
+  /** Set while the batch's authoring has no reviewed head yet, so it cannot be approved. */
+  planningAuthoring?: true
   /**
    * Present (true) only on an entry standing in for unreadable host records (a
    * planning record or a plan directory listing); it is never a proposal or a

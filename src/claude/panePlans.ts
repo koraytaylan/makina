@@ -60,9 +60,12 @@ const RUN_PLAN_STATES: Readonly<
   "lock unverified": "unknown",
 }
 
-/** The state of a plan with no run: a proposal awaits approval, else its own record says. */
+/** The state of a plan with no run: a proposal awaits approval once authored, else its own record says. */
 function restingState(plan: DashboardPlan): PanePlanState {
   if (plan.staged) {
+    if (plan.planningAuthoring) {
+      return "waiting"
+    }
     return "pending"
   }
   const status = normalizePlanStatus(plan.status)

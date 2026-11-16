@@ -98,6 +98,14 @@ test("a plan with no run maps by its record: a proposal is pending, else its sta
   expect(stateOf({ staged: true, status: "Pending approval", planningBranch: "plans/a" })).toBe(
     "pending",
   )
+  expect(
+    stateOf({
+      staged: true,
+      status: "Authoring",
+      planningBranch: "plans/a",
+      planningAuthoring: true,
+    }),
+  ).toBe("waiting")
   expect(stateOf({ status: "completed" })).toBe("done")
   expect(stateOf({ status: "failed" })).toBe("failed")
   expect(stateOf({ status: "todo" })).toBe("waiting")
