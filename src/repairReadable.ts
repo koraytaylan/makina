@@ -93,4 +93,15 @@ function findingLine(finding: Finding): string {
   return `${finding.title}${where}${fix}`
 }
 
-export { parseReview, readableRepairReply, readableReviewReply }
+/** Any repair or review reply as the chat reads it: a report or verdict as text, anything else as written. */
+function readableReply(reply: string): string {
+  if (parseDeveloperReport(reply)) {
+    return readableRepairReply(reply)
+  }
+  if (parseReview(reply)) {
+    return readableReviewReply(reply)
+  }
+  return reply.trim()
+}
+
+export { parseReview, readableRepairReply, readableReply, readableReviewReply }

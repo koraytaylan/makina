@@ -122,6 +122,17 @@ class RepairDriver implements TaskDriver {
         `Host baseline recovery after the repair failed: ${errorMessage(error)}`,
       )
     }
+    if (this.options.draft) {
+      // Committed before review, so the reviewer and the continuation proof judge the batch's own commit.
+      try {
+        await commitDraftRepair(this.options.draft)
+      } catch (error) {
+        signal.throwIfAborted()
+        return this.ledger.reject(
+          `Host could not commit the repaired planning batch: ${errorMessage(error)}`,
+        )
+      }
+    }
     this.revision = await hostRepairSnapshot(this.checkout)
     this.ledger.stage = "review"
     const evidence = [`Worker report (not acceptance):\n${readableRepairReply(this.report)}`]
@@ -144,6 +155,12 @@ class RepairDriver implements TaskDriver {
     this.ledger.reviewPasses += 1
     this.options.reportStage?.("review", repairPassNote(this.ledger.reviewPasses))
     const reply = await this.worker("reviewer", signal)
+    if (reply.trim() === (this.report ?? "").trim()) {
+      // The architect's own report read back as the review: a stale turn, not a verdict.
+      return this.ledger.reviewAgain(
+        "The reviewer returned the repair's own report, not a review; the review is repeated.",
+      )
+    }
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
     )
@@ -194,7 +211,6 @@ class RepairDriver implements TaskDriver {
     let marked = ""
     if (this.options.draft) {
       try {
-        await commitDraftRepair(this.options.draft)
         const readyOid = await markDraftReviewed(this.options.draft)
         marked = `\nPlanning batch ${this.options.draft.branch} marked independently reviewed at ${readyOid}; approval can now land it.`
       } catch (error) {

@@ -4,7 +4,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
-import { parseReview, readableReviewReply } from "./repairReadable.ts"
+import { parseReview, readableReply, readableReviewReply } from "./repairReadable.ts"
 import type { RepairRole } from "./repairRoles.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { Finding } from "./types.ts"
@@ -210,7 +210,10 @@ function judgeReview(reply: string, required: readonly string[]): ReviewJudgemen
   const parsed = parseReview(reply)
   // A reviewer's format error leaves the repair untouched, so only the review is repeated.
   if (!parsed) {
-    return { kind: "again", evidence: `Invalid independent review report.\n${reply}` }
+    return {
+      kind: "again",
+      evidence: `Invalid independent review report.\n${readableReply(reply)}`,
+    }
   }
   const { review, verdict } = parsed
   if (verdict.verdict !== "ACCEPT") {
