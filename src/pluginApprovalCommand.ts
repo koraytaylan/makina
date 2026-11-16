@@ -13,7 +13,7 @@ import type { MakinaCommand, PluginWorkflows } from "./pluginContract.ts"
 import { notifier } from "./sessionActivity.ts"
 import { type CommandRequest, sessionCheckoutRoot } from "./sessions.ts"
 
-/** Host capabilities an approval binds to its background proof run. */
+/** Host capabilities an approval binds to its background run. */
 type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
@@ -75,7 +75,7 @@ async function approvalCommand(
   }
   const started = notify
     .progress(
-      `Makina plan approval started in the background${choice3}; /${STOP_COMMAND_NAME} cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
+      `Makina plan approval started${choice3}; /${STOP_COMMAND_NAME} cancels it before anything lands, and the report will arrive in this conversation when it settles.`,
     )
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(

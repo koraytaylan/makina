@@ -5,17 +5,13 @@ import { loadFactoryConfig } from "./config.ts"
 import { runExecutionChecks } from "./executionWitness.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { isAbsentPathError } from "./fsPath.ts"
-import { gateProgressLine } from "./gateRun.ts"
 import { checkoutAt } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
-import { noop } from "./noop.ts"
-import { loadPlan } from "./plan.ts"
 import { planningHome } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
-import { planDirPath, relativeInside } from "./planPaths.ts"
+import { relativeInside } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
-import { forEachSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
 
 /**
@@ -112,41 +108,4 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
   }
 }
 
-/** Progress and cancellation of the approval preflight; `progress` carries the conversation-visible milestones. */
-interface PreflightOptions {
-  log: (message: string) => void
-  signal?: AbortSignal
-  progress?: (message: string) => void
-}
-
-async function approvalPreflight(
-  record: PlanningRecord,
-  directory: string,
-  { log, signal, progress = noop }: PreflightOptions,
-): Promise<void> {
-  await forEachSequentially(record.plans, async (brief, index) => {
-    signal?.throwIfAborted()
-    log(`approval proof ${index + 1}/${record.plans.length}: ${brief.slug}`)
-    progress(`Proving plan ${index + 1} of ${record.plans.length}: ${brief.slug}`)
-    const plan = await loadPlan(planDirPath(directory, brief.slug))
-    // Gate start and exit lines reach the conversation too; every other line stays in the log.
-    const gateLog = (message: string): void => {
-      log(message)
-      const line = gateProgressLine(message)
-      if (line !== undefined) {
-        progress(line)
-      }
-    }
-    await proveApprovalReadiness(directory, plan, gateLog, {
-      requireExecutionChecks: true,
-      signal,
-    })
-  })
-}
-
-export {
-  approvalPreflight,
-  assertApprovalPreconditions,
-  proveApprovalReadiness,
-  withApprovalCheckout,
-}
+export { assertApprovalPreconditions, proveApprovalReadiness, withApprovalCheckout }

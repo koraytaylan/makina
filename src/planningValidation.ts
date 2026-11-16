@@ -32,7 +32,7 @@ function sameDependencies(left: readonly string[], right: readonly string[]): bo
  * it skips the base..HEAD branch-diff confinement (the caller already confined the
  * staged paths) and passes no checkout to initialPlanningIssues, so planRecordPrefix
  * fixture ownership and executionBaselineIssues are not judged against an
- * uncommitted index; approvalPreflight revalidates them against the committed HEAD.
+ * uncommitted index; the approval commit then carries exactly the staged files that were validated.
  */
 async function validatePlanningRecord(record: PlanningRecord, stagedSquash = false): Promise<void> {
   const config = await loadFactoryConfig(record.root)
@@ -42,8 +42,8 @@ async function validatePlanningRecord(record: PlanningRecord, stagedSquash = fal
       if (!plan) {
         throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
       }
-      // The second approval check runs on a staged squash merge before its commit;
-      // approvalPreflight revalidates executable sources against that committed HEAD.
+      // The second approval check runs on a staged squash merge before its commit, and the
+      // commit is then required to carry exactly the reviewed plan trees.
       let choice3: string | undefined
       if (stagedSquash) {
         choice3 = undefined

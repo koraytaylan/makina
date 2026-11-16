@@ -28,7 +28,6 @@ import {
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 const scratch = scratchDirectories("makina-command-")
-const PROVING_PLAN_NOTICE = /^Proving plan 1 of \d+: /
 afterEach(cleanUpCommandFixtures)
 
 test("an approval is registered with the kill switch before its started notice is sent", async () => {
@@ -83,12 +82,10 @@ test("an approval shows its milestones as notices between the started notice and
       const approving = texts.findIndex((text) =>
         text.startsWith(`Approving plans/${APPROVAL_SLUG} (1 of 1)`),
       )
-      const proving = texts.findIndex((text) => PROVING_PLAN_NOTICE.test(text))
       const outcome = texts.findIndex((text) => text.includes("squash-merged"))
       expect(started).toBeGreaterThanOrEqual(0)
       expect(started).toBeLessThan(approving)
-      expect(approving).toBeLessThan(proving)
-      expect(proving).toBeLessThan(outcome)
+      expect(approving).toBeLessThan(outcome)
     } finally {
       await dispose()
     }
@@ -108,7 +105,7 @@ test("a failed approval cleanup step is logged without replacing the approval ou
         log: (message: string) => {
           logs.push(message)
           // Replace the live lock with a non-empty directory, so its removal fails.
-          if (!blocked && message.startsWith("approval proof 1/1")) {
+          if (!blocked && message.startsWith("approval of ")) {
             blocked = true
             const [lock] = readdirSync(controlDir).filter((name) => name.endsWith(".lock"))
             const lockPath = join(controlDir, lock)

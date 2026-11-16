@@ -153,8 +153,8 @@ test("a plugin unload cancels a background plan approval before anything lands",
     const { commands, dispose } = await command(api, true, undefined, {
       setup: {
         log: (message: string) => {
-          // The host unloads the plugin once the first approval proof starts.
-          if (message.startsWith("approval proof 1/1")) {
+          // The host unloads the plugin once the approval starts landing.
+          if (message.startsWith("approval of ")) {
             unloading ??= disposeInstance?.()
           }
         },

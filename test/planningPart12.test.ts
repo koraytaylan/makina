@@ -228,7 +228,7 @@ test(
 )
 
 test(
-  "a cancelled approval stops its proofs and lands nothing",
+  "a cancelled approval stops before its fast-forward and lands nothing",
   async () => {
     const root = await fixture()
     await author(plannerFor(root).planner, [briefs[0]])
@@ -240,14 +240,14 @@ test(
         signal: controller.signal,
         log: (message) => {
           messages.push(message)
-          // The kill switch fires once the first proof starts.
-          if (message.startsWith("approval proof 1/1")) {
+          // The kill switch fires once the approval starts landing.
+          if (message.startsWith("approval of ")) {
             controller.abort(new Error("stopped"))
           }
         },
       }),
     ).rejects.toThrow("stopped")
-    expect(messages[0]).toStartWith("approval proof 1/1")
+    expect(messages[0]).toStartWith("approval of ")
     expect(await revParse(root, "HEAD")).toBe(head)
     expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")

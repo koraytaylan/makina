@@ -155,10 +155,10 @@ test(
         prompt: { text: "plans/math-tools" },
         delivery: "steer",
       } as never)
-      // The command returns after admission; the verified report arrives when the proofs settle.
+      // The command returns after admission; the verified report arrives when the approval settles.
       expect(
         wired.api.milestones.some((notice) =>
-          String(notice.text).includes("Makina plan approval started in the background"),
+          String(notice.text).includes("Makina plan approval started"),
         ),
       ).toBe(true)
       // The settled outcome is a non-resuming notice, not another model turn.

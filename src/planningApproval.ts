@@ -7,11 +7,7 @@ import { diffNameOnly } from "./gitStatus.ts"
 import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { existingPlans } from "./planNumbers.ts"
-import {
-  approvalPreflight,
-  assertApprovalPreconditions,
-  withApprovalCheckout,
-} from "./planningApprovalChecks.ts"
+import { assertApprovalPreconditions, withApprovalCheckout } from "./planningApprovalChecks.ts"
 import { approvalSubject, isRecordedLanding, unrecordedLanding } from "./planningLanding.ts"
 import { listPlanningRecords, savePlanningRecord, selectPlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
@@ -99,7 +95,7 @@ async function approvePlanningBranch(
   arg: string,
   options: ApprovalOptions = {},
 ): Promise<string> {
-  const { log = noop, progress = noop, signal } = options
+  const { log = noop, signal } = options
   signal?.throwIfAborted()
   const record = selectPlanningRecord(await listPlanningRecords(root), arg)
   if (
@@ -135,8 +131,9 @@ async function approvePlanningBranch(
       "configured base branch no longer contains the planning baseline; re-review the batch against the current base",
     )
   }
+  log(`approval of ${record.branch} starts on ${base}`)
   return await withApprovalCheckout(root, base, log, (directory) =>
-    landApproval({ root, record, readyOid, base, directory, log, progress, signal }),
+    landApproval({ root, record, readyOid, base, directory, log, signal }),
   )
 }
 
@@ -148,21 +145,21 @@ interface ApprovalLanding {
   base: string
   directory: string
   log: (message: string) => void
-  progress: (message: string) => void
   signal?: AbortSignal
 }
 
 /**
- * Squash, validate, commit and prove the batch in the approval checkout, then
- * fast-forward the unchanged base checkout to it and record the verified landing.
+ * Squash, validate and commit the batch in the approval checkout, then fast-forward the
+ * unchanged base checkout to it and record the verified landing. The batch's plans are
+ * not re-proved here: the reviewed batch lands as reviewed.
  */
 async function landApproval(landing: ApprovalLanding): Promise<string> {
-  const { root, record, base, directory, log, progress, signal } = landing
+  const { root, record, base, directory, signal } = landing
   const oid = await commitApproval(landing)
-  await approvalPreflight(record, directory, { log, progress, signal })
+  // A stop requested before the fast-forward keeps the base where it is.
   signal?.throwIfAborted()
   if ((await revParse(directory, "HEAD")) !== oid) {
-    throw new Error("approval proofs moved the approval commit; nothing landed")
+    throw new Error("approval commit moved before landing; nothing landed")
   }
   if (!(await checkoutAt(root, { branch: record.baseBranch, head: base }))) {
     throw new Error("base checkout changed during approval; nothing landed")

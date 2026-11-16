@@ -626,7 +626,7 @@ reviewers must check these manually:
   named running sessions (current family plus live run families, read after the
   dialog), write their stop markers (a run is live while its run lock or its
   automatic repair's self-repair lock is) (`/makina-stop` also writes the stop markers
-  of every plan approval proving in the background, `requestApprovalStop`), then
+  of every plan approval running in the background, `requestApprovalStop`), then
   interrupt every session immediately through the host cancellation API.
 - On any stop marker the host aborts the run signal before awaiting any
   interrupt, interrupts every tracked session immediately through the host

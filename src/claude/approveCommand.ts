@@ -2,7 +2,7 @@
  * /makina-approve on Claude Code. The engine selects the batches read-only first, so a target that
  * selects no batch is refused before anything is admitted; a bare target selects every pending batch.
  * Without --yes the run only names the batches it would land; with --yes it runs the core's own
- * approval command for this session, so the proofs, the kill switch registration and the report are
+ * approval command for this session, so the kill switch registration and the report are
  * the ones OpenCode runs: the command returns once the approval is admitted, and the report arrives
  * in this conversation when it settles.
  */
@@ -68,7 +68,7 @@ async function runApprove(args: string, context: CommandContext): Promise<string
     [SESSION_ID_FIELD]: context.sessionId,
     prompt: { text: approvalPrompt(rest) },
   })
-  return `Approval of ${label} submitted: its proofs run in the background, /${STOP_COMMAND_NAME} cancels them before anything lands, and the report arrives in this conversation.`
+  return `Approval of ${label} submitted: /${STOP_COMMAND_NAME} cancels it before anything lands, and the report arrives in this conversation when it settles.`
 }
 
 export { NO_APPROVAL_COMMAND_TEXT, NO_REPORT_SESSION_TEXT, runApprove }

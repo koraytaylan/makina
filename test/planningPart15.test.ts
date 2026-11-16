@@ -120,7 +120,7 @@ test(
 )
 
 test(
-  "approval lands nothing when the base checkout changes while its proofs run",
+  "approval lands nothing when the base checkout changes during approval",
   async () => {
     const root = await fixture()
     await author(plannerFor(root).planner, [briefs[0]])
@@ -128,8 +128,8 @@ test(
     await expect(
       approvePlanningBranch(root, "math-tools", {
         log: (message) => {
-          // The user dirties the invoking checkout once the isolated proofs start.
-          if (message.startsWith("approval proof 1/1")) {
+          // The user dirties the invoking checkout once the approval starts landing.
+          if (message.startsWith("approval of ")) {
             writeFileSync(join(root, "concurrent.txt"), "user edit during approval")
           }
         },

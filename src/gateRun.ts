@@ -4,30 +4,6 @@ import { gateSlot } from "./gateSlots.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 
-/** The start line {@link runGate} logs for one gate, naming it. */
-const GATE_START_LINE = /^gate '(.+)': started in /u
-/** The exit line {@link runGate} logs for one gate: its name, exit code and duration. */
-const GATE_EXIT_LINE = /^gate '(.+)': exit (-?\d+) after (\d+) ms$/u
-
-/**
- * The conversation-visible line for one of {@link runGate}'s log lines, or undefined for any other
- * line. It lives beside the producer so the two log formats cannot drift apart silently.
- */
-function gateProgressLine(message: string): string | undefined {
-  const started = GATE_START_LINE.exec(message)
-  if (started) {
-    return `Gate ${started[1]}: running`
-  }
-  const exited = GATE_EXIT_LINE.exec(message)
-  if (exited) {
-    const [, name, code, elapsed] = exited
-    return code === "0"
-      ? `Gate ${name}: passed in ${elapsed} ms`
-      : `Gate ${name}: failed (exit ${code}) after ${elapsed} ms`
-  }
-  return undefined
-}
-
 /**
  * Run one gate command, rendering byte-bounded evidence from the output's head and tail
  * lines and fingerprinting a failure from its tail lines before the byte bound applies.
@@ -82,4 +58,4 @@ async function runGate(
   }
 }
 
-export { gateProgressLine, runGate }
+export { runGate }

@@ -76,22 +76,18 @@ test(
 )
 
 test(
-  "approval rechecks feasibility against a changed merged baseline without publishing",
+  "approval lands the reviewed batch without rechecking feasibility on a changed merged baseline",
   async () => {
     const root = await fixture()
-    const { planner, api } = plannerFor(root)
-    api.controls.add("baseSensitivePreflight")
+    const { planner } = plannerFor(root)
     const result = (await author(planner, [briefs[0]])) as { branch: string }
     await writeFile(join(root, "baseline-blocker"), "new baseline condition\n")
     await gitOk(root, ["add", "baseline-blocker"])
     await gitOk(root, ["commit", "-qm", "test: changed baseline"])
-    const before = await revParse(root, "HEAD")
-    await expect(approvePlanningBranch(root, result.branch)).rejects.toThrow(
-      "Plan feasibility failed",
-    )
-    expect(await revParse(root, "HEAD")).toBe(before)
+    const report = await approvePlanningBranch(root, result.branch)
+    expect(report).toContain("squash-merged 1 plan(s)")
     expect(await statusClean(root)).toBe(true)
-    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeDefined()
   },
   TEST_TIMEOUT_MS,
 )
