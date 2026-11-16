@@ -155,10 +155,10 @@ class RepairDriver implements TaskDriver {
     this.ledger.reviewPasses += 1
     this.options.reportStage?.("review", repairPassNote(this.ledger.reviewPasses))
     const reply = await this.worker("reviewer", signal)
-    if (reply.trim() === (this.report ?? "").trim()) {
-      // The architect's own report read back as the review: a stale turn, not a verdict.
+    if (reply.trim() === (this.report ?? "").trim() || parseDeveloperReport(reply)) {
+      // A repair report read back as the review is a stale turn, not a verdict.
       return this.ledger.reviewAgain(
-        "The reviewer returned the repair's own report, not a review; the review is repeated.",
+        "The reviewer returned a repair report, not a review; the review is repeated.",
       )
     }
     const afterReview = await this.changedRejection(

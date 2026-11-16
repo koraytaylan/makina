@@ -89,6 +89,7 @@ ${JSON.stringify(plans, null, 2)}
 
 # Verification
 - Run ${validatePlan} on every plan of the batch and resolve every finding it reports without weakening approved content.
+- Run every plan's preflight_checks, execution_checks and each task's checks in this checkout, exactly as the host will re-run them at this baseline, and report each exit code. A check that fails here must be corrected so it passes at this baseline. A check that asserts a task's own effect (for example that a file the task deletes is already gone) is a wrong precondition: rewrite it as a baseline precondition, or move it to the task that makes it true. The host re-runs these checks and rejects the batch if one fails, so validate_plan alone is not enough.
 
 # Outcome
 Your reply is exactly the JSON object your role's contract below defines, and nothing else: no tables, no narrative sections, no text before or after it. Put the validation results and the cross-plan references you checked inside its fields. Do not claim the batch is approved or reviewed; an independent reviewer decides that.

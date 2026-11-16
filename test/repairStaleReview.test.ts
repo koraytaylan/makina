@@ -58,7 +58,7 @@ test(
         const progress = await repair.advance(signal)
         expect(progress.stage).toBe("review")
         expect(progress.done).not.toBe(true)
-        expect(progress.evidence).toContain("returned the repair's own report")
+        expect(progress.evidence).toContain("returned a repair report")
       } finally {
         await repair.dispose()
       }
