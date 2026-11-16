@@ -11,10 +11,12 @@ import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSess
 import { reviewerRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { ignoreRejection } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
+import { PlanningPool } from "./planningPool.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { sha256Hex } from "./sha256.ts"
 import {
@@ -35,8 +37,20 @@ import {
 import { announceTaskStep } from "./taskStages.ts"
 import type { Finding, Verdict } from "./types.ts"
 
-const _READ_ONLY_REVIEW_CHANGED =
-  "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
+/**
+ * Scope reviewers in flight at once in the whole process. A round's scopes are independent
+ * read-only judgements of one pinned snapshot, so they run together; the bound keeps the rounds of
+ * parallel tasks from taking every agent the host runs.
+ */
+const REVIEWER_SLOTS = 8
+
+/** The registry key the process-wide reviewer slot pool lives under. */
+const REVIEWER_SLOTS_REGISTRY = "factoryReviewerSlots"
+
+/** The process-wide pool of scope reviewer slots, shared by every round of every run. */
+function reviewerSlots(): PlanningPool {
+  return reloadSafeRegistry(REVIEWER_SLOTS_REGISTRY, () => new PlanningPool(REVIEWER_SLOTS))
+}
 
 /**
  * How many fresh reviewers one scope gets before its range counts as unreviewed. A reviewer that
@@ -180,7 +194,7 @@ interface TaskReviewRound {
 
 /**
  * The round's judgement: the whole diff judged as one unit when it fits a reviewer, otherwise
- * every bounded scope judged by its own reviewer. A scope that did not deliver leaves its range
+ * every bounded scope judged by its own reviewer, the scopes together. A scope that did not deliver leaves its range
  * unreviewed and is named, so the round establishes no coverage over that range; the scopes that
  * did deliver keep their findings, because a real rejection is never lost to a delivery failure.
  */
@@ -204,27 +218,37 @@ async function judgeReviewRound(
     return { findings: judged.findings, resolved: judged.resolved ?? [], uncovered: [] }
   }
   const rangeScopeIds = scopes.map((scope) => scope.id)
-  const findings: Finding[] = []
-  const resolved: string[] = []
-  const uncovered: string[] = []
   const judgedScopes = [...scopes]
   if (crossCutting) {
     judgedScopes.push(crossCuttingScope())
   }
-  await forEachSequentially(judgedScopes, async (scope) => {
-    const packet = `${taskScopePacket(reviewPacketInput(context, { diff, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
-    const judged = await judgeDeliveredScope(context, verdicts, scope.id, {
-      context,
-      pinned,
-      packet,
-      scope: {
-        receipt: scopeReceipt(scope, rangeScopeIds),
-        instruction: scopeReceiptInstruction(scope.id, scope.crossCutting),
-      },
-      label: scope.id,
-    })
+  const { deps } = context
+  // Every scope judges the same pinned snapshot read-only, so the scopes run together; each
+  // verdict is recorded as it arrives, and the results keep the scopes' order.
+  const judgements = await mapBounded(judgedScopes, REVIEWER_SLOTS, async (scope) => {
+    const release = await reviewerSlots().acquire(deps.taskSignal ?? new AbortController().signal)
+    try {
+      const packet = `${taskScopePacket(reviewPacketInput(context, { diff, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
+      return await judgeDeliveredScope(context, verdicts, scope.id, {
+        context,
+        pinned,
+        packet,
+        scope: {
+          receipt: scopeReceipt(scope, rangeScopeIds),
+          instruction: scopeReceiptInstruction(scope.id, scope.crossCutting),
+        },
+        label: scope.id,
+      })
+    } finally {
+      release()
+    }
+  })
+  const findings: Finding[] = []
+  const resolved: string[] = []
+  const uncovered: string[] = []
+  judgements.forEach((judged, index) => {
     if (judged === null) {
-      uncovered.push(scope.id)
+      uncovered.push((judgedScopes[index] as TaskReviewScope).id)
       return
     }
     findings.push(...judged.findings)
@@ -263,7 +287,7 @@ function deliveredVerdicts(
 
 /**
  * One scope's verdict, reused when the round already delivered it and otherwise judged now and
- * recorded on the checkpoint before the next scope starts, so an interrupted round loses nothing.
+ * recorded on the checkpoint as soon as it arrives, so an interrupted round loses nothing.
  */
 async function judgeDeliveredScope(
   context: TaskRunContext,
@@ -353,6 +377,7 @@ export {
   judgeReviewRound,
   judgeReviewScope,
   MAX_SCOPE_DELIVERY_ATTEMPTS,
+  REVIEWER_SLOTS,
   reviewScopes,
   roundInputsKey,
   type TaskReviewRound,

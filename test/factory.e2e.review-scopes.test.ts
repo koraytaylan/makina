@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { requestStop } from "../src/checkpointStop.ts"
+import { REVIEWER_SLOTS } from "../src/taskReviewRound.ts"
 import { CROSS_CUTTING_SCOPE_ID, MAX_SCOPE_CHANGED_LINES } from "../src/taskReviewScopes.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
@@ -15,8 +16,11 @@ registerFactoryE2eHooks()
 const TASK = "add-math-functions"
 const TASK_PACKET = "0101-add-math-functions"
 
-/** Reviewer calls the first run makes before its stop request lands. */
-const STOP_AFTER_SCOPES = 3
+/** The scope whose reviewer the stop interrupts, once every other scope of the round delivered. */
+const STOPPED_SCOPE = "S2"
+
+/** How long the stopped scope waits for the round's other verdicts to reach the checkpoint. */
+const DELIVERY_WAIT = { attempts: 400, intervalMs: 5 }
 
 /** How long the stop waits for the in-flight reviewer to be interrupted. */
 const INTERRUPT_WAIT = { attempts: 200, intervalMs: 5 }
@@ -37,9 +41,9 @@ function scopeIdOf(prompt: string): string {
 }
 
 /** The lines the task's change holds, so the host's diff has more than one scope. */
-function largeSource(): string {
+function largeSource(lines = CHANGED_LINES): string {
   return Array.from(
-    { length: CHANGED_LINES },
+    { length: lines },
     (_unused, index) => `export const v${index} = ${index}`,
   ).join("\n")
 }
@@ -61,6 +65,12 @@ function scopeFinding(scope: string): {
   }
 }
 
+/** The scopes whose verdicts the task's review round has recorded on the checkpoint. */
+async function deliveredScopes(root: string): Promise<string[]> {
+  const saved = await loadCheckpoint(root, PLAN_SLUG)
+  return Object.keys(saved?.tasks[TASK]?.reviewRound?.verdicts ?? {})
+}
+
 /** What the run saw: the fix prompts and the scopes the reviewers judged. */
 interface Seen {
   fixes: string[]
@@ -72,7 +82,10 @@ interface Seen {
  * The implementer's turn: it writes the module, and after a rejection it changes it. Every turn
  * after the first is a fix, so the fixes recorded in `seen` tell the reviewers which round this is.
  */
-function implementModule(seen: Seen): (input: { prompt: string }) => Promise<string> {
+function implementModule(
+  seen: Seen,
+  lines = CHANGED_LINES,
+): (input: { prompt: string }) => Promise<string> {
   return async ({ prompt }) => {
     const worktree = checkoutOf(prompt)
     await mkdir(join(worktree, "src"), { recursive: true })
@@ -87,7 +100,7 @@ function implementModule(seen: Seen): (input: { prompt: string }) => Promise<str
     if (rejected) {
       revision = `// fixed ${seen.rounds}\n`
     }
-    await writeFile(join(worktree, "src", "mathmod.ts"), `${largeSource()}\n${revision}`)
+    await writeFile(join(worktree, "src", "mathmod.ts"), `${largeSource(lines)}\n${revision}`)
     return report
   }
 }
@@ -124,7 +137,7 @@ test(
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // The change was judged in more than one scope, each by its own reviewer.
     expect(seen.scopes.length).toBeGreaterThan(2)
-    expect(seen.scopes.at(-1)).toBe(CROSS_CUTTING_SCOPE_ID)
+    expect(seen.scopes).toContain(CROSS_CUTTING_SCOPE_ID)
     // Every scope's defect class reached the fixer together, not one scope per round.
     const checklist = seen.fixes.find((prompt) => prompt.includes("scope S1 has a defect"))
     expect(checklist).toBeDefined()
@@ -155,8 +168,15 @@ test(
         const scope = scopeIdOf(prompt)
         seen.scopes.push(scope)
         judgedWithFixes.push({ scope, fixes: seen.fixes.length })
-        if (!stopped && seen.scopes.length === STOP_AFTER_SCOPES) {
+        if (!stopped && scope === STOPPED_SCOPE) {
           stopped = true
+          // The round's scopes run together: the others deliver while this reviewer is held.
+          const others = ["S1", "S3", CROSS_CUTTING_SCOPE_ID]
+          const delivered = await pollUntil(
+            async () => (await deliveredScopes(h.root)).length === others.length,
+            DELIVERY_WAIT,
+          )
+          expect(delivered).toBe(true)
           const interrupted = h.api.interrupted.length
           await requestStop(h.root, PLAN_SLUG, "dashboard")
           await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
@@ -169,23 +189,59 @@ test(
     })
     expect(await h.run()).toStartWith("stopped")
     const judgedBeforeStop = [...seen.scopes]
-    expect(judgedBeforeStop).toHaveLength(STOP_AFTER_SCOPES)
+    expect([...judgedBeforeStop].sort()).toEqual(["S1", "S2", "S3", CROSS_CUTTING_SCOPE_ID].sort())
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
-    // S1 and S2 were delivered before the interrupt and are reused; S3 was interrupted before its
-    // verdict was delivered, so only it and the cross-cutting scope are judged in the resumed round.
+    // Every other scope was delivered before the interrupt and is reused; S2 was interrupted before
+    // its verdict was delivered, so only it is judged in the resumed round.
     const resumedRound = judgedWithFixes
       .slice(judgedBeforeStop.length)
       .filter((judged) => judged.fixes === 0)
       .map((judged) => judged.scope)
-    expect(resumedRound).toEqual(["S3", CROSS_CUTTING_SCOPE_ID])
+    expect(resumedRound).toEqual([STOPPED_SCOPE])
     // Their defects still reach the fixer, in the same round as the rest.
     const checklist = seen.fixes.find((prompt) => prompt.includes(scopeFinding("S1").title))
     expect(checklist).toBeDefined()
-    for (const scope of judgedBeforeStop) {
+    for (const scope of judgedBeforeStop.filter((id) => id !== CROSS_CUTTING_SCOPE_ID)) {
       expect(checklist).toContain(`scope ${scope} has a defect`)
     }
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)
     expect(saved?.tasks[TASK]?.reviewRound).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+/** Changed lines of a change with more range scopes than reviewers run at once. */
+const WIDE_CHANGED_LINES = MAX_SCOPE_CHANGED_LINES * (REVIEWER_SLOTS + 2)
+
+/** How long a held reviewer waits for the round to fill every reviewer slot. */
+const FULL_ROUND_WAIT = { attempts: 400, intervalMs: 5 }
+
+test(
+  "a round's scopes are judged together, never by more reviewers at once than the reviewer slots",
+  async () => {
+    const seen: Seen = { fixes: [], scopes: [], rounds: 0 }
+    let active = 0
+    let peak = 0
+    const h = await harness("review-scopes-together", "true", {
+      develop: implementModule(seen, WIDE_CHANGED_LINES),
+      takeover: implementModule(seen, WIDE_CHANGED_LINES),
+      review: async ({ task, prompt }) => {
+        if (task !== TASK_PACKET) {
+          return verdictReply("ACCEPT")
+        }
+        const scope = scopeIdOf(prompt)
+        seen.scopes.push(scope)
+        active += 1
+        peak = Math.max(peak, active)
+        // Held until the round has every slot taken, which a one-at-a-time round never reaches.
+        await pollUntil(() => peak >= REVIEWER_SLOTS, FULL_ROUND_WAIT)
+        active -= 1
+        return verdictReply("ACCEPT", [], undefined, scope)
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    expect(seen.scopes.length).toBeGreaterThan(REVIEWER_SLOTS)
+    expect(peak).toBe(REVIEWER_SLOTS)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

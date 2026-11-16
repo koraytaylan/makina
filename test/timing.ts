@@ -36,10 +36,10 @@ export interface PollBudget {
  * a caller can fail on a background outcome that never arrives instead of hanging.
  */
 export async function pollUntil(
-  condition: () => boolean,
+  condition: () => boolean | Promise<boolean>,
   { attempts, intervalMs }: PollBudget,
 ): Promise<boolean> {
-  const held = condition()
+  const held = await condition()
   if (held || attempts <= 0) {
     return held
   }

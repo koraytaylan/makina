@@ -451,6 +451,13 @@ reviewers must check these manually:
   in disposable per-batch checkouts; serialize worktree registration/removal and
   force-remove/prune every isolated checkout in `finally` on success or failure,
   with deterministic result ordering and no shared diagnostic writes.
+- The scopes of one task review round are judged at the same time, in the
+  task's own checkout rather than disposable ones, so the host proofs of that
+  checkout stay reusable: every reviewer holds the checkout read-only, the
+  pinned snapshot is checked around each reviewer's turn and any change fails
+  the review, the reviewers in flight never exceed the process-wide reviewer
+  slots (`REVIEWER_SLOTS` in `src/taskReviewRound.ts`), each verdict is
+  recorded as it arrives, and the round's findings keep the scopes' order.
 - Review diffs must combine all best common ancestors after recovery, never pick
   the smallest diff or hide collateral edits by filtering to touches; protected
   plan records are checked separately, and conflicting inherited source fails

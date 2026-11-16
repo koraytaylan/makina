@@ -1544,7 +1544,9 @@ their own work. A change larger than one reviewer judges at once is split into
 bounded scopes of changed lines, each judged by its own fresh read-only
 reviewer, with one more reviewer for the defects that span scopes; the
 scopes' findings are gathered into the task's defect classes, so the fixer
-receives every class at once. A scope that does not deliver its verdict
+receives every class at once. The scopes of a round are judged at the same
+time, by at most eight reviewers at once across every run in the process, so a
+round takes about as long as its slowest scopes rather than their sum. A scope that does not deliver its verdict
 leaves its range unreviewed, and the round establishes no coverage, so the
 task is never accepted on a partial review. A scope that delivers no verdict
 is judged again by a fresh reviewer, and a round that still leaves a range
