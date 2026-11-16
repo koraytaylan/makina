@@ -96,9 +96,13 @@ test("a failed repair and a refused resume are retried with backoff and history 
   expect(loop.requests[2]).toContain(
     "the repair was accepted but resuming was refused: refused: the checkout is not clean",
   )
-  expect(loop.notices.map((notice) => notice.split(" (attempt")[0])).toEqual(
+  // Every repair announces itself, and each attempt after the first announces its backoff first.
+  const repairing = loop.notices.filter((notice) => !notice.startsWith("Makina waits"))
+  expect(repairing.map((notice) => notice.split(" (attempt")[0])).toEqual(
     attempts.map(() => `Makina is repairing the run of ${PLAN} automatically`),
   )
+  const waits = loop.notices.filter((notice) => notice.startsWith("Makina waits"))
+  expect(waits).toHaveLength(attempts.length - 1)
 })
 
 test("an aborted signal ends the loop without another repair", async () => {

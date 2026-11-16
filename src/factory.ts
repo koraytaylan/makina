@@ -202,7 +202,7 @@ async function admitLockedRun(
   monitor: StopMonitor,
   sessions: Set<string>,
 ): Promise<FactoryDeps> {
-  announceRoleModels(deps, roleDeps)
+  await announceRoleModels(deps, roleDeps)
   await clearRunActivity(deps)
   clearAutoResumeMarker(deps.root, deps.plan.slug)
   const { slug } = deps.plan

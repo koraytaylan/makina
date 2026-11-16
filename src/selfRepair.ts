@@ -12,6 +12,7 @@ import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
+import { formatDuration } from "./progress.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
@@ -330,7 +331,17 @@ export function repairUntilResumed(
       }
       return { exhausted }
     }
-    await options.delay(repairBackoff(attempt), signal)
+    const wait = repairBackoff(attempt)
+    if (wait > 0) {
+      await options
+        .notice(
+          `Makina waits ${formatDuration(wait)} before repair attempt ${attempt + 1} of the run of ${planPath}.`,
+        )
+        .catch((error: unknown) =>
+          options.log(`makina self-repair notice failed: ${errorMessage(error)}`),
+        )
+    }
+    await options.delay(wait, signal)
     if (signal.aborted) {
       return
     }

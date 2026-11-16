@@ -11,7 +11,6 @@ import {
   implementationPrecheck,
 } from "./feasibilityAdmission.ts"
 import { configuredModelIssue } from "./feasibilityModels.ts"
-import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import { parentAbortCause } from "./runControl.ts"
@@ -38,7 +37,7 @@ function unrepairable(message: string): AdmissionRefusal {
 }
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
-function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
+async function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): Promise<void> {
   const developer = resolvedRoleModel(roleDeps.config, "developer")
   const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
   const architect = resolvedRoleModel(roleDeps.config, "architect")
@@ -52,13 +51,11 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
   } else {
     choice = ""
   }
-  ignoreRejection(
-    roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
-      { stage: "preflight" },
-    ),
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Models: developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
+    { stage: "preflight" },
   )
 }
 
@@ -69,13 +66,11 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
  * `migrateLocalSettings`.
  */
 async function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
-  ignoreRejection(
-    roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      "Makina implementation: validating the plan, saved baseline, and approved execution witnesses before admission; this can take a few minutes.",
-      { stage: "preflight" },
-    ),
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    "Makina implementation: validating the plan, saved baseline, and approved execution witnesses before admission; this can take a few minutes.",
+    { stage: "preflight" },
   )
   const { root, plan, config, log, signal } = deps
   const started = Date.now()
@@ -149,10 +144,22 @@ async function admissionDecision(
   if (reserved !== undefined) {
     return { kind: "refused", message: reserved, repairable: true }
   }
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Makina implementation: checking plan ${deps.plan.slug} and the repository state before admission.`,
+    { stage: "admission" },
+  )
   const structural = await structuralRefusal(deps)
   if (structural !== undefined) {
     return structural
   }
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    "Makina implementation: resolving the role models the run uses.",
+    { stage: "admission" },
+  )
   const resolution = await resolveRoleDependencies(deps)
   if (resolution.kind === "refused") {
     return resolution

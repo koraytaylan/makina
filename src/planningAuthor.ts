@@ -68,6 +68,12 @@ async function author(
   }
   activeRepositories.add(run.repositoryKey)
   try {
+    // Creating the planning branch checks the base tree and adds its checkout: a visible step first.
+    await roleMilestone(
+      state.api,
+      sessionId,
+      `Creating the planning branch from ${run.config.baseBranch}: validating the base tree and adding its checkout.`,
+    )
     run.record = await createPlanningBranch(root, slug, run.config.baseBranch, plans)
     await roleMilestone(
       state.api,
