@@ -1,10 +1,12 @@
 /** The host-owned repair scope fixed at admission: plans a free-text request names, spans or leaves interrupted. */
-import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
+import { factoryStateSlugs, loadCheckpoint, PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { TRAILING_REFERENCE_PUNCTUATION } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { tryRepositoryRoot } from "./gitRepository.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
+import { listPlanningRecords } from "./planningRecords.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -87,6 +89,37 @@ function describeSpan(span: PlanNumberSpan): string {
   return `${span.from}-${span.to}`
 }
 
+/** Longest list of planning references a refusal names, so a large batch keeps the message readable. */
+const MAX_BATCH_REFERENCES = 4
+
+/**
+ * The `planning:<branch>/<plan>` references of unapproved batch plans a numbered request names,
+ * or empty when no unapproved batch holds such a plan.
+ */
+async function batchReferenceHint(root: string, spans: readonly PlanNumberSpan[]): Promise<string> {
+  // A root outside Git holds no planning batches, and listing them needs Git.
+  if ((await tryRepositoryRoot(root)) === undefined) {
+    return ""
+  }
+  const references: string[] = []
+  for (const record of await listPlanningRecords(root)) {
+    if (record.approvedOid === undefined) {
+      const branch = record.branch.slice(PLANNING_BRANCH_PREFIX.length)
+      for (const brief of record.plans) {
+        const number = parsePlanNumber(brief.slug)
+        if (number !== undefined && inSpans(number, spans)) {
+          references.push(`planning:${branch}/${brief.slug}`)
+        }
+      }
+    }
+  }
+  if (references.length === 0) {
+    return ""
+  }
+  const named = references.slice(0, MAX_BATCH_REFERENCES).join(", ")
+  return `; those plans are in unapproved planning batches, so repair them by reference: ${named}`
+}
+
 /**
  * The host-owned repair scope, fixed at admission: every plan the request names
  * explicitly, or, when it names none, every published plan with an unlanded saved
@@ -109,7 +142,7 @@ async function repairRequiredTargets(root: string, instructions: string): Promis
   const numbered = await numberedPlans(root, spans)
   if (spans.length > 0 && numbered.length === 0) {
     throw new Error(
-      `refused: repair names plans ${spans.map(describeSpan).join(", ")}, but no published plan under ${PLAN_RECORDS_ROOT} matches`,
+      `refused: repair names plans ${spans.map(describeSpan).join(", ")}, but no published plan under ${PLAN_RECORDS_ROOT} matches${await batchReferenceHint(root, spans)}`,
     )
   }
   await requirePublishedPlans(root, named)

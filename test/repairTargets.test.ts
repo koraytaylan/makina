@@ -1,15 +1,20 @@
 /** The host-owned repair scope: named plans, numbered spans and refusals of spans that match none. */
 import { expect, test } from "bun:test"
-import { mkdir } from "node:fs/promises"
+import { mkdir, realpath } from "node:fs/promises"
 import { join } from "node:path"
+import { createPlanningBranch } from "../src/planningBranch.ts"
 import {
   namedRepairPlans,
   numericRepairSpans,
   repairRequiredTargets,
 } from "../src/repairTargets.ts"
+import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
+import { mathRepository } from "./planFixture.ts"
 
 const scratch = scratchDirectories("makina-repair-targets-")
+/** Bounds the fixture-backed planning batch case, which creates a Git repository and a batch. */
+const REPAIR_TARGETS_TEST_TIMEOUT_MS = 60_000
 
 test("a numbered repair request binds every published plan it spans and refuses a span that matches none", async () => {
   const root = await scratch()
@@ -55,3 +60,21 @@ test("named repair plans come from slugs and plan record paths, never from loose
     "0004-2026",
   ])
 })
+
+test(
+  "a numbered request that only an unapproved planning batch holds is refused with its planning references",
+  async () => {
+    await withStateHome("repair-targets-state-", async () => {
+      const root = await realpath(await scratch())
+      await mathRepository(root, 'base_branch = "main"\n')
+      const batch = await createPlanningBranch(root, "math-tools", "main", [
+        { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },
+      ])
+      const [{ slug }] = batch.plans
+      await expect(repairRequiredTargets(root, "repair plans 1 and onwards")).rejects.toThrow(
+        `no published plan under docs/plans matches; those plans are in unapproved planning batches, so repair them by reference: planning:math-tools/${slug}`,
+      )
+    })
+  },
+  REPAIR_TARGETS_TEST_TIMEOUT_MS,
+)
