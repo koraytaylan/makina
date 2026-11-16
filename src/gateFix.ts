@@ -6,7 +6,7 @@
  */
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
-import { runGates } from "./gates.ts"
+import { commandOptions, runGates, type SweepReporter, sweepReporter } from "./gates.ts"
 import { revParse } from "./gitRepository.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { SHARED_CONTROL_CHANGE, sharedControlDigest } from "./sharedGitState.ts"
@@ -59,14 +59,18 @@ async function applyFix(
   gate: Gate & { fix: string },
   worktree: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  { signal, reporter }: { signal?: AbortSignal; reporter: SweepReporter },
 ): Promise<FixRefusal | undefined> {
   const [head, control] = await Promise.all([
     revParse(worktree, "HEAD"),
     sharedControlDigest(worktree),
   ])
   const fix: Gate = { name: `${gate.name} (fix)`, command: gate.fix, timeoutMs: gate.timeoutMs }
-  const { result } = await runGate(fix, worktree, log, { signal })
+  await reporter.announce("fix", fix.name, fix.command)
+  const { result } = await runGate(fix, worktree, log, {
+    signal,
+    ...commandOptions(reporter, "fix", fix.name, fix.command),
+  })
   if ((await revParse(worktree, "HEAD")) !== head) {
     return {
       reason: `The approved fix of gate '${gate.name}' (${gate.fix}) moved HEAD; a fix may only rewrite project files.`,
@@ -149,7 +153,8 @@ function runGatesApplyingFixes(
     const applied: AppliedFix[] = []
     const refused = await findSequentially(fixable, async ({ gate, index }) => {
       attempted.add(gate.name)
-      const refusal = await applyFix(gate, worktree, log, sweep.signal)
+      const reporter = sweepReporter(sweep.onProgress, gates, index)
+      const refusal = await applyFix(gate, worktree, log, { signal: sweep.signal, reporter })
       if (refusal !== undefined) {
         return { index, refusal }
       }

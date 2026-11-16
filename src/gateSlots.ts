@@ -32,11 +32,19 @@ function applyGateSlotLimit(limit: number): void {
 
 /**
  * Take one gate slot, waiting for a free one in the order the callers asked
- * for it. The returned release is idempotent.
+ * for it. `onWait` is awaited before the wait begins, only when every slot is
+ * taken, so a caller can show that it is queued. The returned release is idempotent.
  * @throws The abort reason when `signal` aborts while the caller waits.
  */
-function gateSlot(signal?: AbortSignal): Promise<() => void> {
-  return gateSlots().acquire(signal ?? new AbortController().signal)
+async function gateSlot(
+  signal?: AbortSignal,
+  onWait?: () => Promise<void> | void,
+): Promise<() => void> {
+  const pool = gateSlots()
+  if (onWait && pool.saturated()) {
+    await onWait()
+  }
+  return pool.acquire(signal ?? new AbortController().signal)
 }
 
 export { applyGateSlotLimit, DEFAULT_GATE_SLOTS, gateSlot, gateSlots }

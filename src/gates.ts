@@ -61,6 +61,13 @@ function sweepReporter(
   return {
     announce: (phase: GateProgress["phase"], step: string, command: string) =>
       onProgress?.({ ...event(phase, step, command), kind: "start" }),
+    // A queued command reports its wait; the wait is awaited so it precedes the queueing.
+    waiting: (phase: GateProgress["phase"], step: string, command: string) =>
+      onProgress?.({
+        ...event(phase, step, command),
+        kind: "wait",
+        output: "waiting for a free gate slot",
+      }),
     // An output event is sent synchronously from the command's stream; its observer never awaits.
     observe: (phase: GateProgress["phase"], step: string, command: string) => {
       if (onProgress === undefined) {
@@ -90,14 +97,13 @@ async function runGates(
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
-    const sweep = sweepReporter(onProgress, gates, offset)
-    await sweep.announce("gate", gate.name, gate.command)
+    const reporter = sweepReporter(onProgress, gates, offset)
+    await reporter.announce("gate", gate.name, gate.command)
     const result = await preparedGate(gate, worktree, log, {
       prepared,
       signal,
       rejectCheckoutChanges,
-      announce: sweep.announce,
-      observe: sweep.observe,
+      reporter,
     })
     if (result.reused) {
       log(`gate '${gate.name}': reused host proof for identical inputs`)
@@ -126,15 +132,10 @@ async function preparedGate(
     prepared: Set<string>
     signal?: AbortSignal
     rejectCheckoutChanges: boolean
-    announce: (phase: GateProgress["phase"], step: string, command: string) => Promise<void> | void
-    observe: (
-      phase: GateProgress["phase"],
-      step: string,
-      command: string,
-    ) => ((text: string) => void) | undefined
+    reporter: SweepReporter
   },
 ): Promise<GateResult> {
-  const { prepared, signal, rejectCheckoutChanges, announce, observe } = options
+  const { prepared, signal, rejectCheckoutChanges, reporter } = options
   const proof = { signal, checked: rejectCheckoutChanges }
   const lookup = await reusableProof(gate, worktree, proof)
   if (lookup.proof) {
@@ -151,10 +152,12 @@ async function preparedGate(
       }
       signal?.throwIfAborted()
       preparationRan = true
-      await announce("setup", setup.name, setup.command)
+      await reporter.announce("setup", setup.name, setup.command)
       const before = await preparationState(worktree)
-      const setupOutput = observe("setup", setup.name, setup.command)
-      const execution = await runGate(setup, worktree, log, { signal, onOutput: setupOutput })
+      const execution = await runGate(setup, worktree, log, {
+        signal,
+        ...commandOptions(reporter, "setup", setup.name, setup.command),
+      })
       const violation = preparationViolation(before, await preparationState(worktree))
       if (violation) {
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
@@ -176,17 +179,17 @@ async function preparedGate(
   }
   // A preparation command ran after the sweep announced the gate, so the gate is announced again.
   if (preparationRan) {
-    await announce("gate", gate.name, gate.command)
+    await reporter.announce("gate", gate.name, gate.command)
   }
-  const gateOutput = observe("gate", gate.name, gate.command)
+  const gateOptions = { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) }
   const result = await verifiedGate(
     gate,
     worktree,
     () => {
       if (rejectCheckoutChanges) {
-        return checkedGate(gate, worktree, log, { signal, onOutput: gateOutput })
+        return checkedGate(gate, worktree, log, gateOptions)
       }
-      return runGate(gate, worktree, log, { signal, onOutput: gateOutput })
+      return runGate(gate, worktree, log, gateOptions)
     },
     resultProof,
   )
@@ -196,4 +199,21 @@ async function preparedGate(
   return result
 }
 
-export { liveOutputObserver, runGates }
+/** The progress reporter of one gate position, as {@link sweepReporter} builds it. */
+type SweepReporter = ReturnType<typeof sweepReporter>
+
+/** The options of the command a gate runs: its signal, its output and its queueing report. */
+function commandOptions(
+  reporter: SweepReporter,
+  phase: GateProgress["phase"],
+  step: string,
+  command: string,
+) {
+  return {
+    onOutput: reporter.observe(phase, step, command),
+    onWait: () => reporter.waiting(phase, step, command),
+  }
+}
+
+export type { SweepReporter }
+export { commandOptions, liveOutputObserver, runGates, sweepReporter }

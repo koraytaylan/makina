@@ -9,6 +9,8 @@ interface GateCommandOptions {
   readonly signal?: AbortSignal
   /** Each decoded chunk of the command's output as it arrives; display only. */
   readonly onOutput?: (text: string) => void
+  /** Awaited when every gate slot is taken, before the command queues for one. */
+  readonly onWait?: () => Promise<void> | void
 }
 
 /**
@@ -22,9 +24,9 @@ async function runGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  { signal, onOutput }: GateCommandOptions = {},
+  { signal, onOutput, onWait }: GateCommandOptions = {},
 ): Promise<GateExecution> {
-  const release = await gateSlot(signal)
+  const release = await gateSlot(signal, onWait)
   try {
     log(`gate '${gate.name}': started in ${worktree}`)
     const started = Date.now()

@@ -1,7 +1,8 @@
+import { appendDiagnostic } from "./diagnostics.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { type ActivityInput, factoryActivity, writeRunActivity } from "./factoryActivity.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import type { GateProgress } from "./gateResult.ts"
-import { ignoreRejection } from "./noop.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 
@@ -22,6 +23,22 @@ interface ThrottledReport {
 }
 
 /**
+ * Post one chat milestone of a sweep. A failure to build or deliver it is a diagnostic: the
+ * sweep it reports on keeps running.
+ */
+async function deliverReport(
+  deps: FactoryDeps,
+  milestone: () => { text: string; metadata: Record<string, string | number | boolean | null> },
+): Promise<void> {
+  try {
+    const { text, metadata } = milestone()
+    await roleMilestone(deps.api, deps.invokingSessionID, text, metadata)
+  } catch (error) {
+    appendDiagnostic(`sweep milestone failed: ${errorMessage(error)}`)
+  }
+}
+
+/**
  * Publish every progress snapshot, but post a chat milestone only for the
  * first and final reports and at most once per
  * {@link INTEGRATION_MILESTONE_INTERVAL_MS} between them. Delivery failures
@@ -30,31 +47,45 @@ interface ThrottledReport {
 function throttledReporter<T>(
   deps: FactoryDeps,
   describe: (progress: T) => ThrottledReport,
-): (progress: T) => void {
+): (progress: T) => Promise<void> {
   let last = 0
-  return (progress) => {
+  return async (progress) => {
     const now = Date.now()
     const report = describe(progress)
     const activity = factoryActivity(report.activity)
-    ignoreRejection(writeRunActivity(deps, activity))
+    // A failed activity write or milestone is a diagnostic, never a failure of the work it reports.
+    await writeRunActivity(deps, activity).catch((error: unknown) =>
+      appendDiagnostic(`run activity write failed: ${errorMessage(error)}`),
+    )
     if (!report.final && now - last < INTEGRATION_MILESTONE_INTERVAL_MS) {
       return
     }
     last = now
-    const { text, metadata } = report.milestone(activity, now)
-    ignoreRejection(roleMilestone(deps.api, deps.invokingSessionID, text, metadata))
+    await deliverReport(deps, () => report.milestone(activity, now))
   }
 }
 
 /**
- * A gate reporter that acts only on a command's start: an output event is display-only progress
- * for a live view, never a new gate, so it must not post milestones or count toward activity.
+ * A sweep's progress as the factory's reporters see it: a new command reports through `report`,
+ * a queued command or a fix's start is posted to the chat as it happens, and an output line is
+ * left to the live view, which the activity record has no room for.
  */
-function startsOnly(report: (progress: GateProgress) => void): (progress: GateProgress) => void {
-  return (progress) => {
+function announcedSteps(
+  deps: FactoryDeps,
+  report: (progress: GateProgress) => void,
+): (progress: GateProgress) => Promise<void> {
+  return async (progress) => {
     if (progress.kind === "start") {
       report(progress)
+      return
     }
+    if (progress.kind === "output") {
+      return
+    }
+    await deliverReport(deps, () => ({
+      text: `Queued ${progress.step}: ${progress.command} (waiting for a free gate slot).`,
+      metadata: { stage: "wait", gate: progress.step },
+    }))
   }
 }
 
@@ -66,8 +97,9 @@ function startsOnly(report: (progress: GateProgress) => void): (progress: GatePr
 export function preflightGateReporter(
   deps: FactoryDeps,
   started: number,
-): (progress: GateProgress) => void {
-  return startsOnly(
+): (progress: GateProgress) => Promise<void> {
+  return announcedSteps(
+    deps,
     throttledReporter(deps, (progress: GateProgress) => ({
       activity: {
         stage: "preflight",
@@ -94,8 +126,9 @@ export function preflightGateReporter(
 export function integrationGateReporter(
   deps: FactoryDeps,
   started: number,
-): (progress: GateProgress) => void {
-  return startsOnly(
+): (progress: GateProgress) => Promise<void> {
+  return announcedSteps(
+    deps,
     throttledReporter(deps, (progress: GateProgress) => ({
       activity: {
         stage: "gates",

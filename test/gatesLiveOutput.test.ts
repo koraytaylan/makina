@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import process from "node:process"
+import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import type { GateProgress } from "../src/gateResult.ts"
+import { gateSlot } from "../src/gateSlots.ts"
 import { liveOutputObserver, runGates } from "../src/gates.ts"
 import { runShellWith } from "../src/runShell.ts"
 
@@ -43,4 +45,37 @@ test("a sweep reports each command as a start and its output as output events", 
   const outputs = events.filter((event) => event.kind === "output")
   expect(outputs.map((event) => event.output)).toContain("working")
   expect(outputs.every((event) => event.phase === "gate" && event.step === "say")).toBe(true)
+})
+
+test("a command queued behind every gate slot reports its wait before it waits", async () => {
+  const first = await gateSlot()
+  const second = await gateSlot()
+  let waited: string | undefined
+  const queued = gateSlot(undefined, () => {
+    waited = "queued"
+  })
+  expect(waited).toBe("queued")
+  first()
+  const release = await queued
+  release()
+  second()
+})
+
+test("an approved fix reports its start and its output as a fix step in the sweep", async () => {
+  const events: GateProgress[] = []
+  await runGatesApplyingFixes(
+    [{ name: "flaky", command: "false", fix: "printf 'fixing\\n'" }],
+    process.cwd(),
+    () => undefined,
+    {
+      onProgress: (progress) => {
+        events.push(progress)
+      },
+    },
+  )
+  const fixStarts = events.filter((event) => event.phase === "fix" && event.kind === "start")
+  expect(fixStarts.map((event) => [event.step, event.command])).toEqual([
+    ["flaky (fix)", "printf 'fixing\\n'"],
+  ])
+  expect(events.some((event) => event.phase === "fix" && event.output === "fixing")).toBe(true)
 })

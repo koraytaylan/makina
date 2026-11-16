@@ -41,10 +41,10 @@ interface GateProgress {
   index: number
   total: number
   gate: Gate
-  phase: "gate" | "setup"
+  phase: "gate" | "setup" | "fix"
   step: string
   command: string
-  kind: "start" | "output"
+  kind: "start" | "output" | "wait"
   output?: string
 }
 

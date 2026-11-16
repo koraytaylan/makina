@@ -25,6 +25,11 @@ export class PlanningPool {
   }
 
   /** Acquire a cancellable execution slot; the returned release is idempotent. */
+  /** Whether every slot is taken, so the next acquire would wait for one. */
+  saturated(): boolean {
+    return this.active >= this.limit
+  }
+
   async acquire(signal: AbortSignal): Promise<() => void> {
     signal.throwIfAborted()
     if (this.active < this.limit) {
