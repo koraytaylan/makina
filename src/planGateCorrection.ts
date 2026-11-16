@@ -1,5 +1,5 @@
 /**
- * In-run correction of failing final plan gates. The combined plan tree is what the plan tier
+ * In-run correction of failing plan-tier gates. The combined plan tree is what the plan tier
  * judges, and no task's own gates see it, so a failure there is corrected where it shows: one
  * architect corrects the plan checkout, the host judges what it left, a fresh read-only reviewer
  * judges the correction's diff, and only an accepted correction stays on the plan branch for the
@@ -130,7 +130,7 @@ async function correctOnce(
   const model = resolvedRoleModel(deps.config, "architect")
   reportTaskStage(deps, INTEGRATION_CARD, "fix", { note: `correction ${round}`, model })
   deps.log(
-    `final plan gates: an architect on ${model} corrects the plan tree (correction ${round})`,
+    `plan gates: an architect on ${model} corrects the plan tree (correction ${round})`,
   )
   await roleMilestone(
     deps.api,
