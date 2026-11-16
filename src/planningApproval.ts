@@ -24,6 +24,8 @@ interface ApprovalOptions {
   log?: (message: string) => void
   /** Cancels preflight and execution witnesses; nothing lands once it is aborted. */
   signal?: AbortSignal
+  /** Conversation-visible milestones, one per batch and per proved plan, in the order they happen. */
+  progress?: (message: string) => void
 }
 
 /**
@@ -74,6 +76,7 @@ async function approvePlanningBatches(
 ): Promise<string> {
   const reports: string[] = []
   await findSequentially(batches, async (record, index) => {
+    options.progress?.(`Approving ${record.branch} (${index + 1} of ${batches.length})`)
     try {
       reports.push(await approvePlanningBranch(root, record.branch, options))
     } catch (error) {
@@ -96,7 +99,7 @@ async function approvePlanningBranch(
   arg: string,
   options: ApprovalOptions = {},
 ): Promise<string> {
-  const { log = noop, signal } = options
+  const { log = noop, progress = noop, signal } = options
   signal?.throwIfAborted()
   const record = selectPlanningRecord(await listPlanningRecords(root), arg)
   if (
@@ -133,7 +136,7 @@ async function approvePlanningBranch(
     )
   }
   return await withApprovalCheckout(root, base, log, (directory) =>
-    landApproval({ root, record, readyOid, base, directory, log, signal }),
+    landApproval({ root, record, readyOid, base, directory, log, progress, signal }),
   )
 }
 
@@ -145,6 +148,7 @@ interface ApprovalLanding {
   base: string
   directory: string
   log: (message: string) => void
+  progress: (message: string) => void
   signal?: AbortSignal
 }
 
@@ -153,9 +157,9 @@ interface ApprovalLanding {
  * fast-forward the unchanged base checkout to it and record the verified landing.
  */
 async function landApproval(landing: ApprovalLanding): Promise<string> {
-  const { root, record, base, directory, log, signal } = landing
+  const { root, record, base, directory, log, progress, signal } = landing
   const oid = await commitApproval(landing)
-  await approvalPreflight(record, directory, log, signal)
+  await approvalPreflight(record, directory, { log, progress, signal })
   signal?.throwIfAborted()
   if ((await revParse(directory, "HEAD")) !== oid) {
     throw new Error("approval proofs moved the approval commit; nothing landed")

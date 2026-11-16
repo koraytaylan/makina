@@ -8,6 +8,7 @@ import { isAbsentPathError } from "./fsPath.ts"
 import { checkoutAt } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
+import { noop } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { planningHome } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
@@ -110,15 +111,22 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
   }
 }
 
+/** Progress and cancellation of the approval preflight; `progress` carries the conversation-visible milestones. */
+interface PreflightOptions {
+  log: (message: string) => void
+  signal?: AbortSignal
+  progress?: (message: string) => void
+}
+
 async function approvalPreflight(
   record: PlanningRecord,
   directory: string,
-  log: (message: string) => void,
-  signal?: AbortSignal,
+  { log, signal, progress = noop }: PreflightOptions,
 ): Promise<void> {
   await forEachSequentially(record.plans, async (brief, index) => {
     signal?.throwIfAborted()
     log(`approval proof ${index + 1}/${record.plans.length}: ${brief.slug}`)
+    progress(`Proving plan ${index + 1} of ${record.plans.length}: ${brief.slug}`)
     const plan = await loadPlan(planDirPath(directory, brief.slug))
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: true, signal })
   })

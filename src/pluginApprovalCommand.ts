@@ -55,7 +55,8 @@ async function approvalCommand(
       label = draft
     } else {
       const batches = selectApprovalBatches(await listPlanningRecords(root), arg)
-      approve = (signal) => approvePlanningBatches(root, batches, { log, signal })
+      approve = (signal, progress) =>
+        approvePlanningBatches(root, batches, { log, progress, signal })
       label = batches.map((record) => record.branch).join(", ")
     }
     control = await startApprovalControl(root, lifetime.signal, label, {
@@ -94,36 +95,47 @@ async function approvalCommand(
 
 /** One admitted approval: its selected target, report destination and kill-switch control. */
 interface ApprovalRequest {
-  /** Publishes the target {@link approvalCommand} pre-selected, under the control's signal. */
-  approve: (signal: AbortSignal) => Promise<string>
+  /** Publishes the target {@link approvalCommand} pre-selected, under the control's signal, reporting milestones through `progress`. */
+  approve: (signal: AbortSignal, progress: (message: string) => void) => Promise<string>
   [SESSION_ID_FIELD]: string
-  /** The "started" notice; the outcome is delivered only after it settles, so it never precedes it. */
+  /** The "started" notice; milestones and the outcome are delivered only after it settles, so they never precede it. */
   started: Promise<void>
   /** Registered before the started notice; {@link settleApproval} owns and disposes it. */
   control: ApprovalControl
 }
 
-/** Run one approval under its registered kill-switch control and display its outcome as an outcome notice. */
+/**
+ * Run one approval under its registered kill-switch control. Each milestone is shown as a notice in
+ * the invoking conversation, in order after the started notice and before the outcome notice.
+ */
 async function settleApproval(
   dependencies: ApprovalDependencies,
   request: ApprovalRequest,
 ): Promise<void> {
   const { api, log } = dependencies
   const { approve, sessionID, started, control } = request
+  let shown: Promise<void> = started
+  const progress = (message: string): void => {
+    shown = shown
+      .then(() => notifier(api, sessionID).notice(message))
+      .catch((error: unknown) =>
+        log(`plan approval progress notice failed: ${errorMessage(error)}`),
+      )
+  }
   let report: string
   try {
     try {
-      report = await approve(control.signal)
+      report = await approve(control.signal, progress)
     } finally {
       await control.dispose()
     }
   } catch (error) {
-    await started
+    await shown
     await reportApprovalFailure(dependencies, sessionID, error)
     return
   }
   log(`plan approval finished: ${report.split("\n")[0]}`)
-  await started
+  await shown
   await notifier(api, sessionID).outcome(report)
 }
 

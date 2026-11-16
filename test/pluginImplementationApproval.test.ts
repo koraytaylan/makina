@@ -28,6 +28,7 @@ import {
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 const scratch = scratchDirectories("makina-command-")
+const PROVING_PLAN_NOTICE = /^Proving plan 1 of \d+: /
 afterEach(cleanUpCommandFixtures)
 
 test("an approval is registered with the kill switch before its started notice is sent", async () => {
@@ -53,6 +54,41 @@ test("an approval is registered with the kill switch before its started notice i
       ).toBe(true)
       // The control was disposed before the outcome was logged.
       expect(await liveApprovals(root)).toEqual([])
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+test("an approval shows its milestones as notices between the started notice and the outcome", async () => {
+  await repository()
+  await withStateHome(COMMAND_STATE_PREFIX, async () => {
+    await reviewedPlanningBranch()
+    const api = new LockSnapshotSessions(
+      approvalControlDir(await repositoryIdentity(root)),
+      () => root,
+    )
+    const { commands, dispose } = await command(api, true)
+    try {
+      await runCommand(commands, APPROVE_COMMAND_NAME, {
+        text: `/${APPROVE_COMMAND_NAME} plans/${APPROVAL_SLUG}`,
+      })
+      expect(
+        await eventually(() =>
+          api.notices.some((notice) => String(notice.description).includes("squash-merged")),
+        ),
+      ).toBe(true)
+      const texts = api.notices.map((notice) => String(notice.description))
+      const started = texts.findIndex((text) => text.includes("approval started"))
+      const approving = texts.findIndex((text) =>
+        text.startsWith(`Approving plans/${APPROVAL_SLUG} (1 of 1)`),
+      )
+      const proving = texts.findIndex((text) => PROVING_PLAN_NOTICE.test(text))
+      const outcome = texts.findIndex((text) => text.includes("squash-merged"))
+      expect(started).toBeGreaterThanOrEqual(0)
+      expect(started).toBeLessThan(approving)
+      expect(approving).toBeLessThan(proving)
+      expect(proving).toBeLessThan(outcome)
     } finally {
       await dispose()
     }
