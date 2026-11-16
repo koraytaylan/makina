@@ -92,7 +92,15 @@ function record(): Recorder {
 }
 
 function gate(index: number, name = `gate-${index}`): GateProgress {
-  return { index, total: GATE_TOTAL, gate: { name, command: "true", scope: "integration" } }
+  return {
+    index,
+    total: GATE_TOTAL,
+    gate: { name, command: "true", scope: "integration" },
+    phase: "gate",
+    step: name,
+    command: "true",
+    kind: "start",
+  }
 }
 
 test("gate milestones post on the first report, after the interval and always on the final gate", async () => {

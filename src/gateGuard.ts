@@ -1,6 +1,6 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
-import { runGate } from "./gateRun.ts"
+import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
 import {
   realOrListedPath,
@@ -44,10 +44,10 @@ async function checkedGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  options: GateCommandOptions = {},
 ): Promise<GateExecution> {
   const before = await gateGuardState(worktree)
-  const run = await runGate(gate, worktree, log, signal)
+  const run = await runGate(gate, worktree, log, options)
   const after = await gateGuardState(worktree)
   let choice: string[]
   if (after.checkout === before.checkout) {

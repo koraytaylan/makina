@@ -1,10 +1,77 @@
+import { excerpt } from "./excerpt.ts"
 import { failedExecution } from "./gateFingerprint.ts"
 import { checkedGate, preparationState, preparationViolation } from "./gateGuard.ts"
-import type { GateResult, GateRunOptions } from "./gateResult.ts"
+import type { GateProgress, GateResult, GateRunOptions } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { reusableProof, verifiedGate } from "./verifiedGate.ts"
+
+/** The shortest interval between two live output events of one command. */
+const LIVE_OUTPUT_INTERVAL_MS = 1000
+/** A line break of the output stream, LF or CRLF. */
+const LINE_BREAK = /\r?\n/
+/** The longest live output line a progress event carries. */
+const LIVE_OUTPUT_LINE_CHARACTERS = 160
+
+/**
+ * An observer of one running command's output: it keeps the latest non-empty line and emits it
+ * at most once per {@link LIVE_OUTPUT_INTERVAL_MS}, so a chatty command never floods a view. A
+ * line skipped by the throttle is shown by the next line that is emitted.
+ */
+function liveOutputObserver(emit: (line: string) => void): (text: string) => void {
+  let partial = ""
+  let latest = ""
+  let lastEmitted = Number.NEGATIVE_INFINITY
+  return (text) => {
+    const lines = `${partial}${text}`.split(LINE_BREAK)
+    partial = lines.pop() ?? ""
+    for (const line of [...lines, partial]) {
+      if (line.trim() !== "") {
+        latest = line.trim()
+      }
+    }
+    const now = Date.now()
+    if (latest !== "" && now - lastEmitted >= LIVE_OUTPUT_INTERVAL_MS) {
+      lastEmitted = now
+      emit(excerpt(latest, LIVE_OUTPUT_LINE_CHARACTERS))
+    }
+  }
+}
+
+/**
+ * The progress reporter of one gate in a sweep: `announce` reports a command before it runs and
+ * `observe` returns the output observer of a command, both tagged with the gate's position.
+ */
+function sweepReporter(
+  onProgress: GateRunOptions["onProgress"],
+  gates: readonly Gate[],
+  offset: number,
+) {
+  const index = offset + 1
+  const gate = gates[offset] as Gate
+  const event = (phase: GateProgress["phase"], step: string, command: string) => ({
+    index,
+    total: gates.length,
+    gate,
+    phase,
+    step,
+    command,
+  })
+  return {
+    announce: (phase: GateProgress["phase"], step: string, command: string) =>
+      onProgress?.({ ...event(phase, step, command), kind: "start" }),
+    // An output event is sent synchronously from the command's stream; its observer never awaits.
+    observe: (phase: GateProgress["phase"], step: string, command: string) => {
+      if (onProgress === undefined) {
+        return
+      }
+      return liveOutputObserver((line) => {
+        onProgress({ ...event(phase, step, command), kind: "output", output: line })
+      })
+    },
+  }
+}
 
 /**
  * Execute ordered gates until the first failure, or with `continueAfterFailure` until the
@@ -23,11 +90,14 @@ async function runGates(
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
-    onProgress?.({ index: offset + 1, total: gates.length, gate })
+    const sweep = sweepReporter(onProgress, gates, offset)
+    await sweep.announce("gate", gate.name, gate.command)
     const result = await preparedGate(gate, worktree, log, {
       prepared,
       signal,
       rejectCheckoutChanges,
+      announce: sweep.announce,
+      observe: sweep.observe,
     })
     if (result.reused) {
       log(`gate '${gate.name}': reused host proof for identical inputs`)
@@ -52,9 +122,19 @@ async function preparedGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  options: { prepared: Set<string>; signal?: AbortSignal; rejectCheckoutChanges: boolean },
+  options: {
+    prepared: Set<string>
+    signal?: AbortSignal
+    rejectCheckoutChanges: boolean
+    announce: (phase: GateProgress["phase"], step: string, command: string) => Promise<void> | void
+    observe: (
+      phase: GateProgress["phase"],
+      step: string,
+      command: string,
+    ) => ((text: string) => void) | undefined
+  },
 ): Promise<GateResult> {
-  const { prepared, signal, rejectCheckoutChanges } = options
+  const { prepared, signal, rejectCheckoutChanges, announce, observe } = options
   const proof = { signal, checked: rejectCheckoutChanges }
   const lookup = await reusableProof(gate, worktree, proof)
   if (lookup.proof) {
@@ -71,8 +151,10 @@ async function preparedGate(
       }
       signal?.throwIfAborted()
       preparationRan = true
+      await announce("setup", setup.name, setup.command)
       const before = await preparationState(worktree)
-      const execution = await runGate(setup, worktree, log, signal)
+      const setupOutput = observe("setup", setup.name, setup.command)
+      const execution = await runGate(setup, worktree, log, { signal, onOutput: setupOutput })
       const violation = preparationViolation(before, await preparationState(worktree))
       if (violation) {
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
@@ -92,14 +174,19 @@ async function preparedGate(
   if (!(preparationRan || lookup.digest === undefined)) {
     resultProof = { ...proof, precomputedDigest: lookup.digest }
   }
+  // A preparation command ran after the sweep announced the gate, so the gate is announced again.
+  if (preparationRan) {
+    await announce("gate", gate.name, gate.command)
+  }
+  const gateOutput = observe("gate", gate.name, gate.command)
   const result = await verifiedGate(
     gate,
     worktree,
     () => {
       if (rejectCheckoutChanges) {
-        return checkedGate(gate, worktree, log, signal)
+        return checkedGate(gate, worktree, log, { signal, onOutput: gateOutput })
       }
-      return runGate(gate, worktree, log, signal)
+      return runGate(gate, worktree, log, { signal, onOutput: gateOutput })
     },
     resultProof,
   )
@@ -109,4 +196,4 @@ async function preparedGate(
   return result
 }
 
-export { runGates }
+export { liveOutputObserver, runGates }

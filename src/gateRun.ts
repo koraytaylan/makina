@@ -1,8 +1,15 @@
 import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import { byteBounded, headAndTailLines, lastLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
-import { runShell } from "./runShell.ts"
+import { runShellWith } from "./runShell.ts"
 import type { Gate } from "./types.ts"
+
+/** Cancellation and the live output observer of one gate command. */
+interface GateCommandOptions {
+  readonly signal?: AbortSignal
+  /** Each decoded chunk of the command's output as it arrives; display only. */
+  readonly onOutput?: (text: string) => void
+}
 
 /**
  * Run one gate command, rendering byte-bounded evidence from the output's head and tail
@@ -15,13 +22,17 @@ async function runGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  { signal, onOutput }: GateCommandOptions = {},
 ): Promise<GateExecution> {
   const release = await gateSlot(signal)
   try {
     log(`gate '${gate.name}': started in ${worktree}`)
     const started = Date.now()
-    const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)
+    const result = await runShellWith(worktree, gate.command, {
+      signal,
+      timeoutMs: gate.timeoutMs,
+      onOutput,
+    })
     // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
     signal?.throwIfAborted()
     const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
@@ -58,4 +69,5 @@ async function runGate(
   }
 }
 
+export type { GateCommandOptions }
 export { runGate }

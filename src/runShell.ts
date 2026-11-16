@@ -2,6 +2,7 @@ import { ChildProcess, type ChildProcessByStdio, spawn } from "node:child_proces
 import { homedir } from "node:os"
 import process from "node:process"
 import type { Readable, Writable } from "node:stream"
+import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
 import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
@@ -58,11 +59,28 @@ const ESCAPED_DESCENDANT_DIAGNOSTIC =
  * removed, so Git inside the gate acts on `workdir`. Scratch space is always
  * cleaned up.
  */
-async function runShell(
+function runShell(
   workdir: string,
   command: string,
   signal?: AbortSignal,
   timeoutMs = DEFAULT_GATE_TIMEOUT_MS,
+): Promise<ShellResult> {
+  return runShellWith(workdir, command, { signal, timeoutMs })
+}
+
+/** A command's options beyond its directory and text, as {@link runShellWith} takes them. */
+interface ShellCommandOptions {
+  readonly signal?: AbortSignal
+  readonly timeoutMs?: number
+  /** Each decoded chunk of stdout or stderr as it arrives; display only, never a result. */
+  readonly onOutput?: (text: string) => void
+}
+
+/** {@link runShell} with its options as one object, so a live observer can be passed. */
+async function runShellWith(
+  workdir: string,
+  command: string,
+  { signal, timeoutMs = DEFAULT_GATE_TIMEOUT_MS, onOutput }: ShellCommandOptions = {},
 ): Promise<ShellResult> {
   if (signal?.aborted) {
     return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
@@ -80,6 +98,7 @@ async function runShell(
       variables,
       signal,
       timeoutMs,
+      onOutput,
     })
   } finally {
     await environment.dispose()
@@ -119,9 +138,15 @@ const gitOverrideFreeEnvironment = (
 function executeShell(
   workdir: string,
   command: string,
-  options: { variables: Record<string, string>; signal?: AbortSignal; timeoutMs: number },
+  options: {
+    variables: Record<string, string>
+    signal?: AbortSignal
+    timeoutMs: number
+    /** Each decoded chunk of stdout or stderr as it arrives, for a live view; display only. */
+    onOutput?: (text: string) => void
+  },
 ): Promise<ShellResult> {
-  const { variables, signal, timeoutMs } = options
+  const { variables, signal, timeoutMs, onOutput } = options
   return new Promise((resolve) => {
     const child = spawnOrFailure(workdir, command, variables)
     // Nothing was started, so there is no group to reap, deadline to arm or stream to drain.
@@ -169,7 +194,7 @@ function executeShell(
     if (signal?.aborted) {
       cancel()
     }
-    captureOutput(child, output, () => stop("overflow"))
+    captureOutput(child, output, () => stop("overflow"), onOutput)
     child.once("error", (error) => finish(spawnFailure(error.message)))
     // Bash has exited: reap leftover group members, then let "close" drain the pipes.
     child.once("exit", (code, exitSignal) => {
@@ -261,13 +286,24 @@ function captureOutput(
   child: ChildProcessByStdio<null, Readable, Readable>,
   output: BoundedOutput,
   overflow: () => void,
+  onOutput?: (text: string) => void,
 ): void {
+  // A separate decoder per stream keeps the live text whole across split scalars; the bounded
+  // capture above is what the result reports.
+  const live = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") }
+  const forward = (decoder: StringDecoder, chunk: Buffer): void => {
+    if (onOutput) {
+      onOutput(decoder.write(chunk))
+    }
+  }
   child.stdout.on("data", (chunk: Buffer) => {
+    forward(live.stdout, chunk)
     if (output.add(output.stdout, chunk)) {
       overflow()
     }
   })
   child.stderr.on("data", (chunk: Buffer) => {
+    forward(live.stderr, chunk)
     if (output.add(output.stderr, chunk)) {
       overflow()
     }
@@ -293,6 +329,7 @@ export {
   GATE_TIMEOUT_RULE,
   isGateTimeout,
   runShell,
+  runShellWith,
   signalProcessGroup,
   spawnRoleProcess,
 }

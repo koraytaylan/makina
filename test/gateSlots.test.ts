@@ -75,12 +75,9 @@ test("a gate that waits for a slot gives it up when the run is stopped", async (
   const controller = new AbortController()
   const reason = new Error("user stop")
   const first = runGate(recordingGate("first", file), directory, () => undefined)
-  const second = runGate(
-    recordingGate("second", file),
-    directory,
-    () => undefined,
-    controller.signal,
-  )
+  const second = runGate(recordingGate("second", file), directory, () => undefined, {
+    signal: controller.signal,
+  })
   controller.abort(reason)
   await expect(second).rejects.toThrow("user stop")
   await first

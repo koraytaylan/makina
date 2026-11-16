@@ -96,7 +96,11 @@ test("gate progress reports each ordered gate before it runs", async () => {
     ],
     process.cwd(),
     () => undefined,
-    { onProgress: (progress) => seen.push([progress.index, progress.total, progress.gate.name]) },
+    {
+      onProgress: (progress) => {
+        seen.push([progress.index, progress.total, progress.gate.name])
+      },
+    },
   )
   expect(results.every((result) => result.passed)).toBe(true)
   expect(seen).toEqual([

@@ -47,6 +47,18 @@ function throttledReporter<T>(
 }
 
 /**
+ * A gate reporter that acts only on a command's start: an output event is display-only progress
+ * for a live view, never a new gate, so it must not post milestones or count toward activity.
+ */
+function startsOnly(report: (progress: GateProgress) => void): (progress: GateProgress) => void {
+  return (progress) => {
+    if (progress.kind === "start") {
+      report(progress)
+    }
+  }
+}
+
+/**
  * Report each readiness gate as it starts: its name in the run view and a chat
  * milestone at most once per interval, plus the first and last gate of each sweep.
  * The total is unknown across the proof's sweeps, so the view shows no position.
@@ -55,25 +67,27 @@ export function preflightGateReporter(
   deps: FactoryDeps,
   started: number,
 ): (progress: GateProgress) => void {
-  return throttledReporter(deps, (progress: GateProgress) => ({
-    activity: {
-      stage: "preflight",
-      label: progress.gate.name,
-      completed: 0,
-      total: 0,
-      startedAt: started,
-    },
-    final: progress.index >= progress.total,
-    milestone: (_activity, now) => ({
-      text: `Readiness proof: ${progress.gate.name} (${formatDuration(now - started)} elapsed).`,
-      metadata: {
+  return startsOnly(
+    throttledReporter(deps, (progress: GateProgress) => ({
+      activity: {
         stage: "preflight",
-        gate: progress.gate.name,
-        index: progress.index,
-        total: progress.total,
+        label: progress.gate.name,
+        completed: 0,
+        total: 0,
+        startedAt: started,
       },
-    }),
-  }))
+      final: progress.index >= progress.total,
+      milestone: (_activity, now) => ({
+        text: `Readiness proof: ${progress.gate.name} (${formatDuration(now - started)} elapsed).`,
+        metadata: {
+          stage: "preflight",
+          gate: progress.gate.name,
+          index: progress.index,
+          total: progress.total,
+        },
+      }),
+    })),
+  )
 }
 
 /** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
@@ -81,23 +95,25 @@ export function integrationGateReporter(
   deps: FactoryDeps,
   started: number,
 ): (progress: GateProgress) => void {
-  return throttledReporter(deps, (progress: GateProgress) => ({
-    activity: {
-      stage: "gates",
-      label: progress.gate.name,
-      completed: Math.max(0, progress.index - 1),
-      total: progress.total,
-      startedAt: started,
-    },
-    final: progress.index >= progress.total,
-    milestone: (activity, now) => ({
-      text: `Plan gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
-      metadata: {
-        stage: "gate",
-        gate: progress.gate.name,
-        index: progress.index,
+  return startsOnly(
+    throttledReporter(deps, (progress: GateProgress) => ({
+      activity: {
+        stage: "gates",
+        label: progress.gate.name,
+        completed: Math.max(0, progress.index - 1),
         total: progress.total,
+        startedAt: started,
       },
-    }),
-  }))
+      final: progress.index >= progress.total,
+      milestone: (activity, now) => ({
+        text: `Plan gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
+        metadata: {
+          stage: "gate",
+          gate: progress.gate.name,
+          index: progress.index,
+          total: progress.total,
+        },
+      }),
+    })),
+  )
 }

@@ -66,7 +66,7 @@ async function applyFix(
     sharedControlDigest(worktree),
   ])
   const fix: Gate = { name: `${gate.name} (fix)`, command: gate.fix, timeoutMs: gate.timeoutMs }
-  const { result } = await runGate(fix, worktree, log, signal)
+  const { result } = await runGate(fix, worktree, log, { signal })
   if ((await revParse(worktree, "HEAD")) !== head) {
     return {
       reason: `The approved fix of gate '${gate.name}' (${gate.fix}) moved HEAD; a fix may only rewrite project files.`,

@@ -30,17 +30,29 @@ interface GateResult {
   fixRefused?: true
 }
 
-/** One ordered gate about to run, exposed for bounded progress reporting. */
+/**
+ * One event of an ordered gate sweep for progress reporting. `kind` "start" announces a command
+ * about to run: the gate being checked, and that gate's own command (`phase` "gate") or one of
+ * its preparation commands (`phase` "setup"), with the step's name and exact text. `kind`
+ * "output" carries the latest line that command printed (`output`), throttled, while it runs.
+ * Output events are display only: an observer must never await work on them.
+ */
 interface GateProgress {
   index: number
   total: number
   gate: Gate
+  phase: "gate" | "setup"
+  step: string
+  command: string
+  kind: "start" | "output"
+  output?: string
 }
 
 /** Optional cancellation and observation for one ordered gate sweep. */
 interface GateRunOptions {
   signal?: AbortSignal
-  onProgress?: (progress: GateProgress) => void
+  /** Awaited before the command it names runs, so the report precedes the work it describes. */
+  onProgress?: (progress: GateProgress) => void | Promise<void>
   /**
    * Fail the first gate command that changes project files or checkout Git
    * state, naming it. Proof sweeps whose gates may write only ignored output
