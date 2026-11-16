@@ -6,7 +6,7 @@ import { parseJsonText } from "./jsonSpans.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
-const ACTIVITY_STAGES = ["gates", "review", "fix", "landing"] as const
+const ACTIVITY_STAGES = ["preflight", "gates", "review", "fix", "landing"] as const
 
 /** Host-owned activity shown in the TUI footer while a run is doing long work. */
 interface FactoryActivity {

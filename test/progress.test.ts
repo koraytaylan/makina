@@ -139,8 +139,8 @@ test.each([
     undefined,
   ],
   [
-    "a preflight stage the host never writes",
-    JSON.stringify({ ...activity(), stage: "preflight" }),
+    "an unknown stage the host never writes",
+    JSON.stringify({ ...activity(), stage: "bogus" }),
     undefined,
   ],
   ["a blank label", JSON.stringify(activity({ label: "  " })), undefined],

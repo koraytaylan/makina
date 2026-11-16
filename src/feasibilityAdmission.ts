@@ -8,6 +8,7 @@ import { configuredModelIssue, type ReadinessModelLookup } from "./feasibilityMo
 import { PREFLIGHT_SCOPE, preflightAt } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
 import { lstatIfPresent } from "./fsPath.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { currentBranch, tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
@@ -43,6 +44,8 @@ interface AdmissionOptions {
    * checkouts always reach this sink.
    */
   cleanupLog?: (message: string) => void
+  /** Told each readiness gate as it starts, so the run view names the proof under way. */
+  onProgress?: GateRunOptions["onProgress"]
   signal?: AbortSignal
   modelExists?: ReadinessModelLookup
   /** The host grammar that words a configured model the host does not offer. */
@@ -168,6 +171,13 @@ async function implementationAdmission(
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
 
+/** Logs each proof block in order; a helper so the caller stays within the function-length bound. */
+function logBlocks(log: (message: string) => void, blocks: readonly string[]): void {
+  for (const block of blocks) {
+    log(block)
+  }
+}
+
 /**
  * Plan-record, saved-baseline, contract and witness proof after the cheap checks
  * passed. The fresh-checkout proofs are skipped only when the plan's latest
@@ -224,15 +234,15 @@ async function witnessAdmission(
     clean: "checkout",
     log: noop,
     signal: options.signal,
+    onProgress: options.onProgress,
     onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, cleanupLog),
   })
-  for (const block of preflight) {
-    options.log(block)
-  }
+  logBlocks(options.log, preflight)
   const execution = await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
     integrationBaselineRef: baseline.approvalRef,
+    onProgress: options.onProgress,
     onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, cleanupLog),
   })
   await baseline.unchanged()

@@ -102,6 +102,7 @@ interface PaneModel {
   readonly state: PaneRunState
   readonly tally: PaneTally
   readonly planning: PaneSection
+  readonly phases: PaneSection
   readonly tasks: PaneTaskSection
   readonly plans: PanePlanIndex
   readonly events: PaneSection
@@ -112,6 +113,7 @@ const MODEL_KEYS = [
   "state",
   "tally",
   "planning",
+  "phases",
   "tasks",
   "plans",
   "events",
@@ -259,6 +261,7 @@ function parsePaneModel(text: string): PaneModel | undefined {
   const tally = parseTally(parsed.value.tally)
   const tasks = parseTaskSection(parsed.value.tasks)
   const planning = parseSection(parsed.value.planning)
+  const phases = parseSection(parsed.value.phases)
   const plans = parsePlanIndex(parsed.value.plans)
   const events = parseSection(parsed.value.events)
   if (
@@ -266,12 +269,13 @@ function parsePaneModel(text: string): PaneModel | undefined {
     tally === undefined ||
     tasks === undefined ||
     planning === undefined ||
+    phases === undefined ||
     plans === undefined ||
     events === undefined
   ) {
     return undefined
   }
-  return { header, state, tally, tasks, planning, plans, events }
+  return { header, state, tally, tasks, planning, phases, plans, events }
 }
 
 export type {

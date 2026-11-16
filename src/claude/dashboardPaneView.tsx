@@ -301,6 +301,7 @@ function workSections(elements: ModElements, model: PaneModel, view: PaneView): 
     nodes.push(progressRows(elements, model, view.columns))
   }
   nodes.push(
+    ...textSection(elements, "PHASE", model.phases),
     ...taskSections(elements, model, view),
     ...textSection(elements, "PLANNING", model.planning),
     ...textSection(elements, "RECENT", model.events),

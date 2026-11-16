@@ -46,6 +46,36 @@ function throttledReporter<T>(
   }
 }
 
+/**
+ * Report each readiness gate as it starts: its name in the run view and a chat
+ * milestone at most once per interval, plus the first and last gate of each sweep.
+ * The total is unknown across the proof's sweeps, so the view shows no position.
+ */
+export function preflightGateReporter(
+  deps: FactoryDeps,
+  started: number,
+): (progress: GateProgress) => void {
+  return throttledReporter(deps, (progress: GateProgress) => ({
+    activity: {
+      stage: "preflight",
+      label: progress.gate.name,
+      completed: 0,
+      total: 0,
+      startedAt: started,
+    },
+    final: progress.index >= progress.total,
+    milestone: (_activity, now) => ({
+      text: `Readiness proof: ${progress.gate.name} (${formatDuration(now - started)} elapsed).`,
+      metadata: {
+        stage: "preflight",
+        gate: progress.gate.name,
+        index: progress.index,
+        total: progress.total,
+      },
+    }),
+  }))
+}
+
 /** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
 export function integrationGateReporter(
   deps: FactoryDeps,

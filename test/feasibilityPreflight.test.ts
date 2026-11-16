@@ -146,7 +146,7 @@ test("preflight refuses checkout mutation, cancellation and dirty inputs", async
   const controller = new AbortController()
   controller.abort(new Error("cancelled feasibility"))
   await expect(
-    runPlanPreflight(clean.plan, clean.root, () => undefined, controller.signal),
+    runPlanPreflight(clean.plan, clean.root, () => undefined, { signal: controller.signal }),
   ).rejects.toThrow("cancelled feasibility")
   await runPlanPreflight({ ...clean.plan, preflightChecks: undefined }, clean.root, () => undefined)
 })

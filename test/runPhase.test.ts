@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
-import { restingRun, runPhase } from "../src/opencode/runPhase.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "../src/progress.ts"
+import { restingRun, runPhase } from "../src/runPhase.ts"
 
 const NOW = 1_800_000_000_000
 const MINUTE_MS = 60_000
@@ -119,4 +119,20 @@ test("at rest a checkout with no run that waits for a person names none", () => 
   expect(restingRun([])).toBeUndefined()
   expect(restingRun([plan("complete", { updatedAt: NOW }), plan("not started")])).toBeUndefined()
   expect(restingRun([plan("running", { updatedAt: NOW })])).toBeUndefined()
+})
+
+test("a start proving readiness names the gate it is on, with its time spent, once a preflight gate has started", () => {
+  const readiness: FactoryActivity = {
+    stage: "preflight",
+    label: "store-atomicity-cases/cases-constraints/cases-registration-pattern",
+    completed: 0,
+    total: 0,
+    startedAt: NOW - MINUTE_MS,
+    updatedAt: NOW,
+    lastProgressAt: NOW,
+  }
+  const phase = runPhase(plan("starting"), readiness, NOW)
+  expect(phase?.headline).toBe("Readiness proof")
+  expect(phase?.detail[0]).toBe(readiness.label)
+  expect(phase?.detail[1]).toContain(formatDuration(MINUTE_MS))
 })

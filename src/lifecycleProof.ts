@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { lstatIfPresent } from "./fsPath.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { git, LITERAL_PATHSPECS } from "./git.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
@@ -28,6 +29,8 @@ interface ProveOptions {
   rejectCheckoutChanges?: boolean
   /** Prefix naming the failed sweep; defaults to {@link LIFECYCLE_PROOF_FAILURE}. */
   failure?: string
+  /** Told each gate as it starts, so a caller can report readiness progress. */
+  onProgress?: GateRunOptions["onProgress"]
 }
 
 /**

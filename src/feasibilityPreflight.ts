@@ -1,5 +1,6 @@
 import { planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { git, gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { statusClean } from "./gitStatus.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
@@ -20,9 +21,9 @@ function runPlanPreflight(
   plan: Plan,
   directory: string,
   log: (message: string) => void,
-  signal?: AbortSignal,
+  options: Pick<GateRunOptions, "onProgress"> & { signal?: AbortSignal } = {},
 ): Promise<string[]> {
-  return preflightAt({ plan, directory, ref: "HEAD", clean: "checkout", log, signal })
+  return preflightAt({ plan, directory, ref: "HEAD", clean: "checkout", log, ...options })
 }
 
 /**
@@ -50,6 +51,8 @@ interface PreflightRequest {
    * to `log`, so a caller that silences gate output can still observe a leak.
    */
   onCleanupFailure?: CleanupFailure
+  /** Told each baseline gate as it starts; its output is never logged by this call. */
+  onProgress?: GateRunOptions["onProgress"]
 }
 
 /**
@@ -70,6 +73,7 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
     log,
     signal,
     onCleanupFailure = logCheckoutCleanup(PREFLIGHT_SCOPE, log),
+    onProgress,
   } = request
   const checks = plan.preflightChecks
   if (!checks) {
@@ -97,6 +101,7 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
     (checkout) =>
       prove(checks, checkout, log, {
         signal,
+        onProgress,
         rejectCheckoutChanges: true,
         failure: "Plan feasibility failed before implementation",
       }),

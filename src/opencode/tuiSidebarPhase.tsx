@@ -9,7 +9,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { TextAttributes } from "@opentui/core"
 import { For, Show } from "solid-js"
 import { truncateLabel } from "../dashboardWaveLabels.ts"
-import type { RunPhase, RunPhaseTone } from "./runPhase.ts"
+import type { RunPhase, RunPhaseTone } from "../runPhase.ts"
 import { type SidebarPalette, spanProps } from "./taskStageDraw.ts"
 
 /** The mark before a phase's headline. */

@@ -5,8 +5,8 @@
  * this the panel shows every task done under a header that says running. Pure: the
  * panel reads the plan and its activity record and draws what this returns.
  */
-import type { DashboardPlan } from "../dashboardTypes.ts"
-import { type FactoryActivity, formatDuration, formatRemaining } from "../progress.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
+import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 
 /** What a phase means for its color: host work, a repair, waiting on something, or a failed run. */
 type RunPhaseTone = "work" | "repair" | "wait" | "failed"
@@ -22,6 +22,7 @@ interface RunPhase {
 
 /** Activity stages the host reports, as the panel names them. */
 const STAGE_HEADLINES: Record<FactoryActivity["stage"], string> = {
+  preflight: "Readiness proof",
   gates: "Final plan gates",
   review: "Review",
   fix: "Fix",
@@ -86,6 +87,9 @@ function runPhase(
     case "repairing":
       return repairPhase(plan, now, repairStage)
     case "starting":
+      if (activity?.stage === "preflight") {
+        return workPhase(plan, activity, now)
+      }
       return {
         plan: plan.slug,
         tone: "wait",

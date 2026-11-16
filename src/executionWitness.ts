@@ -1,6 +1,7 @@
 import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
 import { applicableConstraints, executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { INTEGRATION_EXECUTION } from "./executionFields.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import {
@@ -19,14 +20,15 @@ import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./ty
  * Options of {@link runExecutionChecks}; execution witnesses never accept
  * plan-owned working-tree files as sources.
  */
-type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTree"> & {
-  /**
-   * Receives each failed witness checkout cleanup step; defaults to reporting
-   * it to `log` (see {@link logCheckoutCleanup}), so a caller that silences
-   * gate output can still observe a leaked checkout.
-   */
-  onCleanupFailure?: CleanupFailure
-}
+type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTree"> &
+  Pick<GateRunOptions, "onProgress"> & {
+    /**
+     * Receives each failed witness checkout cleanup step; defaults to reporting
+     * it to `log` (see {@link logCheckoutCleanup}), so a caller that silences
+     * gate output can still observe a leaked checkout.
+     */
+    onCleanupFailure?: CleanupFailure
+  }
 
 /** The setup a check runs under: the integration preparation, or its first pending task's setup. */
 function setupChoice(
@@ -56,6 +58,7 @@ async function runExecutionChecks(
     signal,
     baselineRef = "HEAD",
     onCleanupFailure = logCheckoutCleanup(WITNESS_SCOPE, log),
+    onProgress,
   } = options
   signal?.throwIfAborted()
   const recordPrefix = await planRecordPrefix(root, plan)
@@ -89,6 +92,7 @@ async function runExecutionChecks(
       recordPrefix,
       log,
       signal,
+      onProgress,
     }
     // Integration feasibility was approved before the product existed; final acceptance
     // separately runs the real integration gates on the preserved implementation.
@@ -122,6 +126,7 @@ interface WitnessRoute {
   recordPrefix: string
   log: (message: string) => void
   signal: AbortSignal | undefined
+  onProgress: GateRunOptions["onProgress"]
 }
 
 /**
@@ -132,7 +137,7 @@ interface WitnessRoute {
  * it is proven; only the witness command may write output.
  */
 async function proveWitnessRoute(directory: string, route: WitnessRoute): Promise<string[]> {
-  const { check, setup, constraints, recordPrefix, log, signal } = route
+  const { check, setup, constraints, recordPrefix, log, signal, onProgress } = route
   // Existence and regular-file mode at this ref are audited by executionBaselineIssues;
   // here the constraints must still prove the fresh checkout's bytes, not a seeded prototype.
   const sources = await pinSources(
@@ -140,7 +145,7 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
     constraints.flatMap((constraint) => constraint.sources),
   )
   await seedFixtures(check, directory)
-  const evidence = await prove(check.actions ?? [], directory, log, { signal })
+  const evidence = await prove(check.actions ?? [], directory, log, { signal, onProgress })
   await assertSourcesUnchanged(directory, sources)
   const gates = constraints.flatMap((constraint) =>
     constraint.checks.map((gate) => ({
@@ -152,7 +157,13 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
   // The approved setup runs once, with the first sweep that carries it. Each
   // constraint gate fails itself, by name, if it changed the checkout.
   if (gates.length > 0) {
-    evidence.push(...(await prove(gates, directory, log, { signal, rejectCheckoutChanges: true })))
+    evidence.push(
+      ...(await prove(gates, directory, log, {
+        signal,
+        onProgress,
+        rejectCheckoutChanges: true,
+      })),
+    )
   }
   await assertSourcesUnchanged(directory, sources)
   let choice3: Gate[] | undefined
@@ -164,6 +175,7 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
   evidence.push(
     ...(await prove([{ ...check, setup: choice3 }], directory, log, {
       signal,
+      onProgress,
     })),
   )
   await assertWitnessRecord(directory, recordPrefix)

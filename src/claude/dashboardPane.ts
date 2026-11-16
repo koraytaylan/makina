@@ -13,6 +13,8 @@ import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
 import type { DirectPlanningPhase } from "../planningDirect.ts"
+import { readFactoryActivity } from "../progress.ts"
+import { type RunPhase, runPhase } from "../runPhase.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { NO_PLANS_TEXT, summaryHeader } from "./dashboardSummary.ts"
@@ -48,6 +50,8 @@ interface PaneExtras {
   readonly planning?: DirectPlanningPhase
   readonly events?: readonly string[]
   readonly board?: RunBoardView
+  /** Each live run's host phase, for the run it works no task in. */
+  readonly phases?: readonly RunPhase[]
 }
 
 /** A section before it is fitted: the rows still shown and how many were left out. */
@@ -61,13 +65,33 @@ interface PaneDrafts {
   readonly events: SectionDraft<string>
   readonly tasks: SectionDraft<PaneTask>
   readonly planning: SectionDraft<string>
+  readonly phases: SectionDraft<string>
 }
 
 /** What the fitting never changes; the plan index stands for its rows, which travel in pages. */
 type FixedFields = Pick<PaneModel, "header" | "state" | "tally" | "plans">
 
 /** The order rows are dropped in when the encoded model is over the reply bound. */
-const DROP_ORDER = ["events", "tasks", "planning"] as const
+const DROP_ORDER = ["events", "tasks", "planning", "phases"] as const
+
+/** One line per host phase: its headline, its plan, and what it is on and for how long. */
+function phaseRows(phases: readonly RunPhase[]): string[] {
+  return phases.map((phase) =>
+    paneText(`${phase.headline} · ${phase.plan}: ${phase.detail.join(" · ")}`),
+  )
+}
+
+/** The host phases of the checkout's live runs; a live run with no phase has none to show. */
+async function livePhases(
+  projectDir: string,
+  plans: readonly DashboardPlan[],
+): Promise<RunPhase[]> {
+  const root = await checkoutRoot(projectDir)
+  const at = Date.now()
+  const live = plans.filter((plan) => executionMayBeLive(plan.execution))
+  const activities = await Promise.all(live.map((plan) => readFactoryActivity(root, plan.slug)))
+  return live.flatMap((plan, index) => runPhase(plan, activities[index], at) ?? [])
+}
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */
 function draft<Row>(rows: readonly Row[], cap: number): SectionDraft<Row> {
@@ -180,6 +204,7 @@ function assemble(fixed: FixedFields, drafts: PaneDrafts): PaneModel {
   return {
     ...fixed,
     planning: section(drafts.planning),
+    phases: section(drafts.phases),
     tasks: section(drafts.tasks),
     events: section(drafts.events),
   }
@@ -233,6 +258,7 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   }
   return fittedModel(fixed, {
     planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS),
+    phases: draft(phaseRows(extras.phases ?? []), MAX_PANE_ROWS),
     tasks: draft([...runCards, ...rankedRows(tasks)], MAX_PANE_TASK_ROWS),
     events: draft(events, MAX_PANE_ROWS),
   })
@@ -248,6 +274,7 @@ async function dashboardPaneReply(context: CommandContext): Promise<string> {
     planning: boundPlanningPhase(context.sessionId),
     events: recentRunEvents(),
     board: runBoardView(plans, Date.now()),
+    phases: await livePhases(context.projectDir, plans),
   }
   const model = dashboardPaneModel(plans, extras)
   rememberPanePlans(model.plans)

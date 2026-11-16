@@ -52,6 +52,7 @@ test("an empty checkout's model names the missing plans and has no other row", (
     state: "idle",
     tally: NO_TASKS,
     planning: { rows: [] },
+    phases: { rows: [] },
     tasks: { rows: [] },
     plans: {
       total: 0,

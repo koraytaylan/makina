@@ -14,6 +14,7 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { countOf } from "../countText.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "../dashboardTypes.ts"
+import { restingRun } from "../runPhase.ts"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
@@ -24,7 +25,6 @@ import {
   runTaskTally,
   runTaskTallyCount,
 } from "../runTaskView.ts"
-import { restingRun } from "./runPhase.ts"
 import { recentStageLines } from "./runStageNotes.ts"
 import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import { progressBar, type SidebarPalette, spanProps, taskStyles } from "./taskStageDraw.ts"

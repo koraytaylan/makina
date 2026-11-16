@@ -1,6 +1,8 @@
 import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { clearRunActivity, publishProgress } from "./factoryActivity.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
+import { preflightGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import {
   type AdmissionOutcome,
@@ -66,7 +68,7 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
  * {@link resolveRoleDependencies}; the ignore-rule commit belongs to the later
  * `migrateLocalSettings`.
  */
-function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
+async function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
   ignoreRejection(
     roleMilestone(
       deps.api,
@@ -76,16 +78,29 @@ function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefin
     ),
   )
   const { root, plan, config, log, signal } = deps
-  // A failed proof or plan record is the plan's defect; a fatal host fault is not.
-  return admissionRefusalOf(
-    () =>
-      implementationAdmission(root, plan, config, {
-        log,
-        signal,
-        modelGrammar: deps.api.modelGrammar,
-      }),
-    (error) => !isFatalRunFault(error),
-  )
+  const started = Date.now()
+  await publishProgress(deps, {
+    stage: "preflight",
+    label: "validating the plan and witnesses",
+    completed: 0,
+    total: 0,
+    startedAt: started,
+  })
+  try {
+    // A failed proof or plan record is the plan's defect; a fatal host fault is not.
+    return await admissionRefusalOf(
+      () =>
+        implementationAdmission(root, plan, config, {
+          log,
+          signal,
+          modelGrammar: deps.api.modelGrammar,
+          onProgress: preflightGateReporter(deps, started),
+        }),
+      (error) => !isFatalRunFault(error),
+    )
+  } finally {
+    await clearRunActivity(deps)
+  }
 }
 
 /**

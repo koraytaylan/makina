@@ -5,6 +5,7 @@ import { implementationAdmission } from "./feasibilityAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { PREFLIGHT_SCOPE, preflightAt } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { revParse } from "./gitRepository.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
@@ -20,6 +21,8 @@ interface RepairFeasibilityOptions {
   readonly signal?: AbortSignal
   readonly modelExists?: ReadinessModelLookup
   readonly modelGrammar: ModelGrammar
+  /** Told each proof gate as it starts, so the repair's view names the gate under way. */
+  readonly onProgress?: GateRunOptions["onProgress"]
 }
 
 /**
@@ -33,7 +36,7 @@ interface RepairFeasibilityOptions {
 async function verifyRepairFeasibility(
   root: string,
   slug: string,
-  { signal, modelExists, modelGrammar }: RepairFeasibilityOptions,
+  { signal, modelExists, modelGrammar, onProgress }: RepairFeasibilityOptions,
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const waiting = await unfinishedDependencyEvidence(root, plan.slug, plan.dependsOn)
@@ -49,6 +52,7 @@ async function verifyRepairFeasibility(
       modelExists,
       modelGrammar,
       requireFeasibilityForSavedRun: true,
+      onProgress,
     })
     if (outcome.kind === "refused") {
       throw new Error(outcome.reason)
@@ -109,6 +113,7 @@ async function verifyPlanningExecution(
   root: string,
   plan: Plan,
   signal?: AbortSignal,
+  onProgress?: GateRunOptions["onProgress"],
 ): Promise<string[]> {
   // Without preflight_checks preflightAt would skip the record pin and the
   // witnesses would prove readiness without feasibility evidence.
@@ -125,6 +130,7 @@ async function verifyPlanningExecution(
       clean: "planRecord",
       log: noop,
       signal,
+      onProgress,
       onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, note),
     })
     evidence.push(
@@ -132,6 +138,7 @@ async function verifyPlanningExecution(
         signal,
         baselineRef: oid,
         integrationBaselineRef: oid,
+        onProgress,
         onCleanupFailure: logCheckoutCleanup(WITNESS_SCOPE, note),
       })),
     )
