@@ -14,6 +14,7 @@ import {
 import { boardKey, type TaskCard } from "../src/claude/runBoard.ts"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
 import { IN_PROGRESS_KEY } from "../src/externalKeys.ts"
+import { MAX_CARD_LOG_LINES } from "../src/taskLog.ts"
 import {
   dashboardTask,
   modelJsonWith,
@@ -190,4 +191,32 @@ test("a card's agent reaches its row, and a malformed agent id refuses the model
   const [row] = model.tasks.rows
   const forged = { ...paneHead(model), tasks: { rows: [{ ...row, agentId: "../escape" }] } }
   expect(parsePaneModel(JSON.stringify(forged))).toBeUndefined()
+})
+
+test("a card's newest log lines reach its row, each of a known kind and bounded, and a row with an unknown kind is refused", () => {
+  const plan = liveRun([
+    dashboardTask({ id: "T1", title: "Gated", status: "in_progress", stage: "gate" }),
+  ])
+  const log = Array.from({ length: MAX_CARD_LOG_LINES + 2 }, (_, index) => ({
+    kind: "output" as const,
+    text: `line ${index}`,
+    at: index,
+  }))
+  const board = new Map([
+    [
+      boardKey(plan.slug, "T1"),
+      { status: "in_progress" as const, stage: "gates", stageElapsedMs: TASK_ELAPSED_MS, log },
+    ],
+  ])
+  const model = dashboardPaneModel([plan], { board })
+  const shown = ["line 2", "line 3", "line 4", "line 5", "line 6"].map((text) => ({
+    kind: "output" as const,
+    text,
+  }))
+  expect(model.tasks.rows[0]?.log).toEqual(shown)
+  const encoded = encodePaneModel(model)
+  expect(parsePaneModel(encoded)?.tasks.rows[0]?.log).toEqual(shown)
+  const tampered = JSON.parse(encoded)
+  tampered.tasks.rows[0].log[0].kind = "shout"
+  expect(parsePaneModel(JSON.stringify(tampered))).toBeUndefined()
 })

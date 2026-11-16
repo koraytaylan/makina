@@ -15,6 +15,12 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fs
 import { parseJsonText } from "./jsonSpans.ts"
 import { isFiniteNumber, isPlainRecord } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
+import {
+  appendTaskLog,
+  MAX_TASK_LOG_CHARACTERS,
+  type TaskLogLine,
+  taskLogLineOf,
+} from "./taskLog.ts"
 
 const STAGE_RECORD_FILE = "stages.json"
 
@@ -27,8 +33,8 @@ const MAX_STAGE_CARDS = 512
 /** Characters of a note or model a record keeps. */
 const MAX_STAGE_TEXT_CHARACTERS = 240
 
-/** Bytes of a record a reader accepts; a larger file is not one this module wrote. */
-const MAX_STAGE_RECORD_BYTES = 1_048_576
+/** Bytes of a record a reader accepts; a larger file is not one this module wrote. Cards keep their logs too. */
+const MAX_STAGE_RECORD_BYTES = 4_194_304
 
 /** Where one task, the integration or the repair of a plan stands. */
 interface StageCard {
@@ -37,10 +43,12 @@ interface StageCard {
   model?: string
   /** When the stage began. */
   at: number
+  /** The task's newest log lines, oldest first; held on the card, never on the recent list. */
+  log?: readonly TaskLogLine[]
 }
 
 /** One stage a card reached, as the recent list shows it. */
-interface StageMoment extends StageCard {
+interface StageMoment extends Omit<StageCard, "log"> {
   task: string
 }
 
@@ -63,8 +71,8 @@ function boundedText(text: string | undefined): string | undefined {
   return codePointPrefix(text, MAX_STAGE_TEXT_CHARACTERS)
 }
 
-/** The card an event leaves for its task. */
-function cardOf(event: TaskStageEvent): StageCard {
+/** The card an event leaves for its task, without its log. */
+function cardOf(event: TaskStageEvent): Omit<StageCard, "log"> {
   const note = boundedText(event.note)
   const model = boundedText(event.model)
   return {
@@ -75,12 +83,13 @@ function cardOf(event: TaskStageEvent): StageCard {
   }
 }
 
-/** `record` after `event`: the task's card replaced and the event appended to the recent ones, both bounded. */
+/** `record` after `event`: the task's card replaced with its log extended, and the event appended to the recent ones, all bounded. */
 function recordedStage(record: StageRecord, event: TaskStageEvent): StageRecord {
   const card = cardOf(event)
   const cards = { ...record.cards }
+  const log = appendTaskLog(record.cards[event.task]?.log, taskLogLineOf(event))
   delete cards[event.task]
-  cards[event.task] = card
+  cards[event.task] = { ...card, log }
   const names = Object.keys(cards)
   for (const name of names.slice(0, Math.max(0, names.length - MAX_STAGE_CARDS))) {
     delete cards[name]
@@ -96,7 +105,19 @@ function isStageCard(value: unknown): value is StageCard {
     typeof value.stage === "string" &&
     isFiniteNumber(value.at) &&
     (value.note === undefined || typeof value.note === "string") &&
-    (value.model === undefined || typeof value.model === "string")
+    (value.model === undefined || typeof value.model === "string") &&
+    (value.log === undefined || (Array.isArray(value.log) && value.log.every(isTaskLogLine)))
+  )
+}
+
+/** Whether `value` is a log line this module wrote. */
+function isTaskLogLine(value: unknown): value is TaskLogLine {
+  return (
+    isPlainRecord(value) &&
+    (value.kind === "stage" || value.kind === "output" || value.kind === "queued") &&
+    typeof value.text === "string" &&
+    value.text.length <= MAX_TASK_LOG_CHARACTERS * 2 &&
+    isFiniteNumber(value.at)
   )
 }
 

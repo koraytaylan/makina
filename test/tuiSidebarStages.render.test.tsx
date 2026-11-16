@@ -94,3 +94,29 @@ test("a live run with no stage record draws its task without a note and lists no
     expect(frame).not.toContain(" in develop")
   })
 })
+
+test("a running task's card draws its newest log lines under its stage, each with its glyph", async () => {
+  await withDashboardState(scratch, "sidebar-card-log", async ({ root, stateBase }) => {
+    await useDashboardFixtures(root, stateBase)
+    const at = Date.now()
+    const events = [
+      { stage: "develop", note: "round 1", at: at - PREPARE_LEAD_MS },
+      { stage: "gate", note: "queued, lint", logKind: "queued" as const, at: at - 1 },
+      { stage: "gate", note: "lint · 3 errors", logKind: "output" as const, at },
+    ]
+    const record = events.reduce<StageRecord>(
+      (value, event) => recordedStage(value, { root, plan: PLAN, task: "widget", ...event }),
+      EMPTY,
+    )
+    await writeFile(stageRecordPath(root, PLAN), JSON.stringify(record))
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["RUNNING", "Build widget"])
+    expect(frame).toContain("› develop · round 1")
+    expect(frame).toContain("⧗ queued, lint")
+    expect(frame).toContain("$ lint · 3 errors")
+  })
+})

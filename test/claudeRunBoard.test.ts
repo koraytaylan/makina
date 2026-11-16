@@ -48,7 +48,7 @@ beforeEach(() => {
   reloadSafeRegistry(RUN_BOARD_AGENTS_REGISTRY_NAME, () => new Map()).clear()
 })
 
-test("a reported stage gives a card its stage, clock, note and model", () => {
+test("a reported stage gives a card its stage, clock, note, model and log line", () => {
   report("review", STARTED_AT, { note: "round 2", model: "sonnet#medium" })
   expect(cardAt(STARTED_AT + LATER_MS)).toEqual({
     status: "in_review",
@@ -56,6 +56,7 @@ test("a reported stage gives a card its stage, clock, note and model", () => {
     stageElapsedMs: LATER_MS,
     note: "round 2",
     model: "sonnet#medium",
+    log: [{ kind: "stage", text: "review · round 2", at: STARTED_AT }],
   })
 })
 

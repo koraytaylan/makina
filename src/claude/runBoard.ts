@@ -13,6 +13,7 @@ import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import type { TaskStageEvent } from "../factoryTypes.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import type { RoleTaskRef } from "../sessionShapes.ts"
+import { appendTaskLog, type TaskLogLine, taskLogLineOf } from "../taskLog.ts"
 import { REPAIR_CARD, RUN_CARD_IDS } from "../taskStages.ts"
 import { PANE_TEXT_CHARACTERS } from "./paneFields.ts"
 import type { PaneTaskStatus } from "./paneModel.ts"
@@ -62,6 +63,7 @@ interface BoardEntry {
   readonly stageAt: number
   readonly note?: string
   readonly model?: string
+  readonly log?: readonly TaskLogLine[]
   readonly observed?: true
   /** The scripted stage its card still shows, and when that stage began. */
   readonly held?: { readonly stage: string; readonly at: number; readonly note?: string }
@@ -74,6 +76,8 @@ interface TaskCard {
   readonly stageElapsedMs: number
   readonly note?: string
   readonly model?: string
+  /** The newest lines of the task's log, oldest first. */
+  readonly log?: readonly TaskLogLine[]
   /** The task's latest role agent, which a press on the card opens. */
   readonly agentId?: string
 }
@@ -153,6 +157,7 @@ function recordTaskStage(event: TaskStageEvent): void {
     ...(note !== undefined && { note: printableStart(note, PANE_TEXT_CHARACTERS) }),
     ...(event.model !== undefined && { model: event.model }),
     ...(held !== undefined && { held }),
+    log: appendTaskLog(entry?.log, taskLogLineOf(event)),
   })
 }
 
@@ -209,7 +214,7 @@ function currentEntry(
 function cardOf(entry: BoardEntry, now: number, agentId?: string): TaskCard {
   const { stage, stageAt, note, model } = shownEntry(entry, now)
   const status = CARD_STATUSES[stage] ?? IN_PROGRESS_KEY
-  return { status, stage, stageElapsedMs: now - stageAt, note, model, agentId }
+  return { status, stage, stageElapsedMs: now - stageAt, note, model, log: entry.log, agentId }
 }
 
 /** A finished task's entry of a run at rest; a stage that stopped short died with its run. */

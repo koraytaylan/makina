@@ -16,6 +16,7 @@ import {
   runTaskBarSegments,
   runTaskTrack,
 } from "../runTaskView.ts"
+import { TASK_LOG_GLYPHS, type TaskLogKind } from "../taskLog.ts"
 import type { PaneRunState, PaneTask, PaneTaskStatus } from "./paneModel.ts"
 
 /** The mark a cut row ends with. */
@@ -43,6 +44,18 @@ const STATUS_COLORS: Readonly<Record<RunTaskStatus, string>> = {
   unknown: "warning",
   done: "success",
   stopped: "warning",
+}
+
+/** The theme color of each kind of card log line; a gate's output is quiet text, a queued gate a warning. */
+const LOG_LINE_COLORS: Readonly<Record<TaskLogKind, string>> = {
+  stage: "suggestion",
+  output: TEXT_COLOR,
+  queued: "warning",
+}
+
+/** The glyph and theme color a card log line is drawn with. */
+function logLineStyle(kind: TaskLogKind): { readonly glyph: string; readonly color: string } {
+  return { glyph: TASK_LOG_GLYPHS[kind], color: LOG_LINE_COLORS[kind] }
 }
 
 /** Each status's mark, theme color and tally label; the mark and label are the shared ones. */
@@ -158,6 +171,7 @@ function tasksWith(rows: readonly PaneTask[], statuses: readonly PaneTaskStatus[
 export type { BarSegment, StatusStyle, TrackCell }
 export {
   detailOf,
+  logLineStyle,
   progressBar,
   RUN_STATE_STYLES,
   SUBTLE_COLOR,

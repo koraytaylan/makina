@@ -51,6 +51,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/modSupport.ts",
   "src/claude/paneDraw.ts",
   "src/claude/paneFields.ts",
+  "src/claude/paneLog.ts",
   "src/claude/paneModel.ts",
   "src/claude/panePlanDraw.ts",
   "src/claude/panePlanModel.ts",
@@ -81,6 +82,7 @@ const MOD_GRAPH_FILES = [
   "src/record.ts",
   "src/runTaskView.ts",
   "src/sequential.ts",
+  "src/taskLog.ts",
   "src/types.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")

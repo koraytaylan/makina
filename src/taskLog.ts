@@ -1,0 +1,70 @@
+/**
+ * A task card's log: the newest lines of what its task reports, a stage change, a gate's live
+ * output or a gate queued for a free slot, each with the glyph that says what it is. The stage
+ * record keeps it per task and both hosts' cards draw it, so the lines are built here once.
+ */
+
+import { codePointPrefix } from "./excerpt.ts"
+import type { TaskStageEvent } from "./factoryTypes.ts"
+
+/** Lines a card keeps; a card shows the newest {@link MAX_CARD_LOG_LINES} of them. */
+const MAX_TASK_LOG_LINES = 12
+
+/** Lines a card draws under its stage, newest last. */
+const MAX_CARD_LOG_LINES = 5
+
+/** Characters of one log line a record or a card keeps. */
+const MAX_TASK_LOG_CHARACTERS = 160
+
+/** What a log line reports: a stage change, a gate's output line, or a gate waiting for a slot. */
+type TaskLogKind = "stage" | "output" | "queued"
+
+/** One line of a task's log. */
+interface TaskLogLine {
+  readonly kind: TaskLogKind
+  readonly text: string
+  readonly at: number
+}
+
+/** The glyph each kind is drawn with, at the start of its line. */
+const TASK_LOG_GLYPHS: Readonly<Record<TaskLogKind, string>> = {
+  stage: "›",
+  output: "$",
+  queued: "⧗",
+}
+
+/** The line a stage event adds to its task's log: a gate's output and queueing name their text, a stage its name and note. */
+function taskLogLineOf(
+  event: Pick<TaskStageEvent, "stage" | "note" | "logKind" | "at">,
+): TaskLogLine {
+  const kind = event.logKind ?? "stage"
+  let text = event.note ?? event.stage
+  if (kind === "stage" && event.note !== undefined) {
+    text = `${event.stage} · ${event.note}`
+  }
+  return { kind, text: codePointPrefix(text, MAX_TASK_LOG_CHARACTERS), at: event.at }
+}
+
+/** `log` with `line` appended, keeping the newest {@link MAX_TASK_LOG_LINES}. */
+function appendTaskLog(
+  log: readonly TaskLogLine[] | undefined,
+  line: TaskLogLine,
+): readonly TaskLogLine[] {
+  return [...(log ?? []), line].slice(-MAX_TASK_LOG_LINES)
+}
+
+/** The lines a card draws: the newest {@link MAX_CARD_LOG_LINES} of `log`. */
+function shownTaskLog(log: readonly TaskLogLine[] | undefined): readonly TaskLogLine[] {
+  return (log ?? []).slice(-MAX_CARD_LOG_LINES)
+}
+
+export type { TaskLogKind, TaskLogLine }
+export {
+  appendTaskLog,
+  MAX_CARD_LOG_LINES,
+  MAX_TASK_LOG_CHARACTERS,
+  MAX_TASK_LOG_LINES,
+  shownTaskLog,
+  TASK_LOG_GLYPHS,
+  taskLogLineOf,
+}

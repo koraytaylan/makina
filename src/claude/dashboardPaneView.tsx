@@ -30,6 +30,7 @@ import {
 import type { ModElements, ModNode } from "./modTypes.js"
 import {
   detailOf,
+  logLineStyle,
   progressBar,
   RUN_STATE_STYLES,
   stageColor,
@@ -38,6 +39,7 @@ import {
   tasksWith,
   truncate,
 } from "./paneDraw.ts"
+import type { PaneLogLine } from "./paneLog.ts"
 import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./paneModel.ts"
 import { drawsPlanActions, type PlanPress, plansSection } from "./panePlansView.tsx"
 import {
@@ -119,6 +121,24 @@ function cardTitle(
   )
 }
 
+/** A card's log lines, each a colored glyph and its text, the newest last. */
+function logRows(elements: ModElements, log: readonly PaneLogLine[]): ModNode[] {
+  const { Box, Text } = elements
+  const rows: ModNode[] = []
+  for (const line of log) {
+    const style = logLineStyle(line.kind)
+    rows.push(
+      <Box flexDirection="row">
+        <Text color={style.color}>{`${style.glyph} `}</Text>
+        <Text color={style.color} dimColor={line.kind === "output"} wrap="truncate-end">
+          {line.text}
+        </Text>
+      </Box>,
+    )
+  }
+  return rows
+}
+
 /**
  * A running task's card: its spinner, id and title in a border of its stage's color, then its stage,
  * note and model with the stage clock, then its track with the total clock and spend.
@@ -162,6 +182,7 @@ function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNod
         <Text>{track}</Text>
         <Text dimColor={true}>{totals && `Σ ${totals}`}</Text>
       </Box>
+      {logRows(elements, task.log ?? [])}
     </Box>
   )
 }

@@ -18,6 +18,7 @@ import {
   stageRecorder,
   stageRecordPath,
 } from "../src/stageRecord.ts"
+import { MAX_TASK_LOG_CHARACTERS } from "../src/taskLog.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -66,7 +67,13 @@ test("an event replaces its task's card and is appended to the recent events", (
   )
   expect(first).toEqual({
     cards: {
-      widget: { stage: "develop", at: FIRST_AT, note: "round 1 of 3", model: "fake/developer" },
+      widget: {
+        stage: "develop",
+        at: FIRST_AT,
+        note: "round 1 of 3",
+        model: "fake/developer",
+        log: [{ kind: "stage", text: "develop · round 1 of 3", at: FIRST_AT }],
+      },
     },
     recent: [
       {
@@ -79,8 +86,17 @@ test("an event replaces its task's card and is appended to the recent events", (
     ],
   })
   const second = recordedStage(first, stageEvent("/run", { stage: "gates", at: FIRST_AT + 1 }))
-  // The new card carries no note or model of the stage it replaced.
-  expect(second.cards).toEqual({ widget: { stage: "gates", at: FIRST_AT + 1 } })
+  // The new card carries no note or model of the stage it replaced, but its log keeps both stages.
+  expect(second.cards).toEqual({
+    widget: {
+      stage: "gates",
+      at: FIRST_AT + 1,
+      log: [
+        { kind: "stage", text: "develop · round 1 of 3", at: FIRST_AT },
+        { kind: "stage", text: "gates", at: FIRST_AT + 1 },
+      ],
+    },
+  })
   expect(second.recent).toEqual([
     {
       task: "widget",
@@ -122,8 +138,44 @@ test("a card's note and model are cut to the record's text bound, by code point"
   const long = "é".repeat(MAX_STAGE_TEXT_CHARACTERS + 1)
   const record = recordedStage(EMPTY, stageEvent("/run", { note: long, model: long }))
   const kept = "é".repeat(MAX_STAGE_TEXT_CHARACTERS)
-  expect(record.cards.widget).toEqual({ stage: "develop", at: FIRST_AT, note: kept, model: kept })
+  const [logged] = record.cards.widget.log ?? []
+  expect(record.cards.widget).toEqual({
+    stage: "develop",
+    at: FIRST_AT,
+    note: kept,
+    model: kept,
+    log: [logged],
+  })
   expect(record.recent[0]?.note).toBe(kept)
+  expect([...logged.text]).toHaveLength(MAX_TASK_LOG_CHARACTERS)
+})
+
+test("a task's card keeps its newest log lines, and the recent events carry none", () => {
+  const first = recordedStage(
+    EMPTY,
+    stageEvent("/run", { stage: "gate", logKind: "output", note: "lint · a" }),
+  )
+  const second = recordedStage(
+    first,
+    stageEvent("/run", { stage: "gate", logKind: "output", note: "lint · b", at: FIRST_AT + 1 }),
+  )
+  expect((second.cards.widget.log ?? []).map((entry) => entry.text)).toEqual([
+    "lint · a",
+    "lint · b",
+  ])
+  expect(second.recent.every((moment) => !("log" in moment))).toBe(true)
+})
+
+test("a card holding a log line of an unknown kind reads as no record", async () => {
+  const root = await scratch()
+  const path = stageRecordPath(root, PLAN)
+  await mkdir(dirname(path), { recursive: true })
+  const log = [{ kind: "shout", text: "x", at: FIRST_AT }]
+  await writeFile(
+    path,
+    JSON.stringify({ cards: { widget: { stage: "gate", at: FIRST_AT, log } }, recent: [] }),
+  )
+  expect(await readStageRecord(root, PLAN)).toBeUndefined()
 })
 
 test("a recorder writes the record a reader reads back, in the order the events arrived", async () => {
@@ -137,7 +189,16 @@ test("a recorder writes the record a reader reads back, in the order the events 
     "both stage events to be recorded",
   )
   expect(read).toEqual({
-    cards: { widget: { stage: "gates", at: FIRST_AT + 1 } },
+    cards: {
+      widget: {
+        stage: "gates",
+        at: FIRST_AT + 1,
+        log: [
+          { kind: "stage", text: "develop · round 1 of 3", at: FIRST_AT },
+          { kind: "stage", text: "gates", at: FIRST_AT + 1 },
+        ],
+      },
+    },
     recent: [
       {
         task: "widget",
@@ -167,8 +228,16 @@ test("a second recorder adds to the record its predecessor left", async () => {
   )
   expect(read).toEqual({
     cards: {
-      widget: { stage: "develop", at: FIRST_AT },
-      gadget: { stage: "develop", at: FIRST_AT + 1 },
+      widget: {
+        stage: "develop",
+        at: FIRST_AT,
+        log: [{ kind: "stage", text: "develop", at: FIRST_AT }],
+      },
+      gadget: {
+        stage: "develop",
+        at: FIRST_AT + 1,
+        log: [{ kind: "stage", text: "develop", at: FIRST_AT + 1 }],
+      },
     },
     recent: [
       { task: "widget", stage: "develop", at: FIRST_AT },

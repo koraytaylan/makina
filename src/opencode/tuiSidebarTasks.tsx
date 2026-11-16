@@ -12,11 +12,14 @@ import type { DashboardTask } from "../dashboardTypes.ts"
 import { displayWidth, truncateLabel } from "../dashboardWaveLabels.ts"
 import { formatDuration } from "../progress.ts"
 import { type RunTaskGroup, runTaskSpinnerFrame } from "../runTaskView.ts"
+import { shownTaskLog, TASK_LOG_GLYPHS } from "../taskLog.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { CARD_CHROME, cardShape, rowDetail } from "./runViewLayout.ts"
 import {
   cellAttributes,
   type LiveTask,
+  logLineColor,
+  logTextColor,
   type SidebarPalette,
   spanProps,
   stageColor,
@@ -152,6 +155,21 @@ function TaskCard(props: {
           {truncateLabel(entry.detail, props.width - CARD_CHROME)}
         </text>
       </Show>
+      <For each={shownTaskLog(entry.log)}>
+        {(line) => (
+          <text wrapMode="none" truncate={true}>
+            <span {...spanProps(logLineColor(line.kind, palette))}>
+              {`${TASK_LOG_GLYPHS[line.kind]} `}
+            </span>
+            <span {...spanProps(logTextColor(line.kind, palette))}>
+              {truncateLabel(
+                line.text,
+                props.width - CARD_CHROME - displayWidth(TASK_LOG_GLYPHS[line.kind]) - 1,
+              )}
+            </span>
+          </text>
+        )}
+      </For>
       <Switch>
         <Match when={shape() === "inline"}>
           <box flexDirection="row" justifyContent="space-between" columnGap={2}>

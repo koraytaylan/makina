@@ -16,6 +16,7 @@ import {
   runTaskBarSegments,
   runTaskTrack,
 } from "../runTaskView.ts"
+import type { TaskLogKind, TaskLogLine } from "../taskLog.ts"
 
 /** The theme tokens the sidebar resolves its colors from. */
 interface SidebarPalette {
@@ -51,6 +52,32 @@ interface LiveTask {
   readonly cause?: string
   /** The note, model and stage clock of the task's stage, from the run's stage record; empty without one. */
   readonly detail: string
+  /** The newest lines of the task's log, from the run's stage record; empty without one. */
+  readonly log: readonly TaskLogLine[]
+}
+
+/** The palette color each kind of card log line is drawn in. */
+const LOG_KIND_COLORS: Readonly<Record<TaskLogKind, keyof SidebarPalette>> = {
+  stage: "info",
+  output: "muted",
+  queued: "warning",
+}
+
+/** The palette color of a card log line of `kind`. */
+function logLineColor(kind: TaskLogKind, palette: SidebarPalette): RGBA | string {
+  return palette[LOG_KIND_COLORS[kind]]
+}
+
+/** The palette text tone of a card log line's words: a gate's output is quiet, the rest plain. */
+const LOG_TEXT_TONES: Readonly<Record<TaskLogKind, "muted" | "text">> = {
+  stage: "text",
+  output: "muted",
+  queued: "text",
+}
+
+/** The palette color of a card log line's words. */
+function logTextColor(kind: TaskLogKind, palette: SidebarPalette): RGBA | string {
+  return palette[LOG_TEXT_TONES[kind]]
 }
 
 /**
@@ -165,6 +192,8 @@ function taskStyles(
 export type { BarSegment, LiveTask, SidebarPalette, TrackCell }
 export {
   cellAttributes,
+  logLineColor,
+  logTextColor,
   progressBar,
   sidebarTaskStatus,
   spanProps,

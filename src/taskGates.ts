@@ -301,12 +301,16 @@ async function showTaskGateStep(context: TaskRunContext, progress: GateProgress)
   const { deps, task } = context
   const step = `${progress.step}: ${progress.command}`
   if (progress.kind === "output") {
-    reportTaskStage(deps, task.id, "gate", { note: `${step} · ${progress.output ?? ""}` })
+    reportTaskStage(deps, task.id, "gate", {
+      note: `${step} · ${progress.output ?? ""}`,
+      logKind: "output",
+    })
     return
   }
   if (progress.kind === "wait") {
     reportTaskStage(deps, task.id, "gate", {
       note: `queued, ${step} · waiting for a free gate slot`,
+      logKind: "queued",
     })
     await roleMilestone(
       deps.api,

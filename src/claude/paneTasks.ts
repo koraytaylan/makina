@@ -9,6 +9,7 @@ import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { printableStart } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { runTaskRank, runTaskTally } from "../runTaskView.ts"
+import { shownTaskLog } from "../taskLog.ts"
 import { RUN_CARD_IDS } from "../taskStages.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { PANE_FIELD_CHARACTERS, PANE_TEXT_CHARACTERS } from "./paneFields.ts"
@@ -45,6 +46,9 @@ function cardFields(card: TaskCard): Partial<PaneTask> {
     stageElapsed: paneText(formatDuration(card.stageElapsedMs), PANE_FIELD_CHARACTERS),
     ...(card.agentId !== undefined && { agentId: card.agentId }),
     ...(card.note !== undefined && { note: paneText(card.note) }),
+    ...(card.log !== undefined && {
+      log: shownTaskLog(card.log).map((line) => ({ kind: line.kind, text: paneText(line.text) })),
+    }),
     ...(card.model !== undefined && {
       model: paneText(card.model.replace(MODEL_VENDOR_PREFIX, ""), PANE_FIELD_CHARACTERS),
     }),

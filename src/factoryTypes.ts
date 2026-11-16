@@ -5,6 +5,7 @@ import type { HostLoad } from "./hostLoad.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
+import type { TaskLogKind } from "./taskLog.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { FactoryConfig, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
@@ -57,6 +58,8 @@ interface TaskStageEvent {
   stage: string
   note?: string
   model?: string
+  /** What the task's log shows for this event; a stage change when absent. */
+  logKind?: TaskLogKind
   at: number
 }
 

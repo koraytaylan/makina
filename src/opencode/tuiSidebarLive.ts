@@ -40,6 +40,7 @@ function liveRuns(plans: readonly DashboardPlan[], live: LiveRecords): LiveTask[
           status: sidebarTaskStatus(task),
           cause: plan.checkpoint?.tasks[task.id]?.failureReason,
           detail: stageDetail(live.records.get(plan.slug)?.cards[task.id], live.at),
+          log: live.records.get(plan.slug)?.cards[task.id]?.log ?? [],
         })),
     )
 }

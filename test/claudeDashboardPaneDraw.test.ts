@@ -274,3 +274,34 @@ test("the header names the stopping and error states in their colors", () => {
   const failed = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneOf([], "error"))
   expect(drawnElements(failed).find((row) => row.children === "✗ error")?.props.color).toBe("error")
 })
+
+test("a card's log lines draw under its track, each after its glyph, the gate output quiet and a queued gate in the warning color", () => {
+  const logged: PaneTask = {
+    ...REVIEW_CARD,
+    log: [
+      { kind: "stage", text: "review · round 2" },
+      { kind: "output", text: "lint: 3 errors" },
+      { kind: "queued", text: "queued, test" },
+    ],
+  }
+  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneOf([logged]), {
+    frame: FRAME,
+    columns: COLUMNS,
+  })
+  const [card] = drawnElements(tree).filter((element) => element.props.borderStyle !== undefined)
+  const drawn = drawnText(card)
+  const LoggedParts = 6
+  expect(drawn.slice(-LoggedParts)).toEqual([
+    "› ",
+    "review · round 2",
+    "$ ",
+    "lint: 3 errors",
+    "⧗ ",
+    "queued, test",
+  ])
+  const glyphs = drawnElements(card).filter((element) => element.type === "Text")
+  const output = glyphs.find((element) => element.children === "lint: 3 errors")
+  expect(output?.props).toMatchObject({ dimColor: true, wrap: "truncate-end" })
+  const queued = glyphs.find((element) => element.children === "queued, test")
+  expect(queued?.props.color).toBe("warning")
+})

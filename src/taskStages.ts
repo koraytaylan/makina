@@ -43,7 +43,7 @@ const REPAIR_CARD = "repair"
 const RUN_CARD_IDS: readonly string[] = [INTEGRATION_CARD, REPAIR_CARD]
 
 /** What a stage report says besides the stage itself. */
-type TaskStageDetail = Pick<TaskStageEvent, "note" | "model">
+type TaskStageDetail = Pick<TaskStageEvent, "note" | "model" | "logKind">
 
 /** The note of a report: its own, then why these deps report at all. */
 function stageNoteOf(deps: Pick<FactoryDeps, "stageNote">, note?: string): string | undefined {

@@ -19,6 +19,7 @@ import {
   isPaneText,
   PANE_FIELD_CHARACTERS,
 } from "./paneFields.ts"
+import { type PaneLogLine, parseLog } from "./paneLog.ts"
 import { type PanePlanIndex, parsePlanIndex } from "./panePlanModel.ts"
 import { isAgentId } from "./roleWire.ts"
 
@@ -81,6 +82,8 @@ interface PaneTask {
    * whose plan slug and id are whole, since a cut one names nothing a command could find.
    */
   readonly retryPlan?: string
+  /** The newest lines of the task's log, oldest first, at most {@link MAX_CARD_LOG_LINES}. */
+  readonly log?: readonly PaneLogLine[]
 }
 
 /** The task rows, running first, and the line that counts the tasks left out. */
@@ -131,6 +134,7 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "note",
   "model",
   "agentId",
+  "log",
   "scope",
   "retryPlan",
 ])
@@ -181,6 +185,7 @@ function parseTask(value: unknown): PaneTask | undefined {
     agentId,
     scope,
     retryPlan,
+    log,
   } = value
   if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
     return undefined
@@ -196,7 +201,8 @@ function parseTask(value: unknown): PaneTask | undefined {
       isOptionalField(model) &&
       (agentId === undefined || isAgentId(agentId)) &&
       (scope === undefined || scope === RUN_SCOPE) &&
-      (retryPlan === undefined || (status === "failed" && isPaneText(retryPlan)))
+      (retryPlan === undefined || (status === "failed" && isPaneText(retryPlan))) &&
+      (log === undefined || parseLog(log) !== undefined)
     )
   ) {
     return undefined
@@ -214,6 +220,7 @@ function parseTask(value: unknown): PaneTask | undefined {
     agentId,
     scope,
     retryPlan,
+    ...(log !== undefined && { log: parseLog(log) }),
   }
 }
 
