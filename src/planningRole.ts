@@ -151,31 +151,17 @@ async function role(
     )
     state.bindings.set(id, binding)
     planningRegistry().owners.set(id, state.owner)
-    let choice6:
-      | Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
-      | undefined
-    if (forwardAttachments) {
-      choice6 = run.attachments
-    } else {
-      choice6 = undefined
-    }
-    const reply = await promptAndExtract(api, id, prompt, {
-      attachments: choice6,
-      retries: run.config.agentRetries,
-      backoffMs: run.config.agentRetryBackoffMs,
-      signal: run.controller.signal,
-      ...turnReporting(report),
-    })
-    if (options.review) {
-      return await correctReview({ api, id, report }, run, { review: options.review, reply })
-    }
-    if (options.correctReply) {
-      const session = id
-      return await options.correctReply(reply, (text) =>
-        correctionTurn({ api, id: session, report }, run, text),
-      )
-    }
-    return reply
+    return await roleReply(
+      {
+        api,
+        id,
+        report,
+        prompt,
+        attachments: forwardAttachments ? run.attachments : undefined,
+      },
+      run,
+      options,
+    )
   } catch (error) {
     run.controller.abort(error)
     throw error
@@ -187,6 +173,42 @@ async function role(
       binding.release?.()
     }
   }
+}
+
+/**
+ * Prompts a spawned role session and settles its reply: a review's format
+ * correction, a reply correction, or the reply as written.
+ */
+async function roleReply(
+  turn: {
+    api: SessionApi
+    id: string
+    report: (text: string) => void
+    prompt: string
+    attachments:
+      | Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
+      | undefined
+  },
+  run: PlanningRun,
+  options: PlanningRole,
+): Promise<string> {
+  const { api, id, report } = turn
+  const reply = await promptAndExtract(api, id, turn.prompt, {
+    attachments: turn.attachments,
+    retries: run.config.agentRetries,
+    backoffMs: run.config.agentRetryBackoffMs,
+    signal: run.controller.signal,
+    ...turnReporting(report),
+  })
+  if (options.review) {
+    return await correctReview({ api, id, report }, run, { review: options.review, reply })
+  }
+  if (options.correctReply) {
+    return await options.correctReply(reply, (text) =>
+      correctionTurn({ api, id, report }, run, text),
+    )
+  }
+  return reply
 }
 
 async function finish(
