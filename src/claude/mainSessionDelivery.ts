@@ -8,7 +8,12 @@
 
 import { countOf } from "../countText.ts"
 import { excerpt } from "../excerpt.ts"
-import { framedKind, OUTCOME_METADATA_KEY, unframed } from "../sessionActivity.ts"
+import {
+  framedKind,
+  OUTCOME_METADATA_KEY,
+  PROGRESS_METADATA_KEY,
+  unframed,
+} from "../sessionActivity.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
@@ -81,8 +86,9 @@ function deliverMainPrompt(text: string, publish: PublishToMod): void {
 
 /**
  * Routes one model-silent message. Its readable text (the description, or the unframed text) is
- * recorded as a run event; an outcome notice is then shown as a summary, a role milestone only
- * redraws the run views, which the producer coalesces, and anything else is shown as a notice.
+ * recorded as a run event; an outcome or progress notice is then written on the transcript as a
+ * summary, which a plain notice's toast alone would lose, a role milestone only redraws the run
+ * views, which the producer coalesces, and anything else is shown as a notice.
  */
 function deliverNotice(
   input: {
@@ -97,6 +103,11 @@ function deliverNotice(
   if (input.metadata?.[OUTCOME_METADATA_KEY] === true) {
     const summary = fitPayloadText("summary", readableSummary(shown))
     publish({ kind: "summary", text: summary }, "the outcome")
+    return
+  }
+  if (input.metadata?.[PROGRESS_METADATA_KEY] === true) {
+    const summary = fitPayloadText("summary", readableSummary(shown))
+    publish({ kind: "summary", text: summary }, "the progress notice")
     return
   }
   if (framedKind(input.text) === "activity") {

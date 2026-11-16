@@ -74,7 +74,7 @@ async function approvalCommand(
     choice3 = ""
   }
   const started = notify
-    .notice(
+    .progress(
       `Makina plan approval started in the background${choice3}; /${STOP_COMMAND_NAME} cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
     )
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
@@ -117,7 +117,7 @@ async function settleApproval(
   let shown: Promise<void> = started
   const progress = (message: string): void => {
     shown = shown
-      .then(() => notifier(api, sessionID).notice(message))
+      .then(() => notifier(api, sessionID).progress(message))
       .catch((error: unknown) =>
         log(`plan approval progress notice failed: ${errorMessage(error)}`),
       )

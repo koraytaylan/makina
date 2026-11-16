@@ -87,12 +87,17 @@ interface Notifier {
    * to a framed relay prompt so the notice is never lost.
    */
   notice: (text: string) => Promise<void>
+  /** Display a milestone of background work as a notice marked {@link PROGRESS_METADATA_KEY}, which a host keeps in its conversation, not only as a transient toast. */
+  progress: (text: string) => Promise<void>
   /** Display background work's final outcome as a notice marked {@link OUTCOME_METADATA_KEY}, for a host that keeps plain notices out of its conversation. */
   outcome: (text: string) => Promise<void>
 }
 
 /** The notice metadata key that marks a notice as the final outcome of background work. */
 const OUTCOME_METADATA_KEY = "outcome"
+
+/** The notice metadata key that marks a notice as a progress milestone of background work, kept in the conversation. */
+const PROGRESS_METADATA_KEY = "progress"
 
 /** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
 function notifier(
@@ -126,6 +131,7 @@ function notifier(
   return {
     report,
     notice: (text) => notice(text, {}),
+    progress: (text) => notice(text, { [PROGRESS_METADATA_KEY]: true }),
     outcome: (text) => notice(text, { [OUTCOME_METADATA_KEY]: true }),
   }
 }
@@ -280,6 +286,7 @@ export {
   NOTICE_FRAME,
   notifier,
   OUTCOME_METADATA_KEY,
+  PROGRESS_METADATA_KEY,
   planningRoleApi,
   REPORT_FRAME,
   roleMilestone,
