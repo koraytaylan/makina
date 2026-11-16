@@ -9,6 +9,9 @@ import { PLAN_DOCUMENTS, PLAN_SCOPE_DOCUMENT, TASK_PACKETS_DIRECTORY } from "./p
 import { parseTask } from "./planTask.ts"
 import type { Plan, Task } from "./types.ts"
 
+/** A markdown link from PLAN.md to a packet under `tasks/`, capturing the packet file name. */
+const PACKET_LINK_PATTERN = /\]\((?:\.\/)?tasks\/([^)\s#]+\.md)\)/gu
+
 /** Validation result with a usable plan only when no independent authoring issues remain. */
 interface PlanValidation {
   plan?: Plan
@@ -131,18 +134,37 @@ function requiredDocumentIssues(entries: string[]): string[] {
   )
 }
 
+/**
+ * Issues for each `tasks/<name>.md` link in PLAN.md that names no packet file: a plan that lists a
+ * task it never wrote would otherwise read as complete while its work is absent.
+ */
+function unresolvedPacketLinkIssues(planText: string, packetFiles: readonly string[]): string[] {
+  const packets = new Set(packetFiles)
+  const issues: string[] = []
+  for (const [, name] of planText.matchAll(PACKET_LINK_PATTERN)) {
+    if (name !== undefined && !packets.has(name)) {
+      issues.push(`PLAN.md links ${TASK_PACKETS_DIRECTORY}/${name}, which is not a task packet`)
+    }
+  }
+  return [...new Set(issues)]
+}
+
 async function loadPlanTasks(
   planDir: string,
   hasTaskDirectory: boolean,
   authoring: boolean,
-): Promise<{ tasks: Task[]; issues: string[] }> {
+): Promise<{ tasks: Task[]; issues: string[]; files: string[] }> {
   if (!hasTaskDirectory) {
-    return { tasks: [], issues: [] }
+    return { tasks: [], issues: [], files: [] }
   }
   const taskDir = join(planDir, TASK_PACKETS_DIRECTORY)
   const entries = await readdir(taskDir).catch((error: unknown) => errorCode(error))
   if (!Array.isArray(entries)) {
-    return { tasks: [], issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable (${entries})`] }
+    return {
+      tasks: [],
+      issues: [`${TASK_PACKETS_DIRECTORY}/ is unreadable (${entries})`],
+      files: [],
+    }
   }
   const files = entries
     .filter((name) => markdownFileCandidatePattern.test(name))
@@ -169,7 +191,7 @@ async function loadPlanTasks(
       tasks.push(result.task)
     }
   }
-  return { tasks, issues }
+  return { tasks, issues, files }
 }
 
 export type { PlanValidation, PlanValidationOptions }
@@ -181,4 +203,5 @@ export {
   requiredDocumentIssues,
   scopeDocument,
   selfDependencyIssues,
+  unresolvedPacketLinkIssues,
 }

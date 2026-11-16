@@ -19,6 +19,7 @@ import {
   requiredDocumentIssues,
   scopeDocument,
   selfDependencyIssues,
+  unresolvedPacketLinkIssues,
 } from "./planValidate.ts"
 import type { Plan } from "./types.ts"
 
@@ -63,6 +64,7 @@ async function validatePlan(
   }
   const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), authoring)
   issues.push(...taskLoad.issues)
+  issues.push(...unresolvedPacketLinkIssues(scope ?? "", taskLoad.files))
   const { tasks } = taskLoad
   issues.push(...validateTaskGraph(tasks, authoring))
   // Without a readable ARCHITECTURE.md every citation would read as undeclared noise.

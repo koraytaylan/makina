@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { realpath, rm, writeFile } from "node:fs/promises"
+import { readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import {
@@ -9,9 +9,11 @@ import {
   verifyDraftRepair,
 } from "../src/draftRepair.ts"
 import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
 import { listPlanningRecords, savePlanningRecord } from "../src/planningRecords.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { planDirPath } from "../src/planPaths.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import { completeReport } from "./developerReport.ts"
 import { withStateHome } from "./env.ts"
@@ -218,3 +220,76 @@ test("the trailing reference punctuation pattern strips sentence punctuation and
   expect("plan-one/!?".replace(TRAILING_REFERENCE_PUNCTUATION, "")).toBe("plan-one")
   expect("plan-one-2".replace(TRAILING_REFERENCE_PUNCTUATION, "")).toBe("plan-one-2")
 })
+
+/** The fake architect's fix: drop the dangling packet link from PLAN.md and commit the repair. */
+async function dropDanglingPacketLink(planFile: string, directory: string): Promise<void> {
+  const text = await readFile(planFile, "utf8")
+  if (text.includes("0099-missing")) {
+    const kept = text.split("\n").filter((line) => !line.includes("0099-missing"))
+    await writeFile(planFile, kept.join("\n"))
+    await commitAll(directory, "fix: drop the link to a packet never written")
+  }
+}
+
+test(
+  "a planning batch that links a missing task packet fails approval's proofs, and a repair drops the link to a reviewed commit",
+  async () => {
+    await withStateHome(STATE_PREFIX, async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await fixture()
+      const reviewed = await reviewedBatch(
+        await createPlanningBranch(root, "math-links", "main", [mathCore]),
+      )
+      const [{ slug }] = reviewed.plans
+      const planFile = join(planDirPath(reviewed.directory, slug), "PLAN.md")
+      await writeFile(
+        planFile,
+        `${await readFile(planFile, "utf8")}\n- [0099 missing](tasks/0099-missing.md)\n`,
+      )
+      await commitAll(reviewed.directory, "test: link a packet that was never written")
+      await expect(verifyDraftRepair(reviewed, root)).rejects.toThrow(
+        "PLAN.md links tasks/0099-missing.md, which is not a task packet",
+      )
+      const sessions = repairSessionHarness(root)
+      const accept = JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: [slug],
+        checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+      })
+      sessions.setWorker(async (role) => {
+        if (role === "reviewer") {
+          return accept
+        }
+        await dropDanglingPacketLink(planFile, reviewed.directory)
+        return completeReport("Repair complete")
+      })
+      const repair = new RepairDriver({
+        api: {
+          ...sessions.api,
+          environment: () => Promise.resolve(),
+          clearEnvironment: () => Promise.resolve(),
+        },
+        root,
+        parentId: "conversation",
+        brief: "Repair the planning batch",
+        config: parseFactoryConfig(""),
+        models: { architect: "test/main#high" },
+        turns: { retries: 0, backoffMs: 0 },
+        requiredTargets: [slug],
+        draft: reviewed,
+      })
+      const { signal } = new AbortController()
+      try {
+        await repair.advance(signal)
+        const progress = await repair.advance(signal)
+        const head = await revParse(reviewed.directory, "HEAD")
+        expect(progress).toMatchObject({ stage: "done", done: true, outcome: { ok: true } })
+        expect((await savedBatch(root, reviewed.branch)).readyOid).toBe(head)
+      } finally {
+        await repair.dispose()
+      }
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
