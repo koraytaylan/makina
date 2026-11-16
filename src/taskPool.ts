@@ -149,9 +149,14 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
       }
       if (outcome.kind === "bound") {
         // The bound is reached: wait for a task to finish or for the machine's load to change.
+        if (!pool.holding) {
+          pool.holding = true
+          pool.onHold?.(pool.queue.length, pool.active)
+        }
         await waitForLoadWindow(pool)
         return REPEAT
       }
+      pool.holding = false
       const { task } = outcome
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1

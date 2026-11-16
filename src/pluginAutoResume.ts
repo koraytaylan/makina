@@ -14,6 +14,7 @@ import { errorMessage, isRefusal } from "./errorMessage.ts"
 import { pathPresent } from "./fsPath.ts"
 import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { ignoreRejection } from "./noop.ts"
 import type {
   AutoResumeScope,
   LoadedResume,
@@ -31,6 +32,7 @@ import {
   resumeFailureCause,
   retainRefusedMarker,
 } from "./pluginResumeState.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
@@ -211,6 +213,17 @@ async function startWhenLockReleases(
   const { root, slug } = input
   const { signal } = input.lifetime
   if (attempt > 0) {
+    if (attempt === 1 && loaded.checkpoint) {
+      // Said once, when the first wait starts, so the conversation sees the resume is waiting, not stalled.
+      ignoreRejection(
+        roleMilestone(
+          input.api,
+          loaded.checkpoint.invokingSessionID,
+          `Auto-resume of ${slug} is waiting for the run lock to release.`,
+          { stage: "wait" },
+        ),
+      )
+    }
     await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
   }
   if (signal.aborted || !readAutoResumeMarker(root, slug)) {

@@ -28,26 +28,26 @@ test("init command uses the raw non-Git session directory, moves it, and reports
     // Reports and refusals alike are notices: none of them admits a model turn.
     expect(notices[0]).toMatchObject({ delivery: "steer", resume: false })
     expect(String(notices[0]?.text)).toStartWith(NOTICE_FRAME)
-    expect(described(notices)[0]).toContain("Makina initialized")
+    expect(described(notices).join("\n")).toContain("Makina initialized")
     expect(moves[0]).toEqual({
       [SESSION_ID_FIELD]: "test",
       directory: join(root, "new project"),
       delivery: "steer",
     })
-    expect(described(notices)[0]).toContain("Current session moved")
+    expect(described(notices).join("\n")).toContain("Current session moved")
     await command.execute({
       [SESSION_ID_FIELD]: "test",
       prompt: { text: ".git" },
       delivery: "steer",
     } as never)
-    expect(described(notices)[1]).toContain("Makina initialization failed")
+    expect(described(notices).at(-1)).toContain("Makina initialization failed")
     expect(moves).toHaveLength(1)
     await command.execute({
       [SESSION_ID_FIELD]: "test",
       prompt: { text: "" },
       delivery: "steer",
     } as never)
-    expect(described(notices)[2]).toContain("Makina initialized")
+    expect(described(notices).at(-1)).toContain("Makina initialized")
     expect(prompts).toEqual([])
   } finally {
     await dispose()
@@ -70,7 +70,7 @@ test("init moves the same session to absolute and session-relative paths", async
       delivery: "steer",
     } as never)
     expect(moves[1]?.directory).toBe(join(root, "absolute", "sibling project"))
-    expect(described(notices)[1]).toContain("Current session moved")
+    expect(described(notices).at(-1)).toContain("Current session moved")
   } finally {
     await dispose()
   }
@@ -85,8 +85,10 @@ test("init awaits deferred host movement without falsely reporting the stale met
       delivery: "steer",
     } as never)
     expect(moves).toHaveLength(1)
-    expect(described(notices)[0]).toContain(`Current session moved to ${join(root, "project")}`)
-    expect(described(notices)[0]).not.toContain("failed")
+    expect(described(notices).join("\n")).toContain(
+      `Current session moved to ${join(root, "project")}`,
+    )
+    expect(described(notices).join("\n")).not.toContain("failed")
     expect(events.active()).toBe(0)
   } finally {
     await dispose()
@@ -104,7 +106,7 @@ test.each(["failure", "stale", "missing"])(
         delivery: "steer",
       } as never)
       expect(prompts).toEqual([])
-      expect(described(notices)[0]).not.toContain("Current session moved")
+      expect(described(notices).join("\n")).not.toContain("Current session moved")
       if (mode === "missing") {
         expect(described(notices)).toEqual([
           `Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`,
@@ -112,10 +114,12 @@ test.each(["failure", "stale", "missing"])(
         await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
       } else {
         // The committed scaffold stands, so the notice keeps its report and names the move blocker.
-        expect(described(notices)[0]).toContain(`Makina initialized in ${join(root, "project")}`)
-        expect(described(notices)[0]).toContain("Blocker: repository initialized")
-        expect(described(notices)[0]).toContain("session move failed")
-        expect(described(notices)[0]).not.toContain("Makina initialization failed")
+        expect(described(notices).join("\n")).toContain(
+          `Makina initialized in ${join(root, "project")}`,
+        )
+        expect(described(notices).join("\n")).toContain("Blocker: repository initialized")
+        expect(described(notices).join("\n")).toContain("session move failed")
+        expect(described(notices).join("\n")).not.toContain("Makina initialization failed")
       }
     } finally {
       await dispose()

@@ -15,6 +15,7 @@ import {
 } from "./reviewChangedLines.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
@@ -238,6 +239,18 @@ async function selectReviewScopes(
   return { scopes, crossCutting: scopes.length >= 2 }
 }
 
+/** Commits the task's changes as the review snapshot, hook-free, so the reviewer judges exactly the tree the gates proved. */
+async function commitReviewSnapshot(context: TaskRunContext): Promise<void> {
+  const { deps, task, worktree } = context
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Task ${task.id}: committing its changes for review.`,
+    { stage: "review" },
+  )
+  await commitAll(worktree, `chore: submit task ${task.id} for review`, { withoutHooks: true })
+}
+
 /**
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
@@ -253,8 +266,7 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
   await restorePlanRecord(worktree, plan.relPath)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
   if (!(await statusClean(worktree))) {
-    // Hook-free, so the snapshot the reviewer judges is exactly the tree the gates proved.
-    await commitAll(worktree, `chore: submit task ${task.id} for review`, { withoutHooks: true })
+    await commitReviewSnapshot(context)
   }
   tstate.stage = "review"
   await saveCheckpoint(root, checkpoint)

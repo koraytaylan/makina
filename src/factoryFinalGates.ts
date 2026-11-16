@@ -153,6 +153,12 @@ async function confirmFailures(
       return result
     }
     deps.log(`gate '${gate.name}': failed; running it once more to confirm the failure`)
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Final plan gates: '${gate.name}' failed; running it once more to confirm.`,
+      { stage: "gate" },
+    )
     const [again] = await runGates([gate], integrationWorktree, deps.log, {
       signal: deps.signal,
       rejectCheckoutChanges: true,

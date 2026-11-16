@@ -11,7 +11,7 @@ import { type MergeResult, mergeBranch } from "./gitMerge.ts"
 import { branchHead, resolveRevision, revParse } from "./gitRepository.ts"
 import { commitAll } from "./gitTree.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
-import { noop } from "./noop.ts"
+import { ignoreRejection, noop } from "./noop.ts"
 import { landedTaskUpdates } from "./planFrontmatter.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -60,6 +60,14 @@ function mergeTaskRevision(
     }
     deps.log(
       `task ${taskId}: Git refused the plan-branch merge before it started; trying again (${attempt + 1}/${MAX_REFUSED_MERGE_RETRIES})`,
+    )
+    ignoreRejection(
+      roleMilestone(
+        deps.api,
+        deps.invokingSessionID,
+        `Task ${taskId}: Git refused the plan-branch merge; trying again (${attempt + 1}/${MAX_REFUSED_MERGE_RETRIES}).`,
+        { stage: "land" },
+      ),
     )
     await delay(doublingBackoffMs(REFUSED_MERGE_BACKOFF_MS, attempt + 1))
     return REPEAT

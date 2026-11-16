@@ -19,10 +19,12 @@ import { registerIntegrationWorktree } from "./factoryWorktree.ts"
 import { shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { createLoadScaler } from "./loadScaling.ts"
+import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { reportTaskStage } from "./taskStages.ts"
@@ -124,6 +126,15 @@ async function runActiveFactory(
   }
   await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
+  pool.onHold = (queued, active) =>
+    ignoreRejection(
+      roleMilestone(
+        activeDeps.api,
+        activeDeps.invokingSessionID,
+        `Holding ${queued} queued task(s) while ${active} run: the machine's load bound is reached.`,
+        { stage: "queue" },
+      ),
+    )
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
   const serialized: LandingSerializer = createSerializer()
   const contract = { plan: activePlan }

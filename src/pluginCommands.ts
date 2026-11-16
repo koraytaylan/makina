@@ -74,6 +74,7 @@ function initCommandDefinition(
         if (!moveSession) {
           throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
         }
+        await notify.notice("Makina initialization: creating the plan scaffold and committing it.")
         initialized = await initializeMakina(
           await sessionLocation(api, input.sessionID),
           folder,

@@ -10,9 +10,11 @@ import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSess
 import { reviewerRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
+import { ignoreRejection } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { sha256Hex } from "./sha256.ts"
 import {
   aggregateScopeFindings,
@@ -148,8 +150,17 @@ function judgeScope(request: ScopeReviewRequest): Promise<Verdict | null> {
     if (attempt + 1 >= MAX_SCOPE_DELIVERY_ATTEMPTS) {
       return null
     }
-    request.context.deps.log(
+    const { deps } = request.context
+    deps.log(
       `task ${request.context.task.id}: review of ${request.label} delivered no valid verdict; a fresh reviewer judges the same scope (attempt ${attempt + 2}/${MAX_SCOPE_DELIVERY_ATTEMPTS})`,
+    )
+    ignoreRejection(
+      roleMilestone(
+        deps.api,
+        deps.invokingSessionID,
+        `Task ${request.context.task.id}: review of ${request.label} delivered no verdict; a fresh reviewer judges it (attempt ${attempt + 2}/${MAX_SCOPE_DELIVERY_ATTEMPTS}).`,
+        { stage: "review" },
+      ),
     )
     return REPEAT
   })

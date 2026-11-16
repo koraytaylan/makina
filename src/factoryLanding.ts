@@ -12,6 +12,7 @@ import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { finalSweepChecks } from "./planChecks.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
 
@@ -77,6 +78,11 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
   }
 }
 
+/** Posts one landing step to the invoking conversation before the step runs. */
+function announceLanding(deps: FactoryDeps, text: string): Promise<void> {
+  return roleMilestone(deps.api, deps.invokingSessionID, text, { stage: "landing" })
+}
+
 /**
  * Land exactly the verified completion commit (`integration.head`), persist
  * the landed phase, then remove its integration checkout and branch as logged
@@ -106,6 +112,7 @@ async function landCompletedPlan(
     .join("\n")
   await assertLandingBase(deps, checkpoint)
   await assertAcceptedPlanHead(deps, state, integration.head, "land the plan")
+  await announceLanding(deps, `Landing plan ${plan.slug} on the base branch.`)
   await mergePlan({
     root,
     strategy: config.landStrategy,
@@ -124,6 +131,7 @@ async function landCompletedPlan(
   // checkpoint on a moved base.
   checkpoint.phase = "landed"
   await saveCheckpoint(root, checkpoint)
+  await announceLanding(deps, `Plan ${plan.slug} landed; cleaning up its branch and worktree.`)
   await cleanUpLandedPlan(deps, planBranch, integrationWorktree)
   await publishProgress(
     deps,
