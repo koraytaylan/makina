@@ -244,6 +244,14 @@ reviewers must check these manually:
 - Any change to user-visible command behavior (refusals, outside-Git behavior,
   dashboard/footer keys and states, locks, budgets, auto-resume, role limits,
   approval selection) updates `README.md` in the same commit, backed by a test.
+- Every host step is visible while it runs: preparation, dependency or build
+  setup, shell commands, gates, role sessions and tasks each show on screen,
+  named, from the moment the step starts until it ends. The user can always see
+  what the host is doing and never has to infer it from a silent wait.
+- A repair, run or task card that appears with no preparation, shell or agent
+  shown beside it is a violation of this article, even when the work is correct
+  and only waiting: the gap between a card appearing and its first visible
+  activity is a defect to fix at its source, never a delay to accept.
 
 ## Tests
 
