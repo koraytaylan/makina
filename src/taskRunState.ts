@@ -5,6 +5,9 @@ import { assertOwnedBranchCheckout } from "./factoryContext.ts"
 import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
+import { ignoreRejection } from "./noop.ts"
+import { formatDuration } from "./progress.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { announceHostStage, type TaskStageDetail } from "./taskStages.ts"
@@ -15,8 +18,23 @@ function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): 
 }
 
 /** Task role turns stop with the task's own signal, not only the run's. */
-function taskTurnOptions(deps: FactoryDeps, stage: TokenStage): PromptOptions {
-  return roleTurnOptions(deps, deps.taskSignal, stage)
+function taskTurnOptions(deps: FactoryDeps, stage: TokenStage, what: string): PromptOptions {
+  return {
+    ...roleTurnOptions(deps, deps.taskSignal, stage),
+    onNotice: (text) =>
+      ignoreRejection(
+        roleMilestone(deps.api, deps.invokingSessionID, `${what}: ${text}`, { stage: "wait" }),
+      ),
+    onWait: (elapsedMs) =>
+      ignoreRejection(
+        roleMilestone(
+          deps.api,
+          deps.invokingSessionID,
+          `${what} still running after ${formatDuration(elapsedMs)}.`,
+          { stage: "wait" },
+        ),
+      ),
+  }
 }
 
 interface TaskDriveState {

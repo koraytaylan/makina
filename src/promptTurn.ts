@@ -25,7 +25,7 @@ import { SessionTurnError } from "./sessionTurnError.ts"
 import { SessionUndeliveredError } from "./sessionUndeliveredError.ts"
 import { newMessageTokens, totalTokens } from "./tokenUsage.ts"
 import { TransientError } from "./transientError.ts"
-import { readTurnMessages, sleep, type TurnContext } from "./turnObserve.ts"
+import { readTurnMessages, reportingWait, sleep, type TurnContext } from "./turnObserve.ts"
 import {
   type AssistantReply,
   CONTENT_FILTER_FINISH,
@@ -152,6 +152,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       state.submitted = false
     }
     if (attempt < options.retries) {
+      options.onNotice?.(`Transient failure; retrying (${attempt + 1}/${options.retries}).`)
       return promptAttempt(context, attempt + 1)
     }
     return exhaustedTurn(context, error)
@@ -169,11 +170,12 @@ async function settledQuotaRefusal(
   failure: SessionTurnError,
 ): Promise<SessionTurnError> {
   if (failure instanceof SessionQuotaError) {
-    const { backoffMs, signal } = context.options
+    const { backoffMs, signal, onNotice } = context.options
     const wait = Math.min(backoffMs * QUOTA_WAIT_BACKOFF_UNITS, QUOTA_WAIT_CEILING_MS)
-    await sleep(
-      wait * (1 + Math.random() * QUOTA_WAIT_JITTER),
-      signal ?? new AbortController().signal,
+    onNotice?.("Provider quota reached; waiting before the retry.")
+    await reportingWait(
+      context.options.onWait,
+      sleep(wait * (1 + Math.random() * QUOTA_WAIT_JITTER), signal ?? new AbortController().signal),
     )
   }
   return failure
@@ -262,6 +264,7 @@ function assertTurnSucceeded(
  */
 function recoverCompactedReport(context: TurnContext): Promise<string> {
   const { api, sessionId, options } = context
+  options.onNotice?.("A compaction hid the reply; requesting the final report once.")
   appendDiagnostic(
     `role session ${sessionId}: a compaction hid the admitted request and no admission evidence correlated its reply; requesting the final report once`,
   )

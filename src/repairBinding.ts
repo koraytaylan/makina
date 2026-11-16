@@ -1,12 +1,15 @@
 /** A repair's start notice and the binding of its host-driven driver. */
 import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { ignoreRejection } from "./noop.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { formatDuration } from "./progress.ts"
 import { draftRepairPacket, repairPacket } from "./promptsRepair.ts"
 import { repairStageReport } from "./repairCard.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -63,10 +66,16 @@ function bindRepairDriver(
   const notice = requiredTargetsNotice(run.targets)
   // The raw request leads so attachment mention offsets stay valid.
   const brief = `${run.prompt.text ?? ""}\n\n${packet}\n\n${notice}`
+  const report = (text: string): void => {
+    ignoreRejection(roleMilestone(deps.api, parentId, `Repair: ${text}`, { stage: "repair" }))
+  }
   const turns = {
     retries: run.config.agentRetries,
     backoffMs: run.config.agentRetryBackoffMs,
     signal: AbortSignal.any([signal, run.cancellation.signal]),
+    onNotice: report,
+    onWait: (elapsedMs: number) =>
+      report(`a turn still running after ${formatDuration(elapsedMs)}.`),
     attachments: {
       files: run.prompt.files,
       skills: run.prompt.skills,

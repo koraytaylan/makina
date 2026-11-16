@@ -6,6 +6,7 @@ import { planRecordPrefix } from "./executionContract.ts"
 import { EXECUTION_FIXTURE_DIRECTORY } from "./executionFields.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
 import { unlessMissing } from "./fsPath.ts"
+import { ignoreRejection } from "./noop.ts"
 import { validatePlan } from "./plan.ts"
 import { safePlanningParents } from "./planningBranch.ts"
 import { commitPlanningFiles, planDocumentPaths } from "./planningFiles.ts"
@@ -16,6 +17,7 @@ import type { PlanningState } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { initialPlanningIssues, sameDependencies } from "./planningValidation.ts"
 import { planDirPath, planRecordDir, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
 
 /**
@@ -163,7 +165,20 @@ async function readinessFeedback(
   const { plan, validated, pass } = context
   let proof: string[]
   try {
-    proof = await verifyPlanningExecution(run.record.directory, validated, run.controller.signal)
+    proof = await verifyPlanningExecution(
+      run.record.directory,
+      validated,
+      run.controller.signal,
+      (progress) =>
+        ignoreRejection(
+          roleMilestone(
+            state.api,
+            parent,
+            `Execution readiness for ${plan.slug}: ${progress.gate.name} (${progress.index}/${progress.total}).`,
+            { stage: "preflight" },
+          ),
+        ),
+    )
   } catch (error) {
     run.controller.signal.throwIfAborted()
     return { feedback: `Execution readiness failed: ${errorMessage(error)}`, reviewed: false }

@@ -61,6 +61,8 @@ interface ApproveDeps {
   log: (message: string) => void
   /** Cancels the publication proof; nothing is published once it aborts. */
   signal?: AbortSignal
+  /** Told each proof step as it starts, so the approval shows what it is proving. */
+  progress?: (message: string) => void
 }
 
 /**
@@ -89,7 +91,7 @@ async function preselectLegacyDraft(root: string, arg: string): Promise<string> 
  * changed is undone when it sits directly on the baseline, and reported otherwise.
  */
 async function approvePlan(deps: ApproveDeps): Promise<string> {
-  const { root, arg, log, signal } = deps
+  const { root, arg, log, signal, progress } = deps
   signal?.throwIfAborted()
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
@@ -115,7 +117,7 @@ async function approvePlan(deps: ApproveDeps): Promise<string> {
   // Any declared proof is run: preflight feasibility or fresh-checkout execution witnesses.
   let proof: PublicationProof | undefined
   if (plan.preflightChecks || plan.executionChecks) {
-    proof = await verifyDraftPublication(publication, log, signal)
+    proof = await verifyDraftPublication(publication, log, signal, progress)
   } else {
     proof = undefined
   }

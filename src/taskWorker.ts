@@ -177,6 +177,14 @@ function spawnImplementationSession(
   })
 }
 
+/** The label a role turn is reported under: "Architect" or "Developer". */
+function roleTitle(role: "architect" | "developer"): string {
+  if (role === "architect") {
+    return "Architect"
+  }
+  return "Developer"
+}
+
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
 async function developTask(
   context: TaskRunContext,
@@ -193,6 +201,7 @@ async function developTask(
     stage = "develop"
   }
   const model = resolvedRoleModel(config, role)
+  const turnLabel = `${roleTitle(role)} turn on ${task.id}`
   if (!context.developed) {
     context.developed = true
     log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
@@ -206,7 +215,7 @@ async function developTask(
     api,
     context.developerSessionId,
     prompt,
-    taskTurnOptions(deps, role),
+    taskTurnOptions(deps, role, turnLabel),
   )
   tstate.implementation.report = reply
   await saveCheckpoint(root, checkpoint)
@@ -237,6 +246,15 @@ async function removeDeveloper(context: TaskRunContext): Promise<void> {
   }
   const sessionId = context.developerSessionId
   context.developerSessionId = undefined
+  const { deps, task } = context
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Task ${task.id}: finishing its developer session.`,
+    {
+      stage: "finishing",
+    },
+  )
   await finishTrackedSession(context.deps, context.deps.invokingSessionID, sessionId)
 }
 

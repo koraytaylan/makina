@@ -51,7 +51,7 @@ async function approvalCommand(
     if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
       const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
       await preselectLegacyDraft(root, draft)
-      approve = (signal) => approvePlan({ root, arg: draft, log, signal })
+      approve = (signal, progress) => approvePlan({ root, arg: draft, log, signal, progress })
       label = draft
     } else {
       const batches = selectApprovalBatches(await listPlanningRecords(root), arg)

@@ -194,6 +194,10 @@ interface PromptOptions {
   turnLimitMs?: number
   /** Receives the tokens each turn's new messages report, once per message even across retries. */
   onUsage?: (tokens: TokenTotals) => void
+  /** Told the turn's elapsed time each {@link TURN_WAIT_TICK_MS} while it runs, so a long turn is never silent. */
+  onWait?: (elapsedMs: number) => void
+  /** Told each recovery step a turn takes (a retry, a quota wait, a compaction recovery), before it takes it. */
+  onNotice?: (text: string) => void
 }
 
 /** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */

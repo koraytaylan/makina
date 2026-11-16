@@ -29,6 +29,8 @@ test("role turn options carry the configured retry policy and exactly the given 
     retries: 2,
     backoffMs: 50,
     signal: controller.signal,
+    onNotice: expect.any(Function),
+    onWait: expect.any(Function),
   })
   // An absent scope signal must stay absent rather than fall back to another source.
   expect(roleTurnOptions(deps, undefined, "reviewer").signal).toBeUndefined()

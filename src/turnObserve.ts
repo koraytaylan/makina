@@ -52,6 +52,27 @@ function turnHostRequest<T>(
   )
 }
 
+/** How often a waiting turn reports its elapsed time to {@link PromptOptions.onWait}. */
+const TURN_WAIT_TICK_MS = 30_000
+
+/** Runs `work` while `onTick` reports the elapsed time each interval; the tick never outlives the wait. */
+async function reportingWait(
+  onTick: ((elapsedMs: number) => void) | undefined,
+  work: Promise<unknown>,
+  intervalMs = TURN_WAIT_TICK_MS,
+): Promise<unknown> {
+  if (onTick === undefined) {
+    return work
+  }
+  const started = Date.now()
+  const timer = setInterval(() => onTick(Date.now() - started), intervalMs)
+  try {
+    return await work
+  } finally {
+    clearInterval(timer)
+  }
+}
+
 /** Expired wait requests only renew observation; they never interrupt the worker or resubmit work. */
 function waitForTurn(
   api: SessionApi,
@@ -111,11 +132,14 @@ async function readTurnMessages(
     )) as { id?: string } | undefined
     state.submitted = true
   }
-  await waitForTurn(
-    api,
-    sessionId,
-    options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
-    options.signal,
+  await reportingWait(
+    options.onWait,
+    waitForTurn(
+      api,
+      sessionId,
+      options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
+      options.signal,
+    ),
   )
   const messages = await turnHostRequest(context, (requestSignal) =>
     api.context({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
@@ -166,4 +190,4 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export type { TurnContext }
-export { readTurnMessages, sleep }
+export { readTurnMessages, reportingWait, sleep }

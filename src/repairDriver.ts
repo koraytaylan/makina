@@ -11,6 +11,7 @@ import {
   roleSessionLossLabel,
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
+import type { GateProgress } from "./gateResult.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { repairResumeBlockers } from "./repairBlockers.ts"
 import { repairPassNote } from "./repairCard.ts"
@@ -246,13 +247,19 @@ class RepairDriver implements TaskDriver {
     }
     let executionEvidence: string[]
     await this.note("host continuation proof started")
+    this.options.reportStage?.("proof", "host continuation proof")
     try {
       // A planning batch is proven as approval proves it; a published repair verifies every
       // required plan plus any extra reviewer target, each exactly once.
       executionEvidence = await verifyRepairTargets(
         this.options,
         [...new Set([...required, ...judged.claimed])],
-        { signal, modelGrammar: this.api.modelGrammar },
+        {
+          signal,
+          modelGrammar: this.api.modelGrammar,
+          onProgress: (progress: GateProgress) =>
+            this.options.reportStage?.("proof", progress.gate.name),
+        },
       )
       await this.note("host continuation proof passed")
     } catch (error) {

@@ -2,13 +2,15 @@
 import { excerpt } from "./excerpt.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
+import { ignoreRejection } from "./noop.ts"
 import { planningPermissions } from "./planningFiles.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import { formatDuration } from "./progress.ts"
 import { promptAndExtract } from "./promptTurn.ts"
-import { planningRoleApi } from "./sessionActivity.ts"
-import type { SessionApi } from "./sessions.ts"
+import { planningRoleApi, roleMilestone } from "./sessionActivity.ts"
+import type { PromptOptions, SessionApi } from "./sessions.ts"
 
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
 const MAX_REPLY_EXCERPT_CHARACTERS = 2000
@@ -40,23 +42,46 @@ interface PlanningRole {
   correctReply?: (reply: string, ask: (prompt: string) => Promise<string>) => Promise<string>
 }
 
+/** Reports a role turn's recovery steps and waits to the chat. */
+type TurnReport = (text: string) => void
+
+/** The turn options that route a turn's notices and long waits through `report`. */
+function turnReporting(report: TurnReport): Pick<PromptOptions, "onNotice" | "onWait"> {
+  return {
+    onNotice: report,
+    onWait: (elapsedMs) => report(`still running after ${formatDuration(elapsedMs)}.`),
+  }
+}
+
+/** The role session a correction continues, and the report its turns make. */
+interface CorrectionSession {
+  readonly api: SessionApi
+  readonly id: string
+  readonly report: TurnReport
+}
+
+/** The chat reporter of one planning role: its recovery steps and long waits, named by its title. */
+function roleReport(state: PlanningState, parent: string, title: string): TurnReport {
+  return (text) =>
+    ignoreRejection(roleMilestone(state.api, parent, `${title}: ${text}`, { stage: "planning" }))
+}
+
 /** One format-correction turn in the role's own session. */
 function correctionTurn(
-  api: SessionApi,
-  id: string,
+  session: CorrectionSession,
   run: PlanningRun,
   prompt: string,
 ): Promise<string> {
-  return promptAndExtract(api, id, prompt, {
+  return promptAndExtract(session.api, session.id, prompt, {
     retries: run.config.agentRetries,
     backoffMs: run.config.agentRetryBackoffMs,
     signal: run.controller.signal,
+    ...turnReporting(session.report),
   })
 }
 
 async function correctReview(
-  api: SessionApi,
-  id: string,
+  session: CorrectionSession,
   run: PlanningRun,
   context: { review: NonNullable<PlanningRole["review"]>; reply: string },
 ): Promise<string> {
@@ -69,18 +94,25 @@ async function correctReview(
   }
   await review.assertUnchanged()
   const corrected = await correctionTurn(
-    api,
-    id,
+    session,
     run,
     `Format correction only, not another audit: ${issue}\nReturn exactly one JSON object with a findings array, bare or in one JSON code fence; each finding has severity medium/high/critical, an assigned plan slug, and a nonempty message. Assigned plans: ${JSON.stringify(review.plans.map((plan) => plan.slug))}. Preserve the decision and ALL existing findings and evidence from your preceding review; do not drop findings, change their severity, select a convenient competing payload, inspect files, call tools, edit, delegate, or repeat the audit. If you cannot faithfully express the same review, report that blocker rather than claiming acceptance. Empty findings means acceptance only when your original review found no blocking issue.`,
   )
   await review.assertUnchanged()
   const remaining = reviewFormatIssue(corrected, review.plans)
   if (remaining) {
-    throw new Error(`planning review format correction failed in ${id}: ${remaining}`)
+    throw new Error(`planning review format correction failed in ${session.id}: ${remaining}`)
   }
   assertReviewEvidence(reply, corrected, review.plans)
   return corrected
+}
+
+/** The pinned model tier a planning role runs on: its reviewer's or its architect's. */
+function roleModelTier(reviewerModel: boolean): "architect" | "reviewer" {
+  if (reviewerModel) {
+    return "reviewer"
+  }
+  return "architect"
 }
 
 async function role(
@@ -101,21 +133,18 @@ async function role(
   const release = await run.pool.acquire(run.controller.signal)
   const binding: PlanningBinding = { run, plan, release, nested: 0, packets: new Set() }
   const api = planningRoleApi(state.api, parent)
+  const report = roleReport(state, parent, title)
+  report("Starting.")
   let id: string | undefined
   try {
-    let choice5: "architect" | "reviewer"
-    if (reviewerModel) {
-      choice5 = "reviewer"
-    } else {
-      choice5 = "architect"
-    }
+    const tier = roleModelTier(reviewerModel)
     id = await spawnTrackedSession(
       { api, ...state.tracking },
       {
         [PARENT_ID_KEY]: parent,
         title,
         directory,
-        model: run.models[choice5],
+        model: run.models[tier],
         // Only plan owners carry `plan`; packet authors and reviewers never delegate.
         permissions: planningPermissions(directory, files, Boolean(plan)),
       },
@@ -135,13 +164,16 @@ async function role(
       retries: run.config.agentRetries,
       backoffMs: run.config.agentRetryBackoffMs,
       signal: run.controller.signal,
+      ...turnReporting(report),
     })
     if (options.review) {
-      return await correctReview(api, id, run, { review: options.review, reply })
+      return await correctReview({ api, id, report }, run, { review: options.review, reply })
     }
     if (options.correctReply) {
       const session = id
-      return await options.correctReply(reply, (text) => correctionTurn(api, session, run, text))
+      return await options.correctReply(reply, (text) =>
+        correctionTurn({ api, id: session, report }, run, text),
+      )
     }
     return reply
   } catch (error) {

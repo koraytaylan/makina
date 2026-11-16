@@ -1,8 +1,11 @@
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { ignoreRejection } from "./noop.ts"
+import { formatDuration } from "./progress.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { finishRoleSession } from "./roleFinish.ts"
 import { spawnSession } from "./roleSpawn.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { SessionLostError } from "./sessionLostError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
 import { SessionQuotaError } from "./sessionQuotaError.ts"
@@ -32,21 +35,31 @@ const MAX_ROLE_SESSION_RECOVERIES = 3
  * implicitly; an absent signal stays absent.
  */
 function roleTurnOptions(
-  deps: Pick<FactoryDeps, "config" | "recordTokens">,
+  deps: Pick<FactoryDeps, "config" | "recordTokens"> &
+    Partial<Pick<FactoryDeps, "api" | "invokingSessionID">>,
   signal: AbortSignal | undefined,
   stage: TokenStage,
 ): PromptOptions {
-  const { recordTokens } = deps
+  const { recordTokens, api, invokingSessionID } = deps
   let choice: Partial<{ onUsage: (tokens: TokenTotals) => void }>
   if (recordTokens) {
     choice = { onUsage: (tokens) => recordTokens(tokens, stage) }
   } else {
     choice = {}
   }
+  // Every recovery step and long wait of a role turn reaches the invoking conversation.
+  const report = (text: string): void => {
+    if (api !== undefined && invokingSessionID !== undefined) {
+      ignoreRejection(roleMilestone(api, invokingSessionID, text, { stage }))
+    }
+  }
   return {
     retries: deps.config.agentRetries,
     backoffMs: deps.config.agentRetryBackoffMs,
     signal,
+    onNotice: report,
+    onWait: (elapsedMs) =>
+      report(`${stage} turn still running after ${formatDuration(elapsedMs)}.`),
     ...choice,
   }
 }

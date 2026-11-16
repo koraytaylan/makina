@@ -11,6 +11,7 @@ import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
+import { ignoreRejection } from "./noop.ts"
 import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
@@ -189,6 +190,15 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { results } = await runGatesApplyingFixes(gates, worktree, context.deps.log, {
     signal: context.deps.taskSignal,
     rejectCheckoutChanges: true,
+    onProgress: ({ index, total, gate }) =>
+      ignoreRejection(
+        roleMilestone(
+          context.deps.api,
+          context.deps.invokingSessionID,
+          `Task ${context.task.id} gate ${index}/${total}: ${gate.name}.`,
+          { stage: "gate" },
+        ),
+      ),
     beforePass: async () => {
       outsideBefore = await outOfScopeChanges(context)
       before = await checkoutSnapshot(worktree)

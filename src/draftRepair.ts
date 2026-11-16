@@ -6,6 +6,7 @@
  */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { asRefusal } from "./errorMessage.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean, uncommittedPaths } from "./gitStatus.ts"
@@ -102,6 +103,7 @@ export async function verifyDraftRepair(
   record: PlanningRecord,
   root: string,
   signal?: AbortSignal,
+  onProgress?: GateRunOptions["onProgress"],
 ): Promise<string[]> {
   const evidence: string[] = []
   const log = (message: string): void => {
@@ -113,6 +115,7 @@ export async function verifyDraftRepair(
     await proveApprovalReadiness(record.directory, plan, log, {
       requireExecutionChecks: true,
       signal,
+      onProgress,
     })
   })
   return evidence

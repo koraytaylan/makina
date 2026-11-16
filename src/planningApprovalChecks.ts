@@ -5,6 +5,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { runExecutionChecks } from "./executionWitness.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { isAbsentPathError } from "./fsPath.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import { checkoutAt } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
@@ -44,13 +45,17 @@ async function proveApprovalReadiness(
   directory: string,
   plan: Plan,
   log: (message: string) => void,
-  options: { requireExecutionChecks: boolean; signal?: AbortSignal },
+  options: {
+    requireExecutionChecks: boolean
+    signal?: AbortSignal
+    onProgress?: GateRunOptions["onProgress"]
+  },
 ): Promise<void> {
-  const { requireExecutionChecks, signal } = options
+  const { requireExecutionChecks, signal, onProgress } = options
   await verifyPlanRecordReadiness(directory, plan)
-  await runPlanPreflight(plan, directory, log, signal)
+  await runPlanPreflight(plan, directory, log, { signal, onProgress })
   if (requireExecutionChecks || plan.executionChecks) {
-    await runExecutionChecks(directory, plan, log, { signal })
+    await runExecutionChecks(directory, plan, log, { signal, onProgress })
   }
 }
 

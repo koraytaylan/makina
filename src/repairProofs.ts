@@ -2,6 +2,7 @@
 import { verifyDraftRepair } from "./draftRepair.ts"
 import { verifyRepairFeasibility } from "./feasibility.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import type { GateRunOptions } from "./gateResult.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { recoverRepairedRun } from "./recover.ts"
 import { verifyFactoryRunRecovery } from "./recoverVerify.ts"
@@ -41,11 +42,19 @@ async function recoverRepairBaselines(
 async function verifyRepairTargets(
   scope: RepairProofScope,
   targets: string[],
-  { signal, modelGrammar }: { signal: AbortSignal; modelGrammar: SessionApi["modelGrammar"] },
+  {
+    signal,
+    modelGrammar,
+    onProgress,
+  }: {
+    signal: AbortSignal
+    modelGrammar: SessionApi["modelGrammar"]
+    onProgress?: GateRunOptions["onProgress"]
+  },
 ): Promise<string[]> {
   // A planning batch has no saved run; its proofs are approval's proofs for the whole batch.
   if (scope.draft) {
-    return verifyDraftRepair(scope.draft, scope.root, signal)
+    return verifyDraftRepair(scope.draft, scope.root, signal, onProgress)
   }
   const evidence: string[] = []
   await forEachSequentially(targets, async (target) => {
@@ -55,6 +64,7 @@ async function verifyRepairTargets(
         signal,
         modelExists: scope.modelExists,
         modelGrammar,
+        onProgress,
       })),
     )
   })

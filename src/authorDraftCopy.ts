@@ -100,6 +100,7 @@ async function verifyDraftPublication(
   publication: DraftPublication,
   log: (message: string) => void,
   signal?: AbortSignal,
+  progress?: (message: string) => void,
 ): Promise<PublicationProof> {
   const { root, name, draftPath, publishAs, rel: relPath } = publication
   return await withApprovalCheckout(root, "HEAD", log, async (directory) => {
@@ -125,7 +126,11 @@ async function verifyDraftPublication(
     ])
     const tree = await revParse(directory, `HEAD:${relPath}`)
     // Legacy drafts predate execution checks; only declared witnesses are run.
-    await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: false, signal })
+    await proveApprovalReadiness(directory, plan, log, {
+      requireExecutionChecks: false,
+      signal,
+      onProgress: (gate) => progress?.(`Proving ${name}: ${gate.gate.name}`),
+    })
     return { baseline, tree }
   })
 }
