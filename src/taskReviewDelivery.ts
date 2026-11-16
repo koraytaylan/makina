@@ -3,8 +3,10 @@
  * cites lines the reviewed snapshot does not have. Both are judged again by fresh reviewers of the
  * same snapshot, a bounded number of times, before any architect is asked to resolve the review.
  */
+import { resolve } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { showIfPresent } from "./gitTree.ts"
+import { relativeInside } from "./planPaths.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker } from "./taskRetry.ts"
 import type { TaskReviewRound } from "./taskReviewRound.ts"
@@ -51,7 +53,8 @@ async function unusableRound(
  * The findings that cite a line past the end of their file in the reviewed commit. A reviewer that
  * quotes lines the judged snapshot does not have judged other code, so such a finding is no defect
  * of this snapshot and is never handed to an architect as one. A file the commit lacks is not
- * judged here, since a finding may name a file the change must add.
+ * judged here, since a finding may name a file the change must add; a path outside the checkout
+ * names no file of the commit and is not judged either.
  */
 async function findingsBeyondSnapshot(
   worktree: string,
@@ -59,7 +62,7 @@ async function findingsBeyondSnapshot(
   findings: Finding[],
 ): Promise<Finding[]> {
   const located = findings
-    .map(locate)
+    .map((finding) => locate(worktree, finding))
     .filter((candidate): candidate is LocatedFinding => candidate !== undefined)
   const contents = await Promise.all(
     located.map((candidate) => showIfPresent(worktree, head, candidate.path)),
@@ -72,11 +75,18 @@ async function findingsBeyondSnapshot(
     .map((candidate) => candidate.finding)
 }
 
-/** The finding's file and line, or undefined when it names no line of a file. */
-function locate(finding: Finding): LocatedFinding | undefined {
+/**
+ * The finding's file, as its path inside the checkout, and line, or undefined when it names no
+ * line of a file there. A reviewer may cite the file by its absolute path in the checkout.
+ */
+function locate(worktree: string, finding: Finding): LocatedFinding | undefined {
   const line = findingLastLine(finding)
-  const path = findingPath(finding)
-  if (line === undefined || path === "" || path.endsWith("/")) {
+  const cited = findingPath(finding)
+  if (line === undefined || cited === "" || cited.endsWith("/")) {
+    return undefined
+  }
+  const path = relativeInside(worktree, resolve(worktree, cited))
+  if (path === undefined) {
     return undefined
   }
   return { finding, path, line }

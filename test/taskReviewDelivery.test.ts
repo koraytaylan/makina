@@ -86,3 +86,15 @@ test("the judged commit decides, not a working tree edited after it", async () =
   const flagged = await findingsBeyondSnapshot(root, head, [finding(`mathmod.ts:${PAST_MODULE}`)])
   expect(flagged.map((candidate) => candidate.file)).toEqual([`mathmod.ts:${PAST_MODULE}`])
 })
+
+test("a file cited by its absolute path in the checkout is judged as that file, and a path outside it is not judged", async () => {
+  const { root, head } = await judgedCommit()
+  const absolute = join(root, "mathmod.ts")
+  const flagged = await findingsBeyondSnapshot(root, head, [
+    finding(`${absolute}:${MODULE_LINES}`),
+    finding(`${absolute}:${PAST_MODULE}`),
+    finding(`${join(root, "..", "elsewhere.ts")}:${PAST_MODULE}`),
+    finding(`../elsewhere.ts:${PAST_MODULE}`),
+  ])
+  expect(flagged.map((candidate) => candidate.file)).toEqual([`${absolute}:${PAST_MODULE}`])
+})
