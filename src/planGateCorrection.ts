@@ -129,9 +129,7 @@ async function correctOnce(
   const { deps, integrationWorktree, before } = scope
   const model = resolvedRoleModel(deps.config, "architect")
   reportTaskStage(deps, INTEGRATION_CARD, "fix", { note: `correction ${round}`, model })
-  deps.log(
-    `plan gates: an architect on ${model} corrects the plan tree (correction ${round})`,
-  )
+  deps.log(`plan gates: an architect on ${model} corrects the plan tree (correction ${round})`)
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
