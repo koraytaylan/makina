@@ -12,6 +12,7 @@ import type { SessionSpec } from "../sessionShapes.ts"
 import type { PromptInput } from "../sessions.ts"
 import { ROLE_CLEANUP_LABEL, type RoleProcess } from "./roleContract.ts"
 import { parseRules } from "./roleRules.ts"
+import { recordRunEvent } from "./runEvents.ts"
 import { refusal } from "./sessionErrors.ts"
 import {
   claudeModelRefusal,
@@ -158,6 +159,7 @@ export async function promptRole(
  * fresh session.
  */
 export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<void> {
+  recordRunEvent("Waiting for a role's turn to finish.")
   await awaitPendingStart(role, signal)
   const admission = role.admissions.at(-1)
   if (admission === undefined) {
@@ -183,6 +185,7 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
  * once its process started and the turn is being sent, the process is interrupted as for any sent turn.
  */
 export async function interruptRoleTurn(role: RoleSession, signal: AbortSignal): Promise<void> {
+  recordRunEvent("Interrupting a role's turn.")
   if (cancelPendingStart(role)) {
     return
   }
@@ -214,6 +217,7 @@ export async function clearRoleEnvironment(
   context: SessionContext,
   sessionId: string,
 ): Promise<void> {
+  recordRunEvent("Clearing a role's environment.")
   const role = context.roles.get(sessionId)
   if (role === undefined) {
     return
@@ -237,6 +241,7 @@ export async function clearRoleEnvironment(
  * close succeeded.
  */
 export async function removeSession(context: SessionContext, sessionId: string): Promise<void> {
+  recordRunEvent("Removing a role session.")
   const role = context.roles.get(sessionId)
   if (role === undefined) {
     return

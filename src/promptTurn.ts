@@ -144,6 +144,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       )
     }
     if (error instanceof SessionInterruptedError) {
+      options.onNotice?.("Stopping the role's turn.")
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
       throw error
     }

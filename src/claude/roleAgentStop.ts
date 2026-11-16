@@ -50,6 +50,7 @@ async function stopRunning(
   if (signal !== undefined) {
     waits.push(signal)
   }
+  state.options.notify("Waiting for the stopped agent to settle.")
   await abortableDelay(state.timing.stopSettleMs, AbortSignal.any(waits))
   if (runningAgentTurn(agent) === turn) {
     closeOpenTurn(state, turn)
@@ -154,6 +155,7 @@ async function sweepAgents(state: AgentState, signal: AbortSignal): Promise<bool
     return true
   } catch (error) {
     await appendDiagnostic(`role agents could not be swept: ${errorMessage(error)}`)
+    state.options.notify(`Role agents could not be swept: ${errorMessage(error)}`)
     return false
   }
 }

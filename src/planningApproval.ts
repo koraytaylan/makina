@@ -132,6 +132,7 @@ async function approvePlanningBranch(
     )
   }
   log(`approval of ${record.branch} starts on ${base}`)
+  options.progress?.(`Landing ${record.branch} on ${base}`)
   return await withApprovalCheckout(root, base, log, (directory) =>
     landApproval({ root, record, readyOid, base, directory, log, signal }),
   )
