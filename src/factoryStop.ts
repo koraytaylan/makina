@@ -61,17 +61,38 @@ async function persistStop(
 
 /**
  * Persist a failed run: record `cause` as the checkpoint's failure reason in the
- * failed phase, then save, and return that cause for the caller's report.
+ * failed phase, with the failing checks' own output as its evidence when there is
+ * any, then save, and return that cause for the caller's report.
  */
 async function persistFailure(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   cause: string,
+  evidence?: string,
 ): Promise<string> {
   checkpoint.phase = "failed"
   checkpoint.failureReason = cause
+  checkpoint.failureEvidence = evidence || undefined
   await saveCheckpoint(deps.root, checkpoint)
   return cause
+}
+
+/** The heading the failing checks' output follows in a failed run's report and repair blocker. */
+const FAILING_GATE_OUTPUT_HEADING = "Failing gate output:"
+
+/**
+ * The blocker a failed run's checkpoint names for a repair: its failure reason, followed by the
+ * failing checks' own output when the run recorded any. A repair that sees only a gate's name has
+ * to rerun the gate to learn what fails, or guesses from an earlier attempt and repairs nothing.
+ */
+function failureBlocker(
+  checkpoint: Pick<Checkpoint, "failureReason" | "failureEvidence">,
+): string | undefined {
+  const { failureReason, failureEvidence } = checkpoint
+  if (failureReason === undefined || !failureEvidence) {
+    return failureReason
+  }
+  return `${failureReason}\n${FAILING_GATE_OUTPUT_HEADING}\n${failureEvidence}`
 }
 
 /** A run stop observed during integration review or fix work; it names no concurrent failure. */
@@ -139,6 +160,8 @@ function concurrentFailure(error: unknown, signal: AbortSignal | undefined): str
 
 export {
   concurrentFailure,
+  FAILING_GATE_OUTPUT_HEADING,
+  failureBlocker,
   IntegrationReviewStoppedError,
   interruptedCause,
   persistFailure,

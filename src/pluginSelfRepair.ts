@@ -11,6 +11,7 @@ import { acquireSelfRepairLock, LockHeldError } from "./checkpointLock.ts"
 import { requestStop } from "./checkpointStop.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
+import { failureBlocker } from "./factoryStop.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
@@ -58,7 +59,7 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
-    refillOnProgress(budget, await unfinishedTasks(deps))
+    refillOnProgress(budget, await unfinishedTasks(deps), cause)
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
@@ -103,8 +104,9 @@ async function selfRepairCause(
     if (checkpoint?.phase !== "failed") {
       return undefined
     }
-    if (checkpoint.failureReason !== undefined) {
-      return checkpoint.failureReason
+    const blocker = failureBlocker(checkpoint)
+    if (blocker !== undefined) {
+      return blocker
     }
     if ("error" in settlement) {
       return errorMessage(settlement.error)

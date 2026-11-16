@@ -172,6 +172,11 @@ export interface Checkpoint {
   stopReason?: string
   /** Last terminal failure detail, preserved for diagnosis outside the chat report. */
   failureReason?: string
+  /**
+   * The failing checks' own bounded output behind {@link Checkpoint.failureReason}, such as a failed
+   * final plan gate's, so an automatic repair starts from the diagnostics instead of a gate's name.
+   */
+  failureEvidence?: string
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
   /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */

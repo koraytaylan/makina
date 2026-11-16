@@ -58,6 +58,7 @@ async function initializeCheckpoint(
   checkpoint.invokingSessionID = invokingSessionID
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
+  checkpoint.failureEvidence = undefined
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
   return checkpoint

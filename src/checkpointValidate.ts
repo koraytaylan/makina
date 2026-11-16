@@ -71,6 +71,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isPlainRecord(record.tasks) &&
     isOptionalString(record.stopReason) &&
     isOptionalString(record.failureReason) &&
+    isOptionalString(record.failureEvidence) &&
     optionalTokens(record.integrationTokens) &&
     optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&

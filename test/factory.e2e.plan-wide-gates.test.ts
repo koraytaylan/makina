@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
+import { failureBlocker } from "../src/factoryStop.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
 import { architectTaskChecks } from "../src/planChecks.ts"
@@ -105,6 +106,13 @@ test(
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.phase).toBe("failed")
     expect(checkpoint?.failureReason).toBe("2 final plan gates failed: first-red, second-red")
+    // The automatic repair's blocker carries the gates' own output, not only their names.
+    expect(checkpoint?.failureEvidence).toContain("first-red-diagnostic")
+    const blocker = checkpoint && failureBlocker(checkpoint)
+    expect(blocker).toStartWith(
+      "2 final plan gates failed: first-red, second-red\nFailing gate output:\n",
+    )
+    expect(blocker).toContain("second-red-diagnostic")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

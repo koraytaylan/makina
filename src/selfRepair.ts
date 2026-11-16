@@ -5,7 +5,7 @@
  * a run settles without failing. A run that failed only because a role turn
  * failed in delivery is first admitted again directly, without a repair. Only a stop, a plugin unload, a fatal
  * host fault (disk, memory or file-system integrity) or {@link MAX_JUDGED_SELF_REPAIRS} spent without a task
- * landing ends the loop.
+ * landing or a new blocker ({@link refillOnProgress}) ends the loop.
  */
 
 import { countOf } from "./countText.ts"
@@ -17,6 +17,7 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
+import { sha256Hex } from "./sha256.ts"
 import { TransientError } from "./transientError.ts"
 
 /** Earlier attempts quoted in a repair request; older ones are summarized by count. */
@@ -212,12 +213,14 @@ ${excerpt(cause, MAX_BLOCKER_CHARACTERS)}${earlier}
 The plan owner authorizes this automatic repair to remove whatever keeps the run of ${planPath} from completing, including correcting an approved requirement, derived bound or plan record that is contradictory, infeasible, erroneous or contradicted by the shipped code, provided the correction preserves the plan's objective and safety constraints. Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}: the superseded requirement, the contradiction, the source-backed correction and its executable witness, citing this standing authorization. A material scope or user-visible behavior change is not authorized: choose the correction closest to the plan's objective instead.
 A plan whose tasks cannot reach one of its own approved bounds is an infeasible plan record, even when the bound is right. Detect it when a task's own proof fails against code that other tasks of this plan changed, the failure names work no pending task delivers (a bound that held before the plan and the shipped code no longer meets, or a file or output a task copies from work no dependency of it produces), and the original blocker's evidence shows the task did what its packet states. The authorized correction is to add what the plan lacks: a non-gated implementation task, with its feasibility row, execution check and checks, touching the code that must change, that delivers the work the bound needs, and a dependency of the blocked task on it. The bound, every proof and every existing dependency stay; the blocked task waits for the new task and the host judges both by their own gates when the run resumes, so the repair need not produce or measure the work itself. This adds work the approved objective already requires, so it is not a scope change: never answer such a blocker by reporting that a user decision is needed, and never by raising a bound.
 A gate that fails only on what a command rewrites (a formatter, an import sorter, a generator whose output the gate checks) needs no task: the authorized correction is to declare that command as the failing check's fix in the plan record, splitting the check first when only part of it is so correctable. The host runs the fix itself when the check fails, commits what it rewrote on the plan branch and judges the corrected tree with every gate again.
+A gate whose command runs several steps (a formatter check, then lints, then tests or scans) and stops at the first failing one shows only that step's failure. Run each of its later steps too, so this one repair covers every failure the gate will reach instead of one layer per repair.
 The host resumes the run automatically once an independent review accepts this repair and its own proofs pass, so make the run resumable and leave the task work to the run.`
 }
 
 /**
  * Judged repairs spent; a supervisor keeps one across repaired runs and refills
- * it only when fewer of the run's tasks are left than ever before.
+ * it when fewer of the run's tasks are left than ever before, or, a bounded
+ * number of times, when the run failed on a blocker no failure before it showed.
  */
 export interface SelfRepairBudget {
   judged: number
@@ -225,6 +228,10 @@ export interface SelfRepairBudget {
   remaining: number
   /** The latest repair the provider rejected permanently; a closed repair or progress clears it. */
   rejected?: boolean
+  /** Fingerprints ({@link blockerFingerprint}) of every blocker this run has failed on. */
+  blockers?: string[]
+  /** Refills a new blocker has bought, bounded by {@link MAX_NEW_BLOCKER_REFILLS}. */
+  newBlockerRefills?: number
 }
 
 /** A budget nothing has spent, for a run whose failures have left no count yet. */
@@ -233,18 +240,55 @@ export function freshBudget(): SelfRepairBudget {
 }
 
 /**
- * Refill the budget when the failed run left fewer unfinished tasks than any
- * failure before it: the repairs are getting somewhere. A task a repair added
- * and the run then landed leaves the count where it was, so repairs that only
- * trade one blocker for the next, such as a final plan gate that fails again
- * after each one, spend the budget and the run waits for a person.
+ * A blocker's identity across reruns: every run of hex digits that holds a decimal digit (a count,
+ * a duration, a line number, an object id) is masked and whitespace collapsed, so the same failure
+ * on the same tree matches itself while a failure that moved on to other errors does not.
  */
-export function refillOnProgress(budget: SelfRepairBudget, remaining: number): void {
+export function blockerFingerprint(blocker: string): string {
+  return sha256Hex(
+    blocker
+      .replace(/[0-9a-f]*\d[0-9a-f]*/giu, "#")
+      .replace(/\s+/gu, " ")
+      .trim(),
+  )
+}
+
+/**
+ * Refill the budget when the repairs are getting somewhere: the failed run left
+ * fewer unfinished tasks than any failure before it, or it failed on a blocker
+ * no earlier failure of this run showed. A gate that checks in layers (format,
+ * then lints, then tests) shows its next layer only once a repair clears the
+ * one before, so each new layer is progress; {@link MAX_NEW_BLOCKER_REFILLS}
+ * bounds how often a new blocker refills, so an endless stream of new blockers
+ * still ends. Repairs that leave the same blocker behind spend the budget and
+ * the run waits for a person.
+ */
+export function refillOnProgress(
+  budget: SelfRepairBudget,
+  remaining: number,
+  blocker?: string,
+): void {
+  const seen = budget.blockers ?? []
+  let fresh = false
+  if (blocker !== undefined) {
+    const fingerprint = blockerFingerprint(blocker)
+    fresh = !seen.includes(fingerprint)
+    if (fresh) {
+      budget.blockers = [...seen, fingerprint]
+    }
+  }
   if (remaining < budget.remaining) {
     budget.remaining = remaining
-    budget.judged = 0
-    budget.rejected = false
+  } else if (!fresh || seen.length === 0) {
+    // A first failure has no earlier blocker to differ from; only fewer tasks count for it.
+    return
+  } else if ((budget.newBlockerRefills ?? 0) >= MAX_NEW_BLOCKER_REFILLS) {
+    return
+  } else {
+    budget.newBlockerRefills = (budget.newBlockerRefills ?? 0) + 1
   }
+  budget.judged = 0
+  budget.rejected = false
 }
 
 /** How one admission of the repaired run settled. */
@@ -354,6 +398,9 @@ export const SELF_REPAIR_BACKOFF_MS = 60_000
 
 /** Repairs a run may spend without leaving fewer unfinished tasks before it waits for a person. */
 export const MAX_JUDGED_SELF_REPAIRS = 3
+
+/** Refills of the repair budget a run's new blockers may buy, on top of those its landed tasks buy. */
+export const MAX_NEW_BLOCKER_REFILLS = 6
 
 /** Longest wait between repair attempts, so an outage is retried twice an hour. */
 export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000

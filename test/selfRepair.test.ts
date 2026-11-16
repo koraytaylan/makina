@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import {
+  blockerFingerprint,
   freshBudget,
   isFatalRunFault,
   isRoleDeliveryFailure,
   MAX_JUDGED_SELF_REPAIRS,
+  MAX_NEW_BLOCKER_REFILLS,
   MAX_SELF_REPAIR_BACKOFF_MS,
   refillOnProgress,
   repairUntilResumed,
@@ -211,16 +213,63 @@ test("a supervisor's budget carries over: a repaired run that fails again spends
   expect(next.requests).toHaveLength(0)
 })
 
-test("a gate that fails after every repair, with every task landed each time, is repaired three times, then waits for a person", async () => {
+/** One supervised failure after another, each repaired once if the budget allows; whether each was. */
+function superviseFailures(blockers: readonly (string | undefined)[]): Promise<boolean[]> {
   const budget = freshBudget()
-  const failures = Array.from({ length: MAX_JUDGED_SELF_REPAIRS + 1 }, () => 0)
-  const repaired = await mapSequentially(failures, async (unfinished) => {
-    refillOnProgress(budget, unfinished)
+  return mapSequentially(blockers, async (blocker) => {
+    refillOnProgress(budget, 0, blocker)
     const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: Promise.resolve("") }] })
     loop.options.budget = budget
     return "outcome" in ((await repairUntilResumed(loop.options)) ?? {})
   })
-  expect(repaired).toEqual([true, true, true, false])
+}
+
+test("a gate that fails the same way after every repair, with every task landed each time, is repaired three times, then waits for a person", async () => {
+  const blocker =
+    "final plan gate workspace-gate failed\nFailing gate output:\nerror[E0425] at src/a.rs:LINE"
+  // Only counts and line numbers change between reruns of the same failure.
+  const reruns = Array.from(
+    { length: MAX_JUDGED_SELF_REPAIRS + 1 },
+    (_, index) => `${blocker.replace("LINE", `${index + 1}`)} after ${index}s`,
+  )
+  expect(await superviseFailures(reruns)).toEqual([true, true, true, false])
+  expect(await superviseFailures(reruns.map(() => undefined))).toEqual([true, true, true, false])
+})
+
+test("a gate that shows a new layer of failures after each repair keeps being repaired, up to the new-blocker refills", async () => {
+  const layers = Array.from(
+    { length: MAX_NEW_BLOCKER_REFILLS + 1 + MAX_JUDGED_SELF_REPAIRS + 1 },
+    (_, index) => {
+      if (index <= MAX_NEW_BLOCKER_REFILLS) {
+        return `final plan gate workspace-gate failed\nFailing gate output:\nlayer ${"x".repeat(index + 1)} fails`
+      }
+      return "final plan gate workspace-gate failed\nFailing gate output:\nthe last layer fails"
+    },
+  )
+  const repaired = await superviseFailures(layers)
+  // Every new layer refills; once the refills are spent the judged budget runs down as before.
+  const refilled = MAX_NEW_BLOCKER_REFILLS + 1
+  expect(repaired.slice(0, refilled)).toEqual(Array.from({ length: refilled }, () => true))
+  expect(repaired.slice(refilled)).toEqual([true, true, false, false])
+})
+
+test("a blocker fingerprint masks counts, line numbers and object ids but tells different failures apart", () => {
+  expect(blockerFingerprint("clippy: 3 errors at a.rs:10 in 4f3a9c1d2e")).toBe(
+    blockerFingerprint("clippy:  12 errors at a.rs:97 in 0bc8d7e6f5"),
+  )
+  expect(blockerFingerprint("rustfmt diff in a.rs")).not.toBe(
+    blockerFingerprint("clippy error in a.rs"),
+  )
+})
+
+test("the repair request asks a layered gate's later steps to be run in the same repair", () => {
+  const text = selfRepairInstructions({
+    planPath: PLAN,
+    cause: "final plan gate g failed",
+    attempts: [],
+  })
+  expect(text).toContain("stops at the first failing one shows only that step's failure")
+  expect(text).toContain("Run each of its later steps too")
 })
 
 test("only the latest repair attempts are quoted, numbered by their place in the history", () => {

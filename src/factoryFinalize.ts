@@ -4,7 +4,12 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { runFinalGates } from "./factoryFinalGates.ts"
 import { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan } from "./factoryLanding.ts"
 import { stoppedReport } from "./factoryReport.ts"
-import { persistFailure, persistStop, runStopRequested } from "./factoryStop.ts"
+import {
+  FAILING_GATE_OUTPUT_HEADING,
+  persistFailure,
+  persistStop,
+  runStopRequested,
+} from "./factoryStop.ts"
 import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
 import { commitAll } from "./gitTree.ts"
 import { implementInvocation } from "./permissions.ts"
@@ -106,8 +111,13 @@ async function integrateAndLand(
     return stopAfterGates
   }
   if (!integration.ok) {
-    const detail = await persistFailure(runDeps, checkpoint, integration.detail)
-    return `failed: final plan gates did not pass (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage\nFailing gate output:\n${integration.evidence}`
+    const detail = await persistFailure(
+      runDeps,
+      checkpoint,
+      integration.detail,
+      integration.evidence,
+    )
+    return `failed: final plan gates did not pass (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage\n${FAILING_GATE_OUTPUT_HEADING}\n${integration.evidence}`
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
