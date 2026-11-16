@@ -35,7 +35,7 @@ function repairDetail(record: StageRecord | undefined, now: number): string {
 /** The name a recent event's card is listed under. */
 function cardName(task: string): string {
   if (task === INTEGRATION_CARD) {
-    return "final plan gates"
+    return "plan gates"
   }
   if (task === REPAIR_CARD) {
     return "repair"

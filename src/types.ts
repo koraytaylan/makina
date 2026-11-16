@@ -192,6 +192,12 @@ export interface FactoryConfig {
   developerSteps: number
   /** Gate failures a live implementation session may correct in place before the fresh-retry path. */
   gateCorrections: number
+  /** Plan-amendment escalations one task may spend on architect-owned plan blockers. */
+  taskAmendments: number
+  /** The longest a failed final plan gate may have run, in seconds, and still be run again to confirm its failure. */
+  gateConfirmSeconds: number
+  /** The longest one whole sweep of the plan tier may take, in seconds, and still run after landings during a run; zero never sweeps a landing. */
+  planGateSeconds: number
   agentRetries: number
   /** Initial transient retry delay in milliseconds, doubled on each retry. */
   agentRetryBackoffMs: number

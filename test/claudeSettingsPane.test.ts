@@ -159,7 +159,7 @@ test("the parser refuses factory settings out of order, unbounded, multi-line or
   ).toBeUndefined()
 })
 
-test("the parser refuses too many caps and a cap that is not a positive whole number", () => {
+test("the parser refuses too many caps and a cap that is not a whole number of at least zero", () => {
   const cap = { key: "developer_retries", value: 1 }
   expect(
     parseSettingsModel(
@@ -169,7 +169,11 @@ test("the parser refuses too many caps and a cap that is not a positive whole nu
       ),
     ),
   ).toBeUndefined()
-  expect(parseSettingsModel(withField("caps", [{ ...cap, value: 0 }]))).toBeUndefined()
+  expect(parseSettingsModel(withField("caps", [{ ...cap, value: -1 }]))).toBeUndefined()
+  // A cap may be zero: plan_gate_seconds = 0 turns the landing sweeps off.
+  expect(parseSettingsModel(withField("caps", [{ ...cap, value: 0 }]))?.caps).toEqual([
+    { ...cap, value: 0 },
+  ])
   expect(parseSettingsModel(withField("caps", [{ ...cap, value: "1" }]))).toBeUndefined()
   expect(parseSettingsModel(withField("caps", [{ key: "", value: 1 }]))).toBeUndefined()
   expect(parseSettingsModel(withField("caps", []))?.caps).toEqual([])

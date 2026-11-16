@@ -9,7 +9,7 @@
 import { CONFIG_EDIT_KEYS, PRODUCT_NAME } from "../commandText.ts"
 import { parseJsonTextOrError } from "../jsonSpans.ts"
 import { ROLE_LABELS } from "../modelPicker.ts"
-import { hasExactKeys, isPlainRecord, isPositiveSafeInteger } from "../record.ts"
+import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 
 /** The id the settings panel opens under. */
@@ -25,7 +25,7 @@ const SETTINGS_REQUEST_ARGUMENT = "--settings"
 const SETTINGS_VALUE_CHARACTERS = 100
 
 /** Most caps the panel lists. */
-const MAX_SETTINGS_CAPS = 8
+const MAX_SETTINGS_CAPS = 16
 
 /** Most model references a role's picker offers, inherit included. */
 const MAX_SETTINGS_MODEL_OPTIONS = 32
@@ -103,7 +103,7 @@ function parseFactory(value: unknown): SettingsField[] | undefined {
   return fields
 }
 
-/** The caps, refused when there are too many, a name is unbounded or a value is not a positive whole number. */
+/** The caps, refused when there are too many, a name is unbounded or a value is not a whole number of at least zero. */
 function parseCaps(value: unknown): SettingsCap[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_SETTINGS_CAPS) {
     return undefined
@@ -112,7 +112,7 @@ function parseCaps(value: unknown): SettingsCap[] | undefined {
     if (!(isPlainRecord(entry) && hasExactKeys(entry, PAIR_KEYS))) {
       return undefined
     }
-    if (!(isSettingsText(entry.key) && isPositiveSafeInteger(entry.value))) {
+    if (!(isSettingsText(entry.key) && isNonNegativeSafeInteger(entry.value))) {
       return undefined
     }
     return { key: entry.key, value: entry.value }

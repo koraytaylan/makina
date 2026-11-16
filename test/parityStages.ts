@@ -1,5 +1,8 @@
 /** The parity suite's drives over the shared factory fixtures: a task's stages on each host, and a bare implement. */
 import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { integrationWorktreePath } from "../src/checkpoint.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
@@ -16,6 +19,7 @@ import {
   MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
+  PLAN_SLUG,
 } from "./parityFixtures.ts"
 import { makinaHost } from "./pluginHooks.ts"
 
@@ -24,6 +28,9 @@ const COORDINATOR_TITLE = "Task orchestrator"
 
 /** The chat the factory fixture runs from, which every role session is parented on. */
 const INVOKING_CHAT = "fake-parent"
+
+/** The project file the correction scenario's plan-tier gate requires on the combined tree. */
+const CORRECTED_FILE = "COMBINED"
 
 /** The stages every task reports whatever its roles do: its queue, scripted setup and teardown, and its end. */
 const SCRIPTED_STAGES = ["queued", "setup", "teardown", "done"]
@@ -53,6 +60,37 @@ function stageScenarios(hostName: string): void {
       const titles = h.api.created.map((entry) => String(entry.title))
       expect(titles.filter((title) => title.startsWith(COORDINATOR_TITLE))).toEqual([])
       expect(titles.some((title) => title.startsWith("Developer: 0101"))).toBe(true)
+      expect(h.api.created.every((entry) => entry[PARENT_ID_KEY] === INVOKING_CHAT)).toBe(true)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "a failed final plan gate is corrected in the run by an architect, a fresh reviewer accepts the correction, and the plan lands",
+    async () => {
+      const h = await harness(
+        `parity-correction-${hostName}`,
+        "true",
+        {
+          develop: DEVELOP,
+          review: ACCEPT,
+          integrationFix: async () => {
+            await writeFile(
+              join(integrationWorktreePath(h.root, PLAN_SLUG), CORRECTED_FILE),
+              "corrected\n",
+            )
+            return "Added the file the gate requires."
+          },
+          integration: ACCEPT,
+        },
+        { toolCalling: toolCallingOf(hostName) },
+      )
+      h.config.gates.push({ name: "combined", command: `test -s ${CORRECTED_FILE}` })
+      h.config.planGateSeconds = 0
+      expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+      const titles = h.api.created.map((entry) => String(entry.title))
+      expect(titles).toContainEqual(expect.stringContaining("Architect: plan gate correction"))
+      expect(titles).toContainEqual(expect.stringContaining("Reviewer: plan gate correction"))
       expect(h.api.created.every((entry) => entry[PARENT_ID_KEY] === INVOKING_CHAT)).toBe(true)
     },
     PARITY_TEST_TIMEOUT_MS,

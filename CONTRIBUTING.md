@@ -396,7 +396,7 @@ reviewers must check these manually:
 - Approved plan requirements are immutable during execution except an amendment
   whose authorization is recorded in the plan's `AUTHORIZATION.md` and applied
   either through a host-committed in-run amendment escalation (up to
-  once per task for an architect-owned plan blocker) or through host-owned stopped-run repair and
+  `caps.task_amendments` per task, default three, for an architect-owned plan blocker) or through host-owned stopped-run repair and
   baseline recovery, which the host runs itself after each completed repair pass
   and in which the repair's published record supersedes an earlier in-run
   amendment before independent review judges it.
@@ -429,6 +429,18 @@ reviewers must check these manually:
   host's final plan-tier gate run on the combined plan tree before landing:
   there is no integration review, so every task's own review and gates are the
   only independent judgement of its work.
+- A plan-tier gate whose own command fails on the combined tree is corrected in
+  the run before the plan fails: one architect corrects the plan checkout; the
+  host refuses a correction that moved the checkout's branch or HEAD, changed a
+  plan record or changed nothing, and commits exactly the tree the architect
+  left; a fresh read-only reviewer judges that commit's diff, and only a
+  correction accepted with zero findings stays on the plan branch, where every
+  plan gate judges the corrected tree again. A refused, rejected or interrupted
+  correction is discarded by returning the checkout to the tree the gates
+  judged, and its reason reaches the next architect. Corrections are a
+  checkpointed budget of `caps.gate_corrections` per run, which a repair gives
+  back; a timeout, a failed setup, a refused fix and a host-detected violation
+  are never corrected, and a spent budget fails the plan to its repair.
 - Parse model replies only through the shared parsers: one complete JSON object,
   the final verdict wins, a malformed or competing final payload fails closed
   (never an earlier ACCEPT), and an off-schema verdict or findings shape is
@@ -515,7 +527,15 @@ reviewers must check these manually:
   the plan branch, and must pass before the plan lands. One command declared
   twice is one gate, whatever it is named. Charging the plan tier to every
   task is forbidden: it makes a plan's gate cost grow with its task count
-  instead of with the size of the repository.
+  instead of with the size of the repository. The plan tier does judge the plan
+  branch during a run, charged to no task: after a landing, in the landing
+  chain, one sweep serves every landing since the last sweep began, with the
+  gates' approved fixes and the in-run correction, so a landing that breaks the
+  combined tree is corrected before later tasks fork from it. A landing is
+  swept only while one whole sweep takes no longer than
+  `caps.plan_gate_seconds` (default 120, zero for never), measured on the run's
+  checkpoint; a failure such a sweep leaves standing ends the run's landing
+  sweeps and never fails the run, which the final plan gates judge.
 - A task is accepted only after its task-tier gate sweep passes; a failure
   returns to the live implementation session within the checkpointed
   `gateCorrections` budget before the retry path. Every failure in that sweep
@@ -528,8 +548,10 @@ reviewers must check these manually:
   In the final plan gates one command runs once: a check that repeats an
   earlier check's command, inputs, setup, fix and deadline is that check, and
   the log names every repeat. A gate whose own command failed there is run once
-  more on the unchanged tree before the plan fails; only a failure that repeats
-  fails the plan, and a gate that passed the second time is reported as not
+  more on the unchanged tree before the failure stands, unless its failed run
+  took longer than `caps.gate_confirm_seconds` (default 60), in which case the
+  first failure stands and says so; only a failure that repeats stands
+  otherwise, and a gate that passed the second time is reported as not
   deterministic, never accepted silently. A timeout, a failed setup and a
   host-detected violation are never run again.
 - A gate may declare one approved `fix` command, on a configured gate or an
@@ -592,7 +614,7 @@ reviewers must check these manually:
   adds a toolchain is held to the same check for what it adds, so a missing
   tool is recovered by amendment rather than deadlocking the run; a task
   amendment that only adds toolchains is refunded, up to three times, so it
-  never spends the task's one contract amendment.
+  never spends one of the task's contract amendments.
 - A factory role's model request may clear only its oldest tool outputs and the
   text of its oldest plain-text reasoning, never the most recent ones, a prompt,
   a reply's text or tool calls, signed or encrypted reasoning, or the stored

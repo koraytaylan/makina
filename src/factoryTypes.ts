@@ -109,6 +109,8 @@ interface TaskPoolContext {
   checkpoint: Checkpoint
   serialized: LandingSerializer
   contract: PlanContract
+  /** Told after each task lands on the plan branch. */
+  onLanded?: () => void
 }
 
 /** The checkpoint, task and landing chain one task landing or conflict replay mutates. */
@@ -173,6 +175,7 @@ export type {
   IntegrationAcceptance,
   IntegrationOutcome,
   LandingSerializer,
+  PlanContract,
   TaskLandingOptions,
   TaskOutcome,
   TaskPoolContext,

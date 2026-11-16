@@ -81,7 +81,7 @@ test("the recent lines list every live run's events newest first, with their age
     recent: [{ task: REPAIR_CARD, stage: "repair", at: BEGAN + SECOND_MS, note: "pass 1 of 3" }],
   }
   expect(recentStageLines([first, undefined, second], NOW)).toEqual([
-    "10s ago · final plan gates: gates",
+    "10s ago · plan gates: gates",
     "11s ago · repair: repair — pass 1 of 3",
     "12s ago · widget: develop — round 1 of 3",
   ])

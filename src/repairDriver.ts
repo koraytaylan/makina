@@ -318,7 +318,11 @@ class RepairDriver implements TaskDriver {
           `Host could not lift the automatic repair's stop marker: ${errorMessage(error)}`,
         )
       }
-      const remaining = await repairResumeBlockers(this.options.root, this.required)
+      const remaining = await repairResumeBlockers(
+        this.options.root,
+        this.required,
+        this.options.config.taskAmendments,
+      )
       if (remaining.length > 0) {
         return this.ledger.fail(
           `The repaired run would stop on a blocker that repair did not clear: ${remaining.join("; ")}`,

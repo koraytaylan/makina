@@ -15,6 +15,8 @@ interface GateResult {
   output: string
   fingerprint?: string
   timedOut?: boolean
+  /** How long the gate's own command ran; absent on a result no command of this sweep produced. */
+  durationMs?: number
   reused?: boolean
   /**
    * The host itself failed this proof (a changed checkout or shared Git state, or

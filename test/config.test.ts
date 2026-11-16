@@ -22,6 +22,10 @@ const EXPECTED_DEFAULT_DEVELOPER_STEPS = 100
 const EXPECTED_DEFAULT_BACKOFF_MS = 500
 const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
 const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
+const EXPECTED_DEFAULT_TASK_AMENDMENTS = 3
+const EXPECTED_DEFAULT_GATE_CONFIRM_SECONDS = 60
+const EXPECTED_DEFAULT_PLAN_GATE_SECONDS = 120
+const CONFIGURED_GATE_CONFIRM_SECONDS = 5
 const EXPECTED_PARSED_CONCURRENCY = 4
 const EXPECTED_ALTERNATE_CONCURRENCY = 3
 
@@ -75,6 +79,20 @@ command = "cargo clippy"
 test("gate corrections default to three and accept only positive integers", () => {
   expect(parseFactoryConfig("").gateCorrections).toBe(EXPECTED_DEFAULT_GATE_CORRECTIONS)
   expect(parseFactoryConfig("[caps]\ngate_corrections = 1").gateCorrections).toBe(1)
+  expect(parseFactoryConfig("").taskAmendments).toBe(EXPECTED_DEFAULT_TASK_AMENDMENTS)
+  expect(parseFactoryConfig("[caps]\ntask_amendments = 1").taskAmendments).toBe(1)
+  expect(() => parseFactoryConfig("[caps]\ntask_amendments = 0")).toThrow(
+    "caps.task_amendments must be an integer >= 1",
+  )
+  expect(parseFactoryConfig("").planGateSeconds).toBe(EXPECTED_DEFAULT_PLAN_GATE_SECONDS)
+  expect(parseFactoryConfig("[caps]\nplan_gate_seconds = 0").planGateSeconds).toBe(0)
+  expect(() => parseFactoryConfig("[caps]\nplan_gate_seconds = -1")).toThrow(
+    "caps.plan_gate_seconds must be an integer >= 0",
+  )
+  expect(parseFactoryConfig("").gateConfirmSeconds).toBe(EXPECTED_DEFAULT_GATE_CONFIRM_SECONDS)
+  expect(parseFactoryConfig("[caps]\ngate_confirm_seconds = 5").gateConfirmSeconds).toBe(
+    CONFIGURED_GATE_CONFIRM_SECONDS,
+  )
   expect(() => parseFactoryConfig("[caps]\ngate_corrections = 0")).toThrow(
     "caps.gate_corrections must be an integer >= 1",
   )

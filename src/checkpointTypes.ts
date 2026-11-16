@@ -177,6 +177,13 @@ export interface Checkpoint {
    * final plan gate's, so an automatic repair starts from the diagnostics instead of a gate's name.
    */
   failureEvidence?: string
+  /**
+   * Corrections of failing final plan gates this run has spent, kept across resumes; a repair
+   * gives the budget back.
+   */
+  planGateCorrections?: number
+  /** How long the plan tier's last first sweep took, in milliseconds; decides whether landings are swept. */
+  planTierMs?: number
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
   /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */

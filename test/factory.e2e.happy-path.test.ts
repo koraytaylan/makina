@@ -63,8 +63,10 @@ test(
       expect.stringContaining("all runnable tasks are landed; starting the final plan gates"),
     )
     // Only the plan's own check is plan tier: the task-scoped configured gate and both packet
-    // proofs passed in each task's sweep, so the final gates are announced once with one gate.
+    // proofs passed in each task's sweep, so each sweep of the plan tier announces one gate: the
+    // sweep after the first landing, and the final gates.
     expect(activity.filter((entry) => GATE_COUNT_ANNOUNCEMENT.test(entry))).toEqual([
+      "Plan gates after a landing: running 1 approved gates on the combined plan tree.",
       "Final plan gates: running 1 approved gates on the combined plan tree before landing.",
     ])
     expect(activity).toContainEqual(expect.stringContaining("Final plan gates passed: 1/1"))

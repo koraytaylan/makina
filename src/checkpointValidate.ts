@@ -75,6 +75,8 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalTokens(record.integrationTokens) &&
     optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&
+    optionalCount(record.planGateCorrections) &&
+    optionalCount(record.planTierMs) &&
     optionalSessionId(record.invokingSessionID) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
   )

@@ -39,6 +39,7 @@ test(
   "a final plan gate that fails once and passes when run again lands the plan and is named as not deterministic",
   async () => {
     const h = await harness("final-gate-unstable", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
     h.config.gates.push({ name: "budget", command: failsOnce(h.root) })
     const report = await h.run()
     expect(report).toStartWith("completed:")
@@ -60,6 +61,7 @@ test(
   "a final plan gate that fails again when run a second time fails the plan and says the failure repeated",
   async () => {
     const h = await harness("final-gate-repeats", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
     h.config.gates.push({ name: "budget", command: "echo measured-over-budget; exit 1" })
     const report = await h.run()
     expect(report).toStartWith("failed: final plan gates did not pass")
@@ -75,9 +77,25 @@ test(
 )
 
 test(
+  "a failed final plan gate that ran longer than gate_confirm_seconds is not run again, and says so",
+  async () => {
+    const h = await harness("final-gate-long", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
+    h.config.gateConfirmSeconds = 1
+    h.config.gates.push({ name: "budget", command: "sleep 1.2; echo measured-over-budget; exit 1" })
+    const report = await h.run()
+    expect(report).toStartWith("failed: final plan gates did not pass")
+    expect(report).toContain("The host did not run this gate a second time")
+    expect(runs(h.logs, "budget")).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a final plan gate that timed out is not run again",
   async () => {
     const h = await harness("final-gate-timeout", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
     h.config.gates.push({ name: "slow", command: "sleep 5", timeoutMs: SHORT_TIMEOUT_MS })
     expect(await h.run()).toStartWith("failed: final plan gates did not pass")
     expect(runs(h.logs, "slow")).toBe(1)
@@ -92,6 +110,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
     })
+    h.config.planGateSeconds = 0
     const { gates } = finalSweepChecks(h.plan, h.config)
     expect(gates.map((gate) => gate.name)).toEqual(["integration-whitespace"])
     expect(await h.run()).toStartWith("completed:")
@@ -110,6 +129,7 @@ test(
   "a plan with no plan-tier gate lands after its tasks without a final sweep, and says so",
   async () => {
     const h = await harness("final-gate-empty-tier", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
     // With no plan check to execute, the integration witness cites a pinned source instead.
     const planFile = join(h.root, h.plan.relPath, "PLAN.md")
     const text = await readFile(planFile, "utf8")
@@ -145,6 +165,7 @@ test(
   "plan-tier gates that repeat one command run once in the final sweep, and a failure names the check it stood for",
   async () => {
     const h = await harness("final-gate-stands-for", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
     const command = "echo measured-over-budget; exit 1"
     h.config.gates.push({ name: "late", command }, { name: "budget", command })
     expect(finalSweepChecks(h.plan, h.config).repeats).toEqual([

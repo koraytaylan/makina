@@ -4,6 +4,10 @@ import { basename, join } from "node:path"
 import { REVIEW_ID_KEY } from "../src/externalKeys.ts"
 import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { REVIEW_CORRECTION_LEAD } from "../src/prompts.ts"
+import {
+  PLAN_GATE_CORRECTION_LEAD,
+  PLAN_GATE_CORRECTION_REVIEW_LEAD,
+} from "../src/promptsCorrection.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
 import { sh } from "./execution.ts"
 import type { Kind, Script, Scripted, ScriptHandler } from "./factoryE2eFakeSession.ts"
@@ -43,6 +47,12 @@ export function integrationDispatch(
     prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)
   ) {
     return { kind: "amendment", handler: script.amendment }
+  }
+  if (prompt.startsWith(PLAN_GATE_CORRECTION_LEAD)) {
+    return { kind: "integrationFix", handler: script.integrationFix }
+  }
+  if (prompt.startsWith(PLAN_GATE_CORRECTION_REVIEW_LEAD)) {
+    return { kind: "integration", handler: script.integration }
   }
   if (prompt.includes("Integration review round")) {
     return { kind: "integrationFix", handler: script.integrationFix }

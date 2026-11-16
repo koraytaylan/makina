@@ -85,7 +85,8 @@ async function recoverRepairedRun(root: string, slug: string): Promise<string | 
  * spent amendment must not block the task it was meant to unblock. Finished tasks keep theirs.
  */
 async function refreshAmendmentBudgets(root: string, checkpoint: Checkpoint): Promise<void> {
-  let refreshed = false
+  let refreshed = (checkpoint.planGateCorrections ?? 0) > 0
+  checkpoint.planGateCorrections = undefined
   for (const tstate of Object.values(checkpoint.tasks)) {
     if (tstate.stage !== "done" && (tstate.amendmentAttempts ?? 0) > 0) {
       tstate.amendmentAttempts = 0

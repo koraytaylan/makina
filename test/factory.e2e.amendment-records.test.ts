@@ -23,6 +23,9 @@ import { pollUntil } from "./timing.ts"
 
 registerFactoryE2eHooks()
 
+/** The amendment escalations the budget test gives its task. */
+const AMENDMENT_BUDGET = 2
+
 test("an amendment that only adds a toolchain leaves the task its contract amendment", async () => {
   const amendedCriterion = "the architect-amended mathmod criterion holds"
   let amendments = 0
@@ -63,7 +66,7 @@ test("an amendment that only adds a toolchain leaves the task its contract amend
   )
 })
 
-test("a second plan blocker after a task's amendment fails the task instead of amending again", async () => {
+test("a plan blocker past the task's amendment budget fails the task instead of amending again", async () => {
   let amendments = 0
   const h = await harness("repeated-task-amendment", "git diff --check", {
     develop: blockTask0101(() =>
@@ -79,15 +82,16 @@ test("a second plan blocker after a task's amendment fails the task instead of a
       return "Amended the criterion and recorded why."
     },
   })
+  h.config.taskAmendments = AMENDMENT_BUDGET
   const report = await h.run()
   expect(report).toContain(
-    "Plan amendment not applied: the task already spent its one architect-authorized amendment escalation",
+    `Plan amendment not applied: the task already spent its ${AMENDMENT_BUDGET} architect-authorized amendment escalations`,
   )
-  expect(amendments).toBe(1)
+  expect(amendments).toBe(AMENDMENT_BUDGET)
   expect(
     (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
       .amendmentAttempts,
-  ).toBe(1)
+  ).toBe(AMENDMENT_BUDGET)
 })
 
 test("an amendment that conflicts with the task's own record edits adopts the approved record", async () => {

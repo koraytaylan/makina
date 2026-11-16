@@ -1,6 +1,7 @@
 import { checkoutState } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
 import { refundToolchainAmendment } from "./planAmendmentEscalation.ts"
@@ -10,18 +11,13 @@ import { taskPlanAmendmentPacket } from "./promptsAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
 
-/**
- * One architect-authorized amendment escalation per task: it carries the task's
- * whole failure history, so a second plan blocker on the same task fails it.
- */
-const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
-
 /** The outcome of a task's plan-amendment escalation: the amended contract, or why none applies. */
 type TaskPlanAmendment = { plan: Plan } | { blocked: string }
 
 /**
- * Escalate a task's plan-contract blocker, once per task, to a fresh
- * plan-amendment architect in the integration checkout. The architect judges
+ * Escalate a task's plan-contract blocker, within the task's `taskAmendments`
+ * budget, to a fresh plan-amendment architect in the integration checkout. Each
+ * escalation carries the task's whole failure history. The architect judges
  * the blocker against the approved records and either records its own
  * authorization and amends the record, or leaves it untouched. The host judges
  * the amendment exactly as an integration amendment, commits it on the plan
@@ -37,12 +33,15 @@ async function amendPlanForTask(options: {
   serialized: LandingSerializer
 }): Promise<TaskPlanAmendment> {
   const { deps, checkpoint, taskId, taskWorktree, tstate, evidence, serialized } = options
-  if ((tstate.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
-    return { blocked: "the task already spent its one architect-authorized amendment escalation" }
+  const { taskAmendments } = deps.config
+  if ((tstate.amendmentAttempts ?? 0) >= taskAmendments) {
+    return {
+      blocked: `the task already spent its ${countOf(taskAmendments, "architect-authorized amendment escalation")}`,
+    }
   }
   const { integrationWorktree } = checkpoint
-  const escalation = `task ${taskId}: the approved plan contract blocks the task; escalating one plan amendment to the architect`
   tstate.amendmentAttempts = (tstate.amendmentAttempts ?? 0) + 1
+  const escalation = `task ${taskId}: the approved plan contract blocks the task; escalating one plan amendment to the architect (${tstate.amendmentAttempts}/${taskAmendments})`
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(escalation)
   await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
@@ -100,4 +99,4 @@ function noAmendmentReason(report: string): string {
 }
 
 export type { TaskPlanAmendment }
-export { amendPlanForTask, MAX_PLAN_AMENDMENT_ATTEMPTS }
+export { amendPlanForTask }

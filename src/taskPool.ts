@@ -123,7 +123,7 @@ async function retryFailedTask(
  * below the bound it may run at.
  */
 async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
-  const { pool, checkpoint, serialized, contract, scaler } = context
+  const { pool, checkpoint, serialized, contract, scaler, onLanded } = context
   let counted = true
   const leave = (): void => {
     if (counted) {
@@ -160,7 +160,15 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
       const { task } = outcome
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1
-      await executePoolTask(deps, { pool, checkpoint, serialized, contract, scaler, task })
+      await executePoolTask(deps, {
+        pool,
+        checkpoint,
+        serialized,
+        contract,
+        scaler,
+        onLanded,
+        task,
+      })
       return REPEAT
     })
   } finally {
@@ -301,6 +309,9 @@ async function executeQueuedTask(
   )
   if (!(outcome.ok || outcome.stopped)) {
     pool.failed.push(task.id)
+  }
+  if (outcome.ok) {
+    context.onLanded?.()
   }
   const landed = landedCount(pool.runnable, (item) => pool.statuses.get(item.id) === "done")
   log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)

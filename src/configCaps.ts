@@ -1,20 +1,29 @@
-import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import type { FactoryConfig } from "./types.ts"
 
 type CapSetting =
   | "developerRetries"
   | "developerSteps"
   | "gateCorrections"
+  | "taskAmendments"
+  | "gateConfirmSeconds"
+  | "planGateSeconds"
   | "agentRetries"
   | "agentRetryBackoffMs"
   | "planCriticIterations"
   | "integrationReviewIterations"
 
-/** Each `[caps]` TOML key paired with the positive-integer config setting it overrides. */
-const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting]> = [
+/**
+ * Each `[caps]` TOML key paired with the integer config setting it overrides and, when the
+ * setting may be less than one, its least value.
+ */
+const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting, minimum?: number]> = [
   ["developer_retries", "developerRetries"],
   ["developer_steps", "developerSteps"],
   ["gate_corrections", "gateCorrections"],
+  ["task_amendments", "taskAmendments"],
+  ["gate_confirm_seconds", "gateConfirmSeconds"],
+  ["plan_gate_seconds", "planGateSeconds", 0],
   ["agent_retries", "agentRetries"],
   ["agent_retry_backoff_ms", "agentRetryBackoffMs"],
   ["plan_critic_iterations", "planCriticIterations"],
@@ -38,22 +47,22 @@ function applyCaps(caps: unknown, config: FactoryConfig): void {
   for (const tomlKey of LEGACY_CAP_KEYS) {
     capValue(caps, tomlKey)
   }
-  for (const [tomlKey, setting] of CAP_KEYS) {
-    const cap = capValue(caps, tomlKey)
+  for (const [tomlKey, setting, minimum] of CAP_KEYS) {
+    const cap = capValue(caps, tomlKey, minimum)
     if (cap !== undefined) {
       config[setting] = cap
     }
   }
 }
 
-/** Read one optional `[caps]` entry, failing closed unless it is a positive safe integer. */
-function capValue(caps: Record<string, unknown>, tomlKey: string): number | undefined {
+/** Read one optional `[caps]` entry, failing closed unless it is a safe integer of at least `minimum`. */
+function capValue(caps: Record<string, unknown>, tomlKey: string, minimum = 1): number | undefined {
   const cap = caps[tomlKey]
   if (cap === undefined) {
     return undefined
   }
-  if (!isPositiveSafeInteger(cap)) {
-    throw new Error(`factory.toml: caps.${tomlKey} must be an integer >= 1`)
+  if (!(isNonNegativeSafeInteger(cap) && cap >= minimum)) {
+    throw new Error(`factory.toml: caps.${tomlKey} must be an integer >= ${minimum}`)
   }
   return cap
 }

@@ -386,13 +386,29 @@ Each task is accepted by its own gates and independent review before it lands on
 the plan branch, so the plan branch always holds only accepted work. After the last
 task lands, the host runs the plan-tier gates once on the combined plan tree; no
 task's own checks run again there, since each passed them before it landed. A
-failure fails the plan closed and nothing is merged to the base branch. There is
-no integration review, fix pass or plan-record amendment at the plan level.
+gate whose own command fails there is first corrected in the run: an architect
+corrects the plan checkout (running the gate again until it passes whole, so a
+gate that checks in layers is cleared in one correction), the host refuses a
+correction that moved the branch, changed a plan record or changed nothing, a
+fresh read-only reviewer judges the correction's diff, and only an accepted
+correction is kept on the plan branch, where every plan gate runs again. A
+rejected correction is discarded and its findings reach the next architect; a
+run spends at most `caps.gate_corrections` corrections, and a repair gives them
+back. Only then does a
+failure fail the plan closed, with nothing merged to the base branch. The same
+sweep, fixes and correction also run after landings while the run's other tasks
+still run, as long as one whole sweep stays within `caps.plan_gate_seconds`:
+one sweep serves every landing since the last one began, so the plan branch is
+corrected when a landing breaks it and later tasks fork from a tree that
+passes. A failure a landing sweep leaves standing never fails the run; it ends
+the run's landing sweeps and the final plan gates judge the plan. There is
+no integration review of the whole plan and no plan-record amendment at the plan level.
 A developer's `FAILED` report, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
 approved contract. When that architect itself reports that the approved plan
-contract blocks the task, the factory escalates once per task to a
+contract blocks the task, the factory escalates, up to `caps.task_amendments`
+times per task (default three), to a
 plan-amendment architect in the plan checkout. That architect judges whether the approved requirement is genuinely
 contradictory, infeasible or erroneous, amends the record minimally, and records
 each amendment's superseded requirement, contradiction, source-backed correction
@@ -1185,7 +1201,10 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
 | `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
-| `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry |
+| `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend |
+| `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers before another blocker fails it; an amendment that only adds toolchains is refunded |
+| `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; a slower plan tier is swept after the first landing only (which measures it) and then once after the last task; `0` never sweeps a landing |
+| `caps.gate_confirm_seconds` | `60` | the longest a failed final plan gate may have run and still be run a second time to confirm the failure; a longer gate's first failure stands |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
@@ -1630,11 +1649,15 @@ and may not even be callable).
   again on the committed result (see [Gate fixes](#gate-fixes)). One command runs once
   in the sweep: a plan-tier gate that repeats another check's command, inputs, setup,
   fix and deadline runs with the first one, and the log names each repeat. A gate
-  that still fails is run a second time on the unchanged tree before the plan fails:
+  that still fails is run a second time on the unchanged tree before its failure stands:
   a failure that repeats stands and says so, and a gate that passes the second time
   counts as passed and is named as not deterministic in the log and the final
-  report, so a noisy timing proof does not send the plan into a repair. A
-  failure fails the plan closed: nothing is merged to the base branch, every task
+  report, so a noisy timing proof does not send the plan into a repair. A gate whose
+  failed run took longer than `caps.gate_confirm_seconds` is not run again; its first
+  failure stands. A standing failure of a gate's own command is corrected in the run
+  by an architect whose correction a fresh reviewer must accept, and the sweep runs
+  again on the corrected tree. A
+  failure no correction cleared fails the plan closed: nothing is merged to the base branch, every task
   stays landed, and resuming reruns only the final gates.
 - **Landing**: completion is stamped in both records a dependent plan's start is
   judged on — the plan's own `STATUS.md` (`status: completed`, with its heading and
