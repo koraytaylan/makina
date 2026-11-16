@@ -7,19 +7,23 @@
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { revParse } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
+import { statusClean, uncommittedPaths } from "./gitStatus.ts"
+import { commitAll } from "./gitTree.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan } from "./plan.ts"
 import { proveApprovalReadiness } from "./planningApprovalChecks.ts"
 import { listPlanningRecords, savePlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { validatePlanningRecord } from "./planningValidation.ts"
-import { planDirPath } from "./planPaths.ts"
+import { planDirPath, planRecordDir } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 
 /** `planning:<branch-slug>/<plan-reference>`; the plan reference stops at the first delimiter. */
 const DRAFT_REFERENCE_PATTERN =
   /(?:^|[\s,;(])planning:([A-Za-z0-9][A-Za-z0-9._-]*)\/([^\s,;()[\]{}<>"'`]+)/gu
+
+/** Longest list of out-of-batch paths a refusal names. */
+const MAX_REPORTED_PATHS = 8
 
 /** The planning batch a repair targets and every plan that batch must make approvable. */
 interface DraftRepairScope {
@@ -111,6 +115,27 @@ export async function verifyDraftRepair(
     })
   })
   return evidence
+}
+
+/**
+ * Commit the repaired batch's changes as the host, from the working tree a repair left. A repair
+ * role's sandbox cannot write the shared Git directory, so the host commits; a change outside the
+ * batch's own plan directories is refused, and nothing is committed then.
+ * @throws {Error} When a changed path lies outside the batch's plan directories.
+ */
+export async function commitDraftRepair(record: PlanningRecord): Promise<void> {
+  const changed = await uncommittedPaths(record.directory)
+  if (changed.length === 0) {
+    return
+  }
+  const planDirs = record.plans.map((brief) => `${planRecordDir(brief.slug)}/`)
+  const outside = changed.filter((path) => !planDirs.some((dir) => path.startsWith(dir)))
+  if (outside.length > 0) {
+    throw new Error(
+      `repair changed files outside the planning batch's plans: ${outside.slice(0, MAX_REPORTED_PATHS).join(", ")}`,
+    )
+  }
+  await commitAll(record.directory, `docs(plans): repair planning batch ${record.branch}`)
 }
 
 /**

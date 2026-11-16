@@ -2,7 +2,7 @@
 import { liftAutomaticRepairStop } from "./checkpointStop.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
-import { markDraftReviewed } from "./draftRepair.ts"
+import { commitDraftRepair, markDraftReviewed } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   finishTrackedSession,
@@ -191,12 +191,13 @@ class RepairDriver implements TaskDriver {
     let marked = ""
     if (this.options.draft) {
       try {
+        await commitDraftRepair(this.options.draft)
         const readyOid = await markDraftReviewed(this.options.draft)
         marked = `\nPlanning batch ${this.options.draft.branch} marked independently reviewed at ${readyOid}; approval can now land it.`
       } catch (error) {
         signal.throwIfAborted()
         return this.ledger.fail(
-          `Host could not record the reviewed planning batch: ${errorMessage(error)}`,
+          `Host could not commit or record the reviewed planning batch: ${errorMessage(error)}`,
         )
       }
     }

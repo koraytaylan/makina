@@ -85,7 +85,7 @@ ${JSON.stringify(plans, null, 2)}
 - Check every cross-plan reference (a route, operation, interface, table, task id or dependency one plan names as provided by another) against the producing plan's ARCHITECTURE.md and task Done when criteria. A reference the producing plan does not provide, or provides as a different kind of surface, is fixed in the consuming plan.
 - Every PLAN.md link to a tasks/ packet must name a packet file that exists.
 - Edit only docs/plans/<slug>/ in this batch checkout. Do not call the repair, implement, approve or stop tools, do not start a factory run, and do not touch the published base or any other branch.
-- Commit only the batch's own plan files, with a Conventional Commit. Leave no uncommitted changes.
+- Do not stage, commit or touch the Git directory: your sandbox cannot write it. Leave your changes in the working tree; the host commits the batch's plan files after your report.
 
 # Verification
 - Run ${validatePlan} on every plan of the batch and resolve every finding it reports without weakening approved content.
