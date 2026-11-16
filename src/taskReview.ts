@@ -18,6 +18,7 @@ import { taskReviewDiff } from "./reviewDiff.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
+import { unusableRound } from "./taskReviewDelivery.ts"
 import {
   advanceLedger,
   rejectionChecklist,
@@ -36,13 +37,6 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole, implementationWork } from "./taskWorker.ts"
 import type { Verdict } from "./types.ts"
-
-/**
- * How many fresh review rounds the host runs on the same snapshot after a round's scopes deliver
- * no verdict. A delivery failure is not a defect, so the range is reviewed again before any
- * architect is asked to resolve it; the budget is spent before that resolution is asked for.
- */
-const MAX_REVIEW_DELIVERY_RETRIES = 2
 
 async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   let review: TaskReview
@@ -68,9 +62,9 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   }
   const { reviewedHead } = review
   const round = settleRound(state, review.round, review.changed)
-  if (round.uncovered.length > 0 && round.findings.length === 0) {
-    // No scope judged its range, so the review established no coverage and named no defect.
-    return retryReviewDelivery(state, round.uncovered)
+  const unusable = await unusableRound(state, round, reviewedHead)
+  if (unusable !== undefined) {
+    return unusable
   }
   const verdict = roundVerdict(round)
   if (verdict.verdict === "ACCEPT") {
@@ -140,38 +134,6 @@ function resolvedOf(round: TaskReviewRound): { resolved?: string[] } {
     return {}
   }
   return { resolved: round.resolved }
-}
-
-/**
- * Review the same snapshot again with fresh reviewers after a round's scopes delivered no verdict.
- * The implementation is not at fault, so no failure is recorded against it; the budget is spent
- * before an architect is asked to resolve the delivery.
- */
-async function retryReviewDelivery(
-  state: TaskDriveState,
-  uncovered: string[],
-): Promise<TaskProgress> {
-  const { context } = state
-  const { deps, tstate, checkpoint } = context
-  const retries = (tstate.reviewRecoveries ?? 0) + 1
-  const scopes = uncovered.join(", ")
-  if (retries > MAX_REVIEW_DELIVERY_RETRIES) {
-    return escalateTaskBlocker(
-      state,
-      "review",
-      `Independent review of ${scopes} delivered no valid verdict after ${MAX_REVIEW_DELIVERY_RETRIES} fresh rounds; its coverage is unavailable`,
-    )
-  }
-  tstate.reviewRecoveries = retries
-  tstate.reviewAttempts += 1
-  await saveCheckpoint(deps.root, checkpoint)
-  deps.log(
-    `task ${context.task.id}: review of ${scopes} delivered no valid verdict; the host reviews the same snapshot again with fresh reviewers (${retries}/${MAX_REVIEW_DELIVERY_RETRIES})`,
-  )
-  return taskProgress(
-    state,
-    `Independent review of ${scopes} delivered no valid verdict; the range stays unreviewed and the host reviews the same snapshot again with fresh reviewers (${retries}/${MAX_REVIEW_DELIVERY_RETRIES}).`,
-  )
 }
 
 /**
@@ -314,4 +276,4 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
   return { kind: "judged", round, reviewedHead, changed: later?.lines }
 }
 
-export { advanceTaskReview, MAX_REVIEW_DELIVERY_RETRIES }
+export { advanceTaskReview }

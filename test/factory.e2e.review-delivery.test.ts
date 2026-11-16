@@ -149,3 +149,54 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test(
+  "a rejection that cites lines the reviewed snapshot lacks is judged again, not sent to the developer",
+  async () => {
+    let developTurns = 0
+    let rejected = false
+    const h = await harness("review-misplaced-finding", "true", {
+      develop: ({ task, prompt }) => {
+        if (task === TASK_PACKET) {
+          developTurns += 1
+        }
+        return implement({ prompt })
+      },
+      takeover: implement,
+      review: ({ task, prompt }) => {
+        if (task !== TASK_PACKET) {
+          return verdictReply("ACCEPT")
+        }
+        const scope = scopeIdOf(prompt)
+        if (scope === "S1" && !rejected) {
+          rejected = true
+          // The module the snapshot holds has 150 lines, so line 999 names other code.
+          return verdictReply(
+            "REJECT",
+            [
+              {
+                title: "A defect at a line the snapshot does not have",
+                severity: "blocker",
+                file: "src/mathmod.ts:999",
+                note: "The reviewer quoted code past the end of the module.",
+                fix: "Remove the quoted code.",
+              },
+            ],
+            undefined,
+            scope,
+          )
+        }
+        return verdictReply("ACCEPT", [], undefined, scope)
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    // The developer was never asked to fix a defect the snapshot does not contain.
+    expect(developTurns).toBe(1)
+    expect(
+      h.logs.some((line) => line.includes("cited lines the reviewed snapshot does not have")),
+    ).toBe(true)
+    const saved = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(saved?.tasks[TASK]?.stage).toBe("done")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

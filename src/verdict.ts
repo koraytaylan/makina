@@ -7,6 +7,9 @@ import type { Finding, Severity, Verdict } from "./types.ts"
 /** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
 const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
 
+/** A finding's trailing locator read as its line: `:12`, `:12:4` (line and column) or `:12-20` (a range). */
+const FINDING_LINE_PATTERN = /:(\d+)(?:-(\d+))?(?::\d+)?$/u
+
 /** What `posix.normalize` returns for an empty path, which names no file. */
 const EMPTY_NORMALIZED_PATH = "."
 
@@ -304,4 +307,16 @@ function findingPath(finding: Finding): string {
   return path
 }
 
-export { findingPath, parseVerdict, parseVerdictRecord }
+/**
+ * The last line a finding's locator names, or undefined when it names no line.
+ * A range reads as its end line, and `line:column` as the line.
+ */
+function findingLastLine(finding: Finding): number | undefined {
+  const match = FINDING_LINE_PATTERN.exec((finding.file ?? "").trim())
+  if (match === null) {
+    return undefined
+  }
+  return Number(match[2] ?? match[1])
+}
+
+export { findingLastLine, findingPath, parseVerdict, parseVerdictRecord }
