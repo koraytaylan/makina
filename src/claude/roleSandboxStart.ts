@@ -10,6 +10,7 @@ import { checkoutOnlySandboxProbeCommand, confinesToCheckout } from "../roleChec
 import { plainSandboxProbeCommand, runSandboxProbe } from "../roleConfinement.ts"
 import { CLEAR_ENVIRONMENT_WORD } from "../roleShellEnvironment.ts"
 import type { RoleSpec } from "./roleContract.ts"
+import { recordRunEvent } from "./runEvents.ts"
 
 /** The refusal a role gets when this host cannot create the sandbox its shell runs in. Plain text, no markup. */
 const SANDBOX_REQUIRED_MESSAGE =
@@ -32,6 +33,7 @@ function probeCommandOf(spec: Pick<RoleSpec, "rules">): string {
  * the start too, since an unknown answer is not a sandbox.
  */
 async function requireRoleSandbox(spec: Pick<RoleSpec, "rules" | "cwd">): Promise<void> {
+  recordRunEvent("Checking the bubblewrap sandbox before starting a role.")
   const command = probeCommandOf(spec)
   let available: boolean
   try {

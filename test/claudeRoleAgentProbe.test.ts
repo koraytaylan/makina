@@ -47,12 +47,21 @@ async function passProbe(h: AgentHarness, refusals = 1) {
   return probe
 }
 
+/** Progress notices a role's start or a slot wait posts; they are not warnings. */
+const PROGRESS_NOTICE =
+  /^(Starting |Waiting for a free host agent slot|Checking the role|Stopping a role)/u
+
+/** The probe's warnings: progress notices (a role's start, a wait for a slot) are not warnings. */
+function warnings(notices: readonly string[]): string[] {
+  return notices.filter((notice) => !PROGRESS_NOTICE.test(notice))
+}
+
 test("a proven build runs no probe and warns of nothing", async () => {
   const h = await agentHarness(scratch)
   harnesses.push(h)
   await promptedAgent(h, await agentRole(h))
   expect(h.mod.agents).toHaveLength(1)
-  expect(h.notices).toEqual([])
+  expect(warnings(h.notices)).toEqual([])
 })
 
 test("an unproven build warns once, probes once, and then starts roles", async () => {
@@ -69,8 +78,8 @@ test("an unproven build warns once, probes once, and then starts roles", async (
   const second = await agentRole(h)
   await h.api.prompt({ [SESSION_ID_FIELD]: second, text: "more", id: "msg_2" })
   expect((await spawnedAgent(h, THIRD_AGENT)).prompts).toEqual(["more"])
-  expect(h.notices).toHaveLength(1)
-  expect(h.notices[0]).toContain("9.9.9")
+  expect(warnings(h.notices)).toHaveLength(1)
+  expect(warnings(h.notices)[0]).toContain("9.9.9")
   expect(h.mod.requestsOf("role.refusals")).toHaveLength(1)
 })
 
@@ -79,7 +88,7 @@ test("a build that names no release is unproven", async () => {
   await h.api.prompt({ [SESSION_ID_FIELD]: await agentRole(h), text: "work", id: "msg_1" })
   await passProbe(h)
   await spawnedAgent(h, 2)
-  expect(h.notices[0]).toContain("this build")
+  expect(warnings(h.notices)[0]).toContain("this build")
 })
 
 test("a probe whose hook refused nothing refuses the role, naming the build", async () => {
@@ -104,7 +113,7 @@ test("a failed probe runs again for the next role, and warns no second time", as
   h.mod.refusals = 1
   h.mod.endTurn(second.id, { text: "done" })
   expect((await spawnedAgent(h, THIRD_AGENT)).prompts).toEqual(["work"])
-  expect(h.notices).toHaveLength(1)
+  expect(warnings(h.notices)).toHaveLength(1)
 })
 
 test("a probe the host will not spawn refuses the role and leaves no state", async () => {

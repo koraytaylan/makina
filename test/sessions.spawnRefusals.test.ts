@@ -81,7 +81,8 @@ test("optional host capabilities keep their receiver when invoked", async () => 
   }
   const api = new ReceiverHost()
   await finishRoleSession(api, "parent", "child")
-  expect(api.calls).toEqual(["interrupt:child", "synthetic:parent"])
+  // The finish is announced to the parent before its interrupt, and the parent hears the finish again.
+  expect(api.calls).toEqual(["synthetic:parent", "interrupt:child", "synthetic:parent"])
   expect(takeActivityWarnings(api, "parent")).toEqual([])
 })
 

@@ -20,7 +20,7 @@ import { forEachSequentially, REPEAT, repeatSequentially } from "../sequential.t
 import { BRIDGE_RETRY_BACKOFF_MS, BRIDGE_ROLE_EVENT_TOOL } from "./bridgeProtocol.ts"
 import { parseHostRoleEventResult, parseToolPayload } from "./bridgeReplies.ts"
 import type { ModMessage, ModTurnComplete } from "./modRoleTypes.js"
-import { callBridgeTool, logDebug, readBridgeToken, sleepFor } from "./modSupport.ts"
+import { callBridgeTool, logDebug, readBridgeToken, sleepFor, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { HANDBACK_TOOL } from "./roleWire.ts"
 import { MAX_ROLE_REASON_CHARACTERS } from "./roleWireAnswers.ts"
@@ -169,6 +169,7 @@ function postRoleEvent(
         throw error
       }
     }
+    $.ui.toast(toastText(`Role event relay retrying (${attempts}/${ROLE_EVENT_ATTEMPTS}).`))
     await sleepFor($, doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, attempts), signal)
     return REPEAT
   })

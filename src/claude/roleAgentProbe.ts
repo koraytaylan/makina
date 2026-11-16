@@ -78,6 +78,7 @@ async function runHostProbe(
     pending: undefined,
   }
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(PROBE_TURN_MS)])
+  ports.notify("Checking the role's sandbox and hook with a probe turn.")
   const agentId = await ports.runProbe(role, env, PROBE_PROMPT, bounded)
   try {
     if (agentId === undefined) {

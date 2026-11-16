@@ -40,6 +40,9 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
   if (!isolate) {
     throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
   }
+  await roleMilestone(api, options.parentID, "Creating a role session in its checkout.", {
+    stage: "setup",
+  })
   const session = await createRoleSession(api, options)
   try {
     await prepareRoleSession(api, { move, isolate }, options, session.id)
@@ -114,6 +117,9 @@ async function prepareRoleSession(
       HOST_REQUEST_TIMEOUT_MS,
     )
   }
+  await roleMilestone(api, options.parentID, "Isolating the role's environment.", {
+    stage: "setup",
+  })
   await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options)
   if (options.verification) {
     bindVerification(

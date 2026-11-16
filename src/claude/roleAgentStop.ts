@@ -44,6 +44,7 @@ async function stopRunning(
     return
   }
   agent.stopAsked = true
+  state.options.notify("Stopping a role's agent.")
   await stopAgent(state, agent.agentId, signal)
   const waits = [settledSignal(turn)]
   if (signal !== undefined) {

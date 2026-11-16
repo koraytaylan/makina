@@ -15,6 +15,7 @@ import {
 } from "./roleAgentState.ts"
 import { loseTurn } from "./roleAgentTurns.ts"
 import { ENDED_AGENT_STATUSES, type RoleAnswer } from "./roleWireAnswers.ts"
+import { recordRunEvent } from "./runEvents.ts"
 
 /** The agent statuses that say a turn is over, though a subagent ends `completed` and only a teammate idles. */
 const TURN_OVER_STATUSES: ReadonlySet<string> = new Set([...ENDED_AGENT_STATUSES, "idle"])
@@ -44,6 +45,7 @@ function judgeOpenTurn(
   }
   const over = showsTurnOver(answer, agentId)
   if (over && turn.endSeen) {
+    recordRunEvent(`Role agent ${agentId}: its turn ended with no word; recovering it.`)
     closeOpenTurn(state, turn)
     loseTurn(turn, `role agent ${agentId} ended with no word of its turn`)
   }

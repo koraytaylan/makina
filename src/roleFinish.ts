@@ -14,6 +14,14 @@ async function finishRoleSession(
   sessionId: string,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
+  await roleMilestone(
+    api,
+    parentId,
+    "Finishing a role: stopping its work and removing its environment.",
+    {
+      stage: "finishing",
+    },
+  )
   await interruptRole(api, sessionId, timeoutMs)
   await disposeRoleEnvironment(api, sessionId)
   await roleMilestone(api, parentId, "A role finished.", {

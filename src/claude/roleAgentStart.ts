@@ -76,11 +76,19 @@ function spawnWhenFree(
 ): Promise<RoleAnswer> {
   const { timing } = state
   const deadline = Date.now() + timing.spawnWaitMs
+  let waitNoticed = false
   return repeatSequentially(async () => {
     signal.throwIfAborted()
     const answer = await askWhileSessionStopped(state, () => askMod(state, request), signal)
     if (answer.outcome !== "full") {
       return answer
+    }
+    if (!waitNoticed) {
+      // Said once, when a poll first finds the host's slots full, so the chat never waits silently.
+      waitNoticed = true
+      state.options.notify(
+        `Waiting for a free host agent slot (the host runs up to ${request.ceiling}).`,
+      )
     }
     if (Date.now() >= deadline) {
       throw refusal(`no slot of the host's ${request.ceiling} agents came free for a role`)
@@ -172,6 +180,7 @@ async function launchAgent(
     role.agent = agent
     state.started.add(role)
     await withPromptFile(state, start, agent, async (promptFile) => {
+      state.options.notify(`Starting ${role.title}'s agent.`)
       request({
         kind: "role.spawn",
         admissionId: turn.id,
