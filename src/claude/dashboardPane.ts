@@ -105,7 +105,7 @@ function phaseRow(planning: DirectPlanningPhase): string | undefined {
 /** A planning batch's row wording: one still authoring has no reviewed head to approve yet. */
 function batchWording(plan: DashboardPlan): string {
   if (plan.planningAuthoring) {
-    return "authoring"
+    return "unreviewed"
   }
   return "awaiting approval"
 }

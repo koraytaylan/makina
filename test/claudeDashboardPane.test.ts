@@ -165,10 +165,10 @@ test("a planning batch still authoring is listed as authoring, never as awaiting
       staged: true,
       planningBranch: "plans/widget",
       planningAuthoring: true,
-      status: "Authoring",
+      status: "Unreviewed",
     }),
   ]
-  expect(dashboardPaneModel(authoring).planning.rows).toEqual(["plans/widget: authoring"])
+  expect(dashboardPaneModel(authoring).planning.rows).toEqual(["plans/widget: unreviewed"])
 })
 
 test("run events are listed newest first, each one bounded printable line", () => {

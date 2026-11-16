@@ -124,7 +124,7 @@ function planningBatchFields(source: {
   readyOid?: string
 }): Pick<DashboardPlan, "planningBranch" | "planningAuthoring" | "status"> {
   if (source.readyOid === undefined) {
-    return { planningBranch: source.branch, planningAuthoring: true, status: "Authoring" }
+    return { planningBranch: source.branch, planningAuthoring: true, status: "Unreviewed" }
   }
   return { planningBranch: source.branch, status: "Pending approval" }
 }

@@ -1,8 +1,9 @@
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
-import { APPROVE_COMMAND_NAME } from "./commandText.ts"
+import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
 import {
   type DashboardPlan,
   type ObservedRunState,
@@ -261,10 +262,15 @@ function offeredForImplementation(plan: DashboardPlan): boolean {
   )
 }
 
+/** A planning branch's name without its `plans/` prefix, as the repair reference spells it. */
+function branchSlug(branch: string | undefined): string {
+  return (branch ?? "").slice(PLANNING_BRANCH_PREFIX.length)
+}
+
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
   if (plan.planningAuthoring) {
-    return `Authoring: planning branch ${plan.planningBranch} has no reviewed head yet, so it cannot be approved`
+    return `Unreviewed: planning branch ${plan.planningBranch} has no independent review yet, so it cannot be approved; /${REPAIR_COMMAND_NAME} planning:${branchSlug(plan.planningBranch)}/${plan.slug} reviews it`
   }
   if (plan.planningBranch) {
     return `Pending approval: run /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`

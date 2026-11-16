@@ -16,6 +16,7 @@ import { repairPassNote } from "./repairCard.ts"
 import type { RepairDriverOptions } from "./repairDriverOptions.ts"
 import { RepairLedger } from "./repairLedger.ts"
 import { recoverRepairBaselines, verifyRepairTargets } from "./repairProofs.ts"
+import { readableRepairReply, readableReviewReply } from "./repairReadable.ts"
 import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
@@ -108,7 +109,9 @@ class RepairDriver implements TaskDriver {
       )
     }
     if (report.status !== "COMPLETE") {
-      return this.ledger.reject(`Repair attempt did not complete:\n${this.report}`)
+      return this.ledger.reject(
+        `Repair attempt did not complete:\n${readableRepairReply(this.report)}`,
+      )
     }
     let recovered: string[]
     try {
@@ -121,7 +124,7 @@ class RepairDriver implements TaskDriver {
     }
     this.revision = await hostRepairSnapshot(this.checkout)
     this.ledger.stage = "review"
-    const evidence = [`Worker report (not acceptance):\n${this.report}`]
+    const evidence = [`Worker report (not acceptance):\n${readableRepairReply(this.report)}`]
     if (recovered.length > 0) {
       evidence.push(`Host baseline recovery:\n${recovered.join("\n")}`)
     }
@@ -219,7 +222,7 @@ class RepairDriver implements TaskDriver {
         )
       }
     }
-    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}${marked}\n${this.report}\n${reply}`
+    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}${marked}\n${readableRepairReply(this.report ?? "")}\n${readableReviewReply(reply)}`
     this.ledger.terminal = {
       stage: "done",
       done: true,

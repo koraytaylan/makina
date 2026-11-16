@@ -101,7 +101,7 @@ test("a plan with no run maps by its record: a proposal is pending, else its sta
   expect(
     stateOf({
       staged: true,
-      status: "Authoring",
+      status: "Unreviewed",
       planningBranch: "plans/a",
       planningAuthoring: true,
     }),

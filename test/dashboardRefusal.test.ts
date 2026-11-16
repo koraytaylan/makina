@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { requestStop } from "../src/checkpointStop.ts"
-import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
+import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { checkoutRoot } from "../src/dashboard.ts"
 import { canRequestStop, runReason, runRefusal } from "../src/dashboardRun.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
@@ -122,8 +122,7 @@ test("a staged proposal names the exact approval command, or why its record cann
   })
   expect(staged({ planningBranch: "plans/math", planningAuthoring: true })).toEqual({
     title: "Proposal not runnable",
-    message:
-      "Authoring: planning branch plans/math has no reviewed head yet, so it cannot be approved",
+    message: `Unreviewed: planning branch plans/math has no independent review yet, so it cannot be approved; /${REPAIR_COMMAND_NAME} planning:math/refusal-plan reviews it`,
   })
   expect(staged({})).toEqual({
     title: "Proposal not runnable",

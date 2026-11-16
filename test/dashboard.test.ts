@@ -42,7 +42,7 @@ test("dashboard reviews only pending batch plans and hides approved branch copie
       staged: true,
       planningBranch: batch.branch,
       planningAuthoring: true,
-      status: "Authoring",
+      status: "Unreviewed",
       execution: "not started",
       scope: "# Pending scope",
       files: [

@@ -89,10 +89,9 @@ ${JSON.stringify(plans, null, 2)}
 
 # Verification
 - Run ${validatePlan} on every plan of the batch and resolve every finding it reports without weakening approved content.
-- Report the actual results of those runs.
 
 # Outcome
-Return the decision in the required schema, with the checks you ran and their real results. Say which plans now validate and which cross-plan references you checked. Do not claim the batch is approved or reviewed; an independent reviewer decides that.
+Your reply is exactly the JSON object your role's contract below defines, and nothing else: no tables, no narrative sections, no text before or after it. Put the validation results and the cross-plan references you checked inside its fields. Do not claim the batch is approved or reviewed; an independent reviewer decides that.
 
 ${planContract(toolCalling)}`
 }

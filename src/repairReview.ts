@@ -4,10 +4,10 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
+import { parseReview, readableReviewReply } from "./repairReadable.ts"
 import type { RepairRole } from "./repairRoles.ts"
 import { structuredReply } from "./structuredReply.ts"
-import type { Finding, Verdict } from "./types.ts"
-import { parseVerdict } from "./verdict.ts"
+import type { Finding } from "./types.ts"
 
 const INVALID_REPAIR_REPORT =
   "Invalid repair report: return one JSON object with status, summary, attempted, reason, and failed; preserve all diagnostics, with none missing or contradictory."
@@ -27,24 +27,6 @@ function reportFormatIssue(role: RepairRole, reply: string): string | undefined 
     return undefined
   }
   return reviewProofIssue(parsed.review)
-}
-
-/** The reviewer's structured reply and its verdict, parsed together so one implies the other. */
-function parseReview(
-  reply: string,
-): { review: Record<string, unknown>; verdict: Verdict } | undefined {
-  const review = structuredReply(reply)
-  let choice: Verdict | null
-  if (review) {
-    choice = parseVerdict(JSON.stringify(review))
-  } else {
-    choice = null
-  }
-  const verdict = choice
-  if (review && verdict) {
-    return { review, verdict }
-  }
-  return undefined
 }
 
 function reviewProofIssue(review: Record<string, unknown>): string | undefined {
@@ -234,14 +216,14 @@ function judgeReview(reply: string, required: readonly string[]): ReviewJudgemen
   if (verdict.verdict !== "ACCEPT") {
     return {
       kind: "reject",
-      evidence: `Independent review did not accept:\n${reply}`,
+      evidence: `Independent review did not accept:\n${readableReviewReply(reply)}`,
       findings: verdict.findings.map(findingQuestion),
     }
   }
   if (!reviewProofs(review)) {
     return {
       kind: "again",
-      evidence: `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}.\n${reply}`,
+      evidence: `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}.\n${readableReviewReply(reply)}`,
     }
   }
   const claimed = [...new Set(review.targets as string[])]
