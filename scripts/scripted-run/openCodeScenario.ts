@@ -60,7 +60,8 @@ interface SessionRow {
 function sessionDefects(database: string): string[] {
   const db = new Database(database, { readonly: true })
   const rows = db
-    .query("select id, parent_id as parent, title from session_v2")
+    // A chat that ran no model turn has no title yet.
+    .query("select id, parent_id as parent, coalesce(title, '') as title from session_v2")
     .all() as SessionRow[]
   db.close()
   const defects: string[] = []
