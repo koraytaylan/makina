@@ -19,7 +19,6 @@ import { registerIntegrationWorktree } from "./factoryWorktree.ts"
 import { shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { createLoadScaler } from "./loadScaling.ts"
-import { ignoreRejection } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLanding } from "./repair.ts"
@@ -29,6 +28,7 @@ import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
+import type { Plan } from "./types.ts"
 
 /**
  * Run under the caller's lock from the checkpoint `saved` there (undefined for
@@ -43,6 +43,11 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   if (saved?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }
+  await announceRunStep(
+    deps,
+    `Makina run: checking the integration checkout of ${slug} for interrupted edits.`,
+    "preserve",
+  )
   const preserved = await preserveIntegrationEdits(root, plan, config, log)
   if (preserved) {
     log(
@@ -105,14 +110,33 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, caus
   })
 }
 
-async function runActiveFactory(
+/** Show one host step of the run's start in the main chat, awaited so it precedes the step. */
+function announceRunStep(deps: FactoryDeps, text: string, stage: string): Promise<void> {
+  return roleMilestone(deps.api, deps.invokingSessionID, text, { stage })
+}
+
+/**
+ * Create the plan branch's integration checkout, settle its plan record and load the plan as
+ * that checkout holds it. Each step is announced before it runs.
+ */
+async function openIntegrationCheckout(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   planBranch: string,
   integrationWorktree: string,
-): Promise<string> {
+): Promise<{ activePlan: Plan; activeDeps: FactoryDeps }> {
   const { plan } = deps
+  await announceRunStep(
+    deps,
+    `Makina run: creating the integration checkout of ${plan.slug} on ${planBranch}.`,
+    "setup",
+  )
   await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
+  await announceRunStep(
+    deps,
+    `Makina run: checking the plan record of ${plan.slug} against its checkout.`,
+    "setup",
+  )
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
   activePlan.relPath = plan.relPath
@@ -124,16 +148,29 @@ async function runActiveFactory(
       stages: "integrationTokenStages",
     }),
   }
+  return { activePlan, activeDeps }
+}
+
+async function runActiveFactory(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  planBranch: string,
+  integrationWorktree: string,
+): Promise<string> {
+  const { activePlan, activeDeps } = await openIntegrationCheckout(
+    deps,
+    checkpoint,
+    planBranch,
+    integrationWorktree,
+  )
   await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
   pool.onHold = (queued, active) =>
-    ignoreRejection(
-      roleMilestone(
-        activeDeps.api,
-        activeDeps.invokingSessionID,
-        `Holding ${queued} queued task(s) while ${active} run: the machine's load bound is reached.`,
-        { stage: "queue" },
-      ),
+    roleMilestone(
+      activeDeps.api,
+      activeDeps.invokingSessionID,
+      `Holding ${queued} queued task(s) while ${active} run: the machine's load bound is reached.`,
+      { stage: "queue" },
     )
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
   const serialized: LandingSerializer = createSerializer()

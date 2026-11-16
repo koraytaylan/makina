@@ -17,6 +17,7 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { type TaskDriveState, taskStage, taskTurnOptions } from "./taskRunState.ts"
+import { announceTaskStep } from "./taskStages.ts"
 import type { Gate, PermissionRule, Plan, Task } from "./types.ts"
 
 /**
@@ -151,7 +152,13 @@ function implementationNote({ deps, tstate }: TaskRunContext): string | undefine
 }
 
 /** The task's work under its approved contract: a plan amendment or any edit changes it, a host status write does not. */
-async function implementationWork({ checkpoint, deps, worktree }: TaskRunContext): Promise<string> {
+async function implementationWork({
+  checkpoint,
+  deps,
+  task,
+  worktree,
+}: TaskRunContext): Promise<string> {
+  await announceTaskStep(deps, task.id, "fingerprinting its checkout before its turn", "setup")
   const content = await contentIdentity(worktree, deps.plan.relPath)
   return `${content}@${checkpoint.planApproved ?? checkpoint.base}`
 }

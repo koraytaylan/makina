@@ -57,7 +57,18 @@ test(
     const log = stageLog()
     const h = await harness("cards-order", "true", ACCEPTING, log.listener)
     expect(await h.run()).toStartWith("completed:")
-    const entries = log.of(FIRST_TASK).map((event) => [event.stage, event.note])
+    // Gate commands add their own notes under the gate stage; they are asserted separately below.
+    const gateNotes = log
+      .of(FIRST_TASK)
+      .filter((event) => event.stage === "gate" && event.note !== undefined)
+      .map((event) => event.note)
+    expect(gateNotes).toEqual(
+      expect.arrayContaining(["unit: git diff --check", "whitespace: git diff --check"]),
+    )
+    const entries = log
+      .of(FIRST_TASK)
+      .filter((event) => !(event.stage === "gate" && event.note !== undefined))
+      .map((event) => [event.stage, event.note])
     expect(entries).toEqual([
       ["queued", undefined],
       ...SETUP_STEPS.map((step) => ["setup", step]),

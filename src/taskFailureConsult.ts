@@ -18,6 +18,7 @@ import {
   taskProgress,
   taskTurnOptions,
 } from "./taskRunState.ts"
+import { announceTaskStep } from "./taskStages.ts"
 import { enterTaskStage, implementationBrief } from "./taskWorker.ts"
 import { TransientError } from "./transientError.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
@@ -53,6 +54,10 @@ function consultationAvailable({ deps, tstate }: TaskRunContext): boolean {
  * (a failed or lost session, a reply that is no verdict, a restored mutation) is `unavailable`,
  * which leaves the escalation exactly as it would have been without a consultation.
  */
+/** The chat step that names a read-only architect consultation before a developer is escalated. */
+const CONSULT_STEP =
+  "consulting the architect once, read-only, before escalating the developer's failure"
+
 async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureConsultation> {
   const { context } = state
   const { deps, task, tstate, worktree } = context
@@ -60,6 +65,7 @@ async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureCon
   deps.log(
     `task ${task.id}: consulting the architect once before escalating the developer's failure`,
   )
+  await announceTaskStep(deps, task.id, CONSULT_STEP, "consult")
   try {
     const verdict = await runReadOnlyConsultation(
       { worktree, slot },

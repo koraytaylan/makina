@@ -51,7 +51,9 @@ test(
     const titles = h.api.created.map((entry) => String(entry.title))
     expect(titles.some((title) => title.startsWith("Developer: 0101"))).toBe(true)
     expect(h.api.created.every((entry) => entry.parentID === INVOKING_CHAT)).toBe(true)
-    expect(run.stagesOf(FIRST_TASK)).toEqual(["develop", "gate", "review", "land", "done"])
+    // A gate stage reports each of its commands as a note, so consecutive gate reports are one stage.
+    const stages = run.stagesOf(FIRST_TASK).filter((stage, index, all) => stage !== all[index - 1])
+    expect(stages).toEqual(["develop", "gate", "review", "land", "done"])
     expect(run.events.find((event) => event.stage === "develop")).toEqual({
       root: h.root,
       plan: PLAN,

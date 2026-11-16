@@ -25,6 +25,14 @@ const PLANNING_ROLES = ["architect", "reviewer"] as const
  * Run discovery for a conversation's objective, or return the discovery it already completed.
  * `request.format` asks the discovery architect for the structured proposal instead of prose.
  */
+/** How much of a base commit's id a discovery step names. */
+const DISPLAYED_OID_CHARACTERS = 12
+
+/** Show one step of planning discovery in the main chat, awaited so it precedes the step. */
+function announceDiscovery(state: PlanningState, sessionId: string, step: string): Promise<void> {
+  return roleMilestone(state.api, sessionId, `Planning discovery: ${step}.`, { stage: "discover" })
+}
+
 async function discover(
   state: PlanningState,
   sessionId: string,
@@ -47,6 +55,11 @@ async function discover(
   const root = await sessionCheckoutRoot(state.api, sessionId, signal)
   const repositoryKey = await gitCommonDir(root)
   return await withRepositoryGuard(repositoryKey, async () => {
+    await announceDiscovery(
+      state,
+      sessionId,
+      "loading the factory settings and resolving the planner models",
+    )
     const run = await prepareRun(state, { sessionId, root, repositoryKey, signal })
     return await discoverRun(state, { sessionId, run, objective, signal, format })
   })
@@ -128,12 +141,15 @@ async function correctedDiscoveryReply(
 }
 
 /** Run the discovery architect in a disposable checkout of the base, then publish its outcome to the chat. */
-async function runDiscovery(
-  state: PlanningState,
-  request: { sessionId: string; run: PlanningRun; objective: string } & DiscoveryOptions,
-): Promise<{ discovery: string; next: string }> {
-  const { sessionId, run, objective, format } = request
-  const { root } = run.record
+/**
+ * The pending planning batches this discovery reads (approved ones are already published in the base)
+ * and the discovery prompt that names them.
+ */
+async function pendingDiscoveryPrompt(
+  root: string,
+  objective: string,
+  format: DiscoveryOptions["format"],
+) {
   // Approved batches are already published in the base this discovery reads.
   const pending = (await listPlanningRecords(root)).filter((record) => !record.approvedOid)
   const prompt = discoveryPrompt(
@@ -144,6 +160,21 @@ async function runDiscovery(
       unreviewed: pending.filter((record) => !record.readyOid).map((record) => record.branch),
     },
   )
+  return { pending, prompt }
+}
+
+async function runDiscovery(
+  state: PlanningState,
+  request: { sessionId: string; run: PlanningRun; objective: string } & DiscoveryOptions,
+): Promise<{ discovery: string; next: string }> {
+  const { sessionId, run, objective, format } = request
+  const { root } = run.record
+  await announceDiscovery(
+    state,
+    sessionId,
+    `reading the pending planning batches and creating a disposable checkout of ${run.record.baseOid.slice(0, DISPLAYED_OID_CHARACTERS)}`,
+  )
+  const { prompt } = await pendingDiscoveryPrompt(root, objective, format)
   let correctReply: typeof correctedDiscoveryReply | undefined
   if (format === "structured") {
     correctReply = correctedDiscoveryReply

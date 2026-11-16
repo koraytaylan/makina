@@ -10,6 +10,7 @@ import { promptAndExtract } from "./promptTurn.ts"
 import { reportFormatIssue, sameArchitectEvidence, sameReviewEvidence } from "./repairReview.ts"
 import { type RepairRole, repairPermissions, roleContract } from "./repairRoles.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
 import type { Gate } from "./types.ts"
 
@@ -102,6 +103,12 @@ async function correctRepairReport(
   if (!issue) {
     return report
   }
+  await roleMilestone(
+    context.deps.api,
+    context.parentId,
+    "Repair: checking the checkouts before a format correction.",
+    { stage: "snapshot" },
+  )
   const before = await hostRepairSnapshot(context.checkout)
   const corrected = await promptAndExtract(
     context.deps.api,
@@ -110,6 +117,12 @@ async function correctRepairReport(
     { ...context.turns, signal, attachments: undefined },
   )
   // A changed repository is the role's fault; only a failed snapshot is the host's.
+  await roleMilestone(
+    context.deps.api,
+    context.parentId,
+    "Repair: checking the checkouts after a format correction.",
+    { stage: "snapshot" },
+  )
   if ((await hostRepairSnapshot(context.checkout)) !== before) {
     throw new Error("Report format correction changed the repository")
   }

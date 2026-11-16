@@ -202,6 +202,12 @@ class RepairDriver implements TaskDriver {
         )
       }
     }
+    await roleMilestone(
+      this.api,
+      this.options.parentId,
+      "Repair: checking the checkouts and plan records for changes.",
+      { stage: "snapshot" },
+    )
     this.revision = await hostRepairSnapshot(this.checkout)
     this.ledger.stage = "review"
     const evidence = [`Worker report (not acceptance):\n${readableRepairReply(this.report)}`]
@@ -345,6 +351,12 @@ class RepairDriver implements TaskDriver {
    * reports that as the host's fault, never a role's.
    */
   private async changedRejection(changed: string): Promise<TaskProgress | undefined> {
+    await roleMilestone(
+      this.api,
+      this.options.parentId,
+      "Repair: checking the checkouts and plan records after the architect's turn.",
+      { stage: "snapshot" },
+    )
     const snapshot = await hostRepairSnapshot(this.checkout)
     if (snapshot === this.revision) {
       return undefined

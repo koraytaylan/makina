@@ -81,7 +81,7 @@ interface TaskPoolState {
   workers: number
   wakeups: Array<() => void>
   /** Told once when the load bound holds queued tasks back, so the run shows why nothing starts. */
-  onHold?: (queued: number, active: number) => void
+  onHold?: (queued: number, active: number) => Promise<void> | void
   /** Whether the load bound is holding the queue now; `onHold` is told when it starts. */
   holding?: boolean
 }

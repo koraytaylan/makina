@@ -151,7 +151,7 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
         // The bound is reached: wait for a task to finish or for the machine's load to change.
         if (!pool.holding) {
           pool.holding = true
-          pool.onHold?.(pool.queue.length, pool.active)
+          await pool.onHold?.(pool.queue.length, pool.active)
         }
         await waitForLoadWindow(pool)
         return REPEAT

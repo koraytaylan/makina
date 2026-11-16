@@ -2,16 +2,16 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { countOf } from "./countText.ts"
+import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
 import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
-import { type GateResult, gateBlocker } from "./gateResult.ts"
+import { type GateProgress, type GateResult, gateBlocker } from "./gateResult.ts"
 import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
-import { ignoreRejection } from "./noop.ts"
 import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
@@ -29,6 +29,7 @@ import {
   taskProgress,
   taskStage,
 } from "./taskRunState.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import { implementationRole } from "./taskWorker.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
 import type { Gate } from "./types.ts"
@@ -190,15 +191,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { results } = await runGatesApplyingFixes(gates, worktree, context.deps.log, {
     signal: context.deps.taskSignal,
     rejectCheckoutChanges: true,
-    onProgress: ({ index, total, gate }) =>
-      ignoreRejection(
-        roleMilestone(
-          context.deps.api,
-          context.deps.invokingSessionID,
-          `Task ${context.task.id} gate ${index}/${total}: ${gate.name}.`,
-          { stage: "gate" },
-        ),
-      ),
+    onProgress: (progress) => taskGateProgress(context, progress),
     beforePass: async () => {
       outsideBefore = await outOfScopeChanges(context)
       before = await checkoutSnapshot(worktree)
@@ -287,6 +280,62 @@ async function planTierEvidence(context: TaskRunContext): Promise<string> {
     return ""
   }
   return `\nRepo-wide gates a role already proved on this exact checkout through verify (the host's recorded result for identical content, not a request):\n${proofs.map((proof) => proof.output).join("\n")}`
+}
+
+/**
+ * Show one event of a task's gate sweep: its card note, and a chat milestone for every new command.
+ * A gate's start keeps the milestone the chat has always had; a setup, fix or queued command names
+ * its exact text; an output line only refreshes the card.
+ */
+async function taskGateProgress(context: TaskRunContext, progress: GateProgress): Promise<void> {
+  try {
+    await showTaskGateStep(context, progress)
+  } catch (error) {
+    // A failed report is a diagnostic: the gate sweep it describes keeps running.
+    context.deps.log(`task ${context.task.id}: gate progress report failed: ${errorMessage(error)}`)
+  }
+}
+
+/** The card note and chat milestone of one gate step; see {@link taskGateProgress}. */
+async function showTaskGateStep(context: TaskRunContext, progress: GateProgress): Promise<void> {
+  const { deps, task } = context
+  const step = `${progress.step}: ${progress.command}`
+  if (progress.kind === "output") {
+    reportTaskStage(deps, task.id, "gate", { note: `${step} · ${progress.output ?? ""}` })
+    return
+  }
+  if (progress.kind === "wait") {
+    reportTaskStage(deps, task.id, "gate", {
+      note: `queued, ${step} · waiting for a free gate slot`,
+    })
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Task ${task.id} queued ${step} (waiting for a free gate slot).`,
+      { task: task.id, stage: "gate" },
+    )
+    return
+  }
+  if (progress.phase === "gate") {
+    reportTaskStage(deps, task.id, "gate", { note: step })
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Task ${task.id} gate ${progress.index}/${progress.total}: ${progress.gate.name}.`,
+      { stage: "gate" },
+    )
+    return
+  }
+  reportTaskStage(deps, task.id, "gate", { note: step })
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Task ${task.id} ${progress.phase} ${step}.`,
+    {
+      task: task.id,
+      stage: "gate",
+    },
+  )
 }
 
 export { advanceTaskGates }

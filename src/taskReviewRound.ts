@@ -2,6 +2,7 @@
  * The task review's round: the bounded scopes a large change is judged in, the fresh read-only
  * reviewer each scope gets, and the packets they judge.
  */
+
 import type { CheckoutState } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
@@ -31,6 +32,7 @@ import {
   reviewDeliveryFailure,
   taskReviewVerdict,
 } from "./taskReviewVerdict.ts"
+import { announceTaskStep } from "./taskStages.ts"
 import type { Finding, Verdict } from "./types.ts"
 
 const _READ_ONLY_REVIEW_CHANGED =
@@ -273,6 +275,12 @@ async function judgeDeliveredScope(
   if (known !== undefined) {
     return known
   }
+  await announceTaskStep(
+    context.deps,
+    context.task.id,
+    `reviewing scope ${id} of the delivered change`,
+    "review",
+  )
   const judged = await judgeScope(request)
   if (judged === null) {
     return null

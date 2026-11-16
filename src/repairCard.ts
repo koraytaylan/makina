@@ -80,6 +80,7 @@ function repairAdmissionReport(
 const PROOF_VERB: Readonly<Record<GateProgress["phase"], string>> = {
   setup: "preparing",
   gate: "running",
+  fix: "applying",
 }
 
 /**
@@ -98,8 +99,12 @@ function repairProofReport(
       report?.("proof", `${step} · ${progress.output ?? ""}`)
       return
     }
-    report?.("proof", step)
-    await roleMilestone(api, parentId, `Repair proof ${step}`, {
+    let note = step
+    if (progress.kind === "wait") {
+      note = `queued, ${step} · ${progress.output ?? ""}`
+    }
+    report?.("proof", note)
+    await roleMilestone(api, parentId, `Repair proof ${note}`, {
       stage: "proof",
       gate: progress.gate.name,
       phase: progress.phase,

@@ -35,12 +35,27 @@ import type { Gate } from "./types.ts"
  * from its first gate.
  * @returns The plan-branch head that completion records and landing use.
  */
+/** Announce, then settle, the plan record against the integration checkout before the final gates. */
+async function checkFinalPlanRecord(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+): Promise<void> {
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Final plan gates: checking the plan record of ${deps.plan.slug} against the integration checkout.`,
+    { stage: "gates" },
+  )
+  await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
+}
+
 async function runFinalGates(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
 ): Promise<IntegrationOutcome> {
-  await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
+  await checkFinalPlanRecord(deps, checkpoint, integrationWorktree)
   const { gates, repeats } = finalSweepChecks(deps.plan, deps.config)
   if (repeats.length > 0) {
     deps.log(

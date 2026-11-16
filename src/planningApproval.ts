@@ -119,6 +119,7 @@ async function approvePlanningBranch(
     log(`recorded interrupted approval of ${record.branch} as ${landed}`)
     return alreadyApproved(record, landed)
   }
+  options.progress?.(`Checking ${record.branch} before landing: its readiness, base and checkout.`)
   await assertApprovalPreconditions(root, record)
   // Factory settings come from the invoking checkout, which holds the base branch; the
   // linked checkout that authored the batch may differ or no longer exist.

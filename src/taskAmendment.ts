@@ -1,4 +1,5 @@
 /** Escalates an architect's plan blocker to one plan amendment and adopts the amended record in the task branch. */
+
 import { resolvedRoleModel, writeTaskStatus } from "./factoryContext.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { git, gitOk, shortOid } from "./git.ts"
@@ -17,7 +18,7 @@ import {
   taskProgress,
   terminalTaskProgress,
 } from "./taskRunState.ts"
-import { reportTaskStage } from "./taskStages.ts"
+import { announceTaskStep, reportTaskStage } from "./taskStages.ts"
 import { enterTaskStage } from "./taskWorker.ts"
 import type { Plan } from "./types.ts"
 
@@ -30,6 +31,12 @@ async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<T
   const { context } = state
   const { deps, checkpoint, task, tstate, worktree, serialized } = context
   reportTaskStage(deps, task.id, "amend", { model: resolvedRoleModel(deps.config, "architect") })
+  await announceTaskStep(
+    deps,
+    task.id,
+    "asking the architect to amend the plan for this task",
+    "amend",
+  )
   const result = await amendPlanForTask({
     deps,
     checkpoint,

@@ -1,4 +1,5 @@
 /** Routes failed implementation: architect escalation, failure diagnosis and the developer, architect and takeover retry budgets. */
+
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
@@ -24,6 +25,7 @@ import {
   taskTurnOptions,
   terminalTaskProgress,
 } from "./taskRunState.ts"
+import { announceTaskStep } from "./taskStages.ts"
 import {
   enterTaskStage,
   implementationRole,
@@ -94,7 +96,7 @@ async function escalateTaskBlocker(
   }: Pick<WorkerReroute, "planBlocker" | "stalled"> & { consult?: boolean } = {},
 ): Promise<TaskProgress> {
   const { context } = state
-  const { tstate } = context
+  const { deps, task, tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     if (planBlocker) {
@@ -106,6 +108,12 @@ async function escalateTaskBlocker(
     return retryArchitect(state, stage, evidence)
   }
   if (consult && consultationAvailable(context)) {
+    await announceTaskStep(
+      deps,
+      task.id,
+      "consulting the architect read-only before retrying the developer",
+      "consult",
+    )
     const consultation = await consultFailedDeveloper(state)
     if (consultation.kind === "viable") {
       return retryAfterConsultation(state, consultation.direction)
@@ -132,13 +140,19 @@ async function collectFailureDiagnosis(
   context: TaskRunContext,
   evidence: string,
 ): Promise<boolean> {
-  const { developerSessionId, deps, tstate } = context
+  const { developerSessionId, deps, task, tstate } = context
   if (!(developerSessionId && tstate.implementation)) {
     return false
   }
   let planBlocker = false
   let diagnosis: string
   try {
+    await announceTaskStep(
+      deps,
+      task.id,
+      "asking the developer for a failure diagnosis",
+      "diagnose",
+    )
     const reply = await promptAndExtract(
       deps.api,
       developerSessionId,

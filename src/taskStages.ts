@@ -113,9 +113,23 @@ async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): 
   )
 }
 
+/**
+ * Post one step of a task to the main chat and wait for it, so the step is shown before the work it
+ * names begins. Use it for every task-level step that no stage report already announces.
+ */
+async function announceTaskStep(
+  deps: FactoryDeps,
+  task: string,
+  text: string,
+  stage: string,
+): Promise<void> {
+  await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task}: ${text}.`, { task, stage })
+}
+
 export type { TaskStageDetail }
 export {
   announceHostStage,
+  announceTaskStep,
   driveHostStages,
   finishHostStages,
   INTEGRATION_CARD,
