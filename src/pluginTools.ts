@@ -1,3 +1,4 @@
+import type { DirectWorkflows } from "./directWorkflows.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { PLANNING_ACTIONS, type Planning, type PlanningAction } from "./planning.ts"
 import { planToolCallingNote } from "./planningPrompts.ts"
@@ -12,11 +13,15 @@ import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** Every model-facing tool, in registration order. */
-function makinaTools(workflows: PluginWorkflows, toolCalling: ToolCalling): MakinaTool[] {
+function makinaTools(
+  workflows: PluginWorkflows,
+  toolCalling: ToolCalling,
+  direct: DirectWorkflows,
+): MakinaTool[] {
   const { api, log, planning, repairs } = workflows
   const tools = [
     validatePlanToolDefinition(api),
-    planningToolDefinition(api, planning, toolCalling),
+    planningToolDefinition(api, planning, toolCalling, direct),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
   ]
@@ -32,6 +37,7 @@ function planningToolDefinition(
   api: SessionApi,
   planning: Planning,
   toolCalling: ToolCalling,
+  direct: DirectWorkflows,
 ): MakinaTool {
   return {
     name: "plan",
@@ -63,7 +69,7 @@ function planningToolDefinition(
     },
     permission: MAKINA_PERMISSIONS.plan,
     execute: (input, execution) => {
-      const { action } = input as { action?: unknown }
+      const { action, objective } = input as { action?: unknown; objective?: unknown }
       const text = planningActivity(action)
       return guardedToolResult("result", () =>
         withActivity({
@@ -71,7 +77,12 @@ function planningToolDefinition(
           execution,
           text,
           notify: action === "discover" || action === "author",
-          work: () => planning.execute(execution.sessionID, input, execution.signal),
+          work: async () => {
+            if (action === "direct") {
+              return await restatedPlanning(direct, execution.sessionID, objective)
+            }
+            return await planning.execute(execution.sessionID, input, execution.signal)
+          },
         }),
       )
     },
@@ -85,6 +96,8 @@ const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
   packet: "A nested packet author is still writing its task packet.",
   retire: "The host is retiring an obsolete task packet.",
   checkpoint: "The host is committing the plan checkpoint.",
+  direct:
+    "The host is restating and planning the goal the chat handed back, asking its decisions in dialogs.",
 }
 
 /**
@@ -148,6 +161,26 @@ function repairToolDefinition(api: SessionApi): MakinaTool {
         })
       }),
   }
+}
+
+/**
+ * The chat's hand-back of a restated goal: the planning starts only where a restatement is pending,
+ * and a refusal fails the tool call with its cause.
+ */
+async function restatedPlanning(
+  direct: DirectWorkflows,
+  sessionId: string,
+  objective: unknown,
+): Promise<string> {
+  let goal = ""
+  if (typeof objective === "string") {
+    goal = objective
+  }
+  const started = await direct.startRestatedPlanning({ sessionId, objective: goal })
+  if (started.failed === true) {
+    throw new Error(started.content)
+  }
+  return started.content
 }
 
 export { makinaTools }

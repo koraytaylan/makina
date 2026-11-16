@@ -14,7 +14,7 @@ import type { PromptAttachments, SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */
-const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
+const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint", "direct"] as const
 
 /** One `makina_plan` action the tool schema accepts. */
 type PlanningAction = (typeof PLANNING_ACTIONS)[number]

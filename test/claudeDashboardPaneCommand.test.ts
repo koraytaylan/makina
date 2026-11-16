@@ -88,7 +88,8 @@ test("the pane reply carries the asking session's planning phase and the newest 
     const root = await repository(scratch)
     const sessions: string[] = []
     const unbind = bindDirectWorkflows({
-      startPlanning: () => Promise.reject(new Error("unused")),
+      requestRestatement: () => Promise.reject(new Error("unused")),
+      startRestatedPlanning: () => Promise.reject(new Error("unused")),
       startImplementation: () => Promise.reject(new Error("unused")),
       startAutoImplementation: () => Promise.reject(new Error("unused")),
       startRepair: () => Promise.reject(new Error("unused")),

@@ -126,6 +126,7 @@ test("the planning tool schema accepts every action the planning host implements
     "packet",
     "retire",
     "checkpoint",
+    "direct",
   ])
   expect(plan?.description).toContain("packet authors, packet retirements or checkpoints")
 })

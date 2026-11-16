@@ -172,10 +172,11 @@ async function registerWorkflows(
   tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
   unbindDirect: () => void
 }> {
-  const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host)))
+  const direct = directWorkflows(workflows, host.planningAsk)
+  const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host), direct))
   try {
     await host.registerCommands(makinaCommands(workflows, host))
-    const unbindDirect = host.bindDirectWorkflows?.(directWorkflows(workflows)) ?? noop
+    const unbindDirect = host.bindDirectWorkflows?.(direct) ?? noop
     return { tools, unbindDirect }
   } catch (error) {
     return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)

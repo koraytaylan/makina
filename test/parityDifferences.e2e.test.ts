@@ -202,7 +202,8 @@ function bareImplementDifference(): void {
       const second = await hostFor(SECOND_HOST, true)
       const starts: unknown[] = []
       const unbind = bindDirectWorkflows({
-        startPlanning: () => Promise.reject(new Error("no planning in this test")),
+        requestRestatement: () => Promise.reject(new Error("no planning in this test")),
+        startRestatedPlanning: () => Promise.reject(new Error("no planning in this test")),
         startRepair: () => Promise.reject(new Error("no repair in this test")),
         startImplementation: (start) => {
           starts.push(start)

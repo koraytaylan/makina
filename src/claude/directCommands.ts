@@ -21,7 +21,6 @@ import { commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { boundDirectWorkflows } from "./directBinding.ts"
-import { askThroughMod } from "./planQuestions.ts"
 
 /** The commands this module runs, whose core commands the engine does not register. */
 const DIRECT_COMMAND_NAMES: ReadonlySet<string> = new Set([
@@ -72,9 +71,7 @@ async function runPlan(args: string, context: CommandContext): Promise<string> {
     throw new CommandRefusal("invalid-arguments", `Usage: ${commandUsage(PLAN_COMMAND_NAME)}`)
   }
   const sessionId = requireSessionId(context, PLAN_COMMAND_NAME)
-  return startedLine(
-    await boundDirectWorkflows().startPlanning({ sessionId, objective, ask: askThroughMod }),
-  )
+  return startedLine(await boundDirectWorkflows().requestRestatement({ sessionId, objective }))
 }
 
 /**

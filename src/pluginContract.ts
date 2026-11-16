@@ -9,6 +9,7 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { unlessAbsent } from "./fsPath.ts"
 import type { MakinaPermissionName } from "./permissions.ts"
 import type { Planning } from "./planning.ts"
+import type { PlanningAsk } from "./planningDirect.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import type { RepairAgents } from "./repairAgent.ts"
 import type { ProgressUpdate } from "./sessionActivity.ts"
@@ -97,6 +98,11 @@ interface MakinaHost {
    * unbind runs on unload, after every held workflow settled. Absent, nothing is bound.
    */
   readonly bindDirectWorkflows?: (direct: DirectWorkflows) => () => void
+  /**
+   * The dialog port this host asks a direct planning's decisions through. Absent, a restated goal
+   * is refused, since its decisions could not be asked.
+   */
+  readonly planningAsk?: PlanningAsk
   /** Keep a background run's invoking location loaded until the returned release settles. */
   readonly keepRunLocationLoaded?: (
     run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan" | "root">,

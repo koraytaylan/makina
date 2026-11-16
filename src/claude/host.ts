@@ -20,6 +20,7 @@ import {
 } from "./contract.ts"
 import { bindDirectWorkflows } from "./directBinding.ts"
 import { DIRECT_COMMAND_NAMES } from "./directCommands.ts"
+import { askThroughMod } from "./planQuestions.ts"
 import { roleCeiling } from "./roleRuntimeSetting.ts"
 import { recordTaskStage } from "./runBoard.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
@@ -130,6 +131,8 @@ function engineHostParts(
     modelExists: claudeModelLookup,
     // The plan, implement and repair command runs start their workflows through this binding.
     bindDirectWorkflows,
+    // The planning decisions of a /makina-plan are asked in dialogs.
+    planningAsk: askThroughMod,
     registerTools: (tools) =>
       new Promise((resolve) => {
         const uninstall = installations.install([...tools, verifyToolDefinition()])

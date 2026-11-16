@@ -6,7 +6,7 @@ import { acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
-import { PARENT_ID_KEY } from "../src/externalKeys.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
 import type { MakinaHost } from "../src/pluginContract.ts"
@@ -122,16 +122,58 @@ test("a second direct repair in the conversation is refused, and unload drains t
   expect(events).toEqual(["unbound"])
 })
 
-test("direct planning refuses an empty objective without any session", async () => {
+test("direct planning refuses an empty objective, and a hand-back with no pending restatement, without any session", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { direct } = await directInstance(neutralView(api), root)
-  const ask = () => Promise.resolve(undefined)
-  expect(await direct.startPlanning({ sessionId: "parent", objective: "  ", ask })).toEqual({
+  const { direct } = await directInstance(neutralView(api), root, {
+    planningAsk: () => Promise.resolve(undefined),
+  })
+  expect(await direct.requestRestatement({ sessionId: "parent", objective: "  " })).toEqual({
     content: "Makina planning refused: an objective is required",
     failed: true,
   })
+  expect(
+    await direct.startRestatedPlanning({ sessionId: "parent", objective: "Build math" }),
+  ).toEqual({
+    content: "Makina planning refused: no restated goal is pending in this conversation",
+    failed: true,
+  })
   expect(direct.planningStatus("parent")).toBeUndefined()
+  expect(api.children).toEqual([])
+})
+
+test("a restatement is requested in the chat, and its hand-back refuses on a host with no dialog port", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const { direct } = await directInstance(neutralView(api), root)
+  expect(await direct.requestRestatement({ sessionId: "parent", objective: "option 2" })).toEqual({
+    content: "Planning: this chat restates option 2 first, then plans it",
+    started: true,
+  })
+  expect(api.parentPrompts).toEqual([expect.stringContaining('action="direct"')])
+  expect(
+    await direct.startRestatedPlanning({ sessionId: "parent", objective: "Build option 2" }),
+  ).toEqual({
+    content: "Makina planning refused: this host asks no planning decisions",
+    failed: true,
+  })
+  expect(api.children).toEqual([])
+})
+
+test("the plan tool's direct action starts a planning only as the chat's hand-back of a pending restatement", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const { direct, tools } = await directInstance(neutralView(api), root)
+  const plan = tools.get("plan")
+  if (!plan) {
+    throw new Error("the plan tool was not registered")
+  }
+  const execution = { [SESSION_ID_FIELD]: "parent", signal: new AbortController().signal }
+  const unpending = await plan.execute({ action: "direct", objective: "Build math" }, execution)
+  expect(unpending.content).toContain("no restated goal is pending in this conversation")
+  await direct.requestRestatement({ sessionId: "parent", objective: "option 2" })
+  const unasked = await plan.execute({ action: "direct", objective: "Build option 2" }, execution)
+  expect(unasked.content).toContain("this host asks no planning decisions")
   expect(api.children).toEqual([])
 })
 
@@ -148,26 +190,23 @@ test("unload stops direct planning waiting on a dialog that never settles, repor
       decisions: [{ question: "Width?", header: "Width", options: ["32", "64"], recommended: 0 }],
     }),
   )
-  const { direct, events, dispose } = await directInstance(neutralView(api), planningRoot)
   const asking = Promise.withResolvers<void>()
-  const started = await direct.startPlanning({
-    sessionId: "main",
-    objective: "Build math",
-    ask: () => {
+  const { direct, events, dispose } = await directInstance(neutralView(api), planningRoot, {
+    planningAsk: () => {
       asking.resolve()
       return new Promise(noop)
     },
   })
+  expect(await direct.requestRestatement({ sessionId: "main", objective: "Build math" })).toEqual({
+    content: "Planning: this chat restates Build math first, then plans it",
+    started: true,
+  })
+  const started = await direct.startRestatedPlanning({ sessionId: "main", objective: "Build math" })
   expect(started).toEqual({ content: "Planning started: Build math" })
   await asking.promise
   expect(direct.planningStatus("main")).toEqual({ phase: "deciding" })
-  expect(
-    await direct.startPlanning({
-      sessionId: "main",
-      objective: "Again",
-      ask: () => Promise.resolve(undefined),
-    }),
-  ).toEqual({
+  await direct.requestRestatement({ sessionId: "main", objective: "Again" })
+  expect(await direct.startRestatedPlanning({ sessionId: "main", objective: "Again" })).toEqual({
     content: "Makina planning refused: planning is already active in this conversation",
     failed: true,
   })

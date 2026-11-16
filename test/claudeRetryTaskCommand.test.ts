@@ -30,7 +30,8 @@ function bindRecording(): unknown[] {
   const starts: unknown[] = []
   const unused = () => Promise.reject(new Error("not expected"))
   const direct: DirectWorkflows = {
-    startPlanning: unused,
+    requestRestatement: unused,
+    startRestatedPlanning: unused,
     startImplementation: (start) => {
       starts.push(start)
       return Promise.resolve({ content: "started", started: true })

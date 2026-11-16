@@ -84,12 +84,24 @@ function planningCoordinator(objective: string, toolCalling: ToolCalling): strin
 
 You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an orchestrator child or author plan/task details yourself.
 1. Acknowledge the goal here, then perform preflight YOURSELF: read applicable repository guidance, inspect relevant implementation and existing/pending plans, check duplication, feasibility, scope clarity, dependencies, and whether this merits a plan rather than a small direct change; explain a rejection here and stop without creating a branch.
-2. If warranted, call ${plan}(action="discover", objective=<the complete goal plus your preflight evidence>). The discovery architect proposes the highest-level approach, number of plans, scope boundaries, interfaces, dependencies, and meaningful alternatives, NOT detailed task packets.
+2. Resolve every reference in the goal (such as "option 2" or "that") from this conversation, and write what it refers to into the objective; discovery sees only the objective, not this chat. If a reference cannot be resolved here, ask the user first. If warranted, call ${plan}(action="discover", objective=<the complete goal, resolved, plus your preflight evidence>). The discovery architect proposes the highest-level approach, number of plans, scope boundaries, interfaces, dependencies, and meaningful alternatives, NOT detailed task packets.
 3. Ask the user ONLY when alternatives, tradeoffs, or unresolved scope would materially change the plans; offer concrete choices with a recommendation, and wait for their answer; otherwise proceed automatically.
 4. Call ${plan}(action="author", slug=<one-to-three lowercase hyphen-separated words>, plans=[{slug, objective, dependsOn:[other proposed slug or existing numbered plan name]}]) with the agreed decomposition; include all relevant user constraints in each objective. This tool runs per-plan architects, nested task-packet reviewer-role authors, independent scoped architect review, and high-level integration review under ONE total concurrency budget; never spawn alternative workers or bypass it.
 5. ${relayStep()} Do not approve or implement automatically${relayFailureClause(toolCalling)}
 ${planCallingRule(toolCalling)}
 All plans from this invocation are incrementally committed on one ${PLANNING_BRANCH_PREFIX}<slug> branch in an isolated checkout; approval squash-merges ${APPROVAL_LANDING} and retains the planning branch. Existing external drafts remain untouched.`
+}
+
+/**
+ * The restatement a host-driven planning starts with: the invoking chat resolves the goal's references
+ * from its own conversation, then hands the complete goal back through the plan tool's `direct` action.
+ */
+function planningRestatement(objective: string, toolCalling: ToolCalling): string {
+  const plan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)
+  // Not a leading slash command: a submitted prompt that starts with one could be run as that command again.
+  return `Makina planning was requested in this chat for: ${objective}
+
+Restate the goal in full: resolve every reference in it (such as "option 2" or "that") from this conversation, and state what each refers to, with every constraint the user gave. If a reference cannot be resolved from this conversation, reply with one question for the user and do not call ${plan}. Otherwise call ${plan}(action="direct", objective=<the complete restated goal>) exactly once. Do not discover, author, approve or implement yourself: the host asks the decisions and authors the plans.`
 }
 
 /** The preflight a host-driven discovery does itself, which the main-chat orchestrator otherwise does. */
@@ -280,6 +292,7 @@ export {
   planAuthorPrompt,
   planningAttachments,
   planningCoordinator,
+  planningRestatement,
   planningReviewPrompt,
   planToolCallingNote,
 }

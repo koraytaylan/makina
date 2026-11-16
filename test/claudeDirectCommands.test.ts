@@ -6,7 +6,6 @@ import { commandUsage } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { planRow } from "../src/claude/panePlans.ts"
-import { askThroughMod } from "../src/claude/planQuestions.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
   PLAN_COMMAND_NAME,
@@ -46,7 +45,8 @@ function bindRecording(result: MakinaToolResult = { content: "started" }): unkno
     return Promise.resolve(result)
   }
   const direct: DirectWorkflows = {
-    startPlanning: record("plan"),
+    requestRestatement: record("restate"),
+    startRestatedPlanning: record("plan"),
     startImplementation: record("implement"),
     startAutoImplementation: record("auto"),
     startRepair: record("repair"),
@@ -72,7 +72,7 @@ test("each direct command returns its start's one line, starting its workflow fo
     text: "started",
   })
   expect(starts).toEqual([
-    { kind: "plan", sessionId: SESSION, objective: "add a cache", ask: askThroughMod },
+    { kind: "restate", sessionId: SESSION, objective: "add a cache" },
     { kind: "implement", sessionId: SESSION, plan: "1" },
     { kind: "repair", sessionId: SESSION, target: "" },
     { kind: "repair", sessionId: SESSION, target: PLAN_SLUG },
