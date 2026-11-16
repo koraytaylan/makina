@@ -6,6 +6,7 @@
  */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { asRefusal } from "./errorMessage.ts"
+import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean, uncommittedPaths } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
@@ -134,6 +135,18 @@ export async function commitDraftRepair(record: PlanningRecord): Promise<void> {
     throw new Error(
       `repair changed files outside the planning batch's plans: ${outside.slice(0, MAX_REPORTED_PATHS).join(", ")}`,
     )
+  }
+  // A repair sandbox can leave index entries whose blobs were never written, which reading them
+  // (reset, or add of an unchanged path) cannot survive. The batch's entries are dropped from the
+  // index without reading any blob, and commitAll then stages each path from the working tree.
+  const pathspecs = planDirs.map((dir) => dir.slice(0, -1))
+  const indexed = (await gitOk(record.directory, ["ls-files", "-z", "--", ...pathspecs]))
+    .split("\0")
+    .filter(Boolean)
+  if (indexed.length > 0) {
+    await gitOk(record.directory, ["update-index", "--force-remove", "-z", "--stdin"], {
+      input: indexed.join("\0"),
+    })
   }
   await commitAll(record.directory, `docs(plans): repair planning batch ${record.branch}`)
 }

@@ -2,11 +2,12 @@ import { afterEach, expect, test } from "bun:test"
 import { realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { commitDraftRepair } from "../src/draftRepair.ts"
+import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
-import { planDirPath } from "../src/planPaths.ts"
+import { planDirPath, planRecordDir } from "../src/planPaths.ts"
 import { withStateHome } from "./env.ts"
 import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { mathRepository, reviewedBatch } from "./planFixture.ts"
@@ -49,6 +50,38 @@ test(
         "repair changed files outside the planning batch's plans: stray.txt",
       )
       expect(await revParse(reviewed.directory, "HEAD")).toBe(before)
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a commit of a batch whose index holds blobs never written still commits the working tree",
+  async () => {
+    await withStateHome("draft-repair-commit-index-state-", async (stateHome) => {
+      cleanup.push(stateHome)
+      const root = await realpath(await scratch())
+      cleanup.push(root)
+      await mathRepository(root, 'base_branch = "main"\n')
+      const reviewed = await reviewedBatch(
+        await createPlanningBranch(root, "math-index", "main", [mathCore]),
+      )
+      const [{ slug }] = reviewed.plans
+      const status = join(planDirPath(reviewed.directory, slug), "STATUS.md")
+      const MissingObjectIdLength = 40
+      const missing = "1".repeat(MissingObjectIdLength)
+      await gitOk(reviewed.directory, [
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `100644,${missing},${planRecordDir(slug)}/STATUS.md`,
+      ])
+      await writeFile(status, "---\nstatus: todo\n---\n# Status\nRepaired.\n")
+      await commitDraftRepair(reviewed)
+      expect(await statusClean(reviewed.directory)).toBe(true)
+      expect(
+        await gitOk(reviewed.directory, ["show", `HEAD:${planRecordDir(slug)}/STATUS.md`]),
+      ).toContain("Repaired.")
     })
   },
   TEST_TIMEOUT_MS,
