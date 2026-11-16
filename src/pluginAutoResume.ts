@@ -1,4 +1,5 @@
 /** The startup auto-resume pass: adopting marked and failed runs, and waiting for a predecessor's run lock. */
+
 import {
   backgroundRunActive,
   backgroundRunKey,
@@ -10,9 +11,11 @@ import {
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { LockHeldError, runIsStoppable, runLockIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
+import { checkoutRoot } from "./dashboard.ts"
 import { errorMessage, isRefusal } from "./errorMessage.ts"
 import { pathPresent } from "./fsPath.ts"
 import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
+import { publishHostNotice } from "./hostNotice.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { ignoreRejection } from "./noop.ts"
 import type {
@@ -53,6 +56,20 @@ function autoResumeGuard(): Set<string> {
 }
 
 /**
+ * Show that the interrupted-run scan is starting: in the instance's conversation when it has one,
+ * otherwise as a host notice. A deleted location has no repository, so it has no run to describe.
+ */
+async function announceAutoResumeScan(scope: AutoResumeScope): Promise<void> {
+  const { directory, currentSessionId, api } = scope
+  const text = "Checking for interrupted runs to resume."
+  if (currentSessionId !== undefined) {
+    await roleMilestone(api, currentSessionId, text, { stage: "resume" })
+  } else if (directory && (await pathPresent(directory))) {
+    await publishHostNotice(await checkoutRoot(directory), text)
+  }
+}
+
+/**
  * Resume runs that a previous plugin instance aborted for a host unload, and
  * adopt failed runs nothing repairs for automatic repair. The
  * checkpoint already owns the plan, base and accepted work; only admission and
@@ -65,6 +82,7 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   if (!directory) {
     return
   }
+  await announceAutoResumeScan(scope)
   if (beforeAdoption !== undefined && !(await beforeAdoption(lifetime.signal))) {
     log(`auto-resume was held back for ${directory}, so every resume marker stays`)
     return

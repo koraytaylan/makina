@@ -101,6 +101,9 @@ async function startAutoImplement(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
 ): Promise<MakinaToolResult> {
+  await notifier(dependencies.api, input.sessionId).notice(
+    "Auto mode: reading the plans to choose the first one to implement.",
+  )
   const targets = await autoImplementTargets(input.root)
   if (targets.length === 0) {
     return { content: NOTHING_TO_IMPLEMENT_TEXT, failed: true }
@@ -169,6 +172,9 @@ function runRemainingPlans(
     if (lifetime.signal.aborted) {
       return { kind: "interrupted" }
     }
+    await notifier(dependencies.api, input.sessionId).notice(
+      "Auto mode: reading the plans to choose the next one to implement.",
+    )
     const target = (await autoImplementTargets(input.root)).find(
       (candidate) => !visited.has(candidate.slug),
     )

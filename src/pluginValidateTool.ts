@@ -1,4 +1,5 @@
 /** The `validate_plan` tool: structural plan validation and static baseline-source readiness. */
+
 import { isAbsolute, resolve } from "node:path"
 import { loadFactoryConfig } from "./config.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
@@ -10,6 +11,7 @@ import { validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import { relativeInside } from "./planPaths.ts"
 import { canonicalDirectory, type MakinaTool, type ToolExecution } from "./pluginContract.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { type SessionApi, sessionLocation } from "./sessions.ts"
 import type { Plan } from "./types.ts"
 
@@ -54,6 +56,7 @@ async function validatePlanTool(
     return toolResult({ ok: false, issues: ["root must be an absolute repository path"] })
   }
   try {
+    await roleMilestone(api, execution.sessionID, "Validating the plan.", { stage: "validate" })
     const path = await validationPath(api, { path: input.path, root: input.root }, execution)
     const { plan, issues } = await validatePlan(path)
     if (!plan) {

@@ -1,4 +1,5 @@
 /** Judging and admitting a marked run once no live run lock guards its checkpoint. */
+
 import {
   type AutoResumeMarker,
   autoModeField,
@@ -32,6 +33,8 @@ import {
   retainRefusedMarker,
 } from "./pluginResumeState.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import type { SessionApi } from "./sessions.ts"
 
 /**
  * Judge and start a marked run once no live lock guards its checkpoint: a
@@ -40,6 +43,18 @@ import { deliverRunReport } from "./pluginRunReport.ts"
  * it and tells the conversation, an exhausted reload budget does the same, and
  * otherwise the run is admitted with the attempts its freshly read marker records.
  */
+/** Show that a resumed run is being loaded, in the chat it reports to, before its plan is read. */
+function announceResume(api: SessionApi, sessionId: string, slug: string): Promise<void> {
+  return roleMilestone(
+    api,
+    sessionId,
+    `Resuming plan ${slug}: loading its plan and settings before admission.`,
+    {
+      stage: "resume",
+    },
+  )
+}
+
 async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Promise<ResumeOutcome> {
   const { root, slug } = input
   const saved = await resumableCheckpoint(root, slug)
@@ -123,6 +138,7 @@ async function startResumedRun(
   const { attempts: priorAttempts, auto } = prior
   const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
   const hosted = { api, log, root, toolCalling, onTaskStage }
+  await announceResume(api, invokingSessionId, slug)
   const dependencies = await runDependencies(
     { ...hosted, [INVOKING_SESSION_ID_KEY]: invokingSessionId },
     checkpoint.planDir,

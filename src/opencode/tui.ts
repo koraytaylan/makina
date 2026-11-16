@@ -24,6 +24,7 @@ import {
   showCancelledToast,
 } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboardRegister.tsx"
+import { registerHostNotices } from "./tuiHostNotice.ts"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerRunSidebar } from "./tuiSidebarRun.tsx"
@@ -231,6 +232,7 @@ export function setupTui(context: TuiContext): () => void {
   const unregisterDashboard = registerMakinaDashboard(context)
   const unregisterProgress = registerFactoryProgress(context)
   const unregisterSidebar = registerRunSidebar(context)
+  const unregisterNotices = registerHostNotices(context)
   registerMakinaCommands(context, [
     {
       id: "makina.config",
@@ -244,5 +246,6 @@ export function setupTui(context: TuiContext): () => void {
     unregisterDashboard()
     unregisterProgress()
     unregisterSidebar()
+    unregisterNotices()
   }
 }
