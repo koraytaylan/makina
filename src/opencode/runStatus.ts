@@ -200,7 +200,8 @@ class RunStatus {
       startedAt: next.startedAt,
       steps: [],
       session: startSweepSession(this.api, {
-        [PARENT_ID_KEY]: this.options.parentID,
+        // Under the run's anchor once it holds: a sweep that ends there wakes no conversation's model.
+        [PARENT_ID_KEY]: this.anchorId ?? this.options.parentID,
         title: sweepTitle(this.options.slug, next, Date.now()),
         report: this.options.report,
       }),

@@ -113,7 +113,7 @@ const until = (condition: () => boolean, what: string) =>
     }
   })
 
-test("the run anchor is the live status session and each host sweep gets an executing child", async () => {
+test("the run anchor is the live status session and each host sweep gets an executing child under it", async () => {
   const h = await runStatusFixture()
   await until(() => h.host.created.length === 1, "the run status session")
   expect(h.host.created[0]).toMatchObject({ parentId: "invoking", title: anchorTitle(SLUG) })
@@ -122,7 +122,8 @@ test("the run anchor is the live status session and each host sweep gets an exec
   await h.gate("check", 0, started)
   // The sweep opens its own held child of the invoking chat, framed so a resumed turn never reaches a model.
   await until(() => h.host.created.length === 2, "the sweep's status session")
-  expect(h.host.created[1]).toMatchObject({ parentId: "invoking" })
+  // The sweep hangs under the run's anchor, whose child ending wakes no conversation's model.
+  expect(h.host.created[1]).toMatchObject({ parentId: "held-1" })
   await until(() => h.host.calls.includes(`prompt held-2 ${STATUS_FRAME}`), "the sweep's held turn")
   await h.gate("fast-proof", 1, started)
   await h.gate("slow-proof", 2, started)

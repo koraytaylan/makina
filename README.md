@@ -557,8 +557,8 @@ spinner:
   `Makina run 0011-… · gates 13/21 · flight-tests-proof · 18m 3s · ~5m
   remaining`, refreshed at least every 30 seconds.
 - **One session per sweep.** Each gate sweep, review round, fix pass and
-  landing gets its own executing child of the invoking chat, titled the same way
-  while it runs. When the sweep ends, the session stops executing but is kept,
+  landing gets its own executing child of the run session (so its end wakes no
+  conversation's model), titled the same way while it runs. When the sweep ends, the session stops executing but is kept,
   and its transcript receives the sweep's step log: every step in order with
   its wall-clock time. A held session cannot show new messages while it
   executes (they would wait in its inbox), which is why the log is posted once

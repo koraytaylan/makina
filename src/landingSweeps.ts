@@ -8,6 +8,7 @@
  */
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { clearRunActivity } from "./factoryActivity.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, LandingSerializer, PlanContract } from "./factoryTypes.ts"
 import { finalSweepChecks } from "./planChecks.ts"
@@ -51,6 +52,7 @@ function createLandingSweeps(deps: FactoryDeps, run: LandingSweepRun): LandingSw
     } finally {
       // The plan checkout is at rest again: its card leaves the run views until the next sweep.
       reportTaskStage(deps, INTEGRATION_CARD, "done", { note: LANDING_SWEEP.label })
+      await clearRunActivity(deps)
     }
   }
   return {
