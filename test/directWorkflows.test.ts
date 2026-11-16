@@ -283,7 +283,7 @@ test("a direct-calling host repairs with every role parented on the conversation
   }
   const started = await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })
   expect(started.started).toBe(true)
-  const report = await api.waitForReportContaining("independently verified")
-  expect(report).toContain("Targeted plans repaired")
+  const report = await api.waitForReportContaining("Repair verified")
+  expect(report).toContain("Repair journal:")
   expect(strayRoles(api)).toEqual([])
 })

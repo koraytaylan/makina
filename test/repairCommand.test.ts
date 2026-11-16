@@ -54,8 +54,8 @@ test("the host runs repair then independent review architects and relays verifie
   await h.invoke("repair plan 4")
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(true)
-  expect(result.feedback).toContain("independently verified")
-  expect(result.feedback).toContain("git diff --check")
+  expect(result.feedback).toContain("Repair verified")
+  expect(result.feedback).toContain("Repair journal:")
   const created = h.create.mock.calls.map(([input]) => input)
   expect(created.map((input) => input?.title)).toEqual([
     "Architect: Makina repair · test/main#high",

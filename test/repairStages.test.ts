@@ -54,7 +54,7 @@ test("a repair spawns only its two roles and parents them on the conversation", 
     { title: `Architect review: Makina repair · ${MAIN_MODEL}`, [PARENT_ID_KEY]: CONVERSATION },
   ])
   // No model wrote a summary, so the host's verified detail appears exactly once.
-  expect(verified.split("Targeted plans repaired")).toHaveLength(TWO_PASSES)
+  expect(verified.split("Repair verified")).toHaveLength(TWO_PASSES)
   expect(verified).not.toEndWith("\n")
   expect(repairs.isPending(CONVERSATION)).toBe(false)
   const notices = h.synthetic.mock.calls.map(([input]) => input)
@@ -75,7 +75,7 @@ test("an automatic repair's named scope is repaired, though its blocker text rea
       signal: new AbortController().signal,
       scope: [PLAN],
     }),
-  ).toContain("independently verified")
+  ).toContain("Repair verified")
 })
 
 test("an automatic repair's named scope that is no published plan is refused before any role runs", async () => {
@@ -107,7 +107,7 @@ test("a repair neither resolves nor proves a retired orchestrator model", async 
     await repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
       signal: new AbortController().signal,
     }),
-  ).toContain("independently verified")
+  ).toContain("Repair verified")
   expect(lookups).toContain(ARCHITECT_MODEL)
   expect(lookups).not.toContain(RETIRED_MODEL)
 })
@@ -147,7 +147,7 @@ test("a role session lost in either stage restarts it and spends no pass of a on
     await repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
       signal: new AbortController().signal,
     }),
-  ).toContain("independently verified")
+  ).toContain("Repair verified")
   expect(created(h).map((session) => session.title.split(":")[0])).toEqual([
     "Architect",
     "Architect",

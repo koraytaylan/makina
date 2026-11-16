@@ -15,6 +15,19 @@ const MAX_REPAIR_QUESTION_CHARACTERS = 1000
  * and both architect and review passes are bounded by `integrationReviewIterations`.
  * Once `terminal` is set, the repair has a final outcome.
  */
+/** Most recent failure entries the chat shows; the full history is journaled. */
+const CHAT_HISTORY_ENTRIES = 3
+/** Longest text one history entry shows in the chat. */
+const CHAT_HISTORY_CHARACTERS = 400
+
+/** The last few failure entries, each shortened, for the chat; the journal holds the whole history. */
+function recentHistory(history: readonly string[]): string {
+  return history
+    .slice(-CHAT_HISTORY_ENTRIES)
+    .map((entry) => excerpt(entry, CHAT_HISTORY_CHARACTERS))
+    .join("\n\n")
+}
+
 class RepairLedger {
   stage: TaskProgress["stage"] = "architect"
   architectPasses = 0
@@ -69,7 +82,7 @@ class RepairLedger {
       .slice(0, MAX_REPAIR_QUESTIONS)
       .map((question) => excerpt(question, MAX_REPAIR_QUESTION_CHARACTERS))
     const numbered = questions.map((question, index) => `${index + 1}. ${question}`).join("\n")
-    const detail = `The repair needs your answers before it can continue. Answer each question, then re-run the repair with your answers added to the request.\n${numbered}\n\n${this.history.join("\n\n")}`
+    const detail = `The repair needs your answers before it can continue. Answer each question, then re-run the repair with your answers added to the request.\n${numbered}\n\n${recentHistory(this.history)}`
     this.terminal = {
       stage: "failed",
       done: true,
@@ -115,7 +128,7 @@ class RepairLedger {
   }
 
   fail(reason: string): TaskProgress {
-    const detail = `${reason}; repair remains blocked, not accepted.\n${this.history.join("\n\n")}`
+    const detail = `${reason}; repair remains blocked, not accepted.\n${recentHistory(this.history)}`
     this.terminal = {
       stage: "failed",
       done: true,

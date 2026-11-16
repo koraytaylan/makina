@@ -4,6 +4,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
 import { commitDraftRepair, markDraftReviewed } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import {
   finishTrackedSession,
   isRecoverableRoleSession,
@@ -14,6 +15,8 @@ import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { repairResumeBlockers } from "./repairBlockers.ts"
 import { repairPassNote } from "./repairCard.ts"
 import type { RepairDriverOptions } from "./repairDriverOptions.ts"
+import { openRepairJournal, type RepairJournalFile } from "./repairJournal.ts"
+import { RepairJournalError } from "./repairJournalError.ts"
 import { RepairLedger } from "./repairLedger.ts"
 import { recoverRepairBaselines, verifyRepairTargets } from "./repairProofs.ts"
 import { readableRepairReply, readableReviewReply } from "./repairReadable.ts"
@@ -26,6 +29,13 @@ import type { SessionApi } from "./sessions.ts"
 import type { TaskDriver, TaskProgress } from "./taskDriveTypes.ts"
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
+/** Longest outcome or failure a diagnostics line quotes; the full text stays in the repair's record. */
+const MAX_NOTE_CHARACTERS = 300
+/** Longest text the chat shows for one repair report or failure; the journal keeps the rest. */
+const MAX_CHAT_CHARACTERS = 400
+/** Longest text the chat shows for a failed host proof, whose cause can sit past the first lines. */
+const MAX_PROOF_FAILURE_CHARACTERS = 1200
+
 class RepairDriver implements TaskDriver {
   readonly initial: TaskProgress = {
     stage: "architect",
@@ -40,12 +50,19 @@ class RepairDriver implements TaskDriver {
   private report?: string
   private revision = ""
   private readonly required: readonly string[]
+  private readonly journal: RepairJournalFile
+  private reported?: TaskProgress
+  private journaledHistory = 0
 
   constructor(options: RepairDriverOptions) {
     this.options = options
     this.required = [...new Set(options.requiredTargets)]
     this.api = options.api
     this.ledger = new RepairLedger(options.config)
+    this.journal = openRepairJournal(
+      options.root,
+      options.draft?.branch ?? this.required.join(", "),
+    )
   }
 
   /** The checkout workers repair and snapshots: the draft's planning checkout, else the invoking root. */
@@ -56,15 +73,67 @@ class RepairDriver implements TaskDriver {
   /** Only the host's stage drive advances workers; success requires a fresh, unchanged review snapshot. */
   async advance(signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.terminal) {
-      return this.ledger.terminal
+      return this.reported ?? this.ledger.terminal
     }
-    signal.throwIfAborted()
+    try {
+      await this.note(`${this.ledger.stage} stage started`)
+      const progress = await this.step(signal)
+      await this.journalHistory()
+      if (progress.done) {
+        let verdict = "not accepted"
+        if (progress.outcome?.ok === true) {
+          verdict = "accepted"
+        }
+        await this.note(
+          `finished ${verdict}: ${excerpt(progress.outcome?.detail ?? "", MAX_NOTE_CHARACTERS)}`,
+        )
+      }
+      if (!progress.done) {
+        return progress
+      }
+      // The reported terminal is kept, so every later call returns the same object.
+      const journalLine = `\nRepair journal: ${this.journal.path}`
+      this.reported = {
+        ...progress,
+        evidence: `${progress.evidence}${journalLine}`,
+        ...(progress.outcome && {
+          outcome: { ...progress.outcome, detail: `${progress.outcome.detail}${journalLine}` },
+        }),
+      }
+      return this.reported
+    } catch (error) {
+      if (!(error instanceof RepairJournalError)) {
+        throw error
+      }
+      signal.throwIfAborted()
+      return this.ledger.fail(`Repair journal could not be written: ${error.message}`)
+    }
+  }
+
+  /** Journal the ledger's failure history entries not yet recorded, so the chat can show a short tail. */
+  private async journalHistory(): Promise<void> {
+    const { history } = this.ledger
+    await forEachSequentially(history.slice(this.journaledHistory), (entry) =>
+      this.journal.note("history", entry),
+    )
+    this.journaledHistory = history.length
+  }
+
+  /** Append one entry to this repair's durable journal, so a run waiting on a host step is visible. */
+  private note(message: string): Promise<void> {
+    return this.journal.note(this.ledger.stage, message)
+  }
+
+  private async step(signal: AbortSignal): Promise<TaskProgress> {
     try {
       if (this.ledger.stage === "review") {
         return await this.review(this.required, signal)
       }
       return await this.repair(signal)
     } catch (error) {
+      if (error instanceof RepairJournalError) {
+        throw error
+      }
       signal.throwIfAborted()
       if (this.children.size > 0) {
         return this.ledger.fail(`Role cleanup could not be confirmed: ${errorMessage(error)}`)
@@ -155,6 +224,7 @@ class RepairDriver implements TaskDriver {
     this.ledger.reviewPasses += 1
     this.options.reportStage?.("review", repairPassNote(this.ledger.reviewPasses))
     const reply = await this.worker("reviewer", signal)
+    await this.note("reviewer replied")
     if (reply.trim() === (this.report ?? "").trim() || parseDeveloperReport(reply)) {
       // A repair report read back as the review is a stale turn, not a verdict.
       return this.ledger.reviewAgain(
@@ -175,6 +245,7 @@ class RepairDriver implements TaskDriver {
       return this.ledger.reject(judged.evidence, judged.findings)
     }
     let executionEvidence: string[]
+    await this.note("host continuation proof started")
     try {
       // A planning batch is proven as approval proves it; a published repair verifies every
       // required plan plus any extra reviewer target, each exactly once.
@@ -183,11 +254,16 @@ class RepairDriver implements TaskDriver {
         [...new Set([...required, ...judged.claimed])],
         { signal, modelGrammar: this.api.modelGrammar },
       )
+      await this.note("host continuation proof passed")
     } catch (error) {
       signal.throwIfAborted()
+      await this.note(
+        `host continuation proof failed: ${excerpt(errorMessage(error), MAX_NOTE_CHARACTERS)}`,
+      )
       // The reviewer finished; only the host's own proof failed, so do not blame role execution.
+      await this.journal.note("proof failed", errorMessage(error))
       return this.ledger.reject(
-        `Host continuation proof failed after independent ACCEPT: ${errorMessage(error)}`,
+        `Host continuation proof failed after independent ACCEPT: ${excerpt(errorMessage(error), MAX_PROOF_FAILURE_CHARACTERS)}`,
       )
     }
     return this.accept(executionEvidence, reply, signal)
@@ -212,7 +288,7 @@ class RepairDriver implements TaskDriver {
     if (this.options.draft) {
       try {
         const readyOid = await markDraftReviewed(this.options.draft)
-        marked = `\nPlanning batch ${this.options.draft.branch} marked independently reviewed at ${readyOid}; approval can now land it.`
+        marked = `Planning batch ${this.options.draft.branch} marked independently reviewed at ${readyOid}; approval can now land it.`
       } catch (error) {
         signal.throwIfAborted()
         return this.ledger.fail(
@@ -238,7 +314,16 @@ class RepairDriver implements TaskDriver {
         )
       }
     }
-    const evidence = `Targeted plans repaired and independently verified.\n${executionEvidence.join("\n")}${marked}\n${readableRepairReply(this.report ?? "")}\n${readableReviewReply(reply)}`
+    // The chat gets the outcome; the host's proof output is kept in full in the journal.
+    await forEachSequentially(executionEvidence, (line) => this.journal.note("proof", line))
+    const evidence = [
+      "Repair verified: host proofs passed.",
+      marked.trim(),
+      `Architect: ${excerpt(readableRepairReply(this.report ?? ""), MAX_CHAT_CHARACTERS)}`,
+      readableReviewReply(reply),
+    ]
+      .filter((line) => line !== "")
+      .join("\n")
     this.ledger.terminal = {
       stage: "done",
       done: true,

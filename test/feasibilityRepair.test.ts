@@ -182,9 +182,10 @@ test("repair independently executes baseline witnesses for never-started plans b
   expect(await driver.advance(signal())).toMatchObject({ stage: "review" })
   const accepted = await driver.advance(signal())
   expect(accepted.outcome?.ok).toBe(true)
-  // The rerun witness's own output reaches repair evidence, not only progress lines.
-  expect(accepted.evidence).toContain(`Preflight '${SLUG}'`)
-  expect(accepted.evidence).toContain("witness executed")
+  // The rerun witness's own output reaches the repair journal, which keeps the whole proof record.
+  const journal = await readFile(journalPathOf(accepted.evidence), "utf8")
+  expect(journal).toContain(`Preflight '${SLUG}'`)
+  expect(journal).toContain("witness executed")
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
   expect((await loadPlan(join(root, "docs/plans", SLUG))).tasks[0].status).toBe("todo")
   await driver.dispose()
@@ -273,3 +274,10 @@ test("a repair defers a target waiting on an unfinished dependency, and refuses 
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
   ).rejects.toThrow("cannot start yet")
 })
+
+/** The journal path the repair names in its evidence. */
+const REPAIR_JOURNAL_PATTERN = /Repair journal: (\S+)/u
+
+function journalPathOf(evidence: string): string {
+  return REPAIR_JOURNAL_PATTERN.exec(evidence)?.[1] ?? ""
+}

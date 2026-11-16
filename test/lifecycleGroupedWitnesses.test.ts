@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -171,7 +171,9 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
     expect((await driver.advance(new AbortController().signal)).stage).toBe("review")
     const result = await driver.advance(new AbortController().signal)
     expect(result.outcome?.ok).toBe(false)
-    expect(result.evidence).toContain("original proof still fails")
+    // The chat shows the failure's head; the journal keeps the whole proof output with its cause.
+    const journalPath = journalPathOf(result.evidence)
+    expect(await readFile(journalPath, "utf8")).toContain("original proof still fails")
   } finally {
     await driver.dispose()
   }
@@ -222,3 +224,10 @@ test("replayed task gates may write only ignored output, like the real task gate
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
   ).rejects.toThrow("changed project files or Git state; gates may write only ignored output")
 })
+
+/** The journal path the repair names in its evidence. */
+const REPAIR_JOURNAL_PATTERN = /Repair journal: (\S+)/u
+
+function journalPathOf(evidence: string): string {
+  return REPAIR_JOURNAL_PATTERN.exec(evidence)?.[1] ?? ""
+}
