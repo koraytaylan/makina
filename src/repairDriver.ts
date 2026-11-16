@@ -257,6 +257,7 @@ class RepairDriver implements TaskDriver {
       history: this.ledger.history,
       report: this.report,
       children: this.children,
+      draft: this.options.draft !== undefined,
     }
     return runRepairWorker(context, role, signal)
   }

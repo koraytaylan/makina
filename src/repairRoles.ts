@@ -34,7 +34,24 @@ function repairPermissions(role: RepairRole): PermissionRule[] {
   return readOnlyArchitectRules()
 }
 
-function roleContract(role: RepairRole): string {
+/** The contract of a role repairing an unapproved planning batch, whose verification is the batch's own validation and proofs. */
+function draftRoleContract(role: RepairRole): string {
+  if (role === "reviewer") {
+    return `# Independent read-only planning batch review architect
+Verify the batch as approval would: every plan of the batch must validate with the plan validator, every PLAN.md packet link must name an existing packet, every cross-plan reference (a route, operation, interface, table, task id or dependency) must resolve to a surface its producing plan actually provides, invariants must be proved by a task's Done when, and each plan's objective and dependency names must match the agreed batch. Run those checks yourself against the batch checkout; a worker's claim is not evidence.
+Reject a batch that still has a finding, changed an agreed objective or dependency, weakened a requirement, or committed outside its plans' directories. Never judge the batch by a stopped run or an implementation resume.
+Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)","note":"optional reviewer explanation"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful validation of every plan.`
+  }
+  return `# Architect planning batch repair worker
+Complete the unapproved planning batch as its brief states, running the plan validator on every plan and resolving each finding without weakening an agreed requirement.
+Architect output schema: {"status":"COMPLETE"|"FAILED","summary":"plans repaired, changes, commit and actual validation results","attempted":["approach or command"],"reason":"empty only for COMPLETE","failed":["each remaining finding, verbatim"]}. Use COMPLETE only when every plan validates; otherwise FAILED with the findings you could not resolve.
+Return only JSON with status (COMPLETE or FAILED), summary, attempted (nonempty list of approaches and commands), reason, and failed.`
+}
+
+function roleContract(role: RepairRole, draft = false): string {
+  if (draft) {
+    return draftRoleContract(role)
+  }
   if (role === "reviewer") {
     return `# Independent read-only repair review architect
 For intentional negative tests, declare expectedExitCode explicitly and explain the expected refusal in that check's note (output holds only the command's actual output); never relabel a failed required proof as an expected result, and do not treat genuinely unfinished downstream implementation as a failed lifecycle repair when the run is safely resumable and its records remain pending.

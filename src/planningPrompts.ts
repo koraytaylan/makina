@@ -290,6 +290,7 @@ export {
   discoveryPrompt,
   packetPrompt,
   planAuthorPrompt,
+  planContract,
   planningAttachments,
   planningCoordinator,
   planningRestatement,

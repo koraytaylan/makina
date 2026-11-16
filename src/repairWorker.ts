@@ -38,6 +38,8 @@ interface RepairWorkerContext {
   readonly history: readonly string[]
   readonly report: string | undefined
   readonly children: Set<string>
+  /** Whether the repair targets an unapproved planning batch, whose contract differs. */
+  readonly draft: boolean
 }
 
 /** Run one tracked worker turn and return its (possibly format-corrected) reply. */
@@ -65,7 +67,7 @@ async function runRepairWorker(
       const reply = await promptAndExtract(
         deps.api,
         id,
-        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n${roleContract(role)}`,
+        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n${roleContract(role, context.draft)}`,
         { ...turns, signal },
       )
       return await correctRepairReport(context, { id, role }, reply, signal)
@@ -92,7 +94,7 @@ async function correctRepairReport(
     report = await promptAndExtract(
       context.deps.api,
       id,
-      `${UNFINISHED_REPAIR_TURN}\n\n${roleContract(role)}`,
+      `${UNFINISHED_REPAIR_TURN}\n\n${roleContract(role, context.draft)}`,
       { ...context.turns, signal, attachments: undefined },
     )
   }
@@ -104,7 +106,7 @@ async function correctRepairReport(
   const corrected = await promptAndExtract(
     context.deps.api,
     id,
-    `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. A status must be exactly COMPLETE or FAILED: write any other status, such as blocked or partial, as FAILED. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
+    `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. A status must be exactly COMPLETE or FAILED: write any other status, such as blocked or partial, as FAILED. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role, context.draft)}`,
     { ...context.turns, signal, attachments: undefined },
   )
   // A changed repository is the role's fault; only a failed snapshot is the host's.

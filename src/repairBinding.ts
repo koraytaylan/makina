@@ -3,7 +3,7 @@ import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
-import { repairPacket } from "./promptsRepair.ts"
+import { draftRepairPacket, repairPacket } from "./promptsRepair.ts"
 import { repairStageReport } from "./repairCard.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
@@ -50,11 +50,16 @@ function bindRepairDriver(
   run: AdmittedRun,
   { parentId, signal }: { parentId: string; signal: AbortSignal },
 ) {
-  const packet = repairPacket({
-    root: checkoutOf(run),
-    instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
-    toolCalling: deps.toolCalling,
-  })
+  let packet: string
+  if (run.draft) {
+    packet = draftRepairPacket({ record: run.draft, toolCalling: deps.toolCalling })
+  } else {
+    packet = repairPacket({
+      root: checkoutOf(run),
+      instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
+      toolCalling: deps.toolCalling,
+    })
+  }
   const notice = requiredTargetsNotice(run.targets)
   // The raw request leads so attachment mention offsets stay valid.
   const brief = `${run.prompt.text ?? ""}\n\n${packet}\n\n${notice}`

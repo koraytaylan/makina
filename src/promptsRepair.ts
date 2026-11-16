@@ -1,4 +1,6 @@
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { planContract } from "./planningPrompts.ts"
+import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_PATH_GUIDANCE } from "./prompts.ts"
 import { checkoutScopeRule, MEMORY_BEFORE_JOBS_CLAUSE, toolEconomyRule } from "./promptsRules.ts"
 import type { ToolCalling } from "./types.ts"
@@ -52,4 +54,45 @@ ${toolEconomyRule(input.toolCalling)}
 - Audit each packet's authoring operations against its real steps and frozen source artifacts: execution_checks operations must list edit/copy/shell truthfully for task witnesses that author files, while the $integration witness lists at most [edit] (or none) because its host-run command is not authoring work and shell is refused there; exact copies of large/binary/frozen artifacts require architect ownership and executable actions, not lossless re-emission by a shell-free developer or host fixture seeding disguised as worker authority. Use constraints: [{task, name, sources, checks}] to prove every genuinely pending task's REAL frozen checker/AST/API/bounds/setup and runner constraints on baseline code or narrow samples, plus $integration's joint constraints, with sources limited to files tracked at the baseline (paths a task will create belong in its touches, never in sources); generic environment-only probes and checker stubs are not evidence. The host executes these named source proofs, not all future product gates; do not implement the unfinished product or duplicate accepted work as fixtures during repair. Legacy exact-gate witnesses explicitly opt into that one command only. Structural loading and lifecycle recovery remain available before readiness is repaired; saved-run readiness excludes completed tasks only after verifying integration ownership/history, landing OIDs and matching records, using a pinned integration baseline without publishing those statuses onto the base. The host still replays all saved failed tasks' actual gates, including architect-escalated and review-stage failures, not only a specific failure-label prefix.
 - Verify the original refusal condition without starting implementation, and distinguish 'records consistent' from 'dependency completed': if a dependency really is unfinished, explicitly report it as still blocked rather than claiming no repairs were needed or that implementation can now start.
 - Return feedback to the host with the verified changes and commit, checks and their real results, whether the named dependency blocker is cleared, and any explicit unresolved blocker; the host will update the user based on your feedback, so never claim success from inspection or status edits alone, and do not automatically implement afterward; user-facing feedback should say whether they can continue implementation and describe any genuinely necessary user decision in plain language, not ask them to manage checkpoints or recovery.`
+}
+
+/**
+ * The brief of a repair of an unapproved planning batch. Its authoring was interrupted or never
+ * finished, so completing it is the job: the agreed objectives and dependency names are fixed, and
+ * every plan must then pass validation and approval's proofs. The stopped-run rules of
+ * `repairPacket` (resuming implementation, recovery, landing) do not apply to it.
+ */
+export function draftRepairPacket(input: {
+  record: PlanningRecord
+  toolCalling: ToolCalling
+}): string {
+  const { record, toolCalling } = input
+  const validatePlan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.validatePlan)
+  const plans = record.plans.map((brief) => ({
+    slug: brief.slug,
+    objective: brief.objective,
+    dependsOn: brief.dependsOn,
+  }))
+  return `You are a Makina repair specialist completing an UNAPPROVED planning batch in its own checkout, ${JSON.stringify(record.directory)} on branch ${record.branch} (base ${record.baseBranch} at ${record.baseOid}). Nothing in it is approved or implemented yet, and its authoring may be incomplete: a missing packet, a missing "Done when" or "Steps", an unproven invariant, or a dangling link is unfinished authoring, not a finding to refuse.
+
+# Objective
+Make every plan of this batch pass validation and approval's proofs, so the batch can be reviewed and approved. The agreed plans are fixed:
+${JSON.stringify(plans, null, 2)}
+
+# Rules
+- Author what is missing from each plan's agreed objective, following the authoring contract below. Write the packets, criteria, steps and invariant proofs the plan needs; never weaken a requirement, drop an invariant, or invent a scope that the objective does not state.
+- Keep every plan slug, objective and dependency name as agreed. Do not add or remove plans. A dependency on another plan of the batch must name a plan that exists in it, and a task dependency must name a task of its own plan or an existing numbered plan.
+- Check every cross-plan reference (a route, operation, interface, table, task id or dependency one plan names as provided by another) against the producing plan's ARCHITECTURE.md and task Done when criteria. A reference the producing plan does not provide, or provides as a different kind of surface, is fixed in the consuming plan.
+- Every PLAN.md link to a tasks/ packet must name a packet file that exists.
+- Edit only docs/plans/<slug>/ in this batch checkout. Do not call the repair, implement, approve or stop tools, do not start a factory run, and do not touch the published base or any other branch.
+- Commit only the batch's own plan files, with a Conventional Commit. Leave no uncommitted changes.
+
+# Verification
+- Run ${validatePlan} on every plan of the batch and resolve every finding it reports without weakening approved content.
+- Report the actual results of those runs.
+
+# Outcome
+Return the decision in the required schema, with the checks you ran and their real results. Say which plans now validate and which cross-plan references you checked. Do not claim the batch is approved or reviewed; an independent reviewer decides that.
+
+${planContract(toolCalling)}`
 }
