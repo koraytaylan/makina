@@ -1,5 +1,5 @@
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
-import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -18,6 +18,7 @@ import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
 
 /**
@@ -94,6 +95,9 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
         return runLockedFactory(runDeps, saved)
       })(),
     )
+    // Nothing the run started may outlive it: kill whatever still runs in its state directory before the lock
+    // is released, so a leftover shell or dev server never keeps a settled run's checkouts busy.
+    await reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
     const suffix = await outcomeNotes(deps, monitor, release)
     if (!("error" in run)) {
       return `${run.value}${suffix}`
