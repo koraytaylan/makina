@@ -81,7 +81,8 @@ async function implementationTurn(
 
 /**
  * Judge a reported turn by what it left in the checkout, never by its words. Work review already
- * rejected cannot pass again, so reporting it COMPLETE reaches no gate or review; an architect's
+ * rejected cannot pass again, so reporting it COMPLETE reaches no gate or review, and from an
+ * architect it is a dispute only the contract can decide, put to a plan amendment; an architect's
  * FAILED that changed nothing leaves a further architect only the same tree and evidence. A plan
  * blocker is neither, because an amendment changes the contract. A turn with no valid report, or a
  * failed session, is not a judgement and keeps its retry.
@@ -101,7 +102,8 @@ async function stalledTurn(
     return {
       route: "escalate",
       stalled: true,
-      evidence: `The ${role} reported COMPLETE on exactly the work independent review rejected, under the same approved contract; submitting it again cannot pass.`,
+      disputed: true,
+      evidence: `The ${role} reported COMPLETE on exactly the work independent review rejected, under the same approved contract; submitting it again cannot pass. The implementer and the review disagree under one contract: when a requirement the review enforced is one no approved check can prove, or contradicts another approved requirement, that requirement is the blocker; when the work is defective, the contract is not.`,
     }
   }
   if (claimed && role === "architect" && work === tstate.implementation?.workAtStart) {

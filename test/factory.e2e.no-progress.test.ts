@@ -78,9 +78,10 @@ test(
 )
 
 test(
-  "an architect reporting COMPLETE on the rejected work fails the task without gates, review or another architect",
+  "an architect standing by the rejected work is put to a plan amendment, and fails without gates, review or another architect when the contract stands",
   async () => {
     let reviews = 0
+    let amendments = 0
     const script: Script = {
       develop: blocked,
       takeover: ({ prompt, ordinal }) => {
@@ -93,16 +94,63 @@ test(
         reviews += 1
         return REJECTION
       },
+      amendment: ({ prompt }) => {
+        amendments += 1
+        expect(prompt).toContain("exactly the work independent review rejected")
+        expect(prompt).toContain("the proof is weaker than the contract")
+        return "The contract already permits a solution; the work is defective."
+      },
     }
     const h = await harness("rejected-work-resubmitted", "true", script)
     expect(await h.run()).toStartWith("failed:")
     const task = await savedTask(h.root)
     expect(task?.stage).toBe("failed")
-    expect(task?.failureReason).toContain(STALLED)
-    expect(task?.failureReason).toContain("exactly the work independent review rejected")
+    expect(task?.failureReason).toContain(
+      "Plan amendment not applied: the architect made no authorized plan-record change",
+    )
+    expect(task?.failureReason).toContain("when the work is defective, the contract is not.")
     expect(reviews).toBe(1)
+    expect(amendments).toBe(1)
     expect(sessionsOf(h.api, "Architect")).toBe(1)
     expect(h.api.interrupted).toHaveLength(h.api.created.length)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an amendment that corrects the criterion the review enforced lets the same work pass a fresh review",
+  async () => {
+    let reviews = 0
+    const h = await harness("rejected-work-amended", "true", {
+      develop: blocked,
+      takeover: ({ prompt, ordinal }) => {
+        if (ordinal === 1) {
+          return devWork(prompt)
+        }
+        return completeReport("The work already meets everything a check can prove.")
+      },
+      review: ({ prompt }) => {
+        if (!prompt.includes("# Task 0101-")) {
+          return verdictReply("ACCEPT")
+        }
+        reviews += 1
+        if (reviews === 1) {
+          return REJECTION
+        }
+        expect(prompt).toContain("Amended criterion.")
+        return verdictReply("ACCEPT")
+      },
+      amendment: async ({ prompt }) => {
+        const criterion = criterionFileOf(prompt)
+        await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
+        await recordAmendmentAuthorization(prompt)
+        return "Dropped the requirement no approved check can prove and recorded why."
+      },
+    })
+    await seedOwnerAuthorization(h.root)
+    expect(await h.run()).toStartWith("completed:")
+    expect(reviews).toBe(2)
+    expect((await savedTask(h.root))?.amendmentAttempts).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

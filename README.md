@@ -309,11 +309,16 @@ developer retries the same way; once those are spent the task fails with the
 full failure history. A review rejection reaches the live architect in its own
 conversation, with its context and its edits. The host judges a turn by the
 checkout it left: reporting `COMPLETE` on work review already rejected under the
-same approved contract never reaches gates or review again, and that, an
-architect's `FAILED` report that changed nothing, or a gate failure it left
-unchanged fails the task at once with `No further architect was started`,
-because another architect would see the same checkout and the same evidence (a
-developer's resubmission goes to the architect instead). A role reports
+same approved contract never reaches gates or review again. From an architect
+that is a dispute only the contract can decide, so the host puts it to a plan
+amendment architect with the review's findings, within `caps.task_amendments`:
+a requirement the review enforced that no approved check can prove, or that
+contradicts another, is amended and the same work is judged again under the
+corrected contract, while a contract that stands fails the task (a developer's
+resubmission goes to the architect instead). An architect's `FAILED` report
+that changed nothing, or a gate failure it left unchanged, fails the task at
+once with `No further architect was started`, because another architect would
+see the same checkout and the same evidence. A role reports
 `blocker: plan` only when no implementation inside its touches meets every frozen
 signature and the Done when, quoting the requirements that contradict; helpers,
 constructors and encodings the contract leaves open are its own to decide, not a
@@ -1202,7 +1207,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
 | `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
 | `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend |
-| `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers before another blocker fails it; an amendment that only adds toolchains is refunded |
+| `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers, and on an architect standing by work the review rejected, before another fails it; an amendment that only adds toolchains is refunded |
 | `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; a slower plan tier is swept after the first landing only (which measures it) and then once after the last task; `0` never sweeps a landing |
 | `caps.gate_confirm_seconds` | `60` | the longest a failed final plan gate may have run and still be run a second time to confirm the failure; a longer gate's first failure stands |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |

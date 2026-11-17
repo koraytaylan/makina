@@ -83,7 +83,8 @@ function recordDeveloperFailure(
  * the developer itself reported or suffered: a viable path buys a fresh developer retry, and only
  * "no developer path", or a consultation that delivered no verdict or has no budget left, hands the
  * task to one editable architect owner. That architect's own plan blocker escalates to a plan
- * amendment, a stalled turn fails the task, and any other blocker spends its correction budget.
+ * amendment, as does its standing by work the review rejected, any other stalled turn fails the
+ * task, and any other blocker spends its correction budget.
  */
 async function escalateTaskBlocker(
   state: TaskDriveState,
@@ -92,14 +93,15 @@ async function escalateTaskBlocker(
   {
     planBlocker,
     stalled,
+    disputed,
     consult,
-  }: Pick<WorkerReroute, "planBlocker" | "stalled"> & { consult?: boolean } = {},
+  }: Pick<WorkerReroute, "planBlocker" | "stalled" | "disputed"> & { consult?: boolean } = {},
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, task, tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
-    if (planBlocker) {
+    if (planBlocker || disputed) {
       return amendTaskPlan(state, evidence)
     }
     if (stalled) {

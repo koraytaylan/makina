@@ -58,6 +58,8 @@ interface WorkerReroute {
   reported?: true
   /** Set when the turn left nothing a further architect could start from. */
   stalled?: true
+  /** Set when the implementer stands by work the review rejected: only the contract can decide between them. */
+  disputed?: true
 }
 
 /**

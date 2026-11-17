@@ -401,7 +401,7 @@ reviewers must check these manually:
 - Approved plan requirements are immutable during execution except an amendment
   whose authorization is recorded in the plan's `AUTHORIZATION.md` and applied
   either through a host-committed in-run amendment escalation (up to
-  `caps.task_amendments` per task, default three, for an architect-owned plan blocker) or through host-owned stopped-run repair and
+  `caps.task_amendments` per task, default three, for an architect-owned plan blocker or an architect standing by work the review rejected under the same contract) or through host-owned stopped-run repair and
   baseline recovery, which the host runs itself after each completed repair pass
   and in which the repair's published record supersedes an earlier in-run
   amendment before independent review judges it.
