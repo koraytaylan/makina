@@ -85,6 +85,60 @@ test("recovery re-pins a saved base and re-derives landings that a history rewri
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
 
+/**
+ * The fixture's run after a plan-branch rebase: the task revision still exists on its own
+ * branch, but the plan branch replayed it as a patch-equivalent commit (a cherry-pick) that its
+ * task packet names as `merged_as`, so the checkpoint's saved landing is no longer an ancestor.
+ */
+async function rebasedFixture(recordedLanding: (replayed: string, claim: string) => string) {
+  const h = await fixture()
+  await gitOk(h.path, ["switch", "-q", "-c", "side-a"])
+  await writeFile(join(h.path, "a.ts"), "export const a = true\n")
+  const revision = await commitAll(h.path, "feat: a")
+  await gitOk(h.path, ["switch", "-q", `plan/${SLUG}`])
+  // The plan branch moved on before the replay, so the copy is a new commit, not the same one.
+  await writeFile(join(h.path, "claim.txt"), "claimed\n")
+  await commitAll(h.path, "chore: claim task a")
+  await gitOk(h.path, ["cherry-pick", revision])
+  const replayed = await revParse(h.path, "HEAD")
+  const claim = await revParse(h.path, "HEAD~1")
+  await writeFile(
+    join(h.path, REL, "tasks/0101-a.md"),
+    withFrontmatter(packet("a"), {
+      status: "done",
+      [MERGED_AS_KEY]: JSON.stringify(recordedLanding(replayed, claim)),
+    }),
+  )
+  await commitAll(h.path, "chore: record landing of a")
+  required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid = revision
+  await saveCheckpoint(h.root, h.checkpoint)
+  return { ...h, revision, replayed, claim }
+}
+
+test("recovery re-derives a landing a plan-branch rebase replayed as a patch-equivalent commit", async () => {
+  const h = await rebasedFixture((replayed) => replayed)
+  const report = await recoverFactoryRun(h.root, "4")
+  expect(report).toContain(
+    `1 rebased task landing re-derived as the patch-equivalent commit on plan/${SLUG}`,
+  )
+  expect(report).not.toContain("deleted task landing")
+  const saved = required(await loadCheckpoint(h.root, SLUG), "saved checkpoint")
+  expect(saved.tasks.a?.landingOid).toBe(h.replayed)
+  await gitOk(h.path, ["merge-base", "--is-ancestor", h.replayed, "HEAD"])
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("recovery refuses a rebased landing whose record names a commit that is not the same change", async () => {
+  const h = await rebasedFixture((_replayed, claim) => claim)
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  const head = await revParse(h.path, "HEAD")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    `refused: landing ${h.revision} of task a is not on plan/${SLUG} and no patch-equivalent commit there replaces it: its task record's landing ${h.claim} does not carry the same change`,
+  )
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+  expect(await revParse(h.path, "HEAD")).toBe(head)
+})
+
 test.each([
   [
     "a task record that does not carry the saved landing",

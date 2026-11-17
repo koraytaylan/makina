@@ -3,14 +3,16 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { MERGED_AS_KEY } from "./externalKeys.ts"
-import { gitOk } from "./git.ts"
-import { OBJECT_ID_PATTERN, resolveRevision } from "./gitRepository.ts"
+import { gitOk, gitOkWithInput } from "./git.ts"
+import { isAncestor, OBJECT_ID_PATTERN, resolveRevision } from "./gitRepository.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
 
+/** Separates the fields of one `patch-id` output line. */
+const WHITESPACE = /\s+/u
 /** Separates the fields of one `git log` record; `-z` separates the records themselves. */
 const LOG_FIELD_SEPARATOR = "\u001f"
 
@@ -19,6 +21,13 @@ interface Reanchoring {
   notes: string[]
   /** Whether the checkpoint now differs from the saved one, so the recovery must be written. */
   changed: boolean
+}
+
+/** The replacement landings proved for a saved run, and which of them replace a rebased commit. */
+interface RederivedLandings {
+  landings: Map<string, string>
+  /** Tasks whose saved commit still exists but was replayed (rebased) onto the plan branch. */
+  replayed: string[]
 }
 
 /** The current base head a run is re-pinned to, and how a vanished approved amendment revision is treated. */
@@ -39,6 +48,30 @@ async function commitVanished(root: string, oid: string | undefined): Promise<bo
     OBJECT_ID_PATTERN.test(oid) &&
     (await resolveRevision(root, `${oid}^{commit}`)) === undefined
   )
+}
+
+/** The landing a task packet records under `merged_as`, when it records a string. */
+function recordedLanding(packet: string): string | undefined {
+  const recorded = readFrontmatter(packet)?.meta[MERGED_AS_KEY]
+  return typeof recorded === "string" ? recorded : undefined
+}
+
+/**
+ * The patch identity `git patch-id --stable` gives one commit's change, so a rebased copy of
+ * a commit compares equal to its original. Undefined for a commit with no diff or no identity.
+ */
+async function patchIdentity(root: string, oid: string): Promise<string | undefined> {
+  const diff = await gitOk(root, [
+    "log",
+    "-p",
+    "--no-merges",
+    "--no-color",
+    "--no-ext-diff",
+    "-1",
+    oid,
+  ])
+  const [identity] = (await gitOkWithInput(root, ["patch-id", "--stable"], diff)).split(WHITESPACE)
+  return identity || undefined
 }
 
 /** The commits the integration branch holds beyond `base`, newest first along its first parents. */
@@ -66,10 +99,14 @@ async function firstParentHistory(
 
 /**
  * The task revision a rewritten integration branch landed for each done task whose recorded
- * landing vanished. A rewrite keeps every commit's content and shape, so the host's own
- * `chore: land task <id>` merge still names the task revision as its second parent, and the
- * task packet at the integration head still carries the exact old `merged_as` the checkpoint
- * recorded; both must agree and be unique, otherwise nothing is guessed.
+ * landing no longer proves it. Two shapes are re-derived, each only on proof:
+ * - a vanished landing: a rewrite keeps every commit's content and shape, so the host's own
+ *   `chore: land task <id>` merge still names the task revision as its second parent, and the
+ *   task packet at the integration head still carries the exact old `merged_as`;
+ * - a landing that still exists but is no longer on the plan branch: a rebase replayed the
+ *   task revision as a patch-equivalent commit, which the task packet at the head names as its
+ *   `merged_as`, and which carries the same patch identity as the saved commit.
+ * Anything else is refused, never guessed.
  * @throws {Error} A `refused:` error naming the task whose landing cannot be re-derived.
  */
 async function rewrittenLandings(
@@ -77,17 +114,23 @@ async function rewrittenLandings(
   plan: Plan,
   checkpoint: Checkpoint,
   base: string,
-): Promise<Map<string, string>> {
+): Promise<RederivedLandings> {
   const lost: [string, string][] = []
+  const displaced: [string, string][] = []
   await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
     const { landingOid } = progress
-    if (progress.stage === "done" && landingOid && (await commitVanished(root, landingOid))) {
+    if (progress.stage !== "done" || !landingOid) {
+      return
+    }
+    if (await commitVanished(root, landingOid)) {
       lost.push([id, landingOid])
+    } else if (OBJECT_ID_PATTERN.test(landingOid)) {
+      displaced.push([id, landingOid])
     }
   })
-  const landings = new Map<string, string>()
-  if (lost.length === 0) {
-    return landings
+  const rederived: RederivedLandings = { landings: new Map(), replayed: [] }
+  if (lost.length === 0 && displaced.length === 0) {
+    return rederived
   }
   const refusal = (id: string, oid: string, reason: string) =>
     new Error(
@@ -95,17 +138,30 @@ async function rewrittenLandings(
         `landing ${oid} of task ${id} no longer exists in this repository and ${checkpoint.planBranch} gives no replacement: ${reason}`,
       ),
     )
+  const displacedRefusal = (id: string, oid: string, reason: string) =>
+    new Error(
+      asRefusal(
+        `landing ${oid} of task ${id} is not on ${checkpoint.planBranch} and no patch-equivalent commit there replaces it: ${reason}`,
+      ),
+    )
   const head = await resolveRevision(root, `refs/heads/${checkpoint.planBranch}^{commit}`)
   if (head === undefined) {
-    const [first = ["", ""]] = lost
+    const [first = ["", ""]] = [...lost, ...displaced]
     throw refusal(first[0], first[1], "the branch is missing")
   }
-  const history = await firstParentHistory(root, head, base)
-  await forEachSequentially(lost, async ([id, oid]) => {
+  let history: { parents: string[]; subject: string }[] = []
+  if (lost.length > 0) {
+    history = await firstParentHistory(root, head, base)
+  }
+  /** The task's packet on the plan branch head, judged as the proof of its landing. */
+  const packetOf = (id: string) => {
     const task = plan.tasks.find((candidate) => candidate.id === id)
     if (!task) {
       throw new Error(asRefusal(`saved task ${id} is absent from the published plan`))
     }
+    return showIfPresent(root, head, `${checkpoint.planDir}/${taskPacketRelPath(task.file)}`)
+  }
+  await forEachSequentially(lost, async ([id, oid]) => {
     // A landing merge has exactly two parents: the integration head, then the task revision.
     const revisions: string[] = []
     for (const entry of history) {
@@ -118,17 +174,43 @@ async function rewrittenLandings(
     if (revisions.length !== 1 || revision === undefined) {
       throw refusal(id, oid, `it holds ${revisions.length} landing merges of the task, not one`)
     }
-    const packet = await showIfPresent(
-      root,
-      head,
-      `${checkpoint.planDir}/${taskPacketRelPath(task.file)}`,
-    )
+    const packet = await packetOf(id)
     if (packet === undefined || readFrontmatter(packet)?.meta[MERGED_AS_KEY] !== oid) {
       throw refusal(id, oid, "its task record does not carry the saved landing")
     }
-    landings.set(id, revision)
+    rederived.landings.set(id, revision)
   })
-  return landings
+  await forEachSequentially(displaced, async ([id, oid]) => {
+    if (await isAncestor(root, oid, head)) {
+      return
+    }
+    const packet = await packetOf(id)
+    const replacement = packet === undefined ? undefined : recordedLanding(packet)
+    if (replacement === undefined || replacement === "" || replacement === oid) {
+      throw displacedRefusal(id, oid, "its task record names no other landing")
+    }
+    if (!(OBJECT_ID_PATTERN.test(replacement) && (await isAncestor(root, replacement, head)))) {
+      throw displacedRefusal(
+        id,
+        oid,
+        `its task record's landing ${replacement} is not on the branch`,
+      )
+    }
+    const [saved, current] = await Promise.all([
+      patchIdentity(root, oid),
+      patchIdentity(root, replacement),
+    ])
+    if (saved === undefined || saved !== current) {
+      throw displacedRefusal(
+        id,
+        oid,
+        `its task record's landing ${replacement} does not carry the same change`,
+      )
+    }
+    rederived.landings.set(id, replacement)
+    rederived.replayed.push(id)
+  })
+  return rederived
 }
 
 /**
@@ -158,7 +240,7 @@ async function reanchorRewrittenRun(
       ),
     )
   }
-  const landings = await rewrittenLandings(root, plan, checkpoint, head)
+  const { landings, replayed } = await rewrittenLandings(root, plan, checkpoint, head)
   const notes: string[] = []
   if (baseVanished) {
     notes.push(
@@ -178,9 +260,15 @@ async function reanchorRewrittenRun(
       progress.landingOid = landingOid
     }
   }
-  if (landings.size > 0) {
+  const deleted = landings.size - replayed.length
+  if (deleted > 0) {
     notes.push(
-      `${countOf(landings.size, "deleted task landing")} re-derived from the landing merges on ${checkpoint.planBranch}`,
+      `${countOf(deleted, "deleted task landing")} re-derived from the landing merges on ${checkpoint.planBranch}`,
+    )
+  }
+  if (replayed.length > 0) {
+    notes.push(
+      `${countOf(replayed.length, "rebased task landing")} re-derived as the patch-equivalent commit on ${checkpoint.planBranch}`,
     )
   }
   return { notes, changed: notes.length > 0 }
