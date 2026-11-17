@@ -1268,6 +1268,21 @@ that gate having no result for the task is never a task-review finding, so a
 plan's own wording cannot fail a task for a gate the host runs at the plan tier.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
+The host reads each pending task's Done when for commands: a code span of two or
+more words that starts with one of the plan's declared `toolchains`. Each must
+be run whole by a check the host runs for that task (its own `checks` and
+`setup_checks`, the plan's, or a configured gate): the same words in the same
+order, wherever they sit in the check's command, with options (`-q`,
+`--locked`) ignored. A check that runs the command with a further argument
+proves less than the Done when names, so `cargo xtask integration` is not
+proved by a check that runs `cargo xtask integration webhook_receiver`. Naming
+a check instead of spelling its command always passes. Not judged: a task that
+declares no check of its own (configured gates alone prove it), a plan that
+declares no toolchains, and a span with a word ending in a colon (quoted
+output such as `test result: ok`). A command no approved check runs is reported
+by `makina_validate_plan` and by planning, refuses implementation with a refusal
+the automatic repair corrects, and makes the host discard a task's plan
+amendment that writes one.
 Workers finish related edits before checking, and task reviewers consume the actual
 host evidence instead of running another copy of a full suite; a shared gate failure
 the evidence marks pre-existing is not a task-review finding.

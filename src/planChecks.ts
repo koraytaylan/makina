@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { parseGate } from "./configGates.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
 const NO_OP_COMMAND = /^(?:true|:|exit\s+0)\s*;?$/u
@@ -303,6 +304,10 @@ function verificationIssue(plan: Plan, config: FactoryConfig): string | undefine
     }
   } catch (error) {
     return errorMessage(error)
+  }
+  const unproved = doneWhenProofIssues(pendingTasks(plan), plan, config.gates)
+  if (unproved.length > 0) {
+    return unproved.join("; ")
   }
   return undefined
 }

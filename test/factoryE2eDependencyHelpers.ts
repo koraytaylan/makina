@@ -11,6 +11,7 @@ import type { FactoryConfig } from "../src/types.ts"
 import { initTestRepository } from "./execution.ts"
 import { FakeApi } from "./factoryE2eFakeApi.ts"
 import {
+  PACKET_PROOF_LINE,
   PLAN_ARCHITECTURE,
   roots,
   TASK_0101,
@@ -101,7 +102,14 @@ export async function writeDependencyFixture(
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), TASK_0101)
-  await writeFile(join(planDir, "tasks", "0102-add-negate-function.md"), TASK_0102_INDEPENDENT)
+  // The plan declares toolchains, so the command the packet's Done when names is one of its checks.
+  await writeFile(
+    join(planDir, "tasks", "0102-add-negate-function.md"),
+    TASK_0102_INDEPENDENT.replace(
+      PACKET_PROOF_LINE,
+      'checks: [{name: whitespace, command: "git diff --check"}, {name: negate, command: "bun run checks/verify-mathops.ts"}]\n',
+    ),
+  )
   if (dependency === "0002-base") {
     const base = join(root, "docs", "plans", "0002-base")
     await mkdir(join(base, "tasks"), { recursive: true })

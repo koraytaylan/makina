@@ -8,6 +8,8 @@ import { loadPlan } from "./plan.ts"
 import { amendmentBoundary, movedCheckout } from "./planAmendmentBoundary.ts"
 import type { AmendmentScope } from "./planAmendmentEscalation.ts"
 import { type RecordCopies, staleRecordCopies } from "./planAmendmentRecordCopies.ts"
+import { pendingTasks } from "./planChecks.ts"
+import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import { planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { executionPathVariables } from "./runShell.ts"
@@ -117,6 +119,17 @@ async function loadAmendedPlan(
   if (toolchains.length > 0) {
     return {
       rejected: `the amended plan's toolchains cannot serve the run (${toolchains.join("; ")}), so the amendment was discarded uncommitted`,
+    }
+  }
+  // The same rule for a criterion the amendment wrote: a command no approved check runs can
+  // never be proved, so the task it was meant to unblock would spend its budgets again.
+  const provable = new Set(doneWhenProofIssues(pendingTasks(previous), previous, config.gates))
+  const unproved = doneWhenProofIssues(pendingTasks(amended), amended, config.gates).filter(
+    (issue) => !provable.has(issue),
+  )
+  if (unproved.length > 0) {
+    return {
+      rejected: `the amended plan names a proof the host cannot run (${unproved.join("; ")}), so the amendment was discarded uncommitted`,
     }
   }
   return { plan: amended }

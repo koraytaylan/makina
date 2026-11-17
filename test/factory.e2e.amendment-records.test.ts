@@ -178,6 +178,37 @@ test("an amendment the task branch cannot merge outside the plan record adopts t
   expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
 })
 
+test("an amendment whose Done when names a command no approved check runs is refused uncommitted", async () => {
+  const h = await harness("unprovable-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: () => planBlockerReport("The criterion still contradicts", ["Read"], ["bound"]),
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      await writeFile(
+        criterion,
+        (await readFile(criterion, "utf8")).replace(
+          "- **Done when:**",
+          "- **Done when:** `git log --oneline` exits 0, and",
+        ),
+      )
+      await declareToolchains(criterion, prompt, ["git"])
+      return "Amended the criterion to a proof nobody can run."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed:")
+  expect(h.logs).toContainEqual(
+    expect.stringContaining(
+      "the amended plan names a proof the host cannot run (task 'add-math-functions': the Done when names `git log --oneline`, which no approved check runs",
+    ),
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+})
+
 test("an amendment whose authorization record is left blank is refused uncommitted", async () => {
   const h = await harness("blank-task-amendment", "git diff --check", {
     develop: blockTask0101(() =>

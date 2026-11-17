@@ -317,6 +317,11 @@ reviewers must check these manually:
   plan owner's standing authorization for exactly such objective- and
   safety-preserving corrections, stated in its request, and never for a
   material scope or user-visible behavior change.
+- A task's Done when names only proofs the host can run: every command it
+  spells is run whole by an approved check, at the task's own tier or the plan
+  tier; a check that runs it with a further argument proves less than it names. Planning validation, implementation
+  admission and a task's plan amendment refuse any other before a worker is
+  spent on it, since no role has a shell to prove it with.
 - Readiness is an evidence-backed decision, never a claim that arbitrary future
   code or environments are infallible; fail closed when required evidence is
   absent or red.
