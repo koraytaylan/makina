@@ -27,6 +27,7 @@ import {
   type TrackCell,
   taskStyles,
 } from "./taskStageDraw.ts"
+import { leftClickProps } from "./tuiPress.ts"
 
 /** A task's run time, or the empty string before it has one. */
 function elapsedText(task: DashboardTask): string {
@@ -267,6 +268,8 @@ function TaskGroup(props: {
   frame: number
   palette: SidebarPalette
   theme: TuiContext["theme"]
+  /** Opens the detail tab of a task whose row is pressed. */
+  onOpen: (entry: LiveTask) => void
 }) {
   const rows = () => props.tasks.filter((entry) => props.group.statuses.includes(entry.status))
   return (
@@ -280,33 +283,35 @@ function TaskGroup(props: {
         </text>
         <For each={rows()}>
           {(entry) => (
-            <Switch>
-              <Match when={props.group.row === "card"}>
-                <TaskCard
-                  entry={entry}
-                  width={props.width}
-                  frame={props.frame}
-                  palette={props.palette}
-                  theme={props.theme}
-                />
-              </Match>
-              <Match when={props.group.row === "waiting"}>
-                <WaitingRow
-                  entry={entry}
-                  width={props.width}
-                  palette={props.palette}
-                  theme={props.theme}
-                />
-              </Match>
-              <Match when={props.group.row === "finished"}>
-                <FinishedRow
-                  entry={entry}
-                  width={props.width}
-                  palette={props.palette}
-                  theme={props.theme}
-                />
-              </Match>
-            </Switch>
+            <box {...leftClickProps(() => props.onOpen(entry))}>
+              <Switch>
+                <Match when={props.group.row === "card"}>
+                  <TaskCard
+                    entry={entry}
+                    width={props.width}
+                    frame={props.frame}
+                    palette={props.palette}
+                    theme={props.theme}
+                  />
+                </Match>
+                <Match when={props.group.row === "waiting"}>
+                  <WaitingRow
+                    entry={entry}
+                    width={props.width}
+                    palette={props.palette}
+                    theme={props.theme}
+                  />
+                </Match>
+                <Match when={props.group.row === "finished"}>
+                  <FinishedRow
+                    entry={entry}
+                    width={props.width}
+                    palette={props.palette}
+                    theme={props.theme}
+                  />
+                </Match>
+              </Switch>
+            </box>
           )}
         </For>
       </box>

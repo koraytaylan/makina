@@ -1,5 +1,5 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { MouseButton, type MouseEvent, type RGBA } from "@opentui/core"
+import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { checkoutRoot } from "../dashboard.ts"
 import { LIVE_RUN_STATES, REASON_RUN_STATES } from "../dashboardRun.ts"
@@ -21,6 +21,7 @@ import {
   toggleRunPanel,
 } from "./runPanel.ts"
 import { invokingLocation } from "./tuiCommand.ts"
+import { leftClickProps } from "./tuiPress.ts"
 
 const REFRESH_INTERVAL_MS = 1000
 /** Phases that need attention without being a failure: stop requested, stopped, interrupted or unverifiable. */
@@ -176,23 +177,6 @@ function TaskProgressBar(props: {
       </text>
     </box>
   )
-}
-
-/**
- * The props that run `onClick` on a left press of a `<box>`. They are spread onto the box
- * because the lint's `a11y` rule reads a handler on a lowercase tag as a DOM element, which
- * a terminal box is not.
- */
-function leftClickProps(onClick: (() => void) | undefined): {
-  onMouseDown: (event: MouseEvent) => void
-} {
-  return {
-    onMouseDown: (event) => {
-      if (event.button === MouseButton.LEFT) {
-        onClick?.()
-      }
-    },
-  }
 }
 
 function progressLabel(progress: FactoryProgressSnapshot): string {
