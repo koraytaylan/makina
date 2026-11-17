@@ -216,13 +216,11 @@ function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): Mod
   const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS - retryRoom(button)
   const rows: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
-      <Text wrap="truncate-end">
-        {pressableTitle(elements, task, view, [
-          <Text color={color}>{`${icon} `}</Text>,
-          <Text weight="bold">{task.id}</Text>,
-          ` ${truncate(task.title, room)}`,
-        ])}
-      </Text>
+      {pressableTitle(elements, task, view, [
+        <Text color={color}>{`${icon} `}</Text>,
+        <Text weight="bold">{task.id}</Text>,
+        <Text>{` ${truncate(task.title, room)}`}</Text>,
+      ])}
       <Box flexDirection="row">
         <Text dimColor={true}>{detail}</Text>
         {button}
