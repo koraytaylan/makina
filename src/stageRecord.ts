@@ -15,12 +15,7 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fs
 import { parseJsonText } from "./jsonSpans.ts"
 import { isFiniteNumber, isPlainRecord } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
-import {
-  appendTaskLog,
-  MAX_TASK_LOG_CHARACTERS,
-  type TaskLogLine,
-  taskLogLineOf,
-} from "./taskLog.ts"
+import { appendTaskLog, isTaskLogLine, type TaskLogLine, taskLogLineOf } from "./taskLog.ts"
 
 const STAGE_RECORD_FILE = "stages.json"
 
@@ -107,17 +102,6 @@ function isStageCard(value: unknown): value is StageCard {
     (value.note === undefined || typeof value.note === "string") &&
     (value.model === undefined || typeof value.model === "string") &&
     (value.log === undefined || (Array.isArray(value.log) && value.log.every(isTaskLogLine)))
-  )
-}
-
-/** Whether `value` is a log line this module wrote. */
-function isTaskLogLine(value: unknown): value is TaskLogLine {
-  return (
-    isPlainRecord(value) &&
-    (value.kind === "stage" || value.kind === "output" || value.kind === "queued") &&
-    typeof value.text === "string" &&
-    value.text.length <= MAX_TASK_LOG_CHARACTERS * 2 &&
-    isFiniteNumber(value.at)
   )
 }
 

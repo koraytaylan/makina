@@ -6,9 +6,11 @@
  */
 
 import { isAbsolute } from "node:path"
+import { appendDiagnostic } from "../diagnostics.ts"
 import type { ReadinessModelLookup } from "../feasibilityModels.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../pluginContract.ts"
+import { taskLogRecorder } from "../taskLogFile.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { CLAUDE_STOP_PLAN_DESCRIPTION } from "./commandCatalog.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
@@ -118,13 +120,17 @@ function engineHostParts(
   installations: EngineInstallations,
 ): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
+  const recordLog = taskLogRecorder(appendDiagnostic)
   const host: MakinaHost = {
     sessions: createClaudeSessionApi({ sessionId: config.sessionId, projectDir: directory }),
     directory,
     currentSessionId: config.sessionId,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
-    onTaskStage: recordTaskStage,
+    onTaskStage: (event) => {
+      recordTaskStage(event)
+      recordLog(event)
+    },
     stopPlanDescription: CLAUDE_STOP_PLAN_DESCRIPTION,
     // Each role takes a slot of the host's subagent limit; config refuses a concurrency the host cannot start.
     concurrencyCeiling: roleCeiling(),

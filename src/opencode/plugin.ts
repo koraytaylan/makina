@@ -10,6 +10,7 @@ import { STOP_PLAN_DESCRIPTION } from "../commandText.ts"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { PARENT_ID_KEY } from "../externalKeys.ts"
+import type { TaskStageEvent } from "../factoryTypes.ts"
 import type { ReadinessModelLookup } from "../feasibilityModels.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -18,11 +19,22 @@ import type { MakinaHost, MakinaSetupOptions } from "../pluginContract.ts"
 import { notifier } from "../sessionActivity.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
 import { stageRecorder } from "../stageRecord.ts"
+import { taskLogRecorder } from "../taskLogFile.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { parseModelRef } from "./modelGrammar.ts"
 import { pluginSessions } from "./pluginSessions.ts"
 import { addMakinaTool } from "./pluginSessionTools.ts"
 import { startRunStatus } from "./runStatus.ts"
+
+/** The stage listener of an OpenCode instance: each run's stage record and its tasks' full logs, on disk. */
+function taskStageListener(): (event: TaskStageEvent) => void {
+  const recordStage = stageRecorder(appendDiagnostic)
+  const recordLog = taskLogRecorder(appendDiagnostic)
+  return (event) => {
+    recordStage(event)
+    recordLog(event)
+  }
+}
 
 /** The core's view of one OpenCode plugin instance. */
 function openCodeHost(
@@ -40,7 +52,7 @@ function openCodeHost(
     modelExists: modelLookup(context),
     stopPlanDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
     // The TUI draws the run view in its own process, so the stages reach it through each run's record.
-    onTaskStage: stageRecorder(appendDiagnostic),
+    onTaskStage: taskStageListener(),
     registerTools: (tools) =>
       context.tool.transform((editor) => {
         editor.namespace(MAKINA_TOOL_NAMESPACE)
