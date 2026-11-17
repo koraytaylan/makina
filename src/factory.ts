@@ -18,7 +18,7 @@ import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
-import { reapRunProcesses } from "./runProcessReap.ts"
+import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
 
 /**
@@ -48,11 +48,20 @@ type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<strin
  * @throws {LockHeldError} When the plan's run lock is live or contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
+/**
+ * Kill every process still running in the plan's state directory: nothing a run starts may outlive it, whether it
+ * settles, is stopped, or its host ends. Called under the run's lock, so no other live run shares those checkouts.
+ */
+function reapRunLeftovers(deps: FactoryDeps): Promise<ReapResult> {
+  return reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
+}
+
 async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
   const release = await acquireLock(deps.root, deps.plan.slug)
+  await reapRunLeftovers(deps)
   // The admission lock (or acquireLock, for a start without one) already cleared any leftover
   // stop marker, so a marker written from here on targets this run and must survive.
   const sessions = new Set<string>()
@@ -97,7 +106,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     )
     // Nothing the run started may outlive it: kill whatever still runs in its state directory before the lock
     // is released, so a leftover shell or dev server never keeps a settled run's checkouts busy.
-    await reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
+    await reapRunLeftovers(deps)
     const suffix = await outcomeNotes(deps, monitor, release)
     if (!("error" in run)) {
       return `${run.value}${suffix}`

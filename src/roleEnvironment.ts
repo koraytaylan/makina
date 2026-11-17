@@ -1,9 +1,11 @@
 /** Isolated build environments of role children: creation, host binding and disposal. */
 
+import { appendDiagnostic } from "./diagnostics.ts"
 import { executionEnvironment } from "./execution.ts"
-import { PATH_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { PATH_KEY, SESSION_ID_FIELD, TMPDIR_KEY } from "./externalKeys.ts"
 import { cargoShimPath } from "./roleCargo.ts"
 import { checkoutOnlyVariables, confinesToCheckout } from "./roleCheckoutOnly.ts"
+import { reapProcesses } from "./runProcessReap.ts"
 import { executionPathVariables } from "./runShell.ts"
 import {
   boundedHostRequest,
@@ -13,7 +15,14 @@ import {
 } from "./sessions.ts"
 import { clearVerification } from "./verification.ts"
 
-const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
+/** What a role's environment keeps until it is disposed: its disposal and its private scratch directory. */
+interface RoleEnvironmentRecord {
+  readonly dispose: () => Promise<void>
+  /** The role's `TMPDIR`; every process the role starts carries it, so disposal can find them. */
+  readonly scratch: string
+}
+
+const roleEnvironments = new WeakMap<SessionApi, Map<string, RoleEnvironmentRecord>>()
 
 async function isolateRoleEnvironment(
   api: SessionApi,
@@ -26,9 +35,9 @@ async function isolateRoleEnvironment(
 ): Promise<void> {
   const { directory } = options
   const environment = await executionEnvironment(directory)
-  const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
+  const environments = roleEnvironments.get(api) ?? new Map<string, RoleEnvironmentRecord>()
   roleEnvironments.set(api, environments)
-  environments.set(sessionId, environment.dispose)
+  environments.set(sessionId, { dispose: environment.dispose, scratch: environment.scratch })
   // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
   const variables: Record<string, string> = {
     ...environment.variables,
@@ -54,15 +63,26 @@ async function isolateRoleEnvironment(
   )
 }
 
+/**
+ * Dispose of a role's environment. Before its scratch directory is removed, every process still carrying that
+ * `TMPDIR` is killed: a role that finishes must not leave a background shell or server running, wherever it
+ * detached itself to. The registry entry goes first, so a failing host call or sweep never leaks it.
+ */
 async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
   clearVerification(sessionId)
+  const record = roleEnvironments.get(api)?.get(sessionId)
+  roleEnvironments.get(api)?.delete(sessionId)
   try {
     await api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId })
   } finally {
-    // The registry entry goes first, so a failing host call or dispose callback never leaks it.
-    const dispose = roleEnvironments.get(api)?.get(sessionId)
-    roleEnvironments.get(api)?.delete(sessionId)
-    await dispose?.()
+    if (record !== undefined) {
+      await reapProcesses(
+        `role ${sessionId}`,
+        { variable: { name: TMPDIR_KEY, value: record.scratch } },
+        appendDiagnostic,
+      )
+    }
+    await record?.dispose()
   }
 }
 

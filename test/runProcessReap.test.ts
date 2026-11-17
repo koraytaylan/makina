@@ -4,8 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { noop } from "../src/noop.ts"
-import { reapRunProcesses } from "../src/runProcessReap.ts"
+import { reapProcesses, reapRunProcesses } from "../src/runProcessReap.ts"
 
 /** A long sleep started in `cwd`, whose exit the test can await. */
 function sleeper(cwd: string): { pid: number; exited: Promise<void> } {
@@ -58,5 +59,27 @@ test("leaves a process outside the run's directory alone", async () => {
     await unrelated.exited
     await rm(run, { recursive: true, force: true })
     await rm(other, { recursive: true, force: true })
+  }
+})
+
+test("kills a detached process by its variable even after it left the run's directory", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "makina-reap-scratch-"))
+  const elsewhere = await mkdtemp(join(tmpdir(), "makina-reap-elsewhere-"))
+  const variable = { name: "MAKINA_REAP_TEST_SCRATCH", value: scratch }
+  const child = spawn("sleep", ["600"], {
+    cwd: elsewhere,
+    detached: true,
+    stdio: "ignore",
+    env: { ...hostEnvironment(), [variable.name]: variable.value },
+  })
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+  try {
+    const result = await reapProcesses("scratch", { variable }, noop, -1)
+    expect(result.killed).toBeGreaterThanOrEqual(1)
+    expect(result.survivors).toEqual([])
+    await exited
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+    await rm(elsewhere, { recursive: true, force: true })
   }
 })
