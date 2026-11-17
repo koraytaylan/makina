@@ -238,12 +238,16 @@ test("without a Button or a handler no row draws a button, and the footer names 
 test("a running card's press and a plan's button combine in the footer, the stop command last", () => {
   const model: PaneModel = {
     ...paneWith(ACTION_ROWS),
-    tasks: { rows: [{ status: "in_progress", id: "T1", title: "Work", agentId: "agent-1" }] },
+    tasks: {
+      rows: [
+        { status: "in_progress", id: "T1", title: "Work", agentId: "agent-1", plan: "0001-plan" },
+      ],
+    },
   }
   const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, model, {
     frame: 0,
     columns: WIDE,
-    openAgent: () => undefined,
+    openDetail: () => undefined,
     planAction: () => undefined,
   })
   expect(drawnText(tree).at(-1)).toBe(

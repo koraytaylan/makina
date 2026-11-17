@@ -34,7 +34,6 @@ import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { stopFailureCause } from "../stopControl.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopTargets.ts"
 import { runApprove } from "./approveCommand.ts"
-import { BAND_REQUEST_ARGUMENT } from "./bandModel.ts"
 import { bridgeRefusal, type HostCommandResult, MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
@@ -48,17 +47,13 @@ import {
 import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
-import { dashboardPaneReply } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { runImplement, runPlan, runRepair } from "./directCommands.ts"
-import { PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
-import { panePlansReply } from "./panePlans.ts"
-import { planQuestionReply } from "./planQuestions.ts"
-import { progressBandReply } from "./progressBand.ts"
+import { runModRequest } from "./modRequests.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 import { runRetryTask } from "./retryTaskCommand.ts"
 import { recordRunEvent } from "./runEvents.ts"
-import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
-import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
+import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
 type CommandRun = (args: string, context: CommandContext) => Promise<string>
@@ -215,32 +210,6 @@ async function runSummary(args: string, context: CommandContext): Promise<string
     )
   }
   return pages[page - 1]
-}
-
-/**
- * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
- * checkout and the conversation, a page of its plan rows, the progress band's reading for the session,
- * the settings panel's model, or an answer to or dismissal of the planning
- * questions. Only these exact request forms are served; any other text is refused.
- */
-async function runModRequest(args: string, context: CommandContext): Promise<string> {
-  if (args === PANE_REQUEST_ARGUMENT) {
-    return await dashboardPaneReply(context)
-  }
-  if (args === BAND_REQUEST_ARGUMENT) {
-    return progressBandReply(context.projectDir, context.sessionId)
-  }
-  if (args === SETTINGS_REQUEST_ARGUMENT) {
-    return settingsPaneReply(context)
-  }
-  const answered = panePlansReply(args) ?? planQuestionReply(args)
-  if (answered !== undefined) {
-    return answered
-  }
-  throw new CommandRefusal(
-    "invalid-arguments",
-    `unexpected mod request "${excerpt(args, MAX_COMMAND_TEXT_CHARS)}"`,
-  )
 }
 
 /** The run of each mod command, keyed by its catalog name, so a name without a run fails to compile. */

@@ -66,6 +66,9 @@ function taskRow(entry: LiveTask): PaneTask {
     id: paneText(task.id, PANE_FIELD_CHARACTERS),
     title: paneText(task.title),
   }
+  if (row.id === task.id && paneText(plan) === plan) {
+    row.plan = plan
+  }
   if (row.status === "failed" && row.id === task.id && paneText(plan) === plan) {
     row.retryPlan = plan
   }

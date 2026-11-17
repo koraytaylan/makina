@@ -10,13 +10,14 @@ import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import type { PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
+import { readOpenTaskLogs } from "./modPaneLog.ts"
 import {
   type HeldPlans,
   NO_HELD_PLANS,
   PANE_DATA_UNREADABLE_TEXT,
   readPlanRows,
 } from "./modPanePlans.ts"
-import { engineCommandOutcome, logDebug } from "./modSupport.ts"
+import { type CommandOutcome, engineCommandOutcome, logDebug } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_REQUEST_ARGUMENT, type PaneModel, parsePaneModel } from "./paneModel.ts"
 
@@ -76,9 +77,14 @@ function readFailure(detail: string): string {
   return `${PANE_REFRESH_FAILED_TEXT}: ${detail.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)}`
 }
 
+/** The mod's internal request command, sent with the argument of each read the pane makes. */
+function paneRequest($: ModHookContext): (args: string) => Promise<CommandOutcome> {
+  return (args) => engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, args)
+}
+
 /** Reads the engine's pane model and any plan rows it changed, or says why it could not be read. */
 async function readPaneModel($: ModHookContext, held: HeldPlans): Promise<PaneRead | string> {
-  const request = (args: string) => engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, args)
+  const request = paneRequest($)
   try {
     const outcome = await request(PANE_REQUEST_ARGUMENT)
     if (!outcome.ok) {
@@ -117,6 +123,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
   }
   holder.plans = read.plans
   holder.state = read.model
+  await readOpenTaskLogs(paneRequest($))
   return undefined
 }
 
@@ -146,5 +153,6 @@ export {
   PANE_REFRESH_FAILED_TEXT,
   PANE_UNREADABLE_TEXT,
   paneHolder,
+  paneRequest,
   refreshDashboardPane,
 }

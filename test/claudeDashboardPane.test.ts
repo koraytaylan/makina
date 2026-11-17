@@ -106,15 +106,16 @@ test("a live run's tasks are rows with their stage, run time and spend, running 
     {
       status: "in_progress",
       id: "T4",
+      plan: "0001-plan",
       title: "Running",
       stage: "develop",
       elapsed: "1m 5s",
       tokens: "1.5k tok",
     },
-    { status: "in_review", id: "T5", title: "Reviewing" },
-    { status: "failed", id: "T3", title: "Failed", retryPlan: "0001-plan" },
-    { status: "todo", id: "T2", title: "To do" },
-    { status: "done", id: "T1", title: "Done one" },
+    { status: "in_review", id: "T5", plan: "0001-plan", title: "Reviewing" },
+    { status: "failed", id: "T3", plan: "0001-plan", title: "Failed", retryPlan: "0001-plan" },
+    { status: "todo", id: "T2", plan: "0001-plan", title: "To do" },
+    { status: "done", id: "T1", plan: "0001-plan", title: "Done one" },
   ])
   expect(model.tasks.overflow).toBeUndefined()
   expect(model.tally).toEqual({

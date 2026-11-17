@@ -9,6 +9,7 @@
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { plainCauseText } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
+import { closeTaskDetail, openTaskDetail, selectPaneTab } from "./modPaneLog.ts"
 import {
   logPaneFailure,
   PANE_REFRESH_FAILED_TEXT,
@@ -112,11 +113,38 @@ function openTaskAgent($: ModHookContext, task: PaneTask): void {
   )
 }
 
+/**
+ * Opens a task's detail tab in answer to a press on its row, and reads its log now rather than on the
+ * next refresh. A task without a plan slug names nothing a log can be read by, so its press does nothing.
+ */
+function openTaskDetailPress($: ModHookContext, task: PaneTask): void {
+  if (task.plan === undefined) {
+    return
+  }
+  openTaskDetail({ plan: task.plan, task: task.id })
+  ignoreRejection(refreshDashboardPane($))
+}
+
+/** Focuses a detail tab, or the run tab, in answer to a press on its tab. */
+function selectTabPress($: ModHookContext, key: string): void {
+  selectPaneTab(key)
+  ignoreRejection(refreshDashboardPane($))
+}
+
+/** Closes a detail tab in answer to a press on its ×. */
+function closeTabPress($: ModHookContext, key: string): void {
+  closeTaskDetail(key)
+  ignoreRejection(refreshDashboardPane($))
+}
+
 export {
   advancePaneSpinner,
+  closeTabPress,
   DASHBOARD_PANE_OPENED_TEXT,
   openDashboardPane,
   openTaskAgent,
+  openTaskDetailPress,
   paneCommandReply,
   refreshOpenPane,
+  selectTabPress,
 }

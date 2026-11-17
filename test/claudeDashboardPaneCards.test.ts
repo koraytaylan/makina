@@ -80,7 +80,8 @@ test("a card sets its task's status, stage, stage clock, note and short model, a
     [boardKey(plan.slug, "T4"), card("stopped", "stopped", { note: "stopped at develop" })],
   ])
   const model = dashboardPaneModel([plan], { board })
-  expect(model.tasks.rows).toEqual([
+  expect(model.tasks.rows.every((row) => row.plan === "0001-plan")).toBe(true)
+  expect(model.tasks.rows).toMatchObject([
     {
       status: "in_progress",
       id: "T1",
@@ -105,7 +106,13 @@ test("a card sets its task's status, stage, stage clock, note and short model, a
       stageElapsed: "1m 5s",
       note: "stopped at develop",
     },
-    { status: "todo", id: "T3", title: "Waits", stage: "queued", stageElapsed: "1m 5s" },
+    {
+      status: "todo",
+      id: "T3",
+      title: "Waits",
+      stage: "queued",
+      stageElapsed: "1m 5s",
+    },
     { status: "todo", id: "T5", title: "No card" },
   ])
   expect(model.tally).toEqual({ ...NO_TASKS, [IN_PROGRESS_KEY]: 2, stopped: 1, todo: 2 })

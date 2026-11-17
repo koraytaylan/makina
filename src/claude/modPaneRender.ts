@@ -6,13 +6,15 @@
  * which waits on the bridge, imports no module that imports it back.
  */
 
-import { DEFAULT_PANE_COLUMNS, dashboardPaneTree } from "./dashboardPaneView.tsx"
-import { openTaskAgent } from "./modPane.ts"
+import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
+import { closeTabPress, openTaskAgent, openTaskDetailPress, selectTabPress } from "./modPane.ts"
+import { type HeldLog, type PaneLogState, paneLogState, paneTaskKey } from "./modPaneLog.ts"
 import { paneHolder } from "./modPaneRead.ts"
 import { openPlanAction, openTaskRetry } from "./modPlanActions.ts"
 import { drawSettingsPane } from "./modSettings.ts"
-import type { ModOn, ModUiRender } from "./modTypes.js"
-import { PANE_ID } from "./paneModel.ts"
+import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
+import type { PaneDetail, PaneDetailLog } from "./paneDetailView.tsx"
+import { PANE_ID, type PaneModel, type PaneTask } from "./paneModel.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** The pane body's width in cells as the surface reports it, or the default width when it does not. */
@@ -31,6 +33,50 @@ function dockedRows(e: ModUiRender): number | undefined {
     return rows
   }
   return undefined
+}
+
+/** The log a detail shows: its lines, its failure, or nothing while it is read for the first time. */
+function logOf(read: HeldLog | string | undefined): PaneDetailLog | undefined {
+  if (read === undefined) {
+    return undefined
+  }
+  if (typeof read === "string") {
+    return { error: read }
+  }
+  return { lines: read.lines }
+}
+
+/** The task row of the detail tab named `key`, if the model still lists it. */
+function taskOf(
+  model: PaneModel | undefined,
+  logs: PaneLogState,
+  key: string,
+): PaneTask | undefined {
+  const ref = logs.tabs.find((open) => paneTaskKey(open) === key)
+  if (ref === undefined || model === undefined) {
+    return undefined
+  }
+  return model.tasks.rows.find((task) => task.plan === ref.plan && task.id === ref.task)
+}
+
+/** The detail tabs the pane draws, or none while the model is not a model or no detail is open. */
+function paneDetailOf(
+  state: PaneState,
+  logs: PaneLogState,
+  $: ModHookContext,
+): PaneDetail | undefined {
+  if (logs.tabs.length === 0 || typeof state !== "object") {
+    return undefined
+  }
+  const { active } = logs
+  return {
+    tabs: logs.tabs.map((ref) => ({ key: paneTaskKey(ref), label: ref.task })),
+    active,
+    task: taskOf(state, logs, active),
+    log: logOf(logs.logs.get(active)),
+    onSelect: (key) => selectTabPress($, key),
+    onClose: (key) => closeTabPress($, key),
+  }
 }
 
 /**
@@ -52,6 +98,8 @@ function registerDashboardPane(on: ModOn): void {
         columns: paneColumns(e),
         rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
+        openDetail: (task) => openTaskDetailPress($, task),
+        detail: paneDetailOf(state, paneLogState(), $),
         planAction: (plan) => openPlanAction($, plan),
         retryTask: (task) => openTaskRetry($, task),
       }),

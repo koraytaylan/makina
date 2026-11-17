@@ -77,6 +77,8 @@ interface PaneTask {
   readonly agentId?: string
   /** Set on a card of the run itself, its integration or repair, which no task count includes. */
   readonly scope?: typeof RUN_SCOPE
+  /** The plan the task belongs to, present when its plan slug and id are whole: a press on the task opens its log by both. */
+  readonly plan?: string
   /**
    * The plan whose run a press on a failed task's retry button names, present only on a failed task
    * whose plan slug and id are whole, since a cut one names nothing a command could find.
@@ -137,6 +139,7 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "log",
   "scope",
   "retryPlan",
+  "plan",
 ])
 
 function isPaneTaskStatus(value: unknown): value is PaneTaskStatus {
@@ -167,46 +170,51 @@ function parseSection(value: unknown): PaneSection | undefined {
   return { rows, overflow }
 }
 
+/** Whether a task row's optional and text fields are each whole: bounded text, known values and a card log that parses. */
+function taskFieldsWhole(
+  fields: Record<string, unknown>,
+  status: PaneTaskStatus,
+): fields is Record<string, unknown> & Omit<PaneTask, "status" | "id" | "log"> {
+  const { title, note, agentId, scope, retryPlan, plan, log } = fields
+  const shortFields = ["stage", "elapsed", "stageElapsed", "tokens", "model"]
+  return (
+    isPaneText(title) &&
+    isOptionalText(note) &&
+    shortFields.every((key) => isOptionalField(fields[key])) &&
+    (agentId === undefined || isAgentId(agentId)) &&
+    (scope === undefined || scope === RUN_SCOPE) &&
+    (retryPlan === undefined || (status === "failed" && isPaneText(retryPlan))) &&
+    (plan === undefined || isPaneText(plan)) &&
+    (log === undefined || parseLog(log) !== undefined)
+  )
+}
+
 /** Parses one task row, or refuses it: a known status, bounded fields and no unknown key. */
 function parseTask(value: unknown): PaneTask | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, TASK_KEYS))) {
     return undefined
   }
+  const { status, id } = value
+  if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
+    return undefined
+  }
+  if (!taskFieldsWhole(value, status)) {
+    return undefined
+  }
   const {
-    status,
-    id,
     title,
+    note,
     stage,
     elapsed,
     stageElapsed,
     tokens,
-    note,
     model,
     agentId,
     scope,
     retryPlan,
+    plan,
     log,
   } = value
-  if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
-    return undefined
-  }
-  if (
-    !(
-      isPaneText(title) &&
-      isOptionalText(note) &&
-      isOptionalField(stage) &&
-      isOptionalField(elapsed) &&
-      isOptionalField(stageElapsed) &&
-      isOptionalField(tokens) &&
-      isOptionalField(model) &&
-      (agentId === undefined || isAgentId(agentId)) &&
-      (scope === undefined || scope === RUN_SCOPE) &&
-      (retryPlan === undefined || (status === "failed" && isPaneText(retryPlan))) &&
-      (log === undefined || parseLog(log) !== undefined)
-    )
-  ) {
-    return undefined
-  }
   return {
     status,
     id,
@@ -220,6 +228,7 @@ function parseTask(value: unknown): PaneTask | undefined {
     agentId,
     scope,
     retryPlan,
+    plan,
     ...(log !== undefined && { log: parseLog(log) }),
   }
 }

@@ -28,6 +28,7 @@ import {
   runTaskTallyTotal,
 } from "../runTaskView.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
+import { detailBody, PANE_OVERVIEW_TAB, type PaneDetail, tabStrip } from "./paneDetailView.tsx"
 import {
   detailOf,
   logLineStyle,
@@ -64,6 +65,10 @@ interface PaneView {
   /** The rows of a docked body, which the footer sits at the bottom of; an inline frame fits the tree. */
   readonly rows?: number
   readonly openAgent?: (task: PaneTask) => void
+  /** Opens a task's detail tab on a press on its row. */
+  readonly openDetail?: (task: PaneTask) => void
+  /** The detail tabs open and the active one, when a detail is open. */
+  readonly detail?: PaneDetail
   readonly planAction?: PlanPress
   readonly retryTask?: TaskRetryPress
 }
@@ -77,8 +82,8 @@ const LOADING_TEXT = `Loading the ${PANE_TITLE} dashboard...`
 
 /** The footer: how to stop the work the pane shows. */
 const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
-/** What the footer leads with while a card can be pressed. */
-const PRESS_HINT_TEXT = "Press a task to open its agent"
+/** What the footer leads with while a task row can be pressed. */
+const PRESS_HINT_TEXT = "Press a task to open its detail"
 /** What the footer leads with while a plan row draws a button. */
 const PLAN_PRESS_HINT_TEXT = "Press start or stop on a plan"
 
@@ -100,22 +105,23 @@ function textRows(elements: ModElements, section: PaneSection): ModNode[] {
 }
 
 /**
- * A card's title line: a press on it opens the task's agent where the surface draws buttons and the task has an
- * agent, and it is a plain row otherwise. A surface finds a button again by its key after a redraw.
+ * A task's title segment: a press on it opens the task's detail where the surface draws buttons, the pane
+ * offers the press and the task names its plan, and it is a plain row otherwise. A surface finds a button
+ * again by its key after a redraw.
  */
-function cardTitle(
+function pressableTitle(
   elements: ModElements,
   task: PaneTask,
   view: PaneView,
   title: readonly ModNode[],
 ): ModNode {
   const { Box, Text, Button } = elements
-  const { openAgent } = view
-  if (Button === undefined || openAgent === undefined || task.agentId === undefined) {
+  const { openDetail } = view
+  if (Button === undefined || openDetail === undefined || task.plan === undefined) {
     return <Box flexDirection="row">{title}</Box>
   }
   return (
-    <Button key={`task-${task.id}`} onPress={() => openAgent(task)}>
+    <Button key={`task-${task.id}`} onPress={() => openDetail(task)}>
       <Text>{title}</Text>
     </Button>
   )
@@ -162,7 +168,7 @@ function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNod
       borderColor={color}
       borderDimColor={true}
     >
-      {cardTitle(elements, task, view, [
+      {pressableTitle(elements, task, view, [
         <Text color={color}>{`${runTaskSpinnerFrame(view.frame)} `}</Text>,
         <Text weight="bold">{task.id}</Text>,
         <Text>{` ${truncate(task.title, room)}`}</Text>,
@@ -191,11 +197,11 @@ function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNod
 function waitingRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
   const { Text } = elements
   const room = view.columns - task.id.length - TASK_ROW_GAPS
-  return (
+  return pressableTitle(elements, task, view, [
     <Text dimColor={true} wrap="truncate-end">
       {`${TASK_STYLES[task.status].icon} ${task.id} ${truncate(task.title, room)}`}
-    </Text>
-  )
+    </Text>,
+  ])
 }
 
 /**
@@ -211,9 +217,11 @@ function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): Mod
   const rows: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
       <Text wrap="truncate-end">
-        <Text color={color}>{`${icon} `}</Text>
-        <Text weight="bold">{task.id}</Text>
-        {` ${truncate(task.title, room)}`}
+        {pressableTitle(elements, task, view, [
+          <Text color={color}>{`${icon} `}</Text>,
+          <Text weight="bold">{task.id}</Text>,
+          ` ${truncate(task.title, room)}`,
+        ])}
       </Text>
       <Box flexDirection="row">
         <Text dimColor={true}>{detail}</Text>
@@ -330,6 +338,17 @@ function workSections(elements: ModElements, model: PaneModel, view: PaneView): 
   return nodes
 }
 
+/** The run tab's body: the header, the work under way and the plans, in the order the run state asks for. */
+function overviewNodes(elements: ModElements, state: PaneModel, view: PaneView): ModNode[] {
+  const plans = plansSection(elements, state.plans, view.columns, view.planAction)
+  const work = workSections(elements, state, view)
+  const header = headerRows(elements, state, view)
+  if (state.state === "running" || state.state === "stopping") {
+    return [header, ...work, plans]
+  }
+  return [header, plans, ...work]
+}
+
 /** The pane's whole tree for one state, drawn with the element table of its render hook. */
 function dashboardPaneTree(
   elements: ModElements,
@@ -344,13 +363,14 @@ function dashboardPaneTree(
     return <Text>{state}</Text>
   }
   const fitted = { ...view, columns: Math.max(MIN_PANE_COLUMNS, view.columns) }
-  const plans = plansSection(elements, state.plans, fitted.columns, view.planAction)
-  const work = workSections(elements, state, fitted)
-  const nodes: ModNode[] = [headerRows(elements, state, fitted)]
-  if (state.state === "running" || state.state === "stopping") {
-    nodes.push(...work, plans)
+  const nodes: ModNode[] = []
+  if (view.detail !== undefined) {
+    nodes.push(...tabStrip(elements, view.detail))
+  }
+  if (view.detail !== undefined && view.detail.active !== PANE_OVERVIEW_TAB) {
+    nodes.push(detailBody(elements, view.detail, view.openAgent))
   } else {
-    nodes.push(plans, ...work)
+    nodes.push(...overviewNodes(elements, state, fitted))
   }
   return (
     <Box flexDirection="column" minHeight={view.rows}>
@@ -368,11 +388,10 @@ function dashboardPaneTree(
 /** The footer: the presses the drawing offers, a card's then a plan row's, then the stop command. */
 function footerText(elements: ModElements, model: PaneModel, view: PaneView): string {
   const hints: string[] = []
-  const running = tasksWith(model.tasks.rows, ["in_progress", "in_review"])
   const pressable =
     elements.Button !== undefined &&
-    view.openAgent !== undefined &&
-    running.some((task) => task.agentId !== undefined)
+    view.openDetail !== undefined &&
+    model.tasks.rows.some((task) => task.plan !== undefined)
   if (pressable) {
     hints.push(PRESS_HINT_TEXT)
   }
