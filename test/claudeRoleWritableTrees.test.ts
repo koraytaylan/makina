@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { link, mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
@@ -10,13 +10,17 @@ import type { LinkCheck } from "../src/claude/roleHardLinks.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStateFiles.ts"
-import { writableTreeRefusal } from "../src/claude/roleProcessWritable.ts"
+import { requireSafeWritableTrees, writableTreeRefusal } from "../src/claude/roleProcessWritable.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionRuntime.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { CARGO_HOME_KEY, HOME_KEY, MAKINA_ROLE_TOOLCHAINS_KEY } from "../src/externalKeys.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
+import { makinaStateHome } from "../src/stateHome.ts"
+import type { PermissionRule } from "../src/types.ts"
+import { DEVELOPER_RULES, fixture, removeRoleHookFixtures, roleSpec } from "./claudeRoleHarness.ts"
 import {
   checkout,
   engine,
@@ -24,9 +28,12 @@ import {
   failureTextOf,
   MAIN_SESSION,
 } from "./claudeSessionApiHarness.ts"
+import { TMP_VARIABLE, withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-writable-trees-")
+
+afterEach(removeRoleHookFixtures)
 
 /** A check whose protected state and plugin code are the given paths, and whose writable trees are `writableTrees`. */
 function checkWith(writableTrees: string[]): LinkCheck {
@@ -70,6 +77,47 @@ describe("a writable tree that is the filesystem root, holds the home or holds p
       writableTreeRefusal(checkWith(["/work/checkout", "/cache/bun"]), "/home/u"),
     ).toBeUndefined()
     expect(writableTreeRefusal(checkWith(["/state/role-notes"]), "/home/u")).toBeUndefined()
+  })
+})
+
+/**
+ * The start checks of a role with `rules` whose build directory holds a second name for a planning checkout's file,
+ * which its state home protects. Its home is an empty fixture, so the only trees its shell writes are its checkout
+ * and that build directory.
+ */
+function startWithLinkedBuildName(rules: PermissionRule[]): Promise<void> {
+  return withStateHome("claude-writable-trees-", async () => {
+    const made = await fixture(rules)
+    const planning = join(makinaStateHome(), "planning", "repo", "batch")
+    await mkdir(join(planning, ".git"), { recursive: true })
+    await writeFile(join(planning, "PLAN.md"), "plan\n")
+    const state = await realpath(makinaStateHome())
+    const build = await realpath(await scratch())
+    await link(join(planning, "PLAN.md"), join(build, "plan-copy.md"))
+    await requireSafeWritableTrees(
+      {
+        ...roleSpec(made, rules),
+        stateDir: join(state, "role"),
+        maskPaths: [state],
+        env: {
+          [TMP_VARIABLE]: join(build, "scratch"),
+          [HOME_KEY]: join(await realpath(await scratch()), "home"),
+        },
+      },
+      new AbortController().signal,
+    )
+  })
+}
+
+describe("a name for protected state in a tree only a role's shell writes", () => {
+  test("refuses the start of a role whose rules allow it a shell", async () => {
+    await expect(startWithLinkedBuildName(implementingArchitectRules())).rejects.toThrow(
+      "plan-copy.md is a second name for a protected file",
+    )
+  })
+
+  test("does not refuse a role whose rules allow it no shell, which writes only its checkout", async () => {
+    await startWithLinkedBuildName(DEVELOPER_RULES)
   })
 })
 

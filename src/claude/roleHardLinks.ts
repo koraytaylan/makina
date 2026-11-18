@@ -119,7 +119,9 @@ async function protectedFiles(
       !(check.hostCheckoutTrees ?? []).some((tree) => inPathTree(path, tree))
     files.set(key, file)
   }
-  await forEachSequentially(roots, (root) => scanTree(root.path, [], budget, record))
+  // A root inside another root is reached through that root, so it is not walked a second time.
+  const walked = outermost(roots.map((root) => root.path))
+  await forEachSequentially(walked, (root) => scanTree(root, [], budget, record))
   return files
 }
 

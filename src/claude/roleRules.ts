@@ -164,6 +164,11 @@ function actionAllowedAnywhere(rules: readonly PermissionRule[], action: string)
   )
 }
 
+/** Whether `rules` leave the role a shell: an allow covers the shell action with no later blanket deny. */
+function allowsShell(rules: readonly PermissionRule[]): boolean {
+  return actionAllowedAnywhere(rules, "shell")
+}
+
 /**
  * The bare MCP names of the core tools a role's rules allow, which its bridge registration offers.
  * Only the names; the enforcement of each call stays with the rules and the role hook.
@@ -284,6 +289,7 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
 
 export {
   actionOfTool,
+  allowsShell,
   BRIDGE_TOOL_PREFIX,
   BUILT_IN_TOOLS,
   BYTES_PER_KIBIBYTE,

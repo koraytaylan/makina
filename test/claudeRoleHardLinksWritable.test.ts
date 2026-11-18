@@ -139,6 +139,23 @@ test("a read-only tree with more entries than the bound does not refuse the star
   ).toBeUndefined()
 })
 
+test("a protected tree inside another protected tree is read once, so its entries count once against the bound", async () => {
+  const { checkout, state } = await layout()
+  const roles = join(state, "roles")
+  await mkdir(roles)
+  await writeFile(join(roles, "role.json"), "{}\n")
+  // The state tree lists two entries and the roles tree inside it one.
+  expect(
+    await hardLinkRefusal(
+      checkOf(checkout, {
+        protectedPaths: [state, roles],
+        stateTrees: [state, roles],
+        maxEntries: 3,
+      }),
+    ),
+  ).toBeUndefined()
+})
+
 test("a writable tree over the bound does not refuse the start when every protected name is already seen", async () => {
   const { checkout, state, cache } = await layout()
   await writeFile(join(cache, "one.md"), "one\n")

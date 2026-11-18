@@ -16,6 +16,7 @@ import { ownWritableTrees } from "../roleConfinement.ts"
 import type { RoleSpec } from "./roleContract.ts"
 import { roleEnvironment } from "./roleEnv.ts"
 import { hardLinkRefusal, type LinkCheck } from "./roleHardLinks.ts"
+import { allowsShell } from "./roleRules.ts"
 import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
 import { recordRunEvent } from "./runEvents.ts"
 
@@ -69,6 +70,19 @@ async function linkCheckOf(spec: Omit<RoleSpec, "bridge">): Promise<LinkCheck> {
 }
 
 /**
+ * The check the hard-link walk of `spec` runs. A role whose rules allow it no shell writes only through its file
+ * tools, which the hook confines to its checkout (roleFilePaths.ts), so its walk covers the checkout alone: no name in
+ * a tree only a shell writes (the build directory, a toolchain home) is one such a role can write through.
+ */
+async function walkedCheck(spec: Omit<RoleSpec, "bridge">, check: LinkCheck): Promise<LinkCheck> {
+  if (allowsShell(spec.rules)) {
+    return check
+  }
+  const checkout = await canonicalPath(spec.confinement?.checkout ?? spec.cwd)
+  return { ...check, writableTrees: [checkout], unwritableTrees: [] }
+}
+
+/**
  * Refuses the start of `spec` when a writable tree is the filesystem root, holds the home directory or protected state
  * (writableTreeRefusal), or when a writable tree the role can reach holds a second name for a file of its protected
  * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
@@ -81,7 +95,9 @@ async function requireSafeWritableTrees(
   recordRunEvent("Checking the role's writable trees for protected names before starting it.")
   const check = await linkCheckOf(spec)
   const home = await canonicalPath(spec.env.HOME || homedir())
-  const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check, signal))
+  const refusal =
+    writableTreeRefusal(check, home) ??
+    (await hardLinkRefusal(await walkedCheck(spec, check), signal))
   if (refusal !== undefined) {
     throw new Error(refusal)
   }
