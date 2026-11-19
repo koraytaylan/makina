@@ -98,11 +98,7 @@ test("a halted run under way is answered as halted", async () => {
 })
 
 /** Write a published plan that depends on `dependency`. */
-async function writeChainedPlan(
-  checkout: string,
-  slug: string,
-  dependency: string,
-): Promise<void> {
+async function writeChainedPlan(checkout: string, slug: string, dependency: string): Promise<void> {
   const directory = join(checkout, "docs", "plans", slug)
   await mkdir(join(directory, "tasks"), { recursive: true })
   await writeFile(
