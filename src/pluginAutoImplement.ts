@@ -3,7 +3,13 @@
  * the remaining plans, one after another, until no unfinished plan is left.
  */
 
-import { awaitUnderwayRun, underwayPlans } from "./autoModeUnderway.ts"
+import {
+  awaitUnderwayRun,
+  heldLive,
+  heldPlanReasons,
+  nothingToImplementText,
+  underwayPlans,
+} from "./autoModeUnderway.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -51,10 +57,6 @@ type AutoModeEnd =
  */
 const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
 
-/** The refusal of a bare /makina-implement with no plan left to run. */
-const NOTHING_TO_IMPLEMENT_TEXT =
-  "No unfinished plan is waiting to be implemented; nothing was started."
-
 /** The line a started auto mode answers with. */
 const AUTO_MODE_TEXT =
   "Makina auto mode started: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left."
@@ -88,7 +90,10 @@ async function unfinishedPlans(root: string): Promise<string[]> {
   const plans = await loadDashboardPlans(root)
   return plans
     .filter((plan) => !plan.staged && plan.execution !== "complete")
-    .filter((plan) => offeredForImplementation(plan) || plan.dependencyBlockers !== undefined)
+    .filter(
+      (plan) =>
+        offeredForImplementation(plan) || plan.dependencyBlockers !== undefined || heldLive(plan),
+    )
     .map((plan) => plan.slug)
     .sort(compareCodeUnits)
 }
@@ -108,7 +113,7 @@ async function startAutoImplement(
   const targets = await autoImplementTargets(input.root)
   // A run under way in this process is waited for, so it is not "nothing to implement".
   if (targets.length === 0 && (await underwayPlans(input.root)).length === 0) {
-    return { content: NOTHING_TO_IMPLEMENT_TEXT, failed: true }
+    return { content: nothingToImplementText(await heldPlanReasons(input.root)), failed: true }
   }
   startAutoModeInBackground(dependencies, input)
   return { content: AUTO_MODE_TEXT, started: true }

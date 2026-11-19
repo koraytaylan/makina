@@ -4,11 +4,22 @@
  */
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { awaitUnderwayRun, underwayPlans } from "../src/autoModeUnderway.ts"
+import { rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import {
+  awaitUnderwayRun,
+  heldPlanReasons,
+  nothingToImplementText,
+  underwayPlans,
+} from "../src/autoModeUnderway.ts"
 import { backgroundRunKey } from "../src/backgroundRun.ts"
+import { loadDashboardPlans } from "../src/dashboard.ts"
 import type { RunEnding } from "../src/pluginContract.ts"
 import type { Notifier } from "../src/sessionActivity.ts"
 import { trackAutoResumePass, trackRunEnding } from "../src/supervisedRuns.ts"
+import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
+import { scratchDirectories } from "./execution.ts"
 import {
   cleanUpCommandFixtures,
   IMPLEMENTATION_TEST_TIMEOUT_MS,
@@ -21,6 +32,7 @@ setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
 
 const SLUG = "0001-result"
+const scratch = scratchDirectories("makina-auto-underway-")
 
 /** A notifier that records its notices. */
 function recordingNotifier(): { notify: Notifier; notices: string[] } {
@@ -83,4 +95,31 @@ test("a halted run under way is answered as halted", async () => {
     slug: SLUG,
     ending: "halted",
   })
+})
+
+test("a bare implement that starts nothing names a plan another session is repairing", () =>
+  withDashboardState(scratch, "fixture", async ({ root: fixtureRoot, stateBase }) => {
+    const runDir = await useDashboardFixtures(fixtureRoot, stateBase)
+    await rm(join(runDir, "run.lock"))
+    const path = join(runDir, "state.json")
+    const checkpoint = await Bun.file(path).json()
+    checkpoint.phase = "failed"
+    await writeFile(path, JSON.stringify(checkpoint))
+    // A live process holds the repair's lock, and no run ending is tracked here: another session repairs it.
+    await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+    const repairing = (await loadDashboardPlans(fixtureRoot)).find(
+      (plan) => plan.execution === "repairing",
+    )
+    expect(repairing).toBeDefined()
+    const reason = `${repairing?.slug} is being repaired by another makina session`
+    expect(await heldPlanReasons(fixtureRoot)).toContain(reason)
+    expect(nothingToImplementText([reason])).toBe(
+      `No plan can be started now, so nothing was started: ${reason}.`,
+    )
+  }))
+
+test("with no plan held, the bare implement keeps its plain refusal", () => {
+  expect(nothingToImplementText([])).toBe(
+    "No unfinished plan is waiting to be implemented; nothing was started.",
+  )
 })

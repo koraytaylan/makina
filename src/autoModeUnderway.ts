@@ -5,10 +5,27 @@
 import { backgroundRunKey } from "./backgroundRun.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
+import { executionMayBeLive, offeredForImplementation, runRefusal } from "./dashboardRun.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { autoResumePassesSettled, autoResumePassPending, runEnding } from "./supervisedRuns.ts"
+
+/** The refusal of a bare /makina-implement with no plan left to run. */
+const NOTHING_TO_IMPLEMENT_TEXT =
+  "No unfinished plan is waiting to be implemented; nothing was started."
+
+/** The refusal of a bare implement that starts nothing, naming why each unfinished plan waits. */
+function nothingToImplementText(held: readonly string[]): string {
+  if (held.length === 0) {
+    return NOTHING_TO_IMPLEMENT_TEXT
+  }
+  return `No plan can be started now, so nothing was started: ${held.join("; ")}.`
+}
+
+/** The full stop a refusal sentence ends with, dropped when several are joined into one sentence. */
+const SENTENCE_END = /\.$/u
 
 /** One plan whose run or automatic repair is under way, and how it ends. */
 interface UnderwayPlan {
@@ -63,4 +80,39 @@ async function awaitUnderwayRun(
   return { slug: run.slug, ending: await run.ending }
 }
 
-export { awaitUnderwayRun, underwayPlans }
+/**
+ * Why each unfinished plan auto mode cannot start waits, in plan-number order: a run or repair
+ * another makina session drives (one in this process is awaited instead), a stop, an
+ * unverified lock or its dependencies. A bare implement that starts nothing names these, so a
+ * plan under repair elsewhere is never reported as no plan waiting at all.
+ */
+async function heldPlanReasons(root: string): Promise<string[]> {
+  const plans = await loadDashboardPlans(root)
+  return plans
+    .filter(
+      (plan) => !plan.staged && plan.execution !== "complete" && !offeredForImplementation(plan),
+    )
+    .sort((left, right) => compareCodeUnits(left.slug, right.slug))
+    .flatMap((plan) => {
+      const reason = heldPlanReason(plan)
+      if (reason === undefined) {
+        return []
+      }
+      return [reason]
+    })
+}
+
+/** Why one plan auto mode does not offer waits, or undefined when its own record states it completed. */
+function heldPlanReason(plan: DashboardPlan): string | undefined {
+  if (plan.execution === "repairing") {
+    return `${plan.slug} is being repaired by another makina session`
+  }
+  return runRefusal(plan)?.message.replace(SENTENCE_END, "")
+}
+
+/** Whether a plan another makina session holds live (a run, repair, start or stop) is still unfinished. */
+function heldLive(plan: DashboardPlan): boolean {
+  return executionMayBeLive(plan.execution)
+}
+
+export { awaitUnderwayRun, heldLive, heldPlanReasons, nothingToImplementText, underwayPlans }
