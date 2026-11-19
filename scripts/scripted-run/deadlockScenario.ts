@@ -1,7 +1,7 @@
 /**
- * A developer whose command deadlocks: its Bash call starts a process every thread of which waits for good on a
- * lock nothing will release. The host must find the deadlock while the developer's turn waits, kill the process,
- * tell the developer why in the command's own output, and land the plan, with no time bound ending anything. The
+ * An architect whose command deadlocks: its Bash call starts a process every thread of which waits for good on a
+ * lock nothing will release. The host must find the deadlock while the architect's turn waits, kill the process,
+ * tell the architect why in the command's own output, and land the plan, with no time bound ending anything. The
  * run loads this checkout's committed HEAD from a throwaway export, so the proof needs no deploy.
  */
 
@@ -10,9 +10,11 @@ import { join } from "node:path"
 import process from "node:process"
 import { headCopy } from "./headCopy.ts"
 import {
+  ARCHITECT_PACKET,
+  DEVELOPER_FAILURE,
   DEVELOPER_PACKET,
   developerReply,
-  REVIEWER_PACKET,
+  fenced,
   roleScripts,
   solutionSteps,
   taskOf,
@@ -35,34 +37,46 @@ const WANTED = ["makina: the host killed process", "could never finish", "ended 
 /** How much of a result a report quotes. */
 const SHOWN_CHARACTERS = 400
 
-/** The ordinary roles, except that each developer runs the deadlocking command before it writes its solution. */
-const deadlockingDevelopers: ScriptChooser = (firstUserText) => {
-  const developer = DEVELOPER_PACKET.exec(firstUserText)?.[1]
-  if (developer === undefined || REVIEWER_PACKET.test(firstUserText)) {
-    return roleScripts([])(firstUserText)
-  }
-  const task = taskOf(developer)
-  const deadlock = {
-    tool: "Bash",
-    input: { command: DEADLOCK_COMMAND, description: DEADLOCK_LABEL, timeout: BASH_TIMEOUT_MS },
-    label: DEADLOCK_LABEL,
-  }
-  return {
-    role: `developer:${task}`,
-    steps: [deadlock, ...solutionSteps(developer)],
-    reply: developerReply(task),
+/** The task whose work an architect takes over; its developer has no shell, an architect has one. */
+const TASK = "roman-numerals"
+
+/**
+ * The ordinary roles, except that the task's developer hands it to an architect, which runs the deadlocking
+ * command before it writes the solution.
+ */
+function deadlockingArchitect(): ScriptChooser {
+  const ordinary = roleScripts([])
+  return (firstUserText) => {
+    const developer = DEVELOPER_PACKET.exec(firstUserText)?.[1]
+    if (developer !== undefined && taskOf(developer) === TASK) {
+      return { role: `developer:${TASK}`, steps: [], reply: fenced(DEVELOPER_FAILURE) }
+    }
+    const architect = ARCHITECT_PACKET.exec(firstUserText)?.[1]
+    if (architect !== undefined && taskOf(architect) === TASK) {
+      const deadlock = {
+        tool: "Bash",
+        input: { command: DEADLOCK_COMMAND, description: DEADLOCK_LABEL, timeout: BASH_TIMEOUT_MS },
+        label: DEADLOCK_LABEL,
+      }
+      return {
+        role: `architect:${TASK}`,
+        steps: [deadlock, ...solutionSteps(architect)],
+        reply: developerReply(TASK),
+      }
+    }
+    return ordinary(firstUserText)
   }
 }
 
 const deadlockKilled: Scenario = async (root) => {
   const copy = await headCopy(root)
-  const open = await openRun(root, "deadlock", deadlockingDevelopers, {
+  const open = await openRun(root, "deadlock", deadlockingArchitect(), {
     pluginDirectories: [copy, join(copy, "claude-guard")],
   })
   const failures = await finishRun(open)
   const results = open.model.results.filter((result) => result.label === DEADLOCK_LABEL)
   if (results.length === 0) {
-    failures.push("no developer's deadlocking command came back")
+    failures.push("the architect's deadlocking command never came back")
   }
   for (const result of results) {
     const missing = WANTED.filter((text) => !result.text.includes(text))
