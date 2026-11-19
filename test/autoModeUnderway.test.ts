@@ -4,7 +4,7 @@
  */
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import {
@@ -97,6 +97,21 @@ test("a halted run under way is answered as halted", async () => {
   })
 })
 
+/** Write a published plan that depends on `dependency`. */
+async function writeChainedPlan(
+  checkout: string,
+  slug: string,
+  dependency: string,
+): Promise<void> {
+  const directory = join(checkout, "docs", "plans", slug)
+  await mkdir(join(directory, "tasks"), { recursive: true })
+  await writeFile(
+    join(directory, "PLAN.md"),
+    `---\nobjective: Follow ${dependency}\ndepends_on: [${dependency}]\nstatus: todo\n---\n# Plan\n`,
+  )
+  await writeFile(join(directory, "STATUS.md"), "---\nstatus: todo\n---\nNot started\n")
+}
+
 test("a bare implement that starts nothing names a plan another session is repairing", () =>
   withDashboardState(scratch, "fixture", async ({ root: fixtureRoot, stateBase }) => {
     const runDir = await useDashboardFixtures(fixtureRoot, stateBase)
@@ -107,12 +122,18 @@ test("a bare implement that starts nothing names a plan another session is repai
     await writeFile(path, JSON.stringify(checkpoint))
     // A live process holds the repair's lock, and no run ending is tracked here: another session repairs it.
     await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+    // A chain of two plans waits behind it, which the refusal names in one clause.
+    await writeChainedPlan(fixtureRoot, "0002-next", "0001-add-widget")
+    await writeChainedPlan(fixtureRoot, "0003-last", "0002-next")
     const repairing = (await loadDashboardPlans(fixtureRoot)).find(
       (plan) => plan.execution === "repairing",
     )
     expect(repairing).toBeDefined()
     const reason = `${repairing?.slug} is being repaired by another makina session`
-    expect(await heldPlanReasons(fixtureRoot)).toContain(reason)
+    expect(await heldPlanReasons(fixtureRoot)).toEqual([
+      reason,
+      "2 plans wait on unfinished dependencies (0002-next, 0003-last)",
+    ])
     expect(nothingToImplementText([reason])).toBe(
       `No plan can be started now, so nothing was started: ${reason}.`,
     )

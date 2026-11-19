@@ -4,8 +4,14 @@
  */
 import { backgroundRunKey } from "./backgroundRun.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
-import { executionMayBeLive, offeredForImplementation, runRefusal } from "./dashboardRun.ts"
+import {
+  DEPENDENCY_BLOCKED_TITLE,
+  executionMayBeLive,
+  offeredForImplementation,
+  runRefusal,
+} from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
@@ -82,17 +88,21 @@ async function awaitUnderwayRun(
 
 /**
  * Why each unfinished plan auto mode cannot start waits, in plan-number order: a run or repair
- * another makina session drives (one in this process is awaited instead), a stop, an
- * unverified lock or its dependencies. A bare implement that starts nothing names these, so a
- * plan under repair elsewhere is never reported as no plan waiting at all.
+ * another makina session drives (one in this process is awaited instead), a stop or an
+ * unverified lock, each named with its reason, and then one clause for the plans that wait only
+ * on their dependencies, which a chain of plans would otherwise repeat once per link. A bare
+ * implement that starts nothing names these, so a plan under repair elsewhere is never
+ * reported as no plan waiting at all.
  */
 async function heldPlanReasons(root: string): Promise<string[]> {
-  const plans = await loadDashboardPlans(root)
-  return plans
+  const plans = (await loadDashboardPlans(root))
     .filter(
       (plan) => !plan.staged && plan.execution !== "complete" && !offeredForImplementation(plan),
     )
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
+  const blocked = plans.filter((plan) => runRefusal(plan)?.title === DEPENDENCY_BLOCKED_TITLE)
+  const reasons = plans
+    .filter((plan) => !blocked.includes(plan))
     .flatMap((plan) => {
       const reason = heldPlanReason(plan)
       if (reason === undefined) {
@@ -100,6 +110,11 @@ async function heldPlanReasons(root: string): Promise<string[]> {
       }
       return [reason]
     })
+  if (blocked.length > 0) {
+    const slugs = blocked.map((plan) => plan.slug).join(", ")
+    reasons.push(`${countOf(blocked.length, "plan")} wait on unfinished dependencies (${slugs})`)
+  }
+  return reasons
 }
 
 /** Why one plan auto mode does not offer waits, or undefined when its own record states it completed. */

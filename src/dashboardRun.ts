@@ -214,6 +214,9 @@ function canRequestStop(plan: DashboardPlan | undefined): boolean {
   )
 }
 
+/** The refusal title of a plan that waits only on its dependencies. */
+const DEPENDENCY_BLOCKED_TITLE = "Blocked by dependencies"
+
 /** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */
 function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
   if (plan.staged) {
@@ -239,7 +242,7 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   }
   if (plan.dependencyBlockers !== undefined) {
     return {
-      title: "Blocked by dependencies",
+      title: DEPENDENCY_BLOCKED_TITLE,
       message: `${plan.slug} cannot start yet: ${plan.dependencyBlockers.join("; ")}`,
     }
   }
@@ -291,6 +294,7 @@ const RUN_ADMISSION_GRACE_MS = 120_000
 
 export {
   canRequestStop,
+  DEPENDENCY_BLOCKED_TITLE,
   executionMayBeLive,
   executionRunsTasks,
   LIVE_RUN_STATES,
