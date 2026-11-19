@@ -21,6 +21,7 @@ import { makinaTools } from "./pluginTools.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { interruptSession } from "./runControl.ts"
 import { HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
+import { trackAutoResumePass } from "./supervisedRuns.ts"
 
 /** Owner named in the aggregated failure of plugin unload cleanup. */
 const PLUGIN_CLEANUP_LABEL = "makina plugin"
@@ -151,8 +152,10 @@ async function startMakina(
 function holdAutoResume(scope: AutoResumeScope, log: Log): void {
   ignoreRejection(
     scope.lifetime.hold(
-      autoResumeInterruptedRuns(scope).catch((error) =>
-        log(`makina auto-resume failed: ${errorMessage(error)}`),
+      trackAutoResumePass(
+        autoResumeInterruptedRuns(scope).catch((error) =>
+          log(`makina auto-resume failed: ${errorMessage(error)}`),
+        ),
       ),
     ),
   )

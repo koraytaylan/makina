@@ -1,5 +1,5 @@
 /** Delivery of a background run's settled outcome, or of its pending auto-resume, to the invoking conversation. */
-import { clearAutoResumeMarker } from "./backgroundRun.ts"
+import { backgroundRunKey, clearAutoResumeMarker } from "./backgroundRun.ts"
 import { PRODUCT_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "./factory.ts"
@@ -18,6 +18,7 @@ import {
 import { resumableCheckpoint } from "./pluginResumeState.ts"
 import { superviseRun } from "./pluginSelfRepair.ts"
 import { notifier } from "./sessionActivity.ts"
+import { trackRunEnding } from "./supervisedRuns.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**
@@ -88,6 +89,7 @@ function deliverRunReport(
       return "unfinished"
     })
   ignoreRejection(delivered)
+  trackRunEnding(backgroundRunKey(root, slug), delivered)
   return delivered
 }
 

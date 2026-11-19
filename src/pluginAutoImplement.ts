@@ -3,6 +3,7 @@
  * the remaining plans, one after another, until no unfinished plan is left.
  */
 
+import { awaitUnderwayRun, underwayPlans } from "./autoModeUnderway.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -105,7 +106,8 @@ async function startAutoImplement(
     "Auto mode: reading the plans to choose the first one to implement.",
   )
   const targets = await autoImplementTargets(input.root)
-  if (targets.length === 0) {
+  // A run under way in this process is waited for, so it is not "nothing to implement".
+  if (targets.length === 0 && (await underwayPlans(input.root)).length === 0) {
     return { content: NOTHING_TO_IMPLEMENT_TEXT, failed: true }
   }
   startAutoModeInBackground(dependencies, input)
@@ -171,6 +173,13 @@ function runRemainingPlans(
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
     if (lifetime.signal.aborted) {
       return { kind: "interrupted" }
+    }
+    const underway = await awaitUnderwayRun(log, input.root, notify, visited)
+    if (underway?.ending === "halted") {
+      return { kind: "halted", slug: underway.slug }
+    }
+    if (underway !== undefined) {
+      return REPEAT
     }
     await notifier(dependencies.api, input.sessionId).notice(
       "Auto mode: reading the plans to choose the next one to implement.",
