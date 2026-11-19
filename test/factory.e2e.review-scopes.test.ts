@@ -210,6 +210,59 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+/** How often `text` occurs in `packet`. */
+function occurrences(packet: string, text: string): number {
+  return packet.split(text).length - 1
+}
+
+test(
+  "a later round shows each scope the changes it holds, and the cross-cutting scope the changes once",
+  async () => {
+    const seen: Seen = { fixes: [], scopes: [], rounds: 0 }
+    const later = new Map<string, string>()
+    const first = new Map<string, string>()
+    const h = await harness("review-scopes-later", "true", {
+      develop: implementModule(seen),
+      takeover: implementModule(seen),
+      review: ({ task, prompt }) => {
+        if (task !== TASK_PACKET) {
+          return verdictReply("ACCEPT")
+        }
+        const scope = scopeIdOf(prompt)
+        if (seen.fixes.length > 0) {
+          later.set(scope, prompt)
+          return verdictReply("ACCEPT", [], undefined, scope)
+        }
+        first.set(scope, prompt)
+        if (scope === CROSS_CUTTING_SCOPE_ID) {
+          return verdictReply("ACCEPT", [], undefined, scope)
+        }
+        return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    // A scope's rows name their file once, not on every row.
+    expect(first.get("S1")).toContain("==> src/mathmod.ts <==\n1: export const v0 = 0\n2: export")
+    expect(occurrences(first.get("S1") ?? "", "src/mathmod.ts:1:")).toBe(0)
+    // The fix changed the file's last lines, which only the last scope holds.
+    const fix = "+// fixed 1"
+    expect([...later.keys()].sort()).toEqual(["S1", "S2", "S3", CROSS_CUTTING_SCOPE_ID].sort())
+    expect(later.get("S3")).toContain("Only the hunks your scope holds are shown")
+    expect(occurrences(later.get("S3") ?? "", fix)).toBe(1)
+    for (const scope of ["S1", "S2"]) {
+      expect(later.get(scope)).toContain("None of them touches your scope")
+      expect(occurrences(later.get(scope) ?? "", fix)).toBe(0)
+      // Every scope still judges every open class.
+      expect(later.get(scope)).toContain("- L3: [major] scope S3 has a defect")
+    }
+    const crossCutting = later.get(CROSS_CUTTING_SCOPE_ID) ?? ""
+    expect(crossCutting).toContain("# Changes since the rejected snapshot under review")
+    expect(crossCutting).toContain("They are the diff under review above.")
+    expect(occurrences(crossCutting, fix)).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 /** Changed lines of a change with more range scopes than reviewers run at once. */
 const WIDE_CHANGED_LINES = MAX_SCOPE_CHANGED_LINES * (REVIEWER_SLOTS + 2)
 

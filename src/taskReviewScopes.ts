@@ -4,6 +4,7 @@
  */
 import { REVIEW_ID_KEY } from "./externalKeys.ts"
 import type { Finding } from "./types.ts"
+import { type DiffHunk, diffFiles } from "./unifiedDiff.ts"
 
 /**
  * Changed lines one scope holds. A scope small enough to judge exhaustively is the point: a reviewer
@@ -13,7 +14,7 @@ import type { Finding } from "./types.ts"
  */
 const MAX_SCOPE_CHANGED_LINES = 120
 
-/** One changed line: the file it is in, its new-file line number, and the row a reviewer reads. */
+/** One changed line: the file it is in, its new-file line number, and its text. */
 interface ChangedRow {
   file: string
   /** The new-file line the change added, or none when the line was removed. */
@@ -27,8 +28,8 @@ interface TaskReviewScope {
   id: string
   /** The ranges the scope covers, one per file it touches. */
   ranges: ScopeRange[]
-  /** The changed lines the scope holds, as `path:line: text` rows. */
-  material: string[]
+  /** The changed lines the scope holds. */
+  material: ChangedRow[]
   /** Whether the scope judges what spans scopes rather than one range. */
   crossCutting?: boolean
 }
@@ -49,21 +50,19 @@ interface ScopeReceipt {
   matches: (reviewId: unknown) => boolean
 }
 
-/** The `@@` header of a unified diff hunk: the old and new ranges it covers. */
-const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u
-
-/** The file header of a unified diff: the new-file path the hunks below it belong to. */
-const FILE_HEADER = /^\+\+\+ b\/(.+)$/u
-
-/** The row one changed line of a hunk is, or undefined when the line is not a change. */
-function hunkRow(line: string, file: string, newLine: number): ChangedRow | undefined {
-  if (line.startsWith("+")) {
-    return { file, line: newLine, text: `${file}:${newLine}: ${line.slice(1)}` }
+/** The changed rows of one hunk of `file`. */
+function hunkRows(file: string, hunk: DiffHunk): ChangedRow[] {
+  const rows: ChangedRow[] = []
+  let line = hunk.newStart
+  for (const text of hunk.body) {
+    if (text.startsWith("+")) {
+      rows.push({ file, line, text: text.slice(1) })
+      line += 1
+    } else if (text.startsWith("-") || text.startsWith("\\")) {
+      rows.push({ file, text: text.slice(1) })
+    }
   }
-  if (line.startsWith("-") || line.startsWith("\\")) {
-    return { file, text: `${file}:-: ${line.slice(1)}` }
-  }
-  return undefined
+  return rows
 }
 
 /**
@@ -71,32 +70,9 @@ function hunkRow(line: string, file: string, newLine: number): ChangedRow | unde
  * and a scope's rows are exactly the change.
  */
 function changedRows(diff: string): ChangedRow[] {
-  const rows: ChangedRow[] = []
-  let file = ""
-  let newLine = 0
-  let inHunk = false
-  for (const line of diff.split("\n")) {
-    const fileHeader = FILE_HEADER.exec(line)
-    const hunkHeader = HUNK_HEADER.exec(line)
-    if (fileHeader !== null) {
-      const [, header] = fileHeader
-      file = header
-      inHunk = false
-    } else if (hunkHeader !== null) {
-      const [, , , newStart] = hunkHeader
-      newLine = Number(newStart)
-      inHunk = true
-    } else if (inHunk) {
-      const row = hunkRow(line, file, newLine)
-      if (row !== undefined) {
-        rows.push(row)
-        if (row.line !== undefined) {
-          newLine += 1
-        }
-      }
-    }
-  }
-  return rows
+  return diffFiles(diff).flatMap((file) =>
+    file.hunks.flatMap((hunk) => hunkRows(file.path ?? "", hunk)),
+  )
 }
 
 /**
@@ -111,7 +87,7 @@ function taskReviewScopes(diff: string, limit = MAX_SCOPE_CHANGED_LINES): TaskRe
     scopes.push({
       id: `S${scopes.length + 1}`,
       ranges: scopeRanges(block),
-      material: block.map((row) => row.text),
+      material: block,
     })
   }
   return scopes
@@ -130,6 +106,23 @@ function scopeRanges(rows: readonly ChangedRow[]): ScopeRange[] {
     }
   }
   return ranges
+}
+
+/**
+ * The scope's changed lines as its reviewer reads them. Each file's name is written once, on a `==> path <==` line,
+ * and its rows follow: `line: text` for a line the change added, `-: text` for one it removed.
+ */
+function scopeMaterial(scope: TaskReviewScope): string {
+  const lines: string[] = []
+  let file: string | undefined
+  for (const row of scope.material) {
+    if (row.file !== file) {
+      ;({ file } = row)
+      lines.push(`==> ${file} <==`)
+    }
+    lines.push(`${row.line ?? "-"}: ${row.text}`)
+  }
+  return lines.join("\n")
 }
 
 /** The scope's ranges as the reviewer reads them: `file lines A-B`. */
@@ -233,6 +226,7 @@ export {
   crossCuttingReceiptInstructions,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
+  scopeMaterial,
   scopeReceipt,
   scopeReceiptInstruction,
   scopeReceiptInstructions,

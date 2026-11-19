@@ -16,14 +16,17 @@ import { ignoreRejection } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
+import { changesByScope } from "./reviewChangedLines.ts"
 import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { sha256Hex } from "./sha256.ts"
+import { type LedgerChanges, type OpenLedger, reviewLedgerSection } from "./taskReviewLedger.ts"
 import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   type ScopeReceipt,
   scopeDescription,
+  scopeMaterial,
   scopeReceipt,
   scopeReceiptInstruction,
   type TaskReviewScope,
@@ -202,10 +205,10 @@ async function judgeReviewRound(
   input: ReviewRoundInput,
   scopes: TaskReviewScope[],
 ): Promise<TaskReviewRound> {
-  const { context, pinned, diff, ledger, provenance, changesOnly, crossCutting } = input
+  const { context, pinned, provenance, crossCutting } = input
   const verdicts = deliveredVerdicts(context, roundInputsKey(input))
   if (scopes.length === 0) {
-    const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, ledger, changesOnly }))}\n\n${provenance}`
+    const packet = `${taskReviewPacket(reviewPacketInput(input))}\n\n${provenance}`
     const judged = await judgeDeliveredScope(context, verdicts, "the whole change", {
       context,
       pinned,
@@ -223,12 +226,13 @@ async function judgeReviewRound(
     judgedScopes.push(crossCuttingScope())
   }
   const { deps } = context
+  const shown = scopeChanges(input, scopes)
   // Every scope judges the same pinned snapshot read-only, so the scopes run together; each
   // verdict is recorded as it arrives, and the results keep the scopes' order.
-  const judgements = await mapBounded(judgedScopes, REVIEWER_SLOTS, async (scope) => {
+  const judgements = await mapBounded(judgedScopes, REVIEWER_SLOTS, async (scope, index) => {
     const release = await reviewerSlots().acquire(deps.taskSignal ?? new AbortController().signal)
     try {
-      const packet = `${taskScopePacket(reviewPacketInput(context, { diff, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
+      const packet = `${taskScopePacket(reviewPacketInput(input, shown[index]), scopeInput(scope))}\n\n${provenance}`
       return await judgeDeliveredScope(context, verdicts, scope.id, {
         context,
         pinned,
@@ -258,15 +262,29 @@ async function judgeReviewRound(
 }
 
 /**
- * The digest of the content a round's reviewers judge: the diff, the instructions, the ledger and
- * the scope of the packet. The commit id is left out on purpose: a resumed round re-commits the
- * same content under a new id, and its verdicts still apply.
+ * What each range scope's packet is shown of the task's changes since the rejected snapshot, in the scopes' order:
+ * the hunks the scope holds in a round that judges only those changes, and nothing to add otherwise.
+ */
+function scopeChanges(
+  input: Pick<ReviewRoundInput, "diff" | "changesOnly">,
+  scopes: readonly TaskReviewScope[],
+): (LedgerChanges | undefined)[] {
+  if (!input.changesOnly) {
+    return []
+  }
+  return changesByScope(input.diff, scopes).map((diff) => ({ kind: "scope", diff }))
+}
+
+/**
+ * The digest of the content a round's reviewers judge: the diff, the ledger and the scope of the
+ * packet. The commit id is left out on purpose: a resumed round re-commits the same content under a
+ * new id, and its verdicts still apply.
  */
 function roundInputsKey(
   input: Pick<ReviewRoundInput, "diff" | "ledger" | "changesOnly" | "crossCutting">,
 ): string {
   return sha256Hex(
-    JSON.stringify([input.diff, input.ledger ?? "", input.changesOnly, input.crossCutting]),
+    JSON.stringify([input.diff, input.ledger ?? null, input.changesOnly, input.crossCutting]),
   )
 }
 
@@ -323,8 +341,8 @@ interface ReviewRoundInput {
   pinned: CheckoutState
   /** The whole diff under review. */
   diff: string
-  /** The ledger of the classes still open, when the task has one. */
-  ledger?: string
+  /** The classes the task's earlier rejected rounds left open, when it has any. */
+  ledger?: OpenLedger
   /** The host's provenance of the reviewed snapshot. */
   provenance: string
   /** Whether `diff` is only the change since a rejected snapshot. */
@@ -339,12 +357,18 @@ type TaskReviewPacketInput = Parameters<typeof taskReviewPacket>[0]
 /** What one bounded scope's packet carries. */
 type ReviewScopeInput = Parameters<typeof taskScopePacket>[1]
 
-/** The brief's own inputs for one review packet, with the host's evidence. */
-function reviewPacketInput(
-  context: TaskRunContext,
-  input: { diff: string; ledger?: string; changesOnly: boolean },
-): TaskReviewPacketInput {
+/**
+ * The brief's own inputs for one review packet, with the host's evidence and its ledger. `shown` is what a range
+ * scope's ledger shows of the task's changes; a packet without it holds the round's whole diff, which its ledger
+ * names instead of repeating when that diff is the changes.
+ */
+function reviewPacketInput(input: ReviewRoundInput, shown?: LedgerChanges): TaskReviewPacketInput {
+  const { context, changesOnly } = input
   const { deps, task } = context
+  let changes: LedgerChanges = { kind: "unmeasured" }
+  if (changesOnly) {
+    changes = shown ?? { kind: "above" }
+  }
   return {
     plan: deps.plan,
     task,
@@ -356,8 +380,8 @@ function reviewPacketInput(
       context.gatesOutput ||
       "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when.",
     ...(context.contractDrift && { drift: context.contractDrift }),
-    ...(input.ledger !== undefined && { ledger: input.ledger }),
-    ...(input.changesOnly && { changesOnly: true }),
+    ...(input.ledger !== undefined && { ledger: reviewLedgerSection(input.ledger, changes) }),
+    ...(changesOnly && { changesOnly: true }),
   }
 }
 
@@ -366,7 +390,7 @@ function scopeInput(scope: TaskReviewScope): ReviewScopeInput {
   return {
     id: scope.id,
     description: scopeDescription(scope),
-    material: scope.material.join("\n"),
+    material: scopeMaterial(scope),
     ...(scope.crossCutting === true && { crossCutting: true }),
   }
 }

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { atChangedCode, changedLinesOf, touchedScopes } from "../src/reviewChangedLines.ts"
+import {
+  atChangedCode,
+  changedLinesOf,
+  changesByScope,
+  touchedScopes,
+} from "../src/reviewChangedLines.ts"
 import { settleLaterFindings } from "../src/taskReviewLedger.ts"
 import type { Finding } from "../src/types.ts"
 
@@ -39,6 +44,22 @@ describe("the lines a task changed since its rejected snapshot", () => {
 
   test("a deleted file counts as changed at its old name, every line of it", () => {
     expect(changedLinesOf(DIFF).get("tests/gone.rs")).toEqual([[0, Number.MAX_SAFE_INTEGER]])
+  })
+
+  test("a removed line that begins like a file name leaves the hunks after it with their file", () => {
+    const diff = [
+      "diff --git a/db/schema.sql b/db/schema.sql",
+      "--- a/db/schema.sql",
+      "+++ b/db/schema.sql",
+      "@@ -3 +3,0 @@",
+      "--- a comment the change removed",
+      `@@ -${DELETION_LINE} +${DELETION_LINE} @@`,
+      "+changed",
+    ].join("\n")
+    expect([...changedLinesOf(diff).keys()]).toEqual(["db/schema.sql"])
+    expect(atChangedCode(defect("g", `db/schema.sql:${DELETION_LINE}`), changedLinesOf(diff))).toBe(
+      true,
+    )
   })
 
   test("a finding at a changed line is at changed code; at an untouched line it is not", () => {
@@ -99,6 +120,7 @@ describe("the findings a later round may block the task with", () => {
   })
 })
 
+const STENCIL = "crates/vario_world/src/stencil.rs"
 const SCOPE_TOUCHED_START = 280
 const SCOPE_TOUCHED_END = 300
 const SCOPE_UNTOUCHED_END = 50
@@ -125,5 +147,40 @@ describe("the scopes a later round judges", () => {
     const scopes = [scope("cited", "src/other.rs", 1, SCOPE_ELSEWHERE_END)]
     const ledger = [{ title: "open", file: `src/other.rs:${CITED_LINE}` }]
     expect(touchedScopes(scopes, changed, ledger).map((item) => item.id)).toEqual(["cited"])
+  })
+})
+
+describe("the changes each scope's reviewer is shown", () => {
+  const scope = (file: string, start: number, end: number) => ({ ranges: [{ file, start, end }] })
+  const first = scope(STENCIL, SCOPE_TOUCHED_START, SCOPE_TOUCHED_END)
+  const second = scope(STENCIL, SCOPE_TOUCHED_END + 1, SCOPE_ELSEWHERE_END)
+  const elsewhere = scope("src/other.rs", 1, SCOPE_ELSEWHERE_END)
+
+  test("a scope is shown the hunks that touch its ranges, under their file's header", () => {
+    const [one, two] = changesByScope(DIFF, [first, second, elsewhere])
+    expect(one).toContain(`+++ b/${STENCIL}\n@@ -283,7 +283,8 @@`)
+    expect(one).toContain("+added one")
+    expect(one).not.toContain("-removed only")
+    expect(two).toContain(`+++ b/${STENCIL}\n@@ -454,7 +460,0 @@`)
+    expect(two).not.toContain("+added one")
+  })
+
+  test("a hunk that touches no scope of the round is shown to every scope, so no change goes unread", () => {
+    const parts = changesByScope(DIFF, [first, second, elsewhere])
+    for (const part of parts) {
+      expect(part).toContain("--- a/tests/gone.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-old\n-older")
+    }
+  })
+
+  test("a file with no hunks is shown to every scope", () => {
+    const binary = "diff --git a/art.png b/art.png\nBinary files a/art.png and b/art.png differ"
+    const parts = changesByScope(`${DIFF}${binary}`, [first, elsewhere])
+    expect(parts.every((part) => part.includes(binary))).toBe(true)
+  })
+
+  test("a scope no change touches is shown nothing when every hunk has a scope", () => {
+    const whole = scope(STENCIL, 1, SCOPE_ELSEWHERE_END)
+    const gone = scope("tests/gone.rs", 0, 0)
+    expect(changesByScope(DIFF, [whole, gone, elsewhere])[2]).toBe("")
   })
 })

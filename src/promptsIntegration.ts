@@ -12,7 +12,7 @@ interface ReviewScopeInput {
   id: string
   /** The ranges the scope covers, as `file lines A-B`. */
   description: string
-  /** The changed lines the scope holds, as `path:line: text` rows. */
+  /** The changed lines the scope holds, under each file's name. */
   material: string
   /** Whether the scope judges what spans scopes rather than one range. */
   crossCutting?: boolean
@@ -70,7 +70,7 @@ Judge only the defects that no single range can show: a behaviour stated in two 
     receipt = `\n${scopeReceiptInstruction(scope.id, scope.crossCutting)}`
   } else {
     material = `# Changed lines in your scope
-${scope.description}. Read those ranges of the files in your checkout for their context; the rows below are the lines the task changed in them.
+${scope.description}. Read those ranges of the files in your checkout for their context; the rows below are the lines the task changed in them, under each file's name: \`line: text\` for a line the change added, \`-: text\` for one it removed.
 
 \`\`\`
 ${scope.material}

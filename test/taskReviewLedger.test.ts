@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { advanceLedger, rejectionChecklist } from "../src/taskReviewLedger.ts"
+import { advanceLedger, rejectionChecklist, reviewLedgerSection } from "../src/taskReviewLedger.ts"
 import type { Finding } from "../src/types.ts"
 
 /** One defect class as a reviewer reported it. */
@@ -69,4 +69,53 @@ test("the checklist asks for the smallest change at a site, not a rewrite", () =
   const checklist = rejectionChecklist([defect("A")])
   expect(checklist).toContain("smallest change that makes the claim true")
   expect(checklist).toContain("keep the wording of a sentence the finding does not name")
+})
+
+const OPEN = { entries: [defect("A"), defect("B")], rejectedHead: "abc123" }
+const HUNK = "+++ b/docs/development/A.md\n@@ -12 +12 @@\n+fixed"
+
+test("a packet's ledger lists every open class under its id, whatever it shows of the changes", () => {
+  for (const changes of [
+    { kind: "unmeasured" },
+    { kind: "above" },
+    { kind: "scope", diff: HUNK },
+    { kind: "scope", diff: "" },
+  ] as const) {
+    const section = reviewLedgerSection(OPEN, changes)
+    expect(section).toContain("rejected snapshot abc123")
+    expect(section).toContain("- L1: [major] A (docs/development/A.md:12)\n  the evidence of A")
+    expect(section).toContain("- L2: [major] B (docs/development/B.md:12)\n  the evidence of B")
+  }
+})
+
+test("a range scope's ledger shows the hunks the scope holds and says who judges the rest", () => {
+  const section = reviewLedgerSection(OPEN, { kind: "scope", diff: HUNK })
+  expect(section).toContain(
+    `# Changes since the rejected snapshot\nOnly the hunks your scope holds are shown; each other hunk is judged by the reviewer of the scope that holds it.\n\`\`\`diff\n${HUNK}\n\`\`\``,
+  )
+})
+
+test("a range scope no change touches is told so, with no empty diff", () => {
+  const section = reviewLedgerSection(OPEN, { kind: "scope", diff: "" })
+  expect(section).toContain(
+    "# Changes since the rejected snapshot\nNone of them touches your scope; each hunk is judged by the reviewer of the scope that holds it.",
+  )
+  expect(section).not.toContain("```diff")
+})
+
+test("a packet whose diff under review is the changes names that diff instead of repeating it", () => {
+  const section = reviewLedgerSection(OPEN, { kind: "above" })
+  expect(section).toContain(
+    "# Changes since the rejected snapshot\nThey are the diff under review above.",
+  )
+  expect(section).not.toContain("```diff")
+})
+
+test("changes that could not be measured send the packet to the whole diff", () => {
+  expect(reviewLedgerSection(OPEN, { kind: "unmeasured" })).toContain(
+    "(the changes since abc123 could not be measured; judge the whole diff)",
+  )
+  expect(reviewLedgerSection({ entries: OPEN.entries }, { kind: "unmeasured" })).toContain(
+    "(the rejected snapshot is unknown; judge the whole diff)",
+  )
 })

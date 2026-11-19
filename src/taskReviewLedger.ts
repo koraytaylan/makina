@@ -1,6 +1,6 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
 import type { TaskRunContext } from "./factoryTypes.ts"
-import { atChangedCode, type ChangedLines, type LaterChanges } from "./reviewChangedLines.ts"
+import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
 /**
@@ -63,34 +63,55 @@ function advanceLedger(
   return open
 }
 
+/** The defect classes a task's earlier rejected rounds left open, with the snapshot the last of them rejected. */
+interface OpenLedger {
+  entries: Finding[]
+  rejectedHead?: string
+}
+
 /**
- * The ledger of a task's earlier rejected rounds and the task's own changes since the last rejected
- * snapshot, measured against the current review `base` so merged-in integration work is not the
- * task's delta, so a later round judges what it was told to fix and the delta instead of sampling
- * the whole diff afresh; undefined for a first round.
+ * What one packet is shown of the task's own changes since the rejected snapshot. They are measured against the
+ * current review base, so merged-in integration work is not the task's delta.
  */
-function reviewLedgerSection(
-  context: TaskRunContext,
-  later: LaterChanges | undefined,
-): string | undefined {
+type LedgerChanges =
+  /** The changes are unknown, so the packet judges the whole diff. */
+  | { kind: "unmeasured" }
+  /** The packet's own diff under review is the changes, so the ledger does not repeat them. */
+  | { kind: "above" }
+  /** The hunks the packet's scope holds; the other scopes' reviewers hold the rest. */
+  | { kind: "scope"; diff: string }
+
+/** The open ledger of a task, or undefined for a first round. */
+function openLedger(context: TaskRunContext): OpenLedger | undefined {
   const { reviewLedger, reviewRejectedHead } = context.tstate
   if (!reviewLedger?.length) {
     return undefined
   }
-  const entries = reviewLedger
+  return {
+    entries: reviewLedger,
+    ...(reviewRejectedHead !== undefined && { rejectedHead: reviewRejectedHead }),
+  }
+}
+
+/**
+ * The ledger section of one later-round packet: the open classes and the task's changes since the rejected
+ * snapshot, so the round judges what it was told to fix and the delta instead of sampling the whole diff afresh.
+ */
+function reviewLedgerSection(ledger: OpenLedger, changes: LedgerChanges): string {
+  const { rejectedHead } = ledger
+  const entries = ledger.entries
     .map((finding, index) => {
       const site = (finding.file && ` (${finding.file})`) || ""
       const note = (finding.note && `\n  ${finding.note}`) || ""
       return `- ${ledgerEntryId(index)}: [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${site}${note}`
     })
     .join("\n")
-  const changes = ledgerChanges(reviewRejectedHead, later)
   return `# Review ledger
-Earlier rounds of this task rejected snapshot ${reviewRejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
+Earlier rounds of this task rejected snapshot ${rejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
 ${entries}
 
 # Changes since the rejected snapshot
-${changes}
+${ledgerChanges(rejectedHead, changes)}
 
 Judge first whether every ledger finding is resolved at every site of its class; an unresolved one stays a finding. Then raise a new defect class only for lines these changes touch, or where they break something the diff relied on; the rest of the diff was already reviewed against the same contract.
 
@@ -99,15 +120,21 @@ A ledger entry you judged resolved at every site of its class is retired: name i
 A still-open class you report again, under a new title or at other sites, names the entry it restates in that finding's "restates" field, for example {"title": "...", "file": "path:line", "restates": "L1"}. The host replaces that entry with your finding, so one class stays one entry; a class reported without "restates" is a new entry, even when it is the same defect.`
 }
 
-/** The task's own changes since the rejected snapshot, or the whole diff when they cannot be measured. */
-function ledgerChanges(rejectedHead: string | undefined, later: LaterChanges | undefined): string {
+/** What a packet's ledger says of the task's changes since the rejected snapshot. */
+function ledgerChanges(rejectedHead: string | undefined, changes: LedgerChanges): string {
+  if (changes.kind === "above") {
+    return "They are the diff under review above."
+  }
+  if (changes.kind === "scope" && changes.diff === "") {
+    return "None of them touches your scope; each hunk is judged by the reviewer of the scope that holds it."
+  }
+  if (changes.kind === "scope") {
+    return `Only the hunks your scope holds are shown; each other hunk is judged by the reviewer of the scope that holds it.\n\`\`\`diff\n${changes.diff}\n\`\`\``
+  }
   if (rejectedHead === undefined) {
     return "```diff\n(the rejected snapshot is unknown; judge the whole diff)\n```"
   }
-  if (later === undefined) {
-    return `\`\`\`diff\n(the changes since ${rejectedHead} could not be measured; judge the whole diff)\n\`\`\``
-  }
-  return `\`\`\`diff\n${later.diff}\n\`\`\``
+  return `\`\`\`diff\n(the changes since ${rejectedHead} could not be measured; judge the whole diff)\n\`\`\``
 }
 
 /**
@@ -168,9 +195,11 @@ function rejectionChecklist(open: readonly Finding[]): string {
   ].join("\n")
 }
 
+export type { LedgerChanges, OpenLedger }
 export {
   advanceLedger,
   DEFECT_CLASS_RULE,
+  openLedger,
   rejectionChecklist,
   reviewLedgerSection,
   settleLaterFindings,

@@ -21,8 +21,8 @@ import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import { unusableRound } from "./taskReviewDelivery.ts"
 import {
   advanceLedger,
+  openLedger,
   rejectionChecklist,
-  reviewLedgerSection,
   settleLaterFindings,
 } from "./taskReviewLedger.ts"
 import { judgeReviewRound, reviewScopes, type TaskReviewRound } from "./taskReviewRound.ts"
@@ -250,7 +250,7 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
     return { kind: "unchanged", reviewedHead }
   }
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const ledger = reviewLedgerSection(context, later)
+  const ledger = openLedger(context)
   const { scopes, crossCutting } = await selectReviewScopes(context, review, later)
   const { model } = stage
   let reviewers = `a fresh read-only subagent on ${model} judges the diff`

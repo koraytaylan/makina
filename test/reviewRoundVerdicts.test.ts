@@ -35,7 +35,9 @@ describe("the verdicts a review round delivered", () => {
 
   test("the key changes with the material a reviewer is shown, and only with it", () => {
     expect(roundInputsKey(INPUTS)).toBe(roundInputsKey({ ...INPUTS }))
-    expect(roundInputsKey(INPUTS)).not.toBe(roundInputsKey({ ...INPUTS, ledger: "L1" }))
+    expect(roundInputsKey(INPUTS)).not.toBe(
+      roundInputsKey({ ...INPUTS, ledger: { entries: [{ title: "an open class" }] } }),
+    )
     expect(roundInputsKey(INPUTS)).not.toBe(roundInputsKey({ ...INPUTS, crossCutting: false }))
     expect(roundInputsKey(INPUTS)).not.toBe(roundInputsKey({ ...INPUTS, changesOnly: true }))
   })

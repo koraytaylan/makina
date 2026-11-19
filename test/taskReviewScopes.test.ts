@@ -5,6 +5,7 @@ import {
   changedRows,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
+  scopeMaterial,
   scopeReceipt,
   scopeReceiptInstructions,
   taskReviewScopes,
@@ -28,8 +29,41 @@ function diffOf(files: { file: string; lines: string[] }[]): string {
 
 test("the changed rows of a diff name their file and their new-file line", () => {
   const rows = changedRows(diffOf([{ file: "docs/a.md", lines: ["one", "two"] }]))
-  expect(rows.map((row) => row.text)).toEqual(["docs/a.md:1: one", "docs/a.md:2: two"])
-  expect(rows.map((row) => row.file)).toEqual(["docs/a.md", "docs/a.md"])
+  expect(rows).toEqual([
+    { file: "docs/a.md", line: 1, text: "one" },
+    { file: "docs/a.md", line: 2, text: "two" },
+  ])
+})
+
+test("the rows of a deleted file are rows of that file, with no new-file line", () => {
+  const diff = [
+    diffOf([{ file: "docs/a.md", lines: ["one"] }]),
+    "diff --git a/docs/gone.md b/docs/gone.md",
+    "deleted file mode 100644",
+    "--- a/docs/gone.md",
+    "+++ /dev/null",
+    "@@ -1 +0,0 @@",
+    "-old",
+  ].join("\n")
+  expect(changedRows(diff).at(-1)).toEqual({ file: "docs/gone.md", text: "old" })
+})
+
+test("a scope's reviewer reads its rows under each file's name, which is written once", () => {
+  const diff = [
+    diffOf([{ file: "docs/a.md", lines: ["one", "two"] }]),
+    "diff --git a/docs/b.md b/docs/b.md",
+    "--- a/docs/b.md",
+    "+++ b/docs/b.md",
+    "@@ -4 +4 @@",
+    "-before",
+    "+after",
+  ].join("\n")
+  const [scope] = taskReviewScopes(diff)
+  expect(scopeMaterial(scope)).toBe(
+    ["==> docs/a.md <==", "1: one", "2: two", "==> docs/b.md <==", "-: before", "4: after"].join(
+      "\n",
+    ),
+  )
 })
 
 test("a change that fits one scope is one scope", () => {
@@ -63,7 +97,7 @@ test("a large change is split into bounded scopes, each with its own range", () 
     expect(scopeDescription(scope)).toContain("docs/a.md")
   }
   // Every changed line is in exactly one scope.
-  const rows = scopes.flatMap((scope) => scope.material)
+  const rows = scopes.flatMap((scope) => scope.material.map((row) => row.line))
   expect(rows).toHaveLength(LARGE_CHANGE_LINES)
   expect(new Set(rows).size).toBe(LARGE_CHANGE_LINES)
 })

@@ -3,15 +3,12 @@ import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { changesSinceRejection } from "./reviewDiff.ts"
 import type { Finding } from "./types.ts"
+import { type DiffHunk, diffFiles, diffFileText } from "./unifiedDiff.ts"
 
 /** The new-side line ranges the task's changes since the rejected snapshot touch, by file path. */
 type ChangedLines = Map<string, [number, number][]>
 
-const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/
-const REMOVED_FILE = /^--- (?:a\/)?(.*)$/
-const ADDED_FILE = /^\+\+\+ (?:b\/)?(.*)$/
 const FILE_LOCATION = /^(.+?)(?::(\d+))?$/
-const NO_FILE = "/dev/null"
 
 /** The task's changes since its rejected snapshot: the diff and the new-side lines it touches. */
 interface LaterChanges {
@@ -53,56 +50,27 @@ async function laterChanges(
 /** The new-side line ranges of a unified diff's hunks, grouped by the file they change. */
 function changedLinesOf(diff: string): ChangedLines {
   const lines: ChangedLines = new Map()
-  let removedPath: string | undefined
-  let addedPath: string | undefined
-  for (const line of diff.split("\n")) {
-    const removed = REMOVED_FILE.exec(line)
-    const added = ADDED_FILE.exec(line)
-    const range = hunkRange(line)
-    const path = changedPath(addedPath, removedPath)
-    if (removed !== null) {
-      ;[, removedPath] = removed
-      addedPath = undefined
-    } else if (added !== null) {
-      ;[, addedPath] = added
-    } else if (range !== undefined && path !== undefined) {
-      const ranges = lines.get(path) ?? []
-      ranges.push(range)
-      lines.set(path, ranges)
+  for (const file of diffFiles(diff)) {
+    const { path } = file
+    if (path !== undefined && file.hunks.length > 0) {
+      lines.set(path, [...(lines.get(path) ?? []), ...file.hunks.map(hunkRange)])
     }
   }
   return lines
 }
 
-/** The file a hunk changes: its new name, or its old name for a deleted file. */
-function changedPath(added: string | undefined, removed: string | undefined): string | undefined {
-  if (added !== undefined && added !== NO_FILE) {
-    return added
-  }
-  if (removed !== undefined && removed !== NO_FILE) {
-    return removed
-  }
-  return undefined
-}
-
 /**
- * The new-side lines a hunk header covers. A deleted file has none, so all of its old lines count as
- * changed; a pure deletion inside a file covers the line it removed from and the one after it.
+ * The new-side lines a hunk covers. A deleted file has none, so all of its old lines count as changed; a pure
+ * deletion inside a file covers the line it removed from and the one after it.
  */
-function hunkRange(line: string): [number, number] | undefined {
-  const hunk = HUNK_HEADER.exec(line)
-  if (hunk === null) {
-    return undefined
-  }
-  const start = Number(hunk[1])
-  const count = Number(hunk[2] ?? 1)
-  if (count === 0 && start === 0) {
+function hunkRange({ newStart, newCount }: DiffHunk): [number, number] {
+  if (newCount === 0 && newStart === 0) {
     return [0, Number.MAX_SAFE_INTEGER]
   }
-  if (count === 0) {
-    return [start, start + 1]
+  if (newCount === 0) {
+    return [newStart, newStart + 1]
   }
-  return [start, start + count - 1]
+  return [newStart, newStart + newCount - 1]
 }
 
 /** A finding's location: the path it names and the first line it cites, when it cites one. */
@@ -143,6 +111,11 @@ function touchedScopes<T extends { ranges: ScopeSite[] }>(
   )
 }
 
+/** Whether `range` holds any of `lines` of the file at `path`. */
+function rangeHolds(range: ScopeSite, path: string, [start, end]: [number, number]): boolean {
+  return sameFile(path, range.file) && range.start <= end && start <= range.end
+}
+
 function rangeTouched(
   range: ScopeSite,
   changed: ChangedLines,
@@ -155,11 +128,49 @@ function rangeTouched(
   if (cited) {
     return true
   }
-  return [...changed.keys()]
-    .filter((path) => sameFile(path, range.file))
-    .some((path) =>
-      (changed.get(path) ?? []).some(([start, end]) => range.start <= end && start <= range.end),
-    )
+  return [...changed].some(([path, hunks]) => hunks.some((lines) => rangeHolds(range, path, lines)))
+}
+
+/** The scopes, by index, whose ranges hold lines of `hunk`; every scope when none does, or the hunk's file is unnamed. */
+function hunkScopes(
+  scopes: readonly { ranges: ScopeSite[] }[],
+  path: string | undefined,
+  hunk: DiffHunk,
+): number[] {
+  const all = scopes.map((_scope, index) => index)
+  if (path === undefined) {
+    return all
+  }
+  const lines = hunkRange(hunk)
+  const holders = all.filter((index) =>
+    (scopes[index]?.ranges ?? []).some((range) => rangeHolds(range, path, lines)),
+  )
+  if (holders.length === 0) {
+    return all
+  }
+  return holders
+}
+
+/**
+ * The part of `diff` each scope's reviewer is shown, in the scopes' order: the hunks that touch the scope's ranges,
+ * under their file's header. A hunk that touches no scope, and a file with no hunks, is in every part, so the parts
+ * together hold all of the diff and no change goes unread.
+ */
+function changesByScope(diff: string, scopes: readonly { ranges: ScopeSite[] }[]): string[] {
+  const files = diffFiles(diff)
+  return scopes.map((_scope, index) =>
+    files
+      .flatMap((file) => {
+        const shown = file.hunks.filter((hunk) =>
+          hunkScopes(scopes, file.path, hunk).includes(index),
+        )
+        if (shown.length === 0 && file.hunks.length > 0) {
+          return []
+        }
+        return [diffFileText(file, shown)]
+      })
+      .join("\n"),
+  )
 }
 
 /** Whether a finding's cited location lies in the task's changes; a location that cannot be read does. */
@@ -185,6 +196,7 @@ export {
   atChangedCode,
   type ChangedLines,
   changedLinesOf,
+  changesByScope,
   type LaterChanges,
   laterChanges,
   touchedScopes,
