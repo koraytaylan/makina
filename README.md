@@ -212,9 +212,13 @@ approval always targets a branch unless `legacy/` is explicitly requested.
    working in the task's isolated worktree. A failed developer reports its
    reasons, attempted approaches and specific failed checks, and the host hands
    every fresh retry the complete failure history.
-4. Only a host-verified terminal outcome ends a task. Every role turn is bounded
-   at four hours: past that the session is interrupted and the turn fails with
-   a message naming the bound, instead of looping unattended.
+4. Only a host-verified terminal outcome ends a task. A role turn has no time
+   bound: it ends when the role reports, when its run or task is stopped, or when
+   its session fails. While it runs, the host looks at the role's processes every
+   30 seconds and kills one that is deadlocked (every thread blocked on a lock only
+   its own threads could release, and none of them running between two looks),
+   appending the reason to that process's output and to the task's card, so a
+   command that can never finish never holds the role.
 5. When no task is left, the host runs the final plan gates and lands the plan.
 
 Both hosts run exactly this drive, with the same checkpoint format, and a task's
@@ -287,7 +291,7 @@ a checkout the host cannot restore refuses the task instead. Failures the host
 detects itself (repeated or deadline gate failures, exhausted review delivery) and
 a conflict resolution's are never consulted. A turn the provider's content filter
 blocked spends a developer retry like any other failure.
-On Claude Code a developer turn has only the wall-clock limit. A failed check
+On Claude Code a developer turn has no step limit. A failed check
 whose cause lies outside the developer's `touches` is not its to fix: it reports
 `COMPLETE`, and the host's gate sweep judges that failure against the task's base.
 Host gate failures, review rejections, implementation turns with no valid
@@ -1728,15 +1732,15 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
   model; a role agent runs inside this session, so your other plugins stay loaded
   and their hooks run on a role's tool calls, where one that answers a permission
   check with a broad allow would override a role's hook; a provider connection that
-  stays silent holds a role until its four-hour turn bound; and a role's failed
+  stays silent holds a role until a person stops the run; and a role's failed
   turn is told a provider's answer from a lost connection by a field of Claude
   Code's agent transcript that no contract promises, so anything it cannot prove
   fails the role's turn rather than restarting it. Each limit is recorded in
   `docs/claude-code-port.md` (Known gaps).
 
-Every role turn (development, reviews,
-architect consultations and takeover, conflict resolution, and the final plan gates) is
-interrupted after four hours with a failure naming that bound. Host-run gates are
+No role turn (development, reviews, architect consultations and takeover, conflict
+resolution, and the final plan gates) has a time bound; a deadlocked process of the
+role's is killed instead, as the factory steps above describe. Host-run gates are
 bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`
 overrides; Git commands have no fixed execution cutoff.
 Wait requests renew in bounded 30-second slices without interrupting the worker

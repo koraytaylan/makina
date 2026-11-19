@@ -169,7 +169,7 @@ interface SpawnOptions {
   readable?: readonly string[]
   /** The task the role works on, when its host drives the task's stages. */
   task?: RoleTaskRef
-  /** Model steps one turn of this role may spend; absent leaves only the wall-clock turn limit. */
+  /** Model steps one turn of this role may spend; absent leaves the turn unbounded in steps. */
   stepLimit?: number
 }
 
@@ -185,17 +185,17 @@ interface PromptOptions {
   delivery?: "steer" | "queue"
   /** Individual host requests and long-poll slices stay bounded, never the worker's execution. */
   requestTimeoutMs?: number
-  /** Explicit role-tool cancellation; workers otherwise continue until the turn limit. */
-  signal?: AbortSignal
   /**
-   * Wall-clock bound for the whole prompt, retries included; expiry interrupts the session and
-   * fails the turn terminally. Defaults to {@link ROLE_TURN_LIMIT_MS}.
+   * Explicit role-tool cancellation. A turn has no time bound: a role works until it reports, its signal stops it,
+   * or its session fails, and a command of its that deadlocks is killed rather than waited on for good.
    */
-  turnLimitMs?: number
+  signal?: AbortSignal
   /** Receives the tokens each turn's new messages report, once per message even across retries. */
   onUsage?: (tokens: TokenTotals) => void
   /** Told the turn's elapsed time each {@link TURN_WAIT_TICK_MS} while it runs, so a long turn is never silent. */
   onWait?: (elapsedMs: number) => void
+  /** The interval of those ticks and of the deadlock look that rides on them; defaults to {@link TURN_WAIT_TICK_MS}. */
+  waitTickMs?: number
   /** Told each recovery step a turn takes (a retry, a quota wait, a compaction recovery), before it takes it. */
   onNotice?: (text: string) => void
 }

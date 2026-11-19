@@ -1,4 +1,4 @@
-/** Prompt turns of role sessions: the turn limit, transient retries, outcome checks and compacted-report recovery. */
+/** Prompt turns of role sessions: transient retries, outcome checks and compacted-report recovery. */
 
 import { appendDiagnostic } from "./diagnostics.ts"
 import { interruptRole } from "./roleFinish.ts"
@@ -49,9 +49,6 @@ const QUOTA_WAIT_CEILING_MS = 300_000
 /** The share of the wait added at random, so sessions refused together do not return together. */
 const QUOTA_WAIT_JITTER = 0.5
 
-/** Default bound on one role prompt: a model still looping after this long is not converging. */
-const ROLE_TURN_LIMIT_MS = 14_400_000
-
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
  * reply that answers it (see extractReplyAfter), never a pre-existing reply.
@@ -62,32 +59,7 @@ const ROLE_TURN_LIMIT_MS = 14_400_000
  * @throws {TransientError} When the initial attempt and all retries fail.
  * @throws {SessionTurnError} When the host reports a terminal turn failure or rejects a permanent request.
  */
-async function promptAndExtract(
-  api: SessionApi,
-  sessionId: string,
-  text: string,
-  options: PromptOptions,
-): Promise<string> {
-  const limitMs = options.turnLimitMs ?? ROLE_TURN_LIMIT_MS
-  const limit = AbortSignal.timeout(limitMs)
-  const signals = [limit]
-  if (options.signal) {
-    signals.push(options.signal)
-  }
-  const signal = AbortSignal.any(signals)
-  try {
-    return await promptTurn(api, sessionId, text, { ...options, signal })
-  } catch (error) {
-    if (error instanceof SessionInterruptedError && limit.aborted && !options.signal?.aborted) {
-      throw new SessionTurnError(`session turn exceeded ${limitMs} ms and was interrupted`, {
-        cause: error,
-      })
-    }
-    throw error
-  }
-}
-
-function promptTurn(
+function promptAndExtract(
   api: SessionApi,
   sessionId: string,
   text: string,

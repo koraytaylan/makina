@@ -48,7 +48,6 @@ test("an interrupt stops the agent, and its aborted turn reads as interrupted wi
   const turn = promptAndExtract(h.api, sessionId, "go", {
     retries: 0,
     backoffMs: 1,
-    turnLimitMs: 5000,
   }).catch((error: unknown) => error)
   const agent = await spawnedAgent(h)
   const interrupt = h.api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })

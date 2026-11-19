@@ -60,7 +60,6 @@ async function coreTurn(h: AgentHarness, end: FakeTurnEnd): Promise<unknown> {
   const turn = promptAndExtract(h.api, sessionId, "do it", {
     retries: 0,
     backoffMs: 1,
-    turnLimitMs: 5000,
   }).catch((error: unknown) => error)
   const agent = await spawnedAgent(h, h.mod.agents.length + 1)
   h.mod.endTurn(agent.id, end)
@@ -187,7 +186,6 @@ test("a spawn on another model than the pin stops the agent and fails the turn, 
     promptAndExtract(h.api, sessionId, "do it", {
       retries: 0,
       backoffMs: 1,
-      turnLimitMs: 5000,
     }).catch((failure: unknown) => failure),
     "the core's turn",
   )

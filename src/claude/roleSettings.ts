@@ -41,7 +41,7 @@ const HOOK_ABSTAINS = "{}"
 /**
  * Claude Code's hard wall-clock limit on one call of a Makina tool, in milliseconds: a week. Its
  * default of 60 seconds would end a task stage, which runs inside one call and is bounded by the
- * host's own turn limits and stop signals. The plugin manifest states the same value.
+ * host's own stop signals. The plugin manifest states the same value.
  */
 const MAKINA_TOOL_CALL_TIMEOUT_MS = 604_800_000
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))

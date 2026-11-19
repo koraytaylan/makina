@@ -3,6 +3,8 @@
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
 import { PROMPT_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { noop } from "./noop.ts"
+import { stopDeadlockedRoleProcesses } from "./roleEnvironment.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
 import {
@@ -73,6 +75,32 @@ async function reportingWait(
   }
 }
 
+/**
+ * The tick of a waiting turn: its elapsed time for `onWait`, and a look at the role's processes, which kills each
+ * deadlocked one and tells `onNotice` (stopDeadlockedRoleProcesses). Two looks find a deadlock, so one is found within
+ * two ticks of forming. A look still under way skips the next tick's, so looks never pile up.
+ */
+function turnTick(context: TurnContext): (elapsedMs: number) => void {
+  const { api, sessionId, options } = context
+  let looking = false
+  return (elapsedMs) => {
+    options.onWait?.(elapsedMs)
+    if (looking) {
+      return
+    }
+    looking = true
+    stopDeadlockedRoleProcesses(api, sessionId)
+      .then((reports) => {
+        for (const report of reports) {
+          options.onNotice?.(report)
+        }
+      }, noop)
+      .finally(() => {
+        looking = false
+      })
+  }
+}
+
 /** Expired wait requests only renew observation; they never interrupt the worker or resubmit work. */
 function waitForTurn(
   api: SessionApi,
@@ -133,13 +161,14 @@ async function readTurnMessages(
     state.submitted = true
   }
   await reportingWait(
-    options.onWait,
+    turnTick(context),
     waitForTurn(
       api,
       sessionId,
       options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS,
       options.signal,
     ),
+    options.waitTickMs,
   )
   const messages = await turnHostRequest(context, (requestSignal) =>
     api.context({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),

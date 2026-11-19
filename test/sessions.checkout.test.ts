@@ -10,12 +10,7 @@ import { type SessionApi, sessionCheckoutRoot, sessionLocation } from "../src/se
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { HungTurn } from "./hungTurnSession.ts"
-import {
-  HEARTBEAT_QUEUE_MS,
-  SHORT_TURN_TIMEOUT_MS,
-  setupApi,
-  spawnOptions,
-} from "./sessionsHarness.ts"
+import { HEARTBEAT_QUEUE_MS, setupApi, spawnOptions } from "./sessionsHarness.ts"
 
 const HEARTBEAT_LONG_INTERVAL_MS = 60_000
 
@@ -74,19 +69,7 @@ test("a session's checkout root is the Git top level above its location, and a n
   }
 })
 
-test("a prompt that outlives its turn limit is interrupted and fails terminally", async () => {
-  const api = new HungTurn()
-  const failure = await promptAndExtract(api, "s1", "loop forever", {
-    retries: 3,
-    backoffMs: 1,
-    turnLimitMs: SHORT_TURN_TIMEOUT_MS,
-  }).catch((error: unknown) => error)
-  expect(failure).toBeInstanceOf(SessionTurnError)
-  expect((failure as Error).message).toContain(`exceeded ${SHORT_TURN_TIMEOUT_MS} ms`)
-  expect(api.interrupts).toBe(1)
-})
-
-test("a caller's own stop is not reported as a turn-limit expiry", async () => {
+test("a caller's own stop interrupts a turn that would otherwise run for good", async () => {
   const api = new HungTurn()
   const stop = new AbortController()
   const turn = promptAndExtract(api, "s1", "loop forever", {

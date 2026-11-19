@@ -532,7 +532,8 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    on its tool calls, and a `tool.check` that answers allow overrides a role's
    PreToolUse deny. Blocker: Claude Code platform.
 10. **Silent provider connection.** A connection that stays silent keeps an agent
-    `running`; only the four-hour role turn limit bounds it. Blocker: Claude Code
+    `running` until a person stops the run: a role turn has no time bound, and the
+    host's deadlock look sees only the role's processes. Blocker: Claude Code
     platform.
 11. **Provider status of a failed turn.** `turn.complete` carries no status and
     transcript rows carry it in prose, so the engine reads `apiErrorStatus` from the

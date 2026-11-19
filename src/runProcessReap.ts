@@ -162,10 +162,7 @@ async function reapProcesses(
   self: number = process.pid,
 ): Promise<ReapResult> {
   try {
-    let root: string | undefined
-    if (match.directory !== undefined) {
-      root = await canonicalPath(match.directory)
-    }
+    const root = await matchRoot(match)
     const result = await sweepRound({ match, root, self, log }, 0, 0)
     if (result.survivors.length > 0) {
       log(
@@ -179,6 +176,22 @@ async function reapProcesses(
   }
 }
 
+/** The canonical directory `match` names, which `/proc` reports working directories under. */
+function matchRoot(match: ProcessMatch): Promise<string | undefined> {
+  if (match.directory === undefined) {
+    return Promise.resolve(undefined)
+  }
+  return canonicalPath(match.directory)
+}
+
+/** Live pids, other than `self`, that `match` places in the unit, without signalling any of them. */
+async function matchingProcesses(
+  match: ProcessMatch,
+  self: number = process.pid,
+): Promise<number[]> {
+  return processesMatching(match, await matchRoot(match), self)
+}
+
 /** Kill every live process whose working directory is `directory` or lies beneath it. */
 function reapRunProcesses(
   directory: string,
@@ -189,4 +202,4 @@ function reapRunProcesses(
 }
 
 export type { ProcessMatch, ReapResult }
-export { reapProcesses, reapRunProcesses }
+export { killProcess, matchingProcesses, reapProcesses, reapRunProcesses }

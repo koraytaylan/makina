@@ -11,6 +11,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { blockedFromPane } from "./scripted-run/blockedScenario.ts"
 import { planGateCorrected } from "./scripted-run/correctionScenario.ts"
+import { deadlockKilled } from "./scripted-run/deadlockScenario.ts"
 import { gateFixApplied } from "./scripted-run/gateFixScenario.ts"
 import { rejectedWorkResubmitted } from "./scripted-run/noProgressScenario.ts"
 import { openCodeRun } from "./scripted-run/openCodeScenario.ts"
@@ -29,6 +30,7 @@ const SCENARIOS: Record<string, Scenario> = {
   "blocked-plan": blockedFromPane,
   "gate-fix": gateFixApplied,
   "plan-gate-correction": planGateCorrected,
+  deadlock: deadlockKilled,
   "opencode-run": openCodeRun,
 }
 const DEFAULT_ROOT = join(homedir(), ".cache", "makina-port", "fixture-plan")
