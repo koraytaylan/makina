@@ -1,6 +1,7 @@
 /** Ownership, cleanliness and landing checks of the checkouts a saved run owns, shared by recovery, admission and preservation. */
 import { integrationCheckout, taskCheckout } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import {
@@ -13,7 +14,7 @@ import {
   repositoryRoot,
   revParse,
 } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
+import { dirtyPaths } from "./gitStatus.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { integrationEditsFingerprint } from "./integrationEdits.ts"
 import { planRecordDir } from "./planPaths.ts"
@@ -237,15 +238,37 @@ async function assertOwnedCheckout(
     throw new Error(`refused: checkout is outside factory ownership: ${checkout.path}`)
   }
   await assertNoGitOperation(checkout.path)
-  if (await statusClean(checkout.path)) {
+  const dirty = await dirtyPaths(checkout.path)
+  if (dirty.length === 0) {
     return
   }
   if (allowIntegrationEdits) {
     return integrationEditsFingerprint(checkout.path)
   }
-  throw new Error(
+  throw new Error(dirtyCheckoutRefusal(checkout, dirty))
+}
+
+/** The most uncommitted paths a dirty-checkout refusal names before it counts the rest. */
+const MAX_NAMED_DIRTY_PATHS = 5
+
+/**
+ * The refusal of a dirty owned checkout. It names the uncommitted paths and the
+ * one way to clear them, because the repair that most often leaves one is a
+ * later pass of the same repair: without that, it reads the change as the
+ * task's own unlanded work and leaves it, so recovery refuses again.
+ */
+function dirtyCheckoutRefusal(checkout: CheckoutPath, dirty: string[]): string {
+  let paths = dirty.slice(0, MAX_NAMED_DIRTY_PATHS).join(", ")
+  const rest = dirty.length - MAX_NAMED_DIRTY_PATHS
+  if (rest > 0) {
+    paths += ` and ${countOf(rest, "more path")}`
+  }
+  return [
     `refused: checkout is dirty and has no resumable integration edits: ${checkout.path}`,
-  )
+    `(uncommitted change ${paths}).`,
+    `A repair's proof change belongs in a commit: commit it on ${checkout.branch} in that checkout before recovery;`,
+    "recovery never commits or discards a checkout's uncommitted changes.",
+  ].join(" ")
 }
 
 async function assertNoGitOperation(path: string): Promise<void> {

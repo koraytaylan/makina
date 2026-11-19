@@ -87,8 +87,18 @@ function hostLocalState({ code, paths }: PorcelainEntry): boolean {
  * hidden behind a collapsed `.makina/` directory entry.
  */
 async function statusClean(cwd: string): Promise<boolean> {
+  return (await dirtyPaths(cwd)).length === 0
+}
+
+/**
+ * The destination path of every change {@link statusClean} counts, in listing
+ * order: host-local settings and untracked host run state are left out.
+ */
+async function dirtyPaths(cwd: string): Promise<string[]> {
   const out = await gitOk(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-  return porcelainEntries(out).every(hostLocalState)
+  return porcelainEntries(out)
+    .filter((entry) => !hostLocalState(entry))
+    .flatMap(({ paths }) => paths.slice(0, 1))
 }
 
 /**
@@ -148,6 +158,7 @@ async function changedPathListing(worktree: string): Promise<string[]> {
 export {
   changedPathListing,
   diffNameOnly,
+  dirtyPaths,
   FACTORY_STATE_PATH,
   hasStagedChanges,
   LOCAL_FACTORY_SETTINGS,

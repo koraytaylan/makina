@@ -189,6 +189,19 @@ test("ordinary pending-task checkouts remain dirty-admission blockers", async ()
   )
 })
 
+test("a dirty task checkout's refusal names its uncommitted paths and the commit on its branch that clears it", async () => {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  await writeFile(join(h.taskPath, "pending.ts"), "a repair's uncommitted proof change\n")
+  const plan = await loadPlan(join(h.root, REL))
+  plan.relPath = REL
+  const failure = verifyFactoryRunAdmission(h.root, plan, parseFactoryConfig(""))
+  const branch = await gitOk(h.taskPath, ["branch", "--show-current"])
+  await expect(failure).rejects.toThrow("uncommitted change pending.ts")
+  await expect(failure).rejects.toThrow(`commit it on ${branch.trim()} in that checkout`)
+  await expect(failure).rejects.toThrow("recovery never commits or discards")
+})
+
 test("staged-only interrupted edits are preserved in one staging commit without a failing empty commit", async () => {
   const h = await completedFixture()
   const head = await revParse(h.path, "HEAD")
