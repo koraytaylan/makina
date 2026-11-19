@@ -75,10 +75,11 @@ test("an interrupt of a role whose process is still starting cancels the start, 
 })
 
 test(
-  "clearEnvironment refuses while the turn still runs, keeps the environment, and clears it once the role stopped",
+  "clearEnvironment refuses while the turn still runs, keeps the environment and state, and clears both once the role stopped",
   async () => {
     const { h, directory, api } = await boundSession(scratch)
     const { sessionId, admissionId } = await promptedRole(api, directory)
+    const stateDir = join(h.stateRoot, sessionId)
     expect(
       errorMessage(
         await failureOf(
@@ -92,15 +93,34 @@ test(
     expect(
       await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
     ).toContain("still running a turn")
+    expect((await stat(stateDir)).isDirectory()).toBe(true)
     h.processes[0]?.emit(turn(admissionId))
     await api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId })
     expect(h.processes[0]?.closes).toBe(1)
+    expect(await failureTextOf(stat(stateDir))).toContain("ENOENT")
+    // The finished role stays for inspection.
+    expect(await api.get({ [SESSION_ID_FIELD]: sessionId })).toBeDefined()
     expect(
       await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
     ).toBe("refused: a role session has no environment; set it before prompting the role")
   },
   CLEAR_TEST_TIMEOUT_MS,
 )
+
+test("a failed close during clearEnvironment is reported and keeps the role's state directory", async () => {
+  const { h, directory, api } = await boundSession(scratch)
+  const { sessionId, admissionId } = await promptedRole(api, directory)
+  const [fake] = h.processes
+  fake?.emit(turn(admissionId))
+  if (fake !== undefined) {
+    fake.failClose = new Error("close boom")
+  }
+  const message = await failureTextOf(
+    api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId }) ?? Promise.resolve(),
+  )
+  expect(message).toContain("close failed: close boom")
+  expect((await stat(join(h.stateRoot, sessionId))).isDirectory()).toBe(true)
+})
 
 test("remove closes the role, drops its bridge token and state directory, and a second remove does nothing", async () => {
   const { h, directory, api } = await boundSession(scratch)

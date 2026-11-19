@@ -4,19 +4,26 @@
  * moment, since that brings its cost, then settles the turn as interrupted without it: the agent is over either way.
  */
 
-import { readdir, rm } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { AGENT_BINDINGS_DIRECTORY, boundRoleId } from "../../claude-guard/hooks/guardSupport.ts"
+import {
+  AGENT_BINDINGS_DIRECTORY,
+  boundRoleId,
+  ROLE_COMPACTIONS_DIRECTORY,
+} from "../../claude-guard/hooks/guardSupport.ts"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { readBoundedStateFile } from "../fsBoundedRead.ts"
-import { pathPresent, unlessMissing } from "../fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, pathPresent, unlessMissing } from "../fsPath.ts"
 import { ignoreRejection } from "../noop.ts"
 import { abortableDelay } from "../pluginLifetime.ts"
 import { forEachSequentially } from "../sequential.ts"
+import { markRoleStopped, writeAgentBinding } from "./roleAgentBinding.ts"
 import { removeRoleState } from "./roleAgentLaunch.ts"
 import { type AgentState, answerReason, closeOpenTurn, stopAgent } from "./roleAgentState.ts"
 import { type AgentTurn, endTurn, failedEnd, runningAgentTurn } from "./roleAgentTurns.ts"
+import { makeOwnedStateDirectory } from "./roleStateOwner.ts"
 import { ENDED_AGENT_STATUSES } from "./roleWireAnswers.ts"
 import { refusal } from "./sessionErrors.ts"
 import { unlessAborted } from "./sessionRoleProcess.ts"
@@ -73,21 +80,67 @@ async function endRole(state: AgentState, role: RoleSession, signal?: AbortSigna
   await stopRunning(state, role, signal)
 }
 
-/** Forgets a role whose agent is over: its credential, its binding and its state. */
-async function forgetRole(state: AgentState, role: RoleSession): Promise<void> {
-  const { options } = state
+/**
+ * Ends what the engine holds of a role whose agent is over: its credential and its state, and its agent's binding
+ * as `settleBinding` leaves it.
+ */
+async function releaseRole(
+  state: AgentState,
+  role: RoleSession,
+  settleBinding: (agentId: string) => Promise<void>,
+): Promise<void> {
   const { agent } = role
   state.started.delete(role)
-  options.credentials.remove(role.sessionId)
+  state.options.credentials.remove(role.sessionId)
   if (agent === undefined) {
     return
   }
   const { agentId } = agent
   if (agentId !== undefined) {
     state.live.delete(agentId)
-    await rm(join(options.stateRoot, AGENT_BINDINGS_DIRECTORY, agentId), { force: true })
+    await settleBinding(agentId)
   }
   await removeRoleState(agent.stateDir)
+}
+
+/** Forgets a role whose agent is over: its credential, its binding and its state. */
+function forgetRole(state: AgentState, role: RoleSession): Promise<void> {
+  const bindings = join(state.options.stateRoot, AGENT_BINDINGS_DIRECTORY)
+  return releaseRole(state, role, (agentId) => rm(join(bindings, agentId), { force: true }))
+}
+
+/** Makes the engine's retired role: a state directory with its owner and its stop marker, and no rules. */
+async function makeRetiredRole(stateRoot: string): Promise<string> {
+  const roleId = randomUUID()
+  const stateDir = join(stateRoot, roleId)
+  await makeOwnedStateDirectory(stateDir)
+  await mkdir(join(stateDir, ROLE_COMPACTIONS_DIRECTORY), { mode: PRIVATE_DIRECTORY_MODE })
+  await markRoleStopped(stateDir)
+  return roleId
+}
+
+/** The engine's retired role, made on first use; a failed making is tried again by the next retirement. */
+function retiredRole(state: AgentState): Promise<string> {
+  state.retired ??= makeRetiredRole(state.options.stateRoot).catch((error: unknown) => {
+    state.retired = undefined
+    throw error
+  })
+  return state.retired
+}
+
+/**
+ * Retires a role that takes no further turn: its credential and its state go, and its agent is bound to the engine's
+ * one retired role, which is stopped, so the hook refuses whatever the agent still does. The binding stays because
+ * the guard drops a role agent's hand-back by it, and that hand-back can follow the role's finish by any time. The
+ * role stays mapped, with its transcript.
+ */
+function retireRole(state: AgentState, role: RoleSession): Promise<void> {
+  return releaseRole(state, role, async (agentId) =>
+    writeAgentBinding(state.options.stateRoot, agentId, {
+      roleId: await retiredRole(state),
+      rulesDigest: "",
+    }),
+  )
 }
 
 /** Removes a role; one whose stop could not be confirmed stays mapped, so a retried removal reaches it. */
@@ -189,4 +242,12 @@ async function settleOrRefuse(
   }
 }
 
-export { endProbe, removeAgentRole, settleOrRefuse, stopRunning, sweepAgents, unloadAgentRole }
+export {
+  endProbe,
+  removeAgentRole,
+  retireRole,
+  settleOrRefuse,
+  stopRunning,
+  sweepAgents,
+  unloadAgentRole,
+}

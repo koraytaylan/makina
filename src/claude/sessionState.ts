@@ -33,7 +33,10 @@ export interface RoleDriver {
   readonly transcript: (role: RoleSession) => TranscriptMessage[]
   /** Stops the live turn and confirms it; a role with no live turn has nothing to stop. */
   readonly interrupt: (role: RoleSession, signal: AbortSignal) => Promise<void>
-  /** Drops a role's environment once it stopped; a turn still running after the grace refuses. */
+  /**
+   * Drops a role's environment once it stopped, with the state its start wrote on disk; a turn still running after
+   * the grace refuses. The role stays mapped, with its transcript.
+   */
   readonly clearEnvironment: (context: SessionContext, sessionId: string) => Promise<void>
   /** Ends a role and removes it; a role that could not be stopped stays mapped. */
   readonly remove: (context: SessionContext, sessionId: string) => Promise<void>

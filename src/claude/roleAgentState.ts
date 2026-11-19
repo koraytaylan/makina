@@ -89,6 +89,8 @@ interface AgentState {
   pausedNotice: boolean
   watch: ReturnType<typeof setInterval> | undefined
   probing: boolean
+  /** The id of the stopped role every finished role's agent is bound to, once one was retired. */
+  retired: Promise<string> | undefined
 }
 
 /** Asks the mod one role request within the request bound; `signal` ends the wait sooner. */

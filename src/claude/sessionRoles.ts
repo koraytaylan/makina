@@ -212,7 +212,10 @@ export function setEnvironment(context: SessionContext, input: EnvironmentInput)
   role.environment = { ...input.variables }
 }
 
-/** Stops a role's processes, then drops its environment; a turn still running after the grace refuses. */
+/**
+ * Stops a role's processes, then drops its environment and, once its close succeeded, its state directory; a turn
+ * still running after the grace refuses. The role stays mapped, with its transcript.
+ */
 export async function clearRoleEnvironment(
   context: SessionContext,
   sessionId: string,
@@ -223,13 +226,18 @@ export async function clearRoleEnvironment(
     return
   }
   await settleRunningTurn(role)
+  let closed = false
   await disposeInOrder(
     [
-      () => closeLiveProcesses(role),
+      async () => {
+        await closeLiveProcesses(role)
+        closed = true
+      },
       () => {
         role.environment = undefined
         return Promise.resolve()
       },
+      () => removeStateDirectory(role, closed),
     ],
     `${ROLE_CLEANUP_LABEL} ${role.sessionId} environment`,
   )

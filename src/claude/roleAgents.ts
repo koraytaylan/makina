@@ -29,6 +29,7 @@ import {
 import {
   endProbe,
   removeAgentRole,
+  retireRole,
   settleOrRefuse,
   stopRunning,
   sweepAgents,
@@ -181,7 +182,10 @@ async function interruptAgent(
   }
 }
 
-/** Drops a role's environment once it stopped; see {@link RoleDriver.clearEnvironment}. */
+/**
+ * Drops a role's environment once it stopped; see {@link RoleDriver.clearEnvironment}. A role without one takes no
+ * further turn, so it is retired.
+ */
 async function clearAgentEnvironment(
   state: AgentState,
   context: SessionContext,
@@ -194,6 +198,7 @@ async function clearAgentEnvironment(
   await settleStartingTurn(role)
   await settleOrRefuse(state, role, STILL_RUNNING_REFUSAL)
   role.environment = undefined
+  await retireRole(state, role)
 }
 
 /** Runs one throwaway role through a first turn and answers its agent; a failure ends the role first. */
@@ -237,6 +242,7 @@ function createRoleAgents(options: RoleAgentOptions): RoleAgents {
     watch: undefined,
     probing: false,
     pausedNotice: false,
+    retired: undefined,
   }
   return {
     prompt: (role, input, signal) => promptAgent(state, role, input, signal),

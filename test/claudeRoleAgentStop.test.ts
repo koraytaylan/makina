@@ -110,12 +110,14 @@ test("an interrupt during a start cancels it, and a spawn that was still queued 
   expect(h.mod.agents[0]?.status).toBe("killed")
 })
 
-test("clearing the environment refuses while a turn runs and drops it once the turn ended", async () => {
+test("clearing the environment refuses while a turn runs, keeping the role's state, and drops it once the turn ended", async () => {
   const h = await harness()
   const sessionId = await agentRole(h)
   const agent = await promptedAgent(h, sessionId)
   const clear = () => h.api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId })
   await expect(Promise.resolve(clear())).rejects.toThrow("still running its turn")
+  expect(existsSync(join(h.stateRoot, sessionId, "credential"))).toBe(true)
+  expect(existsSync(join(h.stateRoot, AGENT_BINDINGS_DIRECTORY, agent.id))).toBe(true)
   h.mod.endTurn(agent.id, { text: "done" })
   await within(h.api.wait({ [SESSION_ID_FIELD]: sessionId }), "the turn")
   await clear()
