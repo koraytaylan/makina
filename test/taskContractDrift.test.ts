@@ -63,3 +63,34 @@ test("an amendment merged from the plan branch is approved, not drift", async ()
   await gitOk(root, ["merge", "-q", "--no-edit", "plan"])
   expect(await contractDriftWarning(root, "plan", PLAN)).toBeUndefined()
 })
+
+test("a record-only commit the approved record does not carry is still drift", async () => {
+  const root = await forkedBranch()
+  await commitFiles(root, "declare a touch", { [RECORD]: "declared\n" })
+  expect(await contractDriftWarning(root, "plan", PLAN)).toContain(
+    "declare a touch (changed: no file outside the plan record)",
+  )
+})
+
+test("a record-only commit is not drift once the approved record carries its change", async () => {
+  const root = await forkedBranch()
+  await commitFiles(root, "declare a touch", { [RECORD]: "declared\n" })
+  await gitOk(root, ["checkout", "-q", "plan"])
+  await commitFiles(root, "publish the touch", { [RECORD]: "declared\n" })
+  await gitOk(root, ["checkout", "-q", "task"])
+  await gitOk(root, ["merge", "-q", "--no-edit", "plan"])
+  expect(await contractDriftWarning(root, "plan", PLAN)).toBeUndefined()
+})
+
+test("work committed with a record change stays drift after the approved record carries the change", async () => {
+  const root = await forkedBranch()
+  await commitFiles(root, "relax the bound", { [RECORD]: "relaxed\n", "proof.ts": "weaker\n" })
+  await commitFiles(root, "declare a touch", { [RECORD]: "declared\n" })
+  await gitOk(root, ["checkout", "-q", "plan"])
+  await commitFiles(root, "publish the touch", { [RECORD]: "declared\n" })
+  await gitOk(root, ["checkout", "-q", "task"])
+  await gitOk(root, ["merge", "-q", "--no-edit", "plan"])
+  const warning = await contractDriftWarning(root, "plan", PLAN)
+  expect(warning).toContain("relax the bound (changed: proof.ts)")
+  expect(warning).not.toContain("declare a touch")
+})
