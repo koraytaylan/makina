@@ -50,7 +50,7 @@ async function amendTaskPlan(state: TaskDriveState, evidence: string): Promise<T
     return terminalTaskProgress(
       await failTask(
         context,
-        `Plan amendment not applied: ${result.blocked}; authorized stopped-run repair is required if the approved contract must change.\n${evidence}\n${failureHistoryPacket(tstate)}`,
+        `Plan amendment not applied: ${result.blocked}; authorized stopped-run repair is required if the approved contract must change.\n${evidence}`,
       ),
     )
   }

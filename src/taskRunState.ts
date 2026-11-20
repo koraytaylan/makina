@@ -1,6 +1,7 @@
 /** Shared task drive state, stage announcements, terminal progress and packets the task stage modules build on. */
 
 import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import { assertOwnedBranchCheckout } from "./factoryContext.ts"
 import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -127,14 +128,33 @@ function failureConsultation({ consultation }: DeveloperFailure): string {
   return `\nArchitect consultation:\n${consultation}`
 }
 
+/** The newest failed attempts a role packet quotes in full; an older one is counted, not quoted. */
+const MAX_FAILURE_HISTORY_ENTRIES = 6
+
+/**
+ * The task's failed attempts for a role's packet: the newest {@link MAX_FAILURE_HISTORY_ENTRIES}
+ * in full under their own numbers, the older ones counted. A task that failed through many repairs
+ * otherwise hands every role every report since its first attempt.
+ */
 function failureHistoryPacket(tstate: TaskCheckpoint): string {
   const failures = tstate.developerFailures ?? []
   if (failures.length === 0) {
     return ""
   }
+  const older = Math.max(0, failures.length - MAX_FAILURE_HISTORY_ENTRIES)
+  let omitted = ""
+  if (older > 0) {
+    omitted = `\n${countOf(older, "earlier failure")} of this task are not quoted; the newest follow.`
+  }
   return `# Failed implementation history
-The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
-${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}${failureConsultation(failure)}`).join("\n\n")}`
+The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.${omitted}
+${failures
+  .slice(older)
+  .map(
+    (failure, index) =>
+      `## Failure ${older + index + 1} (${failure.stage})\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}${failureConsultation(failure)}`,
+  )
+  .join("\n\n")}`
 }
 
 /**
@@ -156,6 +176,7 @@ export type { StageAdvance, TaskDriveState, TaskLandingRun }
 export {
   assertOwnedTaskBranch,
   failureHistoryPacket,
+  MAX_FAILURE_HISTORY_ENTRIES,
   rethrowIfStopping,
   TaskTerminalError,
   taskProgress,

@@ -179,13 +179,10 @@ async function collectFailureDiagnosis(
 /** Fail the task instead of starting an architect that would see nothing new. */
 async function failStalledTask(state: TaskDriveState, evidence: string): Promise<TaskProgress> {
   const { context } = state
-  const { deps, tstate, checkpoint } = context
+  const { deps, checkpoint } = context
   await saveCheckpoint(deps.root, checkpoint)
   return terminalTaskProgress(
-    await failTask(
-      context,
-      `No further architect was started: ${evidence}\n${failureHistoryPacket(tstate)}`,
-    ),
+    await failTask(context, `No further architect was started: ${evidence}`),
   )
 }
 
@@ -280,7 +277,7 @@ async function retryArchitect(
   return terminalTaskProgress(
     await failTask(
       context,
-      `Architect takeover failed at ${stage}: ${openClasses(tstate)}\n${evidence}\n${failureHistoryPacket(tstate)}`,
+      `Architect takeover failed at ${stage}: ${openClasses(tstate)}\n${evidence}`,
     ),
   )
 }
@@ -309,10 +306,7 @@ async function retryAssignedArchitect(
     // Make the spent budget durable before the failure record is written.
     await saveCheckpoint(deps.root, checkpoint)
     return terminalTaskProgress(
-      await failTask(
-        context,
-        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate)}`,
-      ),
+      await failTask(context, `Assigned architect retry budget exhausted:\n${evidence}`),
     )
   }
   await returnToArchitect(state)

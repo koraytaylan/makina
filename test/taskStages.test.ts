@@ -4,7 +4,7 @@ import type { TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { configuredModelIssue } from "../src/feasibilityModels.ts"
 import type { TaskDriver, TaskProgress } from "../src/taskDriveTypes.ts"
-import { failureHistoryPacket } from "../src/taskRunState.ts"
+import { failureHistoryPacket, MAX_FAILURE_HISTORY_ENTRIES } from "../src/taskRunState.ts"
 import { driveHostStages } from "../src/taskStages.ts"
 import { neutralView } from "./neutralSession.ts"
 
@@ -88,4 +88,19 @@ test("the failure history quotes each worker's report and never an old checkpoin
   expect(packet).toContain("## Failure 1 (gate)\nWorker report and diagnosis:\nreport\n")
   expect(packet).not.toContain("Orchestrator instructions")
   expect(failureHistoryPacket(history({ instructions: "focus" }))).toBe(packet)
+})
+
+test("the failure history quotes only the newest failures under their own numbers and counts the older", () => {
+  const older = 2
+  const developerFailures = Array.from(
+    { length: MAX_FAILURE_HISTORY_ENTRIES + older },
+    (_, index) => ({ stage: "gate", report: `report ${index + 1}`, evidence: "evidence" }),
+  )
+  const packet = failureHistoryPacket({ developerFailures } as unknown as TaskCheckpoint)
+  expect(packet).toContain("2 earlier failures of this task are not quoted")
+  expect(packet).not.toContain("report 2\n")
+  expect(packet).toContain(
+    `## Failure ${older + 1} (gate)\nWorker report and diagnosis:\nreport 3\n`,
+  )
+  expect(packet).toContain(`## Failure ${MAX_FAILURE_HISTORY_ENTRIES + older} (gate)`)
 })
