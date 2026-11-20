@@ -835,9 +835,11 @@ saved base, so a run that holds several in-run amendments and an untouched
 published record recovers and resumes without a repair having to copy them
 into it. Superseding never silently reverts the
 amendment: a record file the amendment changed that the repair left as the saved
-base had it is refused by name, so the repair carries it (with its
-`AUTHORIZATION.md` entry) into the published record; the repair architect is
-told so before its first pass. A recovery failure returns the repair to an
+base had it is carried into the published record by the host itself, in one
+commit on the base branch that holds only those files (each with the
+amendment's requirements and the published record's own status fields) and
+that the recovery report names. Only a file the amendment deleted is refused
+by name, for the repair to settle. A recovery failure returns the repair to an
 architect pass with the host's reason, before any reviewer starts.
 When a repair of a plan is accepted, the host also lifts the stop marker an
 exhausted automatic repair left on it, so a later load can adopt the run again;

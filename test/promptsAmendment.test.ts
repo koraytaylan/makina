@@ -32,11 +32,12 @@ test("task plan amendment packets carry the blocker evidence and the preserved i
   expect(packet).toEndWith("Plan contract blocker: the bound contradicts the frozen frame")
 })
 
-test("repair agents are told up front to carry a saved run's in-run amendments into a record they change", () => {
+test("repair agents are told the host carries a saved run's untouched in-run amendments, and what replaces one", () => {
   const packet = repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })
   expect(packet).toContain(
-    "carry every record file those amendments changed, with their AUTHORIZATION.md entries, into the published record in the same pass",
+    "The host's recovery carries each amended record file you leave untouched into the published record itself",
   )
+  expect(packet).toContain("your version replaces the amended one whole")
 })
 
 test("whoever writes a task's checks is told a check must be passable within the task's touches", () => {

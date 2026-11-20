@@ -20,6 +20,7 @@ import {
   requirePublishedPlan,
 } from "./planPaths.ts"
 import { planRecordChanges } from "./planRecord.ts"
+import { carryUntouchedAmendment } from "./recoverCarry.ts"
 import {
   assertNoGitOperation,
   checkoutCurrent,
@@ -102,21 +103,25 @@ async function refreshAmendmentBudgets(root: string, checkpoint: Checkpoint): Pr
 /**
  * Drop the run's in-run amendment pointer when a repair changed the published
  * plan record after it, so recovery refreshes records from that repaired
- * record; returns whether it did. Without the repair option the drift still
- * refuses in {@link recoveryContext}.
- * @throws {Error} A `refused:` error naming every record file the amendment
- *   changed that the repaired record left as the saved base had it, since
- *   superseding would silently revert those files.
+ * record. A record file the amendment changed that the repair left as the
+ * saved base had it would be reverted by that, so the host first commits its
+ * amended text into the published record itself; that commit stays when a
+ * later step of the recovery refuses, and the next recovery finds it carried.
+ * Without the repair option the drift still refuses in {@link recoveryContext}.
+ * @returns The base to recover onto, whether the amendment was superseded, and the files carried.
+ * @throws {Error} A `refused:` error naming the files when the amendment
+ *   deleted one of them, which the host does not carry.
  */
 async function supersedeAmendmentForRepair(
   root: string,
   checkpoint: Checkpoint,
   bases: { saved: string; current: string },
   options: RecoveryOptions,
-): Promise<boolean> {
+): Promise<{ base: string; superseded: boolean; carried: string[] }> {
   const approved = checkpoint.planApproved
+  const kept = { base: bases.current, superseded: false, carried: [] }
   if (!(options.repairSupersedesAmendment && approved)) {
-    return false
+    return kept
   }
   const drift = await amendmentDrift(
     root,
@@ -125,18 +130,23 @@ async function supersedeAmendmentForRepair(
     bases.current,
   )
   if (drift.length === 0) {
-    return false
+    return kept
   }
-  const dropped = await droppedAmendmentPaths(root, checkpoint.planDir, approved, bases)
-  if (dropped.length > 0) {
-    throw new Error(
-      asRefusal(
-        `the repaired published plan record would revert the run's in-run amendment ${shortOid(approved)} of ${dropped.join(", ")}, which the repair left unchanged; carry each amended file, with its ${PLAN_AUTHORIZATION_RECORD} entry, into the published record before recovery`,
-      ),
-    )
+  const carried = await droppedAmendmentPaths(root, checkpoint.planDir, approved, bases)
+  let base = bases.current
+  if (carried.length > 0) {
+    const head = await carryUntouchedAmendment(root, checkpoint.planDir, approved, carried)
+    if (head === undefined) {
+      throw new Error(
+        asRefusal(
+          `the repaired published plan record would revert the run's in-run amendment ${shortOid(approved)} of ${carried.join(", ")}, which the repair left unchanged and the host cannot carry because the amendment deleted a file; carry each amended file, with its ${PLAN_AUTHORIZATION_RECORD} entry, into the published record before recovery`,
+        ),
+      )
+    }
+    base = head
   }
   checkpoint.planApproved = undefined
-  return true
+  return { base, superseded: true, carried }
 }
 
 /**
@@ -218,6 +228,20 @@ async function assertRecoverableBase(
   return base
 }
 
+/** What a recovery reports of the run's in-run amendment: the files carried, then the supersession. */
+function amendmentNotes(superseded: boolean, carried: readonly string[]): string[] {
+  const notes: string[] = []
+  if (carried.length > 0) {
+    notes.push(
+      `the host carried the run's in-run amendment of ${carried.join(", ")} into the published record`,
+    )
+  }
+  if (superseded) {
+    notes.push("the repaired published plan record superseded the run's in-run amendment")
+  }
+  return notes
+}
+
 /**
  * Advance every owned checkout onto the current base under the run lock. The
  * `recovery-<uuid>.json` backup is deliberately kept: it is the pre-recovery
@@ -232,25 +256,22 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   if (!recoverablePhase(checkpoint)) {
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
-  const base = await assertRecoverableBase(root, plan, checkpoint)
+  const head = await assertRecoverableBase(root, plan, checkpoint)
   const saved = structuredClone(checkpoint)
-  const baseMoved = checkpoint.base !== base
-  await assertAmendmentOnDeletedBase(root, checkpoint, base, options)
-  const rewritten = await reanchorRewrittenRun(root, plan, checkpoint, { head: base, ...options })
-  const superseded = await supersedeAmendmentForRepair(
+  const baseMoved = checkpoint.base !== head
+  await assertAmendmentOnDeletedBase(root, checkpoint, head, options)
+  const rewritten = await reanchorRewrittenRun(root, plan, checkpoint, { head, ...options })
+  const { base, superseded, carried } = await supersedeAmendmentForRepair(
     root,
     checkpoint,
-    { saved: saved.base, current: base },
+    { saved: saved.base, current: head },
     options,
   )
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "recover",
   })
-  if (superseded) {
-    actions.unshift("the repaired published plan record superseded the run's in-run amendment")
-  }
-  actions.unshift(...rewritten.notes)
+  actions.unshift(...rewritten.notes, ...amendmentNotes(superseded, carried))
   const mutations = actions.map((action) => `; ${action}`).join("")
   if (
     !(superseded || rewritten.changed || baseMoved) &&
