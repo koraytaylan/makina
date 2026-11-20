@@ -134,6 +134,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     (record.reviewLedger === undefined ||
       (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
     optionalCount(record.reviewRecoveries) &&
+    optionalCount(record.minorCorrections) &&
     optionalOid(record.reviewRejectedHead) &&
     (record.reviewRejectedWhole === undefined || typeof record.reviewRejectedWhole === "boolean") &&
     isOptionalString(record.failureReason) &&

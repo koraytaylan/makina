@@ -449,6 +449,10 @@ reviewers must check these manually:
   checkpointed budget of `caps.gate_corrections` per run, which a repair gives
   back; a timeout, a failed setup, a refused fix and a host-detected violation
   are never corrected, and a spent budget fails the plan to its repair.
+- A review round that leaves only minor findings still rejects, and its
+  findings are fixed before any acceptance, but the correction it buys spends
+  none of the task's retry budget, at most twice per attempt of the task; a
+  finding with no severity blocks as major.
 - When an architect stands by work the review rejected and the plan amendment
   architect leaves the approved record unchanged, the same work goes once to
   fresh gates and a fresh, independent review of the whole change; its

@@ -108,6 +108,11 @@ export interface TaskCheckpoint {
   architectCorrections?: number
   /** Architect consultations that found a viable developer path; reset only by an explicit retry of the failed task. */
   consultations?: number
+  /**
+   * Corrections granted outside the retry budget because every open review finding was minor;
+   * reset only by an explicit retry of the failed task.
+   */
+  minorCorrections?: number
   /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */
   amendmentAttempts?: number
   /**

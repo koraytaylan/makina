@@ -2,7 +2,6 @@
 
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
-import { countOf } from "./countText.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
@@ -17,6 +16,7 @@ import {
   recordConsultation,
   retryAfterConsultation,
 } from "./taskFailureConsult.ts"
+import { openClasses } from "./taskReviewLedger.ts"
 import {
   failureHistoryPacket,
   rethrowIfStopping,
@@ -107,7 +107,7 @@ async function escalateTaskBlocker(
     if (stalled) {
       return failStalledTask(state, evidence)
     }
-    return retryArchitect(state, stage, evidence)
+    return retryArchitect(state, stage, evidence, 1)
   }
   if (consult && consultationAvailable(context)) {
     await announceTaskStep(
@@ -191,11 +191,12 @@ function returnToArchitect(state: TaskDriveState): Promise<void> {
   return enterTaskStage(state, "architect", { keepSession: state.reviewCorrection !== undefined })
 }
 
-/** Retire the failed worker, persist its complete diagnostics, and enforce a shared task retry budget. */
+/** Retire the failed worker, persist its diagnostics and enforce the shared retry budget, which an `unbudgeted` retry (bounded by its caller) does not spend. */
 async function retryTaskImplementation(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
+  { unbudgeted = false }: { unbudgeted?: boolean } = {},
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate } = context
@@ -211,10 +212,11 @@ async function retryTaskImplementation(
     })
   }
   recordDeveloperFailure(tstate, stage, evidence)
+  const spent = Number(!unbudgeted)
   if (implementationRole(context) === "architect") {
-    return retryArchitect(state, stage, evidence)
+    return retryArchitect(state, stage, evidence, spent)
   }
-  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
+  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + spent
   tstate.architectTakenOver = developerBudgetExhausted(context)
   let decision: string
   if (tstate.architectTakenOver) {
@@ -242,12 +244,13 @@ function developerBudgetExhausted(context: TaskRunContext): boolean {
 /**
  * Return an architect's already recorded failed attempt to the architect: an
  * assigned architect spends the shared retry budget, a takeover its correction
- * passes; an exhausted budget, or gates failing on a turn that changed nothing, fails the task.
+ * passes (`spent` of them: none for an unbudgeted retry); an exhausted budget, or gates failing on a turn that changed nothing, fails the task.
  */
 async function retryArchitect(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
+  spent: number,
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate, checkpoint } = context
@@ -263,10 +266,10 @@ async function retryArchitect(
     )
   }
   if (context.task.role === "architect") {
-    return retryAssignedArchitect(state, evidence)
+    return retryAssignedArchitect(state, evidence, spent)
   }
-  if ((tstate.architectCorrections ?? 0) < MAX_TAKEOVER_CORRECTIONS) {
-    tstate.architectCorrections = (tstate.architectCorrections ?? 0) + 1
+  if ((tstate.architectCorrections ?? 0) + spent <= MAX_TAKEOVER_CORRECTIONS) {
+    tstate.architectCorrections = (tstate.architectCorrections ?? 0) + spent
     await returnToArchitect(state)
     return taskProgress(
       state,
@@ -282,26 +285,15 @@ async function retryArchitect(
   )
 }
 
-/**
- * The defect classes the task's review has not closed, named first in the failure so the one-line
- * cause the repair reads names them rather than the checklist's preamble.
- */
-function openClasses(tstate: TaskCheckpoint): string {
-  const titles = (tstate.reviewLedger ?? []).map((finding) => finding.title)
-  if (titles.length === 0) {
-    return "no defect class is recorded"
-  }
-  return `${countOf(titles.length, "defect class")} still open: ${titles.join("; ")}`
-}
-
 /** Assigned architects retain bounded ownership across proof/review corrections, never spawning a developer. */
 async function retryAssignedArchitect(
   state: TaskDriveState,
   evidence: string,
+  spent: number,
 ): Promise<TaskProgress> {
   const { context } = state
   const { tstate, deps, checkpoint } = context
-  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
+  tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + spent
   if (developerBudgetExhausted(context)) {
     // Make the spent budget durable before the failure record is written.
     await saveCheckpoint(deps.root, checkpoint)

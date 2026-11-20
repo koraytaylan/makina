@@ -2,7 +2,7 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { writeTaskStatus } from "./factoryContext.ts"
-import { compactFindings } from "./factoryFindings.ts"
+import { blockingFindings, compactFindings } from "./factoryFindings.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
@@ -36,7 +36,7 @@ import {
   taskStage,
 } from "./taskRunState.ts"
 import { implementationRole, implementationWork } from "./taskWorker.ts"
-import type { Verdict } from "./types.ts"
+import type { Finding, Verdict } from "./types.ts"
 
 async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   let review: TaskReview
@@ -96,7 +96,29 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
     // The live architect holds the context, and a report-only diagnosis would forbid it to edit.
     state.reviewCorrection = evidence
   }
-  return retryTaskImplementation(state, "review", evidence)
+  return retryTaskImplementation(state, "review", evidence, minorCorrection(context, ledger))
+}
+
+/** Corrections a task may be granted outside its retry budget for rounds that left only minor findings. */
+const MAX_MINOR_CORRECTIONS = 2
+
+/**
+ * Whether this rejection's correction spends none of the task's retry budget: every class still
+ * open is minor, and the task has such corrections left. The work is still rejected and fixed, and
+ * only a later round with no finding accepts it; a task is just not failed, and its whole run sent
+ * to a repair, over a remark its reviewers themselves ranked below a defect.
+ */
+function minorCorrection(context: TaskRunContext, ledger: Finding[]): { unbudgeted: boolean } {
+  const { tstate, deps, task } = context
+  const granted = tstate.minorCorrections ?? 0
+  if (blockingFindings(ledger).length > 0 || granted >= MAX_MINOR_CORRECTIONS) {
+    return { unbudgeted: false }
+  }
+  tstate.minorCorrections = granted + 1
+  deps.log(
+    `task ${task.id}: only minor findings are open, so this correction spends no retry (${tstate.minorCorrections}/${MAX_MINOR_CORRECTIONS})`,
+  )
+  return { unbudgeted: true }
 }
 
 /**

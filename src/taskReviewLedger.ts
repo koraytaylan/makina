@@ -1,4 +1,6 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
+import type { TaskCheckpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
@@ -249,11 +251,24 @@ function rejectionChecklist(open: readonly Finding[]): string {
   ].join("\n")
 }
 
+/**
+ * The defect classes the task's review has not closed, named first in the failure so the one-line
+ * cause the repair reads names them rather than the checklist's preamble.
+ */
+function openClasses(tstate: Pick<TaskCheckpoint, "reviewLedger">): string {
+  const titles = (tstate.reviewLedger ?? []).map((finding) => finding.title)
+  if (titles.length === 0) {
+    return "no defect class is recorded"
+  }
+  return `${countOf(titles.length, "defect class")} still open: ${titles.join("; ")}`
+}
+
 export type { LedgerChanges, OpenLedger }
 export {
   advanceLedger,
   CONTRACT_CHANGED_NOTE,
   DEFECT_CLASS_RULE,
+  openClasses,
   openLedger,
   rejectionChecklist,
   reviewLedgerSection,

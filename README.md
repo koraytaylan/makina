@@ -1691,6 +1691,10 @@ and may not even be callable).
   Acceptance requires an empty findings list; every unresolved finding, even
   minor, means rejection. If a reviewer labels findings `ACCEPT`, the host
   treats the reply as `REJECT` and preserves those findings for the fix pass.
+  A round that leaves only minor findings is fixed like any other, but its
+  correction spends none of the task's retry budget, at most twice per attempt
+  of the task, so a task is not failed, and its run sent to a repair, over a
+  remark the reviewers ranked below a defect.
 - **Conflict replay**: a landing that conflicts with the plan branch is
   replayed into the task worktree and sent back to the implementer; each
   landing attempt, including every conflict replay, spends one of the task's 9
