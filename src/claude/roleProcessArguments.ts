@@ -3,6 +3,7 @@
  */
 
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
+import { ROLE_TOOL_GUIDANCE } from "./roleRules.ts"
 import { ROLE_PERMISSION_MODE } from "./roleSession.ts"
 import { ROLE_SHELL_GUIDANCE } from "./roleShellJobs.ts"
 
@@ -30,7 +31,7 @@ function roleArguments(
     "--permission-mode",
     ROLE_PERMISSION_MODE,
     "--append-system-prompt",
-    ROLE_SHELL_GUIDANCE,
+    `${ROLE_SHELL_GUIDANCE}\n\n${ROLE_TOOL_GUIDANCE}`,
   ]
   if (flags.allowedTools.length > 0) {
     args.push(`--allowedTools=${flags.allowedTools.join(",")}`)

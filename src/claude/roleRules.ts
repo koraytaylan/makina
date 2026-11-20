@@ -43,6 +43,17 @@ const BUILT_IN_TOOLS: readonly string[] = BUILT_IN_TOOL_NAMES.split(" ")
 /** Tools every role may use whatever its rules say: they only load other tool definitions. */
 const ALWAYS_ALLOWED_TOOLS: readonly string[] = ["ToolSearch"]
 
+/**
+ * What every Claude Code role is told about the host tools its packet names, in its system prompt:
+ * Claude Code may list an MCP tool by name only until ToolSearch loads it, and a role that takes
+ * such a tool for missing reports that the host's gates could not be run.
+ */
+const ROLE_TOOL_GUIDANCE =
+  "The host tools your packet names, such as verify, are MCP tools: each one's full name ends in the name the packet " +
+  "uses. A host tool that is not among your loaded tools is deferred, not missing: load it with ToolSearch, naming " +
+  "it in the query, then call it. Never report a host tool as unavailable, or skip the check it runs, before " +
+  "ToolSearch has failed to find it."
+
 /** The tool that starts a subagent, as a role process knows it. */
 const TASK_TOOL = "Task"
 
@@ -305,6 +316,7 @@ export {
   parseRules,
   permittedTools,
   ROLE_AGENT_TOOL_PREFIX,
+  ROLE_TOOL_GUIDANCE,
   type RoleRulesFile,
   rulesFileDigest,
   ruleVerdict,

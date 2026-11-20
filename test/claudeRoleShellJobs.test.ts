@@ -6,6 +6,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { roleSystemPrompt } from "../src/claude/roleAgentSpec.ts"
 import { roleArguments } from "../src/claude/roleProcessArguments.ts"
+import { ROLE_TOOL_GUIDANCE } from "../src/claude/roleRules.ts"
 import {
   MAX_KEPT_SHELL_JOBS,
   ROLE_SHELL_GUIDANCE,
@@ -103,9 +104,8 @@ test("a role's shell record lies beside its TMPDIR, and a role with no TMPDIR ke
   expect(shellJobsDirectory({ [TMPDIR_KEY]: "" })).toBeUndefined()
 })
 
-test("both role runtimes are told how to see and stop their own shell jobs", () => {
-  expect(roleSystemPrompt(undefined)).toContain(ROLE_SHELL_GUIDANCE)
-  expect(roleSystemPrompt("Be brief.")).toContain(ROLE_SHELL_GUIDANCE)
+/** The system prompt a role process's command line appends. */
+function appendedSystemPrompt(): string | undefined {
   const spec = {
     sessionId: "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10",
     pin: { model: "haiku", effort: "low" },
@@ -114,7 +114,19 @@ test("both role runtimes are told how to see and stop their own shell jobs", () 
     typeof roleArguments
   >[1]
   const args = roleArguments(spec, flags, "/state/mcp.json", false)
-  expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(ROLE_SHELL_GUIDANCE)
+  return args[args.indexOf("--append-system-prompt") + 1]
+}
+
+test("both role runtimes are told how to see and stop their own shell jobs", () => {
+  expect(roleSystemPrompt(undefined)).toContain(ROLE_SHELL_GUIDANCE)
+  expect(roleSystemPrompt("Be brief.")).toContain(ROLE_SHELL_GUIDANCE)
+  expect(appendedSystemPrompt()).toContain(ROLE_SHELL_GUIDANCE)
+})
+
+test("both role runtimes are told to load a deferred host tool before reporting it missing", () => {
+  expect(ROLE_TOOL_GUIDANCE).toContain("load it with ToolSearch")
+  expect(roleSystemPrompt(undefined)).toContain(ROLE_TOOL_GUIDANCE)
+  expect(appendedSystemPrompt()).toContain(ROLE_TOOL_GUIDANCE)
 })
 
 describe.skipIf(!BUBBLEWRAP)("a recorded command under bubblewrap", () => {
