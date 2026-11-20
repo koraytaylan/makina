@@ -43,6 +43,47 @@ test("recovery honours an approved amendment made after tasks landed", async () 
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
 
+/** Two in-run amendments on the saved run's plan branch, the later one recorded as approved. */
+async function twiceAmended() {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  await commitAll(h.path, "chore: fixture")
+  await writeFile(join(h.path, REL, "NOTES.md"), "# A second amendment\n")
+  const amendment = await commitAll(h.path, "chore: fixture")
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  return { h, amendment }
+}
+
+test("recovery honours a second in-run amendment when the published record never changed", async () => {
+  const { h, amendment } = await twiceAmended()
+  await writeFile(join(h.root, "base.ts"), "advance the base\n")
+  const published = await commitAll(h.root, "chore: fixture")
+  expect(await recoverFactoryRun(h.root, "4")).toContain(`Recovered ${SLUG} at ${published}`)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+  expect(await readFile(join(h.path, REL, "NOTES.md"), "utf8")).toBe("# A second amendment\n")
+  expect((await loadCheckpoint(h.root, SLUG))?.planApproved).toBe(amendment)
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("a repair that left the published record alone keeps a run's two in-run amendments", async () => {
+  const { h, amendment } = await twiceAmended()
+  await writeFile(join(h.root, "base.ts"), "a repair outside the plan record\n")
+  const repaired = await commitAll(h.root, "chore: fixture")
+  expect(await recoverRepairedRun(h.root, SLUG)).toContain(`Recovered ${SLUG} at ${repaired}`)
+  expect((await loadCheckpoint(h.root, SLUG))?.planApproved).toBe(amendment)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+})
+
+test("a published record that drifted under two in-run amendments is still refused", async () => {
+  const { h } = await twiceAmended()
+  await writeFile(join(h.root, REL, "SCOPE.md"), "# Unapproved published scope\n")
+  await commitAll(h.root, "chore: fixture")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    "published plan record changed after the approved amendment",
+  )
+})
+
 test("recovery refuses a published plan record that drifted after the approved amendment", async () => {
   const h = await completedFixture()
   await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")

@@ -29,7 +29,7 @@ import {
 } from "./recoverOwnership.ts"
 import { commitVanished, reanchorRewrittenRun } from "./recoverRewritten.ts"
 import { recoveryCheckouts } from "./recoveryCheckouts.ts"
-import { amendmentDrift } from "./recoveryTree.ts"
+import { amendmentDrift, assertNoAmendmentDrift } from "./recoveryTree.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
@@ -37,9 +37,10 @@ import type { Plan } from "./types.ts"
 /** How a baseline recovery treats an in-run amendment the published record has since changed. */
 interface RecoveryOptions {
   /**
-   * Set only by a host-driven stopped-run repair, whose independently reviewed
-   * published record then supersedes the run's earlier in-run amendment instead
-   * of refusing as drift.
+   * Set only inside a stopped-run repair, by the host after a pass or by the pass's
+   * own architect through the repair tool: the repair's published record, which an
+   * independent review then judges, supersedes the run's earlier in-run amendment
+   * instead of refusing as drift.
    */
   repairSupersedesAmendment?: boolean
 }
@@ -117,7 +118,13 @@ async function supersedeAmendmentForRepair(
   if (!(options.repairSupersedesAmendment && approved)) {
     return false
   }
-  if ((await amendmentDrift(root, checkpoint, approved, bases.current)).length === 0) {
+  const drift = await amendmentDrift(
+    root,
+    checkpoint,
+    { approved, saved: bases.saved },
+    bases.current,
+  )
+  if (drift.length === 0) {
     return false
   }
   const dropped = await droppedAmendmentPaths(root, checkpoint.planDir, approved, bases)
@@ -130,6 +137,27 @@ async function supersedeAmendmentForRepair(
   }
   checkpoint.planApproved = undefined
   return true
+}
+
+/**
+ * Judge an in-run amendment before a history rewrite's deleted saved base is re-pinned to `head`:
+ * afterwards the published record would be its own reference. A repair supersedes instead.
+ */
+async function assertAmendmentOnDeletedBase(
+  root: string,
+  checkpoint: Checkpoint,
+  head: string,
+  options: RecoveryOptions,
+): Promise<void> {
+  const { base: saved, planApproved: approved } = checkpoint
+  if (
+    approved &&
+    !options.repairSupersedesAmendment &&
+    (await commitVanished(root, saved)) &&
+    !(await commitVanished(root, approved))
+  ) {
+    await assertNoAmendmentDrift(root, checkpoint, { approved, saved }, head)
+  }
 }
 
 /**
@@ -207,6 +235,7 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   const base = await assertRecoverableBase(root, plan, checkpoint)
   const saved = structuredClone(checkpoint)
   const baseMoved = checkpoint.base !== base
+  await assertAmendmentOnDeletedBase(root, checkpoint, base, options)
   const rewritten = await reanchorRewrittenRun(root, plan, checkpoint, { head: base, ...options })
   const superseded = await supersedeAmendmentForRepair(
     root,

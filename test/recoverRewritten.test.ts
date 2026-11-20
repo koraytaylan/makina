@@ -184,3 +184,18 @@ test("only a repair supersedes an in-run amendment whose approved revision was d
   expect(saved?.base).toBe(h.published)
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
+
+test("an in-run amendment is judged against its own parent when the saved base was deleted", async () => {
+  const h = await fixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  h.checkpoint.planApproved = await commitAll(h.path, "chore: fixture")
+  h.checkpoint.base = VANISHED_BASE
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, REL, "SCOPE.md"), "# Unapproved published scope\n")
+  await commitAll(h.root, "chore: fixture")
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
+    "published plan record changed after the approved amendment",
+  )
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+})

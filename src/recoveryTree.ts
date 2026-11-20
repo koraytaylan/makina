@@ -2,7 +2,7 @@
 
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { gitOk, gitOkWithInput } from "./git.ts"
-import { revParse } from "./gitRepository.ts"
+import { resolveRevision, revParse } from "./gitRepository.ts"
 import {
   commitTree,
   mergeTree,
@@ -45,14 +45,45 @@ const TREE_MODE = "040000"
 const BLOB_MODE = "100644"
 const EXECUTABLE_BLOB_MODE = "100755"
 
-/** How the published plan record at `base` differs from the record the in-run amendment `approved` was made on. */
-function amendmentDrift(
+/**
+ * How the published plan record at `base` differs from the published record the run's in-run
+ * amendments were made on: the record at the run's saved base, which no recovery moves while the
+ * published record differs from it. The amendment's own parent is that record only for a run's
+ * first amendment, since a later one is committed on the earlier ones, so it stands in only when
+ * a history rewrite deleted the saved base.
+ */
+async function amendmentDrift(
   root: string,
-  checkpoint: Checkpoint,
-  approved: string,
+  checkpoint: Pick<Checkpoint, "planDir">,
+  revisions: { approved: string; saved: string },
   base: string,
 ): Promise<string[]> {
-  return planRecordIntegrityIssues(root, checkpoint.planDir, base, `${approved}^`)
+  const { approved, saved } = revisions
+  let amendedFrom = saved
+  if ((await resolveRevision(root, `${saved}^{commit}`)) === undefined) {
+    amendedFrom = `${approved}^`
+  }
+  return planRecordIntegrityIssues(root, checkpoint.planDir, base, amendedFrom)
+}
+
+/**
+ * Refuse a recovery onto `base` when the published plan record there is not the one the run's
+ * in-run amendment `approved` stands on: refreshing records from the amendment would silently
+ * drop whatever changed the published record.
+ * @throws {Error} A `refused:` error naming every drifted record path.
+ */
+async function assertNoAmendmentDrift(
+  root: string,
+  checkpoint: Pick<Checkpoint, "planDir">,
+  revisions: { approved: string; saved: string },
+  base: string,
+): Promise<void> {
+  const drift = await amendmentDrift(root, checkpoint, revisions, base)
+  if (drift.length > 0) {
+    throw new Error(
+      `refused: published plan record changed after the approved amendment; reconcile it before recovery: ${drift.join("; ")}`,
+    )
+  }
 }
 
 /**
@@ -70,12 +101,12 @@ async function recoveryContext(
   // authorized amendment supplies a later approved revision.
   const approved = checkpoint.planApproved ?? base
   if (checkpoint.planApproved) {
-    const drift = await amendmentDrift(root, checkpoint, checkpoint.planApproved, base)
-    if (drift.length > 0) {
-      throw new Error(
-        `refused: published plan record changed after the approved amendment; reconcile it before recovery: ${drift.join("; ")}`,
-      )
-    }
+    await assertNoAmendmentDrift(
+      root,
+      checkpoint,
+      { approved: checkpoint.planApproved, saved: checkpoint.base },
+      base,
+    )
   }
   const directory = planRecordDir(plan.slug)
   const recordPath = directory.split("/")
@@ -243,4 +274,4 @@ function writeTree(root: string, entries: TreeEntry[]): Promise<string> {
   return gitOkWithInput(root, ["mktree", "-z"], input.join(""))
 }
 
-export { amendmentDrift, recoveryContext, recoveryTree }
+export { amendmentDrift, assertNoAmendmentDrift, recoveryContext, recoveryTree }
