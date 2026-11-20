@@ -1,6 +1,7 @@
 /**
  * A rejected task whose architect will not change it: the host must take the rejection to that same
- * architect and then stop, with no further gates, review or architect.
+ * architect, then put the dispute to a plan amendment architect, and fail the task when that
+ * architect leaves the contract as it stands.
  */
 
 import { readFileSync } from "node:fs"
@@ -21,7 +22,12 @@ import { finishRun, openRun, type Scenario } from "./scenarios.ts"
 import type { ScriptChooser } from "./scriptedModel.ts"
 
 const TASK = "roman-numerals"
-const STALL_CAUSE = "No further architect was started"
+const AMENDMENT_ROLE = `amendment:${TASK}`
+const AMENDMENT_PACKET = `You are the host-authorized plan amendment architect for task ${TASK}.`
+const AMENDMENT_REPLY = "I made no amendment: the approved contract stands."
+const FAILURE_CAUSE =
+  "Plan amendment not applied: the architect made no authorized plan-record change"
+const DISPUTE_RULE = "when the work is defective, the contract is not."
 const REVIEW_CORRECTION = "Independent review rejected the work below."
 const REJECTION = {
   verdict: "REJECT",
@@ -32,6 +38,9 @@ const REJECTION = {
 function noProgressScripts(): ScriptChooser {
   const ordinary = roleScripts([])
   return (firstUserText) => {
+    if (firstUserText.includes(AMENDMENT_PACKET)) {
+      return { role: AMENDMENT_ROLE, steps: [], reply: AMENDMENT_REPLY }
+    }
     const developer = DEVELOPER_PACKET.exec(firstUserText)?.[1]
     if (developer !== undefined && taskOf(developer) === TASK) {
       return { role: `developer:${TASK}`, steps: [], reply: fenced(DEVELOPER_FAILURE) }
@@ -68,18 +77,25 @@ const rejectedWorkResubmitted: Scenario = async (root) => {
   const { repo } = session
   await finishRun(open)
   const failures: string[] = []
-  if (!failureReason(repo).includes(STALL_CAUSE)) {
-    failures.push(`the task did not stop on its stall: ${failureReason(repo)}`)
+  if (!failureReason(repo).includes(FAILURE_CAUSE)) {
+    failures.push(`the task did not fail on its refused dispute: ${failureReason(repo)}`)
   }
-  for (const role of [`architect:${TASK}`, `reviewer:${TASK}`]) {
-    const starts = model.starts.get(role) ?? 0
-    if (starts !== 1) {
-      failures.push(`${role} started ${starts} times, not once`)
-    }
+  const starts = model.starts.get(`architect:${TASK}`) ?? 0
+  if (starts !== 1) {
+    failures.push(`architect:${TASK} started ${starts} times, not once`)
   }
-  const told = model.lastTexts.filter(({ role }) => role === `architect:${TASK}`)
-  if (!told.some(({ text }) => text.includes(REVIEW_CORRECTION))) {
+  const told = (role: string, words: string) =>
+    model.lastTexts.some((entry) => entry.role === role && entry.text.includes(words))
+  if (!told(`architect:${TASK}`, REVIEW_CORRECTION)) {
     failures.push("the architect's own conversation never received the review's findings")
+  }
+  // The role exists only for the amendment packet, so its start is the dispute reaching it.
+  const amendments = model.starts.get(AMENDMENT_ROLE) ?? 0
+  if (amendments !== 1) {
+    failures.push(`the plan amendment architect started ${amendments} times, not once`)
+  }
+  if (!failureReason(repo).includes(DISPUTE_RULE)) {
+    failures.push("the saved failure does not carry the dispute the amendment architect judged")
   }
   return failures
 }
