@@ -18,9 +18,26 @@ function ledgerEntryId(index: number): string {
   return `L${index + 1}`
 }
 
+/** What separates the ids of a finding that restates several open entries: commas and spaces. */
+const RESTATED_ID_SEPARATOR = /[\s,]+/u
+
+/** The open entries a finding restates, in the order it names them; an id that names none is dropped. */
+function restatedEntries(finding: Finding, ids: ReadonlySet<string>): string[] {
+  return (finding.restates ?? "").split(RESTATED_ID_SEPARATOR).filter((id) => ids.has(id))
+}
+
+/** Folds a further report of a class into the entry that already holds it, keeping every site named. */
+function foldRestatement(entry: Finding, finding: Finding): Finding {
+  const notes = [entry.note, finding.note].filter((note) => note !== undefined)
+  return { ...entry, ...(notes.length > 0 && { note: notes.join("\n") }) }
+}
+
 /**
  * The ledger after a verdict. A finding that names the open entry it restates, by `restates`,
  * replaces that entry in place, so a class reworded or re-sited is one entry rather than a copy.
+ * A finding that restates several entries replaces the first and closes the others into it, and
+ * a further finding restating an entry already replaced this round is folded into that entry,
+ * so several reviewers of one round restating one class leave one entry.
  * An entry is retired only by its id in `resolved`, so a class the reviewer did not judge resolved
  * stays open and is judged again, unless a finding restates it. Every other finding is a class
  * matched by title or appended as a new one. Stored findings drop `restates`, because an id names
@@ -32,13 +49,19 @@ function advanceLedger(
 ): Finding[] {
   const ids = new Set(ledger.map((_entry, index) => ledgerEntryId(index)))
   const restated = new Map<string, Finding>()
+  const merged = new Set<string>()
   const fresh: Finding[] = []
   for (const finding of verdict.findings) {
-    const { restates, ...entry } = finding
-    if (restates !== undefined && ids.has(restates) && !restated.has(restates)) {
-      restated.set(restates, entry)
-    } else {
+    const { restates: _restates, ...entry } = finding
+    const [first, ...others] = restatedEntries(finding, ids)
+    if (first === undefined) {
       fresh.push(entry)
+    } else {
+      const held = restated.get(first)
+      restated.set(first, (held && foldRestatement(held, entry)) ?? entry)
+      for (const other of others) {
+        merged.add(other)
+      }
     }
   }
   const retired = new Set(verdict.resolved ?? [])
@@ -48,7 +71,7 @@ function advanceLedger(
     const replacement = restated.get(id)
     if (replacement !== undefined) {
       open.push(replacement)
-    } else if (!retired.has(id)) {
+    } else if (!(retired.has(id) || merged.has(id))) {
       open.push(entry)
     }
   })
@@ -132,7 +155,7 @@ Judge first whether every ledger finding is resolved at every site of its class;
 
 A ledger entry you judged resolved at every site of its class is retired: name its id in the verdict's "resolved" array, for example {"verdict": "REJECT", "findings": [], "resolved": ["L1"]}. An entry you neither retire nor raise again stays open and is judged again in the next round.
 
-A still-open class you report again, under a new title or at other sites, names the entry it restates in that finding's "restates" field, for example {"title": "...", "file": "path:line", "restates": "L1"}. The host replaces that entry with your finding, so one class stays one entry; a class reported without "restates" is a new entry, even when it is the same defect.`
+A still-open class you report again, under a new title or at other sites, names the entry it restates in that finding's "restates" field, for example {"title": "...", "file": "path:line", "restates": "L1"}. The host replaces that entry with your finding, so one class stays one entry; a class reported without "restates" is a new entry, even when it is the same defect. When several entries are one class, name them all, for example "restates": "L1, L3": your finding replaces the first and the others close into it.`
 }
 
 /** What a packet's ledger says of the task's changes since the rejected snapshot. */
@@ -170,7 +193,7 @@ function settleLaterFindings(
   const kept: Finding[] = []
   const dropped: Finding[] = []
   for (const finding of findings) {
-    const restatesOpen = finding.restates !== undefined && ids.has(finding.restates)
+    const restatesOpen = restatedEntries(finding, ids).length > 0
     const sameTitle = ledger.some((entry) => entry.title === finding.title)
     if (restatesOpen || sameTitle || atChangedCode(finding, changed)) {
       kept.push(finding)

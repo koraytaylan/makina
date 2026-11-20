@@ -62,6 +62,24 @@ test("a restates id that names no open entry is a new class", () => {
   expect(ledger[1]).not.toHaveProperty("restates")
 })
 
+test("several findings restating one entry leave one entry holding every site", () => {
+  const ledger = advanceLedger([defect("A"), defect("B")], {
+    findings: [
+      { ...defect("A in scope one"), note: "site one", restates: "L1" },
+      { ...defect("A in scope two"), note: "site two", restates: "L1" },
+    ],
+  })
+  expect(ledger.map((entry) => entry.title)).toEqual(["A in scope one", "B"])
+  expect(ledger[0]?.note).toBe("site one\nsite two")
+})
+
+test("a finding restating several entries replaces the first and closes the others into it", () => {
+  const ledger = advanceLedger([defect("A"), defect("B"), defect("C")], {
+    findings: [{ ...defect("A and C as one class"), restates: "L1, L3" }],
+  })
+  expect(ledger.map((entry) => entry.title)).toEqual(["A and C as one class", "B"])
+})
+
 test("the fixer's checklist names every class still open", () => {
   const checklist = rejectionChecklist([defect("A"), defect("B")])
   expect(checklist).toContain("fix every site of each defect class")
