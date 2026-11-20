@@ -321,9 +321,13 @@ contradicts another, is amended, and a requirement whose wording let the review
 demand what the record does not require is reworded without changing what it
 requires, and the same work is judged again under the
 corrected contract, by reviewers told that the contract moved after the open
-findings were raised and that a finding an amendment supersedes is retired,
-while a contract that stands fails the task (a developer's
-resubmission goes to the architect instead). An architect's `FAILED` report
+findings were raised and that a finding an amendment supersedes is retired.
+When the amendment architect leaves the contract as it stands, the review and
+the architect still disagree, so the same work goes once to fresh gates and a
+fresh review of the whole change, whose reviewers are told the findings are
+disputed and shown that architect's report as a reading to check, never a
+verdict; the same work rejected again fails the task without another amendment
+architect (a developer's resubmission goes to the architect instead). An architect's `FAILED` report
 that changed nothing, or a gate failure it left unchanged, fails the task at
 once with `No further architect was started`, because another architect would
 see the same checkout and the same evidence. A role reports

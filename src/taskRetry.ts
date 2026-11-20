@@ -102,7 +102,7 @@ async function escalateTaskBlocker(
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     if (planBlocker || disputed) {
-      return amendTaskPlan(state, evidence)
+      return amendTaskPlan(state, evidence, { disputed })
     }
     if (stalled) {
       return failStalledTask(state, evidence)

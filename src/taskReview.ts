@@ -67,6 +67,7 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
     return unusable
   }
   const verdict = roundVerdict(round)
+  state.context.tstate.reviewDispute = undefined
   if (verdict.verdict === "ACCEPT") {
     state.context.tstate.reviewLedger = undefined
     state.context.tstate.reviewRound = undefined

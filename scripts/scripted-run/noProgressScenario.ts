@@ -1,7 +1,8 @@
 /**
  * A rejected task whose architect will not change it: the host must take the rejection to that same
- * architect, then put the dispute to a plan amendment architect, and fail the task when that
- * architect leaves the contract as it stands.
+ * architect, then put the dispute to a plan amendment architect, give the work one fresh review
+ * told of that architect's ruling when it leaves the contract as it stands, and fail the task when
+ * that review rejects the same work again.
  */
 
 import { readFileSync } from "node:fs"
@@ -25,8 +26,8 @@ const TASK = "roman-numerals"
 const AMENDMENT_ROLE = `amendment:${TASK}`
 const AMENDMENT_PACKET = `You are the host-authorized plan amendment architect for task ${TASK}.`
 const AMENDMENT_REPLY = "I made no amendment: the approved contract stands."
-const FAILURE_CAUSE =
-  "Plan amendment not applied: the architect made no authorized plan-record change"
+const FAILURE_CAUSE = "Review rejected again the work its architect stands by"
+const DISPUTE_NOTE = "These findings are disputed."
 const DISPUTE_RULE = "when the work is defective, the contract is not."
 const REVIEW_CORRECTION = "Independent review rejected the work below."
 const REJECTION = {
@@ -93,6 +94,9 @@ const rejectedWorkResubmitted: Scenario = async (root) => {
   const amendments = model.starts.get(AMENDMENT_ROLE) ?? 0
   if (amendments !== 1) {
     failures.push(`the plan amendment architect started ${amendments} times, not once`)
+  }
+  if (!told(`reviewer:${TASK}`, DISPUTE_NOTE)) {
+    failures.push("no reviewer of the disputed work was told of the amendment architect's ruling")
   }
   if (!failureReason(repo).includes(DISPUTE_RULE)) {
     failures.push("the saved failure does not carry the dispute the amendment architect judged")

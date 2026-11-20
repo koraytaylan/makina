@@ -446,6 +446,13 @@ reviewers must check these manually:
   checkpointed budget of `caps.gate_corrections` per run, which a repair gives
   back; a timeout, a failed setup, a refused fix and a host-detected violation
   are never corrected, and a spent budget fails the plan to its repair.
+- When an architect stands by work the review rejected and the plan amendment
+  architect leaves the approved record unchanged, the same work goes once to
+  fresh gates and a fresh, independent review of the whole change; its
+  reviewers are told the findings are disputed and shown that architect's
+  report as a reading to check against the record, never as a verdict, and
+  only their ACCEPT with zero findings accepts the work. The same work rejected
+  again fails the task before another amendment architect is spent.
 - Parse model replies only through the shared parsers: one complete JSON object,
   the final verdict wins, a malformed or competing final payload fails closed
   (never an earlier ACCEPT), and an off-schema verdict or findings shape is

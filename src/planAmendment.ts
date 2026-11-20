@@ -11,8 +11,11 @@ import { taskPlanAmendmentPacket } from "./promptsAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
 
-/** The outcome of a task's plan-amendment escalation: the amended contract, or why none applies. */
-type TaskPlanAmendment = { plan: Plan } | { blocked: string }
+/**
+ * The outcome of a task's plan-amendment escalation: the amended contract, why none applies, or
+ * the report of an architect that judged the blocker and left the record as it stands.
+ */
+type TaskPlanAmendment = { plan: Plan } | { blocked: string } | { unchanged: string }
 
 /**
  * Escalate a task's plan-contract blocker, within the task's `taskAmendments`
@@ -85,7 +88,7 @@ async function amendPlanForTask(options: {
     await refundToolchainAmendment(deps, checkpoint, { taskId, tstate, amended: amended.plan })
     return { plan: amended.plan }
   }
-  return { blocked: noAmendmentReason(amended.report) }
+  return { unchanged: amended.report }
 }
 /** Why an escalation ended without an amendment, quoting the architect's bounded report. */
 function noAmendmentReason(report: string): string {
@@ -99,4 +102,4 @@ function noAmendmentReason(report: string): string {
 }
 
 export type { TaskPlanAmendment }
-export { amendPlanForTask }
+export { amendPlanForTask, noAmendmentReason }

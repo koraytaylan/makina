@@ -92,6 +92,13 @@ export interface TaskCheckpoint {
   reviewRejectedHead?: string
   /** Whether the snapshot the last rejected review judged was judged in full, so no range of it went unreviewed. */
   reviewRejectedWhole?: boolean
+  /**
+   * The ruling of a plan amendment architect that left the record unchanged when the implementing
+   * architect stood by work the review rejected. The next review round is told of it and clears it.
+   */
+  reviewDispute?: string
+  /** The work and contract a dispute already took to a fresh review; the same work rejected again is not disputed twice. */
+  disputedWork?: string
   /** Correction passes a takeover architect spent after failed attempts; reset only by an explicit retry of the failed task. */
   architectCorrections?: number
   /** Architect consultations that found a viable developer path; reset only by an explicit retry of the failed task. */

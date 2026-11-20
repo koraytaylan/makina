@@ -92,6 +92,8 @@ interface OpenLedger {
   rejectedHead?: string
   /** Whether the approved contract revision moved after the findings were raised, by an amendment or a repair. */
   contractChanged?: true
+  /** The ruling of the plan amendment architect that left the record unchanged in a dispute over these findings. */
+  dispute?: string
 }
 
 /**
@@ -111,7 +113,7 @@ type LedgerChanges =
  * contract revision is no longer the one the findings were raised under.
  */
 function openLedger(context: TaskRunContext, contractChanged: boolean): OpenLedger | undefined {
-  const { reviewLedger, reviewRejectedHead } = context.tstate
+  const { reviewDispute, reviewLedger, reviewRejectedHead } = context.tstate
   if (!reviewLedger?.length) {
     return undefined
   }
@@ -119,7 +121,21 @@ function openLedger(context: TaskRunContext, contractChanged: boolean): OpenLedg
     entries: reviewLedger,
     ...(reviewRejectedHead !== undefined && { rejectedHead: reviewRejectedHead }),
     ...(contractChanged && { contractChanged: true }),
+    ...(reviewDispute !== undefined && { dispute: reviewDispute }),
   }
+}
+
+/**
+ * What a ledger says when its findings are disputed: the implementing architect stood by the work
+ * and a plan amendment architect left the record unchanged. Its ruling is a reading to check
+ * against the record, never a verdict, so the reviewer still judges each finding itself.
+ */
+function disputeNote(ruling: string): string {
+  return `
+
+These findings are disputed. The implementing architect stood by the rejected work, and a plan amendment architect, asked to change the approved record, left it unchanged and reported:
+${ruling}
+That report is a reading to check, not a verdict. Read the approved plan record as it stands in this checkout and judge each finding against it yourself: retire by its id in "resolved" a finding that demands what the record does not require or that the record's own lines authorize, and keep a finding the record does require.`
 }
 
 /**
@@ -146,7 +162,7 @@ function reviewLedgerSection(ledger: OpenLedger, changes: LedgerChanges): string
     .join("\n")
   return `# Review ledger
 Earlier rounds of this task rejected snapshot ${rejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
-${entries}${(ledger.contractChanged && CONTRACT_CHANGED_NOTE) || ""}
+${entries}${(ledger.contractChanged && CONTRACT_CHANGED_NOTE) || ""}${(ledger.dispute !== undefined && disputeNote(ledger.dispute)) || ""}
 
 # Changes since the rejected snapshot
 ${ledgerChanges(rejectedHead, changes)}
