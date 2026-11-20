@@ -7,6 +7,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { CHECK_REACH_RULE } from "./promptsRules.ts"
 import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
@@ -146,6 +147,7 @@ checks and gates judge the combined plan tree once, after the last task lands. A
 repo-wide check any task can break (a formatter, a linter) therefore belongs in
 that task's checks or in a task-scoped gate, and a check a command can correct
 declares it as fix: the host runs the fix itself when the check fails.
+${CHECK_REACH_RULE}
 Reviews must reject proofs requiring forbidden worker shell access, missing setup
 ownership, and work no authorized architect can safely complete within approved scope.
 Task role defaults to developer; declare role: architect for bootstrap, initial

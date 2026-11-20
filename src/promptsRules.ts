@@ -33,6 +33,13 @@ function sharedExecutionRules(toolCalling: ToolCalling): string {
 - Verify ${ZERO_TEST_SUCCESS_CLAUSE}.`
 }
 
+/**
+ * The rule for a check that judges more files than it names, told to whoever writes a task's
+ * checks: a task can only pass a check by editing its touches.
+ */
+export const CHECK_REACH_RULE =
+  "A task must be able to pass each of its checks by editing only its touches. A formatter or linter judges more files than its command names: a format check follows module declarations into the files they pull in, and a package-wide lint judges every file of the package. Run such a check on the baseline before you approve it, then either add every file it fails on to the task's touches, saying in a step that the task rewrites it, or scope the command so it cannot reach files outside the touches."
+
 /** The memory clause: check before expensive jobs and never run memory-heavy work concurrently. */
 export const MEMORY_BEFORE_JOBS_CLAUSE =
   "memory before expensive jobs, avoid concurrent memory-heavy work"

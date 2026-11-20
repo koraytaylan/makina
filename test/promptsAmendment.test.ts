@@ -1,8 +1,11 @@
 /** Plan amendment packets: task plan blockers sent to the amendment architect, and what a repair is told of in-run amendments. */
 
 import { expect, test } from "bun:test"
+import { planGuide } from "../src/planGuide.ts"
+import { planContract } from "../src/planningPrompts.ts"
 import { taskPlanAmendmentPacket } from "../src/promptsAmendment.ts"
 import { repairPacket } from "../src/promptsRepair.ts"
+import { CHECK_REACH_RULE } from "../src/promptsRules.ts"
 
 test("task plan amendment packets carry the blocker evidence and the preserved implementation", () => {
   const packet = taskPlanAmendmentPacket({
@@ -34,4 +37,18 @@ test("repair agents are told up front to carry a saved run's in-run amendments i
   expect(packet).toContain(
     "carry every record file those amendments changed, with their AUTHORIZATION.md entries, into the published record in the same pass",
   )
+})
+
+test("whoever writes a task's checks is told a check must be passable within the task's touches", () => {
+  const packet = taskPlanAmendmentPacket({
+    planRelPath: "docs/plans/0001-plan",
+    taskId: "widget",
+    taskWorktree: "/checkout",
+    evidence: "the format check fails on a file outside the touches",
+    authorizationPath: "/plan/AUTHORIZATION.md",
+  })
+  expect(CHECK_REACH_RULE).toContain("by editing only its touches")
+  expect(packet).toContain(CHECK_REACH_RULE)
+  expect(planGuide("direct")).toContain(CHECK_REACH_RULE)
+  expect(planContract("direct")).toContain(CHECK_REACH_RULE)
 })

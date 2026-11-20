@@ -1419,6 +1419,13 @@ An approved `checks` entry in a task packet or in `PLAN.md` accepts the same
 `fix` key; `setup_checks`, `preflight_checks` and execution witnesses refuse it,
 because they judge no work.
 
+A task must be able to pass each of its checks by editing only its `touches`.
+A format check follows module declarations into the files they pull in and a
+package-wide lint judges every file of the package, so the plan guide, the
+planning contract and every plan amendment packet tell the author to run such
+a check on the baseline, and then to add every file it fails on to the task's
+touches or to scope the command so it cannot reach them.
+
 - Only the host runs a fix, and only when the gate's own command failed in a
   sweep that judges work: a task's acceptance sweep or the final plan gates. A
   timeout, a failed setup and a gate the host itself failed are never fixed, and
