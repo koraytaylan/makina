@@ -5,9 +5,11 @@
 
 import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { createClaudeHost } from "../src/claude/host.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
+import { pathPresent } from "../src/fsPath.ts"
+import { sha256Hex } from "../src/sha256.ts"
 import { MAX_TASK_LOG_FILE_CHARACTERS } from "../src/taskLog.ts"
 import {
   MAX_TASK_LOG_FILE_LINES,
@@ -114,6 +116,34 @@ test("each task keeps its own log file", async () => {
   )
   expect(widget.map((line) => line.text)).toEqual(["gate · a"])
   expect(gadget.map((line) => line.text)).toEqual(["gate · b"])
+})
+
+test("a log file is named by its task, and by a hash when the id is no safe file name", async () => {
+  const root = await scratch()
+  expect(basename(taskLogPath(root, PLAN, "widget"))).toBe("widget.json")
+  expect(basename(taskLogPath(root, PLAN, "../widget"))).toBe(`${sha256Hex("../widget")}.json`)
+})
+
+test("a hashed log an earlier version left is read, carried into the named file and removed", async () => {
+  const root = await scratch()
+  const path = taskLogPath(root, PLAN, "widget")
+  const hashed = join(dirname(path), `${sha256Hex("widget")}.json`)
+  const line = { kind: "stage", text: "old", at: FIRST_AT } as const
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(hashed, JSON.stringify({ task: "widget", lines: [line] }))
+  expect(await readTaskLog(root, PLAN, "widget")).toEqual([line])
+  taskLogRecorder(() => undefined)(event(root, { note: "newest" }))
+  const lines = await within(
+    logWhen(root, "widget", (value) => value.length === 2),
+    "the newest line to join the old one",
+  )
+  expect(lines.map((entry) => entry.text)).toEqual(["old", "gate · newest"])
+  const removed = await pollUntil(async () => !(await pathPresent(hashed)), {
+    attempts: REFUSAL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(removed).toBe(true)
+  expect(JSON.parse(await readFile(path, "utf8")).lines).toHaveLength(2)
 })
 
 test("a log keeps only its newest lines", async () => {

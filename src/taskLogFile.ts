@@ -1,10 +1,11 @@
 /**
  * A task's full log, kept beside its run's stage record: every line its stage events report,
  * newest {@link MAX_TASK_LOG_FILE_LINES} of them, so a task's detail view reads what happened to
- * it where a card keeps only its newest few. One file per task, named by the hash of its id; a
- * file this module did not write is never overwritten.
+ * it where a card keeps only its newest few. One file per task, named by its id so a person finds
+ * it, or by the hash of an id that is no safe file name; a file this module did not write is never
+ * overwritten.
  */
-import { mkdir } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -12,6 +13,7 @@ import type { TaskStageEvent } from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
+import { slugPattern } from "./patterns.ts"
 import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -31,9 +33,32 @@ const MAX_TASK_LOG_FILE_BYTES = 2_097_152
 /** The directory, beside a run's stage record, holding one log file per task. */
 const TASK_LOG_DIRECTORY = "task-logs"
 
+/** Characters of a task id a log file is named by; a longer id is named by its hash. */
+const MAX_TASK_LOG_NAME_CHARACTERS = 100
+
+/** The log file an earlier version wrote for `task`, named by the hash of its id. */
+function hashedTaskLogPath(root: string, plan: string, task: string): string {
+  return join(slugDir(root, plan), TASK_LOG_DIRECTORY, `${sha256Hex(task)}.json`)
+}
+
 /** The log file of `task` in the run of `plan` in the checkout `root`. */
 function taskLogPath(root: string, plan: string, task: string): string {
-  return join(slugDir(root, plan), TASK_LOG_DIRECTORY, `${sha256Hex(task)}.json`)
+  if (task.length > MAX_TASK_LOG_NAME_CHARACTERS || !slugPattern.test(task)) {
+    return hashedTaskLogPath(root, plan, task)
+  }
+  return join(slugDir(root, plan), TASK_LOG_DIRECTORY, `${task}.json`)
+}
+
+/** The text of the task's log file, or of the hashed file an earlier version left, or undefined. */
+async function readTaskLogText(
+  root: string,
+  plan: string,
+  task: string,
+): Promise<string | undefined> {
+  return (
+    (await readBoundedStateFile(taskLogPath(root, plan, task), MAX_TASK_LOG_FILE_BYTES)) ??
+    (await readBoundedStateFile(hashedTaskLogPath(root, plan, task), MAX_TASK_LOG_FILE_BYTES))
+  )
 }
 
 /** The log lines `text` holds for `task`, or undefined when it is not a task log this module wrote. */
@@ -62,30 +87,28 @@ async function readTaskLog(
   plan: string,
   task: string,
 ): Promise<readonly TaskLogLine[] | undefined> {
-  const text = await readBoundedStateFile(taskLogPath(root, plan, task), MAX_TASK_LOG_FILE_BYTES)
+  const text = await readTaskLogText(root, plan, task)
   if (text === undefined) {
     return undefined
   }
   return parseTaskLog(text, task)
 }
 
-/** The lines of the log file at `path`: none when it is absent, undefined when it is not a task log. */
-async function readExistingLog(
-  path: string,
-  task: string,
-): Promise<readonly TaskLogLine[] | undefined> {
-  const text = await readBoundedStateFile(path, MAX_TASK_LOG_FILE_BYTES)
+/** The lines the task's log holds: none when it is absent, undefined when it is not a task log. */
+async function readExistingLog(event: TaskStageEvent): Promise<readonly TaskLogLine[] | undefined> {
+  const text = await readTaskLogText(event.root, event.plan, event.task)
   if (text === undefined) {
     return []
   }
-  return parseTaskLog(text, task)
+  return parseTaskLog(text, event.task)
 }
 
 /**
  * A stage listener that appends each event's log line to its task's file. Writes of one task are
  * serialized and read back before each append, so a reloaded host adds to the log its predecessor
- * left. A file that is not a task log is refused rather than overwritten, and a failed write is
- * logged, never reaching the run.
+ * left, and a hashed file an earlier version left is carried into the named one and removed. A
+ * file that is not a task log is refused rather than overwritten, and a failed write is logged,
+ * never reaching the run.
  */
 function taskLogRecorder(log: (message: string) => void): (event: TaskStageEvent) => void {
   const writes = createKeyedSerializer()
@@ -93,7 +116,7 @@ function taskLogRecorder(log: (message: string) => void): (event: TaskStageEvent
     const path = taskLogPath(event.root, event.plan, event.task)
     writes
       .run(path, async () => {
-        const existing = await readExistingLog(path, event.task)
+        const existing = await readExistingLog(event)
         if (existing === undefined) {
           throw new Error(`${path} is not a task log this module wrote`)
         }
@@ -103,6 +126,10 @@ function taskLogRecorder(log: (message: string) => void): (event: TaskStageEvent
         await writeFileAtomic(path, JSON.stringify({ task: event.task, lines }), {
           mode: PRIVATE_FILE_MODE,
         })
+        const hashed = hashedTaskLogPath(event.root, event.plan, event.task)
+        if (hashed !== path) {
+          await rm(hashed, { force: true })
+        }
       })
       .catch((error: unknown) =>
         log(

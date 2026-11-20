@@ -17,6 +17,8 @@ const PACKET_PREFIX_WIDTH = 4
 // The shared slug word grammar: lowercase letters and digits in words joined by single hyphens.
 const SLUG_WORDS = "[a-z0-9]+(?:-[a-z0-9]+)*"
 // The `NNNN-slug` plan directory name: the plan number then the slug word grammar.
+/** One slug on its own: lowercase words joined by single hyphens, safe as a file name. */
+const slugPattern = new RegExp(`^${SLUG_WORDS}$`, "u")
 const planDirectoryPattern = new RegExp(`^\\d{${PLAN_NUMBER_WIDTH}}-${SLUG_WORDS}$`, "u")
 // The strict authoring `WWSS-task-id.md` packet filename: the id uses the plan directory's word grammar.
 const packetFilenamePattern = new RegExp(
@@ -127,6 +129,7 @@ export {
   repairCommandPrefixPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
+  slugPattern,
   statusHeadingPattern,
   statusIntegrationBulletPattern,
   statusProgressBulletPattern,
