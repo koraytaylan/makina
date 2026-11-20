@@ -9,6 +9,7 @@
  */
 
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -194,6 +195,15 @@ async function repairAndResume(
   return REPEAT
 }
 
+/** What the spent budget says of the run's latest failures when they stopped on one blocker. */
+function repeatedBlocker(budget: SelfRepairBudget): string {
+  const runs = budget.sameBlockerRuns ?? 0
+  if (runs < 2) {
+    return ""
+  }
+  return ` (its last ${runs} failures stopped on the same blocker)`
+}
+
 /**
  * The repair request: the failure to repair, earlier attempts, and the plan
  * owner's standing authorization, which covers correcting a requirement and
@@ -230,6 +240,10 @@ export interface SelfRepairBudget {
   remaining: number
   /** The latest repair the provider rejected permanently; a closed repair or progress clears it. */
   rejected?: boolean
+  /** How many of the run's latest failures in a row stopped on the same blocker. */
+  sameBlockerRuns?: number
+  /** The blocker the run's latest failure stopped on. */
+  latestBlocker?: string
   /** Fingerprints ({@link runBlockerFingerprint}) of every blocker this run has failed on. */
   blockers?: string[]
   /** Refills a new blocker has bought, bounded by {@link MAX_NEW_BLOCKER_REFILLS}. */
@@ -271,6 +285,14 @@ export function refillOnProgress(
   fingerprint?: string,
 ): void {
   const seen = budget.blockers ?? []
+  if (fingerprint !== undefined) {
+    let runs = 1
+    if (fingerprint === budget.latestBlocker) {
+      runs += budget.sameBlockerRuns ?? 1
+    }
+    budget.sameBlockerRuns = runs
+    budget.latestBlocker = fingerprint
+  }
   const fresh = fingerprint !== undefined && !seen.includes(fingerprint)
   if (fingerprint !== undefined && fresh) {
     budget.blockers = [...seen, fingerprint]
@@ -389,7 +411,7 @@ export function repairUntilResumed(
       return resumeWithoutRepair(options, loop.attempts)
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
-      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
+      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done${repeatedBlocker(budget)}, so it stays failed until you decide: /${REPAIR_COMMAND_NAME} ${planPath} followed by what to change, or /${IMPLEMENT_COMMAND_NAME} ${planPath} to run it again as it is. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
       if (budget.rejected) {
         return { exhausted, rejected: true }
       }

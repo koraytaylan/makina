@@ -263,6 +263,27 @@ test("a blocker fingerprint masks counts, line numbers and object ids but tells 
   )
 })
 
+test("a spent budget says how many of the run's latest failures stopped on one blocker and how to continue", async () => {
+  const budget = freshBudget()
+  for (let failure = 0; failure < MAX_JUDGED_SELF_REPAIRS; failure += 1) {
+    refillOnProgress(budget, 0, "one blocker")
+  }
+  budget.judged = MAX_JUDGED_SELF_REPAIRS
+  const loop = scripted({ repairs: [], admissions: [] })
+  loop.options.budget = budget
+  const result = await repairUntilResumed(loop.options)
+  expect(result).toEqual({
+    exhausted: expect.stringContaining(
+      `(its last ${MAX_JUDGED_SELF_REPAIRS} failures stopped on the same blocker)`,
+    ),
+  })
+  expect(result).toEqual({
+    exhausted: expect.stringContaining(`/makina-repair ${loop.options.planPath} followed by`),
+  })
+  refillOnProgress(budget, 0, "another blocker")
+  expect(budget.sameBlockerRuns).toBe(1)
+})
+
 test("a failed task's blocker is the work and contract it failed on, whatever the roles wrote", () => {
   const failedOn = (failedWork: string | undefined) =>
     ({ tasks: { widget: { stage: "failed", failedWork }, gadget: { stage: "done" } } }) as never

@@ -745,7 +745,10 @@ implementation can continue without asking the user to manage internal run state
 Replay judges the failed task's saved branch, so a correction that changes what
 the task's own proof states is committed there by the repair, exactly that change.
 After three repairs that leave the run no closer to done, the host stops repairing
-that run and reports the blocker; the run waits for you. Closer to done means
+that run and reports the blocker, how many of its latest failures stopped on
+that same blocker, and the two commands that continue it (`/makina-repair
+<plan>` with what to change, or `/makina-implement <plan>` to run it again as
+it is); the run waits for you. Closer to done means
 fewer unfinished tasks than any earlier failure of the run left: a task a repair
 added and the run then landed does not count, so a final plan gate that fails
 again after each repair is repaired at most three times, never in a circle.
