@@ -35,8 +35,14 @@ const REJECTION = {
   findings: [{ title: "the proof is weaker than the contract", severity: "major" }],
 }
 
+/** What the scripted roles were shown that the scenario judges afterwards. */
+interface Shown {
+  /** Whether a reviewer of the task was handed the amendment architect's ruling on its findings. */
+  dispute: boolean
+}
+
 /** Scripts the one task; every other task and role follows the ordinary run. */
-function noProgressScripts(): ScriptChooser {
+function noProgressScripts(shown: Shown): ScriptChooser {
   const ordinary = roleScripts([])
   return (firstUserText) => {
     if (firstUserText.includes(AMENDMENT_PACKET)) {
@@ -48,6 +54,7 @@ function noProgressScripts(): ScriptChooser {
     }
     const reviewer = REVIEWER_PACKET.exec(firstUserText)?.[1]
     if (reviewer !== undefined && taskOf(reviewer) === TASK) {
+      shown.dispute ||= firstUserText.includes(DISPUTE_NOTE)
       return { role: `reviewer:${TASK}`, steps: [], reply: fenced(REJECTION) }
     }
     const architect = ARCHITECT_PACKET.exec(firstUserText)?.[1]
@@ -73,7 +80,8 @@ function failureReason(repo: string): string {
 }
 
 const rejectedWorkResubmitted: Scenario = async (root) => {
-  const open = await openRun(root, "rejected-work", noProgressScripts())
+  const shown: Shown = { dispute: false }
+  const open = await openRun(root, "rejected-work", noProgressScripts(shown))
   const { model, session } = open
   const { repo } = session
   await finishRun(open)
@@ -95,7 +103,7 @@ const rejectedWorkResubmitted: Scenario = async (root) => {
   if (amendments !== 1) {
     failures.push(`the plan amendment architect started ${amendments} times, not once`)
   }
-  if (!told(`reviewer:${TASK}`, DISPUTE_NOTE)) {
+  if (!shown.dispute) {
     failures.push("no reviewer of the disputed work was told of the amendment architect's ruling")
   }
   if (!failureReason(repo).includes(DISPUTE_RULE)) {
