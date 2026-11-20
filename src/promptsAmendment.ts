@@ -9,7 +9,8 @@ Do not edit implementation files, run Git commands that write, change task statu
 
 /**
  * Ask one architect to resolve a task's plan-contract blocker by amending the
- * approved plan record when, and only when, the record itself is wrong; the
+ * approved plan record when, and only when, the record itself is wrong or its
+ * wording let a review demand what it does not require; the
  * host owns the commit, and the task's implementation is judged again by fresh
  * gates and an independent review against the amended contract.
  */
@@ -22,9 +23,9 @@ export function taskPlanAmendmentPacket(input: {
 }): string {
   const { planRelPath, taskId, taskWorktree, evidence, authorizationPath } = input
   return `You are the host-authorized plan amendment architect for task ${taskId}.
-Its implementation could not pass because the approved plan contract blocks it; the failure history below carries the implementers' evidence and the review findings. The task's preserved implementation is in ${taskWorktree}: read it there, never edit it.
+Its implementation could not pass: its implementer reports that the approved plan contract blocks it, or stands by work independent review rejected; the failure history below carries the implementers' evidence and the review findings. The task's preserved implementation is in ${taskWorktree}: read it there, never edit it.
 
-Judge the blocker against the approved plan records under ${planRelPath} and their sources. When an approved requirement is genuinely contradictory, infeasible or erroneous, amend it now so the task can be completed under a correct contract. When the blocker is an implementation defect instead, make NO change and report why the approved contract already permits a solution. When the blocker is a program the roles' sandboxed shells lack, add its name to PLAN.md toolchains (the host checks it resolves on the login PATH) and record that amendment like any other. A Done when you write may spell a command in backticks only when one of that task's checks or a PLAN.md check runs it whole (options aside; a check that runs it with a further argument proves less); add the check in the same amendment or name the check instead, because the host discards an amendment whose Done when names a command no approved check runs.
+Judge the blocker against the approved plan records under ${planRelPath} and their sources. When an approved requirement is genuinely contradictory, infeasible or erroneous, amend it now so the task can be completed under a correct contract. When a review finding demands what the approved record does not require, or what the record or a check it names rules out, the record's wording allowed that reading: reword the requirement so it states plainly what it requires and what it does not, changing nothing it requires, and record the amendment with the finding's reading as the superseded one, so the next independent review judges the work under the reworded record; never reword a requirement for a finding that names a real defect in the work. When the blocker is an implementation defect instead, make NO change and report why the approved contract already permits a solution. When the blocker is a program the roles' sandboxed shells lack, add its name to PLAN.md toolchains (the host checks it resolves on the login PATH) and record that amendment like any other. A Done when you write may spell a command in backticks only when one of that task's checks or a PLAN.md check runs it whole (options aside; a check that runs it with a further argument proves less); add the check in the same amendment or name the check instead, because the host discards an amendment whose Done when names a command no approved check runs.
 ${amendmentRules(authorizationPath)}
 
 ${evidence}`

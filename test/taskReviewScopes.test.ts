@@ -3,6 +3,7 @@ import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
+  MAX_REVIEW_SCOPES,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
   scopeMaterial,
@@ -139,4 +140,26 @@ test("the cross-cutting scope's receipt accepts any name but a narrower range", 
   expect(receipt.matches(undefined)).toBe(true)
   // A receipt naming a range says it judged that range instead.
   expect(receipt.matches("S1")).toBe(false)
+})
+
+/** The changed lines of a change past what the bounded scopes hold at their usual size. */
+const HUGE_CHANGE_LINES = MAX_SCOPE_CHANGED_LINES * MAX_REVIEW_SCOPES * 2 + 1
+
+test("a change past the scope count is split evenly into that many larger scopes, every line kept", () => {
+  const lines = Array.from({ length: HUGE_CHANGE_LINES }, (_unused, index) => `row ${index + 1}`)
+  const scopes = taskReviewScopes(diffOf([{ file: "docs/record.json", lines }]))
+  expect(scopes).toHaveLength(MAX_REVIEW_SCOPES)
+  expect(scopes.flatMap((scope) => scope.material.map((row) => row.line))).toEqual(
+    lines.map((_line, index) => index + 1),
+  )
+})
+
+test("a change the usual scopes hold within the count keeps their size", () => {
+  const lines = Array.from(
+    { length: MAX_SCOPE_CHANGED_LINES * MAX_REVIEW_SCOPES },
+    (_unused, index) => `row ${index + 1}`,
+  )
+  const scopes = taskReviewScopes(diffOf([{ file: "docs/record.json", lines }]))
+  expect(scopes).toHaveLength(MAX_REVIEW_SCOPES)
+  expect(scopes.every((scope) => scope.material.length === MAX_SCOPE_CHANGED_LINES)).toBe(true)
 })

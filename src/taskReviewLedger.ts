@@ -67,6 +67,8 @@ function advanceLedger(
 interface OpenLedger {
   entries: Finding[]
   rejectedHead?: string
+  /** Whether the approved contract revision moved after the findings were raised, by an amendment or a repair. */
+  contractChanged?: true
 }
 
 /**
@@ -81,8 +83,11 @@ type LedgerChanges =
   /** The hunks the packet's scope holds; the other scopes' reviewers hold the rest. */
   | { kind: "scope"; diff: string }
 
-/** The open ledger of a task, or undefined for a first round. */
-function openLedger(context: TaskRunContext): OpenLedger | undefined {
+/**
+ * The open ledger of a task, or undefined for a first round. `contractChanged` says the approved
+ * contract revision is no longer the one the findings were raised under.
+ */
+function openLedger(context: TaskRunContext, contractChanged: boolean): OpenLedger | undefined {
   const { reviewLedger, reviewRejectedHead } = context.tstate
   if (!reviewLedger?.length) {
     return undefined
@@ -90,8 +95,18 @@ function openLedger(context: TaskRunContext): OpenLedger | undefined {
   return {
     entries: reviewLedger,
     ...(reviewRejectedHead !== undefined && { rejectedHead: reviewRejectedHead }),
+    ...(contractChanged && { contractChanged: true }),
   }
 }
+
+/**
+ * What a ledger says when the contract moved under it: a finding raised under the earlier revision
+ * is judged against the record as it stands, so a reading an amendment superseded is retired rather
+ * than demanded again.
+ */
+const CONTRACT_CHANGED_NOTE = `
+
+The approved plan record's revision moved after these findings were raised, and the plan's amendment authorizations list every amendment made to it. Judge each finding against the record as it stands now: a finding that demands what the record no longer requires, or whose reading an amendment names as superseded, is retired by its id in "resolved" and is not raised again.`
 
 /**
  * The ledger section of one later-round packet: the open classes and the task's changes since the rejected
@@ -108,7 +123,7 @@ function reviewLedgerSection(ledger: OpenLedger, changes: LedgerChanges): string
     .join("\n")
   return `# Review ledger
 Earlier rounds of this task rejected snapshot ${rejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
-${entries}
+${entries}${(ledger.contractChanged && CONTRACT_CHANGED_NOTE) || ""}
 
 # Changes since the rejected snapshot
 ${ledgerChanges(rejectedHead, changes)}
@@ -198,6 +213,7 @@ function rejectionChecklist(open: readonly Finding[]): string {
 export type { LedgerChanges, OpenLedger }
 export {
   advanceLedger,
+  CONTRACT_CHANGED_NOTE,
   DEFECT_CLASS_RULE,
   openLedger,
   rejectionChecklist,

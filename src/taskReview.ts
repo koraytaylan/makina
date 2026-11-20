@@ -6,7 +6,7 @@ import { compactFindings } from "./factoryFindings.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
-import { restorePlanRecord } from "./planRecord.ts"
+import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   type ChangedLines,
   type LaterChanges,
@@ -178,6 +178,12 @@ async function sameApprovedContract(
   return contractOf(await implementationWork(context)) === contractOf(rejectedWork)
 }
 
+/** Whether the approved contract revision is no longer the one the task's rejected work was judged under. */
+function contractChangedSinceRejection({ checkpoint, tstate }: TaskRunContext): boolean {
+  const { rejectedWork } = tstate
+  return rejectedWork !== undefined && contractOf(rejectedWork) !== approvedPlanRef(checkpoint)
+}
+
 /** The approved contract a `content@contract` work identity names. */
 function contractOf(work: string): string {
   return work.slice(work.lastIndexOf("@") + 1)
@@ -250,7 +256,7 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
     return { kind: "unchanged", reviewedHead }
   }
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const ledger = openLedger(context)
+  const ledger = openLedger(context, contractChangedSinceRejection(context))
   const { scopes, crossCutting } = await selectReviewScopes(context, review, later)
   const { model } = stage
   let reviewers = `a fresh read-only subagent on ${model} judges the diff`

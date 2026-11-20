@@ -5,6 +5,7 @@ import { loadCheckpoint, taskWorktreePath } from "../src/checkpoint.ts"
 import { requestStop } from "../src/checkpointStop.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { REVIEW_CORRECTION_LEAD } from "../src/prompts.ts"
+import { CONTRACT_CHANGED_NOTE } from "../src/taskReviewLedger.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import type { FakeApi } from "./factoryE2eFakeApi.ts"
@@ -65,6 +66,7 @@ test(
         if (reviews === 1) {
           return REJECTION
         }
+        expect(prompt).not.toContain(CONTRACT_CHANGED_NOTE.trim())
         return verdictReply("ACCEPT")
       },
     })
@@ -118,7 +120,7 @@ test(
 )
 
 test(
-  "an amendment that corrects the criterion the review enforced lets the same work pass a fresh review",
+  "an amendment that corrects the criterion the review enforced lets the same work pass a fresh review that is told the contract moved under its ledger",
   async () => {
     let reviews = 0
     const h = await harness("rejected-work-amended", "true", {
@@ -138,9 +140,12 @@ test(
           return REJECTION
         }
         expect(prompt).toContain("Amended criterion.")
+        expect(prompt).toContain("- L1: [major] the proof is weaker than the contract")
+        expect(prompt).toContain(CONTRACT_CHANGED_NOTE.trim())
         return verdictReply("ACCEPT")
       },
       amendment: async ({ prompt }) => {
+        expect(prompt).toContain("stands by work independent review rejected")
         const criterion = criterionFileOf(prompt)
         await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
         await recordAmendmentAuthorization(prompt)

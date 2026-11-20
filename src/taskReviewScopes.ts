@@ -14,6 +14,13 @@ import { type DiffHunk, diffFiles } from "./unifiedDiff.ts"
  */
 const MAX_SCOPE_CHANGED_LINES = 120
 
+/**
+ * The most range scopes one round judges. A change past `MAX_SCOPE_CHANGED_LINES` times this is
+ * split evenly into this many larger scopes, so every changed line is still judged while a round's
+ * reviewers stop growing with the change: a 42,969-line generated record once started 363 of them.
+ */
+const MAX_REVIEW_SCOPES = 24
+
 /** One changed line: the file it is in, its new-file line number, and its text. */
 interface ChangedRow {
   file: string
@@ -77,10 +84,12 @@ function changedRows(diff: string): ChangedRow[] {
 
 /**
  * The scopes a task's changed content is judged in: bounded ranges of changed lines, so a reviewer
- * sees a unit it can judge exhaustively. One scope means the whole change fits a reviewer.
+ * sees a unit it can judge exhaustively, and never more than `MAX_REVIEW_SCOPES` of them. One scope
+ * means the whole change fits a reviewer.
  */
-function taskReviewScopes(diff: string, limit = MAX_SCOPE_CHANGED_LINES): TaskReviewScope[] {
+function taskReviewScopes(diff: string): TaskReviewScope[] {
   const rows = changedRows(diff)
+  const limit = Math.max(MAX_SCOPE_CHANGED_LINES, Math.ceil(rows.length / MAX_REVIEW_SCOPES))
   const scopes: TaskReviewScope[] = []
   for (let index = 0; index < rows.length; index += limit) {
     const block = rows.slice(index, index + limit)
@@ -224,6 +233,7 @@ export {
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
   crossCuttingReceiptInstructions,
+  MAX_REVIEW_SCOPES,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
   scopeMaterial,

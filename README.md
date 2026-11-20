@@ -317,8 +317,12 @@ same approved contract never reaches gates or review again. From an architect
 that is a dispute only the contract can decide, so the host puts it to a plan
 amendment architect with the review's findings, within `caps.task_amendments`:
 a requirement the review enforced that no approved check can prove, or that
-contradicts another, is amended and the same work is judged again under the
-corrected contract, while a contract that stands fails the task (a developer's
+contradicts another, is amended, and a requirement whose wording let the review
+demand what the record does not require is reworded without changing what it
+requires, and the same work is judged again under the
+corrected contract, by reviewers told that the contract moved after the open
+findings were raised and that a finding an amendment supersedes is retired,
+while a contract that stands fails the task (a developer's
 resubmission goes to the architect instead). An architect's `FAILED` report
 that changed nothing, or a gate failure it left unchanged, fails the task at
 once with `No further architect was started`, because another architect would
@@ -813,7 +817,8 @@ after the run's in-run amendment, that reviewed record supersedes the amendment
 instead of being refused as drift. Superseding never silently reverts the
 amendment: a record file the amendment changed that the repair left as the saved
 base had it is refused by name, so the repair carries it (with its
-`AUTHORIZATION.md` entry) into the published record. A recovery failure returns the repair to an
+`AUTHORIZATION.md` entry) into the published record; the repair architect is
+told so before its first pass. A recovery failure returns the repair to an
 architect pass with the host's reason, before any reviewer starts.
 When a repair of a plan is accepted, the host also lifts the stop marker an
 exhausted automatic repair left on it, so a later load can adopt the run again;
@@ -1588,7 +1593,10 @@ task gate passes.
 Each review round gets a fresh read-only session — never the author judging
 their own work. A change larger than one reviewer judges at once is split into
 bounded scopes of changed lines, each judged by its own fresh read-only
-reviewer, with one more reviewer for the defects that span scopes; the
+reviewer, with one more reviewer for the defects that span scopes; a round
+never has more than 24 such scopes, so a change past that (a large generated
+record, for example) is split evenly into 24 larger ones, every line still
+judged; the
 scopes' findings are gathered into the task's defect classes, so the fixer
 receives every class at once. The scopes of a round are judged at the same
 time, by at most eight reviewers at once across every run in the process, so a

@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { advanceLedger, rejectionChecklist, reviewLedgerSection } from "../src/taskReviewLedger.ts"
+import {
+  advanceLedger,
+  CONTRACT_CHANGED_NOTE,
+  rejectionChecklist,
+  reviewLedgerSection,
+} from "../src/taskReviewLedger.ts"
 import type { Finding } from "../src/types.ts"
 
 /** One defect class as a reviewer reported it. */
@@ -86,6 +91,15 @@ test("a packet's ledger lists every open class under its id, whatever it shows o
     expect(section).toContain("- L1: [major] A (docs/development/A.md:12)\n  the evidence of A")
     expect(section).toContain("- L2: [major] B (docs/development/B.md:12)\n  the evidence of B")
   }
+})
+
+test("a ledger raised under an earlier contract revision says so, and only then", () => {
+  const moved = reviewLedgerSection({ ...OPEN, contractChanged: true }, { kind: "unmeasured" })
+  expect(moved).toContain(`the evidence of B${CONTRACT_CHANGED_NOTE}\n\n# Changes since`)
+  expect(moved).toContain("whose reading an amendment names as superseded, is retired")
+  expect(reviewLedgerSection(OPEN, { kind: "unmeasured" })).not.toContain(
+    CONTRACT_CHANGED_NOTE.trim(),
+  )
 })
 
 test("a range scope's ledger shows the hunks the scope holds and says who judges the rest", () => {
