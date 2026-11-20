@@ -409,7 +409,10 @@ reviewers must check these manually:
   the published record counts as changed only against the record at the run's
   saved base, never against an earlier amendment of the same run.
 - The recorded amendment is approved context for independent review, which must
-  not demand the superseded criterion.
+  not demand the superseded criterion. The round after an amendment judges the
+  open findings against the amended record, the scopes they cite and the
+  changes since the rejection, as any later round does; only a disputed
+  rejection the amendment architect left unanswered is judged whole again.
 - An amendment not recorded in `AUTHORIZATION.md` fails closed, and
   implementation workers never edit a plan record directly.
 - Plan-record cleanliness checks and restores include ignored and untracked

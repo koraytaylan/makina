@@ -322,6 +322,9 @@ demand what the record does not require is reworded without changing what it
 requires, and the same work is judged again under the
 corrected contract, by reviewers told that the contract moved after the open
 findings were raised and that a finding an amendment supersedes is retired.
+That round is bounded like any later one: it judges the open findings, the
+scopes they cite and whatever changed since the rejection, never a fresh sample
+of code no round rejected.
 When the amendment architect leaves the contract as it stands, the review and
 the architect still disagree, so the same work goes once to fresh gates and a
 fresh review of the whole change, whose reviewers are told the findings are

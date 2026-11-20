@@ -103,6 +103,8 @@ test(
         expect(prompt).toContain("Amended criterion.")
         expect(prompt).toContain("- L1: [major] the proof is weaker than the contract")
         expect(prompt).toContain(CONTRACT_CHANGED_NOTE.trim())
+        // The amendment changed no code, so the round judges its open finding, not the whole diff afresh.
+        expect(prompt).toContain("Comparison: the changes since the rejected snapshot")
         return verdictReply("ACCEPT")
       },
       amendment: async ({ prompt }) => {

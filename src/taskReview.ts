@@ -187,21 +187,11 @@ function reviewProvenance(
 }
 
 /**
- * Whether the task still runs under the approved contract its rejection judged. A plan amendment
- * changes the contract without changing the reviewed diff, so the rejection no longer bounds the
- * review and the whole change is judged again.
+ * Whether the approved contract revision is no longer the one the task's rejected work was judged
+ * under. The round is then bounded like any later one, to the changes since the rejection and the
+ * scopes its open findings cite, and its ledger tells the reviewers the contract moved: an
+ * amendment answers those findings, so the code no round rejected is not sampled afresh for it.
  */
-async function sameApprovedContract(
-  context: TaskRunContext,
-  rejectedWork: string | undefined,
-): Promise<boolean> {
-  if (rejectedWork === undefined) {
-    return false
-  }
-  return contractOf(await implementationWork(context)) === contractOf(rejectedWork)
-}
-
-/** Whether the approved contract revision is no longer the one the task's rejected work was judged under. */
 function contractChangedSinceRejection({ checkpoint, tstate }: TaskRunContext): boolean {
   const { rejectedWork } = tstate
   return rejectedWork !== undefined && contractOf(rejectedWork) !== approvedPlanRef(checkpoint)
@@ -268,18 +258,17 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
     planPath: plan.relPath,
   })
   const { head: reviewedHead } = review
+  const contractChanged = contractChangedSinceRejection(context)
   let later: LaterChanges | undefined
-  if (
-    tstate.reviewRejectedWhole === true &&
-    (await sameApprovedContract(context, tstate.rejectedWork))
-  ) {
+  if (tstate.reviewRejectedWhole === true) {
     later = await laterChanges(context, review)
   }
-  if (later !== undefined && later.diff.trim() === "") {
+  // An amendment moves the contract under unchanged work, which its open findings are judged against again.
+  if (later !== undefined && later.diff.trim() === "" && !contractChanged) {
     return { kind: "unchanged", reviewedHead }
   }
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const ledger = openLedger(context, contractChangedSinceRejection(context))
+  const ledger = openLedger(context, contractChanged)
   const { scopes, crossCutting } = await selectReviewScopes(context, review, later)
   const { model } = stage
   let reviewers = `a fresh read-only subagent on ${model} judges the diff`
