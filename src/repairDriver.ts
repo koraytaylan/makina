@@ -388,6 +388,11 @@ class RepairDriver implements TaskDriver {
     return runRepairWorker(context, role, signal)
   }
 
+  /** Whether `sessionId` is a worker this driver spawned whose finish is not yet confirmed. */
+  holdsWorker(sessionId: string): boolean {
+    return this.children.has(sessionId)
+  }
+
   /** The API and tracking every worker of this driver is spawned and finished through. */
   private trackedDeps(): TrackedSessionDeps {
     return { api: this.api, ...this.options.tracking }

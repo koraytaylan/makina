@@ -25,7 +25,7 @@ function makinaTools(
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
   ]
-  tools.push(repairToolDefinition(api))
+  tools.push(repairToolDefinition(api, repairs))
   // repair_feedback is admitted only by the /makina-repair spawn, a command the direct host does not register.
   if (toolCalling === "direct") {
     return tools
@@ -131,7 +131,13 @@ function repairFeedbackToolDefinition(api: SessionApi, repairs: RepairAgents): M
   }
 }
 
-function repairToolDefinition(api: SessionApi): MakinaTool {
+/**
+ * The recovery tool. A repair's own architect calls it to recover the run it repairs, so its call
+ * follows the repair's rule (its changed published record supersedes the run's in-run amendment),
+ * as the host's recovery after the pass does; a refusal there would contradict what the host then
+ * accepts. Any other caller's recovery refuses such a record.
+ */
+function repairToolDefinition(api: SessionApi, repairs: RepairAgents): MakinaTool {
   return {
     name: "repair",
     description:
@@ -157,7 +163,10 @@ function repairToolDefinition(api: SessionApi): MakinaTool {
           execution,
           text: "Plan recovery is still active; the host is checking the saved run.",
           notify: true,
-          work: () => recoverFactoryRun(root, plan),
+          work: () =>
+            recoverFactoryRun(root, plan, {
+              repairSupersedesAmendment: repairs.isRepairWorker(execution.sessionID),
+            }),
         })
       }),
   }

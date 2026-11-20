@@ -126,6 +126,14 @@ class RepairAgents {
     return this.runs.has(parentId)
   }
 
+  /**
+   * Whether `sessionId` is a live worker of a pending repair. Its recovery through the repair tool
+   * is then the repair's own, under the rule the host applies after the pass.
+   */
+  isRepairWorker(sessionId: string): boolean {
+    return [...this.runs.values()].some((run) => run.driver?.holdsWorker(sessionId) === true)
+  }
+
   /** Drive the repair's stages; only host-verified reviewer acceptance can return success. */
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)

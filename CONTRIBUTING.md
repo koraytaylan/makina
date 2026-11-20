@@ -404,7 +404,10 @@ reviewers must check these manually:
   `caps.task_amendments` per task, default three, for an architect-owned plan blocker or an architect standing by work the review rejected under the same contract) or through host-owned stopped-run repair and
   baseline recovery, which the host runs itself after each completed repair pass
   and in which the repair's published record supersedes an earlier in-run
-  amendment before independent review judges it.
+  amendment before independent review judges it. The repair tool gives a
+  repair's own worker that same rule and every other caller the refusal, and
+  the published record counts as changed only against the record at the run's
+  saved base, never against an earlier amendment of the same run.
 - The recorded amendment is approved context for independent review, which must
   not demand the superseded criterion.
 - An amendment not recorded in `AUTHORIZATION.md` fails closed, and

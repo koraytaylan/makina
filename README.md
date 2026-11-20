@@ -827,7 +827,13 @@ itself for each targeted plan with a failed or stopped saved run, before the
 independent review, so no repair attempt is spent re-pinning a saved baseline
 its own commits advanced; when the repair changed the published plan record
 after the run's in-run amendment, that reviewed record supersedes the amendment
-instead of being refused as drift. Superseding never silently reverts the
+instead of being refused as drift. The repair's own architect gets the same
+answer when it runs the recovery through the repair tool during its pass; the
+tool refuses such a record only for a caller that is not a repair's worker. The
+published record counts as changed when it differs from the record at the run's
+saved base, so a run that holds several in-run amendments and an untouched
+published record recovers and resumes without a repair having to copy them
+into it. Superseding never silently reverts the
 amendment: a record file the amendment changed that the repair left as the saved
 base had it is refused by name, so the repair carries it (with its
 `AUTHORIZATION.md` entry) into the published record; the repair architect is

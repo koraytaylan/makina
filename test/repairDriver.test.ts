@@ -247,3 +247,22 @@ test("a host-driven repair reports each pass for the target's card", async () =>
   await repair.advance(signal)
   expect(stages).toEqual(["repair: pass 1"])
 })
+
+test("a driver holds a worker for the length of its turn, so its recovery is the repair's own", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  let held: boolean | undefined
+  const repair = repairDriverOver(root, sessions)
+  sessions.setWorker(() => {
+    held = repair.holdsWorker("repair-role-1")
+    return Promise.reject(new Error("the turn ends here"))
+  })
+  try {
+    expect(repair.holdsWorker("repair-role-1")).toBe(false)
+    await repair.advance(new AbortController().signal)
+    expect(held).toBe(true)
+    expect(repair.holdsWorker("repair-role-1")).toBe(false)
+  } finally {
+    await repair.dispose()
+  }
+})

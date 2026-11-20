@@ -179,6 +179,16 @@ test("the repair tool recovers the invoking session repository and returns expli
     expect(JSON.parse((await tool.execute({ plan: "missing" }, execution)).content)).toMatchObject({
       ok: false,
     })
+    // Outside a repair the tool keeps refusing a published record that drifted under an amendment.
+    await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+    h.checkpoint.planApproved = await commitAll(h.path, "chore: fixture")
+    h.checkpoint.base = h.published
+    await saveCheckpoint(h.root, h.checkpoint)
+    await writeFile(join(h.root, REL, "SCOPE.md"), "# Unapproved published scope\n")
+    await commitAll(h.root, "chore: fixture")
+    const refused = JSON.parse((await tool.execute({ plan: "4" }, execution)).content)
+    expect(refused).toMatchObject({ ok: false })
+    expect(refused.error).toContain("published plan record changed after the approved amendment")
   } finally {
     await dispose()
   }
