@@ -74,6 +74,11 @@ export interface TaskCheckpoint {
    * is refused rather than retried again.
    */
   retryFailures?: string[]
+  /**
+   * The work and approved contract the task last failed on. A repair that changes neither leaves
+   * the same blocker, however the roles worded the failure.
+   */
+  failedWork?: string
   /** The work and approved contract independent review last rejected; survives a retry, and any change to either supersedes it. */
   rejectedWork?: string
   /**

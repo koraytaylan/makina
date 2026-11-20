@@ -10,7 +10,7 @@ import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { removeDeveloper } from "./taskWorker.ts"
+import { removeDeveloper, workIdentity } from "./taskWorker.ts"
 
 /**
  * Keep a task interrupted by a run stop resumable: its persisted stage and
@@ -59,6 +59,10 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   const { deps, task, statuses, worktree, checkpoint, tstate } = context
   const { root, plan, log } = deps
   statuses.set(task.id, "failed")
+  // Without it the failure is identified by its text, as before the identity was recorded.
+  tstate.failedWork = await workIdentity(context).catch((error: unknown): undefined => {
+    log(`task ${task.id}: failed work not fingerprinted: ${errorMessage(error)}`)
+  })
   await restorePlanRecord(worktree, plan.relPath)
   // The failure record is best-effort, but a lost one is named for the operator.
   const recordLost = (error: unknown): void =>

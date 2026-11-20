@@ -44,6 +44,18 @@ describe("the cumulative retry budget of a failed task", () => {
     expect(retryRefusal(repeated)).toContain("already been retried")
   })
 
+  test("a task that failed on the same work and contract is the same failure, whatever its cause says", () => {
+    const task = { ...failed("the architect wrote one thing"), failedWork: "tree@contract" }
+    for (let attempt = 0; attempt < MAX_RETRIES_PER_FAILURE; attempt += 1) {
+      expect(retryRefusal(task)).toBeUndefined()
+      recordRetry(task)
+      task.failureReason = `and then another, attempt ${attempt}`
+    }
+    expect(retryRefusal(task)).toContain("already been retried")
+    task.failedWork = "changed@contract"
+    expect(retryRefusal(task)).toBeUndefined()
+  })
+
   test("the task's retries across every repair are capped in total", () => {
     const history = Array.from({ length: MAX_TASK_RETRIES }, (_, index) => `other-${index}`)
     expect(retryRefusal(failed("a new failure", history))).toContain("used its")

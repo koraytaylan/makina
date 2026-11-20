@@ -8,6 +8,8 @@
  * landing or a new blocker ({@link refillOnProgress}) ends the loop.
  */
 
+import type { Checkpoint } from "./checkpointTypes.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
@@ -228,7 +230,7 @@ export interface SelfRepairBudget {
   remaining: number
   /** The latest repair the provider rejected permanently; a closed repair or progress clears it. */
   rejected?: boolean
-  /** Fingerprints ({@link blockerFingerprint}) of every blocker this run has failed on. */
+  /** Fingerprints ({@link runBlockerFingerprint}) of every blocker this run has failed on. */
   blockers?: string[]
   /** Refills a new blocker has bought, bounded by {@link MAX_NEW_BLOCKER_REFILLS}. */
   newBlockerRefills?: number
@@ -266,16 +268,12 @@ export function blockerFingerprint(blocker: string): string {
 export function refillOnProgress(
   budget: SelfRepairBudget,
   remaining: number,
-  blocker?: string,
+  fingerprint?: string,
 ): void {
   const seen = budget.blockers ?? []
-  let fresh = false
-  if (blocker !== undefined) {
-    const fingerprint = blockerFingerprint(blocker)
-    fresh = !seen.includes(fingerprint)
-    if (fresh) {
-      budget.blockers = [...seen, fingerprint]
-    }
+  const fresh = fingerprint !== undefined && !seen.includes(fingerprint)
+  if (fingerprint !== undefined && fresh) {
+    budget.blockers = [...seen, fingerprint]
   }
   if (remaining < budget.remaining) {
     budget.remaining = remaining
@@ -289,6 +287,28 @@ export function refillOnProgress(
   }
   budget.judged = 0
   budget.rejected = false
+}
+
+/**
+ * The identity of the blocker a failed run stopped on. When every failed task recorded the work
+ * and approved contract it failed on, that is the identity: a repair that changed neither left the
+ * same blocker, however the roles worded the failure this time. Any other failure, such as a
+ * failing plan gate, is identified by its text ({@link blockerFingerprint}).
+ */
+export function runBlockerFingerprint(
+  checkpoint: Pick<Checkpoint, "tasks"> | undefined,
+  blocker: string,
+): string {
+  const failed = Object.entries(checkpoint?.tasks ?? {}).filter(
+    ([, tstate]) => tstate.stage === "failed",
+  )
+  const works = failed.flatMap(
+    ([id, { failedWork }]) => (failedWork && [`${id}\0${failedWork}`]) || [],
+  )
+  if (works.length === 0 || works.length < failed.length) {
+    return blockerFingerprint(blocker)
+  }
+  return sha256Hex(works.sort(compareCodeUnits).join("\0"))
 }
 
 /** How one admission of the repaired run settled. */

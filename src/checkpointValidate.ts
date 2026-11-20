@@ -124,6 +124,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     validDeveloperState(record) &&
     isOptionalString(record.gateFailureFingerprint) &&
     isOptionalString(record.rejectedWork) &&
+    isOptionalString(record.failedWork) &&
     isOptionalString(record.reviewDispute) &&
     isOptionalString(record.disputedWork) &&
     (record.retryFailures === undefined ||

@@ -10,6 +10,15 @@ const MAX_TASK_RETRIES = 5
 const MAX_RETRIES_PER_FAILURE = 2
 
 /**
+ * What identifies the failure a retry answers: the work and contract the task failed on, so the
+ * roles' wording of an unchanged failure cannot make it look new, or the failure's text for a task
+ * that failed before that identity was recorded.
+ */
+function retriedFailure(tstate: TaskCheckpoint, failureReason: string): string {
+  return tstate.failedWork ?? failureFingerprint(failureReason)
+}
+
+/**
  * The refusal that stops a failed task's retry, or undefined when the retry may run. A retry is
  * refused when the task has used its cumulative budget, or when the failure it would answer has
  * already been retried the per-failure limit: retrying the same failure without a change to its
@@ -23,7 +32,7 @@ function retryRefusal(tstate: TaskCheckpoint | undefined): string | undefined {
   if (history.length >= MAX_TASK_RETRIES) {
     return `refused: the task has already used its ${MAX_TASK_RETRIES} retries across every repair; a further retry cannot change its outcome`
   }
-  const fingerprint = failureFingerprint(tstate.failureReason)
+  const fingerprint = retriedFailure(tstate, tstate.failureReason)
   const repeats = history.filter((recorded) => recorded === fingerprint).length
   if (repeats >= MAX_RETRIES_PER_FAILURE) {
     return `refused: the same failure has already been retried ${repeats} times without a change to its cause; the task needs a changed plan, a changed input or a person's decision`
@@ -36,7 +45,10 @@ function recordRetry(tstate: TaskCheckpoint): void {
   if (tstate.failureReason === undefined) {
     return
   }
-  tstate.retryFailures = [...(tstate.retryFailures ?? []), failureFingerprint(tstate.failureReason)]
+  tstate.retryFailures = [
+    ...(tstate.retryFailures ?? []),
+    retriedFailure(tstate, tstate.failureReason),
+  ]
 }
 
 export { MAX_RETRIES_PER_FAILURE, MAX_TASK_RETRIES, recordRetry, retryRefusal }

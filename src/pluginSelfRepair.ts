@@ -9,6 +9,7 @@ import {
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireSelfRepairLock, LockHeldError } from "./checkpointLock.ts"
 import { requestStop } from "./checkpointStop.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { failureBlocker } from "./factoryStop.ts"
@@ -22,6 +23,7 @@ import {
   refillOnProgress,
   repairUntilResumed,
   resumesDirectly,
+  runBlockerFingerprint,
   type SelfRepairAdmission,
   type SelfRepairBudget,
 } from "./selfRepair.ts"
@@ -59,7 +61,8 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
-    refillOnProgress(budget, await unfinishedTasks(deps), cause)
+    const failed = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
+    refillOnProgress(budget, unfinishedTasks(failed), runBlockerFingerprint(failed, cause))
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
@@ -79,8 +82,7 @@ function superviseRun(
  * How many of the failed run's tasks have not landed; an unreadable checkpoint
  * shows no progress, so it counts as every task possible.
  */
-async function unfinishedTasks(deps: RunDependencies): Promise<number> {
-  const checkpoint = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
+function unfinishedTasks(checkpoint: Checkpoint | undefined): number {
   if (checkpoint === undefined) {
     return Number.POSITIVE_INFINITY
   }

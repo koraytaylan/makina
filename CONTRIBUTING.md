@@ -691,10 +691,13 @@ reviewers must check these manually:
   capped delay until the run settles any other way or three repairs are spent
   without the run failing with fewer unfinished tasks than any failure before
   them, so a task a repair added and the run landed never refills the budget,
-  or on a blocker no earlier failure of the run showed (counts, line numbers
-  and object ids masked), which refills it at most six times, so a gate that
-  checks in layers reaches each next layer while the same blocker returning
-  still spends it. The repair's blocker quotes the failing checks' own bounded
+  or on a blocker no earlier failure of the run showed, which refills it at
+  most six times, so a gate that checks in layers reaches each next layer
+  while the same blocker returning still spends it. A failed task's blocker is
+  the task with the tree and approved contract it failed on, never the wording
+  of its failure, which quotes role reports that differ on every run: a repair
+  that changes neither leaves the same blocker. Any other blocker is its text
+  with counts, line numbers and object ids masked. The repair's blocker quotes the failing checks' own bounded
   output the run recorded, never only a gate's name
   (a repair lost to a role delivery
   failure spends nothing, but one the provider rejects permanently, such as

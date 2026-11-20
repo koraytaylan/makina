@@ -748,7 +748,13 @@ After three repairs that leave the run no closer to done, the host stops repairi
 that run and reports the blocker; the run waits for you. Closer to done means
 fewer unfinished tasks than any earlier failure of the run left: a task a repair
 added and the run then landed does not count, so a final plan gate that fails
-again after each repair is repaired at most three times, never in a circle. A repair lost to a
+again after each repair is repaired at most three times, never in a circle.
+A failure on a blocker no earlier failure of the run showed also refills the
+budget, at most six times. A failed task's blocker is the task with the tree
+and approved contract it failed on, not the wording of its failure: a repair
+that changes neither leaves the same blocker and spends the budget, and a
+retry of that task is refused once the same work under the same contract has
+been retried twice. A repair lost to a
 provider outage does not count, but one the provider rejects permanently (an
 invalid request or any other 4xx status but a timeout or rate limit, such as an
 exhausted credit balance) does, since waiting cannot fix it.

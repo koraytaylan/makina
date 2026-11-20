@@ -11,6 +11,7 @@ import {
   refillOnProgress,
   repairUntilResumed,
   resumesDirectly,
+  runBlockerFingerprint,
   SELF_REPAIR_BACKOFF_MS,
   type SelfRepairAdmission,
   type SelfRepairOptions,
@@ -217,7 +218,7 @@ test("a supervisor's budget carries over: a repaired run that fails again spends
 function superviseFailures(blockers: readonly (string | undefined)[]): Promise<boolean[]> {
   const budget = freshBudget()
   return mapSequentially(blockers, async (blocker) => {
-    refillOnProgress(budget, 0, blocker)
+    refillOnProgress(budget, 0, blocker && runBlockerFingerprint(undefined, blocker))
     const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: Promise.resolve("") }] })
     loop.options.budget = budget
     return "outcome" in ((await repairUntilResumed(loop.options)) ?? {})
@@ -259,6 +260,32 @@ test("a blocker fingerprint masks counts, line numbers and object ids but tells 
   )
   expect(blockerFingerprint("rustfmt diff in a.rs")).not.toBe(
     blockerFingerprint("clippy error in a.rs"),
+  )
+})
+
+test("a failed task's blocker is the work and contract it failed on, whatever the roles wrote", () => {
+  const failedOn = (failedWork: string | undefined) =>
+    ({ tasks: { widget: { stage: "failed", failedWork }, gadget: { stage: "done" } } }) as never
+  const same = runBlockerFingerprint(failedOn("tree@contract"), "the architect wrote one thing")
+  expect(runBlockerFingerprint(failedOn("tree@contract"), "and then quite another")).toBe(same)
+  expect(
+    runBlockerFingerprint(failedOn("changed@contract"), "the architect wrote one thing"),
+  ).not.toBe(same)
+  expect(runBlockerFingerprint(failedOn("tree@amended"), "the architect wrote one thing")).not.toBe(
+    same,
+  )
+})
+
+test("a failure no task recorded its work for is identified by its text", () => {
+  const unrecorded = { tasks: { widget: { stage: "failed" } } } as never
+  expect(runBlockerFingerprint(unrecorded, "gate a failed")).toBe(
+    blockerFingerprint("gate a failed"),
+  )
+  expect(runBlockerFingerprint({ tasks: {} }, "gate a failed")).toBe(
+    blockerFingerprint("gate a failed"),
+  )
+  expect(runBlockerFingerprint(undefined, "gate a failed")).not.toBe(
+    runBlockerFingerprint(undefined, "gate b failed"),
   )
 })
 

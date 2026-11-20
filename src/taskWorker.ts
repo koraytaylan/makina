@@ -11,6 +11,7 @@ import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions
 import { developerRules, implementingArchitectRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { acceptanceChecks, architectTaskChecks } from "./planChecks.ts"
+import { approvedPlanRef } from "./planRecord.ts"
 import { architectTakeoverPacket, developBriefPacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -154,15 +155,16 @@ function implementationNote({ deps, tstate }: TaskRunContext): string | undefine
 }
 
 /** The task's work under its approved contract: a plan amendment or any edit changes it, a host status write does not. */
-async function implementationWork({
-  checkpoint,
-  deps,
-  task,
-  worktree,
-}: TaskRunContext): Promise<string> {
-  await announceTaskStep(deps, task.id, "fingerprinting its checkout before its turn", "setup")
+async function workIdentity({ checkpoint, deps, worktree }: TaskRunContext): Promise<string> {
   const content = await contentIdentity(worktree, deps.plan.relPath)
-  return `${content}@${checkpoint.planApproved ?? checkpoint.base}`
+  return `${content}@${approvedPlanRef(checkpoint)}`
+}
+
+/** {@link workIdentity} taken before a role's turn, shown as a step of the task while it is read. */
+async function implementationWork(context: TaskRunContext): Promise<string> {
+  const { deps, task } = context
+  await announceTaskStep(deps, task.id, "fingerprinting its checkout before its turn", "setup")
+  return workIdentity(context)
 }
 
 /** A fresh implementation session for `role`, bound to the task's checkout and its verification. */
@@ -305,4 +307,5 @@ export {
   implementationRole,
   implementationWork,
   removeDeveloper,
+  workIdentity,
 }
