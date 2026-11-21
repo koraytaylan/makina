@@ -3,7 +3,7 @@ import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { clearReplayedFailures, resumeBlockers } from "../src/repairBlockers.ts"
-import { MAX_RETRIES_PER_FAILURE } from "../src/taskRetryHistory.ts"
+import { MAX_RETRIES_PER_FAILURE, MAX_TASK_RETRIES } from "../src/taskRetryHistory.ts"
 import type { Plan } from "../src/types.ts"
 
 function task(fields: Partial<TaskCheckpoint>): TaskCheckpoint {
@@ -26,13 +26,25 @@ function checkpointOf(tasks: Record<string, TaskCheckpoint>): Checkpoint {
 /** The amendment escalations a task may spend by default. */
 const TASK_AMENDMENTS = parseFactoryConfig("").taskAmendments
 
+/** A plan in which `waiting` depends on the unlanded `blocker` and every other task on nothing. */
+const PLAN = {
+  tasks: [
+    { id: "done", dependsOn: [], status: "done" },
+    { id: "fresh", dependsOn: [], status: "todo" },
+    { id: "broken", dependsOn: [], status: "todo" },
+    { id: "spent", dependsOn: [], status: "todo" },
+    { id: "waiting", dependsOn: ["blocker"], status: "todo" },
+    { id: "blocker", dependsOn: [], status: "todo" },
+  ],
+} as unknown as Plan
+
 describe("the blockers a resume would stop on", () => {
   test("a repaired run with no refused retry and no spent amendment has none", () => {
     const checkpoint = checkpointOf({
       done: task({ stage: "done", amendmentAttempts: TASK_AMENDMENTS }),
       fresh: task({ stage: "develop" }),
     })
-    expect(resumeBlockers(checkpoint, TASK_AMENDMENTS)).toEqual([])
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([])
   })
 
   test("a failed task whose retry is refused is a blocker", () => {
@@ -45,8 +57,33 @@ describe("the blockers a resume would stop on", () => {
         retryFailures: Array.from({ length: MAX_RETRIES_PER_FAILURE }, () => fingerprint),
       }),
     })
-    expect(resumeBlockers(checkpoint, TASK_AMENDMENTS)).toEqual([
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
       "broken: refused: the same failure has already been retried 2 times without a change to its cause; the task needs a changed plan, a changed input or a person's decision",
+    ])
+  })
+
+  test("a failed task that waits for unlanded work is no blocker, whatever retries it has used", () => {
+    const reason = "gate unit failed: assertion A"
+    const waiting = task({
+      stage: "failed",
+      failureReason: reason,
+      retryFailures: Array.from({ length: MAX_TASK_RETRIES }, () => failureFingerprint(reason)),
+    })
+    const checkpoint = checkpointOf({ waiting, blocker: task({ stage: "develop" }) })
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([])
+    checkpoint.tasks.blocker.stage = "done"
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
+      `waiting: refused: the task has already used its ${MAX_TASK_RETRIES} retries across every repair; a further retry cannot change its outcome`,
+    ])
+  })
+
+  test("a failed task that waits for unlanded work with a spent amendment budget is a blocker", () => {
+    const checkpoint = checkpointOf({
+      waiting: task({ stage: "failed", amendmentAttempts: TASK_AMENDMENTS }),
+      blocker: task({ stage: "develop" }),
+    })
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
+      "waiting: its plan-amendment budget is spent",
     ])
   })
 
@@ -54,7 +91,7 @@ describe("the blockers a resume would stop on", () => {
     const checkpoint = checkpointOf({
       spent: task({ stage: "review", amendmentAttempts: TASK_AMENDMENTS }),
     })
-    expect(resumeBlockers(checkpoint, TASK_AMENDMENTS)).toEqual([
+    expect(resumeBlockers(checkpoint, PLAN, TASK_AMENDMENTS)).toEqual([
       "spent: its plan-amendment budget is spent",
     ])
   })

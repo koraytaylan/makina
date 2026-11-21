@@ -12,18 +12,20 @@ import { mapSequentially } from "./sequential.ts"
 import type { Task } from "./types.ts"
 
 /**
- * The dependencies of `task` that landed but that the commit checked out in `checkout` does not
- * carry. A branch forked before a dependency landed lacks it, which a repair that adds the
- * dependency edge makes possible; the task's gates would then judge a tree without its prerequisite.
+ * The dependencies of `task` that landed but that `revision` of `checkout`, the commit checked out
+ * there unless named, does not carry. A branch forked before a dependency landed lacks it, which a
+ * repair that adds the dependency edge makes possible; the task's gates would then judge a tree
+ * without its prerequisite.
  */
 async function landedDependenciesMissing(
   checkout: string,
   task: Pick<Task, "dependsOn">,
   checkpoint: Pick<Checkpoint, "tasks">,
+  revision = "HEAD",
 ): Promise<string[]> {
   const missing = await mapSequentially(task.dependsOn, async (id) => {
     const landing = checkpoint.tasks[id]?.landingOid
-    return landing !== undefined && !(await isAncestor(checkout, landing, "HEAD"))
+    return landing !== undefined && !(await isAncestor(checkout, landing, revision))
   })
   return task.dependsOn.filter((_, index) => missing[index])
 }

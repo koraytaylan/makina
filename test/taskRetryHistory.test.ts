@@ -1,11 +1,23 @@
-import { describe, expect, test } from "bun:test"
-import type { TaskCheckpoint } from "../src/checkpointTypes.ts"
+import { afterEach, describe, expect, test } from "bun:test"
+import { loadCheckpoint } from "../src/checkpoint.ts"
+import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
+import { gitOk } from "../src/git.ts"
 import {
   MAX_RETRIES_PER_FAILURE,
   MAX_TASK_RETRIES,
   recordRetry,
+  restartRetriesOnLandedDependencies,
   retryRefusal,
 } from "../src/taskRetryHistory.ts"
+import { removeFixtures } from "./execution.ts"
+import {
+  blockerBehindDependency,
+  fixture,
+  lifecycleDirectories,
+  SLUG,
+} from "./lifecycleFixtures.ts"
+
+afterEach(() => removeFixtures(lifecycleDirectories.splice(0)))
 
 function failed(reason: string, retryFailures: string[] = []): TaskCheckpoint {
   return { stage: "failed", failureReason: reason, retryFailures } as unknown as TaskCheckpoint
@@ -65,5 +77,42 @@ describe("the cumulative retry budget of a failed task", () => {
     const task: TaskCheckpoint = { stage: "failed" } as unknown as TaskCheckpoint
     recordRetry(task)
     expect(task.retryFailures).toBeUndefined()
+  })
+})
+
+describe("a retry that gains a landed dependency", () => {
+  /** The saved failed `bootstrap` task with a spent retry history, and the plan whose tasks depend on a landing its branch lacks. */
+  async function spentBehindLanding() {
+    const { root } = await fixture()
+    const plan = await blockerBehindDependency(root, "landed.txt")
+    const checkpoint = (await loadCheckpoint(root, SLUG)) as Checkpoint
+    const tstate = checkpoint.tasks.bootstrap
+    tstate.retryFailures = Array.from({ length: MAX_TASK_RETRIES }, (_, index) => `f-${index}`)
+    return { root, task: plan.tasks[0], checkpoint, tstate }
+  }
+
+  test("restarts the history of a task whose branch lacks the landing, so the retry is granted", async () => {
+    const { root, task, checkpoint, tstate } = await spentBehindLanding()
+    expect(retryRefusal(tstate)).toContain("used its")
+    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([
+      "prerequisite",
+    ])
+    expect(tstate.retryFailures).toEqual([])
+    expect(retryRefusal(tstate)).toBeUndefined()
+  })
+
+  test("keeps the history of a task whose branch already carries every landed dependency", async () => {
+    const { root, task, checkpoint, tstate } = await spentBehindLanding()
+    await gitOk(tstate.worktree, ["merge", "-q", "--no-edit", checkpoint.planBranch])
+    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([])
+    expect(tstate.retryFailures).toHaveLength(MAX_TASK_RETRIES)
+    expect(retryRefusal(tstate)).toContain("used its")
+  })
+
+  test("keeps the history of a task with no saved branch", async () => {
+    const { root, task, checkpoint, tstate } = await spentBehindLanding()
+    tstate.branch = "makina/never-created"
+    expect(await restartRetriesOnLandedDependencies(root, task, checkpoint, tstate)).toEqual([])
+    expect(tstate.retryFailures).toHaveLength(MAX_TASK_RETRIES)
   })
 })

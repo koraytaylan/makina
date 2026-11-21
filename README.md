@@ -760,7 +760,10 @@ budget, at most six times. A failed task's blocker is the task with the tree
 and approved contract it failed on, not the wording of its failure: a repair
 that changes neither leaves the same blocker and spends the budget, and a
 retry of that task is refused once the same work under the same contract has
-been retried twice. A repair lost to a
+been retried twice, or once the task has been retried five times in all. A
+failed task that waits for work a repair added is retried only after that work
+lands, on a tree no failure of it judged: its earlier retries never refuse the
+repair, and they stop counting when its retry starts. A repair lost to a
 provider outage does not count, but one the provider rejects permanently (an
 invalid request or any other 4xx status but a timeout or rate limit, such as an
 exhausted credit balance) does, since waiting cannot fix it.

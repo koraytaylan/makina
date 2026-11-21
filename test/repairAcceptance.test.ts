@@ -359,7 +359,8 @@ test("a repair the reviewer accepts is not accepted while a failed task would be
 
 /**
  * A stopped run with two unfinished tasks: `proof` still to develop, and `dependent`, which waits on
- * `proof` and whose failure has already been retried twice. Its failure is deferred, not replayed.
+ * `proof` and whose failure has already been retried twice. Its failure is deferred, not replayed,
+ * and its retry waits for `proof` to land.
  */
 async function declareDependentPlan(repository: string): Promise<string> {
   const root = join(repository, "docs/plans/0004-target")
@@ -388,7 +389,7 @@ async function declareDependentPlan(repository: string): Promise<string> {
   return (await gitOk(repository, ["rev-parse", "HEAD"])).trim()
 }
 
-/** A stopped checkpoint for the declared plan, with `dependent` refused on resume by its retry history. */
+/** A stopped checkpoint for the declared plan, in which `dependent` has used its retries of one failure. */
 async function deferredDependentRun(repository: string): Promise<void> {
   const base = await declareDependentPlan(repository)
   const reason = "gate unit failed: assertion A"
@@ -428,13 +429,13 @@ async function deferredDependentRun(repository: string): Promise<void> {
   })
 }
 
-test("a repair is not accepted while a deferred failed task would be refused again on resume", async () => {
+test("a repair is accepted while a failed task waits for unlanded work, its retry history kept", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   await deferredDependentRun(h.root)
   await h.invoke("repair 0004-target")
   const result = JSON.parse((await h.feedback()).content)
-  expect(result.ok).toBe(false)
-  expect(result.error).toContain("would stop on a blocker that repair did not clear")
-  expect(result.error).toContain("dependent")
+  expect(result.ok).toBe(true)
+  const saved = await loadCheckpoint(h.root, "0004-target")
+  expect(saved?.tasks.dependent.retryFailures).toHaveLength(2)
 })

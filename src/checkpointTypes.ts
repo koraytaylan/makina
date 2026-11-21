@@ -69,9 +69,9 @@ export interface TaskCheckpoint {
   /** Once true, no further developer is authorized, even after a retry of the failed task. */
   architectTakenOver?: boolean
   /**
-   * The fingerprint of each failure a retry of this task was granted for. Never reset by a retry or
-   * repair, so the task's retries across every repair are bounded and a failure that keeps recurring
-   * is refused rather than retried again.
+   * The fingerprint of each failure a retry of this task was granted for. It survives retries and
+   * repairs, so a failure that keeps recurring is refused rather than retried again, and restarts
+   * only when a repair's replay proves the failure fixed or the retry gains a landed dependency.
    */
   retryFailures?: string[]
   /**

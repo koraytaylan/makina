@@ -1,7 +1,10 @@
-/** The cumulative retry budget of a failed task: its retries across every repair, and what each answered. */
+/** The cumulative retry budget of a failed task: its retries across every repair, what each answered and what restarts it. */
 
-import type { TaskCheckpoint } from "./checkpointTypes.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
+import { branchExists } from "./gitRepository.ts"
+import { landedDependenciesMissing } from "./taskDependencies.ts"
+import type { Task } from "./types.ts"
 
 /** Retries a task may be granted across every repair and retry of the run, in total. */
 const MAX_TASK_RETRIES = 5
@@ -51,4 +54,32 @@ function recordRetry(tstate: TaskCheckpoint): void {
   ]
 }
 
-export { MAX_RETRIES_PER_FAILURE, MAX_TASK_RETRIES, recordRetry, retryRefusal }
+/**
+ * Restart the retry history of a failed task whose saved branch lacks a dependency that has since
+ * landed: its retry runs on work no earlier failure judged, so it repeats none of them. A task with
+ * no saved branch keeps its history.
+ * @returns The landed dependencies the retry gains; empty when the history stands.
+ */
+async function restartRetriesOnLandedDependencies(
+  root: string,
+  task: Pick<Task, "dependsOn">,
+  checkpoint: Pick<Checkpoint, "tasks">,
+  tstate: TaskCheckpoint,
+): Promise<string[]> {
+  if ((tstate.retryFailures?.length ?? 0) === 0 || !(await branchExists(root, tstate.branch))) {
+    return []
+  }
+  const gained = await landedDependenciesMissing(root, task, checkpoint, tstate.branch)
+  if (gained.length > 0) {
+    tstate.retryFailures = []
+  }
+  return gained
+}
+
+export {
+  MAX_RETRIES_PER_FAILURE,
+  MAX_TASK_RETRIES,
+  recordRetry,
+  restartRetriesOnLandedDependencies,
+  retryRefusal,
+}

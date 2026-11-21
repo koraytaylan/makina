@@ -2,7 +2,9 @@
  * The blockers a repaired run would still stop on at resume. Repair is accepted only when none
  * remains: a failed task whose retry is refused, or an unfinished task whose plan-amendment budget
  * is spent. A repair whose original blockers replayed clean has fixed the failures it replayed, so
- * those failures' retry history restarts before the check.
+ * those failures' retry history restarts before the check. A failed task that waits for unlanded
+ * work is retried only on a tree that carries that work, which no failure of it judged, so its
+ * retry history refuses nothing here and restarts when the retry is claimed.
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
@@ -14,10 +16,12 @@ import { retryRefusal } from "./taskRetryHistory.ts"
 import type { Plan } from "./types.ts"
 
 /** The blockers a resume of the checkpoint would be refused on, one per task. */
-function resumeBlockers(checkpoint: Checkpoint, taskAmendments: number): string[] {
+function resumeBlockers(checkpoint: Checkpoint, plan: Plan, taskAmendments: number): string[] {
   const blockers: string[] = []
   for (const [id, tstate] of Object.entries(checkpoint.tasks)) {
-    const blocker = taskResumeBlocker(tstate, taskAmendments)
+    const task = plan.tasks.find((candidate) => candidate.id === id)
+    const deferred = task !== undefined && awaitedDependencies(plan, checkpoint, task).length > 0
+    const blocker = taskResumeBlocker(tstate, deferred, taskAmendments)
     if (blocker !== undefined) {
       blockers.push(`${id}: ${blocker}`)
     }
@@ -26,11 +30,15 @@ function resumeBlockers(checkpoint: Checkpoint, taskAmendments: number): string[
 }
 
 /** The reason a resume would refuse one unfinished task, or undefined when it would not. */
-function taskResumeBlocker(tstate: TaskCheckpoint, taskAmendments: number): string | undefined {
+function taskResumeBlocker(
+  tstate: TaskCheckpoint,
+  deferred: boolean,
+  taskAmendments: number,
+): string | undefined {
   if (tstate.stage === "done") {
     return undefined
   }
-  if (tstate.stage === "failed" && retryRefusal(tstate) !== undefined) {
+  if (tstate.stage === "failed" && !deferred && retryRefusal(tstate) !== undefined) {
     return retryRefusal(tstate)
   }
   if ((tstate.amendmentAttempts ?? 0) >= taskAmendments) {
@@ -79,7 +87,7 @@ async function repairResumeBlockers(
     if (clearReplayedFailures(checkpoint, plan)) {
       await saveCheckpoint(root, checkpoint)
     }
-    for (const blocker of resumeBlockers(checkpoint, taskAmendments)) {
+    for (const blocker of resumeBlockers(checkpoint, plan, taskAmendments)) {
       remaining.push(`${slug} ${blocker}`)
     }
   })
