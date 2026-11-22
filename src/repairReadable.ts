@@ -1,6 +1,6 @@
 /** The chat's text for a repair's replies: an architect's report or a reviewer's verdict, never raw JSON. */
 
-import { parseDeveloperReport } from "./developerReport.ts"
+import { disprovedCompletion, parseDeveloperReport } from "./developerReport.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { Finding, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
@@ -36,7 +36,7 @@ function appendItems(lines: string[], title: string, items: readonly string[]): 
  * never the raw JSON. A reply that is not a report is returned as written.
  */
 function readableRepairReply(reply: string): string {
-  const report = parseDeveloperReport(reply)
+  const report = parseDeveloperReport(reply) ?? disprovedCompletion(reply)
   if (!report) {
     return reply.trim()
   }

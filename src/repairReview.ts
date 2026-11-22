@@ -1,6 +1,6 @@
 /** Parsing and judgement of repair worker replies, and the evidence a format correction must preserve. */
 import { isDeepStrictEqual } from "node:util"
-import { parseDeveloperReport } from "./developerReport.ts"
+import { disprovedCompletion, parseDeveloperReport } from "./developerReport.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
@@ -14,7 +14,8 @@ const INVALID_REPAIR_REPORT =
 
 function reportFormatIssue(role: RepairRole, reply: string): string | undefined {
   if (role === "architect") {
-    if (parseDeveloperReport(reply)) {
+    // A completion its own report disproves is judged as the failed attempt it describes.
+    if (parseDeveloperReport(reply) || disprovedCompletion(reply)) {
       return undefined
     }
     return INVALID_REPAIR_REPORT

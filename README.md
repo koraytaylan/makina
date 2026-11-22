@@ -784,6 +784,9 @@ A repair architect whose turn ends with no report at all continues its repair on
 in the same session; a report with any status other than `COMPLETE` or `FAILED`
 (such as `blocked`) is corrected to `FAILED` and returns to a fresh architect, while
 a report still malformed after its single format correction ends the repair.
+A report complete in every field that says `COMPLETE` while it names a reason or
+anything still failing needs no correction: it is read as the failed attempt it
+describes, and its evidence returns to a fresh architect.
 A repair role session that is lost, stays silent or loses its provider
 connection restarts its stage in a fresh session without spending a pass, up to
 three restarts per repair.

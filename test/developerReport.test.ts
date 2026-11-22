@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { parseDeveloperReport } from "../src/developerReport.ts"
+import { disprovedCompletion, parseDeveloperReport } from "../src/developerReport.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 
 test("complete reports preserve the attempted approaches and actual proof summary", () => {
@@ -224,4 +224,22 @@ test("a null-blocker allowance never admits a plan blocker on completion or an u
   expect(parseDeveloperReport(JSON.stringify({ ...complete, blocker: "plan" }))).toBeNull()
   expect(parseDeveloperReport(JSON.stringify({ ...failed, blocker: "other" }))).toBeNull()
   expect(parseDeveloperReport(JSON.stringify({ ...complete, blocker: "other" }))).toBeNull()
+})
+
+test("a completion claim that names a failure is read as the failed attempt it describes", () => {
+  const complete = JSON.parse(completeReport("Published the record"))
+  const disproved = JSON.stringify({ ...complete, failed: ["recovery was refused"] })
+  expect(parseDeveloperReport(disproved)).toBeNull()
+  expect(disprovedCompletion(disproved)).toEqual({
+    ...complete,
+    status: "FAILED",
+    failed: ["recovery was refused"],
+  })
+  expect(disprovedCompletion(JSON.stringify({ ...complete, reason: "blocked" }))?.status).toBe(
+    "FAILED",
+  )
+  // A valid report, a failed one and a report missing a field are not disproved completions.
+  expect(disprovedCompletion(completeReport("Published the record"))).toBeNull()
+  expect(disprovedCompletion(failedReport("blocked", ["Read"], ["bound"]))).toBeNull()
+  expect(disprovedCompletion('{"status":"COMPLETE","failed":["x"]}')).toBeNull()
 })

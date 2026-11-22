@@ -1,6 +1,6 @@
 /** The host-enforced repair driver: architect repair passes, independent review and host-verified acceptance. */
 import { liftAutomaticRepairStop } from "./checkpointStop.ts"
-import { parseDeveloperReport } from "./developerReport.ts"
+import { disprovedCompletion, parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
 import { commitDraftRepair, markDraftReviewed } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -171,7 +171,7 @@ class RepairDriver implements TaskDriver {
     const { architectPasses, history } = this.ledger
     this.options.reportStage?.("repair", repairPassNote(architectPasses, history.at(-1)))
     this.report = await this.worker("architect", signal)
-    const report = parseDeveloperReport(this.report)
+    const report = parseDeveloperReport(this.report) ?? disprovedCompletion(this.report)
     if (!report) {
       return this.ledger.fail(
         `${INVALID_REPAIR_REPORT} The single format correction did not produce a valid report.\n${this.report}`,

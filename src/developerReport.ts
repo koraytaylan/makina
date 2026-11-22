@@ -105,8 +105,8 @@ function stringList(value: unknown): value is string[] {
   )
 }
 
-/** Parse only a complete report, refusing missing diagnostics and contradictory success claims. */
-function parseDeveloperReport(text: string): DeveloperReport | null {
+/** A reply's report when every field has its required shape, whatever its status claims of the others. */
+function shapedReport(text: string): DeveloperReport | null {
   const raw = reportReply(text)
   if (!raw) {
     return null
@@ -124,16 +124,44 @@ function parseDeveloperReport(text: string): DeveloperReport | null {
   ) {
     return null
   }
+  return report
+}
+
+/** Whether a report of valid shape names a failure: a reason, or anything still failing. */
+function namesFailure(report: DeveloperReport): boolean {
+  return report.reason.trim() !== "" || report.failed.length > 0
+}
+
+/** Parse only a complete report, refusing missing diagnostics and contradictory success claims. */
+function parseDeveloperReport(text: string): DeveloperReport | null {
+  const report = shapedReport(text)
+  if (!report) {
+    return null
+  }
   if (report.status === "FAILED") {
     if (report.reason.trim() !== "" && report.failed.length > 0) {
       return withoutNullBlocker(report)
     }
     return null
   }
-  if (report.reason.trim() === "" && report.failed.length === 0) {
+  if (!namesFailure(report)) {
     return withoutNullBlocker(report)
   }
   return null
+}
+
+/**
+ * A report complete in every field that claims COMPLETE while naming a failure, read as the failed
+ * attempt its own evidence describes: the status alone contradicts it, and a claim of completion
+ * the worker itself disproves can only ever be refused, so no format correction is needed to judge
+ * it. Any other reply, a valid report included, is null.
+ */
+function disprovedCompletion(text: string): DeveloperReport | null {
+  const report = shapedReport(text)
+  if (report?.status !== "COMPLETE" || !namesFailure(report)) {
+    return null
+  }
+  return { ...withoutNullBlocker(report), status: "FAILED" }
 }
 
 /** JSON null spells an absent optional blocker; only a FAILED report may claim a plan blocker. */
@@ -155,4 +183,4 @@ function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
 }
 
 export type { DeveloperReport }
-export { parseDeveloperReport }
+export { disprovedCompletion, parseDeveloperReport }

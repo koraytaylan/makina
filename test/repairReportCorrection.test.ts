@@ -43,6 +43,32 @@ test("malformed completion is corrected once in the same architect session witho
   ])
 })
 
+test("a completion claim its own report disproves is a failed pass, never a format correction", async () => {
+  const h = await fixture()
+  let attempts = 0
+  h.setWorker((role, text) => {
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    expect(text).not.toContain("Format correction only")
+    attempts += 1
+    if (attempts === 1) {
+      return Promise.resolve(
+        JSON.stringify({
+          ...JSON.parse(completeReport("Published the record")),
+          failed: ["my own recovery call was refused"],
+        }),
+      )
+    }
+    expect(text).toContain("Architect reports not complete: Published the record")
+    expect(text).toContain("- my own recovery call was refused")
+    return Promise.resolve(completeReport("Recovered baseline"))
+  })
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(attempts).toBe(2)
+})
+
 test("persistent invalid reports stop after one format correction instead of three new repair audits", async () => {
   const h = await fixture()
   h.setWorker(() => Promise.resolve('{"status":"COMPLETE"}'))
