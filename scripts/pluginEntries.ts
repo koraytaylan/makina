@@ -11,9 +11,10 @@
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { CURRENT_SNAPSHOT } from "../src/deployedSnapshot.ts"
 import { unlessMissing, writeFileAtomic } from "../src/fsPath.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { CURRENT_SNAPSHOT, realPathOf, type SnapshotPaths, snapshotOf } from "./snapshotStore.ts"
+import { realPathOf, type SnapshotPaths, snapshotOf } from "./snapshotStore.ts"
 
 /** Entry files the host loads: each serves one module of the plugin source. */
 const ENTRY_MODULES = ["index.ts", "tui.ts"] as const

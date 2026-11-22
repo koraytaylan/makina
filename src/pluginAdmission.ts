@@ -7,6 +7,7 @@ import {
 } from "./backgroundRun.ts"
 import { acquireAdmissionLock, LockHeldError } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { supersededSnapshotNotice } from "./deployedSnapshot.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
@@ -16,6 +17,7 @@ import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
 import type { CancelCause, RunDependencies } from "./pluginContract.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { notifier } from "./sessionActivity.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 /**
@@ -112,6 +114,7 @@ function admitBackgroundRun(options: {
       }
       return start
     }
+    await announceSupersededSnapshot(dependencies)
     trackBackgroundRun(
       { root: dependencies.root, slug: dependencies.plan.slug },
       controller,
@@ -127,6 +130,27 @@ function admitBackgroundRun(options: {
     return start
   }
   return lifetime.hold(admit())
+}
+
+/**
+ * Tell the conversation and the log, once per admitted run, that this session runs a makina
+ * snapshot a later deploy replaced. A notice that cannot be delivered or read is logged and never
+ * fails the run it describes.
+ */
+async function announceSupersededSnapshot(
+  dependencies: Pick<RunDependencies, "api" | "invokingSessionID" | "log">,
+): Promise<void> {
+  const { api, invokingSessionID, log } = dependencies
+  try {
+    const notice = await supersededSnapshotNotice()
+    if (notice === undefined) {
+      return
+    }
+    log(notice)
+    await notifier(api, invokingSessionID).progress(notice)
+  } catch (error) {
+    log(`could not announce a superseded makina snapshot: ${errorMessage(error)}`)
+  }
 }
 
 /**

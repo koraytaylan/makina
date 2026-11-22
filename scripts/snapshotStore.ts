@@ -4,6 +4,7 @@
  */
 import { readdir, rm, utimes } from "node:fs/promises"
 import { basename, join, sep } from "node:path"
+import { CURRENT_SNAPSHOT } from "../src/deployedSnapshot.ts"
 import { canonicalPath } from "../src/fsCanonicalPath.ts"
 import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
@@ -19,8 +20,6 @@ const RETAINED_SNAPSHOT_MS = 1_209_600_000
 const NODE_MODULES = "node_modules"
 /** Written into a snapshot last, just before it is renamed into place, and removed first when it is pruned. */
 const COMPLETE_MARKER = ".makina-snapshot-complete"
-/** The file in the snapshot home that names the snapshot the installed entries load. */
-const CURRENT_SNAPSHOT = "current"
 
 /** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
 interface SnapshotPaths {
@@ -198,7 +197,6 @@ async function renewSnapshots(paths: SnapshotPaths, snapshots: readonly string[]
 export type { SnapshotPaths }
 export {
   COMPLETE_MARKER,
-  CURRENT_SNAPSHOT,
   makinaEntryJudge,
   NODE_MODULES,
   pruneSnapshots,

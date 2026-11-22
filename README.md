@@ -1056,7 +1056,10 @@ override is reported. Before the settings name a new snapshot, `claude plugin va
 must load both of its plugin folders with no error, so a hooks module Claude Code would refuse is never deployed: the
 deploy is refused naming the folder and its errors, and the settings, entries and the sessions that start next keep the
 snapshot they had.
-A session already running keeps the snapshot it started from, and
+A session already running keeps the snapshot it started from, so nothing
+deployed since is active in it. Each run such a session starts or resumes says
+so in the conversation, naming the version it runs and the deployed one, and
+asks for a new session; the run still starts.
 `bun scripts/plugin-snapshot.ts live` names the checkout's two folders instead. To try
 this checkout for one session without deploying, load both folders directly and empty the
 list for that session, since a plugin loaded twice starts no engine server (name
