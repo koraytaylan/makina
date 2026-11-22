@@ -844,7 +844,10 @@ amendment: a record file the amendment changed that the repair left as the saved
 base had it is carried into the published record by the host itself, in one
 commit on the base branch that holds only those files (each with the
 amendment's requirements and the published record's own status fields) and
-that the recovery report names. Only a file the amendment deleted is refused
+that the recovery report names. When the repair changed `AUTHORIZATION.md`
+itself, the same commit appends each entry the amendment recorded there that
+the repair's text lacks, so a carried requirement never stands in the published
+record without its recorded basis. Only a file the amendment deleted is refused
 by name, for the repair to settle. A recovery failure returns the repair to an
 architect pass with the host's reason, before any reviewer starts.
 When a repair of a plan is accepted, the host also lifts the stop marker an

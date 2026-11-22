@@ -19,8 +19,7 @@ import {
   planRecordDir,
   requirePublishedPlan,
 } from "./planPaths.ts"
-import { planRecordChanges } from "./planRecord.ts"
-import { carryUntouchedAmendment } from "./recoverCarry.ts"
+import { amendmentToCarry, carryUntouchedAmendment } from "./recoverCarry.ts"
 import {
   assertNoGitOperation,
   checkoutCurrent,
@@ -105,7 +104,8 @@ async function refreshAmendmentBudgets(root: string, checkpoint: Checkpoint): Pr
  * plan record after it, so recovery refreshes records from that repaired
  * record. A record file the amendment changed that the repair left as the
  * saved base had it would be reverted by that, so the host first commits its
- * amended text into the published record itself; that commit stays when a
+ * amended text into the published record itself, with every entry of the
+ * amendment that the repair's own authorization record lacks; that commit stays when a
  * later step of the recovery refuses, and the next recovery finds it carried.
  * Without the repair option the drift still refuses in {@link recoveryContext}.
  * @returns The base to recover onto, whether the amendment was superseded, and the files carried.
@@ -132,16 +132,20 @@ async function supersedeAmendmentForRepair(
   if (drift.length === 0) {
     return kept
   }
-  const carried = await droppedAmendmentPaths(root, checkpoint.planDir, approved, bases)
+  const record = await amendmentToCarry(root, checkpoint.planDir, approved, bases)
+  const carried = [...record.untouched]
   let base = bases.current
-  if (carried.length > 0) {
-    const head = await carryUntouchedAmendment(root, checkpoint.planDir, approved, carried)
+  if (carried.length > 0 || record.authorization !== undefined) {
+    const head = await carryUntouchedAmendment(root, checkpoint.planDir, approved, record)
     if (head === undefined) {
       throw new Error(
         asRefusal(
           `the repaired published plan record would revert the run's in-run amendment ${shortOid(approved)} of ${carried.join(", ")}, which the repair left unchanged and the host cannot carry because the amendment deleted a file; carry each amended file, with its ${PLAN_AUTHORIZATION_RECORD} entry, into the published record before recovery`,
         ),
       )
+    }
+    if (record.authorization !== undefined) {
+      carried.push(record.authorization.path)
     }
     base = head
   }
@@ -168,28 +172,6 @@ async function assertAmendmentOnDeletedBase(
   ) {
     await assertNoAmendmentDrift(root, checkpoint, { approved, saved }, head)
   }
-}
-
-/**
- * The record paths the amendment changed from the saved base that the repaired
- * record still holds as the saved base did; empty when the saved base was
- * deleted by a history rewrite, which re-anchoring has already handled.
- */
-async function droppedAmendmentPaths(
-  root: string,
-  planDir: string,
-  approved: string,
-  bases: { saved: string; current: string },
-): Promise<string[]> {
-  if (await commitVanished(root, bases.saved)) {
-    return []
-  }
-  const [amended, repaired] = await Promise.all([
-    planRecordChanges(root, planDir, bases.saved, approved),
-    planRecordChanges(root, planDir, bases.saved, bases.current),
-  ])
-  const touched = new Set(repaired.map((change) => change.path))
-  return [...new Set(amended.map((change) => change.path))].filter((path) => !touched.has(path))
 }
 
 /**

@@ -147,6 +147,37 @@ test("a repair's recovery carries an amended record file the repair left unchang
   await verifyFactoryRunRecovery(h.root, SLUG)
 })
 
+test("a repair's recovery appends the amendment's authorization entry a repair's own record lacks", async () => {
+  const h = await completedFixture()
+  const record = join(REL, "AUTHORIZATION.md")
+  const first = "# Authorization record\n\n## Amendment: first\n\nBasis one.\n"
+  await writeFile(join(h.root, record), first)
+  h.checkpoint.base = await commitAll(h.root, "chore: fixture")
+  await gitOk(h.path, ["merge", "-q", "--no-edit", h.checkpoint.base])
+  const second =
+    "## Amendment: second\n\nBasis two.\n\n### Correction: second restated\n\nBasis three."
+  await writeFile(join(h.path, record), `${first}\n${second}\n`)
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  h.checkpoint.planApproved = await commitAll(h.path, "chore: fixture")
+  await saveCheckpoint(h.root, h.checkpoint)
+  const repair = "## Correction: the repair's own entry\n\nBasis four."
+  await writeFile(join(h.root, record), `${first}\n${repair}\n`)
+  await commitAll(h.root, "chore: fixture")
+  const report = await recoverRepairedRun(h.root, SLUG)
+  expect(report).toContain(
+    `the host carried the run's in-run amendment of ${REL}/SCOPE.md, ${record} into the published record`,
+  )
+  const published = `${first}\n${repair}\n\n${second}\n`
+  expect(await gitOk(h.root, ["show", `HEAD:${record}`])).toBe(published)
+  expect(await readFile(join(h.path, record), "utf8")).toBe(published)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Amended scope\n")
+  // A second recovery finds every entry carried and commits nothing more.
+  const head = await revParse(h.root, "HEAD")
+  await recoverRepairedRun(h.root, SLUG)
+  expect(await revParse(h.root, "HEAD")).toBe(head)
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
 test("a repair's recovery refuses to revert a record file the amendment deleted and the repair left", async () => {
   const h = await completedFixture()
   await writeFile(join(h.root, REL, "SCOPE.md"), "# Published scope\n")
