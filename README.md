@@ -443,7 +443,12 @@ tasks are gated, since the running factory's records are keyed by that task set;
 the architect is told so up front, and an amendment the host refuses as
 unrecorded, unloadable or task-set changing (naming every affected task id), or
 as leaving a tracked copy of an amended record file stale, is discarded and gets
-one corrective turn in the same architect session. The only edits allowed
+one corrective turn in the same architect session. So is an amendment that
+leaves a pending task past the junior-task bounds a resume is admitted against
+(a body over 8000 characters, more than six touches, a touch that is not one
+exact file), unless the approved task was already past that bound: the run would
+go on, and its next resume would be refused until a repair shrank the task. A
+landed task is held to no such bound, by admission or by `validate_plan`. The only edits allowed
 outside the plan record are to such copies: tracked files whose approved content
 equals a record file's, byte for byte or as the same JSON value for `.json`
 files (for example a check manifest the project's gates read). Each copy must

@@ -9,6 +9,7 @@ import {
   juniorTaskIssues,
   MAX_TASK_BODY_CHARACTERS,
   MAX_TASK_TOUCHES,
+  validateTaskGrain,
 } from "../src/planTaskGrain.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -210,4 +211,12 @@ test("junior-task bounds refuse broad, globbed, directory and oversized task pac
   expect(juniorTaskIssues([oversized])).toEqual([
     `task 'oversized' body is ${MAX_TASK_BODY_CHARACTERS + 1} characters — more than ${MAX_TASK_BODY_CHARACTERS} is too much for one developer; split it`,
   ])
+})
+
+test("authoring validation holds a pending task to the junior-task bounds and a landed one to none", () => {
+  const body = "x".repeat(MAX_TASK_BODY_CHARACTERS + 1)
+  const pending = taskFixture({ id: "pending", body })
+  const landed = taskFixture({ id: "landed", body, status: "done" })
+  expect(validateTaskGrain([landed], true)).toEqual([])
+  expect(validateTaskGrain([pending], true)).toEqual(juniorTaskIssues([pending]))
 })

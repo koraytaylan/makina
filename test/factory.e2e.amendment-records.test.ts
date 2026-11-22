@@ -23,6 +23,9 @@ import { pollUntil } from "./timing.ts"
 
 registerFactoryE2eHooks()
 
+/** Repeats of a 15-character sentence that take a task body past the 8000-character junior bound. */
+const OUTGROWN_BODY_REPEATS = 600
+
 /** The amendment escalations the budget test gives its task. */
 const AMENDMENT_BUDGET = 2
 
@@ -202,6 +205,34 @@ test("an amendment whose Done when names a command no approved check runs is ref
   expect(h.logs).toContainEqual(
     expect.stringContaining(
       "the amended plan names a proof the host cannot run (task 'add-math-functions': the Done when names `git log --oneline`, which no approved check runs",
+    ),
+  )
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()
+  const integration = join(h.root, ".makina", "factory", "0001-add-math-module", "wt", "plan")
+  expect(await gitOk(integration, ["status", "--porcelain", "--", PLAN_RECORD_PATH])).toBe("")
+})
+
+test("an amendment that leaves a pending task past the junior-task bounds is refused uncommitted", async () => {
+  const h = await harness("outgrown-task-amendment", "git diff --check", {
+    develop: blockTask0101(() =>
+      planBlockerReport("The criterion contradicts", ["Read"], ["bound"]),
+    ),
+    takeover: () => planBlockerReport("The criterion still contradicts", ["Read"], ["bound"]),
+    amendment: async ({ prompt }) => {
+      const criterion = criterionFileOf(prompt)
+      await writeFile(
+        criterion,
+        `${await readFile(criterion, "utf8")}\n${"Amended prose. ".repeat(OUTGROWN_BODY_REPEATS)}\n`,
+      )
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the criterion at great length."
+    },
+  })
+  const report = await h.run()
+  expect(report).toStartWith("failed:")
+  expect(h.logs).toContainEqual(
+    expect.stringContaining(
+      "the amended plan leaves a pending task past the junior-task bounds a resume of this run is admitted against (task 'add-math-functions' body is",
     ),
   )
   expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.planApproved).toBeUndefined()

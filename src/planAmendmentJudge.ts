@@ -12,6 +12,7 @@ import { pendingTasks } from "./planChecks.ts"
 import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import { planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
+import { juniorTaskIssues } from "./planTaskGrain.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { toolchainIssues } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
@@ -132,7 +133,23 @@ async function loadAmendedPlan(
       rejected: `the amended plan names a proof the host cannot run (${unproved.join("; ")}), so the amendment was discarded uncommitted`,
     }
   }
+  // An amendment may never leave a pending task past the bounds implementation admission holds
+  // it to: the run would continue, and its next resume would be refused until a repair shrank it.
+  const bounded = new Set(juniorTaskIssues(pendingTasks(previous)).map(withoutCounts))
+  const outgrown = juniorTaskIssues(pendingTasks(amended)).filter(
+    (issue) => !bounded.has(withoutCounts(issue)),
+  )
+  if (outgrown.length > 0) {
+    return {
+      rejected: `the amended plan leaves a pending task past the junior-task bounds a resume of this run is admitted against (${outgrown.join("; ")}); an amendment cannot split a task, so state the amendment within the bounds or leave the record unchanged and report that the task needs a stopped-run repair to split it; the amendment was discarded uncommitted`,
+    }
+  }
   return { plan: amended }
+}
+
+/** A bound issue without its measured counts, so a packet already past a bound is not a new issue when its size changes. */
+function withoutCounts(issue: string): string {
+  return issue.replaceAll(/\d+/gu, "#")
 }
 
 /** How `amended` changes `previous`'s slug, task ids or gated tasks, naming every affected id. */

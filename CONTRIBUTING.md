@@ -414,7 +414,11 @@ reviewers must check these manually:
   changes since the rejection, as any later round does; only a disputed
   rejection the amendment architect left unanswered is judged whole again.
 - An amendment not recorded in `AUTHORIZATION.md` fails closed, and
-  implementation workers never edit a plan record directly.
+  implementation workers never edit a plan record directly. An in-run amendment
+  that leaves a pending task past a junior-task bound the approved task met is
+  refused like any other the host cannot admit, and the host's carry of an
+  amendment into a repaired published record includes the amendment's
+  `AUTHORIZATION.md` entries that record lacks.
 - Plan-record cleanliness checks and restores include ignored and untracked
   files, so a self-ignoring `.gitignore` cannot hide a forged record.
 - Host commits, merges, squash landings and `worktree add` use `WITHOUT_HOOKS`

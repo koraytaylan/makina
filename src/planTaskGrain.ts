@@ -28,7 +28,9 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
   if (task.kind === "chore") {
     return issues
   }
-  if (authoring) {
+  // A landed task is never handed to a developer again, so the bounds admission holds pending
+  // tasks to say nothing of it: an amended packet that outgrew them after landing stays valid.
+  if (authoring && task.status !== "done") {
     issues.push(...juniorTaskIssues([task]))
   }
   for (const touch of task.touches) {
