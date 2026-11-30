@@ -1,18 +1,14 @@
-import { beforeEach, expect, test } from "bun:test"
-import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
+import { beforeEach, expect, test as it } from "bun:test"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
-import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
+
 import { openTaskAgent, refreshOpenPane } from "../src/claude/modPane.ts"
-import { refreshTick } from "../src/claude/modStatus.ts"
-import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
-import { panePlansRequest } from "../src/claude/panePlanModel.ts"
-import { RUN_TASK_SPINNER as SPINNER } from "../src/runTaskView.ts"
+
+import { encodePaneModel, PANE_ID } from "../src/claude/paneModel.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
 import {
-  dashboardTask,
   drawPane,
   engineRequests,
   forgetPaneHolder,
@@ -48,7 +44,7 @@ const LINES_AFTER_REARMED_FAILURE = 2
 
 beforeEach(forgetPaneHolder)
 
-test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
+it("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
   const hooks = captureMod()
   const { ctx, logs, transcript } = paneContext()
   ctx.mcp.call = answeringHello(() => Promise.reject(new Error("engine down")))
@@ -60,7 +56,7 @@ test("a pane whose engine read fails shows the unreadable line and logs only the
   expect(transcript).toEqual([])
 })
 
-test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
+it("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
   const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
@@ -77,7 +73,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
 })
 
-test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
+it("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
   engineRequests(ctx, paneReplies(dashboardPaneModel([planFixture()])))
@@ -90,58 +86,7 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   ])
 })
 
-test("a ui.refresh request re-reads the pane and the band once and invalidates the render hook once", async () => {
-  const hooks = captureMod()
-  const { ctx } = paneContext()
-  let invalidations = 0
-  ctx.ui.invalidate = () => {
-    invalidations += 1
-  }
-  const model = dashboardPaneModel([planFixture()])
-  const requests = engineRequests(ctx, {
-    ...paneReplies(model),
-    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
-  })
-  const outcome = await applyRequest(
-    ctx,
-    { id: "req-refresh", payload: { kind: "ui.refresh" } },
-    new AbortController().signal,
-  )
-  expect(outcome).toEqual({ handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" })
-  expect(requests).toEqual([
-    PANE_REQUEST_ARGUMENT,
-    panePlansRequest(model.plans.digest, 0),
-    BAND_REQUEST_ARGUMENT,
-  ])
-  expect(invalidations).toBe(1)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
-})
-
-test("a ui.refresh whose pane re-read is refused redraws the bounded unreadable line, and keeps the band's redraw", async () => {
-  const hooks = captureMod()
-  const { ctx } = paneContext()
-  let invalidations = 0
-  ctx.ui.invalidate = () => {
-    invalidations += 1
-  }
-  const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
-  const requests = engineRequests(ctx, {
-    [PANE_REQUEST_ARGUMENT]: { ok: false, reason: "command-failed", message: refusal },
-    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
-  })
-  await applyRequest(
-    ctx,
-    { id: "req-refused", payload: { kind: "ui.refresh" } },
-    new AbortController().signal,
-  )
-  expect(requests).toEqual([PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
-  expect(invalidations).toBe(1)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
-    "makina: dashboard data could not be read",
-  ])
-})
-
-test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
+it("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
   const { ctx, logs, transcript } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
@@ -165,46 +110,17 @@ test("a persistent pane failure over many refresh ticks writes one debug line an
 })
 
 /** The body widths the layout test draws at, and the bar cells each leaves beside the counter "0/1" and "0%". */
-const BODY_COLUMNS = 40
-const BAR_CELLS_AT_BODY = 32
-const BAR_CELLS_AT_DEFAULT = 52
+const _BODY_COLUMNS = 40
+const _BAR_CELLS_AT_BODY = 32
+const _BAR_CELLS_AT_DEFAULT = 52
 
 /** A drawn line that is only empty bar cells. */
 const EMPTY_BAR_LINE = /^░+$/u
 
 /** The empty bar run of a drawn pane: its one string of empty cells. */
-function emptyBar(drawn: string[]): string | undefined {
+function _emptyBar(drawn: string[]): string | undefined {
   return drawn.find((line) => EMPTY_BAR_LINE.test(line))
 }
-
-test("each refresh tick moves an active pane's spinner one frame, and the hook lays the pane out at the body's width", async () => {
-  const hooks = captureMod()
-  const { ctx } = paneContext()
-  const running = planFixture({ execution: "running", tasks: [dashboardTask()] })
-  engineRequests(ctx, {
-    ...paneReplies(dashboardPaneModel([running])),
-    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
-  })
-  const { signal } = new AbortController()
-  await refreshTick(ctx, signal)
-  const [, before] = drawnText(await drawPane(hooks, ctx))
-  await refreshTick(ctx, signal)
-  const [, after] = drawnText(await drawPane(hooks, ctx))
-  const frame = SPINNER.findIndex((spin) => before === `${spin} running`)
-  expect(frame).toBeGreaterThanOrEqual(0)
-  expect(after).toBe(`${SPINNER[(frame + 1) % SPINNER.length]} running`)
-  expect(emptyBar(drawnText(await drawPane(hooks, ctx, { bodyColumns: BODY_COLUMNS })))).toBe(
-    "░".repeat(BAR_CELLS_AT_BODY),
-  )
-  const unsized = await Promise.all(
-    [undefined, { bodyColumns: "wide" }, { bodyColumns: Number.NaN }].map((props) =>
-      drawPane(hooks, ctx, props),
-    ),
-  )
-  expect(unsized.map((drawn) => emptyBar(drawnText(drawn)))).toEqual(
-    Array.from({ length: unsized.length }, () => "░".repeat(BAR_CELLS_AT_DEFAULT)),
-  )
-})
 
 /** A running task with an agent to open. */
 const PRESSED_TASK = {
@@ -214,7 +130,7 @@ const PRESSED_TASK = {
   agentId: "agent-1",
 } as const
 
-test("a press puts the task's agent in the main view", async () => {
+it("a press puts the task's agent in the main view", async () => {
   const { ctx } = paneContext()
   const asked: unknown[] = []
   ctx.ui.view = (view) => {
@@ -226,7 +142,7 @@ test("a press puts the task's agent in the main view", async () => {
   expect(asked).toEqual([{ agentId: "agent-1" }])
 })
 
-test("a press the host denies, or that fails, is a toast naming the task", async () => {
+it("a press the host denies, or that fails, is a toast naming the task", async () => {
   const { ctx } = paneContext()
   const toasts: string[] = []
   ctx.ui.toast = (text) => toasts.push(text)

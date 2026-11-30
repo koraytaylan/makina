@@ -1,7 +1,6 @@
 import { beforeEach, expect, test } from "bun:test"
 import { BRIDGE_COMMAND_TOOL, BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
-import { FACTS_REGISTRY_NAME, postFacts } from "../src/claude/modFacts.ts"
-import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
+import { FACTS_REGISTRY_NAME, postFacts, REFUSED_CAUSES } from "../src/claude/modFacts.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { PLAN_COMMAND_NAME } from "../src/commandText.ts"
 import { registryKey } from "../src/hostRegistry.ts"

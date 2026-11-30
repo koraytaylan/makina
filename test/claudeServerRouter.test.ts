@@ -4,7 +4,6 @@ import { BRIDGE_TOOL_DEFINITIONS } from "../src/claude/bridgeToolDefinitions.ts"
 import type { ClaudeHostParts, CreateClaudeHost } from "../src/claude/contract.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import { MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { NO_SESSION_MESSAGE } from "../src/claude/toolRouter.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import {
@@ -18,6 +17,9 @@ import {
 } from "./claudeLifecycleFixtures.ts"
 import { BRIDGE_TEST_TOKEN, framedInput, signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
+
+/** The handler name the mod used to record on its acks; the engine treats it as an opaque string. */
+const MOD_HANDLER = "makina-mod"
 
 /**
  * Starts a lifecycle whose serve loop hands back its router, and runs it until `finish`. `tools`

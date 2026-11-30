@@ -26,6 +26,7 @@ import {
 } from "../commandText.ts"
 import { ConfigEditError } from "../configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
+import { appendDiagnostic } from "../diagnostics.ts"
 import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
 import { canonicalPath } from "../fsCanonicalPath.ts"
@@ -272,6 +273,9 @@ async function runHostCommand(
         excerpt(printableLines(error.message), MAX_COMMAND_TEXT_CHARS),
       )
     }
+    // The reply names only a plain cause; the raw message (for a Git failure, Git's stderr) is kept in
+    // the diagnostics log so a failure a person cannot see the cause of can still be traced.
+    appendDiagnostic(`${commandLabel(name)} did not run: ${errorMessage(error)}`)
     return bridgeRefusal(
       "command-failed",
       printableExcerpt(

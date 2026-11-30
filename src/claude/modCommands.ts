@@ -15,7 +15,6 @@ import {
   parseConfirmation,
 } from "./commandCatalog.ts"
 import { cancelledReply, confirmedArguments } from "./commandConfirm.ts"
-import { whileCommandRuns } from "./modBridge.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
 import { isMainChatSession, runCommandInEngine, toastText } from "./modSupport.ts"
@@ -96,13 +95,11 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (!(await isMainChatSession($))) {
         return { text: mainChatOnlyRefusal(spec.name) }
       }
-      return whileCommandRuns($, async () => {
-        const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
-        if (paneText !== undefined) {
-          return { text: paneText }
-        }
-        return { text: await commandRunReply($, spec, e.args, session) }
-      })
+      const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
+      if (paneText !== undefined) {
+        return { text: paneText }
+      }
+      return { text: await commandRunReply($, spec, e.args, session) }
     })
   }
 }

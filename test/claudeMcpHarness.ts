@@ -12,10 +12,12 @@ import {
   MCP_PROTOCOL_VERSIONS,
   type McpProtocol,
 } from "../src/claude/mcpProtocol.ts"
-import { MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { runSession } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
+
+/** The handler name the mod used to record on its acks; the engine treats it as an opaque string. */
+const MOD_HANDLER = "makina-mod"
 
 /** Environment variable the test server entry reads for its scratch credential root. */
 const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"

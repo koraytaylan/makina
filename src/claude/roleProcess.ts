@@ -4,7 +4,7 @@
  */
 
 import { ignoreRejection } from "../noop.ts"
-import { signalProcessGroup } from "../runShell.ts"
+import { signalProcessGroup } from "../processGroup.ts"
 import type { CreateRoleProcess, ExitEvent, RoleProcess } from "./roleContract.ts"
 import { startSession } from "./roleProcessStart.ts"
 import { awaitTurn, closeSession, interruptRoleProcess, sendTurn } from "./roleProcessTurns.ts"

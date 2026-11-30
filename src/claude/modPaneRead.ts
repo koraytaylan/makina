@@ -6,10 +6,10 @@
  */
 
 import { PRODUCT_NAME } from "../commandText.ts"
+import { printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import type { PaneState } from "./dashboardPaneView.tsx"
-import { reportedText } from "./modLoopDelivery.ts"
 import { readOpenTaskLogs } from "./modPaneLog.ts"
 import {
   type HeldPlans,
@@ -33,6 +33,9 @@ const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
 
 /** The debug sentence for a pane refresh that failed; the raw error stays out of it. */
 const PANE_REFRESH_FAILED_TEXT = "the dashboard pane could not be refreshed"
+
+/** Most characters of a failure a debug line carries; the rest is omitted. */
+const MAX_REPORTED_ERROR_CHARACTERS = 512
 
 /** What a failure line calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
@@ -144,7 +147,7 @@ function logPaneFailure($: ModHookContext, text: string): void {
     return
   }
   holder.failure = text
-  logDebug($, reportedText(text))
+  logDebug($, printableExcerpt(text, MAX_REPORTED_ERROR_CHARACTERS))
 }
 
 export {

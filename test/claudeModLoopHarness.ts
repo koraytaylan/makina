@@ -1,52 +1,19 @@
-import type {
-  HostPollArguments,
-  HostReplyArguments,
-  HostRequest,
-} from "../src/claude/bridgeProtocol.ts"
-import {
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_HELLO_TOOL,
-  BRIDGE_REPLY_TOOL,
-} from "../src/claude/bridgeProtocol.ts"
-import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
-import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
+import { BRIDGE_REPLY_TOOL } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { noop } from "../src/noop.ts"
 import { withIdleRoleServices } from "./claudeFakeAgents.ts"
 import {
-  BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
   CLOSED,
   connectedServer,
-  EFFECT,
   type Json,
   toolResult,
 } from "./claudeMcpHarness.ts"
-import { within } from "./timing.ts"
-
-/** Bound on one loop run; a loop that never ends fails the test instead of stalling it. */
-const LOOP_TIMEOUT_MS = 5000
-/** A value resolves a scripted step; an Error rejects it. */
-function settle(step: unknown): Promise<unknown> {
-  if (step instanceof Error) {
-    return Promise.reject(step)
-  }
-  return Promise.resolve(step)
-}
 
 /**
- * The answers of the refresh tick's calls, which draw no scripted poll: an empty progress band reading
- * (the band read asks the engine through host_command).
- */
-const REFRESH_TICK_REPLIES: Readonly<Record<string, Json>> = {
-  [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
-  [BRIDGE_HELLO_TOOL]: toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }),
-}
-
-/**
- * The scripted engine call of hookContext: the refresh tick's tools answer at once unrecorded, a reply is acked,
- * and every other call takes the next scripted poll answer.
+ * The scripted engine call of hookContext: a reply is acked and recorded, and every other call takes
+ * the next scripted answer.
  */
 function scriptedCall(
   queue: Json[],
@@ -54,10 +21,6 @@ function scriptedCall(
   replies: Json[],
 ) {
   return (server: string, tool: string, args: Json): Promise<Json> => {
-    const unscripted = REFRESH_TICK_REPLIES[tool]
-    if (unscripted !== undefined) {
-      return Promise.resolve(unscripted)
-    }
     calls.push({ server, tool, args })
     if (tool === BRIDGE_REPLY_TOOL) {
       replies.push(args)
@@ -101,7 +64,6 @@ export function hookContext(
           },
         }
       },
-      // The refresh tick's period; never fired here, so `timers` keeps only the backoffs.
       every: () => ({ cancel: () => undefined }),
     },
     mcp: { connect: connectedServer, call: scriptedCall(queue, calls, replies) },
@@ -159,6 +121,7 @@ export async function* streamPassThrough(
   yield* []
   return event
 }
+
 /** Runs a streaming hook to its end, as the host does, and returns the value it returns. */
 export async function drainStream(
   stream: AsyncGenerator<unknown, unknown, undefined>,
@@ -168,83 +131,4 @@ export async function drainStream(
     return step.value
   }
   return drainStream(stream)
-}
-
-/** Identity the scripted loops poll under. */
-export const LOOP_ID = "loop-under-test"
-
-/** A reply the scripted queue answers with: the acked result for an id. */
-export const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
-
-export interface Script {
-  readonly polls: readonly unknown[]
-  readonly replies?: readonly unknown[]
-  readonly applyFailures?: number
-  readonly tokenFailures?: number
-  /** Credentials the file holds on successive reads; past the list the bridge token is served. */
-  readonly tokens?: readonly string[]
-}
-
-/** Scripted ports; past the poll script the queue reports closed, so every loop ends. */
-export function scriptedPorts(script: Script) {
-  const polls = [...script.polls]
-  const replyScript = [...(script.replies ?? [])]
-  let applyFailures = script.applyFailures ?? 0
-  let tokenFailures = script.tokenFailures ?? 0
-  const tokens = [...(script.tokens ?? [])]
-  const log = {
-    polls: [] as HostPollArguments[],
-    replies: [] as HostReplyArguments[],
-    applied: [] as HostRequest[],
-    reports: [] as string[],
-    sleeps: [] as number[],
-    tokenReads: 0,
-  }
-  const ports: ModLoopPorts = {
-    poll: (args) => {
-      log.polls.push(args)
-      return settle(polls.shift() ?? CLOSED)
-    },
-    reply: (args) => {
-      log.replies.push(args)
-      return settle(replyScript.shift() ?? replyResult(args.id))
-    },
-    pollCompleted: () => undefined,
-    apply: (request) => {
-      if (applyFailures > 0) {
-        applyFailures -= 1
-        throw new Error("effect failed")
-      }
-      log.applied.push(request)
-      return EFFECT
-    },
-    sleep: (ms) => {
-      log.sleeps.push(ms)
-      return Promise.resolve()
-    },
-    readToken: () => {
-      log.tokenReads += 1
-      if (tokenFailures > 0) {
-        tokenFailures -= 1
-        return Promise.reject(new Error("credential missing"))
-      }
-      return Promise.resolve(tokens.shift() ?? BRIDGE_TEST_TOKEN)
-    },
-    report: (message) => {
-      log.reports.push(message)
-    },
-  }
-  return { ports, log }
-}
-
-export function run(
-  ports: ModLoopPorts,
-  controller = new AbortController(),
-  delivery = newDeliveryState(),
-): Promise<ModLoopExit> {
-  return within(
-    runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal, delivery }),
-    "mod loop",
-    LOOP_TIMEOUT_MS,
-  )
 }

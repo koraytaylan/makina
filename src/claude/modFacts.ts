@@ -9,12 +9,24 @@ import { EFFORT_LEVEL_KEY, MODEL_SETTINGS_KEY } from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
 import { isPlainRecord } from "../record.ts"
-import { BRIDGE_FACTS_TOOL } from "./bridgeProtocol.ts"
+import { BRIDGE_FACTS_TOOL, type BridgeRefusalReason } from "./bridgeProtocol.ts"
 import { parseHostFactsResult, parseToolPayload } from "./bridgeReplies.ts"
-import { REFUSED_CAUSES } from "./modLoopDelivery.ts"
 import { callBridgeTool, logDebug, logTranscript, readBridgeToken } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
+
+/** Why the engine refused a mod reply, in plain words for the person. */
+const REFUSED_CAUSES: Readonly<Record<BridgeRefusalReason, string>> = {
+  "invalid-arguments": "the reply was not in a form Claude Code accepts",
+  unauthorized: "the connection key is missing or wrong",
+  "payload-too-large": "the reply was too large for the connection",
+  "unknown-id": "no request is waiting for this reply any more",
+  closed: "the connection to Claude Code is closed",
+  "lane-full": "Claude Code is busy with other calls",
+  "unknown-command": "Claude Code does not know this command",
+  "command-failed": "the command did not complete",
+  "nothing-to-stop": "there was nothing to stop",
+}
 
 /** Registry name of the facts the mod last posted, so an unchanged turn step posts nothing. */
 const FACTS_REGISTRY_NAME = "claudeModFacts"
@@ -172,4 +184,11 @@ async function postFirstFacts($: ModHookContext): Promise<void> {
   }
 }
 
-export { FACTS_REGISTRY_NAME, postFacts, postFactsBeforeCommand, postFactsForStep, postFirstFacts }
+export {
+  FACTS_REGISTRY_NAME,
+  postFacts,
+  postFactsBeforeCommand,
+  postFactsForStep,
+  postFirstFacts,
+  REFUSED_CAUSES,
+}

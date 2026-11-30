@@ -20,7 +20,6 @@ import {
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
 } from "./commandConfirm.ts"
-import { whileCommandRuns } from "./modBridge.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { refreshDashboardPane } from "./modPaneRead.ts"
 import { isMainChatSession, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
@@ -85,10 +84,8 @@ async function runConfirmedPress($: ModHookContext, step: PressStep): Promise<vo
     cancelledReply($, command)
     return
   }
-  await whileCommandRuns($, async () => {
-    await postFactsBeforeCommand($)
-    showOutcome($, (await runCommandInEngine($, command, args)).text)
-  })
+  await postFactsBeforeCommand($)
+  showOutcome($, (await runCommandInEngine($, command, args)).text)
   await refreshDashboardPane($)
   $.ui.invalidate("ui.render")
 }

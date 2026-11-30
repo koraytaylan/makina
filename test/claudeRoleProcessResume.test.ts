@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, test as it } from "bun:test"
 import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -10,8 +10,8 @@ import {
   ROLE_RECORD_MALFORMED,
 } from "../src/claude/roleProcessStateFiles.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
+import { signalProcessGroup } from "../src/processGroup.ts"
 import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
-import { signalProcessGroup } from "../src/runShell.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,
@@ -36,7 +36,7 @@ import { within } from "./timing.ts"
 const scratch = scratchDirectories("claude-role-resume-")
 afterEach(closeStartedRoles)
 
-test("a restart of the same session resumes it with --resume", async () => {
+it("a restart of the same session resumes it with --resume", async () => {
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const { spec, role, root } = await startStub(scratch, { [STUB_RECORD]: recordPath })
   await runTurn(role, "admission-1", "remember")
@@ -54,7 +54,7 @@ test("a restart of the same session resumes it with --resume", async () => {
   await within(again.close(CLOSE_GRACE_MS), "close")
 })
 
-test("a restart before any turn was written starts the session with --session-id, since no transcript exists to resume", async () => {
+it("a restart before any turn was written starts the session with --session-id, since no transcript exists to resume", async () => {
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const { spec, role, root } = await startStub(scratch, { [STUB_RECORD]: recordPath })
   await within(role.close(CLOSE_GRACE_MS), "close")
@@ -70,7 +70,7 @@ test("a restart before any turn was written starts the session with --session-id
   await within(again.close(CLOSE_GRACE_MS), "close")
 })
 
-test("a first turn Claude never persisted leaves no transcript, so a restart starts a new session", async () => {
+it("a first turn Claude never persisted leaves no transcript, so a restart starts a new session", async () => {
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
   const { spec, role, root } = await startStub(scratch, hang)
@@ -90,7 +90,7 @@ test("a first turn Claude never persisted leaves no transcript, so a restart sta
   await within(again.close(CLOSE_GRACE_MS), "close")
 })
 
-test("a first turn Claude persisted but never answered resumes its transcript, since --session-id would be refused", async () => {
+it("a first turn Claude persisted but never answered resumes its transcript, since --session-id would be refused", async () => {
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
   const { spec, role, root } = await startStub(scratch, hang)
@@ -108,7 +108,7 @@ test("a first turn Claude persisted but never answered resumes its transcript, s
   await within(again.close(CLOSE_GRACE_MS), "close")
 })
 
-test("an unreadable transcript directory refuses the start before anything is spawned or written", async () => {
+it("an unreadable transcript directory refuses the start before anything is spawned or written", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   const projects = join(join(root, "home"), CLAUDE_HOME_DIRECTORY, CLAUDE_PROJECTS_DIRECTORY)
@@ -122,7 +122,7 @@ test("an unreadable transcript directory refuses the start before anything is sp
   }
 })
 
-test("a record without its session id is refused as malformed before anything is written", async () => {
+it("a record without its session id is refused as malformed before anything is written", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   await mkdir(spec.stateDir, { recursive: true })

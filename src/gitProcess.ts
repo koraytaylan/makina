@@ -1,14 +1,17 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { type FileHandle, open, unlink } from "node:fs/promises"
+import { open, readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Writable } from "node:stream"
+import { shellQuote } from "./execution.ts"
 import { GIT_INDEX_FILE_KEY, GIT_OPTIONAL_LOCKS_KEY } from "./externalKeys.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
+/** The shell that runs Git with its output redirected to the files of one call. */
+const SHELL_PROGRAM = "/bin/sh"
 
 /** Captured process exit and output; invocation failures are rejected separately. */
 interface RunResult {
@@ -80,54 +83,34 @@ interface GitOptions {
 }
 
 /**
- * A private read-write file for one Git output stream, unlinked at once so it
- * leaves nothing behind even if the host dies mid-call.
+ * A new private file for one Git output stream, returned by path and removed by the
+ * caller once read (or on any failure), so it never outlives its call unless the host dies mid-call.
  */
-async function outputFile(): Promise<FileHandle> {
+async function outputFile(): Promise<string> {
   const path = join(tmpdir(), `makina-git-${randomUUID()}`)
-  const file = await open(path, "wx+", PRIVATE_FILE_MODE)
-  try {
-    await unlink(path)
-  } catch (error) {
-    await file.close()
-    throw error
-  }
-  return file
+  await (await open(path, "wx", PRIVATE_FILE_MODE)).close()
+  return path
 }
 
 /**
- * Read a finished Git output file from its start (Git advanced the shared
- * offset), refusing output larger than {@link MAX_GIT_BUFFER_BYTES}.
+ * Read a finished Git output file, refusing output larger than {@link MAX_GIT_BUFFER_BYTES}.
  */
-async function readOutput(file: FileHandle, command: string, cwd: string): Promise<string> {
-  const { size } = await file.stat()
+async function readOutput(path: string, command: string, cwd: string): Promise<string> {
+  const { size } = await stat(path)
   if (size > MAX_GIT_BUFFER_BYTES) {
     throw new Error(`${command} failed in ${cwd}: output exceeds ${MAX_GIT_BUFFER_BYTES} bytes`)
   }
-  const buffer = Buffer.alloc(size)
-  return buffer.toString("utf8", 0, await readInto(file, buffer, 0))
+  return readFile(path, "utf8")
 }
 
-/** Fill `buffer` from `file` at `offset` onward; returns the bytes read before end of file. */
-async function readInto(file: FileHandle, buffer: Buffer, offset: number): Promise<number> {
-  if (offset >= buffer.length) {
-    return offset
-  }
-  const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset)
-  if (bytesRead === 0) {
-    return offset
-  }
-  return readInto(file, buffer, offset + bytesRead)
-}
-
-/** One Git process launch whose output goes to already-open files. */
+/** One Git process launch whose output goes to files at the given paths. */
 interface GitLaunch {
   cwd: string
   args: string[]
   command: string
   options: GitOptions
-  stdout: number
-  stderr: number
+  stdout: string
+  stderr: string
 }
 
 /**
@@ -136,13 +119,20 @@ interface GitLaunch {
  */
 const INPUT_SETTLE_GRACE_MS = 1000
 
-/** Spawn Git and resolve its numeric exit status once the process is reaped. */
+/**
+ * Spawn Git and resolve its numeric exit status once the process is reaped. Git's output is
+ * redirected to its files by the shell (`exec` makes Git the shell's process, so the exit
+ * and any kill are Git's), not by passing file descriptors to `spawn`: Bun on macOS closes a
+ * child's numeric stdio descriptors when the child is collected, which would close the next
+ * call's output files.
+ */
 function runGit(launch: GitLaunch): Promise<number> {
   const { cwd, args, command, options, stdout, stderr } = launch
-  const child = spawn("git", args, {
+  const script = `exec git ${args.map(shellQuote).join(" ")} >${shellQuote(stdout)} 2>${shellQuote(stderr)}`
+  const child = spawn(SHELL_PROGRAM, ["-c", script], {
     cwd,
     env: invocationEnvironment(options),
-    stdio: ["pipe", stdout, stderr],
+    stdio: ["pipe", "ignore", "ignore"],
   })
   const { stdin } = child
   if (!stdin) {

@@ -15,8 +15,8 @@ import { readBoundedStateFile } from "../fsBoundedRead.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { parseJsonText } from "../jsonSpans.ts"
+import { processGroupAlive, signalProcessGroup } from "../processGroup.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
-import { signalProcessGroup } from "../runShell.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
 import { type ProcessIdentity, processIdentity } from "./roleProcessIdentity.ts"
@@ -192,7 +192,7 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   }
   // The leader exited, but its group may still hold a child the role started: a pid is not reused
   // while it names a live group, so a live group with no process at that pid is the recorded group.
-  if (state === "gone" && !groupAlive(record.pid)) {
+  if (state === "gone" && !processGroupAlive(record.pid)) {
     await removePidRecord(stateDir)
     return "gone"
   }
@@ -238,7 +238,7 @@ async function killOwnedRole(stateDir: string): Promise<void> {
     return
   }
   // With the leader gone or a zombie, a live group is still the recorded one (see reapRecordedRoleProcess).
-  if (state === "gone" && !groupAlive(record.pid)) {
+  if (state === "gone" && !processGroupAlive(record.pid)) {
     return
   }
   const failure = signalProcessGroup(record.pid, "SIGKILL")
@@ -247,20 +247,10 @@ async function killOwnedRole(stateDir: string): Promise<void> {
   }
 }
 
-/** Whether any process still belongs to process group `pgid`; a permission failure counts as alive. */
-function groupAlive(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH"
-  }
-}
-
 /** Polls until the group is gone; false when it survives every poll. */
 function groupSettles(pgid: number): Promise<boolean> {
   return repeatSequentially(async (attempt) => {
-    if (!groupAlive(pgid)) {
+    if (!processGroupAlive(pgid)) {
       return true
     }
     if (attempt + 1 >= GROUP_SETTLE_POLLS) {

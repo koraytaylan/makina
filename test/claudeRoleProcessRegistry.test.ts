@@ -17,7 +17,8 @@ import {
   writePidRecord,
 } from "../src/claude/roleProcessRegistry.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { signalProcessGroup, spawnRoleProcess } from "../src/runShell.ts"
+import { signalProcessGroup } from "../src/processGroup.ts"
+import { spawnRoleProcess } from "../src/runShell.ts"
 import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
 import { childExit, OCTAL_MODE_BITS, sleeper } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"

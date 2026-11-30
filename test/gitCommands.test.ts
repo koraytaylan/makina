@@ -8,6 +8,7 @@ import { branchHead, gitCommonDir, revParse } from "../src/gitRepository.ts"
 import { diffNameOnly, hasStagedChanges, uncommittedPaths } from "../src/gitStatus.ts"
 import { commitAll, showIfPresent, writeBlob } from "../src/gitTree.ts"
 import { runCleanupSteps } from "../src/gitWorktree.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import {
   DESCENDANT_HOLD_SECONDS,
@@ -21,6 +22,20 @@ import {
 } from "./gitFixtures.ts"
 
 afterEach(() => removeFixtures(gitDirectories.splice(0)))
+
+/** Calls made in one process, enough to outlast the garbage collection of earlier children. */
+const REPEATED_GIT_CALLS = 12
+/** A full object id, newline-terminated, as `rev-parse` prints it. */
+const OBJECT_ID_LINE = /^[0-9a-f]{40}\n$/u
+
+test("repeated Git calls keep their output across garbage collection", async () => {
+  // Bun on macOS closed a collected child's passed output descriptors, so a later call's output failed with EBADF.
+  const { root } = await repository()
+  await forEachSequentially(Array.from({ length: REPEATED_GIT_CALLS }), async () => {
+    expect(await gitOk(root, ["rev-parse", "HEAD"])).toMatch(OBJECT_ID_LINE)
+    Bun.gc(true)
+  })
+})
 
 test("a Git invocation failure names its arguments and directory", async () => {
   const missing = join(fixtureScratchRoot(), "makina-git-missing-directory")

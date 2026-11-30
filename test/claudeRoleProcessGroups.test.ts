@@ -11,7 +11,8 @@ import {
   reapRecordedRoleProcess,
   writePidRecord,
 } from "../src/claude/roleProcessRegistry.ts"
-import { signalProcessGroup, spawnRoleProcess } from "../src/runShell.ts"
+import { signalProcessGroup } from "../src/processGroup.ts"
+import { spawnRoleProcess } from "../src/runShell.ts"
 import { childExit } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pollUntil, within } from "./timing.ts"

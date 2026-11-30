@@ -1,20 +1,13 @@
 /**
- * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it and settles its
- * held poll on session.end, denies model-origin calls to the bridge tools, posts the main
+ * Makina's Claude Code mod. It denies model-origin calls to the bridge tools, posts the main
  * loop's model and effort to the engine on each turn step and before each command run, and runs
- * the makina slash commands in the engine through host_command. It delivers queued requests on
- * Claude's surface: reports are submitted as prompts, notices are toasts, activity goes to the
- * debug log, summaries are written on the transcript (after the reply of a makina command
- * that is running), planning questions are asked in dialogs, command results are toasted, the
- * pane and the progress band refresh once a second, no status is pinned under the prompt (a line an
- * earlier version pinned is cleared at session start), role requests run on the host's agent services,
- * and every decision stays in the engine. This
- * module is loaded by Claude's own loader, so it imports only relative modules and type
- * declarations; the hooks it registers live in the modules beside it (modSupport, modPane,
- * modStatus, modFacts, modBridge, modQuestions, modCommands and modRoles).
+ * the makina slash commands in the engine through host_command. The mod holds no poll loop, so the
+ * engine's queued requests are not delivered to Claude's surface. The pane and the band are drawn
+ * on demand, and no status is pinned under the prompt. This module is loaded by Claude's own
+ * loader, so it imports only relative modules and type declarations; the hooks it registers live
+ * in the modules beside it.
  */
 
-import { settleHeldPoll, startLoop } from "./modBridge.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
 import { registerDashboardPane } from "./modPaneRender.ts"
@@ -24,7 +17,6 @@ import {
   ROLE_DENY_MESSAGE,
   registerRoleHooks,
 } from "./modRoles.ts"
-import { startRefreshTick } from "./modStatus.ts"
 import { BRIDGE_DENY_MESSAGE, isBridgeTool, isMainChatSession } from "./modSupport.ts"
 import type { Register } from "./modTypes.js"
 import { registerProgressBand } from "./progressBandHook.ts"
@@ -47,9 +39,7 @@ export const register: Register = (on) => {
         session.interactive = e.isInteractive
         // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
         $.ui.status(undefined)
-        startLoop($, unload.signal)
         registerCommands($)
-        startRefreshTick($, unload.signal)
       }
     }
     return next(e)
@@ -61,14 +51,11 @@ export const register: Register = (on) => {
     return next(e)
   })
   registerCommandRuns(on, session)
-  on("session.end", async ($, e, next) => {
+  on("session.end", (_$, e, next) => {
     if (e.reason === CLEAR_END_REASON) {
       return next(e)
     }
     unload.abort()
-    if (await isMainChatSession($)) {
-      settleHeldPoll($, unload.signal)
-    }
     return next(e)
   })
   on("tool.call", async ($, e, next) => {

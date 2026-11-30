@@ -1,6 +1,5 @@
 import { ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process"
 import { homedir } from "node:os"
-import process from "node:process"
 import type { Readable, Writable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
@@ -8,6 +7,7 @@ import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { loginPathVariables } from "./loginPath.ts"
+import { signalProcessGroup } from "./processGroup.ts"
 import { BoundedOutput } from "./runShellOutput.ts"
 import {
   type ExitStatus,
@@ -309,20 +309,6 @@ function captureOutput(
     }
   })
 }
-/**
- * Delivers `signal` to a process group; an already-empty group is success. Never throws, because
- * it runs from timer, abort and exit callbacks; returns the failure message instead.
- */
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-      return errorMessage(error)
-    }
-  }
-  return undefined
-}
 
 export {
   executionPathVariables,
@@ -330,6 +316,5 @@ export {
   isGateTimeout,
   runShell,
   runShellWith,
-  signalProcessGroup,
   spawnRoleProcess,
 }
