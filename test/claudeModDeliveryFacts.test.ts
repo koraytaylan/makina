@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "bun:test"
 import { BRIDGE_COMMAND_TOOL, BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { FACTS_REGISTRY_NAME, postFacts, REFUSED_CAUSES } from "../src/claude/modFacts.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { PLAN_COMMAND_NAME } from "../src/commandText.ts"
@@ -225,7 +226,7 @@ test("a start command with no turn step and no settings effort posts nothing, an
   expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
   expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_TOOL])
   expect(h.debugLogs).toEqual([])
-  expect(h.logs).toEqual([])
+  expect(h.logs).toEqual([`${commandLabel(PLAN_COMMAND_NAME)} add a feature`])
 })
 
 test("a failed facts post before a start command is logged to debug and never stops the command", async () => {
@@ -243,7 +244,7 @@ test("a failed facts post before a start command is logged to debug and never st
   expect(h.debugLogs).toContain(
     "could not update the role model settings before the command: an unexpected error occurred",
   )
-  expect(h.logs).toEqual([])
+  expect(h.logs).toEqual([`${commandLabel(PLAN_COMMAND_NAME)} add a feature`])
   const unreadable = planHarness(() => Promise.resolve(model), {})
   unreadable.$.settings.read = () => Promise.reject(new Error("settings unreadable"))
   expect(await runPlan(unreadable)).toEqual({ text: PLAN_STARTED })

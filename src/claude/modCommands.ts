@@ -1,11 +1,12 @@
 /**
- * The Claude Code mod's command registration: the catalog listing, each command's refusal from a
- * factory role, its confirmation step, the panes a bare command opens, the main session's model
- * and effort posted before its engine run, and the reply shown for its engine outcome.
+ * The Claude Code mod's command registration: the catalog listing, each command's whole text written
+ * on the transcript before it runs, its refusal from a factory role, its confirmation step, the panes
+ * a bare command opens, the main session's model and effort posted before its engine run, and the
+ * reply shown for its engine outcome.
  */
 
 import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import { excerpt } from "../excerpt.ts"
+import { codePointPrefix, excerpt } from "../excerpt.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import {
@@ -17,7 +18,13 @@ import {
 import { cancelledReply, confirmedArguments } from "./commandConfirm.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
-import { isMainChatSession, runCommandInEngine, toastText } from "./modSupport.ts"
+import {
+  isMainChatSession,
+  logTranscript,
+  MAX_TRANSCRIPT_LINE_CHARACTERS,
+  runCommandInEngine,
+  toastText,
+} from "./modSupport.ts"
 import type { ModHookContext, ModOn } from "./modTypes.js"
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
@@ -32,6 +39,38 @@ function mainChatOnlyRefusal(name: string): string {
 function registerCommands($: ModHookContext): void {
   for (const { name, description, argumentHint } of CLAUDE_COMMAND_CATALOG) {
     ignoreRejection($.command.register({ name, description, argumentHint }))
+  }
+}
+
+/**
+ * The transcript rows that show a command as the person typed it, `/name` and its whole argument
+ * text: one row per nonblank line, and a line longer than one row continued on the next, so nothing
+ * of the text is cut.
+ */
+function commandEchoRows(name: string, args: string): string[] {
+  const rows: string[] = []
+  for (const line of `${commandLabel(name)} ${args}`.split("\n")) {
+    let rest = line
+    while (rest.trim() !== "") {
+      const row = codePointPrefix(rest, MAX_TRANSCRIPT_LINE_CHARACTERS)
+      rows.push(row)
+      rest = rest.slice(row.length)
+    }
+  }
+  return rows
+}
+
+/**
+ * Writes a command with argument text on the transcript before anything else runs, so the text is in
+ * the session whatever the command then does: Claude Code records a mod command's name but not its
+ * arguments.
+ */
+function echoCommand($: ModHookContext, name: string, args: string): void {
+  if (args.trim() === "") {
+    return
+  }
+  for (const row of commandEchoRows(name, args)) {
+    logTranscript($, row)
   }
 }
 
@@ -91,6 +130,7 @@ async function commandRunReply(
 function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
     on("command.run", { command: spec.name }, async ($, e) => {
+      echoCommand($, spec.name, e.args)
       // A factory role process holds no main credential, so a makina command it receives is refused here.
       if (!(await isMainChatSession($))) {
         return { text: mainChatOnlyRefusal(spec.name) }

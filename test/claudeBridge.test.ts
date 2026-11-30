@@ -8,7 +8,6 @@ import { encodedByteLength, isBridgeJson } from "../src/claude/bridgeGuards.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   MAX_BRIDGE_JSON_DEPTH,
-  MAX_COMMAND_ARGS_LENGTH,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
@@ -135,15 +134,18 @@ describe("argument parsers fail closed", () => {
   })
 })
 
+describe("host_command argument text has no length limit", () => {
+  test("an argument text longer than a whole bridge payload is parsed whole", () => {
+    const args = "x".repeat(MAX_PAYLOAD_BYTES)
+    expect(
+      parseHostCommandArguments({ name: CONFIG_COMMAND_NAME, args, token: BRIDGE_TEST_TOKEN }),
+    ).toEqual({ name: CONFIG_COMMAND_NAME, args })
+  })
+})
+
 describe("host_command refusals name the command and the cause", () => {
   test("a refused host_command carries its message, naming the command and the cause", () => {
     const valid = { name: CONFIG_COMMAND_NAME, args: "", token: BRIDGE_TEST_TOKEN }
-    expect(
-      parseHostCommandArguments({ ...valid, args: "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1) }),
-    ).toEqual({
-      refusal: "invalid-arguments",
-      message: `refused: /${CONFIG_COMMAND_NAME} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
-    })
     expect(parseHostCommandArguments({ ...valid, args: 5 })).toEqual({
       refusal: "invalid-arguments",
       message: `refused: /${CONFIG_COMMAND_NAME} arguments are invalid; nothing ran`,

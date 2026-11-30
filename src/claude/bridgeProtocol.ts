@@ -201,9 +201,6 @@ const BRIDGE_TOOL_NAMES = [
   BRIDGE_ROLE_EVENT_TOOL,
 ] as const
 
-/** Longest argument text a mod command accepts; a longer one is refused as invalid-arguments. */
-const MAX_COMMAND_ARGS_LENGTH = 1024
-
 /**
  * Longest command output text the engine returns. Its JSON form stays under the MCP result limit even
  * when every character is a control character escaped to six bytes.
@@ -269,7 +266,6 @@ export {
   LOOPBACK_HOST,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_BRIDGE_TOKEN_LENGTH,
-  MAX_COMMAND_ARGS_LENGTH,
   MAX_COMMAND_TEXT_CHARS,
   MAX_LOOP_ID_LENGTH,
   MAX_PAYLOAD_BYTES,

@@ -1,21 +1,32 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_TOOL, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
-import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport.ts"
+import {
+  BRIDGE_DENY_MESSAGE,
+  MAX_TRANSCRIPT_LINE_CHARACTERS,
+  pluginMcpToolName,
+} from "../src/claude/modSupport.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
-import { CONFIG_COMMAND_NAME, PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  PRODUCT_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
   bridgeCommand,
   captureMod,
+  commandRunHandler,
   configFile,
   engineBridge,
   engineFor,
+  inSession,
   modContext,
   passThrough,
   reasonOf,
@@ -71,51 +82,51 @@ test("host_command arguments whose text is not a string are invalid-arguments", 
   })
 })
 
-test("an over-long host_command argument text is refused naming the command and the limit", async () => {
+test("a host_command argument text longer than a whole bridge payload reaches its command", async () => {
   const root = await repository(scratch)
-  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
-  expect(await bridgeCommand(engineBridge(root), CONFIG_COMMAND_NAME, overLong)).toEqual({
-    ok: false,
-    reason: "invalid-arguments",
-    message: `refused: ${commandLabel(CONFIG_COMMAND_NAME)} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+  const padded = `concurrency 2${" ".repeat(MAX_PAYLOAD_BYTES)}`
+  expect(textOf(await bridgeCommand(engineBridge(root), CONFIG_COMMAND_NAME, padded))).toBe(
+    "concurrency set to 2.",
+  )
+  expect((await loadFactoryConfig(root)).concurrency).toBe(2)
+})
+
+/** The rows a captured mod wrote on the transcript, in order. */
+function transcriptRows(logs: readonly { readonly text: string; readonly to: string }[]): string[] {
+  return logs.filter((entry) => entry.to === "transcript").map((entry) => entry.text)
+}
+
+test("a command's whole argument text is written on the transcript, a long line continued on further rows", async () => {
+  const root = await repository(scratch)
+  const longLine = "y".repeat(MAX_TRANSCRIPT_LINE_CHARACTERS + 1)
+  await inSession(root, false, async ({ hooks, fake }) => {
+    await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, {
+      args: `first line\n\n${longLine}`,
+    })
+    const rows = transcriptRows(fake.logs)
+    expect(rows).toEqual([
+      `${commandLabel(CONFIG_COMMAND_NAME)} first line`,
+      longLine.slice(0, -1),
+      "y",
+    ])
+    expect(rows.every((row) => row.length <= MAX_TRANSCRIPT_LINE_CHARACTERS)).toBe(true)
   })
 })
 
-test("an over-long host_command with a malformed name refuses without echoing the name", async () => {
+test("a command's text is on the transcript even when the engine cannot be reached and the command is refused", async () => {
   const root = await repository(scratch)
-  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
-  expect(await bridgeCommand(engineBridge(root), "Bad Name!", overLong)).toEqual({
-    ok: false,
-    reason: "invalid-arguments",
-    message: `refused: ${PRODUCT_NAME} command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
-  })
+  const { ctx, logs } = modContext(root, () => Promise.reject(new Error("engine gone")))
+  const objective = "x".repeat(MAX_PAYLOAD_BYTES)
+  await commandRunHandler(captureMod(), PLAN_COMMAND_NAME)(ctx, { args: objective })
+  expect(transcriptRows(logs).join("")).toBe(`${commandLabel(PLAN_COMMAND_NAME)} ${objective}`)
 })
 
-test("an over-long host_command text is named as too long even with an extra key or an empty name", async () => {
+test("a bare command writes nothing on the transcript", async () => {
   const root = await repository(scratch)
-  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
-  const context = { tools: () => [], sessionId: undefined, signal: signal() }
-  const withExtraKey = await routeCall(engineBridge(root), context, {
-    name: BRIDGE_COMMAND_TOOL,
-    args: { name: CONFIG_COMMAND_NAME, args: overLong, token: BRIDGE_TEST_TOKEN, extra: 1 },
-    cancel: signal(),
+  await inSession(root, false, async ({ hooks, fake }) => {
+    await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(fake.ctx, { args: "  " })
+    expect(transcriptRows(fake.logs)).toEqual([])
   })
-  expect(parseHostCommandResult(parseToolPayload(withExtraKey))).toEqual({
-    ok: false,
-    reason: "invalid-arguments",
-    message: `refused: ${commandLabel(CONFIG_COMMAND_NAME)} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
-  })
-  const emptyName = await routeCall(engineBridge(root), context, {
-    name: BRIDGE_COMMAND_TOOL,
-    args: { name: "", args: overLong, token: BRIDGE_TEST_TOKEN },
-    cancel: signal(),
-  })
-  expect(parseHostCommandResult(parseToolPayload(emptyName))).toEqual({
-    ok: false,
-    reason: "invalid-arguments",
-    message: `refused: ${PRODUCT_NAME} command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
-  })
-  expect(await configFile(root)).toBeUndefined()
 })
 
 test("host_command for a name outside the catalog is refused as unknown-command", async () => {

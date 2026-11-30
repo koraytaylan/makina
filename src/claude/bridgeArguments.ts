@@ -20,7 +20,6 @@ import {
   bridgeRefusal,
   type CommandRequest,
   type HostRoleEventResult,
-  MAX_COMMAND_ARGS_LENGTH,
   MAX_LOOP_ID_LENGTH,
   type PollRequest,
   type ReplyRequest,
@@ -110,20 +109,11 @@ function parseHostRoleEventArguments(
  * shape-checked here: the router refuses a name outside the command table as unknown-command.
  */
 function parseHostCommandArguments(input: unknown): CommandRequest | CommandRejection {
-  let record: Record<string, unknown> = {}
-  if (isPlainJsonObject(input)) {
-    record = input
+  if (!isPlainJsonObject(input)) {
+    return commandRejection(undefined, "invalid-arguments", "arguments are invalid")
   }
-  const { name, args } = record
-  // The length bound is judged before the shape checks, so an over-long text is named as such whatever else is wrong.
-  if (typeof args === "string" && args.length > MAX_COMMAND_ARGS_LENGTH) {
-    return commandRejection(
-      name,
-      "invalid-arguments",
-      `arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters`,
-    )
-  }
-  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["name", "args", "token"]))) {
+  const { name, args } = input
+  if (!hasExactKeys(input, ["name", "args", "token"])) {
     return commandRejection(name, "invalid-arguments", "arguments are invalid")
   }
   if (!isBoundedNonEmptyString(name, MAX_COMMAND_NAME_LENGTH)) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
-import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { PANE_ID, PANE_TITLE } from "../src/claude/paneModel.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
@@ -77,14 +77,14 @@ async function startSession(
 }
 
 for (const name of [PLAN_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME]) {
-  test(`an interactive /${name} opens the dashboard pane after its ok reply, which stays its only output`, () =>
+  test(`an interactive /${name} opens the dashboard pane after its ok reply, which stays its only output beside the echo of the command`, () =>
     withStateHome("claude-mod-delivery-pane-open-", async () => {
       const session = await startSession(true)
       try {
         const run = commandRunHandler(session.hooks, name)
         expect(await run(session.ctx, { args: "1" })).toEqual({ text: START_LINE })
         expect(session.opened).toEqual([{ id: PANE_ID, title: PANE_TITLE }])
-        expect(session.transcript).toEqual([])
+        expect(session.transcript).toEqual([`${commandLabel(name)} 1`])
       } finally {
         await session.end()
       }
