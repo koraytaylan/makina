@@ -5,6 +5,7 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { author } from "./planningAuthor.ts"
 import { boundAction } from "./planningBound.ts"
 import { type DirectPlanningRequest, runDirectPlanning } from "./planningDirect.ts"
+import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
 import { discover, operation } from "./planningDiscover.ts"
 import { planningAttachments } from "./planningPrompts.ts"
 import { type PlanningOwner, type PlanningState, planningRegistry } from "./planningState.ts"
@@ -89,10 +90,11 @@ class Planning implements PlanningOwner {
     }
   }
   /**
-   * Start host-driven planning for a conversation and return its settlement, which never rejects.
+   * Start host-driven planning for a conversation and return its settlement, which never rejects
+   * and resolves with how the planning ended once its report reached the conversation.
    * @throws {Error} At once, before any work, when this conversation already plans or the planner unloaded.
    */
-  planDirectly(request: DirectPlanningRequest): Promise<void> {
+  planDirectly(request: DirectPlanningRequest): Promise<DirectPlanningOutcome> {
     this.state.lifetime.signal.throwIfAborted()
     const { sessionId } = request
     const owner = planningRegistry().owners.get(sessionId)

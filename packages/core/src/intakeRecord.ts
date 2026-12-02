@@ -1,0 +1,148 @@
+/**
+ * The intake record of one tracker item: what makina has taken and where its planning stands. It is
+ * the authority on what was taken, so an unreadable or invalid record is a failure naming its file,
+ * never an empty state, and an item is never taken twice because its record was damaged.
+ */
+import { mkdir, readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { compareCodeUnits } from "./compare.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  unlessMissing,
+  writeFileAtomic,
+} from "./fsPath.ts"
+import { type IntakeRecord, type IntakeSourceKind, intakeRecordIssue } from "./intakeRecordShape.ts"
+import { parseJsonTextOrError } from "./jsonSpans.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
+
+/** The state directory under the state home that holds every repository's intake records. */
+const INTAKE_DIRECTORY = "intake"
+/** The extension of a record file. */
+const INTAKE_RECORD_EXTENSION = ".json"
+/** Bytes of a record a reader accepts; a larger file is not one this module wrote. */
+const MAX_INTAKE_RECORD_BYTES = 65_536
+/** Longest file name a record gets, extension included, well inside every filesystem's 255-byte name. */
+const MAX_INTAKE_FILE_NAME_BYTES = 200
+/** The characters a key keeps in its file name; every other byte is escaped. */
+const FILE_NAME_SAFE = /^[a-z0-9-]$/u
+/** The character that starts an escaped byte; it is never kept itself, so the mapping is one to one. */
+const ESCAPE = "_"
+/** The radix and width of an escaped byte. */
+const HEX_RADIX = 16
+const HEX_WIDTH = 2
+
+/**
+ * The file name of the record of the item with `key`: lower-case letters, digits and `-` are kept,
+ * every other UTF-8 byte becomes `_` and its two upper-case hex digits. No name can hold a `/` or
+ * a `.` before its extension, and two keys never share a name, even on a case-insensitive
+ * filesystem, since kept letters are lower case and escapes upper case.
+ * @throws {Error} A refusal for an empty key or one whose name would be too long.
+ */
+function intakeFileName(key: string): string {
+  if (key === "") {
+    throw new Error(asRefusal("an item key must not be empty"))
+  }
+  let name = ""
+  for (const character of key) {
+    if (FILE_NAME_SAFE.test(character)) {
+      name += character
+    } else {
+      for (const byte of Buffer.from(character, "utf8")) {
+        name += `${ESCAPE}${byte.toString(HEX_RADIX).toUpperCase().padStart(HEX_WIDTH, "0")}`
+      }
+    }
+  }
+  const file = `${name}${INTAKE_RECORD_EXTENSION}`
+  if (Buffer.byteLength(file) > MAX_INTAKE_FILE_NAME_BYTES) {
+    throw new Error(
+      asRefusal(`the item key ${JSON.stringify(key)} is too long to name its intake record`),
+    )
+  }
+  return file
+}
+
+/** The directory of the intake records of one source of the repository `root` belongs to. */
+async function intakeDirectory(root: string, source: IntakeSourceKind): Promise<string> {
+  const repository = await repositoryIdentity(root)
+  return join(makinaStateHome(), INTAKE_DIRECTORY, repoKey(repository), source)
+}
+
+/** Save `record` atomically and privately, replacing the item's previous record. */
+async function saveIntakeRecord(root: string, record: IntakeRecord): Promise<void> {
+  const issue = intakeRecordIssue(record)
+  if (issue !== undefined) {
+    throw new Error(`refused to save the intake record of item ${record.key}: ${issue}`)
+  }
+  const directory = await intakeDirectory(root, record.source)
+  const path = join(directory, intakeFileName(record.key))
+  await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await writeFileAtomic(path, JSON.stringify(record), { mode: PRIVATE_FILE_MODE })
+}
+
+/**
+ * The record in `file` of `directory`, which must be the one its key and source name.
+ * @throws {Error} `invalid intake record <path>: <cause>` for an unreadable, malformed or misplaced record.
+ */
+async function readRecordFile(
+  directory: string,
+  file: string,
+  source: IntakeSourceKind,
+): Promise<IntakeRecord | undefined> {
+  const path = join(directory, file)
+  try {
+    const text = await readBoundedStateFile(path, MAX_INTAKE_RECORD_BYTES)
+    if (text === undefined) {
+      return undefined
+    }
+    const parsed = parseJsonTextOrError(text)
+    if ("error" in parsed) {
+      throw new Error(`it is not JSON: ${errorMessage(parsed.error)}`)
+    }
+    const issue = intakeRecordIssue(parsed.value)
+    if (issue !== undefined) {
+      throw new Error(issue)
+    }
+    const record = parsed.value as IntakeRecord
+    if (record.source !== source || intakeFileName(record.key) !== file) {
+      throw new Error(`it names item ${record.key} of ${record.source}, which is not kept here`)
+    }
+    return record
+  } catch (error) {
+    throw new Error(`invalid intake record ${path}: ${errorMessage(error)}`, { cause: error })
+  }
+}
+
+/** The item's record, or undefined only when it has none. */
+async function readIntakeRecord(
+  root: string,
+  source: IntakeSourceKind,
+  key: string,
+): Promise<IntakeRecord | undefined> {
+  return await readRecordFile(await intakeDirectory(root, source), intakeFileName(key), source)
+}
+
+/**
+ * Every record of the source, in file-name order; a directory that does not exist holds none.
+ * @throws {Error} Naming the first record that cannot be read or is invalid.
+ */
+async function listIntakeRecords(root: string, source: IntakeSourceKind): Promise<IntakeRecord[]> {
+  const directory = await intakeDirectory(root, source)
+  const entries = await unlessMissing(readdir(directory), [])
+  const files = entries
+    .filter((entry) => entry.endsWith(INTAKE_RECORD_EXTENSION))
+    .toSorted(compareCodeUnits)
+  const records = await Promise.all(files.map((file) => readRecordFile(directory, file, source)))
+  return records.filter((record) => record !== undefined)
+}
+
+export {
+  intakeDirectory,
+  intakeFileName,
+  listIntakeRecords,
+  MAX_INTAKE_RECORD_BYTES,
+  readIntakeRecord,
+  saveIntakeRecord,
+}

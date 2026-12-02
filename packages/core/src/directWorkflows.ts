@@ -7,6 +7,7 @@ import { excerpt } from "./excerpt.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { DirectPlanningPhase, PlanningAsk } from "./planningDirect.ts"
+import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
 import { planningRestatement } from "./planningPrompts.ts"
 import { startAutoImplement } from "./pluginAutoImplement.ts"
 import type { MakinaToolResult, PluginWorkflows } from "./pluginContract.ts"
@@ -77,7 +78,7 @@ function startDirectPlanning(
     return Promise.resolve(refused("Makina planning", new Error("an objective is required")))
   }
   const { signal } = workflows.lifetime
-  let settled: Promise<void>
+  let settled: Promise<DirectPlanningOutcome>
   try {
     signal.throwIfAborted()
     settled = workflows.planning.planDirectly({

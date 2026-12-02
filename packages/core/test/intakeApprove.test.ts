@@ -1,0 +1,140 @@
+/** Intake's approval: in code only of the item's own branch, a person's approval awaited and seen, and refusals noticed once. */
+import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { gitOk } from "../src/git.ts"
+import { intakeStep } from "../src/intake.ts"
+import { readIntakeRecord } from "../src/intakeRecord.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
+import { withFakeGithub } from "./fakeGithub.ts"
+import { admittedIssue, intakeHarness, TOKEN } from "./intakeFixture.ts"
+import { reviewedBatch } from "./planFixture.ts"
+import {
+  mathCore,
+  registerPlanningBranchFixtures,
+  TEST_TIMEOUT_MS,
+} from "./planningBranchFixture.ts"
+
+registerPlanningBranchFixtures()
+
+const GITHUB = { repository: "acme/widgets", token: TOKEN }
+
+function awaitingNotices(notices: readonly string[]): string[] {
+  return notices.filter((notice) => notice.includes("awaits approval"))
+}
+
+test(
+  "approval in code lands only the item's own branch; another pending batch stays pending",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github, {
+        script: [{ kind: "ready", slug: "math-tools" }],
+      })
+      const other = await reviewedBatch(
+        await createPlanningBranch(harness.root, "other-math", "main", [
+          { ...mathCore, slug: "other-math" },
+        ]),
+      )
+      expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+      const records = await listPlanningRecords(harness.root)
+      const approved = (branch: string) =>
+        records.find((record) => record.branch === branch)?.approvedOid
+      expect(approved("plans/math-tools")).toBeDefined()
+      expect(approved(other.branch)).toBeUndefined()
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "manual approval waits, notices once, never approves, then records a person's approval",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github, {
+        approve: "manual",
+        script: [{ kind: "ready", slug: "math-tools" }],
+      })
+      const waiting = { kind: "awaiting-approval", branch: "plans/math-tools" }
+      expect(await intakeStep(harness.inputs)).toMatchObject(waiting)
+      expect(await intakeStep(harness.inputs)).toMatchObject(waiting)
+      expect(awaitingNotices(harness.notices)).toEqual([
+        expect.stringContaining("Approve it with /makina-approve plans/math-tools."),
+      ])
+      expect((await listPlanningRecords(harness.root))[0]?.approvedOid).toBeUndefined()
+      expect(github.comments(issue)[1]?.body).toContain(
+        "A person approves it with /makina-approve plans/math-tools",
+      )
+      await approvePlanningBranch(harness.root, "plans/math-tools")
+      expect(await intakeStep(harness.inputs)).toMatchObject({
+        kind: "planned",
+        plans: ["0001-math-tools"],
+      })
+      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+        state: "approved",
+      })
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a refused approval in code is noticed once, keeps the item ready and is never a block",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github, {
+        script: [{ kind: "ready", slug: "math-tools" }],
+      })
+      const { root } = harness
+      await writeFile(join(root, "README.md"), "# Dirty\n")
+      const refused = await intakeStep(harness.inputs)
+      expect(refused).toMatchObject({
+        kind: "awaiting-approval",
+        branch: "plans/math-tools",
+        cause: "approval requires a clean checkout of configured base branch main",
+      })
+      expect(await intakeStep(harness.inputs)).toEqual(refused)
+      expect(awaitingNotices(harness.notices)).toEqual([
+        expect.stringContaining("Approving it in code was refused: approval requires a clean"),
+      ])
+      expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
+        state: "ready",
+        branch: "plans/math-tools",
+      })
+      expect(github.comments(issue).some((comment) => comment.body.includes("blocked"))).toBe(false)
+      await gitOk(root, ["checkout", "--", "README.md"])
+      expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a ready item whose planning branch is gone without an approval is blocked, saying so",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github, {
+        approve: "manual",
+        script: [{ kind: "ready", slug: "math-tools" }],
+      })
+      const { root } = harness
+      await intakeStep(harness.inputs)
+      const [batch] = await listPlanningRecords(root)
+      await gitOk(root, ["worktree", "remove", "--force", batch?.directory ?? ""])
+      await gitOk(root, ["branch", "-D", "plans/math-tools"])
+      const step = await intakeStep(harness.inputs)
+      expect(step).toMatchObject({
+        kind: "blocked",
+        cause: "its planning branch plans/math-tools no longer exists and was never approved",
+      })
+      expect(github.comments(issue).at(-1)?.body).toContain("no longer exists")
+      expect(await readIntakeRecord(root, "github", String(issue))).not.toHaveProperty("branch")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)

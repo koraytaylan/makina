@@ -1,10 +1,16 @@
 /** Host-driven planning: structured discovery, the user's decisions through a host dialog port, authoring, and the report. */
-import { REPAIR_COMMAND_NAME } from "./commandText.ts"
-import { draftRepairReference } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import { shellQuote } from "./execution.ts"
 import { author, readyBranchSummary } from "./planningAuthor.ts"
+import {
+  cancelledEnding,
+  type DirectPlanningOutcome,
+  declinedEnding,
+  failureEnding,
+  type PlanningEnding,
+  readyEnding,
+  recommendedOption,
+} from "./planningDirectEnding.ts"
 import { discover, operation, runDiscovery, withRepositoryGuard } from "./planningDiscover.ts"
 import {
   type DiscoveryOptions,
@@ -12,9 +18,8 @@ import {
   parseDiscoveryProposal,
 } from "./planningProposal.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
-import { PLANNING_RECORD_EXTENSION } from "./planningRecords.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
-import type { PlanBrief, PlanningRecord, PlanningRun } from "./planningTypes.ts"
+import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"
 import { notifier } from "./sessionActivity.ts"
 
@@ -56,28 +61,33 @@ type PlanningProposal = Extract<DiscoveryProposal, { kind: "proposal" }>
  * (each discovery turn gets one format correction), the user answers its decisions through `ask`,
  * at most one revision follows an answer that differs from the recommendation, and the batch is
  * authored. Exactly one report reaches the conversation: the ready branch, the decline, the
- * cancellation or the failure. Never rejects.
+ * cancellation or the failure. Resolves with that same outcome, after the report was delivered or
+ * its delivery failure logged. Never rejects.
  */
 async function runDirectPlanning(
   state: PlanningState,
   request: DirectPlanningRequest,
-): Promise<void> {
+): Promise<DirectPlanningOutcome> {
   const { sessionId, signal, onPhase } = request
-  let report: string
+  let ending: PlanningEnding
   try {
-    report = await planDirectly(state, request)
+    ending = await planDirectly(state, request)
   } catch (error) {
     onPhase(undefined)
-    report = failureReport(error, signal)
+    ending = failureEnding(error, signal)
   }
   try {
-    await notifier(state.api, sessionId).report(report)
+    await notifier(state.api, sessionId).report(ending.report)
   } catch (error) {
     state.log(`planning report for ${sessionId} was not delivered: ${errorMessage(error)}`)
   }
+  return ending.outcome
 }
 
-async function planDirectly(state: PlanningState, request: DirectPlanningRequest): Promise<string> {
+async function planDirectly(
+  state: PlanningState,
+  request: DirectPlanningRequest,
+): Promise<PlanningEnding> {
   const { sessionId, objective, signal, onPhase } = request
   onPhase({ phase: "discovering" })
   const discovered = await discover(state, sessionId, { objective, signal, ...STRUCTURED })
@@ -93,7 +103,7 @@ async function planDirectly(state: PlanningState, request: DirectPlanningRequest
       throw error
     }
     onPhase(undefined)
-    return `${retainedBatchNotice(run.record)}\n${failureReport(error, signal)}`
+    return failureEnding(error, signal, run.record)
   } finally {
     releaseRun(state, sessionId, run)
   }
@@ -102,13 +112,13 @@ async function planDirectly(state: PlanningState, request: DirectPlanningRequest
 async function decideAndAuthor(
   state: PlanningState,
   context: { request: DirectPlanningRequest; run: PlanningRun; reply: string },
-): Promise<string> {
+): Promise<PlanningEnding> {
   const { request, run, reply } = context
   const { sessionId, objective, onPhase } = request
   let proposal = parseDiscoveryProposal(reply)
   if (proposal.kind === "rejected") {
     onPhase(undefined)
-    return `Planning declined: ${proposal.reason}`
+    return declinedEnding(proposal.reason)
   }
   const { decisions } = proposal
   let answers: readonly string[] = []
@@ -118,7 +128,7 @@ async function decideAndAuthor(
     run.controller.signal.throwIfAborted()
     if (!answered) {
       onPhase(undefined)
-      return cancelledReport(decisions)
+      return cancelledEnding(decisions)
     }
     answers = validAnswers(decisions, answered)
     if (decisions.some((question, index) => answers[index] !== recommendedOption(question))) {
@@ -126,7 +136,7 @@ async function decideAndAuthor(
       const revised = await reviseProposal(state, { sessionId, run, objective, decisions, answers })
       if (revised.kind === "rejected") {
         onPhase(undefined)
-        return `Planning declined: ${revised.reason}`
+        return declinedEnding(revised.reason)
       }
       proposal = revised
     }
@@ -143,7 +153,7 @@ async function decideAndAuthor(
     throw new Error("planning authoring returned without a reviewed head")
   }
   onPhase({ phase: "ready", branch: run.record.branch })
-  return readyBranchSummary(run.record, reviewed)
+  return readyEnding(run.record.branch, readyBranchSummary(run.record, reviewed))
 }
 
 /**
@@ -221,10 +231,6 @@ function validAnswers(
   return answered.map((answer) => excerpt(answer as string, MAX_PLANNING_ANSWER_CHARACTERS))
 }
 
-function recommendedOption(question: PlanningQuestion): string | undefined {
-  return question.options[question.recommended]
-}
-
 function decisionLines(decisions: readonly PlanningQuestion[], answers: readonly string[]): string {
   return decisions
     .map((decision, index) => `User decision: ${decision.question} → ${answers[index]}`)
@@ -242,40 +248,6 @@ function plansWithDecisions(
   }
   const lines = decisionLines(decisions, answers)
   return plans.map((plan) => ({ ...plan, objective: `${plan.objective}\n${lines}` }))
-}
-
-function cancelledReport(decisions: readonly PlanningQuestion[]): string {
-  const listed = decisions
-    .map(
-      (decision) =>
-        `- ${decision.question} (options: ${decision.options.join(" | ")}; recommended: ${recommendedOption(decision)})`,
-    )
-    .join("\n")
-  return `Planning cancelled: ${decisions.length} decision(s) unanswered, so no planning branch was created.\n${listed}`
-}
-
-/**
- * What a planning that ended after creating its branch leaves behind and the two ways out. The batch
- * is kept, as on every host: its commits are repairable work and only an explicit choice drops them.
- * Stated before the cause, whose length a transcript may cut.
- */
-function retainedBatchNotice(record: PlanningRecord): string {
-  const { branch, directory, root, plans } = record
-  const repository = `git -C ${shellQuote(root)}`
-  const recordFile = `${directory}${PLANNING_RECORD_EXTENSION}`
-  return [
-    `Planning left batch ${branch} unreviewed: it cannot be approved until repaired, and a new plan of the same goal takes the next free numbers beside it.`,
-    `Remains: branch ${branch}, checkout ${directory}, record ${recordFile}, reserved plans ${plans.map((plan) => plan.slug).join(", ")}.`,
-    `To continue it: /${REPAIR_COMMAND_NAME} ${draftRepairReference(record)}`,
-    `To discard it: ${repository} worktree remove --force ${shellQuote(directory)} && ${repository} branch -D ${shellQuote(branch)} && rm -f ${shellQuote(recordFile)}`,
-  ].join("\n")
-}
-
-function failureReport(error: unknown, signal: AbortSignal): string {
-  if (signal.aborted) {
-    return `Planning stopped before a planning branch was ready: ${errorMessage(signal.reason)}`
-  }
-  return `Planning failed: ${errorMessage(error)}`
 }
 
 /**

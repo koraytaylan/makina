@@ -545,6 +545,20 @@ reviewers must check these manually:
   the fetched remote base, with no other run live and no stop requested. In
   every other case it changes nothing and reports why. It never merges the
   remote base into the local one.
+- Intake approves in code only under `source.approve = "automatic"`, and only
+  its item's own planning branch, selected by name (`selectApprovalBatches`)
+  and landed by `approvePlanningBatches` under an approval control, exactly
+  as `/makina-approve <branch>` would. It never approves everything pending,
+  and an approval the host refuses never blocks the item.
+- Text from a tracker reaches a role only inside the framed quotation of
+  `intakeObjective` (`packages/core/src/intakeText.ts`): one JSON line
+  between markers that carry the item's digest, stated to be data. Text the
+  host posts on a tracker passes through `postableText`.
+- The intake record, not the tracker, decides what was taken: it is saved
+  before the tracker is told, and an unreadable or invalid record fails
+  closed, naming its file, never as an item not yet taken. The one
+  exception is the close: an item is saved `done` only after the tracker
+  accepted the close, so a refused close is tried again.
 - With request delivery one plan is in flight: admission refuses to start or
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
@@ -858,6 +872,8 @@ reviewers must check these manually:
   again repeats the delivery without redoing a task or recording completion a
   second time. A fault while looking at a request is a refusal that leaves the
   run in review.
+- A stop during intake is rethrown and leaves the item in `planning`, never
+  blocked; a planning start the planner refused gives its attempt back.
 - Never defer a stop to a scheduler boundary.
 - When a stop or abort route is added, update the stop-marker writers and
   kill-switch surfaces in the bullets beginning "An implementation run is

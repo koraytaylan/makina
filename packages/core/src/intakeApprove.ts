@@ -1,0 +1,128 @@
+/**
+ * The approval of an item's planning branch: seen approved by a person, approved in code under
+ * `source.approve = "automatic"` through the functions `/makina-approve` uses, or left to a person.
+ */
+import { startApprovalControl } from "./approvalControl.ts"
+import { errorMessage } from "./errorMessage.ts"
+import {
+  blockItem,
+  type IntakeContext,
+  itemFields,
+  nameOf,
+  noticeOnce,
+  recordItem,
+  tell,
+  toldTracker,
+} from "./intakeContext.ts"
+import { saveIntakeRecord } from "./intakeRecord.ts"
+import type { IntakeRecord } from "./intakeRecordShape.ts"
+import { awaitingNotice, postableText } from "./intakeText.ts"
+import type { IntakeStep } from "./intakeTypes.ts"
+import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
+import { listPlanningRecords } from "./planningRecords.ts"
+import type { PlanningRecord } from "./planningTypes.ts"
+
+/** The planning record of `branch`, or undefined when the branch no longer exists. */
+async function planningRecordOf(root: string, branch: string): Promise<PlanningRecord | undefined> {
+  return (await listPlanningRecords(root)).find((record) => record.branch === branch)
+}
+
+/** The plans an approved batch published. */
+function publishedPlans(batch: PlanningRecord): string[] {
+  return batch.plans.map((plan) => plan.slug)
+}
+
+/** Record the plans the approved `branch` published, then tell the item and the conversation. */
+async function recordApproval(
+  context: IntakeContext,
+  record: IntakeRecord,
+  approval: { readonly branch: string; readonly plans: string[] },
+): Promise<IntakeStep> {
+  const { branch, plans } = approval
+  await saveIntakeRecord(context.root, { ...itemFields(record), state: "approved", branch, plans })
+  const item = recordItem(record)
+  await toldTracker(context, item, "post its approval", (signal) =>
+    context.source.comment(
+      item,
+      `Makina's plans for this item are approved (${branch}): ${plans.join(", ")}. They are implemented next, and this item is closed when every one of them is complete.`,
+      signal,
+    ),
+  )
+  await tell(context, `Intake: ${nameOf(context, item)} is approved as ${plans.join(", ")}.`)
+  return { kind: "planned", item, branch, plans }
+}
+
+/**
+ * Approve exactly the item's own branch, as `/makina-approve <branch>` does: selected by its name,
+ * registered with the kill switch, and landed by the shared approval. Resolves with the plans it published.
+ * @throws {Error} The approval's refusal, or the stop that aborted it.
+ */
+async function approveBranch(context: IntakeContext, branch: string): Promise<string[]> {
+  const { root, log, signal } = context
+  const batches = selectApprovalBatches(await listPlanningRecords(root), branch)
+  const control = await startApprovalControl(root, signal, branch, {
+    onCleanupFailure: (step, error) =>
+      log(`intake approval cleanup failed (${step}): ${errorMessage(error)}`),
+  })
+  let report: string
+  try {
+    report = await approvePlanningBatches(root, batches, { log, signal: control.signal })
+  } finally {
+    await control.dispose()
+  }
+  log(`intake approval finished: ${report}`)
+  return batches.flatMap(publishedPlans)
+}
+
+/**
+ * Approve the ready item's branch in code. A refusal is not a block: the record stays ready, its
+ * cause is noticed once, and a person may fix the cause or approve by hand.
+ */
+async function approveInCode(
+  context: IntakeContext,
+  record: IntakeRecord,
+  branch: string,
+): Promise<IntakeStep> {
+  const item = recordItem(record)
+  let plans: string[]
+  try {
+    plans = await approveBranch(context, branch)
+  } catch (error) {
+    context.signal.throwIfAborted()
+    const cause = postableText(context.root, errorMessage(error))
+    await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch, cause))
+    return { kind: "awaiting-approval", item, branch, cause }
+  }
+  return await recordApproval(context, record, { branch, plans })
+}
+
+/**
+ * Go on with an item whose planning branch is ready: record an approval already made, approve it in
+ * code when the settings say so, or leave it to a person. A branch gone without an approval blocks
+ * the item.
+ */
+async function continueReady(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
+  const { branch } = record
+  if (branch === undefined) {
+    throw new Error(`intake record of item ${record.key} is ready but names no planning branch`)
+  }
+  const planning = await planningRecordOf(context.root, branch)
+  if (planning === undefined) {
+    return await blockItem(
+      context,
+      record,
+      `its planning branch ${branch} no longer exists and was never approved`,
+    )
+  }
+  if (planning.approvedOid !== undefined) {
+    return await recordApproval(context, record, { branch, plans: publishedPlans(planning) })
+  }
+  if (context.automatic) {
+    return await approveInCode(context, record, branch)
+  }
+  const item = recordItem(record)
+  await noticeOnce(context, record, awaitingNotice(nameOf(context, item), branch))
+  return { kind: "awaiting-approval", item, branch }
+}
+
+export { continueReady }

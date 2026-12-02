@@ -1,0 +1,207 @@
+/** The shape of an intake record, its bounds and its fail-closed validator. */
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { planDirectoryPattern } from "./patterns.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import type { SourceSettings } from "./types.ts"
+
+/** Where one taken item stands: planned, waiting for approval, approved, closed, or blocked. */
+type IntakeState = "planning" | "ready" | "approved" | "done" | "blocked"
+
+/** A tracker intake reads items from. */
+type IntakeSourceKind = SourceSettings["kind"]
+
+/** One taken item; every field is host-written, and the title is bounded and printable. */
+interface IntakeRecord {
+  source: IntakeSourceKind
+  key: string
+  url: string
+  title: string
+  /** sha256 of the title and body the item had when it was last planned; a blocked item is tried again when it differs. */
+  digest: string
+  state: IntakeState
+  /** Planning attempts spent on this digest. */
+  attempts: number
+  /** The planning branch, once planning made one ready. */
+  branch?: string
+  /** The plans the approved batch published, as their slugs. */
+  plans?: string[]
+  /** Why a blocked item is blocked, bounded. */
+  cause?: string
+  /** The last notice given about this item's approval, so an unchanged one is not repeated. */
+  noticed?: string
+}
+
+const INTAKE_STATES: readonly IntakeState[] = ["planning", "ready", "approved", "done", "blocked"]
+const INTAKE_SOURCES: readonly IntakeSourceKind[] = ["github", "jira"]
+
+/** Longest title a record keeps, in UTF-16 code units. */
+const MAX_INTAKE_TITLE_CHARACTERS = 200
+/** Longest item key or URL a record keeps. */
+const MAX_INTAKE_REFERENCE_CHARACTERS = 2048
+/** Longest cause or notice a record keeps. */
+const MAX_INTAKE_CAUSE_CHARACTERS = 2000
+/** Most plans one item's approved batch may publish into a record. */
+const MAX_INTAKE_PLANS = 64
+
+/** The record field its issues name. */
+const RECORD = "intake record"
+
+/** A sha256 digest in hex. */
+const DIGEST_PATTERN = /^[0-9a-f]{64}$/u
+
+function boundedText(limit: number): (value: unknown) => boolean {
+  return (value) => typeof value === "string" && value !== "" && value.length <= limit
+}
+
+function oneOf(values: readonly string[]): (value: unknown) => boolean {
+  return (value) => typeof value === "string" && values.includes(value)
+}
+
+/** Whether `branch` names a planning branch, as a record's branch must. */
+function isPlanningBranch(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.startsWith(PLANNING_BRANCH_PREFIX) &&
+    value.length > PLANNING_BRANCH_PREFIX.length &&
+    value.length <= MAX_INTAKE_REFERENCE_CHARACTERS
+  )
+}
+
+function isPlanList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_INTAKE_PLANS &&
+    value.every((slug) => typeof slug === "string" && planDirectoryPattern.test(slug))
+  )
+}
+
+/** One field: its key, whether it is required, its check and what a failed check says of the value. */
+interface FieldRule {
+  readonly key: keyof IntakeRecord
+  readonly required: boolean
+  readonly valid: (value: unknown) => boolean
+  readonly expected: string
+}
+
+const REFERENCE = `a non-empty string of at most ${MAX_INTAKE_REFERENCE_CHARACTERS} characters`
+const CAUSE = `a non-empty string of at most ${MAX_INTAKE_CAUSE_CHARACTERS} characters`
+
+const FIELD_RULES: readonly FieldRule[] = [
+  {
+    key: "source",
+    required: true,
+    valid: oneOf(INTAKE_SOURCES),
+    expected: `one of ${INTAKE_SOURCES.join(", ")}`,
+  },
+  {
+    key: "key",
+    required: true,
+    valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
+    expected: REFERENCE,
+  },
+  {
+    key: "url",
+    required: true,
+    valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
+    expected: REFERENCE,
+  },
+  {
+    key: "title",
+    required: true,
+    valid: (value) => typeof value === "string" && value.length <= MAX_INTAKE_TITLE_CHARACTERS,
+    expected: `a string of at most ${MAX_INTAKE_TITLE_CHARACTERS} characters`,
+  },
+  {
+    key: "digest",
+    required: true,
+    valid: (value) => typeof value === "string" && DIGEST_PATTERN.test(value),
+    expected: "a sha256 digest in hex",
+  },
+  {
+    key: "state",
+    required: true,
+    valid: oneOf(INTAKE_STATES),
+    expected: `one of ${INTAKE_STATES.join(", ")}`,
+  },
+  {
+    key: "attempts",
+    required: true,
+    valid: isNonNegativeSafeInteger,
+    expected: "a whole number of at least 0",
+  },
+  { key: "branch", required: false, valid: isPlanningBranch, expected: "a planning branch name" },
+  {
+    key: "plans",
+    required: false,
+    valid: isPlanList,
+    expected: `a list of 1 to ${MAX_INTAKE_PLANS} plan names`,
+  },
+  {
+    key: "cause",
+    required: false,
+    valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
+    expected: CAUSE,
+  },
+  {
+    key: "noticed",
+    required: false,
+    valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
+    expected: CAUSE,
+  },
+]
+
+const KNOWN_KEYS: ReadonlySet<string> = new Set(FIELD_RULES.map((rule) => rule.key))
+
+/** The fields each state needs beyond the required ones, so no state is recorded without its evidence. */
+const STATE_NEEDS: Readonly<Record<IntakeState, readonly (keyof IntakeRecord)[]>> = {
+  planning: [],
+  ready: ["branch"],
+  approved: ["branch", "plans"],
+  done: ["branch", "plans"],
+  blocked: ["cause"],
+}
+
+function fieldIssue(record: Record<string, unknown>, rule: FieldRule): string | undefined {
+  const value = record[rule.key]
+  if (value === undefined) {
+    if (rule.required) {
+      return `${RECORD}.${rule.key} is missing`
+    }
+    return undefined
+  }
+  if (!rule.valid(value)) {
+    return `${RECORD}.${rule.key} is not ${rule.expected}`
+  }
+  return undefined
+}
+
+/**
+ * Why `value` is not a sound {@link IntakeRecord}, naming the field and what is wrong with it, or
+ * undefined when it is one: every field typed and bounded, no unknown key, and the fields its state
+ * needs present.
+ */
+function intakeRecordIssue(value: unknown): string | undefined {
+  if (!isPlainRecord(value)) {
+    return `${RECORD} is not an object`
+  }
+  const unknownKey = Object.keys(value).find((key) => !KNOWN_KEYS.has(key))
+  if (unknownKey !== undefined) {
+    return `${RECORD} has the unknown key ${JSON.stringify(unknownKey)}`
+  }
+  const issue = FIELD_RULES.map((rule) => fieldIssue(value, rule)).find(
+    (found) => found !== undefined,
+  )
+  if (issue !== undefined) {
+    return issue
+  }
+  const state = value.state as IntakeState
+  const missing = STATE_NEEDS[state].find((key) => value[key] === undefined)
+  if (missing !== undefined) {
+    return `${RECORD} is ${state} but has no ${missing}`
+  }
+  return undefined
+}
+
+export type { IntakeRecord, IntakeSourceKind, IntakeState }
+export { intakeRecordIssue, MAX_INTAKE_CAUSE_CHARACTERS, MAX_INTAKE_TITLE_CHARACTERS }
