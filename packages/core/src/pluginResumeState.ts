@@ -61,10 +61,13 @@ function failedRunReport(checkpoint: Checkpoint): string {
   return `${FAILED_REPORT_PREFIX}${cause}`
 }
 
+/** Phases no unload interrupts: the plan landed, or its delivered request awaits a merge. */
+const SETTLED_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set(["landed", "review"])
+
 /**
  * A saved run is resumable only when a host unload, not a user stop,
  * interrupted it: the run itself, or the automatic repair of its failure, whether or not its engine
- * lived to record that.
+ * lived to record that. A landed run and a run in review, whose request awaits a merge, never are.
  */
 async function resumableCheckpoint(
   root: string,
@@ -76,7 +79,7 @@ async function resumableCheckpoint(
     isUnloadStopCause(checkpoint?.stopReason) ||
     (checkpoint?.phase === "failed" && reason === SELF_REPAIR_REASON) ||
     (reason === UNLOAD_REASON && diedUnwinding(checkpoint))
-  if (!checkpoint?.invokingSessionID || checkpoint.phase === "landed" || !interrupted) {
+  if (!checkpoint?.invokingSessionID || SETTLED_PHASES.has(checkpoint.phase) || !interrupted) {
     return undefined
   }
   return checkpoint as ResumableCheckpoint

@@ -8,7 +8,12 @@ import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { repairAdmissionReport } from "./repairCard.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { checkoutOf, type RepairRun } from "./repairRun.ts"
-import { namedRepairPlans, publishedRepairTargets, repairRequiredTargets } from "./repairTargets.ts"
+import {
+  namedRepairPlans,
+  publishedRepairTargets,
+  refuseTargetsInReview,
+  repairRequiredTargets,
+} from "./repairTargets.ts"
 import { repairToolchains } from "./repairToolchains.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -60,6 +65,9 @@ async function admitRepairRun(
       }
       run.draft = draft?.record
       run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
+    }
+    if (run.draft === undefined) {
+      await refuseTargetsInReview(run.root, run.targets)
     }
     await report("is reading the plans' toolchains")
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)

@@ -135,6 +135,7 @@ export function footerHarness(sessionRoot = () => "session-root") {
           error: { base: "#ff0000" },
           warning: { base: "#ffaa00" },
           success: { base: "#00ff00" },
+          info: { base: "#0000ff" },
         },
         muted: "#888888",
       },

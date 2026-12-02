@@ -31,6 +31,7 @@ import { commitVanished, reanchorRewrittenRun } from "./recoverRewritten.ts"
 import { recoveryCheckouts } from "./recoveryCheckouts.ts"
 import { amendmentDrift, assertNoAmendmentDrift } from "./recoveryTree.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { inReviewRefusal } from "./runInReview.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Plan } from "./types.ts"
 
@@ -236,7 +237,10 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
     return `No saved run to recover for ${plan.slug}.`
   }
   if (!recoverablePhase(checkpoint)) {
-    throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
+    throw new Error(
+      inReviewRefusal(checkpoint, "recovery") ??
+        `refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`,
+    )
   }
   const head = await assertRecoverableBase(root, plan, checkpoint)
   const saved = structuredClone(checkpoint)

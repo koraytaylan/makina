@@ -12,7 +12,7 @@ import {
   offeredForImplementation,
   runRefusal,
 } from "./dashboardRun.ts"
-import type { DashboardPlan } from "./dashboardTypes.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
 import type { Notifier } from "./sessionActivity.ts"
@@ -125,9 +125,12 @@ function heldPlanReason(plan: DashboardPlan): string | undefined {
   return runRefusal(plan)?.message.replace(SENTENCE_END, "")
 }
 
-/** Whether a plan another makina session holds live (a run, repair, start or stop) is still unfinished. */
-function heldLive(plan: DashboardPlan): boolean {
-  return executionMayBeLive(plan.execution)
+/**
+ * Whether a plan auto mode does not run is still unfinished: another makina session holds it live
+ * (a run, repair, start or stop), or it is in review, its request awaiting a merge.
+ */
+function heldUnfinished(plan: DashboardPlan): boolean {
+  return executionMayBeLive(plan.execution) || plan.execution === RUN_STATE_LABELS.review
 }
 
-export { awaitUnderwayRun, heldLive, heldPlanReasons, nothingToImplementText, underwayPlans }
+export { awaitUnderwayRun, heldPlanReasons, heldUnfinished, nothingToImplementText, underwayPlans }

@@ -1,7 +1,11 @@
 /** The plan rows' start, resume, stop and blocked actions: which plan gets which, their wire, and their buttons. */
 import { expect, test } from "bun:test"
 import { canRequestStop, offeredForImplementation } from "@makina/core/dashboardRun.ts"
-import type { DashboardPlan, RunStateLabel } from "@makina/core/dashboardTypes.ts"
+import {
+  type DashboardPlan,
+  RUN_STATE_LABELS,
+  type RunStateLabel,
+} from "@makina/core/dashboardTypes.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import {
   dashboardPaneTree,
@@ -93,13 +97,17 @@ test("a start or resume is offered exactly where a bare implement offers the pla
     "not started",
     "running",
     "repairing",
+    "starting",
     "stop requested",
     "stopped",
     "failed",
     "interrupted",
     "complete",
+    "in review",
     "lock unverified",
   ]
+  // Every label a run can show is judged here, so a state added later cannot be missed.
+  expect(new Set(executions)).toEqual(new Set([...Object.values(RUN_STATE_LABELS), "not started"]))
   const variants: Partial<DashboardPlan>[] = [
     {},
     { status: "completed" },
@@ -111,12 +119,14 @@ test("a start or resume is offered exactly where a bare implement offers the pla
     variants.map((overrides) => planFixture({ execution, ...overrides })),
   )
   const isBlocked = (plan: (typeof plans)[number]) =>
-    plan.dependencyBlockers !== undefined && plan.execution !== "complete"
+    plan.dependencyBlockers !== undefined &&
+    plan.execution !== "complete" &&
+    plan.execution !== "in review"
   for (const plan of plans) {
     expect(planRow(plan).action === "stop").toBe(canRequestStop(plan))
   }
   for (const plan of plans.filter(isBlocked)) {
-    // A blocked plan is explained whatever its other state would offer, except a landed one.
+    // A blocked plan is explained whatever its other state would offer, except a landed one or one in review.
     expect(planRow(plan).action === "blocked").toBe(canRequestStop(plan) === false)
   }
   for (const plan of plans.filter((candidate) => !isBlocked(candidate))) {

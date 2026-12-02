@@ -169,6 +169,15 @@ test("every declared phase and task stage loads back from a saved checkpoint", a
   for (const stage of TASK_STAGES) {
     taskState(checkpoint, stage).stage = stage
   }
+  // A run in review must name its request; a delivery record is sound in every other phase too.
+  checkpoint.delivery = {
+    forge: "github",
+    number: 1,
+    url: "https://github.com/owner/name/pull/1",
+    branch: "plan/0001-a",
+    head: "d".repeat(COMMIT_OID_LENGTH),
+    rounds: 0,
+  }
   // Sequential: each snapshot must be loaded before the next one replaces it.
   await forEachSequentially(CHECKPOINT_PHASES, async (phase) => {
     checkpoint.phase = phase

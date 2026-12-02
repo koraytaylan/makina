@@ -211,7 +211,7 @@ async function memoizedActivity(
 export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   slug: string
   phase: RunState
-  /** Last stop or failure cause, or why the run lock could not be verified. */
+  /** Last stop or failure cause, the request a run in review awaits, or why the run lock could not be verified. */
   reason?: string
   /**
    * Why plan documents or packets could not be read, in any phase: the counts

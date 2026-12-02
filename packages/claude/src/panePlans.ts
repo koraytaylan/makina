@@ -5,7 +5,7 @@
  */
 
 import { canRequestStop, offeredForImplementation } from "@makina/core/dashboardRun.ts"
-import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { normalizePlanStatus } from "@makina/core/planStatus.ts"
 import { formatDuration } from "@makina/core/progress.ts"
@@ -45,6 +45,12 @@ interface PanePlanList {
   rows: readonly PanePlan[]
 }
 
+/** The executions whose plan no press starts (landed, or in review), so its dependencies block nothing. */
+const SETTLED_EXECUTIONS: ReadonlySet<DashboardPlan["execution"]> = new Set([
+  RUN_STATE_LABELS.landed,
+  RUN_STATE_LABELS.review,
+])
+
 /** The state a plan's run shows as, for every run the dashboard observed. */
 const RUN_PLAN_STATES: Readonly<
   Record<Exclude<DashboardPlan["execution"], typeof NOT_STARTED>, PanePlanState>
@@ -57,6 +63,7 @@ const RUN_PLAN_STATES: Readonly<
   failed: "failed",
   interrupted: "failed",
   stopped: "stopped",
+  "in review": "review",
   "lock unverified": "unknown",
 }
 
@@ -104,7 +111,8 @@ function statusLabel(plan: DashboardPlan): string {
 /**
  * What a press on a plan's row may run: a stop while the dashboard would let a person stop it, else a
  * start, or a resume of an observed run, exactly when auto mode would offer it, unless
- * its dependencies keep it from starting, which a press only explains.
+ * its dependencies keep it from starting, which a press only explains. A plan in review offers
+ * nothing: its row's note names the request whose merge it awaits.
  */
 function planAction(plan: DashboardPlan): PanePlanAction | undefined {
   if (canRequestStop(plan)) {
@@ -112,7 +120,7 @@ function planAction(plan: DashboardPlan): PanePlanAction | undefined {
   }
   // A blocked plan is explained whatever its other state would offer: a landed or completed
   // plan still cannot start again, and a press only names why.
-  if (plan.dependencyBlockers !== undefined && plan.execution !== "complete") {
+  if (plan.dependencyBlockers !== undefined && !SETTLED_EXECUTIONS.has(plan.execution)) {
     return "blocked"
   }
   if (!offeredForImplementation(plan)) {

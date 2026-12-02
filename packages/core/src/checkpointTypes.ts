@@ -1,5 +1,6 @@
 /** Run checkpoint types: resumable task and integration state persisted in the run's gitignored checkpoint. */
 
+import type { DeliveryRecord } from "./deliveryRecord.ts"
 import type {
   INVOKING_SESSION_ID_KEY,
   ORCHESTRATOR_SESSION_ID_KEY,
@@ -40,7 +41,10 @@ export const TASK_STAGES = [
   "failed",
 ] as const
 
-/** Every run checkpoint phase; the single source for `Checkpoint["phase"]`. */
+/**
+ * Every run checkpoint phase; the single source for `Checkpoint["phase"]`. `review` is a delivered
+ * plan whose request awaits its merge: no process owns it, it is not failed and not landed.
+ */
 export const CHECKPOINT_PHASES = [
   "registered",
   "running",
@@ -49,6 +53,7 @@ export const CHECKPOINT_PHASES = [
   "integrating",
   "landed",
   "failed",
+  "review",
 ] as const
 
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
@@ -205,5 +210,7 @@ export interface Checkpoint {
   integrationTokens?: TokenTotals
   /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */
   integrationTokenStages?: TokenStages
+  /** The request the plan was delivered as; present in every `review` checkpoint. */
+  delivery?: DeliveryRecord
   tasks: Record<string, TaskCheckpoint>
 }

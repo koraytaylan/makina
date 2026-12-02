@@ -1,0 +1,127 @@
+import { expect, test } from "bun:test"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { CHECKPOINT_FILE, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { CHECKPOINT_PHASES, type Checkpoint } from "../src/checkpointTypes.ts"
+import type { DeliveryRecord } from "../src/deliveryRecord.ts"
+import { baseCheckpoint, COMMIT_OID_LENGTH, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-delivery-record-")
+
+const DELIVERY: DeliveryRecord = {
+  forge: "github",
+  number: 7,
+  url: "https://github.com/owner/name/pull/7",
+  branch: "plan/0001-a",
+  head: "a".repeat(COMMIT_OID_LENGTH),
+  rounds: 0,
+}
+
+/** A checkpoint in review of the fixture `root`, with `delivery` replacing its delivery record. */
+function reviewCheckpoint(root: string, delivery: unknown): Record<string, unknown> {
+  return { ...baseCheckpoint(root, { phase: "review" }), delivery }
+}
+
+/** Write `record` as the fixture's checkpoint file, as a host or a person could leave it. */
+async function writeRawCheckpoint(root: string, record: unknown): Promise<string> {
+  const directory = slugDir(root, "0001-a")
+  await mkdir(directory, { recursive: true })
+  const path = join(directory, CHECKPOINT_FILE)
+  await writeFile(path, `${JSON.stringify(record)}\n`)
+  return path
+}
+
+test("a checkpoint in review keeps its delivery record across a save and a load", async () => {
+  const root = await scratch()
+  const checkpoint: Checkpoint = {
+    ...baseCheckpoint(root, { phase: "review" }),
+    delivery: { ...DELIVERY, feedbackCursor: "2026-12-01T10:00:00Z", rounds: 2 },
+  }
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, "0001-a"))?.delivery).toEqual(checkpoint.delivery)
+})
+
+test.each([
+  ["a SHA-256 head", { head: "b".repeat(SHA256_OID_LENGTH) }],
+  ["a GitLab request", { forge: "gitlab", url: "https://gitlab.com/g/p/-/merge_requests/3" }],
+  ["plain http to a loopback host", { url: "http://127.0.0.1:8080/owner/name/pull/7" }],
+] as const)("a delivery record with %s is sound", async (_, change) => {
+  const root = await scratch()
+  await writeRawCheckpoint(root, reviewCheckpoint(root, { ...DELIVERY, ...change }))
+  expect((await loadCheckpoint(root, "0001-a"))?.delivery).toEqual({ ...DELIVERY, ...change })
+})
+
+test.each(CHECKPOINT_PHASES.filter((phase) => phase !== "review"))(
+  "a %s checkpoint without a delivery record is sound",
+  async (phase) => {
+    const root = await scratch()
+    await writeRawCheckpoint(root, baseCheckpoint(root, { phase }))
+    expect((await loadCheckpoint(root, "0001-a"))?.phase).toBe(phase)
+  },
+)
+
+test.each([
+  ["a review checkpoint without one", undefined, "a checkpoint in review has no delivery record"],
+  ["a record that is not an object", "https://example.test/pull/7", "delivery is not an object"],
+  ["an unknown key", { ...DELIVERY, merged: true }, 'delivery has the unknown key "merged"'],
+  ["a missing number", { ...DELIVERY, number: undefined }, "delivery.number is missing"],
+  [
+    "an unknown forge",
+    { ...DELIVERY, forge: "gitea" },
+    "delivery.forge is not one of github, gitlab",
+  ],
+  [
+    "a zero number",
+    { ...DELIVERY, number: 0 },
+    "delivery.number is not a whole number of at least 1",
+  ],
+  ["a fractional number", { ...DELIVERY, number: 1.5 }, "delivery.number is not a whole number"],
+  ["an empty url", { ...DELIVERY, url: "" }, "delivery.url is not a non-empty string"],
+  ["an empty branch", { ...DELIVERY, branch: "" }, "delivery.branch is not a non-empty string"],
+  ["a short head", { ...DELIVERY, head: "abc123" }, "delivery.head is not a full Git object id"],
+  ["a ref as head", { ...DELIVERY, head: "main" }, "delivery.head is not a full Git object id"],
+  [
+    "negative rounds",
+    { ...DELIVERY, rounds: -1 },
+    "delivery.rounds is not a whole number of at least 0",
+  ],
+  [
+    "an empty cursor",
+    { ...DELIVERY, feedbackCursor: "" },
+    "delivery.feedbackCursor is not a non-empty",
+  ],
+  ["an unparsable url", { ...DELIVERY, url: "not a url" }, "delivery.url is not a valid URL"],
+  [
+    "plain http to a network host",
+    { ...DELIVERY, url: "http://github.com/o/n/pull/7" },
+    "delivery.url is not https",
+  ],
+  [
+    "a url with a password",
+    { ...DELIVERY, url: "https://a:b@github.com/o/n/pull/7" },
+    "delivery.url carries a user name or password",
+  ],
+] as const)(
+  "a checkpoint with %s is refused, naming the field, and left as it was",
+  async (_, delivery, issue) => {
+    const root = await scratch()
+    const path = await writeRawCheckpoint(root, reviewCheckpoint(root, delivery))
+    const before = await readFile(path, "utf8")
+    await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow(
+      `refused: invalid factory checkpoint at ${path}: ${issue}`,
+    )
+    expect(await readFile(path, "utf8")).toBe(before)
+  },
+)
+
+test("a delivery record on a checkpoint in another phase is still validated", async () => {
+  const root = await scratch()
+  await writeRawCheckpoint(root, {
+    ...baseCheckpoint(root, { phase: "landed" }),
+    delivery: { ...DELIVERY, rounds: "two" },
+  })
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow(
+    "delivery.rounds is not a whole number of at least 0",
+  )
+})

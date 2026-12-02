@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test"
+import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
@@ -22,7 +23,7 @@ const WIDE_FRAME_WIDTH = 140
 const ELAPSED_MS = 3_700_000
 const SPENT_TOKENS = { input: 10_000, output: 2000, reasoning: 0, cacheRead: 500, cacheWrite: 0 }
 
-const PALETTE = { error: "#ff0000", warning: "#ffaa00", success: "#00ff00" }
+const PALETTE = { error: "#ff0000", warning: "#ffaa00", success: "#00ff00", info: "#0088ff" }
 const ACCENT = "#57a3ff"
 
 test("renders the active task count as a progress bar", async () => {
@@ -50,6 +51,7 @@ test.each([
   ["stopped", " · stopped"],
   ["failed", " · failed"],
   ["landed", " · complete"],
+  ["review", " · in review"],
   ["interrupted", " · interrupted"],
   ["unverified", " · lock unverified"],
 ] as const)("renders %s lifecycle progress", async (phase, label) => {
@@ -93,6 +95,7 @@ test.each([
   ["unverified", PALETTE.warning],
   ["failed", PALETTE.error],
   ["landed", PALETTE.success],
+  ["review", PALETTE.info],
 ] as const)("colors %s progress with %s", async (phase, color) => {
   setup = await testRender(
     () => (
@@ -225,3 +228,44 @@ test("names both a stop cause and an unreadable plan record", async () => {
   await setup.renderOnce()
   expect(setup.captureCharFrame()).toContain("3/8 · stopped · user · unreadable: EACCES")
 })
+
+test("a run in review names the request it awaits, in the calm info color", async () => {
+  const reason = "Awaiting the merge of https://github.com/owner/name/pull/7"
+  setup = await testRender(
+    () => (
+      <TaskProgressBar
+        progress={{ ...INITIAL_PROGRESS, completed: 8, total: 8, phase: "review", reason }}
+        accent={ACCENT}
+        palette={PALETTE}
+      />
+    ),
+    { width: WIDE_FRAME_WIDTH, height: 3 },
+  )
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain(`8/8 · in review · ${reason}`)
+  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+  const bar = spans.find((span) => span.text.includes("8/8"))
+  expect(bar?.fg.toInts()).toEqual(RGBA.fromHex(PALETTE.info).toInts())
+})
+
+test.each(Object.keys(RUN_STATE_LABELS) as RunState[])(
+  "draws every run state, %s included, with a label and a palette color",
+  async (phase) => {
+    setup = await testRender(
+      () => (
+        <TaskProgressBar
+          progress={{ ...INITIAL_PROGRESS, phase }}
+          accent={ACCENT}
+          palette={PALETTE}
+        />
+      ),
+      { width: 80, height: 3 },
+    )
+    await setup.renderOnce()
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    const bar = spans.find((span) => span.text.includes("3/8"))
+    const colors = [ACCENT, ...Object.values(PALETTE)].map((color) => RGBA.fromHex(color).toInts())
+    expect(colors).toContainEqual(bar?.fg.toInts() ?? [0, 0, 0, 0])
+    expect(setup.captureCharFrame()).not.toContain("undefined")
+  },
+)

@@ -5,8 +5,8 @@
 
 import {
   awaitUnderwayRun,
-  heldLive,
   heldPlanReasons,
+  heldUnfinished,
   nothingToImplementText,
   underwayPlans,
 } from "./autoModeUnderway.ts"
@@ -65,8 +65,8 @@ const AUTO_MODE_TEXT =
  * The plans auto mode runs, in the order it runs them: the plans whose run stopped, failed
  * or was interrupted first, then the plans with no run of their own, each group in
  * plan-number order. A plan the dashboard would not offer is never run: a proposal, a
- * landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies
- * and a plan whose own record states it completed.
+ * landed plan, a plan in review, a live or stopping run, an unverified lock, a plan behind its
+ * dependencies and a plan whose own record states it completed.
  */
 async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
   const plans = await loadDashboardPlans(root)
@@ -82,9 +82,10 @@ async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
 }
 
 /**
- * The plans auto mode leaves unfinished: the ones it would run next, and the ones a
- * dependency keeps from starting, so a plan that stayed blocked is never reported as
- * finished. A proposal is left out: it awaits an approval, not an implementation.
+ * The plans auto mode leaves unfinished: the ones it would run next, the ones a dependency
+ * keeps from starting and the ones in review, whose request awaits its merge, so a plan that
+ * stayed blocked or is not merged yet is never reported as finished. A proposal is left out:
+ * it awaits an approval, not an implementation.
  */
 async function unfinishedPlans(root: string): Promise<string[]> {
   const plans = await loadDashboardPlans(root)
@@ -92,7 +93,9 @@ async function unfinishedPlans(root: string): Promise<string[]> {
     .filter((plan) => !plan.staged && plan.execution !== "complete")
     .filter(
       (plan) =>
-        offeredForImplementation(plan) || plan.dependencyBlockers !== undefined || heldLive(plan),
+        offeredForImplementation(plan) ||
+        plan.dependencyBlockers !== undefined ||
+        heldUnfinished(plan),
     )
     .map((plan) => plan.slug)
     .sort(compareCodeUnits)

@@ -14,31 +14,42 @@ import {
 } from "./dashboardTypes.ts"
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
+import { IN_REVIEW_TITLE, inReviewNote, type ReviewFields, reviewReason } from "./runInReview.ts"
 import { runTokenStages, runTokens } from "./runTokens.ts"
 import type { PlanStatus } from "./types.ts"
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
 const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 
-/** Run states whose status names the cause (the stop, failure or lock reason), so an ended run is never unexplained. */
+/**
+ * Run states whose status names the cause (the stop, failure or lock reason, or the request a run in
+ * review awaits), so a run that is not live is never unexplained.
+ */
 const REASON_RUN_STATES: ReadonlySet<RunState> = new Set([
   "stopped",
   "failed",
+  "review",
   "interrupted",
   "unverified",
 ])
 
 /**
- * The one cause every TUI surface shows for a run: an unverifiable lock first,
- * then the checkpoint's stop and failure reasons, and finally why host records
+ * The one cause every TUI surface shows for a run: an unverifiable lock first, then the request a
+ * run in review awaits, then the checkpoint's stop and failure reasons, and finally why host records
  * (the checkpoint, or plan documents and packets) could not be read.
  */
 function runReason(
   lockError: string | undefined,
-  checkpoint: Pick<Checkpoint, "stopReason" | "failureReason"> | undefined,
+  checkpoint: (Pick<Checkpoint, "stopReason" | "failureReason"> & ReviewFields) | undefined,
   readError?: string,
 ): string | undefined {
-  return lockError ?? checkpoint?.stopReason ?? checkpoint?.failureReason ?? readError
+  return (
+    lockError ??
+    reviewReason(checkpoint) ??
+    checkpoint?.stopReason ??
+    checkpoint?.failureReason ??
+    readError
+  )
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -147,7 +158,7 @@ async function observeRunState(
     return { state: before }
   }
   const phase = checkpoint?.phase
-  if (phase === "stopped" || phase === "failed" || phase === "landed") {
+  if (phase === "stopped" || phase === "failed" || phase === "landed" || phase === "review") {
     return { state: phase }
   }
   return { state: "interrupted" }
@@ -239,6 +250,9 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   }
   if (plan.execution === "complete") {
     return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
+  }
+  if (plan.execution === RUN_STATE_LABELS.review) {
+    return { title: IN_REVIEW_TITLE, message: `${plan.slug} is ${inReviewNote(plan.checkpoint)}` }
   }
   if (plan.dependencyBlockers !== undefined) {
     return {

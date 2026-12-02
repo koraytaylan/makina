@@ -54,12 +54,19 @@ const LIVE_PHASES: readonly RunState[] = [
   "running",
   "integrating",
   "repairing",
+  "starting",
   "stopping",
   "unverified",
 ]
 
 /** Phases in which no run is live, so the band shows nothing. */
-const ENDED_PHASES: readonly RunState[] = ["stopped", "failed", "landed", "interrupted"]
+const ENDED_PHASES: readonly RunState[] = ["stopped", "failed", "landed", "review", "interrupted"]
+
+test("every run state is judged live or ended by the band", () => {
+  expect(new Set<string>([...LIVE_PHASES, ...ENDED_PHASES])).toEqual(
+    new Set(Object.keys(RUN_STATE_LABELS)),
+  )
+})
 
 test("a run in a live phase gets a band line with its plan, phase label and task counts", () => {
   for (const phase of LIVE_PHASES) {

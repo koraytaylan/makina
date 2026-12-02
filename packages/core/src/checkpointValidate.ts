@@ -4,6 +4,7 @@ import {
   DEVELOPER_FAILURE_STAGES,
   TASK_STAGES,
 } from "./checkpointTypes.ts"
+import { deliveryRecordIssue } from "./deliveryRecord.ts"
 import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import {
   isFiniteNumber,
@@ -52,6 +53,23 @@ function optionalSessionId(value: unknown): boolean {
   return value === undefined || (typeof value === "string" && value !== "")
 }
 
+/**
+ * Why a checkpoint's delivery record is unsound, or undefined when it is: an absent record is sound
+ * in every phase but `review`, which nothing could follow without one.
+ */
+function checkpointDeliveryIssue(value: unknown): string | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined
+  }
+  if (value.delivery !== undefined) {
+    return deliveryRecordIssue(value.delivery)
+  }
+  if (value.phase === "review") {
+    return "a checkpoint in review has no delivery record"
+  }
+  return undefined
+}
+
 function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
   if (!isPlainRecord(value)) {
     return false
@@ -78,6 +96,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalCount(record.planGateCorrections) &&
     optionalCount(record.planTierMs) &&
     optionalSessionId(record.invokingSessionID) &&
+    checkpointDeliveryIssue(record) === undefined &&
     Object.values(record.tasks).every(validTaskCheckpoint)
   )
 }
@@ -202,4 +221,4 @@ function validDeveloperFailure(value: unknown): boolean {
   )
 }
 
-export { validCheckpoint }
+export { checkpointDeliveryIssue, validCheckpoint }

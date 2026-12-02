@@ -9,6 +9,7 @@ import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir } from "./planPaths.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { inReviewRefusal } from "./runInReview.ts"
 import { forEachSequentially } from "./sequential.ts"
 
 /** Separates free-text request words; plan slugs never contain these characters. */
@@ -197,10 +198,35 @@ async function interruptedPlans(root: string): Promise<string[]> {
       }
       // Malformed state is still a required target: its verification must fail closed.
       const checkpoint = await loadCheckpoint(root, slug).catch(() => null)
-      return checkpoint !== undefined && checkpoint?.phase !== "landed"
+      // A run in review is not interrupted: its request awaits a merge, which no repair settles.
+      return (
+        checkpoint !== undefined && checkpoint?.phase !== "landed" && checkpoint?.phase !== "review"
+      )
     }),
   )
   return slugs.filter((_, index) => required[index])
 }
 
-export { namedRepairPlans, numericRepairSpans, publishedRepairTargets, repairRequiredTargets }
+/**
+ * Refuse a repair whose targets include a run in review, naming the request it awaits: a repair
+ * needs a failed or stopped run, and no repair settles a request. An unreadable checkpoint is left
+ * to the repair's own verification, which fails closed on it.
+ * @throws {Error} The refusal of the first target in review.
+ */
+async function refuseTargetsInReview(root: string, targets: readonly string[]): Promise<void> {
+  await forEachSequentially(targets, async (slug) => {
+    const checkpoint = await loadCheckpoint(root, slug).catch(() => undefined)
+    const refusal = checkpoint && inReviewRefusal(checkpoint, "a repair")
+    if (refusal !== undefined) {
+      throw new Error(refusal)
+    }
+  })
+}
+
+export {
+  namedRepairPlans,
+  numericRepairSpans,
+  publishedRepairTargets,
+  refuseTargetsInReview,
+  repairRequiredTargets,
+}

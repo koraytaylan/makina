@@ -39,12 +39,13 @@ interface ProgressPalette {
   error: Color
   warning: Color
   success: Color
+  info: Color
 }
 
 /**
- * Pick the footer color for a run: failure, attention and completion use
- * feedback colors and live work the accent, except that live counts read from
- * an unreadable plan record need attention rather than looking healthy.
+ * Pick the footer color for a run: failure, attention, completion and a run in review (calm, its
+ * request awaiting a merge) use feedback colors and live work the accent, except that live counts
+ * read from an unreadable plan record need attention rather than looking healthy.
  */
 function progressColor(
   progress: Pick<FactoryProgressSnapshot, "phase" | "readError">,
@@ -59,6 +60,9 @@ function progressColor(
   }
   if (WARNING_PHASES.has(progress.phase) || progress.readError !== undefined) {
     return palette.warning
+  }
+  if (progress.phase === "review") {
+    return palette.info
   }
   return accent
 }
@@ -152,6 +156,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
             error: props.context.theme.text.feedback.error.base,
             warning: props.context.theme.text.feedback.warning.base,
             success: props.context.theme.text.feedback.success.base,
+            info: props.context.theme.text.feedback.info.base,
           }}
           onTogglePanel={() => toggleRunPanel(props.context)}
         />

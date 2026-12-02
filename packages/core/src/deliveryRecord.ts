@@ -1,0 +1,112 @@
+/** The delivery record a run in review keeps in its checkpoint, and its fail-closed validator. */
+
+import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
+import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
+import { urlInsecurity } from "./serviceUrl.ts"
+import { FORGE_KINDS, type ForgeKind } from "./types.ts"
+
+/** The request a finished plan was delivered as, kept so its merge, closing or review can be followed. */
+interface DeliveryRecord {
+  forge: ForgeKind
+  /** The request's number on its forge. */
+  number: number
+  url: string
+  /** The branch on the remote that the plan's head was pushed to. */
+  branch: string
+  /** The commit makina last pushed as the request's head. */
+  head: string
+  /** Past the review feedback already handled; absent until some was read. */
+  feedbackCursor?: string
+  /** Feedback rounds this request has spent. */
+  rounds: number
+}
+
+/** The checkpoint field that holds the record, as its issues name it. */
+const DELIVERY_FIELD = "delivery"
+
+const FORGE_KIND_SET: ReadonlySet<string> = new Set(FORGE_KINDS)
+
+/** Whether `value` is a string with at least one character. */
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value !== ""
+}
+
+/** One required field: its key, its check and what a failed check says of the value. */
+interface RequiredField {
+  readonly key: keyof DeliveryRecord
+  readonly valid: (value: unknown) => boolean
+  readonly expected: string
+}
+
+const REQUIRED_FIELDS: readonly RequiredField[] = [
+  {
+    key: "forge",
+    valid: (value) => typeof value === "string" && FORGE_KIND_SET.has(value),
+    expected: `one of ${FORGE_KINDS.join(", ")}`,
+  },
+  { key: "number", valid: isPositiveSafeInteger, expected: "a whole number of at least 1" },
+  { key: "url", valid: nonEmptyString, expected: "a non-empty string" },
+  { key: "branch", valid: nonEmptyString, expected: "a non-empty string" },
+  {
+    key: "head",
+    valid: (value) => typeof value === "string" && OBJECT_ID_PATTERN.test(value),
+    expected: "a full Git object id",
+  },
+  { key: "rounds", valid: isNonNegativeSafeInteger, expected: "a whole number of at least 0" },
+]
+
+const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor"]
+
+const KNOWN_KEYS: ReadonlySet<string> = new Set([
+  ...REQUIRED_FIELDS.map((field) => field.key),
+  ...OPTIONAL_KEYS,
+])
+
+/** Why a required field of `record` is missing or malformed, or undefined when every one is sound. */
+function requiredFieldIssue(record: Record<string, unknown>): string | undefined {
+  for (const field of REQUIRED_FIELDS) {
+    const value = record[field.key]
+    if (value === undefined) {
+      return `${DELIVERY_FIELD}.${field.key} is missing`
+    }
+    if (!field.valid(value)) {
+      return `${DELIVERY_FIELD}.${field.key} is not ${field.expected}`
+    }
+  }
+  return undefined
+}
+
+/** Why the record's URL could not be followed without sending a token in clear text, or undefined. */
+function urlIssue(url: string): string | undefined {
+  const insecurity = urlInsecurity(url)
+  if (insecurity === undefined) {
+    return undefined
+  }
+  return `${DELIVERY_FIELD}.url ${insecurity}`
+}
+
+/**
+ * Why `value` is not a sound {@link DeliveryRecord}, naming the field and what is wrong with it,
+ * or undefined when it is one: every required field with its type, no unknown key, and a URL that
+ * is https, or http to a loopback host.
+ */
+function deliveryRecordIssue(value: unknown): string | undefined {
+  if (!isPlainRecord(value)) {
+    return `${DELIVERY_FIELD} is not an object`
+  }
+  const unknownKey = Object.keys(value).find((key) => !KNOWN_KEYS.has(key))
+  if (unknownKey !== undefined) {
+    return `${DELIVERY_FIELD} has the unknown key ${JSON.stringify(unknownKey)}`
+  }
+  const required = requiredFieldIssue(value)
+  if (required !== undefined) {
+    return required
+  }
+  if (value.feedbackCursor !== undefined && !nonEmptyString(value.feedbackCursor)) {
+    return `${DELIVERY_FIELD}.feedbackCursor is not a non-empty string`
+  }
+  return urlIssue(String(value.url))
+}
+
+export type { DeliveryRecord }
+export { deliveryRecordIssue }

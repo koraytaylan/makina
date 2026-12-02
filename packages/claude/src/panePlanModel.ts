@@ -28,6 +28,7 @@ const PANE_PLAN_STATES = [
   "done",
   "failed",
   "stopped",
+  "review",
   "waiting",
   "pending",
   "unknown",

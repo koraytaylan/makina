@@ -34,6 +34,7 @@ const PLAN_STYLES: Readonly<Record<PanePlanState, Pick<StatusStyle, "icon" | "co
   done: { icon: "✓", color: "success" },
   failed: { icon: "✗", color: "error" },
   stopped: { icon: "⏸", color: "warning" },
+  review: { icon: "◎", color: SUBTLE_COLOR },
   waiting: { icon: "○", color: SUBTLE_COLOR },
   pending: { icon: "◇", color: "planMode" },
   unknown: { icon: "?", color: "warning" },

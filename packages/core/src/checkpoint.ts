@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
-import { validCheckpoint } from "./checkpointValidate.ts"
+import { checkpointDeliveryIssue, validCheckpoint } from "./checkpointValidate.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -143,7 +143,8 @@ async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | 
     throw invalidCheckpoint(path, parsed.error)
   }
   if (!validCheckpoint(parsed.value, slug)) {
-    throw invalidCheckpoint(path, new Error("invalid checkpoint shape"))
+    const issue = checkpointDeliveryIssue(parsed.value) ?? "invalid checkpoint shape"
+    throw invalidCheckpoint(path, new Error(issue))
   }
   return parsed.value as Checkpoint
 }

@@ -11,6 +11,7 @@ import { planDirPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues } from "./planRecord.ts"
 import { assertNoGitOperation, checkoutsCurrent, recoverablePhase } from "./recoverOwnership.ts"
 import { ownedIntegration, recoveryCheckouts } from "./recoveryCheckouts.ts"
+import { inReviewRefusal } from "./runInReview.ts"
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
 async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
@@ -40,7 +41,10 @@ async function verifyFactoryRunRecovery(root: string, slug: string): Promise<voi
 async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise<void> {
   const { slug } = checkpoint
   if (!recoverablePhase(checkpoint)) {
-    throw new Error(`Implementation is still active for ${slug}; stop it safely before repair`)
+    throw new Error(
+      inReviewRefusal(checkpoint, "a repair") ??
+        `Implementation is still active for ${slug}; stop it safely before repair`,
+    )
   }
   const config = await loadFactoryConfig(root)
   const base = await revParse(root, "HEAD")
