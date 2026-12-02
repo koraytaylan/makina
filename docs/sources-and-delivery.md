@@ -99,9 +99,12 @@ email_env = "JIRA_EMAIL"              # cloud only
 token_env = "JIRA_API_TOKEN"
 
 [source]
-kind = "github"                       # "plans" (default), "github" or "jira"
+kind = "github"                       # "plans" (default), "github", "gitlab" or "jira"
 approve = "manual"                    # required unless kind is "plans": "manual" or "automatic"
-label = "makina"                      # github: open issues with this label are taken
+labels = ["makina"]                   # github, gitlab: open issues that carry every label are taken (the default)
+assignee = "octocat"                  # github, gitlab, optional: only issues assigned to this account
+milestone = "1.0"                     # github, gitlab, optional: only issues whose milestone has this title
+title = "billing"                     # github, gitlab, optional: only issues whose title contains this; plans: a plan filter
 jql = "project = ABC AND labels = makina AND statusCategory = \"To Do\""   # jira
 started = "In Progress"               # jira, optional: transition applied when work starts
 done = "Done"                         # jira, optional: transition applied when the work is merged or landed
@@ -118,6 +121,27 @@ poll_seconds = 60                     # default; 15 to 3600
 
 An `api_url` or `site` must be `https`, except for a loopback host, so a token
 is never sent in clear text over a network.
+
+**Selection.** A GitHub or GitLab source takes the open issues that meet every
+condition set: each of `labels`, the `assignee`, the `milestone` and the
+`title` text. One rule serves both services
+(`packages/core/src/sourceFilter.ts`): the service is asked for what its
+listing can filter, and every issue it returns is checked against the whole
+filter again in code, so a service that filters less than it was asked never
+widens what makina takes. A label, an assignee and a milestone are set by
+people the repository trusts with that; a title is chosen by whoever opens the
+issue. So an empty `labels` is accepted only beside an `assignee` or a
+`milestone`, and a title alone never selects: it only narrows. The former
+`source.label` is refused with a message that names `labels`.
+
+With the `plans` source, `source.title` is a plan filter: auto mode and the
+watch start or resume only the plans whose title or slug contains the text,
+case ignored. `/makina-implement <plan>`, a plugin load's resume and a run
+already under way are not filtered, and a mode that the filter leaves with
+nothing to start says how many unfinished plans it leaves out. One phrase names
+the selection in force wherever it is shown
+(`packages/core/src/sourceSelection.ts`): the watch's start line, its status
+and the intake notices.
 
 ## Built-in clients
 
@@ -145,13 +169,13 @@ Two ports sit on top of it.
 | --- | --- |
 | `findRequest(branch)` | The open request for a head branch, so opening is idempotent |
 | `openRequest(...)` | Open a request from a pushed branch against the base |
-| `readRequest(number)` | Open, merged or closed; the head commit; the merge commit |
+| `readRequest(number)` | Open, merged or closed; the head commit; the merge commit, where the service names one |
 | `feedback(number, after)` | Review feedback from trusted people after a cursor |
 | `comment(number, text)` | One comment on the request |
 | `headRef(number)` | The ref the forge keeps for the request's head |
 
-`WorkSource` (`packages/core/src/workSource.ts`), implemented for GitHub issues
-and Jira:
+`WorkSource` (`packages/core/src/workSource.ts`), implemented for GitHub issues,
+GitLab issues and Jira:
 
 | Operation | Use |
 | --- | --- |
@@ -207,7 +231,10 @@ four outcomes.
 3. Save the phase `landed`.
 4. Remove the integration checkout and the local plan branch, as a local
    landing does.
-5. Report `completed`, naming the request and the merge commit.
+5. Report `completed`, naming the request, and the merge commit when the forge
+   names one. Nothing depends on that commit: the GitHub API version this
+   client asks for no longer returns it, and the merge is proven on the
+   fetched base in step 2.
 
 **Closed without merging.** The run is saved as stopped with that cause. The
 plan branch and the checkpoint keep the work.
@@ -397,6 +424,8 @@ once, not on every poll, and so is every other unchanged answer.
    hand: `/makina-implement <plan>` on a plan in review looks at its request.
 3. **Sources and continuous mode.** Intake, its records, `/makina-watch` on
    both hosts with its stop and restart, and the kill switch ending auto mode.
+4. **Selection.** The issue filter of a GitHub or GitLab source, GitLab issues
+   as a work source, and the plan filter of the `plans` source.
 
 ## Constitution changes
 

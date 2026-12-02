@@ -983,6 +983,67 @@ free slots instead of running every gate at once.
 
 ## Install
 
+makina runs on Linux, on Windows through WSL 2, and on macOS. It needs Bun
+1.4.5 or later (https://bun.sh), Git 2.39 or later, and Claude Code or
+OpenCode. Native Windows is refused, with a message that names WSL 2: install
+WSL 2, keep the repository on its Linux file system, and run makina there.
+
+The `makina` command installs makina for the hosts you choose:
+
+```sh
+makina install            # asks which: claude, opencode or all
+makina install claude     # Claude Code only
+makina install opencode   # OpenCode only; Claude Code need not be installed
+makina install all        # both
+makina uninstall [claude|opencode|all]
+makina doctor
+```
+
+The `makina` package is not on the npm registry yet. Until it is, pack it from
+a checkout: `bun run pack-release <dir>` writes the package to `<dir>` (a
+directory outside the checkout), `npm pack` in that directory makes the tarball,
+and `npm install --global <tarball>` puts `makina` on your `PATH`. Once the
+package is published, `npx makina install` does the same without a checkout.
+`pack-release` packs the committed `HEAD`, refuses uncommitted or untracked
+served files and a missing `bun.lock`, ships no tests, and never publishes: it
+only prints the `npm pack` and `npm publish` commands.
+
+An install copies makina into a snapshot directory
+(`~/.local/share/makina/plugin-snapshot/<version>-<digest>`), installs its
+dependencies there with `bun install --frozen-lockfile --production`, then
+points the hosts you chose at it: Claude Code through
+`env.CLAUDE_CODE_PLUGIN_DIRS` in its user settings, OpenCode through the plugin
+entries in `~/.config/opencode/plugins/makina`. The other host's settings and
+entries are left exactly as they are. An install for Claude Code first checks
+with `claude plugin validate` that Claude Code would load the snapshot, and is
+refused, changing nothing, when no `claude` program is on `PATH`. A failed
+install changes no entry and no setting. Then start a new Claude Code session
+or restart OpenCode, and run `/makina-init` in a repository. Without a terminal
+(a script, CI), `makina install` and `makina uninstall` need the host named.
+
+`makina uninstall` removes makina's folders from `CLAUDE_CODE_PLUGIN_DIRS` (and
+the list itself when nothing else is in it) and the OpenCode entries; every
+other setting and plugin entry stays. A running session keeps the makina it
+started with until it ends. Snapshots are not deleted at once: each stays two
+weeks after a host last named it, and a later install or uninstall removes it
+after that.
+
+`makina doctor` checks the platform, Bun, Git (2.39 or later), whether role
+shells can be sandboxed, which hosts are on `PATH`, and what makina installed
+for each and from where. Each line is marked `ok`, `note` or `fix`, and it
+exits 0 only when no line is marked `fix`. `makina version` and `makina help`
+print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
+`MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
+locations.
+
+Each host has its own pointer file in the snapshot directory (`current` for
+OpenCode, `current-claude` for Claude Code) that names what is installed for it.
+A run started in a session that still runs an older makina says so once, naming
+the version the session loaded and the one installed now, so you know to
+restart the host; a session that runs what either pointer names says nothing.
+
+### From a checkout
+
 Run `bun install` in the checkout first: it is a Bun workspace whose plugin is
 the `packages/opencode` package, and its one `node_modules` sits at the checkout
 root. Load the checkout by adding the absolute directory of that package to the
@@ -1102,7 +1163,8 @@ of this session, in its own checkout, on the model and effort its role is pinned
 to; it shows in Claude Code's own tasks list under its title. Roles are confined
 as [Role confinement](#role-confinement) describes, by a hook carried on each
 role's agent type, which holds with no plugin loaded. Claude Code roles also
-need bubblewrap, below: a role does not start without it. A role receives your
+need the role sandbox, below (bubblewrap on Linux, Seatbelt on macOS): a role
+does not start without it. A role receives your
 user-level `CLAUDE.md` in its system prompt and never a project's, so a checkout
 a role can write cannot steer a reviewer.
 
@@ -1218,8 +1280,8 @@ restart OpenCode after installing or enabling bubblewrap. A probe the host ends
 early (its 10-second bound, or a spawn failure) is not remembered: the role shell
 that needed it fails with that error, and the next one probes again. Without it
 on OpenCode Makina still works, with the weaker fallback that [Role
-confinement](#role-confinement) describes; on macOS and other non-Linux hosts the
-fallback always applies. A Claude Code role has no fallback: it does not start.
+confinement](#role-confinement) describes. A Claude Code role has no fallback:
+it does not start. On macOS the sandbox is Seatbelt, [below](#on-macos-seatbelt).
 
 On Claude Code, a role's Bash command is also screened before it runs. A command
 that names role state (other roles' bridge tokens and rules files, the main
@@ -1243,6 +1305,82 @@ can write refuses the start.
 A role shell cannot start a nested bubblewrap: inside the role's sandbox, `bwrap`
 refuses with `No permissions to create a new namespace`. Repository tests therefore
 run host-side through `makina_verify`, never inside a role shell.
+
+### On macOS: Seatbelt
+
+On macOS nothing needs installing. Each role shell command runs under Seatbelt,
+the system's own sandbox, as `/usr/bin/sandbox-exec -p <profile> … <shell> -c
+<command>; exit $?`, on Claude Code and on OpenCode alike. The profile gives the
+view bubblewrap builds on Linux: everything read-only but the role's checkout,
+its Git directory, its build directory, the writable trees of the plan's
+declared toolchains and its `TMPDIR`; the protected state unreadable wherever it
+lies; and, for a checkout-only role, `/Users`, `/Volumes`, `/private/tmp`,
+`/private/var/tmp` and `/private/var/folders` hidden, except the role's own
+trees and what its scope lets it read (its Git configuration and the declared
+toolchains). Check that Seatbelt can be applied where you start the host:
+
+```sh
+/usr/bin/sandbox-exec -p '(version 1) (allow default)' /usr/bin/true && echo sandbox available
+```
+
+Seatbelt works by refusing, not by showing another file system, so some things
+differ from Linux:
+
+- A path outside the view is refused with `Operation not permitted`. It is never
+  shown as an empty directory, and a write outside the role's trees fails with
+  the same words, not `Read-only file system`.
+- There is no process namespace. The shell can neither list, inspect nor signal a
+  process outside its own sandbox (`ps`, `pgrep` and `pkill` show nothing). A
+  Claude Code role stops a command an earlier call started through that
+  command's stop file, as on Linux.
+- `TMPDIR` is the role's own scratch directory and is kept between calls; it is
+  not an empty file system made for each call. `/tmp` is not writable.
+- The login keychain, smart card tokens, the pasteboard, opening a file or an
+  application (`open`) and Apple events are refused on every view, and no
+  terminal device can be opened. Certificate checks still work, so TLS does.
+- On Claude Code a loader shell inside the sandbox reads the role's recorded
+  environment from a private file, so no value appears on a command line. A name
+  that shell cannot export (one that is not an identifier, or a read-only shell
+  variable such as `UID`) is left out.
+- The sandbox does not die with the shell that started it. A command that
+  outlives its call keeps running until it ends or, on Claude Code, its stop
+  file is created; a process that left its call's process group is ended only
+  by the run's sweep of leftover processes, which finds it by its working
+  directory.
+- A refused path answers `Operation not permitted` where a missing one answers
+  `No such file or directory`, so a shell can learn that a hidden name exists,
+  though nothing of what it holds.
+- A rule names a path, not a file. So that nothing protected is carried out from
+  under its rule, the directory of each writable tree, and every directory
+  inside one that lies above a protected or read-only path, can be neither
+  renamed nor removed. Everything else inside a writable tree is created,
+  renamed and removed as usual.
+- A path that holds a control character (a newline) cannot be named in a
+  profile: the command is then not built and does not run.
+- Seatbelt cannot be applied inside another Seatbelt sandbox. A host started
+  inside one fails the probe, which runs at every Claude Code role start: the
+  role does not start, with the refusal `Seatbelt cannot create the sandbox a
+  factory role runs its shell in, so the role does not start; ...`. On OpenCode
+  the fallback of [Role confinement](#role-confinement) then applies. For the
+  same reason a program that applies a sandbox of its own, as `swift build` and
+  Chromium browsers do, fails in a role shell, and so does one that needs more
+  rights than its caller (`sudo`, `ps`). Git's keychain credential helper and
+  `codesign` with a keychain identity fail because the keychain is refused.
+- The profile is an argument of `sandbox-exec`, so the paths of a role's trees
+  and of the protected state show in the process list. No environment value
+  does.
+- Apple marks `sandbox-exec` as deprecated, and it still applies profiles. If a
+  later macOS removes it, the probe fails: Claude Code roles then do not start,
+  and OpenCode falls back as above.
+
+The network is not isolated, as on Linux.
+
+Two more things differ on macOS, outside the sandbox. macOS shows no process's
+environment, so the sweep that ends a finished role's leftover processes by its
+private `TMPDIR` cannot run there: it is reported as not done in the diagnostics
+log, and a background process a role detached keeps running until it ends or the
+run's own sweep, by working directory, finds it. And the watch for a deadlocked
+role command reads Linux's `/proc`, so it does nothing on macOS.
 
 ## Factory config
 
@@ -1314,9 +1452,12 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `jira.email_env` | required on `cloud`, refused on `datacenter` | the upper-case name of the environment variable that holds the account's email address |
 | `jira.token_env` | required | the upper-case name of the environment variable that holds the API token (never the token itself) |
 | `[source]` | absent (the plan records themselves) | where objectives come from when not from the chat |
-| `source.kind` | required in the table | `plans` (the default, spelt out), `github` or `jira`; `github` and `jira` need their service table |
-| `source.approve` | required for `github` and `jira`, no default | `manual`: each planned item waits until a person runs `/makina-approve`; `automatic`: the reviewed planning branch is approved in code |
-| `source.label` | `"makina"` | `github` only: open issues with this label are taken; not empty, and no comma |
+| `source.kind` | required in the table | `plans` (the default, spelt out), `github`, `gitlab` or `jira`; `github`, `gitlab` and `jira` need their service table |
+| `source.approve` | required for `github`, `gitlab` and `jira`, no default | `manual`: each planned item waits until a person runs `/makina-approve`; `automatic`: the reviewed planning branch is approved in code |
+| `source.labels` | `["makina"]` | `github` and `gitlab`: open issues that carry every label listed are taken; 0 to 10 labels, each non-empty, without a comma, no label twice; empty only beside `source.assignee` or `source.milestone`. The former `source.label` is refused with a message that names `labels` |
+| `source.assignee` | absent | `github` and `gitlab`: only issues assigned to this account are taken; one account name, with or without a leading `@`, not `none` |
+| `source.milestone` | absent | `github` and `gitlab`: only issues whose milestone has exactly this title are taken |
+| `source.title` | absent | `github` and `gitlab`: only issues whose title contains this text, case ignored; it only narrows. `plans`: auto mode and `/makina-watch` start or resume only the plans whose title or slug contains this text, case ignored; `/makina-implement <plan>`, a plugin load's resume and a run already under way are not filtered |
 | `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty |
 | `source.started`, `source.done` | absent | `jira` only: the names of the transitions applied when work starts and when it lands; not empty |
 | `[delivery]` | absent (a local landing) | how a finished plan is delivered |
@@ -1340,6 +1481,29 @@ must read it from a variable these settings do not name. An address (`api_url`,
 network in clear text. `source.kind =
 "plans"` and `delivery.kind = "local"` are the defaults spelt out and change
 nothing.
+
+Every condition of a GitHub or GitLab source must hold, and makina checks each
+again on every issue the service returns. A label, an assignee and a milestone
+can be set only by people the repository trusts with that, while anyone who may
+open an issue chooses its title. So `source.labels = []` is accepted only
+beside `source.assignee` or `source.milestone`: a title alone, or no condition
+at all, would let strangers hand makina work. The `/makina-watch` start line,
+`/makina-watch status` (its `Work:` line) and the intake notices name the
+selection in force, for example `GitHub issues of owner/name labelled "makina"
+and assigned to octocat`. When a plan filter leaves unfinished plans out, a
+bare `/makina-implement` that starts nothing, the watch's wait and
+`/makina-watch status` say so, with the filter text and how many plans it
+leaves out. A bare `/makina-implement` whose settings cannot be read is
+refused, since its plan filter cannot be read. For example, to take only the
+issues labelled `makina` that are assigned to you:
+
+```toml
+[source]
+kind = "github"
+approve = "manual"
+labels = ["makina"]
+assignee = "your-account"
+```
 
 `source.approve = "automatic"` together with local delivery leaves no human
 review before code lands on the base branch: the plan is approved by code, the
@@ -1573,7 +1737,9 @@ Two mechanisms enforce it:
   wherever a separate Git directory keeps it), with `refused: <path> is inside
   the shared Git directory <directory>`, so only Git writes it. This needs
   nothing installed.
-- **Shell commands.** With bubblewrap (required on Claude Code, see
+- **Shell commands.** The description here is Linux's; on macOS Seatbelt enforces
+  the same view, with the differences [On macOS: Seatbelt](#on-macos-seatbelt)
+  lists. With bubblewrap (required on Claude Code, see
   [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
   runs as `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --ro-bind <repository>
   … --bind <checkout> … --ro-bind <shared Git directory> … --bind <checkout's Git
@@ -1611,7 +1777,7 @@ Two mechanisms enforce it:
   `TMPDIR`. Bubblewrap reads them from a private file (`--args <descriptor>`), so no
   value appears on a command line.
 
-On OpenCode, without bubblewrap the shell is not sandboxed. Instead Makina
+On OpenCode, without a sandbox (bubblewrap on Linux, Seatbelt on macOS) the shell is not sandboxed. Instead Makina
 fingerprints the main working tree (HEAD plus staged, unstaged and untracked
 files; ignored paths such as `.makina/` are not covered) before and after each
 role shell command; when it changed, the command fails with the same `refused: …`
@@ -1852,7 +2018,7 @@ that applies:
    at a request counts as that one try. With request delivery, a plan that
    cannot start because another plan's run is live is not tried: the watch
    waits and looks again.
-4. **Takes one step for the tracker**, when `[source]` names GitHub or Jira:
+4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab or Jira:
    it closes an item whose plans are complete, continues the item in
    progress, or takes the next admitted item and plans it. The plan is
    approved by a person with `/makina-approve`, or in code when
@@ -2062,7 +2228,7 @@ bunx --no-install tsc --noEmit
 ```
 
 The checkout is a Bun workspace (`packages/core`, `packages/opencode`,
-`packages/claude` and `packages/claude-guard`, all private); every command runs
+`packages/claude`, `packages/claude-guard` and `packages/cli`, all private); every command runs
 from the repository root. `bunfig.toml` pins `[install] linker = "hoisted"`, so
 `bun install` puts one `node_modules` at the root with each workspace package
 linked under its name. A focused proof is
@@ -2075,6 +2241,18 @@ directory is not fenced and fails closed.
 JSX (`.tsx`) with `babel-preset-solid` and runs `solid-js` against the
 reactive runtime instead of its server stub; the dashboard is tested
 headlessly with OpenTUI's test renderer (`packages/opencode/test/tuiDashboard.render.test.tsx`).
+
+`.github/workflows/ci.yml` runs the same checks on Ubuntu and macOS for every
+push to `main` and every pull request. The suite has also been run in
+containers of Debian 12 (Git 2.39), Debian 13 and Ubuntu 24.04. Tests that need a view only the Linux kernel
+gives are skipped on macOS.
+
+`bun scripts/live-github.ts <clone> <account>` checks the GitHub work source
+and the pull request delivery against a real repository: it opens issues, a
+label, a branch and a pull request there, comments, merges the request and
+follows the merge. It is not part of `bun run test`. Point it only at a
+repository made for it, and delete that repository afterwards; the token is
+read from `MAKINA_LIVE_GITHUB_TOKEN` and never printed.
 
 ## Not implemented (yet)
 

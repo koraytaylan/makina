@@ -29,10 +29,18 @@ article below is a citable body of law.
 - The packages are `@makina/core` (`packages/core`, the host-neutral engine),
   `@makina/opencode` (`packages/opencode`, whose entries
   `packages/opencode/index.ts` and `packages/opencode/tui.ts` sit at the package
-  root), `@makina/claude` (`packages/claude`) and `@makina/claude-guard`
-  (`packages/claude-guard`, the companion guard plugin). `core` imports no other
+  root), `@makina/claude` (`packages/claude`), `@makina/claude-guard`
+  (`packages/claude-guard`, the companion guard plugin) and `@makina/cli`
+  (`packages/cli`, makina's command line and installer). `core` imports no other
   package; `opencode` and `claude` import `core` and never each other; `claude`
-  imports `claude-guard`. All four are private: nothing is published.
+  imports `claude-guard`; `cli` imports only `core`, and no host imports it. All
+  five are private workspace packages: the published `makina` package is
+  assembled from a commit by `scripts/pack-release.ts`, never by hand.
+- makina runs on Linux, on Windows only inside WSL 2, and on macOS. Read the
+  system only through `packages/core/src/hostPlatform.ts`; a start on any other
+  system is refused through `packages/core/src/hostSupport.ts`, never attempted.
+  Git 2.39 is the oldest Git the suite is run with, and `makina doctor` refuses
+  an older one.
 - The Claude Code plugin's folder is the workspace root: its manifest
   `.claude-plugin/plugin.json` and `hooks/hooks.json` stay there and name files
   in `packages/claude/src`. The guard plugin's folder is `packages/claude-guard`
@@ -69,6 +77,11 @@ article below is a citable body of law.
   do not force-add local runtime state, caches, dependencies, or secrets.
 - Do not create repository-local `.claude/` or `CLAUDE.md`; user-level tooling
   configuration remains outside this checkout.
+- A release is a commit: `bun run pack-release` refuses uncommitted or untracked
+  served files, ships no tests or fixtures, and never publishes. An install from
+  a release installs its dependencies only inside its own snapshot, from the
+  shipped lockfile (`--frozen-lockfile --production`), and a failed install
+  leaves no snapshot and changes no entry or setting.
 
 ## Required checks
 
@@ -107,6 +120,9 @@ bunx --no-install tsc --noEmit
   formatting so unrelated user work is never rewritten.
 - Report the actual checks run and concrete blockers; never claim completion
   from inspection alone or silently defer a failing proof.
+- `.github/workflows/ci.yml` runs these same commands on Linux and macOS for
+  every push to `main` and every pull request; keep its steps and this article
+  in step.
 
 ## Code style
 
@@ -151,6 +167,11 @@ bunx --no-install tsc --noEmit
 - Interrupt a session before judging its checkout.
 - In TUI and Claude Code pane code, discard stale reloads, scope keys to the
   focused panel, and hold an action's dedupe until its effect is observable.
+- A reading of another process (its identity, working directory or environment)
+  that cannot be made, or whose source answers with what does not parse, fails
+  closed as a refusal or as a sweep reported as not done. Only a source's own
+  answer of no such process is absence, and no system's missing view is guessed
+  from another's.
 
 ## Shared helpers and single sources of truth
 
@@ -160,8 +181,10 @@ bunx --no-install tsc --noEmit
   `packages/core/src/gitMerge.ts` and `packages/core/src/gitWorktree.ts`),
   `packages/core/src/lifecycle.ts` (with `packages/core/src/executionWitness.ts`
   and `packages/core/src/lifecycleProof.ts`), `packages/core/src/runShell.ts`
-  (with `packages/core/src/runShellOutput.ts` and
-  `packages/core/src/runShellResult.ts`), `packages/core/src/execution.ts`,
+  (with `packages/core/src/runShellOutput.ts`,
+  `packages/core/src/runShellResult.ts` and `packages/core/src/runProgram.ts`),
+  `packages/core/src/execution.ts`, `packages/core/src/hostPlatform.ts`,
+  `packages/core/src/sourceFilter.ts`, `packages/core/src/sourceSelection.ts`,
   `packages/core/src/fsPath.ts` (with `packages/core/src/fsBoundedRead.ts` and
   `packages/core/src/fsCanonicalPath.ts`), `packages/core/src/sequential.ts`,
   `packages/core/src/taskPool.ts`, `packages/core/src/planningPool.ts`,
@@ -223,7 +246,13 @@ bunx --no-install tsc --noEmit
   from `packages/core/src/types.ts`).
 - Run any Git process through `packages/core/src/git.ts` only.
 - Spawn every non-Git subprocess through `packages/core/src/runShell.ts`; add no
-  other spawn site.
+  other spawn site. The one exception is a system program the host runs to read
+  the machine's state (`ps`, `lsof`, `sysctl`): it runs through `runProgram`
+  (`packages/core/src/runProgram.ts`), by absolute path, without a shell, with a
+  deadline, a byte bound and only the environment it states.
+- Name the work the settings select in any notice through `sourceSelection`
+  (`packages/core/src/sourceSelection.ts`), and decide whether an issue or a
+  plan is selected only through `packages/core/src/sourceFilter.ts`.
 - Send every request to a service (GitHub, GitLab, Jira) through
   `packages/core/src/httpClient.ts`; never call `fetch` anywhere else. Build a
   forge or a work source only through `packages/core/src/services.ts`, the one
@@ -325,6 +354,9 @@ reviewers must check these manually:
   shown beside it is a violation of this article, even when the work is correct
   and only waiting: the gap between a card appearing and its first visible
   activity is a defect to fix at its source, never a delay to accept.
+- An install or uninstall changes only the hosts it names: the other host's
+  entries and settings stay byte for byte, and an install for OpenCode alone
+  never needs Claude Code.
 
 ## Tests
 
@@ -381,6 +413,12 @@ reviewers must check these manually:
 - TUI render tests use OpenTUI's headless renderer; keep the
   `@opentui/solid/preload` setup in `bunfig.toml` so tests use Solid's reactive
   runtime rather than its server stub.
+- A test that needs a view only the Linux kernel gives (`/proc`, a thread's
+  system call, bubblewrap) runs under `describe.skipIf` or `test.skipIf` on the
+  platform check of `packages/core/src/hostPlatform.ts`, and its pure parsers
+  stay tested everywhere from fixture text. A test never depends on one Git
+  version's wording or on how many times Git asks a remote: assert what every
+  supported Git does.
 
 ## Safety: planning, readiness and repair
 
@@ -578,6 +616,13 @@ reviewers must check these manually:
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
   too.
+- An issue tracker's work is selected only by conditions that people the
+  repository trusts set: a GitHub or GitLab source needs a label, an assignee or
+  a milestone, and a title only narrows (`issueFilter`,
+  `packages/core/src/configIssueFilter.ts`; `queryableFilter`,
+  `packages/core/src/sourceFilter.ts`). Every condition is checked again on each
+  issue a service returns, so a service that filters less than it was asked
+  never widens what makina takes.
 
 ## Safety: reviews and model replies
 
@@ -739,13 +784,13 @@ reviewers must check these manually:
   refused, and a refused fix is a blocker for an architect, never a correction
   or retry charged to a developer.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
-  refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
-  sandbox with the repository read-only except that checkout and its own Git
-  directory; where no sandbox is available, a shell command that changed the
-  repository's main working tree fails instead. On Claude Code the same sandbox
-  is required: a role does not start, and its shell never runs, unless bubblewrap
-  creates the sandbox, and the role's file tools refuse a path elsewhere in the
-  repository. On Claude Code a role is a background subagent of the invoking
+  refuse a path elsewhere in the repository, and its shell runs in the
+  platform's sandbox (bubblewrap on Linux, Seatbelt on macOS) with the
+  repository read-only except that checkout and its own Git directory; where no
+  sandbox is available, a shell command that changed the repository's main
+  working tree fails instead. On Claude Code the same sandbox is required: a
+  role does not start, and its shell never runs, unless that sandbox is created,
+  and the role's file tools refuse a path elsewhere in the repository. On Claude Code a role is a background subagent of the invoking
   session. Its registered type names its tools explicitly and carries its
   PreToolUse command hook, so enforcement holds with no mod loaded; that hook
   refuses on every failure, on a missing binding, and once its role's stop marker
@@ -753,13 +798,16 @@ reviewers must check these manually:
 - Every factory role (planning roles, developers, reviewers and architects)
   reaches only its own checkout and the trees its spawn names readable: its rules end
   with a blanket `external_directory` deny, both hosts refuse every file-tool
-  path outside the checkout, and its shell runs in a bubblewrap sandbox. On
+  path outside the checkout, and its shell runs in the platform's sandbox. On
   OpenCode, where no sandbox is available, a role's shell keeps the plain write
-  confinement and never loses the shell. On Claude Code, bubblewrap is required
+  confinement and never loses the shell. On Claude Code, the sandbox is required
   for every factory role without exception: a role does not start unless the
-  real bubblewrap binary creates its sandbox, probed by the host before the role
-  is spawned, and its shell never runs without one. In that sandbox the shell's root is read-only (`--ro-bind / /`), and only
-  the declared writable trees are writable: the checkout, its Git directories,
+  real sandbox program (bubblewrap on Linux, `/usr/bin/sandbox-exec` on macOS)
+  creates its sandbox, probed by the host before the role
+  is spawned, and its shell never runs without one. In that sandbox nothing is
+  writable (on Linux the root is bound read-only, `--ro-bind / /`; on macOS
+  every write is denied first) but
+  the declared writable trees: the checkout, its Git directories,
   its build directory, the writable trees of the plan's declared toolchains and,
   when Git there signs, the signing home. Toolchain bin directories and the Bun
   install cache stay read-only even inside a writable tree. The sandbox masks the
@@ -767,7 +815,23 @@ reviewers must check these manually:
   tree, other processes and every protected asset (the shared role state root with every
   role binding, credential and rules file, the state home, the main session's bridge
   credential and the plugin's code root),
-  and it never binds a tree of OpenCode, Makina or Claude Code itself. The start
+  and it never binds a tree of OpenCode, Makina or Claude Code itself. Both
+  mechanisms build that one view from one scope
+  (`packages/core/src/roleConfinementScope.ts`). Seatbelt refuses a masked path
+  where bubblewrap shows it empty, also keeps the shell from the keychain, the
+  pasteboard and every terminal device, and has no process namespace: the shell
+  can neither list, inspect nor signal a process outside its sandbox. A path
+  Seatbelt cannot name in a profile refuses the command; it never runs
+  unsandboxed. A Seatbelt rule names a path, not a file, so a profile also
+  pins in place each writable tree's own directory and every directory inside
+  one above a masked or read-only path: none can be renamed or removed, or a
+  move would carry the protected path out from under its rule. A kind of rule
+  added to a profile is added to the probe's view too
+  (`packages/core/src/roleSandboxSeatbelt.ts`), so the probe fails wherever a
+  role's shell would. A sandbox test that the two mechanisms answer
+  differently states both answers with `bySandbox`
+  (`packages/core/test/sandboxMechanism.ts`); it is not skipped on one system
+  unless the other mechanism has no such case. The start
   check refuses any writable name for protected state: a role does not start
   while a writable tree holds the filesystem root, the home directory or
   protected state, while an entry of a writable tree shares an inode with a
