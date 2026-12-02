@@ -16,6 +16,8 @@ import {
 } from "./factoryStop.ts"
 import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
 import { registerIntegrationWorktree } from "./factoryWorktree.ts"
+import { isFeedbackRun } from "./feedbackAdmission.ts"
+import { runFeedbackRound } from "./feedbackRound.ts"
 import { shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { createLandingSweeps } from "./landingSweeps.ts"
@@ -43,6 +45,10 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   const { slug } = plan
   if (saved?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
+  }
+  // A delivered plan runs only as a feedback round: no task runs again and nothing lands locally.
+  if (isFeedbackRun(saved) && saved !== undefined) {
+    return runFeedbackRound(deps, saved)
   }
   await announceRunStep(
     deps,

@@ -276,11 +276,12 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
   }
 }
 
-export type { AdmissionRefusal }
+export type { AdmissionRefusal, RoleModelResolution }
 export {
   admissionDecision,
   announceRoleModels,
   INTERRUPTED_BEFORE_START,
   recordedAdmissionRefusal,
+  resolveRoleDependencies,
   unrepairable,
 }

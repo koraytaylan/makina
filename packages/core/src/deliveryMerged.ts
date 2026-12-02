@@ -12,7 +12,6 @@ import {
   type Settlement,
   staysInReview,
   stoppedSettlement,
-  underRunLock,
 } from "./deliverySettlement.ts"
 import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { cleanUpLandedPlan } from "./factoryLanding.ts"
@@ -174,7 +173,15 @@ async function mergeTarget(
   return { remoteBase, head }
 }
 
-/** Land a merged request under the run lock; see {@link settleMergedRequest}. */
+/**
+ * Land a plan whose delivered request merged, under the run lock its caller holds and with no
+ * admission and no role: fetch the remote base by URL (and the request's head from the forge's own
+ * ref when it is not the one makina pushed), refuse a merge commit the remote base lacks and any
+ * other live run, bring the local base to the remote base ({@link followRemoteBase}), save the phase
+ * `landed` with the delivery record kept, then clean up as a local landing does. A refusal leaves the
+ * run in review.
+ * @throws {Error} A fault before the landed checkpoint, which changed nothing the run records.
+ */
 async function landMergedRequest(
   settlement: Settlement,
   checkpoint: ReviewCheckpoint,
@@ -211,16 +218,4 @@ async function landMergedRequest(
   return `completed: plan ${plan.slug} — ${requestName(checkpoint.delivery)} was merged${mergedAs}; ${config.baseBranch} is now at ${shortOid(head)} (${followNote(follow)})`
 }
 
-/**
- * Land a plan whose delivered request merged, under the run lock and with no admission and no role:
- * fetch the remote base by URL (and the request's head from the forge's own ref when it is not the
- * one makina pushed), refuse a merge commit the remote base lacks and any other live run, bring the
- * local base to the remote base ({@link followRemoteBase}), save the phase `landed` with the delivery
- * record kept, then clean up as a local landing does. A refusal leaves the run in review.
- * @throws {Error} A fault before the landed checkpoint, which changed nothing the run records.
- */
-function settleMergedRequest(settlement: Settlement): Promise<string> {
-  return underRunLock(settlement, (checkpoint) => landMergedRequest(settlement, checkpoint))
-}
-
-export { settleMergedRequest }
+export { landMergedRequest }

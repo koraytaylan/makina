@@ -82,6 +82,16 @@ test("a start and a requested stop are named; a run that is not live has no phas
   }
 })
 
+test("a feedback round starting on a delivered plan says so and promises no readiness proof", () => {
+  const starting = runPhase(plan("starting", { phase: "review" }), undefined, NOW)
+  expect(starting?.detail).toEqual([
+    "starting a feedback round on the delivered request: checking the repository, with no readiness proof",
+  ])
+  expect(runPhase(plan("starting"), undefined, NOW)?.detail).toEqual([
+    "proving readiness: the preflight and execution witnesses in fresh checkouts",
+  ])
+})
+
 test("a landing has no position, since its total is one step", () => {
   const landing: FactoryActivity = { ...SWEEP, stage: "landing", label: "landing plan", total: 0 }
   expect(runPhase(plan("running", { phase: "integrating" }), landing, NOW)?.headline).toBe(

@@ -9,6 +9,7 @@ import {
   admissionDecision,
   announceRoleModels,
   INTERRUPTED_BEFORE_START,
+  type RoleModelResolution,
   recordedAdmissionRefusal,
   unrepairable,
 } from "./factoryAdmission.ts"
@@ -17,6 +18,7 @@ import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { feedbackAdmission, isFeedbackRun } from "./feedbackAdmission.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
@@ -75,8 +77,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   })
   let runDeps: FactoryDeps
   try {
-    await settleAbandonedRun(deps)
-    const admission = await admissionDecision(deps, monitor.controller.signal)
+    const admission = await admitRun(deps, monitor.controller.signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
       return { ...admission, message: await recordedAdmissionRefusal(deps, admission.message) }
@@ -117,6 +118,18 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
   })()
   return { kind: "started", outcome }
+}
+
+/**
+ * Under the run lock, settle an abandoned run, then admit the run: a feedback round on its own
+ * rules ({@link feedbackAdmission}), any other run through the full admission.
+ */
+async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleModelResolution> {
+  await settleAbandonedRun(deps)
+  if (isFeedbackRun(await loadCheckpoint(deps.root, deps.plan.slug))) {
+    return feedbackAdmission(deps, signal)
+  }
+  return admissionDecision(deps, signal)
 }
 
 /**

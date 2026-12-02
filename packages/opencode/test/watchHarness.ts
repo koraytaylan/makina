@@ -106,9 +106,9 @@ async function startWatch(ports: Partial<WatchPorts> = {}): Promise<WatchProbe> 
   // Every call is counted before the given port answers it.
   const recording: WatchPorts = {
     ...given,
-    start: (slug, signal) => {
+    start: (slug, signal, withoutRound) => {
       probe.starts.push(slug)
-      return given.start(slug, signal)
+      return given.start(slug, signal, withoutRound)
     },
     intake: (inputs) => {
       probe.intakes.push(inputs)

@@ -109,6 +109,7 @@ async function beginWatch(
       runStopSource: "watch",
     },
     attempted: new Set<string>(),
+    rounds: new Map<string, string>(),
     said: new Map<string, string>(),
     activity,
     config,

@@ -24,8 +24,9 @@ import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
-import { correctPlanGates, type PlanGateCorrection } from "./planGateCorrection.ts"
+import { correctPlanGates } from "./planGateCorrection.ts"
 import { formatDuration } from "./progress.ts"
+import type { CorrectionOutcome } from "./reviewedCorrection.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
@@ -125,7 +126,7 @@ function correctFailedGates(
   checkpoint: Checkpoint,
   integrationWorktree: string,
   failed: { sweep: FailedSweep; title: string },
-): Promise<PlanGateCorrection | undefined> {
+): Promise<CorrectionOutcome | undefined> {
   const own = failed.sweep.failures.filter(
     ({ result }) =>
       !(result.violation || result.timedOut || result.preparation || result.fixRefused),

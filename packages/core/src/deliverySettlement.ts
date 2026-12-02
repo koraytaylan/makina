@@ -57,38 +57,27 @@ function stoppedSettlement(deps: FactoryDeps, delivery: DeliveryRecord): string 
 }
 
 /**
- * Run `work` under the plan's run lock on the checkpoint read again there, which must still be in
- * review with the same request; a stop requested before the lock or found once it is held is
- * honored before `work` starts. The lock is released whatever `work` does.
+ * Run `work` under the plan's run lock, or answer `held` when another run holds it. The lock is
+ * released whatever `work` does.
  * @throws {Error} What `work` throws, and a lock acquisition failure other than a held lock.
  */
-async function underRunLock(
-  settlement: Settlement,
-  work: (checkpoint: ReviewCheckpoint) => Promise<string>,
-): Promise<string> {
-  const { deps, checkpoint } = settlement
+async function underPlanLock<T>(
+  deps: FactoryDeps,
+  held: (error: LockHeldError) => T,
+  work: () => Promise<T>,
+): Promise<T> {
   const { root, plan, log } = deps
-  if (deps.signal?.aborted) {
-    return stoppedSettlement(deps, checkpoint.delivery)
-  }
   let release: () => Promise<void>
   try {
     release = await acquireLock(root, plan.slug)
   } catch (error) {
     if (error instanceof LockHeldError) {
-      return refusalOf(`${refusalReason(error.message)}; ${staysInReview(plan.slug)}`)
+      return held(error)
     }
     throw error
   }
   try {
-    const current = await loadCheckpoint(root, plan.slug)
-    if (current?.phase !== "review" || current.delivery?.number !== checkpoint.delivery.number) {
-      return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
-    }
-    if (await runStopRequested(deps)) {
-      return stoppedSettlement(deps, checkpoint.delivery)
-    }
-    return await work({ ...current, delivery: current.delivery })
+    return await work()
   } finally {
     await release().catch((error: unknown) =>
       log(`run lock release after settling ${plan.slug}'s request failed: ${errorMessage(error)}`),
@@ -96,5 +85,44 @@ async function underRunLock(
   }
 }
 
+/**
+ * Run `work` under the plan's run lock on the checkpoint read again there, which must still be in
+ * review with the same request; a stop requested before the lock or found once it is held is
+ * honored before `work` starts. The lock is released whatever `work` does.
+ * @throws {Error} What `work` throws, and a lock acquisition failure other than a held lock.
+ */
+function underRunLock(
+  settlement: Settlement,
+  work: (checkpoint: ReviewCheckpoint) => Promise<string>,
+): Promise<string> {
+  const { deps, checkpoint } = settlement
+  const { root, plan } = deps
+  if (deps.signal?.aborted) {
+    return Promise.resolve(stoppedSettlement(deps, checkpoint.delivery))
+  }
+  return underPlanLock(
+    deps,
+    (error) => refusalOf(`${refusalReason(error.message)}; ${staysInReview(plan.slug)}`),
+    async () => {
+      const current = await loadCheckpoint(root, plan.slug)
+      if (current?.phase !== "review" || current.delivery?.number !== checkpoint.delivery.number) {
+        return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
+      }
+      if (await runStopRequested(deps)) {
+        return stoppedSettlement(deps, checkpoint.delivery)
+      }
+      return work({ ...current, delivery: current.delivery })
+    },
+  )
+}
+
 export type { ReviewCheckpoint, Settlement }
-export { lookFailure, REQUEST_NOUNS, requestName, staysInReview, stoppedSettlement, underRunLock }
+export {
+  lookFailure,
+  REQUEST_NOUNS,
+  requestName,
+  staysInReview,
+  stoppedSettlement,
+  underPlanLock,
+  underRunLock,
+}

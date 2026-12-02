@@ -10,7 +10,7 @@ import { PushRejectedError } from "./pushRejectedError.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 
 /** The steps of a delivery that reach outside the machine. */
-type DeliveryStep = "service" | "fetch" | "push" | "request"
+type DeliveryStep = "service" | "fetch" | "push" | "request" | "comment"
 
 /** What a fault's words name: the remote, its URLs to hide, and what the step worked on. */
 interface FaultScene {
@@ -90,6 +90,8 @@ function stepPhrase(step: DeliveryStep, scene: FaultScene): string {
       return `the fetch of ${scene.baseBranch} from the remote ${scene.remote} failed`
     case "push":
       return `the push of ${shortOid(scene.commit)} to the branch ${scene.branch} on the remote ${scene.remote} failed`
+    case "comment":
+      return `the comment on the ${scene.forge?.noun ?? "request"} for ${scene.branch} could not be posted on ${scene.forge?.name ?? "the forge"}`
     default:
       return `the ${scene.forge?.noun ?? "request"} for ${scene.branch} could not be opened on ${scene.forge?.name ?? "the forge"}`
   }

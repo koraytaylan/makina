@@ -19,6 +19,21 @@ interface DeliveryRecord {
   feedbackCursor?: string
   /** Feedback rounds this request has spent. */
   rounds: number
+  /** The feedback round under way, from its start until its outcome is saved. */
+  round?: FeedbackRoundRecord
+}
+
+/**
+ * A feedback round under way. `kept` is the one commit of the plan branch the round may keep: the
+ * delivered head until independent review accepts a correction, then that correction, then the
+ * head the final plan gates passed on (`gated`). A run that finds the record returns the plan
+ * branch to `kept` before anything else, so no unreviewed or ungated work of the round survives.
+ */
+interface FeedbackRoundRecord {
+  /** The cursor of the feedback the round answers, which the delivery record takes once it is pushed. */
+  cursor?: string
+  kept: string
+  gated?: true
 }
 
 /** The checkpoint field that holds the record, as its issues name it. */
@@ -55,7 +70,10 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
   { key: "rounds", valid: isNonNegativeSafeInteger, expected: "a whole number of at least 0" },
 ]
 
-const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor"]
+const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor", "round"]
+
+/** The keys a {@link FeedbackRoundRecord} may hold. */
+const ROUND_KEYS: ReadonlySet<string> = new Set(["cursor", "kept", "gated"])
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
   ...REQUIRED_FIELDS.map((field) => field.key),
@@ -85,6 +103,31 @@ function urlIssue(url: string): string | undefined {
   return `${DELIVERY_FIELD}.url ${insecurity}`
 }
 
+/** Why the record of the round under way is unsound, or undefined when it is sound or absent. */
+function roundIssue(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  const field = `${DELIVERY_FIELD}.round`
+  if (!isPlainRecord(value)) {
+    return `${field} is not an object`
+  }
+  const unknownKey = Object.keys(value).find((key) => !ROUND_KEYS.has(key))
+  if (unknownKey !== undefined) {
+    return `${field} has the unknown key ${JSON.stringify(unknownKey)}`
+  }
+  if (!(typeof value.kept === "string" && OBJECT_ID_PATTERN.test(value.kept))) {
+    return `${field}.kept is not a full Git object id`
+  }
+  if (value.cursor !== undefined && !nonEmptyString(value.cursor)) {
+    return `${field}.cursor is not a non-empty string`
+  }
+  if (value.gated !== undefined && value.gated !== true) {
+    return `${field}.gated is not true`
+  }
+  return undefined
+}
+
 /**
  * Why `value` is not a sound {@link DeliveryRecord}, naming the field and what is wrong with it,
  * or undefined when it is one: every required field with its type, no unknown key, and a URL that
@@ -105,8 +148,8 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   if (value.feedbackCursor !== undefined && !nonEmptyString(value.feedbackCursor)) {
     return `${DELIVERY_FIELD}.feedbackCursor is not a non-empty string`
   }
-  return urlIssue(String(value.url))
+  return roundIssue(value.round) ?? urlIssue(String(value.url))
 }
 
-export type { DeliveryRecord }
+export type { DeliveryRecord, FeedbackRoundRecord }
 export { deliveryRecordIssue }

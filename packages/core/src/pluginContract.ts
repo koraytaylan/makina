@@ -161,6 +161,14 @@ type ImplementDependencies = Pick<
   | "onTaskStage"
 >
 
+/** How one start of a plan differs from a person's `/makina-implement <plan>`. */
+interface StartMode {
+  /** Auto mode starts the run. */
+  readonly auto?: true | undefined
+  /** A delivered plan's request is only looked at: requested changes start no feedback round. */
+  readonly withoutRound?: boolean | undefined
+}
+
 type AutoResumeScope = ImplementDependencies & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined
@@ -264,6 +272,7 @@ export type {
   RunEnding,
   RunSettlement,
   RunSupervision,
+  StartMode,
   ToolExecution,
 }
 export { canonicalDirectory, MAX_AUTO_RESUME_ATTEMPTS, toolCallingOf }

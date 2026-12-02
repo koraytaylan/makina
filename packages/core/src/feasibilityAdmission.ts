@@ -68,9 +68,31 @@ type AdmissionPrecheck =
   | { kind: "proceed"; saved: Checkpoint | undefined }
 
 /**
- * Cheap read-only admission checks that need no model and no checkout: a Git
- * repository on the configured base branch with a clean tree, completed plan
- * dependencies, and at least one runnable task. Callers order these before
+ * The repository checks every run needs before anything else, a feedback round's included: a Git
+ * repository on the configured base branch with a clean tree, and the plan's dependencies complete.
+ * @returns The refusal, or undefined when every check holds.
+ */
+async function repositoryRefusal(
+  root: string,
+  plan: Plan,
+  config: FactoryConfig,
+): Promise<string | undefined> {
+  if ((await tryRepositoryRoot(root)) === undefined) {
+    return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
+  }
+  const branch = await currentBranch(root)
+  if (branch !== config.baseBranch) {
+    return `refused: the repository is on '${branch}' but ${BASE_BRANCH_CONFIG_KEY} is '${config.baseBranch}' — check out the base branch first`
+  }
+  if (!(await statusClean(root))) {
+    return "refused: the working tree is not clean — commit or stash before running the factory"
+  }
+  return await planStatusError(root, plan.slug, plan.dependsOn)
+}
+
+/**
+ * Cheap read-only admission checks that need no model and no checkout: the
+ * {@link repositoryRefusal} checks and at least one runnable task. Callers order these before
  * model resolution and the multi-minute witness proof, which
  * {@link implementationAdmission} always reruns from here.
  */
@@ -79,30 +101,9 @@ async function implementationPrecheck(
   plan: Plan,
   config: FactoryConfig,
 ): Promise<AdmissionPrecheck> {
-  const refused = (reason: string): AdmissionPrecheck => ({
-    kind: "refused",
-    reason,
-    repairable: false,
-  })
-  if ((await tryRepositoryRoot(root)) === undefined) {
-    return refused(
-      `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`,
-    )
-  }
-  const branch = await currentBranch(root)
-  if (branch !== config.baseBranch) {
-    return refused(
-      `refused: the repository is on '${branch}' but ${BASE_BRANCH_CONFIG_KEY} is '${config.baseBranch}' — check out the base branch first`,
-    )
-  }
-  if (!(await statusClean(root))) {
-    return refused(
-      "refused: the working tree is not clean — commit or stash before running the factory",
-    )
-  }
-  const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
-  if (dependencyError) {
-    return refused(dependencyError)
+  const repository = await repositoryRefusal(root, plan, config)
+  if (repository) {
+    return { kind: "refused", reason: repository, repairable: false }
   }
   const bounds = await juniorBoundIssues(root, pendingTasks(plan))
   if (bounds.length > 0) {
@@ -113,7 +114,7 @@ async function implementationPrecheck(
     }
   }
   const saved = await loadCheckpoint(root, plan.slug)
-  // A run in review is followed through its request, never run again.
+  // A run in review runs only as a feedback round, admitted by its own rules; it has no task to run.
   if (saved?.phase === "review") {
     return {
       kind: "nothing",
@@ -260,4 +261,4 @@ async function witnessAdmission(
 }
 
 export type { AdmissionOptions, AdmissionOutcome, AdmissionPrecheck }
-export { implementationAdmission, implementationPrecheck }
+export { implementationAdmission, implementationPrecheck, repositoryRefusal }

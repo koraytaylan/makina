@@ -23,8 +23,16 @@ interface AutoTarget {
   readonly resumed: boolean
 }
 
-/** The start of one plan through the entry `/makina-implement <plan>` uses; `signal` cancels a start not yet admitted. */
-type PlanStart = (slug: string, signal: AbortSignal) => Promise<ImplementationStart>
+/**
+ * The start of one plan through the entry `/makina-implement <plan>` uses; `signal` cancels a start
+ * not yet admitted. `withoutRound` asks a delivered plan's start for the look at its request alone,
+ * so changes a reviewer requested start no feedback round.
+ */
+type PlanStart = (
+  slug: string,
+  signal: AbortSignal,
+  withoutRound?: boolean,
+) => Promise<ImplementationStart>
 
 /** One mode serving one conversation, as the plans it runs see it. */
 interface ModeRun {
@@ -88,7 +96,7 @@ function planStart(
   auto?: true,
 ): PlanStart {
   const { api, log, toolCalling, onTaskStage } = dependencies
-  return async (slug, signal) => {
+  return async (slug, signal, withoutRound) => {
     const deps = await runDependencies(
       {
         api,
@@ -104,7 +112,7 @@ function planStart(
       dependencies,
       deps,
       { [SESSION_ID_FIELD]: input.sessionId, signal },
-      auto,
+      { auto, withoutRound },
     )
   }
 }

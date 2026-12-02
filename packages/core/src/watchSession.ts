@@ -60,6 +60,11 @@ interface WatchSession extends WatchHost {
   readonly mode: ModeRun
   /** The plans it attempted; each is attempted once per watch. */
   readonly attempted: Set<string>
+  /**
+   * Per plan in review, its delivery record as it was when the watch started a run from a look at
+   * its request; while the record is unchanged, that run ended without answering the request.
+   */
+  readonly rounds: Map<string, string>
   /** The last text said per subject. */
   readonly said: Map<string, string>
   readonly activity: WatchActivity

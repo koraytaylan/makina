@@ -5,6 +5,8 @@ import { readAutoResumeMarker, writeAutoResumeMarker } from "@makina/core/backgr
 import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
+import { planStart } from "@makina/core/modeRuns.ts"
+import { noop } from "@makina/core/noop.ts"
 import {
   deliverySettingsLines,
   REPOSITORY,
@@ -80,5 +82,63 @@ test("a plan in review is never resumed by the startup pass, even with a resume 
     expect(github.requests.length).toBe(asked)
     expect(existsSync(attemptRecordDirectory(root, RESULT_SLUG, "admissions"))).toBe(false)
     expect((await loadCheckpoint(root, RESULT_SLUG))?.phase).toBe("review")
+  })
+})
+
+test("the implement tool on a plan in review with changes requested admits a feedback round as a background run", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    await reviewRun(github)
+    github.submitReview(1, {
+      author: { login: "ana" },
+      state: "CHANGES_REQUESTED",
+      body: "Rename it",
+    })
+    const api = new CommandSessions(() => root)
+    const { tool } = await command(api)
+    const report = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () => executeFactory(tool))
+    // The fixture's sessions answer any role with a verdict, so the round's architect changes nothing.
+    expect(report).toStartWith("stopped safely in feedback round 1 of 5; reason: ")
+    expect(report).toContain("the architect changed nothing")
+    expect(api.children.length).toBeGreaterThan(0)
+    const saved = await loadCheckpoint(root, RESULT_SLUG)
+    expect(saved?.phase).toBe("stopped")
+    expect(saved?.delivery?.rounds).toBe(1)
+    expect(saved?.delivery?.round).toBeUndefined()
+    expect(github.comments(1).map((comment) => comment.body)).toEqual([
+      expect.stringContaining(
+        "Makina could not answer the review feedback in feedback round 1 of 5",
+      ),
+    ])
+    expect(report).not.toContain(TOKEN)
+  })
+})
+
+test("a mode's look alone at a plan in review with changes requested starts no feedback round", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const url = await reviewRun(github)
+    github.submitReview(1, {
+      author: { login: "ana" },
+      state: "CHANGES_REQUESTED",
+      body: "Rename it",
+    })
+    const api = new CommandSessions(() => root)
+    // A start that admits no run reads nothing of the plugin's lifetime, repairs or model catalog.
+    const start = planStart({ api, log: noop, toolCalling: "command" } as never, {
+      sessionId: "parent",
+      root,
+    })
+    const looked = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+      start(RESULT_SLUG, new AbortController().signal, true),
+    )
+    expect(looked.result.started).toBeUndefined()
+    expect(looked.result.content).toContain(
+      `nothing to run: plan ${RESULT_SLUG} is in review; changes are requested on the pull request ${url}, and this look starts no feedback round for them: /makina-implement ${RESULT_SLUG} runs it`,
+    )
+    expect(await looked.settled).toBe("unfinished")
+    expect(api.children).toEqual([])
+    expect(github.comments(1)).toEqual([])
+    const saved = await loadCheckpoint(root, RESULT_SLUG)
+    expect(saved?.phase).toBe("review")
+    expect(saved?.delivery?.rounds).toBe(0)
   })
 })

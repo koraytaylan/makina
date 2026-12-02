@@ -11,6 +11,7 @@ import {
   follow,
   REPOSITORY,
   type ReviewFixture,
+  ROUND_ANSWER,
   reviewFixture,
   savedRun,
   TOKEN,
@@ -87,7 +88,7 @@ test("an open request that conflicts with the base says where to resolve it", as
   })
 })
 
-test("changes a trusted reviewer asked for are reported for the feedback round, changing nothing", async () => {
+test("changes a trusted reviewer asked for go on to a feedback round, changing nothing before its run", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
     github.submitReview(fixture.number, {
@@ -95,10 +96,7 @@ test("changes a trusted reviewer asked for are reported for the feedback round, 
       state: "CHANGES_REQUESTED",
       body: "Rename it",
     })
-    expect(await unchangedFollow(fixture)).toEqual({
-      report: `nothing to run: plan ${fixture.slug} is in review; changes were requested on ${fixture.url} (1 note)`,
-      unchanged: true,
-    })
+    expect(await unchangedFollow(fixture)).toEqual({ report: ROUND_ANSWER, unchanged: true })
   })
 })
 

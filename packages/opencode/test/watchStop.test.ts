@@ -43,6 +43,8 @@ const URL = "https://github.com/owner/name/pull/7"
 const SHA1_HEX_LENGTH = 40
 /** Passes a test lets look at the request in review. */
 const REVIEW_PASSES = 3
+/** Settings that deliver a finished plan as a pull request. */
+const DELIVERY_SETTINGS = `${PASSING_PROOF_SETTINGS}\n[github]\ntoken_env = "GITHUB_TOKEN"\n\n[delivery]\nkind = "pull_request"\nforge = "github"\n`
 /** The answer `/makina-implement <plan>` gives for a request still open. */
 const OPEN_REQUEST = `nothing to run: plan ${RESULT_SLUG} is in review; ${URL} is open`
 
@@ -147,8 +149,8 @@ test("a stop while an item is planned reaches intake at once and starts nothing 
   expect(probe.starts).toEqual([RESULT_SLUG])
 })
 
-/** Saves the fixture plan's run in `phase`, with the record of its delivered request. */
-async function deliveredRun(phase: "review" | "stopped"): Promise<void> {
+/** Saves the fixture plan's run in `phase`, with the record of its delivered request after `rounds`. */
+async function deliveredRun(phase: "review" | "stopped", rounds = 0): Promise<void> {
   await saveCheckpoint(root, {
     slug: RESULT_SLUG,
     planDir: `docs/plans/${RESULT_SLUG}`,
@@ -166,7 +168,7 @@ async function deliveredRun(phase: "review" | "stopped"): Promise<void> {
       url: URL,
       branch: `plan/${RESULT_SLUG}`,
       head: "a".repeat(SHA1_HEX_LENGTH),
-      rounds: 0,
+      rounds,
     },
   })
 }
@@ -197,9 +199,7 @@ test("a request in review is looked at on every pass and its unchanged answer sa
 })
 
 test("with request delivery, the watch waits for the merge of the open request before anything else", async () => {
-  await repository(
-    `${PASSING_PROOF_SETTINGS}\n[github]\ntoken_env = "GITHUB_TOKEN"\n\n[delivery]\nkind = "pull_request"\nforge = "github"\n`,
-  )
+  await repository(DELIVERY_SETTINGS)
   await reviewRun()
   const probe = await startWatch({ start: openRequest })
   const wait = `Makina watch: waiting for the merge of ${URL} (${RESULT_SLUG}): with request delivery one plan is in flight at a time; it looks again every 60 s.`
@@ -207,6 +207,29 @@ test("with request delivery, the watch waits for the merge of the open request b
   expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(probe.sourceReads).toBe(0)
+  await stopWatch(probe)
+})
+
+test("with request delivery, another plan's live run is a wait that does not spend the plan's one attempt", async () => {
+  await repository(DELIVERY_SETTINGS)
+  const other = "0002-other"
+  const release = await acquireLock(root, other)
+  const run = heldRun()
+  const probe = await startWatch({ start: run.start, pollMs: () => SHORT_POLL_MS })
+  const wait = `Makina watch: ${other} is running; with request delivery one plan is in flight at a time, so ${RESULT_SLUG} starts after ${other} is delivered and its request is merged; it looks again every 60 s.`
+  try {
+    expect(
+      await pollUntil(() => probe.notices.includes(wait), WATCH_POLLS),
+      probe.notices.join("\n"),
+    ).toBe(true)
+    expect(probe.starts).toEqual([])
+  } finally {
+    await release()
+  }
+  // The other run ended: the plan is still to be attempted, and the watch starts it.
+  expect(await pollUntil(run.locked, WATCH_POLLS)).toBe(true)
+  expect(probe.starts).toEqual([RESULT_SLUG])
+  run.ending.resolve("landed")
   await stopWatch(probe)
 })
 
@@ -229,4 +252,29 @@ test("a run the watch started from a request look is its one attempt of the plan
   expect(await stopWatch(probe)).toBe(
     "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: nothing to do: no plan is waiting to be implemented. /makina-watch starts it again.",
   )
+})
+
+test("a run for a request that ended without answering it is not started again, while the request is still followed", async () => {
+  await repository()
+  await reviewRun()
+  const lookOnly: (boolean | undefined)[] = []
+  const probe = await startWatch({
+    pollMs: () => SHORT_POLL_MS,
+    start: (...given) => {
+      lookOnly.push(given[2])
+      if (lookOnly.length === 1) {
+        // The feedback round a person stopped: its run ends and the delivery record is as it was.
+        return startedRun("started the feedback round", Promise.resolve("unfinished"))
+      }
+      return openRequest()
+    },
+  })
+  expect(await pollUntil(() => probe.starts.length >= REVIEW_PASSES, WATCH_POLLS)).toBe(true)
+  expect(lookOnly.slice(0, REVIEW_PASSES)).toEqual([false, true, true])
+  // A person ran the round: the record changed, so requested changes start a run again.
+  await deliveredRun("review", 1)
+  expect(await pollUntil(() => lookOnly.lastIndexOf(false) > 0, WATCH_POLLS)).toBe(true)
+  await stopWatch(probe)
+  const notice = `Makina watch: the run it started for the request of ${RESULT_SLUG} ended without answering it, so the watch starts no other for it and only follows the request; /makina-implement ${RESULT_SLUG} runs the feedback round.`
+  expect(probe.notices.filter((text) => text === notice)).toHaveLength(1)
 })

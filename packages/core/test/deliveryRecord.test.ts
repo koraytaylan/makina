@@ -44,6 +44,11 @@ test("a checkpoint in review keeps its delivery record across a save and a load"
 
 test.each([
   ["a SHA-256 head", { head: "b".repeat(SHA256_OID_LENGTH) }],
+  ["a feedback round under way", { round: { kept: "c".repeat(COMMIT_OID_LENGTH) } }],
+  [
+    "a gated feedback round",
+    { round: { kept: "c".repeat(COMMIT_OID_LENGTH), gated: true, cursor: "2026-12-01T10:00:00Z" } },
+  ],
   ["a GitLab request", { forge: "gitlab", url: "https://gitlab.com/g/p/-/merge_requests/3" }],
   ["plain http to a loopback host", { url: "http://127.0.0.1:8080/owner/name/pull/7" }],
 ] as const)("a delivery record with %s is sound", async (_, change) => {
@@ -96,6 +101,24 @@ test.each([
     "plain http to a network host",
     { ...DELIVERY, url: "http://github.com/o/n/pull/7" },
     "delivery.url is not https",
+  ],
+  ["a round that is not an object", { ...DELIVERY, round: "started" }, "delivery.round is not"],
+  [
+    "a round with an unknown key",
+    { ...DELIVERY, round: { kept: "a".repeat(COMMIT_OID_LENGTH), pushed: true } },
+    'delivery.round has the unknown key "pushed"',
+  ],
+  ["a round without its kept commit", { ...DELIVERY, round: {} }, "delivery.round.kept"],
+  ["a round keeping a ref", { ...DELIVERY, round: { kept: "main" } }, "delivery.round.kept"],
+  [
+    "a round with an empty cursor",
+    { ...DELIVERY, round: { kept: "a".repeat(COMMIT_OID_LENGTH), cursor: "" } },
+    "delivery.round.cursor",
+  ],
+  [
+    "a round gated as anything but true",
+    { ...DELIVERY, round: { kept: "a".repeat(COMMIT_OID_LENGTH), gated: false } },
+    "delivery.round.gated",
   ],
   [
     "a url with a password",

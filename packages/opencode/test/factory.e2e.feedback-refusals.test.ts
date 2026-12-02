@@ -1,0 +1,201 @@
+import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { branchHead } from "@makina/core/gitRepository.ts"
+import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import { verdictReply } from "./factoryE2eScripts.ts"
+import {
+  ANSWER_FILE,
+  acceptingReviewer,
+  answeringArchitect,
+  checkoutStatus,
+  FEEDBACK_BRANCH,
+  type FeedbackHarness,
+  feedbackHarness,
+  REVIEWER,
+  remoteHead,
+} from "./factoryFeedbackE2e.ts"
+
+registerFactoryE2eHooks()
+
+/** A delivered harness with changes requested; the delivered head and the cursor before the round. */
+async function changesRequested(h: FeedbackHarness): Promise<{ head: string; cursor?: string }> {
+  await h.runWithToken()
+  h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
+  const saved = await h.saved()
+  return {
+    head: await branchHead(h.root, FEEDBACK_BRANCH),
+    cursor: saved?.delivery?.feedbackCursor,
+  }
+}
+
+/**
+ * What a round without an accepted answer left: the run's phase and delivery record, where the plan
+ * branch and the remote are, whether the checkout is clean, and the comments makina posted.
+ */
+async function roundLeftovers(h: FeedbackHarness) {
+  const saved = await h.saved()
+  return {
+    phase: saved?.phase,
+    stopReason: saved?.stopReason ?? "",
+    head: saved?.delivery?.head,
+    rounds: saved?.delivery?.rounds,
+    cursor: saved?.delivery?.feedbackCursor,
+    round: saved?.delivery?.round,
+    planBranch: await branchHead(h.root, FEEDBACK_BRANCH),
+    remote: await remoteHead(h),
+    status: await checkoutStatus(h),
+    comments: h.postedComments(),
+  }
+}
+
+/**
+ * What every round without an accepted answer must leave: the run stopped with the round counted
+ * and the cursor unmoved, the plan branch and the remote at the delivered head, a clean checkout,
+ * and one comment naming `reason`.
+ */
+function unanswered(before: { head: string; cursor?: string }, reason: string) {
+  return {
+    phase: "stopped" as const,
+    stopReason: expect.stringContaining(reason),
+    head: before.head,
+    rounds: 1,
+    cursor: before.cursor,
+    round: undefined,
+    planBranch: before.head,
+    remote: before.head,
+    status: "",
+    comments: [expect.stringMatching(new RegExp(`could not answer[^]*${reason}`, "u"))],
+  }
+}
+
+test(
+  "an answer independent review rejects twice is discarded: the run stops, the round counts, the feedback stays unanswered",
+  async () => {
+    const h = await feedbackHarness("feedback-rejected", (roles, checkout) => ({
+      integrationFix: answeringArchitect(checkout, roles),
+      integration: ({ prompt }) => {
+        roles.reviewers.push(prompt)
+        return verdictReply("REJECT", [{ title: "The rename breaks callers", severity: "major" }])
+      },
+    }))
+    try {
+      const before = await changesRequested(h)
+      const report = await h.runWithToken()
+      expect(report).toStartWith("stopped safely in feedback round 1 of 5; reason: ")
+      expect(report).toContain("produced no accepted answer")
+      expect(h.roles.architects).toHaveLength(2)
+      expect(h.roles.architects[0]).not.toContain("The rename breaks callers")
+      expect(h.roles.architects[1]).toContain("The rename breaks callers")
+      expect(await roundLeftovers(h)).toEqual(unanswered(before, "The rename breaks callers"))
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an architect that changes nothing is refused unreviewed, and a resumed plan rests in review with the same feedback still unanswered",
+  async () => {
+    const h = await feedbackHarness("feedback-no-change", (roles) => ({
+      integrationFix: ({ prompt }) => {
+        roles.architects.push(prompt)
+        return "Nothing to change."
+      },
+      integration: acceptingReviewer(roles),
+    }))
+    try {
+      const before = await changesRequested(h)
+      expect(await h.runWithToken()).toContain("produced no accepted answer")
+      expect(h.roles.reviewers).toHaveLength(0)
+      expect(await roundLeftovers(h)).toEqual(unanswered(before, "changed nothing"))
+      // A person resumes: the run is delivered again as it was, and the same feedback is found.
+      expect(await h.runWithToken(), h.logs.join("\n")).toStartWith("delivered: ")
+      const saved = await h.saved()
+      expect(saved?.phase).toBe("review")
+      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 1 })
+      expect(saved?.delivery?.feedbackCursor).toBe(before.cursor)
+      await h.runWithToken()
+      expect(h.roles.architects.at(-1)).toContain("Rename it")
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a reviewer that never gives a verdict discards the answer like a rejection",
+  async () => {
+    const h = await feedbackHarness("feedback-no-verdict", (roles, checkout) => ({
+      integrationFix: answeringArchitect(checkout, roles),
+      integration: ({ prompt }) => {
+        roles.reviewers.push(prompt)
+        return "I looked at it."
+      },
+    }))
+    try {
+      const before = await changesRequested(h)
+      expect(await h.runWithToken()).toContain("produced no accepted answer")
+      expect(await roundLeftovers(h)).toEqual(unanswered(before, "verdict"))
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "an accepted answer the final plan gates refuse is kept unpushed, and a resume gates it again and pushes it",
+  async () => {
+    const h = await feedbackHarness("feedback-gates")
+    try {
+      const before = await changesRequested(h)
+      h.config.gateCorrections = 0
+      h.config.gates.push({ name: "no-answer", command: `test ! -e ${ANSWER_FILE}` })
+      const report = await h.runWithToken()
+      expect(report, h.logs.join("\n")).toStartWith(
+        "stopped safely in feedback round 1 of 5; reason: the final plan gates did not pass",
+      )
+      const accepted = await branchHead(h.root, FEEDBACK_BRANCH)
+      expect(accepted).not.toBe(before.head)
+      expect(await remoteHead(h)).toBe(before.head)
+      const saved = await h.saved()
+      expect(saved?.phase).toBe("stopped")
+      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
+      expect(saved?.delivery?.round).toEqual({ cursor: expect.any(String), kept: accepted })
+      expect(h.postedComments()).toEqual([expect.stringContaining("could not answer")])
+      h.config.gates.pop()
+      expect(await h.runWithToken(), h.logs.join("\n")).toContain(
+        "updated by feedback round 1 of 5",
+      )
+      expect(h.roles.architects).toHaveLength(1)
+      expect(await remoteHead(h)).toBe(accepted)
+      expect((await h.saved())?.delivery).toMatchObject({ head: accepted, rounds: 1 })
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a feedback round is refused before admission on a dirty repository, changing nothing",
+  async () => {
+    const h = await feedbackHarness("feedback-dirty")
+    try {
+      await changesRequested(h)
+      const before = JSON.stringify(await h.saved())
+      await writeFile(join(h.root, "stray.txt"), "stray\n")
+      const report = await h.runWithToken()
+      expect(report).toContain("refused: the working tree is not clean")
+      expect(h.roles.architects).toHaveLength(0)
+      expect(JSON.stringify(await h.saved())).toBe(before)
+      expect(h.postedComments()).toHaveLength(0)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

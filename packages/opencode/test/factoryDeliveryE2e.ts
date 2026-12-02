@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { gitOk } from "@makina/core/git.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { type FakeGithub, fakeGithub } from "@makina/core/test/fakeGithub.ts"
+import type { Script } from "./factoryE2eFakeSession.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
@@ -26,11 +27,13 @@ export interface DeliveryHarness extends Harness {
 /**
  * The fixture run of `name`, its base pushed to a fresh bare remote named `origin` and its settings
  * delivering to the fake GitHub, which reads the remote's branches; stop `github` afterwards.
+ * `script` adds role handlers, such as a feedback round's architect and reviewer.
  */
-export async function deliveryHarness(name: string): Promise<DeliveryHarness> {
+export async function deliveryHarness(name: string, script: Script = {}): Promise<DeliveryHarness> {
   const h = await harness(name, "bun run checks/verify-mathmod.ts", {
     develop: DEVELOP,
     review: ACCEPT,
+    ...script,
   })
   const remote = join(await remoteDirectories(), "remote.git")
   await gitOk(h.root, ["init", "-q", "--bare", remote])

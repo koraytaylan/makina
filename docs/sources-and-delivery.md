@@ -228,27 +228,57 @@ A round starts when a trusted person asks for changes:
 A comment alone starts nothing. The round then carries every trusted comment
 since the cursor.
 
-A round is a resume of the run, admitted like any other, because it needs
-roles. In the finalize step, before the final plan gates:
+A round is a run of the plan, because it needs roles
+(`packages/core/src/feedbackRound.ts`). It is admitted on the checks that
+still say something about a finished tree: the repository checks, the one
+plan in flight and the role models. The readiness proof is skipped, since no
+task runs again. The round then:
 
-1. One architect, with the implementing rules, works in the integration
-   checkout on the feedback, which it receives as quoted data with its file
-   and line.
-2. The host refuses work that moved the branch, changed protected plan
-   records, or changed nothing, exactly as it does for a plan gate correction.
-3. The host commits the tree the architect left, without hooks.
-4. A fresh read-only reviewer judges the diff against the feedback. Only an
-   acceptance with no finding keeps it; anything else is restored.
-5. The final plan gates run on the corrected tree.
-6. The new head is pushed, one comment on the request says what was done, and
-   the cursor moves past the feedback.
+1. Records itself in the delivery record (`round`: the cursor it will move
+   to, and the commit it may keep) and leaves `review` for an active phase,
+   so a crash is found like any abandoned run.
+2. Gives one architect, with the implementing rules, the feedback in the plan
+   checkout. The notes are quoted data with their author, file and line, at
+   most 2,000 characters a note and 24,000 in all.
+3. Refuses work that moved the branch, changed protected plan records or
+   changed nothing, exactly as a plan gate correction does.
+4. Commits the tree the architect left, without hooks.
+5. Has a fresh read-only reviewer judge the diff against the feedback. Only
+   an acceptance with no finding keeps it; anything else is restored. A
+   discarded answer is tried once more, by a second architect told why.
+6. Runs the final plan gates on the answered tree and records the head they
+   passed on.
+7. Pushes that head to the request's branch, never forced, posts one comment
+   that names the commit and whose notes it answers, and saves the record
+   with the new head, the round counted and the cursor moved. The run rests
+   in review again.
 
-`caps.review_rounds` (default 5) bounds the rounds of one request. When a
-round cannot produce an accepted correction, or the budget is spent, the run
-stops with that cause, says so on the request, and waits for a person.
+`caps.review_rounds` (default 5) bounds the rounds of one request. A round
+never ends as a failure:
 
-This reuses the plan gate correction (`packages/core/src/planGateCorrection.ts`)
-with the feedback in place of the failing gates.
+- No accepted answer: the run stops, says so on the request, counts the
+  round and leaves the cursor, so the feedback is not dropped.
+- The final gates refuse the answer, or the push is refused: the run stops
+  and keeps the answer in the round's record; a resume gates or pushes it
+  again with no new architect.
+- The budget is spent: the run stops with one comment.
+- A stop before the gates passed discards the round uncounted and rests the
+  run in review. A stop after them keeps the gated answer for a resume.
+
+A round interrupted by a crash or a reload is carried on from its record: the
+plan checkout first returns to the kept commit, so no unreviewed work
+survives.
+
+Steps 2 to 5 are the reviewed correction the plan gate correction also uses
+(`packages/core/src/reviewedCorrection.ts`), with the feedback in place of
+the failing gates.
+
+**A stopped run whose request merged.** A person may answer the feedback by
+hand and merge the request while its run is stopped. A start of that plan
+looks at the request first (`packages/core/src/deliveryStart.ts`): when it
+merged, the run is saved in review again and the merge lands it, so a resume
+never delivers a merged request a second time. A stopped run that still
+keeps a round's unpushed answer is left to the round's own resume.
 
 ## Work sources and intake
 
@@ -287,12 +317,15 @@ settings and the plans again and does the first thing that applies:
    or one a person started): wait for it to settle.
 2. Requests in review: look at each, oldest plan first, through the entry
    `/makina-implement <plan>` uses, which lands the plan, stops its run or
-   runs a feedback round.
+   runs a feedback round. A round that ended with the delivery record as it
+   was (a person stopped it) is not started again: the watch then asks for
+   the look alone, until the record changes.
 3. With request delivery and a request still open: wait.
 4. A plan to implement or resume: run it, as auto mode does. A plan is
    attempted once per watch, so a plan that stops or fails is left for a
    person and is never retried in a loop. A run started from a look at a
-   request counts as that attempt.
+   request counts as that attempt. A start that another plan in flight would
+   refuse is a wait, not an attempt.
 5. A new item in the source: one intake step.
 6. Nothing to do, or a step that failed: say why once, wait
    `watch.poll_seconds`, then look again.
@@ -333,6 +366,16 @@ once, not on every poll, and so is every other unchanged answer.
 ## Limits
 
 - One item in flight with request delivery (see the decisions above).
+- A run that stopped after its delivery is not in flight, even while its
+  request is open: another plan may start, and that request is not looked at
+  until a person runs the plan again. If the base moved meanwhile, that plan
+  may need a repair before it resumes.
+- The watch starts one feedback round per state of a request. A round a
+  person stopped is not started again by the watch; `/makina-implement
+  <plan>` runs it. A watch resumed after a reload has no memory of this.
+- A feedback round whose request merged while it kept an unpushed answer
+  still pushes that answer to the request's branch on its resume; the plan
+  lands at the next look.
 - A request that conflicts with its base is reported, not resolved. A person
   resolves it on the forge; makina then lands whatever was merged.
 - Makina never merges a request and never deletes a remote branch.

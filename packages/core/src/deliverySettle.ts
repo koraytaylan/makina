@@ -1,13 +1,12 @@
 /**
  * Following a delivered request to its end: one look at the request of a run in review, and what
  * each answer does. A merged request lands the plan, a closed one stops the run, an open one changes
- * nothing, and changes requested go to a feedback round.
+ * nothing, and changes requested are answered by a feedback round, which is a run.
  */
 import { saveCheckpoint } from "./checkpoint.ts"
-import { countOf } from "./countText.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
-import { settleMergedRequest } from "./deliveryMerged.ts"
+import { landMergedRequest } from "./deliveryMerged.ts"
 import {
   lookFailure,
   REQUEST_NOUNS,
@@ -22,24 +21,11 @@ import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
-/** A request with changes asked, as the look found it, for the round that answers it. */
-type ChangesLook = Extract<DeliveryLook, { kind: "changes" }>
+/** What following a request in review came to: a report, or changes a feedback round answers. */
+type DeliveryFollowing = { kind: "report"; report: string } | { kind: "round" }
 
-/**
- * Answer the changes a trusted reviewer asked for on the request of a run in review.
- *
- * The feedback round is not built yet: this reports that the plan waits, and is the one place the
- * round replaces. It changes nothing.
- */
-function runFeedbackRound(
-  deps: FactoryDeps,
-  checkpoint: ReviewCheckpoint,
-  look: ChangesLook,
-): Promise<string> {
-  return Promise.resolve(
-    `nothing to run: plan ${deps.plan.slug} is in review; changes were requested on ${checkpoint.delivery.url} (${countOf(look.feedback.notes.length, "note")})`,
-  )
-}
+/** A look that a settlement answers without a role: every answer but changes requested. */
+type SettledLook = Exclude<DeliveryLook, { kind: "changes" }>
 
 /** The report of a request that is still open; nothing changes. */
 function openReport(settlement: Settlement, checkpoint: ReviewCheckpoint): string {
@@ -52,68 +38,94 @@ function openReport(settlement: Settlement, checkpoint: ReviewCheckpoint): strin
 }
 
 /**
- * Stop the run of a request closed without being merged, under the run lock and as any stop is
- * recorded: the plan branch, the integration checkout and the delivery record keep the work, and
- * running the plan again delivers it as a new request.
+ * Stop the run of a request closed without being merged, as any stop is recorded: the plan branch,
+ * the integration checkout and the delivery record keep the work, and running the plan again
+ * delivers it as a new request. The caller holds the run lock.
  */
-function settleClosedRequest(settlement: Settlement): Promise<string> {
+async function closeRequestRun(
+  settlement: Settlement,
+  checkpoint: ReviewCheckpoint,
+): Promise<string> {
   const { deps } = settlement
-  return underRunLock(settlement, async (checkpoint) => {
-    const name = requestName(checkpoint.delivery)
-    const cause = `the ${name} was closed without being merged`
-    checkpoint.phase = "stopped"
-    checkpoint.stopReason = cause
-    await saveCheckpoint(deps.root, checkpoint)
-    return stoppedReport(deps.toolCalling, deps.plan.slug, {
-      situation: "",
-      cause,
-      kept: `the plan is not landed and its delivery record is kept; running it again delivers it as a new ${REQUEST_NOUNS[checkpoint.delivery.forge]}`,
-      planBranch: checkpoint.planBranch,
-    })
+  const name = requestName(checkpoint.delivery)
+  const cause = `the ${name} was closed without being merged`
+  checkpoint.phase = "stopped"
+  checkpoint.stopReason = cause
+  await saveCheckpoint(deps.root, checkpoint)
+  return stoppedReport(deps.toolCalling, deps.plan.slug, {
+    situation: "",
+    cause,
+    kept: `the plan is not landed and its delivery record is kept; running it again delivers it as a new ${REQUEST_NOUNS[checkpoint.delivery.forge]}`,
+    planBranch: checkpoint.planBranch,
   })
 }
 
-/** Act on what the look found; see {@link followDelivery}. */
-function settle(
-  deps: FactoryDeps,
+/**
+ * Settle what a look found on a run whose lock the caller holds, with `checkpoint` read under it:
+ * land a merged request, stop the run of a closed one, and change nothing while it is open.
+ */
+function settleLookedRequest(
+  settlement: Settlement,
+  look: SettledLook,
   checkpoint: ReviewCheckpoint,
-  service: DeliveryService,
-  look: DeliveryLook,
 ): Promise<string> {
-  const settlement = { deps, checkpoint, service, request: look.request }
   switch (look.kind) {
     case "merged":
-      return settleMergedRequest(settlement)
+      return landMergedRequest(settlement, checkpoint)
     case "closed":
-      return settleClosedRequest(settlement)
-    case "changes":
-      return runFeedbackRound(deps, checkpoint, look)
+      return closeRequestRun(settlement, checkpoint)
     default:
       return Promise.resolve(openReport(settlement, checkpoint))
   }
 }
 
+/** Act on what the look found; see {@link followDelivery}. */
+async function settle(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  service: DeliveryService,
+  look: DeliveryLook,
+): Promise<DeliveryFollowing> {
+  const settlement = { deps, checkpoint, service, request: look.request }
+  switch (look.kind) {
+    case "changes":
+      return { kind: "round" }
+    case "open":
+      return { kind: "report", report: openReport(settlement, checkpoint) }
+    default:
+      return {
+        kind: "report",
+        report: await underRunLock(settlement, (current) =>
+          settleLookedRequest(settlement, look, current),
+        ),
+      }
+  }
+}
+
 /**
- * Look at the request of the run in review that `checkpoint` holds, and act on it: land the plan
- * when it merged, stop the run when it was closed, hand changes a trusted reviewer asked for to the
- * feedback round, and change nothing while it is open. The run lock is taken only by a settlement
- * that changes the run. A forge, network or Git fault before the run changed leaves it in review and
- * reports a refusal, never a run outcome; no report or log line holds the remote's URL or a token.
- * @returns The report for the invoking conversation.
+ * Look at the request of the run in review that `checkpoint` holds and hand the forge and what it
+ * found to `act`. A stop before or during the look, and a forge, network or Git fault while looking
+ * or acting before the run changed, are given to `report` as the text a person reads: the run stays
+ * in review, and no text or log line holds the remote's URL or a token.
  */
-async function followDelivery(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<string> {
+async function withRequestLook<T>(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  act: (service: DeliveryService, look: DeliveryLook) => Promise<T>,
+  report: (text: string) => T,
+): Promise<T> {
   const { delivery } = checkpoint
   if (deps.signal?.aborted) {
-    return stoppedSettlement(deps, delivery)
+    return report(stoppedSettlement(deps, delivery))
   }
   let service: DeliveryService | undefined
   try {
     service = await deliveryService({ root: deps.root, config: deps.config })
     const look = await lookAtDelivery(service.forge, delivery, deps.signal)
-    return await settle(deps, checkpoint, service, look)
+    return await act(service, look)
   } catch (error) {
     if (deps.signal?.aborted) {
-      return stoppedSettlement(deps, delivery)
+      return report(stoppedSettlement(deps, delivery))
     }
     let cause = errorMessage(error)
     if (service !== undefined) {
@@ -123,8 +135,28 @@ async function followDelivery(deps: FactoryDeps, checkpoint: ReviewCheckpoint): 
       })
     }
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
-    return lookFailure(deps.plan.slug, delivery, cause)
+    return report(lookFailure(deps.plan.slug, delivery, cause))
   }
 }
 
-export { followDelivery, runFeedbackRound }
+/**
+ * Look at the request of the run in review that `checkpoint` holds, and act on it: land the plan
+ * when it merged, stop the run when it was closed, answer `round` when a trusted reviewer asked for
+ * changes, which a feedback round answers as a run, and change nothing while it is open. The run
+ * lock is taken only by a settlement that changes the run; a fault before the run changed is
+ * reported as {@link withRequestLook} says.
+ */
+function followDelivery(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+): Promise<DeliveryFollowing> {
+  return withRequestLook(
+    deps,
+    checkpoint,
+    (service, look) => settle(deps, checkpoint, service, look),
+    (report) => ({ kind: "report", report }),
+  )
+}
+
+export type { DeliveryFollowing }
+export { followDelivery, settleLookedRequest, withRequestLook }

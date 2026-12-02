@@ -538,6 +538,17 @@ reviewers must check these manually:
   base checks a local landing makes (`assertLandingBase`,
   `assertAcceptedPlanHead`) and before any request is opened; it finds a
   request before it opens one, so a repeated delivery never opens a second.
+- A feedback round pushes only the head that independent review accepted and
+  the final plan gates passed on, to the request's branch, as a fast-forward
+  (`packages/core/src/feedbackPush.ts`). The plan branch never keeps work of
+  a round that independent review did not accept. Every round is counted
+  against `caps.review_rounds`, except one a stop discarded before its gates
+  passed.
+- A stopped run of a delivered plan is saved in review again only by
+  `answerDeliveredPlan` (`packages/core/src/deliveryStart.ts`): when its
+  request merged, under the run lock, on the checkpoint read there, and never
+  while it keeps a feedback round's unpushed answer. A resume never delivers
+  a merged request a second time.
 - The host moves a person's base branch to the remote's only through
   `followRemoteBase` (`packages/core/src/baseFollow.ts`): by a fast-forward, or
   by a move past local commits each proven to be held by the merged request,
@@ -554,6 +565,10 @@ reviewers must check these manually:
   `intakeObjective` (`packages/core/src/intakeText.ts`): one JSON line
   between markers that carry the item's digest, stated to be data. Text the
   host posts on a tracker passes through `postableText`.
+- Text a reviewer wrote reaches a role only inside the framed quotation of
+  `quotedDataLines` (`packages/core/src/intakeText.ts`), bounded per note and
+  in all (`packages/core/src/promptsFeedback.ts`) and stated to be data. A
+  comment the host posts on a request never quotes a note back.
 - The intake record, not the tracker, decides what was taken: it is saved
   before the tracker is told, and an unreadable or invalid record fails
   closed, naming its file, never as an item not yet taken. The one
@@ -842,11 +857,14 @@ reviewers must check these manually:
   failure; it never stops auto mode or the watch. `/makina-watch stop` stops
   only the watch and the run it started.
 - A mode never loops on a plan: auto mode and the watch attempt a plan once,
-  a run the watch started from a look at a request counts as that attempt,
+  a run the watch started from a look at a request counts as that attempt
+  and is not started again while the delivery record is as that run left it
+  (the watch then asks for the look alone),
   and a step of the watch that fails is a notice and a wait of the poll
-  interval, never an immediate retry. One watch runs per repository
-  (`startWatchControl`), and the watch and auto mode refuse to start while
-  the other runs.
+  interval, never an immediate retry. A start that another plan in flight
+  would refuse is a wait too and never spends the plan's attempt. One watch
+  runs per repository (`startWatchControl`), and the watch and auto mode
+  refuse to start while the other runs.
 - A run that settles failed is not final: while holding the plan's self-repair
   lock, the host repairs it through the repair workflow (fresh repair architect,
   independent review, host continuation proof) and admits it again, retrying an
@@ -891,6 +909,11 @@ reviewers must check these manually:
   again repeats the delivery without redoing a task or recording completion a
   second time. A fault while looking at a request is a refusal that leaves the
   run in review.
+- A feedback round never settles as a failure: no accepted answer, refused
+  gates, a refused push, a comment that cannot be posted and any other error
+  are stops with their cause. A stop before the round's gates passed discards
+  it uncounted, returns the plan checkout to the delivered head and rests the
+  run in review; a stop after them keeps the gated answer for a resume.
 - A stop during intake is rethrown and leaves the item in `planning`, never
   blocked; a planning start the planner refused gives its attempt back.
 - Never defer a stop to a scheduler boundary.

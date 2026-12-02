@@ -8,6 +8,7 @@ import {
   PLAN_GATE_CORRECTION_LEAD,
   PLAN_GATE_CORRECTION_REVIEW_LEAD,
 } from "@makina/core/promptsCorrection.ts"
+import { FEEDBACK_REVIEW_LEAD, FEEDBACK_ROUND_LEAD } from "@makina/core/promptsFeedback.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import type { FactoryConfig, Plan } from "@makina/core/types.ts"
 import type { Kind, Script, Scripted, ScriptHandler } from "./factoryE2eFakeSession.ts"
@@ -48,10 +49,13 @@ export function integrationDispatch(
   ) {
     return { kind: "amendment", handler: script.amendment }
   }
-  if (prompt.startsWith(PLAN_GATE_CORRECTION_LEAD)) {
+  if (prompt.startsWith(PLAN_GATE_CORRECTION_LEAD) || prompt.startsWith(FEEDBACK_ROUND_LEAD)) {
     return { kind: "integrationFix", handler: script.integrationFix }
   }
-  if (prompt.startsWith(PLAN_GATE_CORRECTION_REVIEW_LEAD)) {
+  if (
+    prompt.startsWith(PLAN_GATE_CORRECTION_REVIEW_LEAD) ||
+    prompt.startsWith(FEEDBACK_REVIEW_LEAD)
+  ) {
     return { kind: "integration", handler: script.integration }
   }
   if (prompt.includes("Integration review round")) {

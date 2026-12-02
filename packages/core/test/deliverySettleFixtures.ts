@@ -121,11 +121,18 @@ async function reviewFixture(
   return { ...plan, github, number, url, checkpoint, deps, logs, posts }
 }
 
-/** Follow the fixture's request with the forge token set; its report. */
-function follow(fixture: ReviewFixture, token = TOKEN): Promise<string> {
-  return withEnv({ [TOKEN_VARIABLE]: token }, () =>
+/** What the fixture's follow answers when changes go on to a feedback round, which is a run. */
+const ROUND_ANSWER = "feedback round"
+
+/** Follow the fixture's request with the forge token set; its report, or {@link ROUND_ANSWER}. */
+async function follow(fixture: ReviewFixture, token = TOKEN): Promise<string> {
+  const following = await withEnv({ [TOKEN_VARIABLE]: token }, () =>
     followDelivery(fixture.deps, fixture.checkpoint),
   )
+  if (following.kind === "round") {
+    return ROUND_ANSWER
+  }
+  return following.report
 }
 
 /** The fixture's checkpoint as saved now. */
@@ -139,6 +146,7 @@ export {
   follow,
   INVOKING_SESSION,
   REPOSITORY,
+  ROUND_ANSWER,
   reviewFixture,
   savedRun,
   saveReviewRun,

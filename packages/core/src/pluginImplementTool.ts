@@ -1,9 +1,8 @@
 /** The `implement` tool: admitting a background run and framing its start for the invoking conversation. */
 import { autoModeField } from "./backgroundRun.ts"
-import { loadCheckpoint } from "./checkpoint.ts"
 import { LockHeldError, selfRepairIsLive } from "./checkpointLock.ts"
 import { PRODUCT_NAME, STOP_PLAN_COMMAND_TEXT, SUMMARY_COMMAND_NAME } from "./commandText.ts"
-import { followDelivery } from "./deliverySettle.ts"
+import { answerDeliveredPlan } from "./deliveryStart.ts"
 import { errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
@@ -18,6 +17,7 @@ import type {
   RunDependencies,
   RunEnding,
   RunSupervision,
+  StartMode,
   ToolExecution,
 } from "./pluginContract.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
@@ -121,29 +121,31 @@ const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
  * Start one run for a plan already loaded and checked, and report its settlement. A start
  * that is refused or cancelled admits no run of its own, so its settlement is the one that
  * never landed; a refusal an automatic repair takes over settles with that repair's ending,
- * which waits through the repaired run. `auto` marks a run auto mode starts,
- * so that a plugin reload's resume marker carries auto mode on.
+ * which waits through the repaired run. `mode.auto` marks a run auto mode starts,
+ * so that a plugin reload's resume marker carries auto mode on; `mode.withoutRound` asks a
+ * delivered plan's start for the look at its request alone, which starts no feedback round.
  */
 async function startImplementationRun(
   dependencies: ImplementDependencies,
   deps: RunDependencies,
   execution: ToolExecution,
-  auto?: true,
+  mode: StartMode = {},
 ): Promise<ImplementationStart> {
+  const { auto } = mode
   const { lifetime, modelExists } = dependencies
   const planPath = deps.plan.relPath
   const framed = (text: string) => frameReport(planPath, text)
   if (execution.signal.aborted) {
     return { result: framed(INTERRUPTED_BEFORE_START), settled: SETTLED_WITHOUT_RUN }
   }
-  // A delivered plan is not implemented again: its request is looked at, with no admission or role.
-  const saved = await loadCheckpoint(deps.root, deps.plan.slug)
-  if (saved?.phase === "review" && saved.delivery !== undefined) {
-    const report = await followDelivery(
-      { ...deps, signal: execution.signal },
-      { ...saved, delivery: saved.delivery },
-    )
-    return { result: framed(report), settled: SETTLED_WITHOUT_RUN }
+  // A delivered plan is not implemented again: its request is looked at, with no admission or role,
+  // and only changes a trusted reviewer asked for go on to a run: the feedback round.
+  const answered = await answerDeliveredPlan(
+    { ...deps, signal: execution.signal },
+    mode.withoutRound,
+  )
+  if (answered !== undefined) {
+    return { result: framed(answered), settled: SETTLED_WITHOUT_RUN }
   }
   // An automatic repair resumes the run itself; a second start would race it.
   if (await selfRepairIsLive(deps.root, deps.plan.slug).catch(() => true)) {

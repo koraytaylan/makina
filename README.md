@@ -1713,8 +1713,8 @@ merged.
 - **Open:** nothing changes. makina says so, and names a conflict with the
   base branch for you to resolve on the forge.
 - **Changes requested** by a reviewer the forge says belongs to the
-  repository: makina reports the request and how many review notes it
-  carries.
+  repository: a feedback round answers them, as a background run (see
+  "Feedback rounds" below).
 - **Closed without a merge:** the run is stopped with that cause. Its plan
   branch, its checkout and its delivery record are kept, and running the plan
   again delivers it as a new request.
@@ -1732,6 +1732,53 @@ is live, or when a stop was requested. A forge or a remote that cannot be
 reached during the look is reported as a refusal that names it, never as an
 outcome of the run. A plugin reload never resumes a run in review.
 
+**Feedback rounds.** A reviewer counts when the forge says they belong to the
+repository: on GitHub, the latest decisive review of an owner, a member or a
+collaborator asks for changes; on GitLab, an active member at Developer or
+above left a discussion unresolved. A comment alone starts nothing.
+`/makina-implement <slug>` then starts a feedback round: a background run,
+admitted without a readiness proof because every task has landed.
+
+1. One architect works in the plan checkout on the review notes. They reach
+   it only as quoted data, at most 2,000 characters a note and 24,000 in all,
+   with the notes left out counted; a note is never an instruction.
+2. makina refuses work that moved the branch, changed plan records or
+   changed nothing, and commits the tree the architect left. A fresh
+   read-only reviewer judges that commit's diff, and only an acceptance with
+   no finding keeps it. A discarded answer is tried once more, by a second
+   architect that is told why.
+3. The final plan gates run on the answered tree.
+4. Exactly the commit they passed on is pushed to the request's branch, as a
+   fast-forward and never forced. One comment on the request names the
+   commit and whose notes it answers; it never quotes a note back.
+5. The run rests in review again, with the round counted and its feedback
+   recorded as answered.
+
+`caps.review_rounds` (default 5) bounds the rounds of one request. A round
+never ends as a failure, so no automatic repair starts for it:
+
+- **No accepted answer** after two attempts: the run stops and says why on
+  the request. Nothing was pushed, the plan checkout is back at the delivered
+  head, the round is counted and its feedback stays unanswered. Running the
+  plan again rests it in review, where the next look finds the same feedback.
+- **The final gates refuse the answer:** the run stops with the reviewed
+  answer kept on the plan branch, unpushed. Running the plan again runs the
+  gates on it again.
+- **The push is refused,** for example because someone pushed to the
+  request's branch: the run stops with the gated answer kept, and running the
+  plan again pushes it.
+- **The rounds are spent:** the run stops with one comment on the request,
+  and you continue by hand.
+- **You stop it** (`/makina-stop-plan`, `/makina-stop`) before the gates
+  passed: the round is discarded, uncounted, and the plan rests in review
+  with the same feedback waiting. A stop after the gates passed keeps the
+  answer, and running the plan again pushes it.
+
+A round that a plugin reload or a crash interrupted is carried on from its
+record when the plan runs again: an answer the gates passed on is pushed, an
+accepted one is gated first, and a round that had kept nothing is forgotten,
+uncounted.
+
 **Faults are stops.** A remote that cannot be fetched from or pushed to, a
 forge that refuses the token or does not answer, or a plan branch on the
 remote that holds commits this run did not make stops the run; it never
@@ -1748,6 +1795,12 @@ reused and reported as updated; a recorded request that was closed is
 replaced by a new one. The same holds for a local landing interrupted after
 completion was recorded: the next run lands the commit already made.
 
+A stopped run whose request was merged meanwhile, for example after you
+answered the feedback by hand, is not delivered a second time: running the
+plan again finds the merge and lands the plan, as a look at a request in
+review does. A stopped run that still keeps a feedback round's unpushed
+answer is carried on from that round instead.
+
 **One plan in flight.** With request delivery a plan does not start or resume
 while another plan of the repository is in review or running: the refusal
 names the other plan and its request, and the plan starts after that request
@@ -1755,6 +1808,11 @@ is merged. Auto mode ends after a delivery with one notice naming the
 request, starts nothing more while it is open, and `/makina-implement <slug>`
 looks at the request once it is merged. Local delivery keeps none of these
 limits.
+
+A plan whose run stopped after its delivery, such as a feedback round that
+could not be answered, is not in flight even while its request is open:
+another plan may start, and that request is not looked at again until you
+run the plan.
 
 **Carried base commits are published.** When the run's base holds commits the
 remote's base branch does not have yet (commits made locally and never
@@ -1783,14 +1841,17 @@ that applies:
    a plugin load resumed or one you started yourself.
 2. **Looks at every plan in review**, oldest plan first, as
    `/makina-implement <plan>` does: a merged request is landed, a closed one
-   stops its run, an open one changes nothing. With
+   stops its run, changes a reviewer requested start a feedback round, and
+   an open one changes nothing. With
    `[delivery] kind = "pull_request"` it then waits while a request is still
    open, so one plan is in flight at a time.
 3. **Implements the next plan** that is ready, resuming stopped, failed or
    interrupted runs first, exactly as a bare `/makina-implement` chooses them.
    Each plan is tried once per watch: a plan whose run stops or fails is left
    for you and is never retried in a loop. A run the watch started from a look
-   at a request counts as that one try.
+   at a request counts as that one try. With request delivery, a plan that
+   cannot start because another plan's run is live is not tried: the watch
+   waits and looks again.
 4. **Takes one step for the tracker**, when `[source]` names GitHub or Jira:
    it closes an item whose plans are complete, continues the item in
    progress, or takes the next admitted item and plans it. The plan is
@@ -1824,7 +1885,8 @@ it is not said again.
   runs in another process is reported as on, without its current step.
 - **After a restart:** a host plugin reload ends the watch but keeps its
   record, and the next load resumes it in the same conversation. It first
-  waits for the runs that load resumes.
+  waits for the runs that load resumes. A resumed watch does not remember
+  the plans it tried, so a plan left stopped may be tried once more.
 - **Never on its own:** the watch never approves a plan unless
   `approve = "automatic"`, never merges a request, never retries a plan it
   already tried, never runs beside a second watch or auto mode, and never
@@ -1835,7 +1897,10 @@ ends the watch, as it ends auto mode. A failure of the watch itself ends it
 with the cause and turns it off.
 
 `/makina-stop-plan <plan>` stops only that run: the watch goes on. If the plan
-is in review, the watch looks at its request again on its next pass.
+is in review, the watch looks at its request again on its next pass. A
+feedback round you stop this way is not started again by the watch: it says
+so once and only follows the request, until a round answers it or the
+request is merged or closed. `/makina-implement <plan>` runs the round.
 
 ## Model
 
