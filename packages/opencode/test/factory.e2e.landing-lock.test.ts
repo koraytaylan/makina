@@ -16,6 +16,12 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 registerFactoryE2eHooks()
 
 /**
+ * Git's own words for an index lock another process holds, which the report quotes. They differ by
+ * version: "Unable to create '<path>/index.lock': File exists." or "Unable to write index.".
+ */
+const HELD_INDEX_LOCK = /Unable to (?:create '.*index\.lock'|write index)/u
+
+/**
  * Hold the plan checkout's index lock, as another Git process would, around the
  * first `held` plan-checkout merges, so Git itself refuses each before it starts.
  */
@@ -79,7 +85,7 @@ test(
     }
     expect(lock.refused()).toBe(MAX_REFUSED_MERGE_RETRIES + 1)
     expect(report).toContain("task landing failed")
-    expect(report).toContain("Unable to create")
+    expect(report).toMatch(HELD_INDEX_LOCK)
     const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
     expect(task?.stage).toBe("failed")
     expect(task?.mergeAttempts).toBe(1)

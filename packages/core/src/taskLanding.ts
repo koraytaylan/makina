@@ -9,6 +9,7 @@ import type { FactoryDeps, TaskLandingOptions } from "./factoryTypes.ts"
 import { git, gitOk, shortOid } from "./git.ts"
 import { type MergeResult, mergeBranch } from "./gitMerge.ts"
 import { branchHead, resolveRevision, revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { ignoreRejection, noop } from "./noop.ts"
@@ -33,12 +34,37 @@ const MAX_REFUSED_MERGE_RETRIES = 3
 const REFUSED_MERGE_BACKOFF_MS = 250
 
 /**
+ * Whether a failed merge without conflicts changed nothing in `checkout`: the plan head is where it
+ * was (`head`), and either no merge is recorded or one is recorded over an unchanged tree and index.
+ * A Git that meets a held index lock only after it recorded the merge (2.43 does; a later one
+ * refuses first) leaves that record, `MERGE_HEAD`, and nothing else. A merge that moved the head or
+ * changed the tree or the index started, and is never tried again.
+ */
+async function refusedBeforeStart(checkout: string, head: string): Promise<boolean> {
+  if ((await revParse(checkout, "HEAD")) !== head) {
+    return false
+  }
+  return (await resolveRevision(checkout, "MERGE_HEAD")) === undefined || statusClean(checkout)
+}
+
+/**
+ * Remove the record of a merge Git never started from `checkout`, so the next attempt meets the
+ * checkout as it was. A record Git cannot remove yet, because the index lock is still held, stays:
+ * the next merge is then refused for it and judged again.
+ */
+async function abandonRecordedMerge(checkout: string): Promise<void> {
+  if ((await resolveRevision(checkout, "MERGE_HEAD")) !== undefined) {
+    await git(checkout, ["merge", "--abort"])
+  }
+}
+
+/**
  * Merge the verified task revision into the plan checkout. A merge Git refused
- * before it started (no conflict, no merge in progress and the plan head where
- * it was) left nothing behind, so it is tried again after a short doubling
- * wait, at most {@link MAX_REFUSED_MERGE_RETRIES} times: another process that
- * holds the checkout's index lock for a moment never fails a task. Such a
- * retry is not a judged landing attempt and spends no merge budget.
+ * before it started (no conflict, the plan head where it was and nothing in
+ * the checkout changed) is tried again after a short doubling wait, at most
+ * {@link MAX_REFUSED_MERGE_RETRIES} times: another process that holds the
+ * checkout's index lock for a moment never fails a task. Such a retry is not a
+ * judged landing attempt and spends no merge budget.
  */
 function mergeTaskRevision(
   deps: FactoryDeps,
@@ -49,13 +75,11 @@ function mergeTaskRevision(
   return repeatSequentially(async (attempt) => {
     const head = await revParse(integrationWorktree, "HEAD")
     const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${taskId}`)
-    if (result.code === 0 || result.conflicts.length > 0 || attempt >= MAX_REFUSED_MERGE_RETRIES) {
+    if (result.code === 0 || result.conflicts.length > 0) {
       return result
     }
-    const started =
-      (await resolveRevision(integrationWorktree, "MERGE_HEAD")) !== undefined ||
-      (await revParse(integrationWorktree, "HEAD")) !== head
-    if (started) {
+    const refused = await refusedBeforeStart(integrationWorktree, head)
+    if (!refused || attempt >= MAX_REFUSED_MERGE_RETRIES) {
       return result
     }
     deps.log(
@@ -70,6 +94,7 @@ function mergeTaskRevision(
       ),
     )
     await delay(doublingBackoffMs(REFUSED_MERGE_BACKOFF_MS, attempt + 1))
+    await abandonRecordedMerge(integrationWorktree)
     return REPEAT
   })
 }

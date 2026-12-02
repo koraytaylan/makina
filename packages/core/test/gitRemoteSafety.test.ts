@@ -19,8 +19,15 @@ const PROMPT_OVERRIDES = Object.fromEntries(
 )
 /** Any trace of the credentials a test URL embeds. */
 const CREDENTIAL_TRACE = /secret|hidden|user:/u
+/** The requests Git makes of a remote that wants credentials before it gives up: one, or two before Git 2.46. */
+const MAX_UNAUTHORIZED_REQUESTS = 2
 /** An HTTP status that asks the client for credentials. */
 const UNAUTHORIZED = 401
+/**
+ * Git's own words for a remote that wants credentials it may not ask for, which differ by version:
+ * "unable to get password from user" or "Authentication failed for '<url>'".
+ */
+const NO_CREDENTIAL = /unable to get password from user|Authentication failed for/u
 /** How long a remote call refused for want of credentials may take; a prompt would never end. */
 const CREDENTIAL_FAILURE_BOUND_MS = 10_000
 
@@ -184,6 +191,9 @@ test("an http remote that asks for credentials fails at once instead of promptin
     ),
   )
   expect(failure).toContain(`fetch of ${MAIN} from ${url} failed: `)
-  expect(failure).toContain("unable to get password from user")
-  expect(authorizations).toEqual([null])
+  expect(failure).toMatch(NO_CREDENTIAL)
+  // No request carried a credential, and Git gave up: a Git older than 2.46 has no
+  // `credential.interactive`, so it asks `core.askPass`, is given nothing and asks the remote once more.
+  expect(authorizations.length).toBeLessThanOrEqual(MAX_UNAUTHORIZED_REQUESTS)
+  expect([...new Set(authorizations)]).toEqual([null])
 })
