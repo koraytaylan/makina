@@ -1,0 +1,344 @@
+# Work sources, request delivery and continuous mode
+
+Status: design, implemented in phases. Each phase below says what it adds; a
+phase that has not landed changes nothing.
+
+## Goal
+
+Today a person writes an objective in the chat, makina plans it into plan
+records, the person approves them, a run implements them, and the run lands
+the plan on the local base branch. Three things are added:
+
+1. **Work sources.** The objectives can come from GitHub issues or Jira tickets
+   instead of the chat.
+2. **Request delivery.** A finished plan can be delivered as a GitHub pull
+   request or a GitLab merge request (a *request* below) instead of a local
+   landing. Makina opens the request, answers its review, and lands the plan
+   when the request merges.
+3. **Continuous mode.** `/makina-watch` keeps working until it is stopped: it
+   implements the plans that exist, takes new work from the source as it
+   appears, and follows every open request to its merge.
+
+Makina talks to GitHub, GitLab and Jira itself, over their REST APIs. It needs
+no MCP server, no `gh` or `glab`, and no extra process.
+
+## The decisions that shape everything else
+
+**Plan records stay in the repository.** A tracker item is an objective, not a
+plan. Makina turns it into plan records with the planning workflow it already
+has, and a run executes those records. The engine's safety rests on plan
+records pinned to an exact commit (approval of one reviewed commit, record
+integrity against the approved revision, `merged_as`, completion in two
+records that must agree). A tracker is mutable and has no commits, so storing
+the plan there would remove what those checks compare against. The tracker
+therefore supplies the objective and receives the status; the repository keeps
+the contract.
+
+**One item is in flight at a time when requests are used.** A run pins the
+base commit it started from and refuses to resume or land once the base has
+moved. A merged request moves the base. Two requests open at once would
+therefore strand each other's runs. Continuous mode works the queue strictly in
+order: plan, approve, implement, deliver, wait for the merge, then the next
+item. Local delivery has no wait, so it is limited only by the run itself.
+Lifting this needs a run that can re-anchor on a moved base without a repair,
+which is its own project.
+
+**The local base branch follows the remote one.** With request delivery the
+shared base only changes on the forge. Makina never pushes to the base branch.
+The plan's approval commit still lands on the local base (admission requires
+plan records at the base checkout's `HEAD`), so the local base runs ahead of
+the remote by host-made commits until the request merges. When it merges,
+makina fetches the remote base and fast-forwards the local base to it. A
+squash or rebase merge makes that impossible, because the approval commit is
+then not an ancestor of the remote base. In that case makina moves the local
+base to the remote base only after proving that every commit it would leave
+behind is an ancestor of the merged request's head, so nothing that was not
+merged is dropped. If it cannot prove that, it changes nothing and says why.
+
+**Approval by code is an explicit choice.** Work that arrives from a tracker
+has no person at the planning dialog. `source.approve` must be set, with no
+default: `manual` stops each planned item at "awaiting approval" until a
+person runs `/makina-approve`; `automatic` approves the reviewed planning
+branch in code. With request delivery, `automatic` still leaves a human gate,
+the request itself. With local delivery it leaves none, and the settings
+reference says so.
+
+**Tracker text is untrusted.** An issue body or a review comment becomes
+instructions to a model that can edit code. Makina takes an item only when the
+configured gate admits it (a label only people with triage rights can set, or
+a JQL filter), and acts on review feedback only from people with write access
+to the repository. The text reaches roles framed as data. The existing
+defenses still apply after that: the sandbox, the independent reviewer, the
+gates, and the person who merges.
+
+**Tokens never touch disk or a model.** Settings name the environment variable
+that holds a token, never the token. The value is read when a request is
+sent, is never written to a checkpoint, record, log or error text, and the
+named variables are removed from every role's and gate's environment.
+
+## Settings
+
+All of this is file-only in `.makina/factory.toml`, like `[caps]`. Unknown keys
+in these tables are refused.
+
+```toml
+[github]
+token_env = "GITHUB_TOKEN"            # required when GitHub is used
+api_url = "https://api.github.com"    # default; GitHub Enterprise: https://host/api/v3
+repository = "owner/name"             # default: read from the remote's URL
+
+[gitlab]
+token_env = "GITLAB_TOKEN"
+api_url = "https://gitlab.com/api/v4" # default
+project = "group/subgroup/name"       # default: read from the remote's URL
+
+[jira]
+site = "https://example.atlassian.net"
+deployment = "cloud"                  # "cloud" or "datacenter"
+email_env = "JIRA_EMAIL"              # cloud only
+token_env = "JIRA_API_TOKEN"
+
+[source]
+kind = "github"                       # "plans" (default), "github" or "jira"
+approve = "manual"                    # required unless kind is "plans": "manual" or "automatic"
+label = "makina"                      # github: open issues with this label are taken
+jql = "project = ABC AND labels = makina AND statusCategory = \"To Do\""   # jira
+started = "In Progress"               # jira, optional: transition applied when work starts
+done = "Done"                         # jira, optional: transition applied when the work is merged or landed
+
+[delivery]
+kind = "pull_request"                 # "local" (default) or "pull_request"
+forge = "github"                      # "github" or "gitlab"; default: read from the remote's host
+remote = "origin"                     # default
+draft = false                         # default
+
+[watch]
+poll_seconds = 60                     # default; 15 to 3600
+```
+
+An `api_url` or `site` must be `https`, except for a loopback host, so a token
+is never sent in clear text over a network.
+
+## Built-in clients
+
+One bounded HTTP client serves all three services
+(`packages/core/src/httpClient.ts`):
+
+- Every request has a deadline, every response a size cap, every listing a
+  page cap. Each is a named constant.
+- `429`, `502`, `503` and `504` and network faults are retried a bounded number
+  of times with a doubling delay; a `Retry-After` is honored up to a cap.
+- Redirects are refused, so a token is never replayed to another host.
+- A failure is an `HttpRequestError` that names the service, the method, the
+  path and the status, with a bounded excerpt of the service's own message.
+  It never holds a header, a query string or a token.
+- It uses the runtime's own `fetch`. The base URL is a setting, so tests run
+  against a loopback server and never leave the machine.
+- A request that may already have changed something (`POST`, `PATCH`) is
+  retried only when the failure proves the service did not act.
+
+Two ports sit on top of it.
+
+`Forge` (`packages/core/src/forge.ts`), implemented for GitHub and GitLab:
+
+| Operation | Use |
+| --- | --- |
+| `findRequest(branch)` | The open request for a head branch, so opening is idempotent |
+| `openRequest(...)` | Open a request from a pushed branch against the base |
+| `readRequest(number)` | Open, merged or closed; the head commit; the merge commit |
+| `feedback(number, after)` | Review feedback from trusted people after a cursor |
+| `comment(number, text)` | One comment on the request |
+| `headRef(number)` | The ref the forge keeps for the request's head |
+
+`WorkSource` (`packages/core/src/workSource.ts`), implemented for GitHub issues
+and Jira:
+
+| Operation | Use |
+| --- | --- |
+| `items()` | The admitted open items, oldest first |
+| `comment(item, text)` | One comment on the item |
+| `mark(item, state)` | `started` or `done`: a transition or a close, where the service has one |
+
+The `plans` source has no adapter: its work is the plan records themselves.
+
+## Request delivery
+
+### What changes in a run
+
+Nothing changes until the final plan gates pass and the completion record is
+committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
+`deliverCompletedPlan` replaces `landCompletedPlan`:
+
+1. Push the accepted head to the remote as the plan branch. The push names the
+   remote's URL, so no remote-tracking ref moves and no running gate sees
+   shared Git state change. It runs without hooks, without a prompt and under
+   a deadline. A push the remote rejects as not a fast-forward is refused:
+   someone else's commits are on that branch.
+2. Find the open request for the branch, or open one. Its body lists the
+   landed tasks, names the gates that passed, and references the tracker item
+   it closes.
+3. Save the delivery in the checkpoint (forge, number, URL, delivered head) and
+   set the phase to `review`, right after the forge confirms the request.
+4. Report `delivered`, with the URL. The run ends and releases its lock.
+
+A run in `review` shows as "in review" on both dashboards. It is not live, not
+failed and not stopped: nothing repairs it and nothing waits for a person
+inside makina.
+
+A delivery fault (no token, a refused push, a forge error after the retries)
+is a stop with its cause, never a failure: an automatic repair cannot fix a
+network or a permission. Running the plan again repeats the delivery, and both
+steps are idempotent.
+
+### Following the request
+
+One look at a request in `review` reads its state from the forge without
+taking a lock or starting a role (`packages/core/src/deliveryLook.ts`). It has
+four outcomes.
+
+**Merged.** Under the run lock, with no admission and no role:
+
+1. Fetch the remote base by URL.
+2. Fast-forward the base checkout to it. If that is not possible, prove that
+   every commit on the local base that the remote base lacks is an ancestor of
+   the merged head (fetched from the forge's own ref when it is not the head
+   makina pushed), then move the base checkout to the remote base. The base
+   checkout must be on the base branch and clean; otherwise nothing changes.
+3. Save the phase `landed`.
+4. Remove the integration checkout and the local plan branch, as a local
+   landing does.
+5. Report `completed`, naming the request and the merge commit.
+
+**Closed without merging.** The run is saved as stopped with that cause. The
+plan branch and the checkpoint keep the work.
+
+**Changes requested.** A feedback round, below.
+
+**Still open.** Nothing changes.
+
+### Feedback rounds
+
+A round starts when a trusted person asks for changes:
+
+- GitHub: a review in state "changes requested" by an owner, member or
+  collaborator, submitted after the cursor.
+- GitLab: an unresolved discussion started by a project member with at least
+  the Developer role, after the cursor.
+
+A comment alone starts nothing. The round then carries every trusted comment
+since the cursor.
+
+A round is a resume of the run, admitted like any other, because it needs
+roles. In the finalize step, before the final plan gates:
+
+1. One architect, with the implementing rules, works in the integration
+   checkout on the feedback, which it receives as quoted data with its file
+   and line.
+2. The host refuses work that moved the branch, changed protected plan
+   records, or changed nothing, exactly as it does for a plan gate correction.
+3. The host commits the tree the architect left, without hooks.
+4. A fresh read-only reviewer judges the diff against the feedback. Only an
+   acceptance with no finding keeps it; anything else is restored.
+5. The final plan gates run on the corrected tree.
+6. The new head is pushed, one comment on the request says what was done, and
+   the cursor moves past the feedback.
+
+`caps.review_rounds` (default 5) bounds the rounds of one request. When a
+round cannot produce an accepted correction, or the budget is spent, the run
+stops with that cause, says so on the request, and waits for a person.
+
+This reuses the plan gate correction (`packages/core/src/planGateCorrection.ts`)
+with the feedback in place of the failing gates.
+
+## Work sources and intake
+
+For a source other than `plans`, intake turns one item into approved plans
+(`packages/core/src/intake.ts`):
+
+1. **Claim.** Write the item's record under the state home and comment on the
+   item. The record is the authority on what makina has already taken; the
+   tracker is told, never asked.
+2. **Plan.** Start host-driven planning with the item as the objective: its
+   key, title, URL and a bounded excerpt of its body. Planning's decisions are
+   answered with the option discovery itself recommends, since no person is at
+   a dialog; the decisions and their answers are posted on the item.
+3. **Approve.** `automatic`: approve the ready planning branch through the same
+   function `/makina-approve` uses. `manual`: say that the batch awaits
+   approval and go on once a person has approved it.
+4. **Implement.** The approved plans are ordinary plans. Continuous mode runs
+   them.
+5. **Close.** When every plan of the item is complete on the base, comment and
+   mark the item done.
+
+An item whose planning is declined or fails is recorded as blocked with the
+cause, and the cause is posted on the item. It is tried again when its title
+or description changes. An item whose run stops or fails is not blocked: its
+plan exists, a person resumes it as they would any run, and the item closes
+when the plan completes.
+
+## Continuous mode
+
+`/makina-watch` starts it, `/makina-watch stop` ends it, and
+`/makina-watch status` says what it is doing. Each pass does the first thing
+that applies:
+
+1. A request in review: look at it, and land, stop or run a feedback round.
+2. With request delivery and a request still open: wait.
+3. A plan to implement or resume: run it, as auto mode does.
+4. A new item in the source: take it through intake.
+5. Nothing: wait `watch.poll_seconds`, then look again.
+
+With the defaults (`plans` source, local delivery) this is auto mode that does
+not end: plans approved while it runs are implemented as they appear.
+
+**Stopping.** `/makina-watch stop` and the `/makina-stop` kill switch write the
+watch's stop marker. The watch observes it at once, aborts the planning it is
+running, writes the stop marker of the run it started, and ends. Nothing is
+deferred to the end of a pass. `/makina-stop` now ends auto mode the same way;
+before, it stopped the current plan and auto mode started the next one.
+
+**Restart.** The watch records that it is on under the state home. A plugin
+load that finds the record, no live watch and no stop marker resumes it in the
+conversation that started it, after the saved runs are adopted.
+
+**Visibility.** Every step is a notice in the invoking conversation: what the
+watch looked at, what it started, why it waits. A repeated wait is announced
+once, not on every poll.
+
+## Limits
+
+- One item in flight with request delivery (see the decisions above).
+- A request that conflicts with its base is reported, not resolved. A person
+  resolves it on the forge; makina then lands whatever was merged.
+- Makina never merges a request and never deletes a remote branch.
+- Git transport uses the credentials Git already has for the remote. A token
+  in the settings authorizes API calls only.
+- Planning questions are answered with the recommended option. Asking them on
+  the tracker and waiting for a reply is a later step.
+- Jira descriptions are read as plain text; attachments and linked issues are
+  not read.
+
+## Phases
+
+1. **Clients and settings.** The HTTP client, the two ports and their four
+   adapters, the settings tables, the remote URL reader, and the removal of
+   the token variables from role and gate environments. No behavior changes.
+2. **Request delivery.** Remote Git operations, the `review` phase and the
+   delivery record, delivery at the end of a run, the look and its three
+   settlements, feedback rounds, and the run state on both hosts. Usable by
+   hand: `/makina-implement <plan>` on a plan in review looks at its request.
+3. **Sources and continuous mode.** Intake, its records, `/makina-watch` on
+   both hosts with its stop and restart, and the kill switch ending auto mode.
+
+## Constitution changes
+
+`CONTRIBUTING.md` gains, in the same commits as the code:
+
+- Safety: host authority. Approval by code only under `source.approve =
+  "automatic"`; the local base follows the remote only by fast-forward or by
+  the proven move; a push never targets the base branch.
+- Safety: runs, stops and resume. The watch's stop marker in the four stop
+  bullets; the `review` phase; delivery faults settle as stops.
+- Robust code and shared helpers. Every service request goes through the one
+  HTTP client; tokens come only from the named environment variables and never
+  reach a record, a log or a role.

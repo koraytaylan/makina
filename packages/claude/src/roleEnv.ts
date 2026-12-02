@@ -1,12 +1,15 @@
 /**
  * Environment of a role's Claude Code process: the host environment minus every Claude Code session
- * variable and the API key (so the role uses the user's login), overlaid by the role's own variables.
+ * variable and the API key (so the role uses the user's login) and minus the variables the settings name
+ * for a service's token or account, overlaid by the role's own variables. The same environment, sealed in
+ * the role's rules file, is the whole environment of the role's sandboxed shell.
  * A role's variables may never reintroduce a scrubbed name or replace a spawner variable.
  */
 
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import type { HostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
+import { withoutServiceSecrets } from "@makina/core/serviceSecrets.ts"
 
 /** Names the role process never inherits: the session marker and the API key. */
 const SCRUBBED_NAMES: ReadonlySet<string> = new Set([
@@ -32,10 +35,13 @@ function isScrubbedName(name: string): boolean {
   return SCRUBBED_NAMES.has(name) || name.startsWith(SCRUBBED_PREFIX)
 }
 
-/** The host environment without scrubbed names and without unset values. */
+/**
+ * The host environment without scrubbed names, without the variables the settings name for a service's token or
+ * account, and without unset values.
+ */
 function scrubbedEnvironment(host: HostEnvironment): Record<string, string> {
   const environment: Record<string, string> = {}
-  for (const [name, value] of Object.entries(host)) {
+  for (const [name, value] of Object.entries(withoutServiceSecrets(host))) {
     if (value !== undefined && !isScrubbedName(name)) {
       environment[name] = value
     }

@@ -1,0 +1,163 @@
+/** The trusted review feedback of a GitLab merge request: its discussions read after a cursor, by project members. */
+import { compareCodeUnits } from "./compare.ts"
+import { asRefusal } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
+import { ACCESS_LEVEL_KEY, MEMBERSHIP_STATE_KEY } from "./externalKeys.ts"
+import type { ReviewFeedback, ReviewNote } from "./forge.ts"
+import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
+import { type GitlabNote, parseDiscussions, utcTimestamp } from "./gitlabNotes.ts"
+import { isHostComment } from "./hostComment.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { mapSequentially } from "./sequential.ts"
+
+/** Cap on the distinct authors one feedback read looks up as project members; later authors are untrusted. */
+const MAX_AUTHOR_LOOKUPS = 20
+/** Cap on one note's text in the feedback. */
+const MAX_NOTE_CHARACTERS = 4000
+/** Cap on the notes one feedback read answers. */
+const MAX_FEEDBACK_NOTES = 50
+/** GitLab's Developer access level, the lowest that may push to the project. */
+const DEVELOPER_ACCESS_LEVEL = 30
+/** The state of a member whose membership is in force. */
+const ACTIVE_STATE = "active"
+/** The status of a member lookup for a person who is no member of the project. */
+const NOT_FOUND_STATUS = 404
+
+/** A note after the cursor and whether its discussion waits on a resolution. */
+interface FreshNote {
+  readonly note: GitlabNote
+  readonly unresolved: boolean
+}
+
+/** Whether the lookup reply of the member `userId` grants at least Developer in a membership in force. */
+function grantsDeveloper(reply: unknown, userId: number): boolean {
+  const subject = `the project member ${userId}`
+  if (!isPlainRecord(reply)) {
+    throw replyFailure(subject, "with something other than a member")
+  }
+  const level = reply[ACCESS_LEVEL_KEY]
+  if (!isNonNegativeSafeInteger(level)) {
+    throw replyFailure(subject, "without an access level")
+  }
+  if (typeof reply.state !== "string") {
+    throw replyFailure(subject, "without a state")
+  }
+  const membership = reply[MEMBERSHIP_STATE_KEY]
+  if (membership !== undefined && typeof membership !== "string") {
+    throw replyFailure(subject, "with a membership state that is not text")
+  }
+  const active = reply.state === ACTIVE_STATE && (membership ?? ACTIVE_STATE) === ACTIVE_STATE
+  return active && level >= DEVELOPER_ACCESS_LEVEL
+}
+
+/** Whether `userId` is a Developer or higher of the project, inherited memberships included; no member is untrusted. */
+async function memberTrusted(call: GitlabCall, userId: number): Promise<boolean> {
+  let reply: unknown
+  try {
+    reply = await gitlabGet(call, `/members/all/${userId}`)
+  } catch (error) {
+    if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
+      return false
+    }
+    throw error
+  }
+  return grantsDeveloper(reply, userId)
+}
+
+/** The trusted among the authors of `notes`: the first MAX_AUTHOR_LOOKUPS distinct ones are looked up once each. */
+async function trustedAuthors(
+  call: GitlabCall,
+  notes: readonly FreshNote[],
+): Promise<ReadonlySet<number>> {
+  const authors = [...new Set(notes.map(({ note }) => note.authorId))].slice(0, MAX_AUTHOR_LOOKUPS)
+  const verdicts = await mapSequentially(authors, (userId) => memberTrusted(call, userId))
+  return new Set(authors.filter((_, index) => verdicts[index]))
+}
+
+function byTime(left: FreshNote, right: FreshNote): number {
+  return (
+    compareCodeUnits(left.note.at, right.note.at) ||
+    compareCodeUnits(String(left.note.id), String(right.note.id))
+  )
+}
+
+function reviewNote(note: GitlabNote): ReviewNote {
+  const quoted: ReviewNote = {
+    id: String(note.id),
+    author: note.author,
+    at: note.at,
+    body: excerpt(note.body, MAX_NOTE_CHARACTERS),
+  }
+  if (note.file === undefined) {
+    return quoted
+  }
+  if (note.line === undefined) {
+    return { ...quoted, file: note.file }
+  }
+  return { ...quoted, file: note.file, line: note.line }
+}
+
+/** `after` in UTC, or a refusal when the cursor given is no ISO 8601 time. */
+function cursorTime(after: string | undefined): string | undefined {
+  if (after === undefined) {
+    return undefined
+  }
+  const time = utcTimestamp(after)
+  if (time === undefined) {
+    throw new Error(asRefusal("the GitLab feedback cursor is not an ISO 8601 time"))
+  }
+  return time
+}
+
+/** The latest of `times` when it is after `after`, else `after` as given. */
+function nextCursor(times: readonly string[], after: string | undefined): string | undefined {
+  const since = cursorTime(after)
+  const latest = times.reduce<string | undefined>((found, time) => {
+    if (found === undefined || compareCodeUnits(time, found) > 0) {
+      return time
+    }
+    return found
+  }, since)
+  if (latest === since) {
+    return after
+  }
+  return latest
+}
+
+/**
+ * The trusted feedback of the merge request `number` after `after`. A person is trusted as an active
+ * project member, inherited memberships included, with at least Developer; system notes and makina's
+ * own notes are never feedback. Changes are requested by a trusted note after the cursor in an
+ * unresolved discussion. At most MAX_FEEDBACK_NOTES notes are answered, the newest: older ones are
+ * dropped. The cursor covers every note by a person read, trusted or not.
+ */
+async function gitlabFeedback(
+  call: GitlabCall,
+  number: number,
+  after: string | undefined,
+): Promise<ReviewFeedback> {
+  const iid = requestIid(number)
+  const since = cursorTime(after)
+  const subject = `the discussions of the merge request ${iid}`
+  const path = `/merge_requests/${iid}/discussions`
+  const discussions = parseDiscussions(await gitlabList(call, path, {}, subject), subject)
+  const read = discussions.flatMap((discussion) => discussion.notes)
+  const fresh = discussions
+    .flatMap(({ notes, unresolved }) => notes.map((note) => ({ note, unresolved })))
+    .filter(({ note }) => since === undefined || compareCodeUnits(note.at, since) > 0)
+    .filter(({ note }) => !isHostComment(note.body))
+    .sort(byTime)
+  const trusted = await trustedAuthors(call, fresh)
+  const kept = fresh.filter(({ note }) => trusted.has(note.authorId))
+  return {
+    changesRequested: kept.some(({ unresolved }) => unresolved),
+    notes: kept.slice(-MAX_FEEDBACK_NOTES).map(({ note }) => reviewNote(note)),
+    cursor: nextCursor(
+      read.map((note) => note.at),
+      after,
+    ),
+  }
+}
+
+export { gitlabFeedback, MAX_AUTHOR_LOOKUPS, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { parseFactoryConfig } from "@makina/core/config.ts"
 import { TMP_VARIABLE } from "@makina/core/test/env.ts"
 import {
   isScrubbedName,
@@ -92,4 +93,20 @@ test("a role variable named like an inherited Object property is not mistaken fo
   expect(
     roleEnvironment(HOST, envOf([["constructor", "role"]]), { [ROLE_RULES_VARIABLE]: "/rules" }),
   ).toMatchObject({ constructor: "role", [ROLE_RULES_VARIABLE]: "/rules" })
+})
+
+test("a role process and its sealed shell environment never hold a variable the settings name for a service", () => {
+  const secret = "MAKINA_ROLE_ENV_TEST_GITHUB_TOKEN"
+  parseFactoryConfig(`[github]\ntoken_env = "${secret}"\n`)
+  const host = { ...HOST, ...envOf([[secret, "test-token"]]) }
+  const expected = envOf([
+    ["PATH", "/usr/bin"],
+    ["HOME", "/home/someone"],
+  ])
+  expect(scrubbedEnvironment(host)).toEqual(expected)
+  expect(roleEnvironment(host, {}, { [ROLE_RULES_VARIABLE]: "/rules" })).toEqual({
+    ...expected,
+    [ROLE_RULES_VARIABLE]: "/rules",
+  })
+  expect(host[secret]).toBe("test-token")
 })

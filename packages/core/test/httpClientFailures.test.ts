@@ -1,0 +1,199 @@
+import { expect, test } from "bun:test"
+import { Buffer } from "node:buffer"
+import { type ServiceRequest, serviceRequest } from "../src/httpClient.ts"
+import {
+  FAST_LIMITS,
+  jsonReply,
+  MOVED_PERMANENTLY,
+  rejectionOf,
+  withService,
+} from "./httpServer.ts"
+
+/** Bytes past FAST_LIMITS.maxBytes, for an oversized reply. */
+const OVERSIZED_BYTES = 4096
+/** A body that is not UTF-8: bytes that never occur in it. */
+const INVALID_UTF8 = Buffer.from("fffefd", "hex")
+/** A deadline the held handler always passes. */
+const SHORT_TIMEOUT_MS = 20
+/** One chunk of a streamed reply. */
+const CHUNK_BYTES = 256
+/** Chunks in a streamed reply whose total passes FAST_LIMITS.maxBytes. */
+const OVERSIZED_CHUNKS = 64
+
+function get(url: string, extra: Partial<ServiceRequest> = {}): ServiceRequest {
+  return {
+    service: "GitHub",
+    method: "GET",
+    url,
+    headers: { accept: "application/json" },
+    ...extra,
+  }
+}
+
+test("a redirect is never followed: it fails with kind redirect and the target is never asked", async () => {
+  await withService(
+    (request, service) => {
+      if (new URL(request.url).pathname === "/target") {
+        return jsonReply({ reached: true })
+      }
+      return new Response(null, {
+        status: MOVED_PERMANENTLY,
+        headers: { location: service.url("/target") },
+      })
+    },
+    async (service) => {
+      const error = await rejectionOf(
+        serviceRequest(get(service.url("/moved")), FAST_LIMITS),
+        "301",
+      )
+      expect(error).toMatchObject({ kind: "redirect", status: MOVED_PERMANENTLY })
+      expect((error as Error).message).toStartWith("GitHub redirected GET /moved with 301")
+      expect(service.requests.map((request) => request.target)).toEqual(["/moved"])
+    },
+  )
+})
+
+test("a reply whose Content-Length passes the byte cap fails with kind oversize", async () => {
+  await withService(
+    () => Response.json("x".repeat(OVERSIZED_BYTES)),
+    async (service) => {
+      const error = await rejectionOf(serviceRequest(get(service.url("/big")), FAST_LIMITS), "big")
+      expect(error).toMatchObject({ kind: "oversize", status: undefined })
+      expect((error as Error).message).toBe(
+        `GitHub sent a reply to GET /big larger than ${FAST_LIMITS.maxBytes} bytes`,
+      )
+    },
+  )
+})
+
+test("a streamed reply with no Content-Length is cut off once it passes the byte cap", async () => {
+  let pulled = 0
+  const chunk = new TextEncoder().encode("x".repeat(CHUNK_BYTES))
+  await withService(
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull: (controller) => {
+            pulled += 1
+            controller.enqueue(chunk)
+            if (pulled >= OVERSIZED_CHUNKS) {
+              controller.close()
+            }
+          },
+        }),
+      ),
+    async (service) => {
+      const error = await rejectionOf(
+        serviceRequest(get(service.url("/stream")), FAST_LIMITS),
+        "stream",
+      )
+      expect(error).toMatchObject({ kind: "oversize" })
+      expect(service.requests).toHaveLength(1)
+    },
+  )
+})
+
+test("a 2xx body that is not JSON, or not UTF-8, fails with kind malformed", async () => {
+  await withService(
+    (request) => {
+      if (new URL(request.url).pathname === "/binary") {
+        return new Response(INVALID_UTF8)
+      }
+      return new Response("<html>ok</html>")
+    },
+    async (service) => {
+      const html = await rejectionOf(serviceRequest(get(service.url("/html")), FAST_LIMITS), "html")
+      const binary = await rejectionOf(
+        serviceRequest(get(service.url("/binary")), FAST_LIMITS),
+        "bin",
+      )
+      expect(html).toMatchObject({ kind: "malformed" })
+      expect((html as Error).message).toBe("GitHub answered GET /html with a body that is not JSON")
+      expect(binary).toMatchObject({ kind: "malformed" })
+    },
+  )
+})
+
+test("an attempt past its deadline fails with kind timeout after the attempts cap", async () => {
+  await withService(
+    async (_request, service) => {
+      await service.held()
+      return jsonReply({})
+    },
+    async (service) => {
+      const limits = { ...FAST_LIMITS, timeoutMs: SHORT_TIMEOUT_MS, attempts: 2 }
+      const error = await rejectionOf(serviceRequest(get(service.url("/slow")), limits), "slow")
+      expect(error).toMatchObject({ kind: "timeout" })
+      expect((error as Error).message).toBe("GitHub did not answer GET /slow within 0.02 s")
+      expect(service.requests).toHaveLength(2)
+    },
+  )
+})
+
+test("a connection that is refused fails with kind network and says so", async () => {
+  const port = await withService(
+    () => jsonReply({}),
+    async (service) => service.port,
+  )
+  const limits = { ...FAST_LIMITS, attempts: 2 }
+  const error = await rejectionOf(
+    serviceRequest(get(`http://127.0.0.1:${port}/gone`), limits),
+    "refused",
+  )
+  expect(error).toMatchObject({ kind: "network" })
+  expect((error as Error).message).toBe(
+    "GitHub did not answer GET /gone: the connection was refused",
+  )
+})
+
+test("an insecure URL fails with kind insecure before anything is sent", async () => {
+  await withService(
+    () => jsonReply({}),
+    async (service) => {
+      const url = service.url("/x").replace("127.0.0.1", "user:pass@127.0.0.1")
+      const error = await rejectionOf(serviceRequest(get(url), FAST_LIMITS), "insecure")
+      expect(error).toMatchObject({ kind: "insecure" })
+      expect((error as Error).message).toBe(
+        "refused: the GitHub request GET was not sent: its URL carries a user name or password",
+      )
+      expect(service.requests).toHaveLength(0)
+    },
+  )
+})
+
+test("a caller's abort before the request rejects with the signal's reason and sends nothing", async () => {
+  await withService(
+    () => jsonReply({}),
+    async (service) => {
+      const controller = new AbortController()
+      const reason = new Error("caller stopped")
+      controller.abort(reason)
+      const error = await rejectionOf(
+        serviceRequest(get(service.url("/x"), { signal: controller.signal }), FAST_LIMITS),
+        "aborted",
+      )
+      expect(error).toBe(reason)
+      expect(service.requests).toHaveLength(0)
+    },
+  )
+})
+
+test("a caller's abort during an attempt rejects with its reason and is not retried", async () => {
+  const controller = new AbortController()
+  const reason = new Error("caller stopped")
+  await withService(
+    async (_request, service) => {
+      controller.abort(reason)
+      await service.held()
+      return jsonReply({})
+    },
+    async (service) => {
+      const error = await rejectionOf(
+        serviceRequest(get(service.url("/x"), { signal: controller.signal }), FAST_LIMITS),
+        "aborted",
+      )
+      expect(error).toBe(reason)
+      expect(service.requests).toHaveLength(1)
+    },
+  )
+})

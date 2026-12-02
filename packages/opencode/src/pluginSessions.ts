@@ -1,5 +1,6 @@
 import { disposeInOrder, failAfterCleanup } from "@makina/core/dispose.ts"
 import { PROMPT_ID_KEY, REQUEST_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { withoutServiceSecrets } from "@makina/core/serviceSecrets.ts"
 import type { PromptInput } from "@makina/core/sessions.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { registerExecuteCheck } from "./executeCheck.ts"
@@ -42,6 +43,8 @@ async function pluginSessions(context: PluginContext): Promise<{
       return
     }
     Object.assign(event.env, role.variables)
+    // OpenCode spawns the role's shell with exactly this record, which starts as the host's environment.
+    event.env = withoutServiceSecrets(event.env)
     event.command = sandboxedRoleCommand(role, event.command, event.shell)
   })
   let admissions: Awaited<ReturnType<typeof registerAdmissions>>

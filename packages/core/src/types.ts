@@ -203,8 +203,64 @@ export interface FactoryConfig {
   agentRetryBackoffMs: number
   planCriticIterations: number
   integrationReviewIterations: number
+  /** Feedback rounds one request may spend before the run stops and waits for a person. */
+  reviewRounds: number
+  /** Seconds continuous mode waits between looks when it has nothing to do. */
+  watchPollSeconds: number
   gates: Gate[]
   models: FactoryModels
+  github?: GithubSettings
+  gitlab?: GitlabSettings
+  jira?: JiraSettings
+  source?: SourceSettings
+  delivery?: DeliverySettings
+}
+
+/** Whether an item taken from a source is approved by a person or by code. */
+export const APPROVAL_MODES = Object.freeze(["manual", "automatic"] as const)
+export type ApprovalMode = (typeof APPROVAL_MODES)[number]
+
+/** The forges a request can be delivered to. */
+export const FORGE_KINDS = Object.freeze(["github", "gitlab"] as const)
+export type ForgeKind = (typeof FORGE_KINDS)[number]
+
+/** The Jira products makina can reach; they differ in how a request is authenticated. */
+export const JIRA_DEPLOYMENTS = Object.freeze(["cloud", "datacenter"] as const)
+export type JiraDeployment = (typeof JIRA_DEPLOYMENTS)[number]
+
+/** How makina reaches GitHub; the token is the value of the environment variable `tokenEnv` names. */
+export interface GithubSettings {
+  tokenEnv: string
+  apiUrl: string
+  repository?: string
+}
+
+/** How makina reaches GitLab; the token is the value of the environment variable `tokenEnv` names. */
+export interface GitlabSettings {
+  tokenEnv: string
+  apiUrl: string
+  project?: string
+}
+
+/** How makina reaches Jira; the token is the value of the environment variable `tokenEnv` names. */
+export interface JiraSettings {
+  site: string
+  deployment: JiraDeployment
+  emailEnv?: string
+  tokenEnv: string
+}
+
+/** Where objectives come from when not from the chat; absent means the plan records themselves. */
+export type SourceSettings =
+  | { kind: "github"; approve: ApprovalMode; label: string }
+  | { kind: "jira"; approve: ApprovalMode; jql: string; started?: string; done?: string }
+
+/** Delivery of a finished plan as a request; absent means a local landing. */
+export interface DeliverySettings {
+  kind: "pull_request"
+  forge?: ForgeKind
+  remote: string
+  draft: boolean
 }
 
 /** Every review finding severity, most severe first; the single source for {@link Severity}. */

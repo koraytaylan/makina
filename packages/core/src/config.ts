@@ -3,12 +3,16 @@ import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { applyBasicSettings } from "./configBasic.ts"
 import { applyCaps } from "./configCaps.ts"
+import { applyDelivery, applyWatch } from "./configDelivery.ts"
 import { applyGates } from "./configGates.ts"
 import { applyModels } from "./configModels.ts"
+import { applyServices } from "./configServices.ts"
+import { applySource } from "./configSource.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileKeepingMode } from "./fsPath.ts"
 import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
+import { registerServiceSecrets } from "./serviceSecrets.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
 /**
@@ -70,10 +74,13 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
 /**
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
  * obsolete keys left over from an older schema — are ignored so existing
- * config files survive schema changes; known keys fail closed.
+ * config files survive schema changes; known keys fail closed. The tables of
+ * services, sources and delivery are newer and refuse unknown keys.
  *
  * The parsed settings also set the process-wide bound on concurrent gate
- * executions, so the gates of the run they belong to share the free slots.
+ * executions, so the gates of the run they belong to share the free slots, and
+ * add the variables they name for a service's token or account to those every
+ * role and gate environment goes without (`registerServiceSecrets`).
  */
 function parseFactoryConfig(text: string): FactoryConfig {
   const raw = parseToml(text)
@@ -83,6 +90,11 @@ function parseFactoryConfig(text: string): FactoryConfig {
   applyCaps(raw.caps, config)
   applyGates(raw.gates, config)
   applyModels(raw.models, config)
+  applyServices(raw, config)
+  registerServiceSecrets(config)
+  applySource(raw, config)
+  applyDelivery(raw, config)
+  applyWatch(raw, config)
   return config
 }
 
@@ -102,6 +114,8 @@ function initialConfig(): FactoryConfig {
     agentRetryBackoffMs: 500,
     planCriticIterations: 3,
     integrationReviewIterations: 3,
+    reviewRounds: 5,
+    watchPollSeconds: 60,
     gates: [{ name: "true", command: "true" }],
     models: {},
   }

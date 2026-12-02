@@ -1,0 +1,213 @@
+/**
+ * A loopback GitHub for tests of the GitHub forge and work source, and of whatever drives them end to
+ * end (request delivery, continuous mode). It is a small stateful service, not a list of canned replies.
+ *
+ * ```ts
+ * const github = await fakeGithub({ repository: "octo/widgets", token: "test-token" })
+ * try {
+ *   const forge = githubForge(github.connection, FAST_LIMITS)
+ *   github.pushBranch("feature", "abc123")
+ *   const pull = await forge.openRequest({ branch: "feature", base: "main", ... })
+ *   github.submitReview(pull.number, { author: { login: "ana" }, state: "CHANGES_REQUESTED", body: "..." })
+ *   github.merge(pull.number, "def456")
+ * } finally {
+ *   await github.stop()
+ * }
+ * ```
+ *
+ * - `github.url` is the API URL (`http://127.0.0.1:<port>`) and `github.connection` a ready
+ *   `GithubConnection` for it.
+ * - It serves exactly the endpoints the adapters call, under `/repos/<owner>/<name>`: list, create and
+ *   read pull requests; list a pull request's reviews and review comments; list repository issues; update
+ *   an issue; list and create an issue's (or pull request's) comments. Listings honor `state`, `head`,
+ *   `labels`, `since` (by update time), `direction` (`created` order only) and `per_page`/`page`, with a
+ *   `Link: <...>; rel="next"` header; `pageSize` caps a page so a test exercises paging.
+ * - Issues and pull requests share one number space, and the issues listing includes pull requests with
+ *   their `pull_request` key, as GitHub's does.
+ * - A request without `Authorization: Bearer <token>` or without a `User-Agent` is answered 401; another
+ *   repository or an unknown endpoint 404. Every request that arrived is in `github.requests`.
+ * - The clock stamps each event one minute after the previous one from 2026-01-01T00:00:00Z, unless the
+ *   test passes `at`. People default to the `MEMBER` association; `null` is a deleted account.
+ * - What the adapters post is authored by `viewer` (default `{ login: "makina-bot" }`).
+ */
+
+import { AUTHORIZATION_HEADER, USER_AGENT_HEADER } from "../src/externalKeys.ts"
+import type { GithubConnection } from "../src/githubApi.ts"
+import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
+import { answer, notFound, type PullDraft, type RouteContext } from "./fakeGithubRoutes.ts"
+import {
+  type FakeComment,
+  type FakeIssue,
+  type FakePerson,
+  type FakePullRequest,
+  type FakeReviewState,
+  fakeStore,
+} from "./fakeGithubState.ts"
+import { jsonReply, UNAUTHORIZED } from "./httpServer.ts"
+
+interface FakeGithubOptions {
+  /** `owner/name`. */
+  readonly repository: string
+  readonly token: string
+  /** The largest page any listing serves; default GitHub's maximum, 100. */
+  readonly pageSize?: number
+  readonly viewer?: FakePerson
+}
+
+/** One request the fake received. */
+interface FakeRequest {
+  readonly method: string
+  /** The URL's path, the repository prefix included. */
+  readonly path: string
+  readonly query: Readonly<Partial<Record<string, string>>>
+  /** The parsed JSON body; undefined when there was none. */
+  readonly body: unknown
+  readonly headers: Headers
+}
+
+interface FakeGithub {
+  readonly url: string
+  readonly connection: GithubConnection
+  readonly requests: FakeRequest[]
+  /** Make `branch` exist with head `sha`, as a push would; a pull request needs its branch pushed. */
+  readonly pushBranch: (branch: string, sha: string) => void
+  readonly addIssue: (issue: {
+    readonly title: string
+    readonly body?: string | null
+    readonly labels?: readonly string[]
+    readonly at?: string
+  }) => number
+  readonly issue: (number: number) => FakeIssue
+  readonly closeIssue: (number: number) => void
+  /** Open a pull request as a person would, outside the adapters. */
+  readonly openPullRequest: (draft: PullDraft) => number
+  readonly pullRequest: (number: number) => FakePullRequest
+  readonly merge: (number: number, commit: string) => void
+  readonly close: (number: number) => void
+  /** Set GitHub's `mergeable`: false is a conflict, null not computed yet. */
+  readonly setMergeable: (number: number, mergeable: boolean | null) => void
+  /** A pending review gets no submission time. */
+  readonly submitReview: (
+    number: number,
+    review: {
+      readonly author: FakePerson | null
+      readonly state: FakeReviewState
+      readonly body?: string
+      readonly at?: string
+    },
+  ) => number
+  /** `line: null` is an outdated comment. */
+  readonly addReviewComment: (
+    number: number,
+    comment: {
+      readonly author: FakePerson | null
+      readonly body: string
+      readonly path: string
+      readonly line: number | null
+      readonly at?: string
+    },
+  ) => number
+  readonly addComment: (
+    number: number,
+    comment: { readonly author: FakePerson | null; readonly body: string; readonly at?: string },
+  ) => number
+  /** The conversation comments of an issue or pull request, oldest first. */
+  readonly comments: (number: number) => readonly FakeComment[]
+  readonly stop: () => Promise<void>
+}
+
+/** GitHub's maximum `per_page`. */
+const MAX_PAGE_SIZE = 100
+const DEFAULT_VIEWER: FakePerson = { login: "makina-bot" }
+
+function unauthorized(): Response {
+  return jsonReply({ message: "Requires authentication" }, UNAUTHORIZED)
+}
+
+async function recorded(request: Request): Promise<FakeRequest> {
+  const url = new URL(request.url)
+  const text = await request.text()
+  let body: unknown
+  if (text !== "") {
+    body = JSON.parse(text)
+  }
+  return {
+    method: request.method,
+    path: url.pathname,
+    query: Object.fromEntries(url.searchParams),
+    body,
+    headers: new Headers(request.headers),
+  }
+}
+
+/** The answer to one request: 401 without the token or a user agent, else the repository's answer. */
+async function served(
+  request: Request,
+  options: FakeGithubOptions,
+  requests: FakeRequest[],
+  context: () => RouteContext,
+): Promise<Response> {
+  const received = await recorded(request)
+  requests.push(received)
+  const authorized = request.headers.get(AUTHORIZATION_HEADER) === `Bearer ${options.token}`
+  if (!authorized || (request.headers.get(USER_AGENT_HEADER) ?? "") === "") {
+    return unauthorized()
+  }
+  const prefix = `/repos/${options.repository}`
+  if (!received.path.startsWith(`${prefix}/`)) {
+    return notFound()
+  }
+  const path = received.path.slice(prefix.length)
+  const url = new URL(request.url)
+  return answer({ method: request.method, path, url, body: received.body }, context())
+}
+
+/** Start a loopback GitHub holding one empty repository; stop it with `stop()`. */
+function fakeGithub(options: FakeGithubOptions): Promise<FakeGithub> {
+  const store = fakeStore()
+  const requests: FakeRequest[] = []
+  let context: RouteContext | undefined
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => served(request, options, requests, () => context ?? fail()),
+  })
+  const url = `http://127.0.0.1:${server.port}`
+  const [owner = ""] = options.repository.split("/")
+  context = {
+    store,
+    site: { origin: url, repository: options.repository },
+    owner,
+    pageSize: options.pageSize ?? MAX_PAGE_SIZE,
+    viewer: options.viewer ?? DEFAULT_VIEWER,
+  }
+  return Promise.resolve({
+    url,
+    connection: { apiUrl: url, repository: options.repository, token: options.token },
+    requests,
+    ...issueControls(store),
+    ...pullControls(store),
+    ...reviewControls(store),
+    stop: () => server.stop(true),
+  })
+}
+
+/** Run `body` against a fresh fake GitHub and stop it afterwards, whatever `body` did. */
+async function withFakeGithub<T>(
+  options: FakeGithubOptions,
+  body: (github: FakeGithub) => Promise<T>,
+): Promise<T> {
+  const github = await fakeGithub(options)
+  try {
+    return await body(github)
+  } finally {
+    await github.stop()
+  }
+}
+
+function fail(): never {
+  throw new Error("the fake GitHub answered a request before it started")
+}
+
+export type { FakeGithub, FakeGithubOptions, FakeRequest }
+export { fakeGithub, withFakeGithub }

@@ -1,0 +1,154 @@
+import { expect, test } from "bun:test"
+import { errorMessage } from "../src/errorMessage.ts"
+import { PER_PAGE_KEY, STATE_REASON_KEY } from "../src/externalKeys.ts"
+import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
+import { githubSource, MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithub.ts"
+import type { WorkItem } from "../src/workSource.ts"
+import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
+import { FAST_LIMITS, rejectionOf } from "./httpServer.ts"
+
+const REPOSITORY = "octo/widgets"
+const TOKEN = "test-token"
+const LABEL = "makina"
+const HEAD = "1111111111111111111111111111111111111111"
+/** A page small enough that the issues span pages. */
+const SMALL_PAGE = 2
+/** An issue number of the repository. */
+const ISSUE = 12
+/** Fast limits with room for a long issue body in one reply. */
+const LIMITS = { ...FAST_LIMITS, maxBytes: 1_048_576 }
+
+function withGithub<T>(body: (github: FakeGithub) => Promise<T>): Promise<T> {
+  return withFakeGithub({ repository: REPOSITORY, token: TOKEN, pageSize: SMALL_PAGE }, body)
+}
+
+function sourceOf(github: FakeGithub) {
+  return githubSource(github.connection, { label: LABEL }, LIMITS)
+}
+
+function itemOf(github: FakeGithub, number: number): WorkItem {
+  return { key: String(number), title: "t", body: "", url: `${github.url}/${number}` }
+}
+
+test("items are the open labelled issues, oldest first, without pull requests", async () => {
+  await withGithub(async (github) => {
+    const first = github.addIssue({ title: "Add a widget", body: "Make it blue.", labels: [LABEL] })
+    github.addIssue({ title: "Unlabelled", labels: ["bug"] })
+    const closed = github.addIssue({ title: "Closed", labels: [LABEL] })
+    github.closeIssue(closed)
+    github.pushBranch("feature", HEAD)
+    github.openPullRequest({ branch: "feature" })
+    github.issue(github.openPullRequest({ branch: "feature" })).labels.push(LABEL)
+    const second = github.addIssue({ title: "No body", body: null, labels: [LABEL, "bug"] })
+    const items = await sourceOf(github).items()
+    expect(items).toEqual([
+      {
+        key: String(first),
+        title: "Add a widget",
+        body: "Make it blue.",
+        url: `${github.url}/${REPOSITORY}/issues/${first}`,
+      },
+      {
+        key: String(second),
+        title: "No body",
+        body: "",
+        url: `${github.url}/${REPOSITORY}/issues/${second}`,
+      },
+    ])
+    expect(github.requests[0]?.query).toEqual({
+      state: "open",
+      labels: LABEL,
+      sort: "created",
+      direction: "asc",
+      [PER_PAGE_KEY]: "100",
+    })
+  })
+})
+
+test("an item's body is cut to its cap", async () => {
+  await withGithub(async (github) => {
+    github.addIssue({
+      title: "Long",
+      body: "y".repeat(MAX_ITEM_BODY_CHARACTERS * SMALL_PAGE),
+      labels: [LABEL],
+    })
+    const [item] = await sourceOf(github).items()
+    expect(item?.body.length).toBeLessThanOrEqual(MAX_ITEM_BODY_CHARACTERS)
+    expect(item?.body).toContain("characters omitted")
+  })
+})
+
+test("comment posts one marked comment on the issue", async () => {
+  await withGithub(async (github) => {
+    const number = github.addIssue({ title: "Add a widget", labels: [LABEL] })
+    await sourceOf(github).comment(itemOf(github, number), "Planning started.")
+    expect(github.comments(number).map((comment) => comment.body)).toEqual([
+      `Planning started.\n\n${HOST_COMMENT_MARK}`,
+    ])
+  })
+})
+
+test("mark started sends nothing; mark done closes the issue as completed, and again without failing", async () => {
+  await withGithub(async (github) => {
+    const number = github.addIssue({ title: "Add a widget", labels: [LABEL] })
+    const source = sourceOf(github)
+    await source.mark(itemOf(github, number), "started")
+    expect(github.requests).toEqual([])
+    await source.mark(itemOf(github, number), "done")
+    await source.mark(itemOf(github, number), "done")
+    expect(github.issue(number).state).toBe("closed")
+    expect(github.issue(number).stateReason).toBe("completed")
+    expect(github.requests.map(({ method, path, body }) => ({ method, path, body }))).toEqual(
+      Array.from({ length: SMALL_PAGE }, () => ({
+        method: "PATCH",
+        path: `/repos/${REPOSITORY}/issues/${number}`,
+        body: { state: "closed", [STATE_REASON_KEY]: "completed" },
+      })),
+    )
+  })
+})
+
+test("reference closes the issue with GitHub's cross-repository keyword syntax", async () => {
+  await withGithub((github) => {
+    expect(sourceOf(github).reference(itemOf(github, ISSUE))).toBe(`Closes ${REPOSITORY}#${ISSUE}`)
+    expect(sourceOf(github).name).toBe("GitHub")
+    return Promise.resolve()
+  })
+})
+
+test("an item key that is not an issue number is refused and nothing is sent", async () => {
+  await withGithub(async (github) => {
+    const source = sourceOf(github)
+    const keys = ["", "0", "07", "1/../2", "12?x=1", "ABC-1"]
+    const items = keys.map((key) => ({ ...itemOf(github, 1), key }))
+    const failures = await Promise.all(
+      items.map(async (item) => [
+        errorMessage(await rejectionOf(source.comment(item, "x"), "comment")),
+        errorMessage(await rejectionOf(source.mark(item, "done"), "mark")),
+        errorMessage(
+          await rejectionOf(
+            Promise.resolve().then(() => source.reference(item)),
+            "reference",
+          ),
+        ),
+      ]),
+    )
+    expect(failures).toEqual(
+      keys.map((key) => {
+        const refusal = `refused: the GitHub issue key "${key}" is not an issue number`
+        return [refusal, refusal, refusal]
+      }),
+    )
+    expect(github.requests).toEqual([])
+  })
+})
+
+test("a label that is empty or names several labels is refused", () => {
+  const connection = { apiUrl: "https://api.github.com", repository: REPOSITORY, token: TOKEN }
+  expect(() => githubSource(connection, { label: " " })).toThrow(
+    'refused: the GitHub issue label " " must be one non-empty label without a comma',
+  )
+  expect(() => githubSource(connection, { label: "a,b" })).toThrow(
+    'refused: the GitHub issue label "a,b" must be one non-empty label without a comma',
+  )
+})

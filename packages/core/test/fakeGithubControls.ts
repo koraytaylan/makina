@@ -1,0 +1,122 @@
+/** The test API of the loopback GitHub (`fakeGithub.ts`): what a test reads and changes in its store. */
+import type { FakeGithub } from "./fakeGithub.ts"
+import { openPull } from "./fakeGithubRoutes.ts"
+import { type FakeStore, stamp, takeId, takeNumber } from "./fakeGithubState.ts"
+
+function lookup<T>(map: ReadonlyMap<number, T>, number: number, noun: string): T {
+  const found = map.get(number)
+  if (found === undefined) {
+    throw new Error(`the fake GitHub has no ${noun} ${number}`)
+  }
+  return found
+}
+
+type IssueControls = Pick<
+  FakeGithub,
+  "addIssue" | "issue" | "closeIssue" | "addComment" | "comments"
+>
+
+function issueControls(store: FakeStore): IssueControls {
+  return {
+    addIssue: (issue) => {
+      const number = takeNumber(store)
+      const createdAt = stamp(store, issue.at)
+      store.issues.set(number, {
+        number,
+        title: issue.title,
+        body: issue.body ?? null,
+        labels: [...(issue.labels ?? [])],
+        state: "open",
+        stateReason: null,
+        createdAt,
+        updatedAt: createdAt,
+        pullRequest: false,
+      })
+      return number
+    },
+    issue: (number) => lookup(store.issues, number, "issue"),
+    closeIssue: (number) => {
+      const issue = lookup(store.issues, number, "issue")
+      issue.state = "closed"
+      issue.stateReason = "completed"
+    },
+    addComment: (number, comment) => {
+      lookup(store.issues, number, "issue")
+      const at = stamp(store, comment.at)
+      const id = takeId(store)
+      const { author, body } = comment
+      store.comments.push({ id, issue: number, author, body, createdAt: at, updatedAt: at })
+      return id
+    },
+    comments: (number) => store.comments.filter((comment) => comment.issue === number),
+  }
+}
+
+type PullControls = Pick<
+  FakeGithub,
+  "pushBranch" | "openPullRequest" | "pullRequest" | "merge" | "close" | "setMergeable"
+>
+
+function pullControls(store: FakeStore): PullControls {
+  const pull = (number: number) => lookup(store.pulls, number, "pull request")
+  return {
+    pushBranch: (branch, sha) => {
+      store.branches.set(branch, sha)
+      for (const open of store.pulls.values()) {
+        if (open.branch === branch && open.state === "open") {
+          open.head = sha
+        }
+      }
+    },
+    openPullRequest: (draft) => openPull(store, draft),
+    pullRequest: pull,
+    merge: (number, commit) => {
+      Object.assign(pull(number), {
+        state: "closed",
+        merged: true,
+        mergeCommit: commit,
+        mergeable: null,
+      })
+      lookup(store.issues, number, "issue").state = "closed"
+    },
+    close: (number) => {
+      pull(number).state = "closed"
+      lookup(store.issues, number, "issue").state = "closed"
+    },
+    setMergeable: (number, mergeable) => {
+      pull(number).mergeable = mergeable
+    },
+  }
+}
+
+type ReviewControls = Pick<FakeGithub, "submitReview" | "addReviewComment">
+
+function reviewControls(store: FakeStore): ReviewControls {
+  const pull = (number: number) => lookup(store.pulls, number, "pull request")
+  return {
+    submitReview: (number, review) => {
+      pull(number)
+      let submittedAt: string | undefined
+      if (review.state !== "PENDING") {
+        submittedAt = stamp(store, review.at)
+      }
+      const id = takeId(store)
+      const { author, state } = review
+      store.reviews.push({ id, pull: number, author, state, body: review.body ?? "", submittedAt })
+      return id
+    },
+    addReviewComment: (number, comment) => {
+      pull(number)
+      const at = stamp(store, comment.at)
+      const id = takeId(store)
+      const { author, body, path, line } = comment
+      store.reviewComments.push({
+        ...{ id, pull: number, author, body, path, line },
+        ...{ createdAt: at, updatedAt: at },
+      })
+      return id
+    },
+  }
+}
+
+export { issueControls, pullControls, reviewControls }

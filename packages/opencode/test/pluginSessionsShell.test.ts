@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
 import { access } from "node:fs/promises"
 import { join } from "node:path"
+import { parseFactoryConfig } from "@makina/core/config.ts"
 import { buildDirectory } from "@makina/core/execution.ts"
 import { CARGO_TARGET_DIR_KEY, SESSION_ID_FIELD, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { finishRoleSession } from "@makina/core/roleFinish.ts"
+import { withEnv } from "@makina/core/test/env.ts"
 import { required } from "@makina/core/test/required.ts"
 import type { Gate } from "@makina/core/types.ts"
 import { unapprovedGateError } from "@makina/core/verification.ts"
@@ -73,6 +75,20 @@ test("concurrent roles at the same checkout keep distinct scratch spaces without
   expect(results[2]?.content).toBe(`${baseline.TMPDIR ?? ""}|${baseline.CARGO_TARGET_DIR ?? ""}`)
   expect(hostEnvironment().TMPDIR).toBe(baseline.TMPDIR)
   expect(hostEnvironment().CARGO_TARGET_DIR).toBe(baseline.CARGO_TARGET_DIR)
+})
+
+test("a role's shell never holds a variable the settings name for a service, while another session's shell still does", async () => {
+  const secret = "MAKINA_OPENCODE_SHELL_TEST_GITLAB_TOKEN"
+  const unrelated = "MAKINA_OPENCODE_SHELL_TEST_UNRELATED"
+  parseFactoryConfig(`[gitlab]\ntoken_env = "${secret}"\n`)
+  const h = await fixture()
+  const id = await h.spawn()
+  const probe = `printf '%s|%s' "\${${secret}-unset}" "\${${unrelated}-unset}"`
+  const [role, other] = await withEnv({ [secret]: "test-token", [unrelated]: "kept" }, () =>
+    Promise.all([h.hooks.shell(id, probe), h.hooks.shell("unrelated-session", probe)]),
+  )
+  expect(role.content).toBe("unset|kept")
+  expect(other.content).toBe("test-token|kept")
 })
 
 test("role environment registrations are visible to the child's location plugin without rewriting shell input", async () => {

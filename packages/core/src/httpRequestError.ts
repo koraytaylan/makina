@@ -1,0 +1,30 @@
+/** Why a service request did not produce a usable reply. */
+export type HttpFailureKind =
+  | "network"
+  | "timeout"
+  | "status"
+  | "redirect"
+  | "oversize"
+  | "malformed"
+  | "insecure"
+
+/**
+ * A service request that produced no usable reply. Its message names the service, the method and the
+ * URL's path, never a header, a query string or a token, and it keeps no cause, because the transport's
+ * own error carries the full URL.
+ */
+export class HttpRequestError extends Error {
+  /** The service's name as a person reads it: "GitHub", "GitLab" or "Jira". */
+  readonly service: string
+  readonly kind: HttpFailureKind
+  /** The HTTP status, for a "status" or "redirect" failure. */
+  readonly status: number | undefined
+
+  constructor(service: string, kind: HttpFailureKind, message: string, status?: number) {
+    super(message)
+    this.name = "HttpRequestError"
+    this.service = service
+    this.kind = kind
+    this.status = status
+  }
+}

@@ -1,0 +1,246 @@
+/** One attempt of a service request: the fetch under its deadline and the judgement of its response. */
+import { CONTENT_TYPE_HEADER } from "./externalKeys.ts"
+import type { HttpLimits, HttpMethod, ServiceReply, ServiceRequest } from "./httpClient.ts"
+import {
+  type BoundedBody,
+  MALFORMED,
+  MS_PER_SECOND,
+  parsedBody,
+  primaryLimitSpent,
+  readBoundedBody,
+  serviceMessage,
+  serviceWaitMs,
+} from "./httpReply.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
+import { ignoreRejection } from "./noop.ts"
+
+/** First status of the success range. */
+const FIRST_SUCCESS_STATUS = 200
+/** First status of the redirect range, which also ends the success range. */
+const FIRST_REDIRECT_STATUS = 300
+/** First status past the redirect range. */
+const FIRST_CLIENT_ERROR_STATUS = 400
+/** Forbidden: GitHub's answer when its primary rate limit is spent, among others. */
+const FORBIDDEN_STATUS = 403
+/** Too many requests: the service refused the request without acting on it. */
+const TOO_MANY_REQUESTS_STATUS = 429
+/** Bad gateway: a proxy lost the service's answer, and the service may have acted. */
+const BAD_GATEWAY_STATUS = 502
+/** Service unavailable: the service refused the request without acting on it. */
+const SERVICE_UNAVAILABLE_STATUS = 503
+/** Gateway timeout: a proxy gave up waiting on a service that may have acted. */
+const GATEWAY_TIMEOUT_STATUS = 504
+
+/** Statuses retried for an idempotent request. */
+const RETRIED_STATUSES: ReadonlySet<number> = new Set([
+  TOO_MANY_REQUESTS_STATUS,
+  BAD_GATEWAY_STATUS,
+  SERVICE_UNAVAILABLE_STATUS,
+  GATEWAY_TIMEOUT_STATUS,
+])
+
+/** Statuses that prove the service did not act, so even a non-idempotent request is retried. */
+const UNACTED_STATUSES: ReadonlySet<number> = new Set([
+  TOO_MANY_REQUESTS_STATUS,
+  SERVICE_UNAVAILABLE_STATUS,
+])
+
+/**
+ * Methods whose repetition has the effect of one request (RFC 9110, section 9.2.2). `POST` and `PATCH`
+ * are not: a retry after a timeout, a broken connection or a 502 or 504 may reach a service that already
+ * acted, and open a second pull request or post a comment twice. So they are retried only when the
+ * failure proves the service never acted: a refused connection, a 429 or 503, or GitHub's rate-limit 403.
+ */
+const IDEMPOTENT_METHODS: ReadonlySet<HttpMethod> = new Set(["GET", "PUT", "DELETE"])
+
+/** The transport error codes of a connection the service never accepted. */
+const REFUSED_CONNECTION_CODES: ReadonlySet<string> = new Set(["ECONNREFUSED", "ConnectionRefused"])
+
+/** A transport error code short and plain enough to name in a failure. */
+const PRINTABLE_ERROR_CODE = /^[A-Za-z_]{1,40}$/u
+
+/** The media type of a JSON request body. */
+const JSON_MEDIA_TYPE = "application/json"
+
+/** One failed attempt: its error, whether it may be retried and the wait the service asked for. */
+interface AttemptFailure {
+  readonly error: HttpRequestError
+  readonly retryable: boolean
+  readonly waitMs: number | undefined
+}
+
+/** What one request is, for its failures: the service, the method and the URL's path only. */
+interface RequestLabel {
+  readonly service: string
+  readonly method: HttpMethod
+  readonly path: string
+  readonly idempotent: boolean
+}
+
+function requestLabel(request: ServiceRequest, url: URL): RequestLabel {
+  return {
+    service: request.service,
+    method: request.method,
+    path: url.pathname,
+    idempotent: IDEMPOTENT_METHODS.has(request.method),
+  }
+}
+
+/** The request as a failure names it: its method and its URL's path. */
+function namedRequest(label: RequestLabel): string {
+  return `${label.method} ${label.path}`
+}
+
+function failure(
+  label: RequestLabel,
+  kind: HttpRequestError["kind"],
+  message: string,
+  retryable = false,
+): AttemptFailure {
+  return { error: new HttpRequestError(label.service, kind, message), retryable, waitMs: undefined }
+}
+
+function requestInit(request: ServiceRequest, signal: AbortSignal): RequestInit {
+  if (request.body === undefined) {
+    return { method: request.method, headers: request.headers, redirect: "manual", signal }
+  }
+  return {
+    method: request.method,
+    headers: { ...request.headers, [CONTENT_TYPE_HEADER]: JSON_MEDIA_TYPE },
+    body: JSON.stringify(request.body),
+    redirect: "manual",
+    signal,
+  }
+}
+
+/**
+ * One attempt of `request` under a deadline of `limits.timeoutMs` that covers its body read too: the 2xx
+ * reply, or the failure. The caller's abort rejects with its signal's reason instead.
+ */
+async function attemptOnce(
+  request: ServiceRequest,
+  label: RequestLabel,
+  limits: HttpLimits,
+): Promise<ServiceReply | AttemptFailure> {
+  const deadline = AbortSignal.timeout(limits.timeoutMs)
+  let signal = deadline
+  if (request.signal !== undefined) {
+    signal = AbortSignal.any([request.signal, deadline])
+  }
+  const init = requestInit(request, signal)
+  try {
+    const response = await fetch(request.url, init)
+    return await judgedResponse(request, label, limits, response)
+  } catch (error) {
+    request.signal?.throwIfAborted()
+    if (deadline.aborted) {
+      return timeoutFailure(label, limits)
+    }
+    return networkFailure(label, error)
+  }
+}
+
+function timeoutFailure(label: RequestLabel, limits: HttpLimits): AttemptFailure {
+  const seconds = limits.timeoutMs / MS_PER_SECOND
+  const message = `${label.service} did not answer ${namedRequest(label)} within ${seconds} s`
+  return failure(label, "timeout", message, label.idempotent)
+}
+
+/** A thrown transport or body-read error, named by its code alone: its message and fields hold the URL. */
+function networkFailure(label: RequestLabel, error: unknown): AttemptFailure {
+  const code = (error as { readonly code?: unknown } | null)?.code
+  const refused = typeof code === "string" && REFUSED_CONNECTION_CODES.has(code)
+  let cause = "the connection failed"
+  if (refused) {
+    cause = "the connection was refused"
+  } else if (typeof code === "string" && PRINTABLE_ERROR_CODE.test(code)) {
+    cause = `the connection failed (${code})`
+  }
+  const message = `${label.service} did not answer ${namedRequest(label)}: ${cause}`
+  return failure(label, "network", message, label.idempotent || refused)
+}
+
+async function judgedResponse(
+  request: ServiceRequest,
+  label: RequestLabel,
+  limits: HttpLimits,
+  response: Response,
+): Promise<ServiceReply | AttemptFailure> {
+  const { body: stream, status } = response
+  if (status >= FIRST_REDIRECT_STATUS && status < FIRST_CLIENT_ERROR_STATUS) {
+    if (stream !== null) {
+      ignoreRejection(stream.cancel())
+    }
+    const message = `${label.service} redirected ${namedRequest(label)} with ${status}; a redirect is never followed, so the credential never reaches another address`
+    return {
+      error: new HttpRequestError(label.service, "redirect", message, status),
+      retryable: false,
+      waitMs: undefined,
+    }
+  }
+  const body = await readBoundedBody(response, limits.maxBytes)
+  if (status < FIRST_SUCCESS_STATUS || status >= FIRST_REDIRECT_STATUS) {
+    return statusFailure(request, label, response, body)
+  }
+  return successReply(label, limits, response, body)
+}
+
+function successReply(
+  label: RequestLabel,
+  limits: HttpLimits,
+  response: Response,
+  body: BoundedBody,
+): ServiceReply | AttemptFailure {
+  if (body === "oversize") {
+    const message = `${label.service} sent a reply to ${namedRequest(label)} larger than ${limits.maxBytes} bytes`
+    return failure(label, "oversize", message)
+  }
+  const parsed = parsedBody(body)
+  if (parsed === MALFORMED) {
+    const message = `${label.service} answered ${namedRequest(label)} with a body that is not JSON`
+    return failure(label, "malformed", message)
+  }
+  return {
+    status: response.status,
+    body: parsed,
+    header: (name) => response.headers.get(name) ?? undefined,
+  }
+}
+
+/** Every value a failure must never quote: each header's value, the query and each of its values. */
+function requestSecrets(request: ServiceRequest): readonly string[] {
+  const url = new URL(request.url)
+  return [...Object.values(request.headers), url.search.slice(1), ...url.searchParams.values()]
+}
+
+function statusFailure(
+  request: ServiceRequest,
+  label: RequestLabel,
+  response: Response,
+  body: BoundedBody,
+): AttemptFailure {
+  const { status } = response
+  const rateLimited =
+    status === TOO_MANY_REQUESTS_STATUS ||
+    (status === FORBIDDEN_STATUS && primaryLimitSpent(response.headers))
+  const waitMs = serviceWaitMs(response.headers, Date.now())
+  let message = `${label.service} refused ${namedRequest(label)} with ${status}`
+  const quoted = serviceMessage(body, requestSecrets(request))
+  if (quoted !== undefined) {
+    message = `${message}: ${quoted}`
+  }
+  if (waitMs !== undefined) {
+    const next = new Date(Date.now() + waitMs).toISOString()
+    message = `${message}; ${label.service} allows the next request at ${next}`
+  }
+  const retried = rateLimited || RETRIED_STATUSES.has(status)
+  const unacted = rateLimited || UNACTED_STATUSES.has(status)
+  return {
+    error: new HttpRequestError(label.service, "status", message, status),
+    retryable: retried && (label.idempotent || unacted),
+    waitMs,
+  }
+}
+
+export type { AttemptFailure, RequestLabel }
+export { attemptOnce, namedRequest, requestLabel }

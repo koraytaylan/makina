@@ -1,0 +1,280 @@
+/**
+ * The in-memory repository behind the loopback GitHub (`fakeGithub.ts`): issues and pull requests in
+ * one number space, reviews, review comments and conversation comments, a clock, and each one's JSON
+ * as GitHub's REST API writes it.
+ */
+import {
+  AUTHOR_ASSOCIATION_KEY,
+  CREATED_AT_KEY,
+  HTML_URL_KEY,
+  MERGE_COMMIT_SHA_KEY,
+  PULL_REQUEST_KEY,
+  STATE_REASON_KEY,
+  SUBMITTED_AT_KEY,
+  UPDATED_AT_KEY,
+} from "../src/externalKeys.ts"
+
+/** GitHub's `author_association` values. */
+type FakeAssociation =
+  | "OWNER"
+  | "MEMBER"
+  | "COLLABORATOR"
+  | "CONTRIBUTOR"
+  | "FIRST_TIMER"
+  | "FIRST_TIME_CONTRIBUTOR"
+  | "MANNEQUIN"
+  | "NONE"
+
+/** An account; `null` in its place is a deleted account (GitHub's `user: null`). */
+interface FakePerson {
+  readonly login: string
+  /** Default `MEMBER`. */
+  readonly association?: FakeAssociation
+  readonly bot?: boolean
+}
+
+type FakeReviewState = "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING"
+
+interface FakeIssue {
+  readonly number: number
+  title: string
+  body: string | null
+  labels: string[]
+  state: "open" | "closed"
+  stateReason: string | null
+  readonly createdAt: string
+  updatedAt: string
+  /** Set on the issue entry of a pull request. */
+  readonly pullRequest: boolean
+}
+
+interface FakePullRequest {
+  readonly number: number
+  title: string
+  body: string
+  readonly branch: string
+  readonly base: string
+  head: string
+  readonly draft: boolean
+  state: "open" | "closed"
+  merged: boolean
+  mergeCommit: string | null
+  /** GitHub's `mergeable`: null until computed. */
+  mergeable: boolean | null
+  readonly createdAt: string
+}
+
+interface FakeReview {
+  readonly id: number
+  readonly pull: number
+  readonly author: FakePerson | null
+  readonly state: FakeReviewState
+  readonly body: string
+  /** Undefined for a pending review. */
+  readonly submittedAt: string | undefined
+}
+
+interface FakeReviewComment {
+  readonly id: number
+  readonly pull: number
+  readonly author: FakePerson | null
+  readonly body: string
+  readonly path: string
+  /** Null for an outdated comment. */
+  readonly line: number | null
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+interface FakeComment {
+  readonly id: number
+  /** The issue or pull request number. */
+  readonly issue: number
+  readonly author: FakePerson | null
+  readonly body: string
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+/** The first time the clock gives: 2026-01-01T00:00:00Z. */
+const CLOCK_START_MS = Date.parse("2026-01-01T00:00:00Z")
+/** Each event the clock stamps is this much later than the previous one. */
+const CLOCK_STEP_MS = 60_000
+/** The milliseconds `toISOString` writes, which GitHub's times leave out. */
+const MILLISECONDS = /\.\d{3}Z$/u
+
+/** Everything the fake repository holds, mutable by the fake's handlers and its test API. */
+interface FakeStore {
+  readonly issues: Map<number, FakeIssue>
+  readonly pulls: Map<number, FakePullRequest>
+  readonly reviews: FakeReview[]
+  readonly reviewComments: FakeReviewComment[]
+  readonly comments: FakeComment[]
+  /** Branch name to head commit, for the branches the repository has. */
+  readonly branches: Map<string, string>
+  /** The next issue or pull request number. */
+  nextNumber: number
+  /** The next review or comment id. */
+  nextId: number
+  /** Events stamped so far. */
+  ticks: number
+}
+
+function fakeStore(): FakeStore {
+  return {
+    issues: new Map(),
+    pulls: new Map(),
+    reviews: [],
+    reviewComments: [],
+    comments: [],
+    branches: new Map(),
+    nextNumber: 1,
+    nextId: 1,
+    ticks: 0,
+  }
+}
+
+/** `at` when given, else the clock's next time, one step after the previous. */
+function stamp(store: FakeStore, at?: string): string {
+  if (at !== undefined) {
+    return at
+  }
+  const time = new Date(CLOCK_START_MS + store.ticks * CLOCK_STEP_MS).toISOString()
+  store.ticks += 1
+  return time.replace(MILLISECONDS, () => "Z")
+}
+
+function takeNumber(store: FakeStore): number {
+  const number = store.nextNumber
+  store.nextNumber += 1
+  return number
+}
+
+function takeId(store: FakeStore): number {
+  const id = store.nextId
+  store.nextId += 1
+  return id
+}
+
+function userJson(author: FakePerson | null): Record<string, unknown> {
+  if (author === null) {
+    return { user: null, [AUTHOR_ASSOCIATION_KEY]: "NONE" }
+  }
+  let type = "User"
+  if (author.bot === true) {
+    type = "Bot"
+  }
+  return {
+    user: { login: author.login, type },
+    [AUTHOR_ASSOCIATION_KEY]: author.association ?? "MEMBER",
+  }
+}
+
+/** The web address of an issue or pull request on the fake's site. */
+interface WebSite {
+  readonly origin: string
+  readonly repository: string
+}
+
+function issueJson(issue: FakeIssue, site: WebSite): Record<string, unknown> {
+  let json: Record<string, unknown> = {
+    number: issue.number,
+    title: issue.title,
+    body: issue.body,
+    state: issue.state,
+    [STATE_REASON_KEY]: issue.stateReason,
+    labels: issue.labels.map((name) => ({ name })),
+    [HTML_URL_KEY]: `${site.origin}/${site.repository}/issues/${issue.number}`,
+    [CREATED_AT_KEY]: issue.createdAt,
+    [UPDATED_AT_KEY]: issue.updatedAt,
+  }
+  if (issue.pullRequest) {
+    json = { ...json, [PULL_REQUEST_KEY]: { url: `${site.origin}/pulls/${issue.number}` } }
+  }
+  return json
+}
+
+/** A pull request as the listing writes it, without its merge fields. */
+function listedPullJson(pull: FakePullRequest, site: WebSite): Record<string, unknown> {
+  const [owner] = site.repository.split("/")
+  return {
+    number: pull.number,
+    title: pull.title,
+    body: pull.body,
+    state: pull.state,
+    draft: pull.draft,
+    head: { ref: pull.branch, sha: pull.head, label: `${owner}:${pull.branch}` },
+    base: { ref: pull.base },
+    [HTML_URL_KEY]: `${site.origin}/${site.repository}/pull/${pull.number}`,
+    [CREATED_AT_KEY]: pull.createdAt,
+  }
+}
+
+function pullJson(pull: FakePullRequest, site: WebSite): Record<string, unknown> {
+  return {
+    ...listedPullJson(pull, site),
+    merged: pull.merged,
+    mergeable: pull.mergeable,
+    [MERGE_COMMIT_SHA_KEY]: pull.mergeCommit,
+  }
+}
+
+function reviewJson(review: FakeReview): Record<string, unknown> {
+  let json: Record<string, unknown> = {
+    id: review.id,
+    ...userJson(review.author),
+    body: review.body,
+    state: review.state,
+  }
+  if (review.submittedAt !== undefined) {
+    json = { ...json, [SUBMITTED_AT_KEY]: review.submittedAt }
+  }
+  return json
+}
+
+function reviewCommentJson(comment: FakeReviewComment): Record<string, unknown> {
+  return {
+    id: comment.id,
+    ...userJson(comment.author),
+    body: comment.body,
+    path: comment.path,
+    line: comment.line,
+    [CREATED_AT_KEY]: comment.createdAt,
+    [UPDATED_AT_KEY]: comment.updatedAt,
+  }
+}
+
+function commentJson(comment: FakeComment): Record<string, unknown> {
+  return {
+    id: comment.id,
+    ...userJson(comment.author),
+    body: comment.body,
+    [CREATED_AT_KEY]: comment.createdAt,
+    [UPDATED_AT_KEY]: comment.updatedAt,
+  }
+}
+
+export type {
+  FakeAssociation,
+  FakeComment,
+  FakeIssue,
+  FakePerson,
+  FakePullRequest,
+  FakeReview,
+  FakeReviewComment,
+  FakeReviewState,
+  FakeStore,
+  WebSite,
+}
+export {
+  commentJson,
+  fakeStore,
+  issueJson,
+  listedPullJson,
+  pullJson,
+  reviewCommentJson,
+  reviewJson,
+  stamp,
+  takeId,
+  takeNumber,
+}

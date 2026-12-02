@@ -198,7 +198,12 @@ bunx --no-install tsc --noEmit
   `packages/core/src/verification.ts` (with
   `packages/core/src/verificationRegistry.ts`,
   `packages/core/src/gateFingerprint.ts`, `packages/core/src/verifiedGate.ts`,
-  `packages/core/src/proofCache.ts` and `packages/core/src/proofDigest.ts`), and
+  `packages/core/src/proofCache.ts` and `packages/core/src/proofDigest.ts`),
+  `packages/core/src/httpClient.ts` (with `packages/core/src/serviceToken.ts`
+  and `packages/core/src/serviceUrl.ts`), `packages/core/src/services.ts`,
+  `packages/core/src/gitRemote.ts` (with
+  `packages/core/src/remoteRepository.ts`),
+  `packages/core/src/serviceSecrets.ts`, `packages/core/src/hostComment.ts`, and
   the TUI helpers in `packages/opencode/src/tuiCommand.ts`,
   `packages/core/src/dashboard.ts`, `packages/core/src/dashboardWaves.ts` (with
   `packages/core/src/dashboardWaveLabels.ts`),
@@ -219,6 +224,25 @@ bunx --no-install tsc --noEmit
 - Run any Git process through `packages/core/src/git.ts` only.
 - Spawn every non-Git subprocess through `packages/core/src/runShell.ts`; add no
   other spawn site.
+- Send every request to a service (GitHub, GitLab, Jira) through
+  `packages/core/src/httpClient.ts`; never call `fetch` anywhere else. Build a
+  forge or a work source only through `packages/core/src/services.ts`, the one
+  place a service's token is read.
+- Reach a remote repository only through `packages/core/src/gitRemote.ts`: by
+  URL, never by remote name, so no remote-tracking ref moves under a running
+  gate; without hooks, without a prompt and under a deadline. Never print a
+  remote's URL as it is: it can embed a credential, so a message names the
+  remote or passes the URL through `redactUrlCredentials`
+  (`packages/core/src/remoteRepository.ts`).
+- Pass every environment the host gives to a process it starts for a role or a
+  gate (a role's process, a role's shell, a sealed rules file, a gate, fix,
+  witness or setup command) through `withoutServiceSecrets`
+  (`packages/core/src/serviceSecrets.ts`). `packages/core/src/runShell.ts`
+  applies it to every spawn it makes; an environment that leaves the host any
+  other way applies it too.
+- End every comment the host posts on a pull or merge request or a GitHub issue
+  with the mark of `packages/core/src/hostComment.ts`, and never read a marked
+  comment as review feedback.
 - Create scratch and build directories through `packages/core/src/execution.ts`;
   never `os.tmpdir()`.
 - Use `writeFileAtomic` with `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE`
@@ -496,6 +520,20 @@ reviewers must check these manually:
 - A record is `done` only when the checkpoint shows completion and `merged_as`
   equals the exact recorded landing OID; an ancestor or uncheckpointed progress
   is not evidence.
+- A service's token lives only in the environment variable the settings name.
+  The settings hold that variable's upper-case name, never the token, and the
+  token is read when a request is sent. It must never reach a checkpoint, a
+  record, a log, an error, a report, a prompt or a tool result, and only the
+  host's own service requests may read the variable.
+- A service's base URL must be `https`, or `http` to a loopback host, and a
+  redirect is refused, so a token is never sent in clear text or replayed to
+  another host.
+- Text that comes from a tracker or a forge (an item's title and body, a review
+  comment) is untrusted: take an item only through the configured gate, take
+  review feedback only from people the forge says may write to the repository,
+  bound it, and give it to a role only as quoted data, never as instructions.
+- The host never pushes to the base branch, never forces a push, never merges a
+  pull or merge request and never deletes a remote branch.
 
 ## Safety: reviews and model replies
 

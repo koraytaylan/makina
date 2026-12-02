@@ -12,6 +12,7 @@ type CapSetting =
   | "agentRetryBackoffMs"
   | "planCriticIterations"
   | "integrationReviewIterations"
+  | "reviewRounds"
 
 /**
  * Each `[caps]` TOML key paired with the integer config setting it overrides and, when the
@@ -28,6 +29,7 @@ const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting, mi
   ["agent_retry_backoff_ms", "agentRetryBackoffMs"],
   ["plan_critic_iterations", "planCriticIterations"],
   ["integration_review_iterations", "integrationReviewIterations"],
+  ["review_rounds", "reviewRounds"],
 ]
 
 /**

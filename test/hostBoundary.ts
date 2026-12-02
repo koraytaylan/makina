@@ -2,6 +2,8 @@ import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { compareCodeUnits } from "@makina/core/compare.ts"
+import { shellQuote } from "@makina/core/execution.ts"
+import { sh } from "@makina/core/test/execution.ts"
 
 const PACKAGE_MANIFEST = "package.json"
 /** A trailing `*` in a tsconfig `paths` key or a workspace pattern, which spans every subpath. */
@@ -209,4 +211,22 @@ export function groupIncludes(group: HostGroup): string[] {
 /** The Biome includes of core outside its source: the rest of its package. */
 export function coreRestIncludes(boundary: CoreBoundary): string[] {
   return [`${dirname(boundary.source)}/**`, `!${boundary.source}/**`]
+}
+
+/**
+ * Type-check core under `root` with its file list and resolution trace, and answer the check's exit
+ * code with the trace's kept lines: those opening and closing one resolution, the listed files and
+ * the errors. The trace goes through `file`, never the pipe: even filtered, it grows with every core
+ * module and outgrew the pipe's cap.
+ */
+export async function coreTypeTrace(
+  root: string,
+  file: string,
+): Promise<{ code: number; lines: string[] }> {
+  const kept = "^(========|/)|error TS"
+  const { code } = await sh(
+    root,
+    `set -o pipefail; bunx --no-install tsc --noEmit --listFiles --traceResolution -p ${CORE_TSCONFIG} | grep -E '${kept}' > ${shellQuote(file)}`,
+  )
+  return { code, lines: (await readFile(file, "utf8")).split("\n") }
 }

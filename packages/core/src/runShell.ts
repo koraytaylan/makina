@@ -18,6 +18,7 @@ import {
   type StopReason,
   shellResult,
 } from "./runShellResult.ts"
+import { withoutServiceSecrets } from "./serviceSecrets.ts"
 
 const DEFAULT_GATE_TIMEOUT_MS = 3_600_000
 const MAX_GATE_TIMEOUT_MS = 2_147_483_647
@@ -56,8 +57,8 @@ const ESCAPED_DESCENDANT_DIAGNOSTIC =
  * and settles with a diagnostic naming the escaped descendant. Once Bash has exited,
  * its status is final: the deadline is disarmed and the reaped group is never
  * signalled again. Inherited Git repository, index and pathspec overrides are
- * removed, so Git inside the gate acts on `workdir`. Scratch space is always
- * cleaned up.
+ * removed, so Git inside the gate acts on `workdir`, and so are the variables the settings
+ * name for a service's token or account. Scratch space is always cleaned up.
  */
 function runShell(
   workdir: string,
@@ -108,8 +109,9 @@ async function runShellWith(
 /**
  * Start a role's headless process in its own process group, with piped stdin and stdout
  * for a caller that drives its stream protocol. `env` is the caller's complete role environment;
- * inherited Git repository overrides are still removed. The caller owns the protocol, the group
- * reaping and the exit, and a synchronous spawn refusal throws to that caller.
+ * inherited Git repository overrides and the service secret variables are still removed. The
+ * caller owns the protocol, the group reaping and the exit, and a synchronous spawn refusal
+ * throws to that caller.
  */
 function spawnRoleProcess(
   executable: string,
@@ -120,7 +122,7 @@ function spawnRoleProcess(
     cwd: options.cwd,
     detached: true,
     stdio: ["pipe", "pipe", "pipe"],
-    env: withoutGitOverrides(options.env),
+    env: withoutGitOverrides(withoutServiceSecrets(options.env)),
   })
 }
 
@@ -210,7 +212,8 @@ function executeShell(
 /**
  * Start Bash in its own process group. Inherited repository, index and pathspec
  * overrides are removed, since they would redirect any Git the gate runs away from
- * `workdir`, beyond what checkout snapshots can observe.
+ * `workdir`, beyond what checkout snapshots can observe. The variables the settings name for a
+ * service's token or account are removed too, so no gate command can read them.
  */
 function spawnGate(
   workdir: string,
@@ -221,7 +224,7 @@ function spawnGate(
     cwd: workdir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...gitOverrideFreeEnvironment(), ...variables },
+    env: withoutServiceSecrets({ ...gitOverrideFreeEnvironment(), ...variables }),
   })
 }
 

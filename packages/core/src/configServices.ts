@@ -1,0 +1,139 @@
+import { environmentName, refuseUnknownKeys, serviceUrl, tableValue } from "./configTable.ts"
+import {
+  type FactoryConfig,
+  type GithubSettings,
+  type GitlabSettings,
+  JIRA_DEPLOYMENTS,
+  type JiraSettings,
+} from "./types.ts"
+
+/** The keys each service table takes, in the order the refusal lists them. */
+const GITHUB_KEYS = ["token_env", "api_url", "repository"] as const
+const GITLAB_KEYS = ["token_env", "api_url", "project"] as const
+const JIRA_KEYS = ["site", "deployment", "email_env", "token_env"] as const
+
+/** Where GitHub's API is when the file names no other, as GitHub Enterprise would. */
+const DEFAULT_GITHUB_API_URL = "https://api.github.com"
+
+/** Where GitLab's API is when the file names no other, as a self-managed GitLab would. */
+const DEFAULT_GITLAB_API_URL = "https://gitlab.com/api/v4"
+
+/** A GitHub repository: an owner and a name, with no whitespace. */
+const GITHUB_REPOSITORY = /^[^/\s]+\/[^/\s]+$/u
+
+/** A GitLab project: a path of a group, any subgroups and a name, with no whitespace. */
+const GITLAB_PROJECT = /^[^/\s]+(?:\/[^/\s]+)+$/u
+
+/** Read `[github]`, `[gitlab]` and `[jira]` into `config`, each when the file has it. */
+function applyServices(raw: Record<string, unknown>, config: FactoryConfig): void {
+  const github = parseGithub(raw.github)
+  if (github !== undefined) {
+    config.github = github
+  }
+  const gitlab = parseGitlab(raw.gitlab)
+  if (gitlab !== undefined) {
+    config.gitlab = gitlab
+  }
+  const jira = parseJira(raw.jira)
+  if (jira !== undefined) {
+    config.jira = jira
+  }
+}
+
+function parseGithub(value: unknown): GithubSettings | undefined {
+  const table = tableValue(value, "github")
+  if (table === undefined) {
+    return undefined
+  }
+  refuseUnknownKeys(table, "github", GITHUB_KEYS)
+  const settings: GithubSettings = {
+    tokenEnv: environmentName(table.token_env, "github.token_env", "token"),
+    apiUrl: serviceUrl(table.api_url, "github.api_url", DEFAULT_GITHUB_API_URL),
+  }
+  if (table.repository !== undefined) {
+    settings.repository = shapedPath(
+      table.repository,
+      GITHUB_REPOSITORY,
+      "github.repository must be owner/name",
+    )
+  }
+  return settings
+}
+
+function parseGitlab(value: unknown): GitlabSettings | undefined {
+  const table = tableValue(value, "gitlab")
+  if (table === undefined) {
+    return undefined
+  }
+  refuseUnknownKeys(table, "gitlab", GITLAB_KEYS)
+  const settings: GitlabSettings = {
+    tokenEnv: environmentName(table.token_env, "gitlab.token_env", "token"),
+    apiUrl: serviceUrl(table.api_url, "gitlab.api_url", DEFAULT_GITLAB_API_URL),
+  }
+  if (table.project !== undefined) {
+    settings.project = shapedPath(
+      table.project,
+      GITLAB_PROJECT,
+      "gitlab.project must be a path of two or more names, such as group/name",
+    )
+  }
+  return settings
+}
+
+function parseJira(value: unknown): JiraSettings | undefined {
+  const table = tableValue(value, "jira")
+  if (table === undefined) {
+    return undefined
+  }
+  refuseUnknownKeys(table, "jira", JIRA_KEYS)
+  const deployment = jiraDeployment(table.deployment)
+  const settings: JiraSettings = {
+    site: serviceUrl(table.site, "jira.site"),
+    deployment,
+    tokenEnv: environmentName(table.token_env, "jira.token_env", "token"),
+  }
+  const emailEnv = jiraEmailEnv(table.email_env, deployment)
+  if (emailEnv !== undefined) {
+    settings.emailEnv = emailEnv
+  }
+  return settings
+}
+
+function jiraDeployment(value: unknown): JiraSettings["deployment"] {
+  if (value === undefined) {
+    return "cloud"
+  }
+  const deployment = JIRA_DEPLOYMENTS.find((candidate) => candidate === value)
+  if (deployment === undefined) {
+    throw new Error("factory.toml: jira.deployment must be 'cloud' or 'datacenter'")
+  }
+  return deployment
+}
+
+/**
+ * The variable that holds the account's email: Jira Cloud signs in with it and the token, and Data
+ * Center takes the token alone, so a name given there would be silently ignored and is refused.
+ */
+function jiraEmailEnv(value: unknown, deployment: JiraSettings["deployment"]): string | undefined {
+  if (deployment === "datacenter") {
+    if (value !== undefined) {
+      throw new Error(
+        "factory.toml: jira.email_env is not used when jira.deployment is 'datacenter'; remove it",
+      )
+    }
+    return undefined
+  }
+  if (value === undefined) {
+    throw new Error("factory.toml: jira.email_env is required when jira.deployment is 'cloud'")
+  }
+  return environmentName(value, "jira.email_env", "address")
+}
+
+function shapedPath(value: unknown, shape: RegExp, refusal: string): string {
+  if (typeof value !== "string" || !shape.test(value)) {
+    throw new Error(`factory.toml: ${refusal}`)
+  }
+  return value
+}
+
+export { applyServices }

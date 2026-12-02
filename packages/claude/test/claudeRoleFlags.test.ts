@@ -2,12 +2,14 @@ import { expect, test } from "bun:test"
 import { readdirSync, realpathSync, symlinkSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
+import { parseFactoryConfig } from "@makina/core/config.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { PLUGIN_CODE_ROOT } from "@makina/core/roleCheckoutOnly.ts"
+import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { LOOPBACK_HOST } from "../src/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/roleContract.ts"
-import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES } from "../src/roleRules.ts"
+import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES, parseRoleRulesFile } from "../src/roleRules.ts"
 import { canonicalRolePath, roleFlags } from "../src/roleSettings.ts"
 import { TOKEN } from "./claudeRoleHarness.ts"
 
@@ -145,4 +147,20 @@ test("role settings name no plugin folders, so neither the user's folders nor ma
   expect((settings as { env?: Record<string, string> }).env).toEqual({
     [CLAUDE_CODE_PLUGIN_DIRS_KEY]: "",
   })
+})
+
+test("the rules file seals a shell environment without the variables the settings name for a service", async () => {
+  const secret = "MAKINA_ROLE_FLAGS_TEST_JIRA_TOKEN"
+  const email = "MAKINA_ROLE_FLAGS_TEST_JIRA_EMAIL"
+  const unrelated = "MAKINA_ROLE_FLAGS_TEST_UNRELATED"
+  parseFactoryConfig(
+    `[jira]\nsite = "https://jira.example.test"\nemail_env = "${email}"\ntoken_env = "${secret}"\n`,
+  )
+  const { environment } = await withEnv(
+    { [secret]: "test-token", [email]: "someone@example.test", [unrelated]: "kept" },
+    () => Promise.resolve(parseRoleRulesFile(roleFlags(spec([])).rulesFile)),
+  )
+  expect(Object.keys(environment)).not.toContain(secret)
+  expect(Object.keys(environment)).not.toContain(email)
+  expect(environment[unrelated]).toBe("kept")
 })

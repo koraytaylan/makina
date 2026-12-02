@@ -1250,7 +1250,11 @@ previously committed copy without changing its working content, while a resume
 skips that migration so it never moves the saved base (landing performs it
 afterward). Unknown keys — obsolete keys left by an older schema — are ignored
 so existing files survive schema changes; zero caps, empty gate arrays, and
-empty gate names/commands fail closed, exactly as in Makina.
+empty gate names/commands fail closed, exactly as in Makina. The exception is
+the newer tables of services, sources, delivery and watching (`[github]`,
+`[gitlab]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`): an unknown key in
+one of them is refused, naming the keys the table takes, so a misspelt key never
+leaves a setting silently unset.
 
 Use `/makina-architect-model`, `/makina-developer-model`, or `/makina-reviewer-model`
 in the TUI to set that role's override interactively;
@@ -1283,6 +1287,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | the passes a repair may spend: its architect passes and its independent review passes are each capped at this many; main-chat planning's high-level integration review treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
+| `caps.review_rounds` | `5` | feedback rounds one delivered request may spend, answering what its reviewers asked for, before the run stops and waits for a person; at least `1` |
 | `[[gates]]` | one `true`/`true` | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree once on the completed plan checkout, before landing |
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
@@ -1293,6 +1298,52 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
 | `models.reviewer` | main chat's model | subagent model for independent task review rounds and planning reviews |
 | `models.architect` | main chat's model | subagent model for task consultations, takeover and repair architects |
+| `[github]` | absent | how makina reaches GitHub; needed by a GitHub source or GitHub delivery |
+| `github.token_env` | required | the upper-case name of the environment variable that holds the token (never the token itself) |
+| `github.api_url` | `"https://api.github.com"` | the API's address; for GitHub Enterprise, `https://host/api/v3`; stored without a trailing slash |
+| `github.repository` | read from the remote | `owner/name` |
+| `[gitlab]` | absent | how makina reaches GitLab; needed by GitLab delivery |
+| `gitlab.token_env` | required | the upper-case name of the environment variable that holds the token (never the token itself) |
+| `gitlab.api_url` | `"https://gitlab.com/api/v4"` | the API's address; stored without a trailing slash |
+| `gitlab.project` | read from the remote | the project's path, two or more names such as `group/subgroup/name` |
+| `[jira]` | absent | how makina reaches Jira; needed by a Jira source |
+| `jira.site` | required | the site's address, such as `https://example.atlassian.net`; stored without a trailing slash |
+| `jira.deployment` | `"cloud"` | `cloud` or `datacenter` |
+| `jira.email_env` | required on `cloud`, refused on `datacenter` | the upper-case name of the environment variable that holds the account's email address |
+| `jira.token_env` | required | the upper-case name of the environment variable that holds the API token (never the token itself) |
+| `[source]` | absent (the plan records themselves) | where objectives come from when not from the chat |
+| `source.kind` | required in the table | `plans` (the default, spelt out), `github` or `jira`; `github` and `jira` need their service table |
+| `source.approve` | required for `github` and `jira`, no default | `manual`: each planned item waits until a person runs `/makina-approve`; `automatic`: the reviewed planning branch is approved in code |
+| `source.label` | `"makina"` | `github` only: open issues with this label are taken; not empty, and no comma |
+| `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty |
+| `source.started`, `source.done` | absent | `jira` only: the names of the transitions applied when work starts and when it lands; not empty |
+| `[delivery]` | absent (a local landing) | how a finished plan is delivered |
+| `delivery.kind` | required in the table | `local` (the default, spelt out) or `pull_request` |
+| `delivery.forge` | read from the remote's host | `pull_request` only: `github` or `gitlab`; the matching service table must exist, and when no forge is named at least one of `[github]` and `[gitlab]` must |
+| `delivery.remote` | `"origin"` | `pull_request` only: the Git remote the request's branch goes to; not empty, no whitespace, not starting with `-` |
+| `delivery.draft` | `false` | `pull_request` only: open the request as a draft |
+| `watch.poll_seconds` | `60` | seconds continuous mode waits between looks when it has nothing to do; `15` to `3600` |
+
+The tables of services, sources, delivery and watching are file-only, like
+`[caps]`: `/makina-config` and the `makina_config` tool do not edit them, and
+editing the three keys they own leaves these tables byte for byte as written.
+A token is never written in the file: the settings name the environment
+variable that holds it, a value that is not a variable name is refused (the
+refusal does not repeat it), and a token is read from the environment when a
+request is sent. Every variable named in `token_env` or `email_env` is removed
+from the environment of every role (its process and its shell) and of every
+gate, fix, witness and setup command, so a gate that needs a token of its own
+must read it from a variable these settings do not name. An address (`api_url`,
+`site`) must be `https`, except for a loopback host, so a token never crosses a
+network in clear text. `source.kind =
+"plans"` and `delivery.kind = "local"` are the defaults spelt out and change
+nothing.
+
+`source.approve = "automatic"` together with local delivery leaves no human
+review before code lands on the base branch: the plan is approved by code, the
+run is accepted by its own reviewers, and nothing waits for a person. With
+`delivery.kind = "pull_request"` the request itself is still reviewed by a
+person before it merges.
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —

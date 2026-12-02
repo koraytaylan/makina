@@ -3,7 +3,7 @@ import { copyFile, mkdir, realpath, stat, symlink, writeFile } from "node:fs/pro
 import { isBuiltin } from "node:module"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { compareCodeUnits } from "@makina/core/compare.ts"
-import { scratchDirectories, sh } from "@makina/core/test/execution.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { ENTRY_MODULES } from "../scripts/pluginEntries.ts"
 import {
   BIOME_CONFIG,
@@ -14,6 +14,7 @@ import {
   coreBoundary,
   corePackage,
   coreRestIncludes,
+  coreTypeTrace,
   DEPENDENCY_GLOB,
   directoryGlob,
   forbiddenImports,
@@ -47,8 +48,6 @@ const ENTRY_EXPORTS = [".", "./tui"]
 const ENTRY_EXPORT = "."
 /** Type declaration files, the only installed files core may resolve. */
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u
-/** The `--traceResolution` lines opening and closing one resolution, `--listFiles` paths and errors. */
-const TRACE_KEPT_LINES = "^(========|/)|error TS"
 /** The containing file is the `container` capture. */
 const TRACE_OPENED =
   /^======== Resolving (?:module|type reference directive) '(?<module>.+?)'(?: from|, containing file) '(?<container>.+?)'/u
@@ -94,12 +93,7 @@ async function coreTypeCheck(root: string): Promise<CoreTypeCheck> {
   // tsc names every file by its resolved path, even through a linked node_modules.
   const source = join(await realpath(root), boundary.source)
   const dependencies = (await realpath(join(root, DEPENDENCY_DIRECTORY))) + sep
-  // Keep only the trace's block delimiters, listed files and errors, so the output stays far below the pipe cap.
-  const { code, output } = await sh(
-    root,
-    `set -o pipefail; bunx --no-install tsc --noEmit --listFiles --traceResolution -p ${CORE_TSCONFIG} | grep -E '${TRACE_KEPT_LINES}'`,
-  )
-  const lines = output.split("\n")
+  const { code, lines } = await coreTypeTrace(root, join(await scratchDirectory(), "trace.txt"))
   const isCoreModule = (path: string) =>
     path.startsWith(source + sep) && path.endsWith(CORE_MODULE_EXTENSION)
   const isInstalledDeclaration = (path: string) =>

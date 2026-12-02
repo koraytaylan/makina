@@ -1,0 +1,153 @@
+/**
+ * The issues a JQL query selects, read page by page. Jira Cloud serves only the enhanced search
+ * (`GET /rest/api/2/search/jql`, paged by `nextPageToken`): the offset-paged `/rest/api/2/search` was
+ * removed from Cloud in 2025. Jira Data Center serves the offset-paged `/rest/api/2/search` (`startAt`,
+ * `total`) and has no enhanced search.
+ */
+import { excerpt } from "./excerpt.ts"
+import { type ServiceReply, type ServiceRequest, servicePages } from "./httpClient.ts"
+import {
+  apiUrl,
+  isIssueKey,
+  type JiraContext,
+  jiraRequest,
+  listOf,
+  recordOf,
+  replyFailure,
+  textOf,
+} from "./jiraApi.ts"
+import { isNonNegativeSafeInteger } from "./record.ts"
+import type { WorkItem } from "./workSource.ts"
+
+/** Issues asked for per page: the default page size of both searches, which each deployment serves whole. */
+const SEARCH_PAGE_SIZE = 50
+/** Cap on an issue's description as an item's body. */
+const MAX_JIRA_BODY_CHARACTERS = 20_000
+/** The only fields the listing reads; the key comes with every issue. */
+const SEARCH_FIELDS = "summary,description"
+/** The ordering a query without its own gets, so the oldest issue comes first. */
+const OLDEST_FIRST = "ORDER BY created ASC"
+
+const SEARCH_OPERATION = "the issue search"
+const CLOUD_SEARCH_PATH = "/search/jql"
+const DATACENTER_SEARCH_PATH = "/search"
+
+/** An `ORDER BY` clause, its words in any case and separated by any whitespace. */
+const ORDER_BY_CLAUSE = /\border\s+by\b/iu
+/** A JQL string in double or single quotes, a backslash escaping the next character. */
+const QUOTED_STRING = /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?/gsu
+
+/** Whether `jql` has an `ORDER BY` clause of its own: the words outside every quoted string. */
+function hasOwnOrdering(jql: string): boolean {
+  return ORDER_BY_CLAUSE.test(jql.replace(QUOTED_STRING, () => " "))
+}
+
+/** `jql` as sent: as written when it orders its issues, else with OLDEST_FIRST appended. */
+function orderedQuery(jql: string): string {
+  if (hasOwnOrdering(jql)) {
+    return jql
+  }
+  return `${jql.trim()} ${OLDEST_FIRST}`
+}
+
+/** The page after `reply` on Cloud: its `nextPageToken`, absent on the last page. */
+function cloudNextPage(reply: ServiceReply, request: ServiceRequest): ServiceRequest | undefined {
+  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
+  const token = page.nextPageToken
+  if (token === undefined || token === null) {
+    return undefined
+  }
+  const url = new URL(request.url)
+  url.searchParams.set("nextPageToken", textOf(token, SEARCH_OPERATION, "nextPageToken"))
+  return { ...request, url: url.href }
+}
+
+/** The page after `reply` on Data Center: the next offset, until `startAt` plus the page reaches `total`. */
+function datacenterNextPage(
+  reply: ServiceReply,
+  request: ServiceRequest,
+): ServiceRequest | undefined {
+  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
+  const { startAt, total } = page
+  if (!(isNonNegativeSafeInteger(startAt) && isNonNegativeSafeInteger(total))) {
+    throw replyFailure(SEARCH_OPERATION, "startAt and total", "whole numbers")
+  }
+  const read = listOf(page.issues, SEARCH_OPERATION, "issues").length
+  const next = startAt + read
+  if (read === 0 || next >= total) {
+    return undefined
+  }
+  const url = new URL(request.url)
+  url.searchParams.set("startAt", String(next))
+  return { ...request, url: url.href }
+}
+
+/** The description as a body: empty when absent or null, cut to MAX_JIRA_BODY_CHARACTERS. */
+function issueBody(description: unknown, field: string): string {
+  if (description === undefined || description === null) {
+    return ""
+  }
+  return excerpt(textOf(description, SEARCH_OPERATION, field), MAX_JIRA_BODY_CHARACTERS)
+}
+
+/** The work item one listed issue is, or the failure naming the field it lacks. */
+function issueItem(site: string, value: unknown, index: number): WorkItem {
+  const at = `issues[${index}]`
+  const issue = recordOf(value, SEARCH_OPERATION, at)
+  const key = textOf(issue.key, SEARCH_OPERATION, `${at}.key`)
+  if (!isIssueKey(key)) {
+    throw replyFailure(SEARCH_OPERATION, `${at}.key`, "an issue key such as ABC-123")
+  }
+  const fields = recordOf(issue.fields, SEARCH_OPERATION, `${at}.fields`)
+  return {
+    key,
+    title: textOf(fields.summary, SEARCH_OPERATION, `${at}.fields.summary`),
+    body: issueBody(fields.description, `${at}.fields.description`),
+    url: `${site}/browse/${key}`,
+  }
+}
+
+/** The first request of the search for `jql` on the context's deployment. */
+function firstSearchRequest(
+  context: JiraContext,
+  jql: string,
+  signal: AbortSignal | undefined,
+): ServiceRequest {
+  const query = {
+    jql: orderedQuery(jql),
+    fields: SEARCH_FIELDS,
+    maxResults: String(SEARCH_PAGE_SIZE),
+  }
+  if (context.deployment === "cloud") {
+    return jiraRequest(context, "GET", apiUrl(context, CLOUD_SEARCH_PATH, query), signal)
+  }
+  const offset = { ...query, startAt: "0" }
+  return jiraRequest(context, "GET", apiUrl(context, DATACENTER_SEARCH_PATH, offset), signal)
+}
+
+/**
+ * The issues `jql` selects, in the order Jira returns them, as work items. A listing past the client's
+ * page cap ends there; the rest is read on a later look.
+ */
+async function searchIssues(
+  context: JiraContext,
+  jql: string,
+  signal: AbortSignal | undefined,
+): Promise<readonly WorkItem[]> {
+  let next = datacenterNextPage
+  if (context.deployment === "cloud") {
+    next = cloudNextPage
+  }
+  const { pages } = await servicePages(
+    firstSearchRequest(context, jql, signal),
+    next,
+    context.limits,
+  )
+  const issues = pages.flatMap((page) => {
+    const body = recordOf(page.body, SEARCH_OPERATION, "a page")
+    return listOf(body.issues, SEARCH_OPERATION, "issues")
+  })
+  return issues.map((issue, index) => issueItem(context.site, issue, index))
+}
+
+export { MAX_JIRA_BODY_CHARACTERS, OLDEST_FIRST, SEARCH_PAGE_SIZE, searchIssues }

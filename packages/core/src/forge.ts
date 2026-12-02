@@ -1,0 +1,80 @@
+/**
+ * The forge port: what request delivery needs from the service that hosts a repository's pull or
+ * merge requests. Each adapter talks to its service over the bounded HTTP client and returns only
+ * what it validated.
+ */
+
+/** Where a request stands on its forge. */
+type RequestState = "open" | "merged" | "closed"
+
+/** One pull or merge request as its forge reports it. */
+interface ChangeRequest {
+  /** The number people call it by: a pull request number or a merge request iid. */
+  readonly number: number
+  readonly url: string
+  readonly state: RequestState
+  /** The commit at the tip of the request's head branch, as the forge has it. */
+  readonly head: string
+  /** The commit the merge put on the base branch, once merged and when the forge names it. */
+  readonly merged?: string
+  /** Set when the forge reports that the request cannot merge into its base as it stands. */
+  readonly conflicted?: true
+}
+
+/** What opening a request needs; `branch` already exists on the forge's repository. */
+interface RequestDraft {
+  readonly branch: string
+  readonly base: string
+  readonly title: string
+  readonly body: string
+  readonly draft: boolean
+}
+
+/**
+ * One piece of review feedback from a person the forge says may write to the repository. Its text
+ * is that person's own and reaches a role only as quoted data.
+ */
+interface ReviewNote {
+  readonly id: string
+  readonly author: string
+  /** The ISO 8601 UTC time the forge recorded, which orders the notes and is the cursor's unit. */
+  readonly at: string
+  readonly body: string
+  /** The file a note is attached to, relative to the repository root. */
+  readonly file?: string
+  /** The line of `file` in the request's head a note is attached to. */
+  readonly line?: number
+}
+
+/** The trusted review feedback of one request after a cursor. */
+interface ReviewFeedback {
+  /** Whether a trusted reviewer asked for changes after the cursor; a comment alone never does. */
+  readonly changesRequested: boolean
+  /** Every trusted note after the cursor, oldest first. */
+  readonly notes: readonly ReviewNote[]
+  /** The cursor that leaves out everything read here, or the one given when nothing was read. */
+  readonly cursor: string | undefined
+}
+
+/** One repository's requests on one forge. Every operation honors `signal` and never returns unvalidated data. */
+interface Forge {
+  /** The service's name as a person reads it. */
+  readonly name: "GitHub" | "GitLab"
+  /** What this forge calls a request, in a sentence: "pull request" or "merge request". */
+  readonly requestNoun: string
+  /** The open request whose head is `branch` on this repository, or undefined when there is none. */
+  readonly findRequest: (branch: string, signal?: AbortSignal) => Promise<ChangeRequest | undefined>
+  readonly openRequest: (draft: RequestDraft, signal?: AbortSignal) => Promise<ChangeRequest>
+  readonly readRequest: (number: number, signal?: AbortSignal) => Promise<ChangeRequest>
+  /** The trusted feedback recorded after `after`; undefined reads from the request's beginning. */
+  readonly feedback: (
+    number: number,
+    after: string | undefined,
+    signal?: AbortSignal,
+  ) => Promise<ReviewFeedback>
+  readonly comment: (number: number, text: string, signal?: AbortSignal) => Promise<void>
+  /** The ref the forge keeps for the request's head, which outlives a deleted head branch. */
+  readonly headRef: (number: number) => string
+}
+
+export type { ChangeRequest, Forge, RequestDraft, RequestState, ReviewFeedback, ReviewNote }

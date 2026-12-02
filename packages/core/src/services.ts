@@ -1,0 +1,206 @@
+/**
+ * Builds the forge and the work source the factory settings name: the one place a service's token
+ * is read from the environment and a repository is read from a Git remote.
+ */
+import { asRefusal } from "./errorMessage.ts"
+import type { Forge } from "./forge.ts"
+import { githubForge } from "./forgeGithub.ts"
+import { gitlabForge } from "./forgeGitlab.ts"
+import { remoteFetchUrl, remotePushUrl } from "./gitRemote.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import type { HttpLimits } from "./httpClient.ts"
+import { forgeOfHost, parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
+import { serviceToken } from "./serviceToken.ts"
+import { githubSource } from "./sourceGithub.ts"
+import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
+import type { FactoryConfig, ForgeKind, GithubSettings, JiraSettings } from "./types.ts"
+import type { WorkSource } from "./workSource.ts"
+
+/** The remote a GitHub source reads its repository from when delivery names none. */
+const DEFAULT_REMOTE = "origin"
+
+/** What each forge is called in a refusal. */
+const FORGE_NAMES: Readonly<Record<ForgeKind, string>> = { github: "GitHub", gitlab: "GitLab" }
+
+/** What each forge's settings call the repository it hosts. */
+const REPOSITORY_SETTINGS: Readonly<Record<ForgeKind, string>> = {
+  github: "github.repository",
+  gitlab: "gitlab.project",
+}
+
+/** The forge a finished plan is delivered to, and the remote its branch travels over. */
+interface DeliveryService {
+  readonly kind: ForgeKind
+  readonly forge: Forge
+  /** The URL the plan's head is pushed to; it may embed a credential, so it is never printed. */
+  readonly pushUrl: string
+  /** The URL the base branch and a request's head are fetched from; never printed either. */
+  readonly fetchUrl: string
+}
+
+/** What the settings and environment a service is built from come to. */
+interface ServiceInputs {
+  readonly root: string
+  readonly config: FactoryConfig
+  readonly environment?: HostEnvironment
+  readonly limits?: HttpLimits
+}
+
+/** The forge the delivery settings or the remote's host name. */
+function forgeKind(
+  config: FactoryConfig,
+  remoteName: string,
+  remote: RemoteRepository | undefined,
+): ForgeKind {
+  const named = config.delivery?.forge
+  if (named !== undefined) {
+    return named
+  }
+  let known: ForgeKind | undefined
+  if (remote !== undefined) {
+    known = forgeOfHost(remote.host)
+  }
+  if (known === undefined) {
+    throw new Error(
+      asRefusal(
+        `the remote ${remoteName} is not on github.com or gitlab.com, so factory.toml must set delivery.forge to 'github' or 'gitlab'`,
+      ),
+    )
+  }
+  return known
+}
+
+/** The repository a forge hosts: the one its settings name, else the one the remote's URL names. */
+function hostedRepository(
+  kind: ForgeKind,
+  named: string | undefined,
+  remoteName: string,
+  remote: RemoteRepository | undefined,
+): string {
+  const repository = named ?? remote?.path
+  if (repository === undefined) {
+    throw new Error(
+      asRefusal(
+        `the remote ${remoteName} names no hosted repository, so factory.toml must set ${REPOSITORY_SETTINGS[kind]}`,
+      ),
+    )
+  }
+  return repository
+}
+
+function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url: string): Forge {
+  const { config, environment = hostEnvironment(), limits } = inputs
+  const remote = parseRemoteUrl(url)
+  if (kind === "github") {
+    const settings = config.github
+    if (settings === undefined) {
+      throw new Error(missingTable(kind, remoteName))
+    }
+    const repository = hostedRepository(kind, settings.repository, remoteName, remote)
+    const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
+    return githubForge({ apiUrl: settings.apiUrl, repository, token }, limits)
+  }
+  const settings = config.gitlab
+  if (settings === undefined) {
+    throw new Error(missingTable(kind, remoteName))
+  }
+  const project = hostedRepository(kind, settings.project, remoteName, remote)
+  const token = serviceToken(settings.tokenEnv, "gitlab.token_env", environment)
+  return gitlabForge({ apiUrl: settings.apiUrl, project, token }, limits)
+}
+
+function missingTable(kind: ForgeKind, remoteName: string): string {
+  return asRefusal(
+    `the remote ${remoteName} is on ${FORGE_NAMES[kind]}, but factory.toml has no [${kind}] table to reach it with`,
+  )
+}
+
+/**
+ * The forge and remote URLs request delivery uses, with the token read from the environment now.
+ * @throws {Error} A refusal when delivery is local, the remote does not exist, the forge or its
+ * repository cannot be told, or the token's variable is unset.
+ */
+async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> {
+  const { root, config } = inputs
+  const { delivery } = config
+  if (delivery === undefined) {
+    throw new Error(asRefusal('factory.toml sets no [delivery] with kind = "pull_request"'))
+  }
+  const pushUrl = await remotePushUrl(root, delivery.remote)
+  const fetchUrl = await remoteFetchUrl(root, delivery.remote)
+  const kind = forgeKind(config, delivery.remote, parseRemoteUrl(pushUrl))
+  return { kind, forge: forgeOf(kind, inputs, delivery.remote, pushUrl), pushUrl, fetchUrl }
+}
+
+/**
+ * The repository a GitHub source reads when its settings name none: the remote's, but only when
+ * that remote is on the GitHub the settings reach, so a GitLab remote's path is never asked of GitHub.
+ */
+async function sourceRepository(
+  root: string,
+  config: FactoryConfig,
+  settings: GithubSettings,
+): Promise<string> {
+  if (settings.repository !== undefined) {
+    return settings.repository
+  }
+  const remoteName = config.delivery?.remote ?? DEFAULT_REMOTE
+  const remote = parseRemoteUrl(await remoteFetchUrl(root, remoteName))
+  if (remote === undefined || !onGithub(remote.host, settings.apiUrl)) {
+    throw new Error(
+      asRefusal(
+        `the remote ${remoteName} does not name a repository on the GitHub that github.api_url reaches, so factory.toml must set github.repository`,
+      ),
+    )
+  }
+  return remote.path
+}
+
+/** Whether `host` is github.com or the host the configured API is served from (GitHub Enterprise). */
+function onGithub(host: string, apiUrl: string): boolean {
+  return forgeOfHost(host) === "github" || URL.parse(apiUrl)?.hostname.toLowerCase() === host
+}
+
+function jiraWorkSource(
+  inputs: ServiceInputs,
+  settings: JiraSettings,
+  source: JiraSourceSettings,
+): WorkSource {
+  const { environment = hostEnvironment(), limits } = inputs
+  const token = serviceToken(settings.tokenEnv, "jira.token_env", environment)
+  const { site, deployment } = settings
+  if (settings.emailEnv === undefined) {
+    return jiraSource({ site, deployment, token }, source, limits)
+  }
+  const email = serviceToken(settings.emailEnv, "jira.email_env", environment)
+  return jiraSource({ site, deployment, email, token }, source, limits)
+}
+
+/**
+ * The tracker the source settings name, with its token read from the environment now, or undefined
+ * when the source is the plan records themselves.
+ * @throws {Error} A refusal when the repository cannot be told or a named variable is unset.
+ */
+async function workSourceOf(inputs: ServiceInputs): Promise<WorkSource | undefined> {
+  const { root, config, environment = hostEnvironment(), limits } = inputs
+  const { source } = config
+  if (source === undefined) {
+    return undefined
+  }
+  if (source.kind === "jira") {
+    if (config.jira === undefined) {
+      throw new Error(asRefusal("factory.toml: source.kind 'jira' needs a [jira] table"))
+    }
+    return jiraWorkSource(inputs, config.jira, source)
+  }
+  const settings = config.github
+  if (settings === undefined) {
+    throw new Error(asRefusal("factory.toml: source.kind 'github' needs a [github] table"))
+  }
+  const repository = await sourceRepository(root, config, settings)
+  const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
+  return githubSource({ apiUrl: settings.apiUrl, repository, token }, source, limits)
+}
+
+export type { DeliveryService, ServiceInputs }
+export { deliveryService, workSourceOf }
