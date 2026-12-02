@@ -20,8 +20,10 @@
  * - It serves exactly the endpoints the adapters call, under `/repos/<owner>/<name>`: list, create and
  *   read pull requests; list a pull request's reviews and review comments; list repository issues; update
  *   an issue; list and create an issue's (or pull request's) comments. Listings honor `state`, `head`,
- *   `labels`, `since` (by update time), `direction` (`created` order only) and `per_page`/`page`, with a
- *   `Link: <...>; rel="next"` header; `pageSize` caps a page so a test exercises paging.
+ *   `labels`, `assignee` (a login, `*` or `none`), `since` (by update time), `direction` (`created`
+ *   order only) and `per_page`/`page`, with a `Link: <...>; rel="next"` header; `pageSize` caps a page
+ *   so a test exercises paging.
+ * - An issue carries its `assignees` and its `milestone` (null without one), as `addIssue` sets them.
  * - Issues and pull requests share one number space, and the issues listing includes pull requests with
  *   their `pull_request` key, as GitHub's does.
  * - A request without `Authorization: Bearer <token>` or without a `User-Agent` is answered 401; another
@@ -80,6 +82,9 @@ interface FakeGithub {
     readonly title: string
     readonly body?: string | null
     readonly labels?: readonly string[]
+    readonly assignees?: readonly string[]
+    /** The title of the issue's milestone. */
+    readonly milestone?: string
     readonly at?: string
   }) => number
   readonly issue: (number: number) => FakeIssue

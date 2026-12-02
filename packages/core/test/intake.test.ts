@@ -59,6 +59,9 @@ test(
         expect.stringContaining("approved (plans/math-tools): 0001-math-tools"),
       ])
       expect(comments[1]).toContain("Makina approves it now")
+      expect(harness.notices[0]).toBe(
+        `Intake: took GitHub item ${issue} "Add math" (${github.url}/acme/widgets/issues/${issue}), one of the GitHub issues of acme/widgets labelled "makina", and is planning it.`,
+      )
       expect(harness.notices.some((notice) => notice.includes(TOKEN))).toBe(false)
       expect(harness.logs.some((line) => line.includes(TOKEN))).toBe(false)
     })

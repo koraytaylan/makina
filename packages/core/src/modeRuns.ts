@@ -15,6 +15,8 @@ import { runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
 import type { Notifier } from "./sessionActivity.ts"
+import { planSelected } from "./sourceFilter.ts"
+import type { PlanFilter } from "./types.ts"
 
 /** One plan a mode runs: the run it resumes, or the plan it starts. */
 interface AutoTarget {
@@ -62,11 +64,13 @@ const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "fail
  * interrupted first, then the plans with no run of their own, each group in plan-number order. A
  * plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a
  * live or stopping run, an unverified lock, a plan behind its dependencies and a plan whose own
- * record states it completed.
+ * record states it completed. With `filter`, only the plans it selects are run.
  */
-async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
+async function autoImplementTargets(root: string, filter?: PlanFilter): Promise<AutoTarget[]> {
   const plans = await loadDashboardPlans(root)
-  const offered = plans.filter(offeredForImplementation)
+  const offered = plans
+    .filter(offeredForImplementation)
+    .filter((plan) => planSelected(filter, plan))
   const bySlug = (left: DashboardPlan, right: DashboardPlan): number =>
     compareCodeUnits(left.slug, right.slug)
   const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
@@ -81,8 +85,27 @@ async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
 async function nextTarget(
   root: string,
   attempted: ReadonlySet<string>,
+  filter?: PlanFilter,
 ): Promise<AutoTarget | undefined> {
-  return (await autoImplementTargets(root)).find((candidate) => !attempted.has(candidate.slug))
+  return (await autoImplementTargets(root, filter)).find(
+    (candidate) => !attempted.has(candidate.slug),
+  )
+}
+
+/**
+ * How many unfinished plans `filter` leaves out of what a mode would run now or once their
+ * dependencies land; zero without a filter.
+ */
+async function plansLeftOut(root: string, filter: PlanFilter | undefined): Promise<number> {
+  if (filter === undefined) {
+    return 0
+  }
+  const plans = await loadDashboardPlans(root)
+  return plans.filter(
+    (plan) =>
+      !(plan.staged || planSelected(filter, plan)) &&
+      (offeredForImplementation(plan) || plan.dependencyBlockers !== undefined),
+  ).length
 }
 
 /**
@@ -223,6 +246,7 @@ export {
   nextTarget,
   personStop,
   planStart,
+  plansLeftOut,
   runModeTarget,
   settleStopping,
   targetNotice,

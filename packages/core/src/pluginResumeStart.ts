@@ -92,7 +92,8 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
 
 /**
  * Deliver a resumed run's report and, when auto mode started the run before the reload, let
- * auto mode carry on with the remaining plans once the run settled.
+ * auto mode carry on with the remaining plans once the run settled, under the plan filter of the
+ * settings the resumed run read.
  */
 function deliverResumedReport(
   input: ResumeInput,
@@ -105,7 +106,11 @@ function deliverResumedReport(
   if (prior.auto) {
     startAutoModeInBackground(
       input,
-      { sessionId: dependencies[INVOKING_SESSION_ID_KEY], root: input.root },
+      {
+        sessionId: dependencies[INVOKING_SESSION_ID_KEY],
+        root: input.root,
+        planFilter: dependencies.config.planFilter,
+      },
       { slug: input.slug, ending },
     )
   }

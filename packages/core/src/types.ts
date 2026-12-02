@@ -213,6 +213,8 @@ export interface FactoryConfig {
   gitlab?: GitlabSettings
   jira?: JiraSettings
   source?: SourceSettings
+  /** The plans auto mode and the watch choose on their own; absent, every plan. */
+  planFilter?: PlanFilter
   delivery?: DeliverySettings
 }
 
@@ -250,9 +252,26 @@ export interface JiraSettings {
   tokenEnv: string
 }
 
+/** The issues a GitHub or GitLab source takes: every condition given must hold. */
+export interface IssueFilter {
+  /** Labels the issue carries, every one; empty only beside an assignee or a milestone. */
+  labels: string[]
+  /** The account the issue is assigned to, without a leading `@`. */
+  assignee?: string
+  /** The exact title of the issue's milestone. */
+  milestone?: string
+  /** Text the issue's title contains, case ignored; it only narrows. */
+  title?: string
+}
+
+/** The plan records the modes choose on their own: those whose title or slug contains `title`, case ignored. */
+export interface PlanFilter {
+  title: string
+}
+
 /** Where objectives come from when not from the chat; absent means the plan records themselves. */
 export type SourceSettings =
-  | { kind: "github"; approve: ApprovalMode; label: string }
+  | ({ kind: "github" | "gitlab"; approve: ApprovalMode } & IssueFilter)
   | { kind: "jira"; approve: ApprovalMode; jql: string; started?: string; done?: string }
 
 /** Delivery of a finished plan as a request; absent means a local landing. */

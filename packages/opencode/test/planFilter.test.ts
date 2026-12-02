@@ -1,0 +1,122 @@
+/**
+ * The plan filter of `[source] kind = "plans"`: auto mode and the watch choose only the plans whose
+ * title or slug contains its text, and a bare implement, the watch's wait and its status say how
+ * many unfinished plans it leaves out.
+ */
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { cp, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { watchIsLive } from "@makina/core/modeControl.ts"
+import { autoImplementTargets, plansLeftOut } from "@makina/core/modeRuns.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { CommandSessions } from "./commandSessions.ts"
+import {
+  cleanUpCommandFixtures,
+  command,
+  IMPLEMENTATION_TEST_TIMEOUT_MS,
+  PASSING_PROOF_SETTINGS,
+  repository,
+  root,
+} from "./pluginImplementationHarness.ts"
+
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
+afterEach(cleanUpCommandFixtures)
+
+const FIRST_SLUG = "0001-result"
+const SECOND_SLUG = "0002-billing"
+/** Polls a watch is given to say its wait and to end. */
+const WATCH_POLLS = { attempts: 300, intervalMs: 10 }
+const LEFT_OUT_BOTH = 'the plan filter source.title = "payroll" leaves out 2 unfinished plans'
+
+/** The second plan's packet: the fixture's task, in the second plan's workstream. */
+const SECOND_PACKET = `---\nid: result\ntitle: Create result module\nworkstream: "0002"\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/result.ts]\nstatus: todo\nmerged_as: ""\n---\n# Create result module\n`
+
+/** The fixture repository with a second plan beside its own, under the plan filter `title`. */
+async function twoPlans(title: string): Promise<void> {
+  await repository(`${PASSING_PROOF_SETTINGS}[source]\nkind = "plans"\ntitle = "${title}"\n`)
+  await cp(join(root, `docs/plans/${FIRST_SLUG}`), join(root, `docs/plans/${SECOND_SLUG}`), {
+    recursive: true,
+  })
+  await writeFile(join(root, `docs/plans/${SECOND_SLUG}/tasks/0101-result.md`), SECOND_PACKET)
+  await commitAll(root, `chore: add ${SECOND_SLUG}`)
+}
+
+test("the modes' targets are the plans the filter selects, case ignored, and every plan without one", async () => {
+  await twoPlans("BILLING")
+  expect(await autoImplementTargets(root, { title: "BILLING" })).toEqual([
+    { slug: SECOND_SLUG, resumed: false },
+  ])
+  expect(await autoImplementTargets(root, { title: "0001-RESULT" })).toEqual([
+    { slug: FIRST_SLUG, resumed: false },
+  ])
+  expect(await autoImplementTargets(root)).toEqual([
+    { slug: FIRST_SLUG, resumed: false },
+    { slug: SECOND_SLUG, resumed: false },
+  ])
+  expect(await plansLeftOut(root, { title: "BILLING" })).toBe(1)
+  expect(await plansLeftOut(root, undefined)).toBe(0)
+})
+
+test("a bare implement whose filter selects no plan starts nothing and says how many it leaves out", async () => {
+  await twoPlans("payroll")
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  expect(api.lastNotice()).toBe(
+    `No plan can be started now, so nothing was started: ${LEFT_OUT_BOTH}.`,
+  )
+  expect(api.children).toEqual([])
+  expect(api.reports).toEqual([])
+})
+
+test("the watch names the filter in its start, its wait and its status, and runs nothing", async () => {
+  await twoPlans("payroll")
+  const api = new CommandSessions(() => root)
+  const { commands } = await command(api)
+  const watch = async (argument: string): Promise<void> => {
+    await commands.get("makina-watch")?.execute({
+      [SESSION_ID_FIELD]: "parent",
+      prompt: { text: `/makina-watch ${argument}`.trim() },
+      delivery: "steer",
+    } as never)
+  }
+  await watch("")
+  const started = await api.waitForNoticeContaining("Makina watch started")
+  expect(String(started.description)).toStartWith(
+    'Makina watch started: it implements the approved plans whose title or slug contains "payroll", ',
+  )
+  const wait = await api.waitForNoticeContaining("Makina watch: nothing to do")
+  expect(String(wait.description)).toBe(
+    `Makina watch: nothing to do: no plan is waiting to be implemented; ${LEFT_OUT_BOTH}; it looks again every 60 s.`,
+  )
+  await watch("status")
+  const status = await api.waitForNoticeContaining("\nWork: ")
+  expect(String(status.description)).toEndWith(
+    `\nWork: the approved plans whose title or slug contains "payroll"; ${LEFT_OUT_BOTH}.`,
+  )
+  await watch("stop")
+  expect(await pollUntil(async () => !(await watchIsLive(root)), WATCH_POLLS)).toBe(true)
+  expect(api.children).toEqual([])
+})
+
+test("a bare implement whose settings cannot be read is refused and starts nothing", async () => {
+  await twoPlans("payroll")
+  await writeFile(join(root, ".makina/factory.toml"), "base_branch = [\n")
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  expect(api.lastNotice()).toStartWith("Makina auto mode refused: factory.toml is not valid TOML: ")
+  expect(api.children).toEqual([])
+  expect(api.reports).toEqual([])
+})

@@ -1,6 +1,7 @@
 /**
  * `/makina-watch status`: whether the watch is on, since when and in which conversation, what it
- * last did and what it waits for, the plans in review with their requests, and the intake records.
+ * last did and what it waits for, the plans in review with their requests, the work the settings
+ * select, and the intake records.
  * Every list is capped, and each part that cannot be read says so without hiding the others.
  */
 import { compareCodeUnits } from "./compare.ts"
@@ -11,6 +12,8 @@ import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { intakeStatus } from "./intakeStatus.ts"
 import { readWatchRecord, type WatchRecord, watchIsLive } from "./modeControl.ts"
+import { plansLeftOut } from "./modeRuns.ts"
+import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { WATCH_NAME, watchActivities } from "./watchSession.ts"
 
@@ -108,24 +111,43 @@ async function intakeLine(root: string, config: FactoryConfig): Promise<string |
   }
 }
 
-/** The intake line of the settings read now, or the line saying they cannot be read. */
-async function settingsLine(root: string): Promise<string | undefined> {
+/**
+ * The work the settings select, with the unfinished plans the plan filter leaves out, or the line
+ * saying the plans cannot be read to count them.
+ */
+async function selectionLine(root: string, config: FactoryConfig): Promise<string> {
+  const work = `Work: ${sourceSelection(config)}`
+  try {
+    const leftOut = plansLeftOutText(config.planFilter, await plansLeftOut(root, config.planFilter))
+    if (leftOut === undefined) {
+      return `${work}.`
+    }
+    return `${work}; ${leftOut}.`
+  } catch (error) {
+    return `${work}; the plans its filter leaves out cannot be counted: ${errorMessage(error)}.`
+  }
+}
+
+/** The lines of the settings read now: the work they select and the intake, or why they cannot be read. */
+async function settingsLines(root: string): Promise<string[]> {
   let config: FactoryConfig
   try {
     config = await loadFactoryConfig(root)
   } catch (error) {
-    return `Settings: cannot be read: ${errorMessage(error)}.`
+    return [`Settings: cannot be read: ${errorMessage(error)}.`]
   }
-  return intakeLine(root, config)
+  const lines = [await selectionLine(root, config)]
+  const intake = await intakeLine(root, config)
+  if (intake !== undefined) {
+    lines.push(intake)
+  }
+  return lines
 }
 
 /** The status of the watch of `root`'s repository, as the conversation `asking` reads it. */
 async function watchStatusText(root: string, asking: string): Promise<string> {
   const lines = [await stateLine(root, asking), await reviewLine(root)]
-  const settings = await settingsLine(root)
-  if (settings !== undefined) {
-    lines.push(settings)
-  }
+  lines.push(...(await settingsLines(root)))
   return lines.join("\n")
 }
 

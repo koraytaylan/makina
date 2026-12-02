@@ -1,6 +1,7 @@
 /**
- * GitLab's REST API v4 as the GitLab forge reaches it: the project's URLs, the requests that carry its
- * access token, and the guard that turns a merge request reply into a ChangeRequest.
+ * GitLab's REST API v4 as the GitLab forge and work source reach it: the project's URLs, the requests
+ * that carry its access token, the guard that turns a merge request reply into a ChangeRequest, and
+ * the guard of an issue key.
  */
 import { asRefusal } from "./errorMessage.ts"
 import {
@@ -64,6 +65,8 @@ const REQUEST_STATES: ReadonlyMap<string, RequestState> = new Map([
 
 /** Trailing slashes of an API root. */
 const TRAILING_SLASHES = /\/+$/u
+/** An issue iid as a work item key holds it: digits only, no leading zero, within a safe integer. */
+const IID_TEXT = /^[1-9][0-9]{0,14}$/u
 
 /** `number` when it is a positive safe integer, the only shape a merge request iid has; refused otherwise. */
 function requestIid(number: number): number {
@@ -73,6 +76,14 @@ function requestIid(number: number): number {
     )
   }
   return number
+}
+
+/** The iid a work item key holds, refused unless the key is digits only, so it can stand in a URL's path. */
+function issueKeyIid(key: string): number {
+  if (!IID_TEXT.test(key)) {
+    throw new Error(asRefusal(`the GitLab issue key "${key}" is not an issue number`))
+  }
+  return Number(key)
 }
 
 /** The URL of `path` under the project, its full path URL-encoded as one segment, with `query`. */
@@ -91,7 +102,7 @@ function projectUrl(
 
 function gitlabRequest(
   call: GitlabCall,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   url: string,
   body?: unknown,
 ): ServiceRequest {
@@ -112,6 +123,12 @@ async function gitlabGet(call: GitlabCall, path: string): Promise<unknown> {
 async function gitlabPost(call: GitlabCall, path: string, body: unknown): Promise<unknown> {
   const url = projectUrl(call.connection, path)
   return (await serviceRequest(gitlabRequest(call, "POST", url, body), call.limits)).body
+}
+
+/** The JSON body of `PUT path` under the project with `body`. */
+async function gitlabPut(call: GitlabCall, path: string, body: unknown): Promise<unknown> {
+  const url = projectUrl(call.connection, path)
+  return (await serviceRequest(gitlabRequest(call, "PUT", url, body), call.limits)).body
 }
 
 /**
@@ -242,6 +259,8 @@ export {
   gitlabGet,
   gitlabList,
   gitlabPost,
+  gitlabPut,
+  issueKeyIid,
   parseMergeRequest,
   replyFailure,
   requestIid,

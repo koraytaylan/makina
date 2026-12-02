@@ -160,7 +160,8 @@ test("an interrupted planning of an item the tracker no longer admits is blocked
     github.closeIssue(issue)
     expect(await intakeStep(harness.inputs)).toMatchObject({
       kind: "blocked",
-      cause: "its planning was interrupted and it is no longer among the open items GitHub admits",
+      cause:
+        'its planning was interrupted and it is no longer among the open GitHub issues of acme/widgets labelled "makina"',
     })
     expect(harness.planner.requests).toEqual([])
   })

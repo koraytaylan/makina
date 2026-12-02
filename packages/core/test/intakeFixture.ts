@@ -103,13 +103,13 @@ function intakeConfig(github: FakeGithub, approve: "manual" | "automatic") {
     "[source]",
     'kind = "github"',
     `approve = "${approve}"`,
-    `label = "${LABEL}"`,
+    `labels = ["${LABEL}"]`,
   )
 }
 
 /** The GitHub source the step reads, reaching `github` with `token`. */
 function intakeSource(github: FakeGithub, token = TOKEN): WorkSource {
-  return githubSource({ ...github.connection, token }, { label: LABEL }, INTAKE_LIMITS)
+  return githubSource({ ...github.connection, token }, { labels: [LABEL] }, INTAKE_LIMITS)
 }
 
 /** One step's inputs, the planner it plans with, and what it said. */

@@ -23,7 +23,7 @@ function withGithub<T>(body: (github: FakeGithub) => Promise<T>): Promise<T> {
 }
 
 function sourceOf(github: FakeGithub) {
-  return githubSource(github.connection, { label: LABEL }, LIMITS)
+  return githubSource(github.connection, { labels: [LABEL] }, LIMITS)
 }
 
 function itemOf(github: FakeGithub, number: number): WorkItem {
@@ -143,12 +143,15 @@ test("an item key that is not an issue number is refused and nothing is sent", a
   })
 })
 
-test("a label that is empty or names several labels is refused", () => {
+test("a filter that cannot be asked for is refused and nothing is sent", () => {
   const connection = { apiUrl: "https://api.github.com", repository: REPOSITORY, token: TOKEN }
-  expect(() => githubSource(connection, { label: " " })).toThrow(
+  expect(() => githubSource(connection, { labels: [LABEL, " "] })).toThrow(
     'refused: the GitHub issue label " " must be one non-empty label without a comma',
   )
-  expect(() => githubSource(connection, { label: "a,b" })).toThrow(
+  expect(() => githubSource(connection, { labels: ["a,b"] })).toThrow(
     'refused: the GitHub issue label "a,b" must be one non-empty label without a comma',
+  )
+  expect(() => githubSource(connection, { labels: [], title: "billing" })).toThrow(
+    "refused: a GitHub source needs a label, an assignee or a milestone to select issues by, since anyone who may open an issue chooses its title",
   )
 })

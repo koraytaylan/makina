@@ -12,11 +12,12 @@ import type { HttpLimits } from "./httpClient.ts"
 import { forgeOfHost, parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
 import { serviceToken } from "./serviceToken.ts"
 import { githubSource } from "./sourceGithub.ts"
+import { gitlabSource } from "./sourceGitlab.ts"
 import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
-import type { FactoryConfig, ForgeKind, GithubSettings, JiraSettings } from "./types.ts"
+import type { FactoryConfig, ForgeKind, JiraSettings, SourceSettings } from "./types.ts"
 import type { WorkSource } from "./workSource.ts"
 
-/** The remote a GitHub source reads its repository from when delivery names none. */
+/** The remote a GitHub or GitLab source reads its repository from when delivery names none. */
 const DEFAULT_REMOTE = "origin"
 
 /** What each forge is called in a refusal. */
@@ -133,32 +134,33 @@ async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> 
 }
 
 /**
- * The repository a GitHub source reads when its settings name none: the remote's, but only when
- * that remote is on the GitHub the settings reach, so a GitLab remote's path is never asked of GitHub.
+ * The repository a GitHub or GitLab source reads when its settings name none: the remote's, but only
+ * when that remote is on the service the settings reach, so one service's path is never asked of
+ * another.
  */
 async function sourceRepository(
-  root: string,
-  config: FactoryConfig,
-  settings: GithubSettings,
+  inputs: ServiceInputs,
+  kind: ForgeKind,
+  settings: { readonly apiUrl: string; readonly named: string | undefined },
 ): Promise<string> {
-  if (settings.repository !== undefined) {
-    return settings.repository
+  if (settings.named !== undefined) {
+    return settings.named
   }
-  const remoteName = config.delivery?.remote ?? DEFAULT_REMOTE
-  const remote = parseRemoteUrl(await remoteFetchUrl(root, remoteName))
-  if (remote === undefined || !onGithub(remote.host, settings.apiUrl)) {
+  const remoteName = inputs.config.delivery?.remote ?? DEFAULT_REMOTE
+  const remote = parseRemoteUrl(await remoteFetchUrl(inputs.root, remoteName))
+  if (remote === undefined || !onService(kind, remote.host, settings.apiUrl)) {
     throw new Error(
       asRefusal(
-        `the remote ${remoteName} does not name a repository on the GitHub that github.api_url reaches, so factory.toml must set github.repository`,
+        `the remote ${remoteName} does not name a repository on the ${FORGE_NAMES[kind]} that ${kind}.api_url reaches, so factory.toml must set ${REPOSITORY_SETTINGS[kind]}`,
       ),
     )
   }
   return remote.path
 }
 
-/** Whether `host` is github.com or the host the configured API is served from (GitHub Enterprise). */
-function onGithub(host: string, apiUrl: string): boolean {
-  return forgeOfHost(host) === "github" || URL.parse(apiUrl)?.hostname.toLowerCase() === host
+/** Whether `host` is the service's public host or the host its configured API is served from. */
+function onService(kind: ForgeKind, host: string, apiUrl: string): boolean {
+  return forgeOfHost(host) === kind || URL.parse(apiUrl)?.hostname.toLowerCase() === host
 }
 
 function jiraWorkSource(
@@ -176,31 +178,55 @@ function jiraWorkSource(
   return jiraSource({ site, deployment, email, token }, source, limits)
 }
 
+/** The refusal of a source whose service has no table in the settings. */
+function missingSourceTable(kind: string): Error {
+  return new Error(asRefusal(`factory.toml: source.kind '${kind}' needs a [${kind}] table`))
+}
+
+/** The GitHub or GitLab source of `source`, its repository read from the settings or the remote. */
+async function issueWorkSource(
+  inputs: ServiceInputs,
+  source: Extract<SourceSettings, { kind: ForgeKind }>,
+): Promise<WorkSource> {
+  const { config, environment = hostEnvironment(), limits } = inputs
+  if (source.kind === "github") {
+    const settings = config.github
+    if (settings === undefined) {
+      throw missingSourceTable(source.kind)
+    }
+    const { apiUrl, repository: named } = settings
+    const repository = await sourceRepository(inputs, source.kind, { apiUrl, named })
+    const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
+    return githubSource({ apiUrl, repository, token }, source, limits)
+  }
+  const settings = config.gitlab
+  if (settings === undefined) {
+    throw missingSourceTable(source.kind)
+  }
+  const { apiUrl, project: named } = settings
+  const project = await sourceRepository(inputs, source.kind, { apiUrl, named })
+  const token = serviceToken(settings.tokenEnv, "gitlab.token_env", environment)
+  return gitlabSource({ apiUrl, project, token }, source, limits)
+}
+
 /**
  * The tracker the source settings name, with its token read from the environment now, or undefined
  * when the source is the plan records themselves.
  * @throws {Error} A refusal when the repository cannot be told or a named variable is unset.
  */
 async function workSourceOf(inputs: ServiceInputs): Promise<WorkSource | undefined> {
-  const { root, config, environment = hostEnvironment(), limits } = inputs
-  const { source } = config
+  const { source } = inputs.config
   if (source === undefined) {
     return undefined
   }
   if (source.kind === "jira") {
-    if (config.jira === undefined) {
-      throw new Error(asRefusal("factory.toml: source.kind 'jira' needs a [jira] table"))
+    if (inputs.config.jira === undefined) {
+      throw missingSourceTable(source.kind)
     }
-    return jiraWorkSource(inputs, config.jira, source)
+    return jiraWorkSource(inputs, inputs.config.jira, source)
   }
-  const settings = config.github
-  if (settings === undefined) {
-    throw new Error(asRefusal("factory.toml: source.kind 'github' needs a [github] table"))
-  }
-  const repository = await sourceRepository(root, config, settings)
-  const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
-  return githubSource({ apiUrl: settings.apiUrl, repository, token }, source, limits)
+  return await issueWorkSource(inputs, source)
 }
 
 export type { DeliveryService, ServiceInputs }
-export { deliveryService, workSourceOf }
+export { DEFAULT_REMOTE, deliveryService, workSourceOf }

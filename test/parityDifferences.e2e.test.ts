@@ -197,8 +197,8 @@ function bareImplementDifference(): void {
     "a bare implement: OpenCode starts auto mode itself and answers a notice; the second host starts auto mode through its direct workflow and answers one line",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
-      // Invalid factory settings keep the run from starting, so the mode starts without a model turn.
-      await writeFile(join(opencode.root, ".makina/factory.toml"), "base_branch = = 2\n")
+      // A missing base branch keeps the run from starting, so the mode starts without a model turn.
+      await writeFile(join(opencode.root, ".makina/factory.toml"), 'base_branch = "no-such-base"\n')
       const notices = await bareImplementNotices(opencode.api, opencode.root)
       expect(JSON.stringify(notices)).toContain("Makina auto mode started")
       expect(opencode.mainChat()).toEqual([])

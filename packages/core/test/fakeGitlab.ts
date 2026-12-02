@@ -1,7 +1,8 @@
 /**
  * A loopback GitLab for tests: one `Bun.serve` on 127.0.0.1 holding one project's merge requests, their
- * discussions and the project's members in memory, and serving exactly the REST API v4 endpoints the
- * GitLab forge (`packages/core/src/forgeGitlab.ts`) calls:
+ * discussions, its issues and the project's members in memory, and serving exactly the REST API v4
+ * endpoints the GitLab forge (`packages/core/src/forgeGitlab.ts`) and work source
+ * (`packages/core/src/sourceGitlab.ts`) call:
  *
  * - `GET  /api/v4/projects/:path/merge_requests` (filters `state`, `source_branch`; newest first)
  * - `POST /api/v4/projects/:path/merge_requests` (409 while the source branch has an open one; a
@@ -11,6 +12,10 @@
  * - `POST /api/v4/projects/:path/merge_requests/:iid/notes` (a note by `botUser`, in a discussion of
  *   its own)
  * - `GET  /api/v4/projects/:path/members/all/:user_id` (404 for a non-member)
+ * - `GET  /api/v4/projects/:path/issues` (filters `state`, `labels` (every one), `assignee_username`
+ *   and `milestone` by title; `order_by=created_at&sort=asc` oldest first, else newest first)
+ * - `POST /api/v4/projects/:path/issues/:iid/notes` (a note by `botUser`)
+ * - `PUT  /api/v4/projects/:path/issues/:iid` (`state_event` `close` or `reopen`)
  *
  * `:path` is the project's URL-encoded full path; any other path answers 404. A request whose
  * `PRIVATE-TOKEN` header does not hold `token` answers 401. Listings honor `per_page` up to
@@ -33,13 +38,16 @@
  * ```
  *
  * Other changes between calls: `close`, `lock`, `setHead`, `setConflicted`, `addSystemNote`,
- * `removeMember`, and `mergeRequest(iid)` for the live record. `intercept(handler)` lets a test answer
+ * `removeMember`, and `mergeRequest(iid)` for the live record. Issues are added with `addIssue`
+ * (labels, assignees and a milestone title among its fields), closed with `closeIssue`, and read,
+ * with the notes posted on them, through `issue(iid)`. `intercept(handler)` lets a test answer
  * requests itself (a malformed reply, a failure); a handler answering undefined leaves the request to
  * the fake, and `intercept(undefined)` removes it.
  */
 import { PRIVATE_TOKEN_HEADER } from "../src/externalKeys.ts"
 import type { GitlabConnection } from "../src/gitlabApi.ts"
 import type { HttpLimits } from "../src/httpClient.ts"
+import { issueChanges } from "./fakeGitlabIssues.ts"
 import { routeFakeGitlab } from "./fakeGitlabRoutes.ts"
 import {
   discussionChanges,
@@ -116,6 +124,7 @@ function fakeGitlab(options: FakeGitlabOptions) {
     requests,
     ...requestChanges(gitlab),
     ...discussionChanges(gitlab),
+    ...issueChanges(gitlab),
     intercept: (handler: FakeGitlabInterceptor | undefined): void => {
       interceptor = handler
     },

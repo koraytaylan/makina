@@ -84,14 +84,16 @@ test("the watch starts, refuses a second start in another conversation, says its
   const status = await watch(api, commands, "status")
   expect(status).toStartWith("Makina watch: on since 2")
   expect(status).toContain(" in this conversation. Last: ")
-  expect(status).toEndWith("\nPlans in review: none.")
+  expect(status).toEndWith("\nPlans in review: none.\nWork: the approved plans.")
   expect(await watch(api, commands, "stop")).toBe(
     "Stop requested for the watch: it ends at once and stops the run it started; landed work is preserved.",
   )
   expect(await pollUntil(async () => !(await watchIsLive(root)), STOP_POLLS)).toBe(true)
   expect(await readWatchRecord(root)).toBeUndefined()
   expect(await watch(api, commands, "stop")).toBe("No watch is running for this repository.")
-  expect(await watch(api, commands, "status")).toBe("Makina watch: off.\nPlans in review: none.")
+  expect(await watch(api, commands, "status")).toBe(
+    "Makina watch: off.\nPlans in review: none.\nWork: the approved plans.",
+  )
 })
 
 test("an argument the command does not take, settings that do not parse and a live auto mode are refused", async () => {

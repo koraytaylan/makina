@@ -1,0 +1,128 @@
+import { expect, test } from "bun:test"
+import { HTML_URL_KEY, PER_PAGE_KEY } from "../src/externalKeys.ts"
+import { githubSource } from "../src/sourceGithub.ts"
+import type { IssueFilter } from "../src/types.ts"
+import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
+import { FAST_LIMITS, jsonReply, withService } from "./httpServer.ts"
+
+const REPOSITORY = "octo/widgets"
+const TOKEN = "test-token"
+const HEAD = "1111111111111111111111111111111111111111"
+/** A page small enough that the issues span pages. */
+const SMALL_PAGE = 2
+/** Fast limits with room for a page of issues in one reply. */
+const LIMITS = { ...FAST_LIMITS, maxBytes: 1_048_576 }
+/** The issue a reply sent against the filter keeps. */
+const KEPT = 1
+/** The issue of that reply that lacks the label. */
+const UNLABELLED = 2
+/** The issue of that reply assigned to another account. */
+const OTHER_ASSIGNEE = 3
+
+function withGithub<T>(body: (github: FakeGithub) => Promise<T>): Promise<T> {
+  return withFakeGithub({ repository: REPOSITORY, token: TOKEN, pageSize: SMALL_PAGE }, body)
+}
+
+async function titles(github: FakeGithub, filter: IssueFilter): Promise<string[]> {
+  const items = await githubSource(github.connection, filter, LIMITS).items()
+  return items.map((item) => item.title)
+}
+
+/** The part of the query every issues listing sends. */
+const FIXED_QUERY = { state: "open", sort: "created", direction: "asc", [PER_PAGE_KEY]: "100" }
+
+/** The query of the issues listing's first request. */
+function firstQuery(github: FakeGithub): Readonly<Partial<Record<string, string>>> | undefined {
+  return github.requests[0]?.query
+}
+
+test("several labels are asked for comma-joined and an issue must carry every one", async () => {
+  await withGithub(async (github) => {
+    github.addIssue({ title: "Both", labels: ["makina", "ready"] })
+    github.addIssue({ title: "One", labels: ["makina"] })
+    expect(await titles(github, { labels: ["makina", "ready"] })).toEqual(["Both"])
+    expect(firstQuery(github)).toEqual({ ...FIXED_QUERY, labels: "makina,ready" })
+  })
+})
+
+test("an assignee alone is asked for, and selects the issues assigned to that account", async () => {
+  await withGithub(async (github) => {
+    github.addIssue({ title: "Mine", assignees: ["OctoCat", "ana"] })
+    github.addIssue({ title: "Theirs", assignees: ["ana"] })
+    github.addIssue({ title: "Nobody's" })
+    expect(await titles(github, { labels: [], assignee: "octocat" })).toEqual(["Mine"])
+    expect(firstQuery(github)).toEqual({ ...FIXED_QUERY, assignee: "octocat" })
+  })
+})
+
+test("a milestone alone is matched on the issues returned, exactly, and a missing one matches none", async () => {
+  await withGithub(async (github) => {
+    github.addIssue({ title: "In it", milestone: "Sprint 12" })
+    github.addIssue({ title: "Other", milestone: "Sprint 12b" })
+    github.addIssue({ title: "Lowercase", milestone: "sprint 12" })
+    github.addIssue({ title: "None" })
+    expect(await titles(github, { labels: [], milestone: "Sprint 12" })).toEqual(["In it"])
+    expect(firstQuery(github)).toEqual(FIXED_QUERY)
+  })
+})
+
+test("a title narrows the labelled issues to those whose title contains it, case ignored", async () => {
+  await withGithub(async (github) => {
+    github.addIssue({ title: "Fix BILLING totals", labels: ["makina"] })
+    github.addIssue({ title: "Fix totals", labels: ["makina"] })
+    github.addIssue({ title: "billing, unlabelled" })
+    expect(await titles(github, { labels: ["makina"], title: "billing" })).toEqual([
+      "Fix BILLING totals",
+    ])
+  })
+})
+
+test("every condition combined must hold, across pages, and a pull request is still skipped", async () => {
+  await withGithub(async (github) => {
+    const all = { labels: ["makina"], assignees: ["octocat"], milestone: "Sprint 12" }
+    github.addIssue({ title: "billing one", ...all })
+    github.addIssue({ title: "billing two", ...all, milestone: "Sprint 13" })
+    github.addIssue({ title: "payroll", ...all })
+    github.pushBranch("feature", HEAD)
+    const pull = github.openPullRequest({ branch: "feature", title: "billing pull" })
+    github.issue(pull).labels.push("makina")
+    github.issue(pull).assignees.push("octocat")
+    github.issue(pull).milestone = "Sprint 12"
+    github.addIssue({ title: "billing three", ...all })
+    const filter = {
+      labels: ["makina"],
+      assignee: "octocat",
+      milestone: "Sprint 12",
+      title: "billing",
+    }
+    expect(await titles(github, filter)).toEqual(["billing one", "billing three"])
+    expect(github.requests.map((request) => request.query.page)).toEqual([undefined, "2", "3"])
+  })
+})
+
+test("an issue a server returns against the filter is still left out", async () => {
+  const issue = (number: number, labels: string[], assignee: string) => ({
+    number,
+    title: `Issue ${number}`,
+    body: null,
+    [HTML_URL_KEY]: `https://github.example.test/${number}`,
+    labels: labels.map((name) => ({ name })),
+    assignees: [{ login: assignee }],
+    milestone: null,
+  })
+  const reply = [
+    issue(KEPT, ["makina"], "octocat"),
+    issue(UNLABELLED, [], "octocat"),
+    issue(OTHER_ASSIGNEE, ["makina"], "ana"),
+  ]
+  const items = await withService(
+    () => jsonReply(reply),
+    (service) =>
+      githubSource(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        { labels: ["makina"], assignee: "octocat" },
+        LIMITS,
+      ).items(),
+  )
+  expect(items.map((item) => item.key)).toEqual([String(KEPT)])
+})

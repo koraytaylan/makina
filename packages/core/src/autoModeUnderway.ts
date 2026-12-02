@@ -16,7 +16,9 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
 import type { Notifier } from "./sessionActivity.ts"
+import { planSelected } from "./sourceFilter.ts"
 import { autoResumePassesSettled, autoResumePassPending, runEnding } from "./supervisedRuns.ts"
+import type { PlanFilter } from "./types.ts"
 
 /** The refusal of a bare /makina-implement with no plan left to run. */
 const NOTHING_TO_IMPLEMENT_TEXT =
@@ -121,12 +123,16 @@ async function awaitUnderwayRun(
  * unverified lock, each named with its reason, and then one clause for the plans that wait only
  * on their dependencies, which a chain of plans would otherwise repeat once per link. A bare
  * implement that starts nothing names these, so a plan under repair elsewhere is never
- * reported as no plan waiting at all.
+ * reported as no plan waiting at all. With `filter`, only the plans it selects are named.
  */
-async function heldPlanReasons(root: string): Promise<string[]> {
+async function heldPlanReasons(root: string, filter?: PlanFilter): Promise<string[]> {
   const plans = (await loadDashboardPlans(root))
     .filter(
-      (plan) => !plan.staged && plan.execution !== "complete" && !offeredForImplementation(plan),
+      (plan) =>
+        !plan.staged &&
+        plan.execution !== "complete" &&
+        !offeredForImplementation(plan) &&
+        planSelected(filter, plan),
     )
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
   const blocked = plans.filter((plan) => runRefusal(plan)?.title === DEPENDENCY_BLOCKED_TITLE)

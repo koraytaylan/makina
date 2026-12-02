@@ -23,6 +23,7 @@ import { commandArgument, watchCommandPrefixPattern } from "./patterns.ts"
 import type { MakinaCommand, MakinaToolResult } from "./pluginContract.ts"
 import { notifier } from "./sessionActivity.ts"
 import { sessionCheckoutRoot } from "./sessions.ts"
+import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
 import { WATCH_NAME } from "./watchSession.ts"
@@ -60,20 +61,17 @@ function refused(reason: string): MakinaToolResult {
   return { content: `${WATCH_NAME} refused: ${reason}`, failed: true }
 }
 
-/** Where the work comes from, as the start line says it. */
+/** Where the work comes from, as the start line says it, naming the selection in force. */
 function sourceText(config: FactoryConfig): string {
   const { source } = config
   if (source === undefined) {
-    return "it implements the approved plans"
+    return `it implements ${sourceSelection(config)}`
   }
   let approval = "a person approves each planned item with /makina-approve"
   if (source.approve === "automatic") {
     approval = "each planned item is approved in code"
   }
-  if (source.kind === "github") {
-    return `it takes GitHub issues labelled "${source.label}" and plans them (${approval}), and implements the approved plans`
-  }
-  return `it takes the Jira items its filter admits and plans them (${approval}), and implements the approved plans`
+  return `it takes ${sourceSelection(config)} and plans them (${approval}), and implements the approved plans`
 }
 
 /** How a finished plan is delivered, as the start line says it. */

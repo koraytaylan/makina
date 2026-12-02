@@ -1,4 +1,5 @@
 /** The in-memory state of the loopback GitLab of `fakeGitlab.ts` and the changes a test makes to it. */
+import type { FakeGitlabIssue } from "./fakeGitlabIssues.ts"
 import type {
   FakeDiscussion,
   FakeMember,
@@ -25,6 +26,7 @@ interface FakeGitlabState {
   readonly mergeRequests: Map<number, FakeMergeRequest>
   readonly discussions: FakeDiscussion[]
   readonly members: Map<number, FakeMember>
+  readonly issues: Map<number, FakeGitlabIssue>
   readonly nextNoteId: () => number
   readonly noteTime: (at: string | undefined) => string
   readonly webRoot: string
@@ -70,6 +72,7 @@ function fakeGitlabState(options: FakeGitlabOptions): FakeGitlabState {
     mergeRequests: new Map(),
     discussions: [],
     members: new Map(),
+    issues: new Map(),
     nextNoteId: () => {
       noteId += 1
       return noteId

@@ -40,6 +40,10 @@ interface FakeIssue {
   title: string
   body: string | null
   labels: string[]
+  /** The logins the issue is assigned to. */
+  assignees: string[]
+  /** The title of the issue's milestone; null without one. */
+  milestone: string | null
   state: "open" | "closed"
   stateReason: string | null
   readonly createdAt: string
@@ -176,6 +180,13 @@ interface WebSite {
   readonly repository: string
 }
 
+function milestoneJson(title: string | null): Record<string, unknown> | null {
+  if (title === null) {
+    return null
+  }
+  return { title, state: "open" }
+}
+
 function issueJson(issue: FakeIssue, site: WebSite): Record<string, unknown> {
   let json: Record<string, unknown> = {
     number: issue.number,
@@ -184,6 +195,8 @@ function issueJson(issue: FakeIssue, site: WebSite): Record<string, unknown> {
     state: issue.state,
     [STATE_REASON_KEY]: issue.stateReason,
     labels: issue.labels.map((name) => ({ name })),
+    assignees: issue.assignees.map((login) => ({ login })),
+    milestone: milestoneJson(issue.milestone),
     [HTML_URL_KEY]: `${site.origin}/${site.repository}/issues/${issue.number}`,
     [CREATED_AT_KEY]: issue.createdAt,
     [UPDATED_AT_KEY]: issue.updatedAt,
@@ -215,6 +228,8 @@ function pullJson(pull: FakePullRequest, site: WebSite): Record<string, unknown>
     ...listedPullJson(pull, site),
     merged: pull.merged,
     mergeable: pull.mergeable,
+    // github.com no longer answers this under the API version the client asks for (a live check
+    // found it); the fake keeps it for the adapter's reading of a reply that names it.
     [MERGE_COMMIT_SHA_KEY]: pull.mergeCommit,
   }
 }

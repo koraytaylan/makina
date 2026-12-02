@@ -159,13 +159,15 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
 }
 
 /**
- * Run the next plan the watch has not attempted; a plan is attempted once per watch. A plan whose
- * start another plan in flight would refuse (with request delivery, a run live here or in another
- * process) is not attempted: the watch waits and looks again, so the refusal never spends the
- * plan's one attempt.
+ * Run the next plan the watch has not attempted, among those the settings' plan filter selects; a
+ * plan is attempted once per watch. A plan whose start another plan in flight would refuse (with
+ * request delivery, a run live here or in another process) is not attempted: the watch waits and
+ * looks again, so the refusal never spends the plan's one attempt.
  */
 async function runNextPlan(watch: WatchSession): Promise<PassStep | undefined> {
-  const target = await named("read the plans", () => nextTarget(watch.root, watch.attempted))
+  const target = await named("read the plans", () =>
+    nextTarget(watch.root, watch.attempted, watch.config.planFilter),
+  )
   if (target === undefined) {
     return undefined
   }

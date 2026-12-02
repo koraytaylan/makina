@@ -26,6 +26,8 @@ function issueControls(store: FakeStore): IssueControls {
         title: issue.title,
         body: issue.body ?? null,
         labels: [...(issue.labels ?? [])],
+        assignees: [...(issue.assignees ?? [])],
+        milestone: issue.milestone ?? null,
         state: "open",
         stateReason: null,
         createdAt,

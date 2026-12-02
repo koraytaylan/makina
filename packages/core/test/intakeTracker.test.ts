@@ -40,7 +40,7 @@ test.each([
   async (status, connection) => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
-      const failing = githubSource(connection(github.url), { label: LABEL }, INTAKE_LIMITS)
+      const failing = githubSource(connection(github.url), { labels: [LABEL] }, INTAKE_LIMITS)
       const harness = await intakeHarness(github, {
         source: tellingThrough(intakeSource(github), failing),
         script: [{ kind: "declined", cause: "too vague" }],
@@ -113,7 +113,7 @@ test("intake is refused without a tracker source, and while a step already runs 
     const { inputs } = harness
     const unsourced = intakeStep({ ...inputs, config: parsedLines('base_branch = "main"') })
     expect(errorMessage(await rejectionOf(unsourced, "no source"))).toBe(
-      'refused: intake needs factory.toml [source] kind = "github" or "jira"',
+      'refused: intake needs factory.toml [source] kind = "github", "gitlab" or "jira"',
     )
     const controller = new AbortController()
     const running = intakeStep({ ...inputs, signal: controller.signal })

@@ -128,19 +128,35 @@ test("a malformed review or comment names the listing and the field", async () =
 
 test("a malformed issue names the listing and the field", async () => {
   const items = (service: LoopbackService) =>
-    githubSource(connection(service), { label: "makina" }, FAST_LIMITS).items()
-  const issue = { number: 3, title: "Add a widget", body: null, [HTML_URL_KEY]: "https://x.test/3" }
+    githubSource(connection(service), { labels: ["makina"] }, FAST_LIMITS).items()
+  const issue = {
+    number: 3,
+    title: "Add a widget",
+    body: null,
+    [HTML_URL_KEY]: "https://x.test/3",
+    labels: [{ name: "makina" }],
+    assignees: [],
+    milestone: null,
+  }
   const cases: [unknown, string][] = [
     [[{ ...issue, title: undefined }], "an issue title"],
     [[{ ...issue, body: 2 }], "an issue body"],
     [[{ ...issue, number: 0 }], "an issue number"],
     [[{ ...issue, [HTML_URL_KEY]: null }], "an issue web URL"],
     [["issue"], "an issue"],
+    [[{ ...issue, labels: undefined }], "an issue's labels list"],
+    [[{ ...issue, labels: [null] }], "an issue's labels"],
+    [[{ ...issue, labels: [{ name: null }] }], "an issue's labels name"],
+    [[{ ...issue, assignees: "octocat" }], "an issue's assignees list"],
+    [[{ ...issue, assignees: [{ id: 1 }] }], "an issue's assignees login"],
+    [[{ ...issue, milestone: "Sprint 12" }], "an issue's milestone"],
+    [[{ ...issue, milestone: { number: 1 } }], "an issue's milestone title"],
   ]
   const messages = await Promise.all(cases.map(([body]) => failureOf(body, items)))
   expect(messages).toEqual(
     cases.map(
-      ([, what]) => `malformed: GitHub answered the open issues labelled makina without ${what}`,
+      ([, what]) =>
+        `malformed: GitHub answered the open issues the source's filter selects without ${what}`,
     ),
   )
 })

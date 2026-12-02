@@ -27,7 +27,7 @@ function withGithub<T>(body: (github: FakeGithub) => Promise<T>, pageSize = MAX_
 
 test("every request carries the bearer token, the media type, the API version and the generic user agent", async () => {
   await withGithub(async (github) => {
-    await githubSource(github.connection, { label: LABEL }, FAST_LIMITS).items()
+    await githubSource(github.connection, { labels: [LABEL] }, FAST_LIMITS).items()
     const [request] = github.requests
     expect(request?.headers.get("authorization")).toBe(`Bearer ${TOKEN}`)
     expect(request?.headers.get("accept")).toBe(GITHUB_MEDIA_TYPE)
@@ -43,7 +43,7 @@ test("a listing follows GitHub's Link header across pages", async () => {
     const numbers = ["one", "two", "three"].map((title) =>
       github.addIssue({ title, labels: [LABEL] }),
     )
-    const items = await githubSource(github.connection, { label: LABEL }, FAST_LIMITS).items()
+    const items = await githubSource(github.connection, { labels: [LABEL] }, FAST_LIMITS).items()
     expect(items.map((item) => item.key)).toEqual(numbers.map(String))
     const pages = github.requests.map((request) => request.query.page)
     expect(pages).toEqual([undefined, "2"])
@@ -67,7 +67,7 @@ test("a missing repository fails with 404, naming the request, and never quotes 
   await withGithub(async (github) => {
     const connection = { ...github.connection, repository: "octo/missing" }
     const error = await rejectionOf(
-      githubSource(connection, { label: LABEL }, FAST_LIMITS).items(),
+      githubSource(connection, { labels: [LABEL] }, FAST_LIMITS).items(),
       "items",
     )
     expect((error as HttpRequestError).status).toBe(NOT_FOUND)
@@ -107,7 +107,7 @@ test("a request honors its caller's abort and sends nothing once aborted", async
   await withGithub(async (github) => {
     const controller = new AbortController()
     controller.abort(new Error("stopped"))
-    const source = githubSource(github.connection, { label: LABEL }, FAST_LIMITS)
+    const source = githubSource(github.connection, { labels: [LABEL] }, FAST_LIMITS)
     const error = await rejectionOf(source.items(controller.signal), "items")
     expect(errorMessage(error)).toBe("stopped")
     expect(github.requests).toEqual([])

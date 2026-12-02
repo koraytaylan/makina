@@ -32,7 +32,9 @@ function activeSteps(): Set<string> {
 function trackerSource(config: FactoryConfig): Extract<SourceSettings, { kind: IntakeSourceKind }> {
   const { source } = config
   if (source === undefined) {
-    throw new Error(asRefusal('intake needs factory.toml [source] kind = "github" or "jira"'))
+    throw new Error(
+      asRefusal('intake needs factory.toml [source] kind = "github", "gitlab" or "jira"'),
+    )
   }
   return source
 }

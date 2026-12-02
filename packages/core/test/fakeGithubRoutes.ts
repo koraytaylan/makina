@@ -167,7 +167,8 @@ function openPull(store: FakeStore, draft: PullDraft): number {
     ...{ mergeable: null, createdAt },
   })
   store.issues.set(number, {
-    ...{ number, title, body, labels: [], state: "open", stateReason: null },
+    ...{ number, title, body, labels: [], assignees: [], milestone: null },
+    ...{ state: "open", stateReason: null },
     ...{ createdAt, updatedAt: createdAt, pullRequest: true },
   })
   return number
@@ -220,11 +221,24 @@ const createComment: Handler = (request, number, context) => {
   return jsonReply(commentJson(comment), CREATED)
 }
 
+/** GitHub's `assignee`: `*` any assignee, `none` no assignee, else the login, case ignored. */
+function assigneeAllows(request: RepositoryRequest, assignees: readonly string[]): boolean {
+  const wanted = request.url.searchParams.get("assignee")
+  if (wanted === null) {
+    return true
+  }
+  if (wanted === "*" || wanted === "none") {
+    return assignees.length > 0 === (wanted === "*")
+  }
+  return assignees.some((login) => login.toLowerCase() === wanted.toLowerCase())
+}
+
 const listIssues: Handler = (request, _number, context) => {
   const labels = (request.url.searchParams.get("labels") ?? "").split(",").filter((l) => l !== "")
   const issues = [...context.store.issues.values()]
     .filter((issue) => stateAllows(request, issue.state) && sinceAllows(request, issue.updatedAt))
     .filter((issue) => labels.every((label) => issue.labels.includes(label)))
+    .filter((issue) => assigneeAllows(request, issue.assignees))
     .sort((left, right) => left.number - right.number)
   if (newestFirst(request)) {
     issues.reverse()

@@ -14,6 +14,7 @@ import type { BackgroundControl } from "./backgroundControl.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
 import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
@@ -26,6 +27,7 @@ import {
   nextTarget,
   personStop,
   planStart,
+  plansLeftOut,
   runModeTarget,
   targetNotice,
 } from "./modeRuns.ts"
@@ -33,12 +35,19 @@ import { ignoreRejection } from "./noop.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
+import { plansLeftOutText } from "./sourceSelection.ts"
+import type { PlanFilter } from "./types.ts"
 
-/** The conversation and checkout one auto mode serves. */
+/** The conversation and checkout one auto mode serves, and the plans it chooses from. */
 interface AutoModeInput {
   readonly sessionId: string
   readonly root: string
+  /** The settings' plan filter: auto mode starts and resumes only the plans it selects. */
+  readonly planFilter?: PlanFilter
 }
+
+/** Auto mode as the plans it runs see it, with the plan filter it chooses them by. */
+type AutoMode = ModeRun & Pick<AutoModeInput, "planFilter">
 
 /** The run auto mode carries on from after a plugin reload: its plan, and how it settles. */
 interface PreviousRun {
@@ -89,13 +98,24 @@ async function startAutoImplement(
   await notifier(dependencies.api, input.sessionId).notice(
     "Auto mode: reading the plans to choose the first one to implement.",
   )
-  const targets = await autoImplementTargets(input.root)
+  const { planFilter } = await loadFactoryConfig(input.root)
+  const targets = await autoImplementTargets(input.root, planFilter)
   // A run under way in this process is waited for, so it is not "nothing to implement".
   if (targets.length === 0 && (await underwayPlans(input.root)).length === 0) {
-    return { content: nothingToImplementText(await heldPlanReasons(input.root)), failed: true }
+    return { content: await nothingStartedText(input.root, planFilter), failed: true }
   }
-  startAutoModeInBackground(dependencies, input)
+  startAutoModeInBackground(dependencies, { ...input, planFilter })
   return { content: AUTO_MODE_TEXT, started: true }
+}
+
+/** Why a bare implement starts nothing: each unfinished plan it selects that waits, and how many its filter leaves out. */
+async function nothingStartedText(root: string, filter: PlanFilter | undefined): Promise<string> {
+  const held = await heldPlanReasons(root, filter)
+  const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter))
+  if (leftOut !== undefined) {
+    held.push(leftOut)
+  }
+  return nothingToImplementText(held)
 }
 
 /** The refusal of a bare implement while the watch of the repository runs. */
@@ -145,13 +165,14 @@ async function runAutoMode(
     return
   }
   try {
-    const mode: ModeRun = {
+    const mode: AutoMode = {
       name: AUTO_MODE_NAME,
       root: input.root,
       log,
       notify,
       start: planStart(dependencies, input, true),
       stop: personStop(control.signal, lifetime.signal),
+      planFilter: input.planFilter,
     }
     await say(await autoModeEnding(mode, control.signal, previous))
   } finally {
@@ -161,7 +182,7 @@ async function runAutoMode(
 
 /** Run auto mode to its end and answer the notice it ends with. */
 async function autoModeEnding(
-  mode: ModeRun,
+  mode: AutoMode,
   ended: AbortSignal,
   previous: PreviousRun | undefined,
 ): Promise<string> {
@@ -186,7 +207,7 @@ async function autoModeEnding(
  * mode's control: aborted by a stop or an unload, it starts nothing further.
  */
 function runRemainingPlans(
-  mode: ModeRun,
+  mode: AutoMode,
   ended: AbortSignal,
   visited: Set<string>,
 ): Promise<AutoModeEnd> {
@@ -208,7 +229,7 @@ function runRemainingPlans(
     await notify
       .notice("Auto mode: reading the plans to choose the next one to implement.")
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
-    const target = await nextTarget(root, visited)
+    const target = await nextTarget(root, visited, mode.planFilter)
     if (!target) {
       return { kind: "finished" }
     }

@@ -1,3 +1,4 @@
+import { boundedFilterText, issueFilter } from "./configIssueFilter.ts"
 import { nonBlankText, refuseUnknownKeys, tableValue } from "./configTable.ts"
 import {
   APPROVAL_MODES,
@@ -7,22 +8,26 @@ import {
 } from "./types.ts"
 
 /** The sources an objective can come from; `plans` is the plan records themselves. */
-const SOURCE_KINDS = ["plans", "github", "jira"] as const
+const SOURCE_KINDS = ["plans", "github", "gitlab", "jira"] as const
 
 /** The keys `[source]` takes for each kind, in the order a refusal lists them. */
-const PLANS_KEYS = ["kind"] as const
-const GITHUB_SOURCE_KEYS = ["kind", "approve", "label"] as const
+const PLANS_KEYS = ["kind", "title"] as const
+const ISSUE_SOURCE_KEYS = ["kind", "approve", "labels", "assignee", "milestone", "title"] as const
 const JIRA_SOURCE_KEYS = ["kind", "approve", "jql", "started", "done"] as const
 
-/** The label GitHub issues carry to be taken, when the file names none. */
-const DEFAULT_SOURCE_LABEL = "makina"
+/** The issue trackers `[source]` reads with an issue filter, and the service table each needs. */
+const ISSUE_KINDS = ["github", "gitlab"] as const
+
+/** The key an earlier `[source]` took, which `labels` replaced. */
+const FORMER_LABEL_KEY = "label"
 
 const APPROVE_REFUSAL =
   "factory.toml: source.approve must be 'manual' or 'automatic' and has no default: 'manual' waits for a person to approve each plan, 'automatic' approves it in code once it has passed review"
 
 /**
  * Read `[source]` into `config`. `kind = "plans"` is the default spelt out and leaves `source`
- * absent; a tracker kind needs the table of the service it reads.
+ * absent, its optional `title` setting `planFilter`; a tracker kind needs the table of the service
+ * it reads.
  * @throws {Error} When the table is malformed or its service table is missing.
  */
 function applySource(raw: Record<string, unknown>, config: FactoryConfig): void {
@@ -31,10 +36,9 @@ function applySource(raw: Record<string, unknown>, config: FactoryConfig): void 
     return
   }
   const { kind } = table
-  if (kind === "github") {
-    refuseUnknownKeys(table, "source", GITHUB_SOURCE_KEYS, '[source] with kind = "github"')
-    requireService(config.github, "github")
-    config.source = githubSource(table)
+  const issueKind = ISSUE_KINDS.find((candidate) => candidate === kind)
+  if (issueKind !== undefined) {
+    config.source = issueSource(table, issueKind, config)
     return
   }
   if (kind === "jira") {
@@ -45,6 +49,9 @@ function applySource(raw: Record<string, unknown>, config: FactoryConfig): void 
   }
   if (kind === "plans") {
     refuseUnknownKeys(table, "source", PLANS_KEYS, '[source] with kind = "plans"')
+    if (table.title !== undefined) {
+      config.planFilter = { title: boundedFilterText(table.title, "source.title") }
+    }
     return
   }
   throw new Error(
@@ -66,22 +73,21 @@ function approvalMode(value: unknown): ApprovalMode {
   return mode
 }
 
-function githubSource(table: Record<string, unknown>): SourceSettings {
+/** The source of a GitHub or GitLab project's issues; the single `label` of before is refused by name. */
+function issueSource(
+  table: Record<string, unknown>,
+  kind: (typeof ISSUE_KINDS)[number],
+  config: FactoryConfig,
+): SourceSettings {
+  if (table[FORMER_LABEL_KEY] !== undefined) {
+    throw new Error(
+      `factory.toml: source.label is replaced by source.labels, a list of the labels every issue must carry, such as labels = ["makina"]`,
+    )
+  }
+  refuseUnknownKeys(table, "source", ISSUE_SOURCE_KEYS, `[source] with kind = "${kind}"`)
+  requireService(config[kind], kind)
   const approve = approvalMode(table.approve)
-  let label = DEFAULT_SOURCE_LABEL
-  if (table.label !== undefined) {
-    label = sourceLabel(table.label)
-  }
-  return { kind: "github", approve, label }
-}
-
-/** GitHub's API separates the labels of a query with commas, so a label holding one cannot be asked for. */
-function sourceLabel(value: unknown): string {
-  const label = nonBlankText(value, "source.label")
-  if (label.includes(",")) {
-    throw new Error("factory.toml: source.label must not contain a comma")
-  }
-  return label
+  return { kind, approve, ...issueFilter(table) }
 }
 
 function jiraSource(table: Record<string, unknown>): SourceSettings {

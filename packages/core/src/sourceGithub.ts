@@ -1,5 +1,4 @@
-/** The GitHub work source: a repository's open issues that carry the configured label. */
-import { asRefusal } from "./errorMessage.ts"
+/** The GitHub work source: a repository's open issues that its issue filter selects. */
 import { excerpt } from "./excerpt.ts"
 import { HTML_URL_KEY, PULL_REQUEST_KEY, STATE_REASON_KEY } from "./externalKeys.ts"
 import {
@@ -7,6 +6,7 @@ import {
   type GithubConnection,
   githubApi,
   githubKeyNumber,
+  malformedReply,
   optionalReplyString,
   replyInteger,
   replyRecord,
@@ -14,67 +14,111 @@ import {
 } from "./githubApi.ts"
 import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
+import { isPlainRecord } from "./record.ts"
+import { type IssueFacts, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
+import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
 
 /** Cap on one item's body, in UTF-16 code units. */
 const MAX_ITEM_BODY_CHARACTERS = 20_000
 /** What a work item key names on GitHub. */
 const ISSUE_NOUN = "issue"
-/** The separator of the issues listing's `labels`, which would make one label several. */
-const LABEL_SEPARATOR = ","
+/** How every failure names the listing. */
+const LISTING = "the open issues the source's filter selects"
 
-/** The issue as a work item; undefined for a pull request, which the issues listing also returns. */
-function issueItem(value: unknown, subject: string): WorkItem | undefined {
-  const record = replyRecord(value, subject, "an issue")
+/** The names of a reply's list of named entries: each a string or an object with a string `key`. */
+function replyNames(record: Record<string, unknown>, field: string, key: string): string[] {
+  const entries = record[field]
+  if (!Array.isArray(entries)) {
+    throw malformedReply(LISTING, `an issue's ${field} list`)
+  }
+  return entries.map((entry: unknown) => {
+    if (typeof entry === "string") {
+      return entry
+    }
+    const named = replyRecord(entry, LISTING, `an issue's ${field}`)
+    return replyString(named, key, LISTING, `an issue's ${field} ${key}`)
+  })
+}
+
+/** The title of an issue's milestone; undefined when it has none. */
+function milestoneTitle(record: Record<string, unknown>): string | undefined {
+  const { milestone } = record
+  if (milestone === null || milestone === undefined) {
+    return undefined
+  }
+  if (!isPlainRecord(milestone)) {
+    throw malformedReply(LISTING, "an issue's milestone")
+  }
+  return replyString(milestone, "title", LISTING, "an issue's milestone title")
+}
+
+/** The issue as a work item with what the filter reads; undefined for a pull request, which the listing also returns. */
+function listedIssue(value: unknown): { item: WorkItem; facts: IssueFacts } | undefined {
+  const record = replyRecord(value, LISTING, "an issue")
   if (record[PULL_REQUEST_KEY] !== undefined) {
     return undefined
   }
-  const number = replyInteger(record, "number", subject, "an issue number")
-  const body = optionalReplyString(record, "body", subject, "an issue body") ?? ""
-  return {
+  const number = replyInteger(record, "number", LISTING, "an issue number")
+  const title = replyString(record, "title", LISTING, "an issue title")
+  const body = optionalReplyString(record, "body", LISTING, "an issue body") ?? ""
+  const item = {
     key: String(number),
-    title: replyString(record, "title", subject, "an issue title"),
+    title,
     body: excerpt(body, MAX_ITEM_BODY_CHARACTERS),
-    url: replyString(record, HTML_URL_KEY, subject, "an issue web URL"),
+    url: replyString(record, HTML_URL_KEY, LISTING, "an issue web URL"),
   }
-}
-
-/** The open issues labelled `label`, oldest first, within the client's page cap. */
-async function labelledIssues(
-  api: GithubApi,
-  label: string,
-  signal: AbortSignal | undefined,
-): Promise<readonly WorkItem[]> {
-  const subject = `the open issues labelled ${label}`
-  const query = { state: "open", labels: label, sort: "created", direction: "asc" }
-  const { items } = await api.list("/issues", query, subject, signal)
-  return items.map((item) => issueItem(item, subject)).filter((item) => item !== undefined)
-}
-
-/** `label` when it names exactly one label; refused when it is empty or would name several. */
-function issueLabel(label: string): string {
-  if (label.trim() === "" || label.includes(LABEL_SEPARATOR)) {
-    throw new Error(
-      asRefusal(`the GitHub issue label "${label}" must be one non-empty label without a comma`),
-    )
+  const facts = {
+    title,
+    labels: replyNames(record, "labels", "name"),
+    assignees: replyNames(record, "assignees", "login"),
+    milestone: milestoneTitle(record),
   }
-  return label
+  return { item, facts }
 }
 
 /**
- * The work source of the GitHub repository `connection` names, admitting the open issues labelled
- * `settings.label`. Refused when the repository is not `owner/name` or the label is not one label.
+ * The open issues `filter` selects, oldest first, within the client's page cap. GitHub is asked for
+ * the labels and the assignee; every condition is checked again on each issue it returns.
+ */
+async function selectedIssues(
+  api: GithubApi,
+  filter: IssueFilter,
+  signal: AbortSignal | undefined,
+): Promise<readonly WorkItem[]> {
+  const query: Record<string, string> = {
+    state: "open",
+    ...labelQuery(filter),
+    sort: "created",
+    direction: "asc",
+  }
+  if (filter.assignee !== undefined) {
+    query.assignee = filter.assignee
+  }
+  const { items } = await api.list("/issues", query, LISTING, signal)
+  return items.flatMap((value) => {
+    const issue = listedIssue(value)
+    if (issue === undefined || !issueSelected(filter, issue.facts)) {
+      return []
+    }
+    return [issue.item]
+  })
+}
+
+/**
+ * The work source of the GitHub repository `connection` names, admitting the open issues `settings`
+ * selects. Refused when the repository is not `owner/name` or the filter cannot be asked for.
  */
 function githubSource(
   connection: GithubConnection,
-  settings: { readonly label: string },
+  settings: IssueFilter,
   limits?: HttpLimits,
 ): WorkSource {
   const api = githubApi(connection, limits)
-  const label = issueLabel(settings.label)
+  const filter = queryableFilter(settings, "GitHub")
   return {
     name: "GitHub",
-    items: (signal) => labelledIssues(api, label, signal),
+    items: (signal) => selectedIssues(api, filter, signal),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)
       await api.send("POST", `/issues/${number}/comments`, { body: markedComment(text) }, signal)

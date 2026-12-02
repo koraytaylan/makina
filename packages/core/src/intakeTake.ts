@@ -23,6 +23,7 @@ import type { IntakeStep } from "./intakeTypes.ts"
 import type { PlanningAsk } from "./planningDirect.ts"
 import { type DirectPlanningOutcome, recommendedOption } from "./planningDirectEnding.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
+import { sourceSelection } from "./sourceSelection.ts"
 import type { WorkItem } from "./workSource.ts"
 
 /** Planning attempts one version of an item gets before an interrupted planning blocks it. */
@@ -140,7 +141,10 @@ async function takeItem(
     attempts,
   }
   await saveIntakeRecord(context.root, record)
-  await tell(context, `Intake: took ${nameOf(context, item)} (${item.url}) and is planning it.`)
+  await tell(
+    context,
+    `Intake: took ${nameOf(context, item)} (${item.url}), one of the ${sourceSelection(context.config)}, and is planning it.`,
+  )
   if (previous?.state !== "planning") {
     await claimOnTracker(context, item)
   }
@@ -175,7 +179,7 @@ async function retakeInterrupted(
     return await blockItem(
       context,
       record,
-      `its planning was interrupted and it is no longer among the open items ${context.source.name} admits`,
+      `its planning was interrupted and it is no longer among the open ${sourceSelection(context.config)}`,
     )
   }
   if (itemDigest(item) === record.digest && record.attempts >= MAX_PLANNING_ATTEMPTS) {

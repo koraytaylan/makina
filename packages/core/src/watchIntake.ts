@@ -7,6 +7,8 @@ import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { itemName } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
+import { plansLeftOut } from "./modeRuns.ts"
+import { plansLeftOutText } from "./sourceSelection.ts"
 import { didSomething, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
 
@@ -68,6 +70,20 @@ function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep
 }
 
 /**
+ * The wait of a watch whose source is the plan records and that found no plan to run, naming the
+ * unfinished plans the plan filter leaves out, so a person never wonders why nothing runs.
+ */
+async function nothingWaitingReason(watch: WatchSession): Promise<string> {
+  const reason = "nothing to do: no plan is waiting to be implemented"
+  const filter = watch.config.planFilter
+  const leftOut = plansLeftOutText(filter, await plansLeftOut(watch.root, filter))
+  if (leftOut === undefined) {
+    return reason
+  }
+  return `${reason}; ${leftOut}`
+}
+
+/**
  * One intake step on the tracker the settings name, or the wait for work when the source is the
  * plan records. A tracker that cannot be reached or a step that fails is a wait naming its cause; a
  * step a stop interrupted starts the next pass, which ends the watch.
@@ -81,7 +97,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
     return waitFor(`could not reach the work source: ${errorMessage(error)}`)
   }
   if (source === undefined) {
-    return waitFor("nothing to do: no plan is waiting to be implemented")
+    return waitFor(await nothingWaitingReason(watch))
   }
   if (control.signal.aborted) {
     return NEXT_PASS

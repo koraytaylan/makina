@@ -141,7 +141,7 @@ test("a remote on a known forge is refused without that forge's table, and a sou
     "refused: the remote origin is on GitHub, but factory.toml has no [github] table to reach it with",
   )
   const tracked: FactoryConfig[] = [
-    { ...parsedLines(), source: { kind: "github", approve: "manual", label: "makina" } },
+    { ...parsedLines(), source: { kind: "github", approve: "manual", labels: ["makina"] } },
     { ...parsedLines(), source: { kind: "jira", approve: "manual", jql: "project = ABC" } },
   ]
   const refusals = await Promise.all(

@@ -2,6 +2,7 @@
 import { SOURCE_BRANCH_KEY, TARGET_BRANCH_KEY } from "../src/externalKeys.ts"
 import { isPlainRecord } from "../src/record.ts"
 import type { FakeGitlabRequest } from "./fakeGitlab.ts"
+import { routeIssues } from "./fakeGitlabIssues.ts"
 import {
   discussionJson,
   memberJson,
@@ -142,6 +143,10 @@ export function routeFakeGitlab(
     return notFound("Project")
   }
   const path = request.path.slice(prefix.length)
+  const issueReply = routeIssues(gitlab, request, url, path)
+  if (issueReply !== undefined) {
+    return issueReply
+  }
   if (path === "/merge_requests" && request.method === "GET") {
     return listRequests(gitlab, request, url)
   }

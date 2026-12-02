@@ -1,0 +1,91 @@
+/**
+ * The selection of the work makina takes: which issues a GitHub or GitLab source admits, and which
+ * plan records the modes choose on their own. One rule serves both services, so a server that
+ * filters less than it was asked never widens what makina takes.
+ */
+import { asRefusal } from "./errorMessage.ts"
+import type { IssueFilter, PlanFilter } from "./types.ts"
+
+/** What the filter reads of one issue a service listed. */
+interface IssueFacts {
+  readonly title: string
+  readonly labels: readonly string[]
+  /** The account names the issue is assigned to. */
+  readonly assignees: readonly string[]
+  /** The title of the issue's milestone; undefined without one. */
+  readonly milestone: string | undefined
+}
+
+/** The separator both services read between the labels of a query, which would make one label several. */
+const LABEL_SEPARATOR = ","
+
+/** Whether `text` contains `part`, case ignored. */
+function containsText(text: string, part: string): boolean {
+  return text.toLowerCase().includes(part.toLowerCase())
+}
+
+/** Whether `names` holds `name`, case ignored: both services compare labels and account names so. */
+function holdsName(names: readonly string[], name: string): boolean {
+  const wanted = name.toLowerCase()
+  return names.some((candidate) => candidate.toLowerCase() === wanted)
+}
+
+/** Whether `issue` meets every condition `filter` gives. */
+function issueSelected(filter: IssueFilter, issue: IssueFacts): boolean {
+  return (
+    filter.labels.every((label) => holdsName(issue.labels, label)) &&
+    (filter.assignee === undefined || holdsName(issue.assignees, filter.assignee)) &&
+    (filter.milestone === undefined || issue.milestone === filter.milestone) &&
+    (filter.title === undefined || containsText(issue.title, filter.title))
+  )
+}
+
+/**
+ * `filter` when a service can be asked for it: every label one non-blank label without a comma, and
+ * at least one condition only people the repository trusts can set (a label, an assignee or a
+ * milestone), since anyone who may open an issue chooses its title.
+ * @throws {Error} A refusal naming the service and what is wrong; nothing is sent.
+ */
+function queryableFilter(filter: IssueFilter, service: string): IssueFilter {
+  const bad = filter.labels.find((label) => label.trim() === "" || label.includes(LABEL_SEPARATOR))
+  if (bad !== undefined) {
+    throw new Error(
+      asRefusal(`the ${service} issue label "${bad}" must be one non-empty label without a comma`),
+    )
+  }
+  if (
+    filter.labels.length === 0 &&
+    filter.assignee === undefined &&
+    filter.milestone === undefined
+  ) {
+    throw new Error(
+      asRefusal(
+        `a ${service} source needs a label, an assignee or a milestone to select issues by, since anyone who may open an issue chooses its title`,
+      ),
+    )
+  }
+  return filter
+}
+
+/** The labels of a query: comma-joined, which both services read as every one of them. */
+function labelQuery(filter: IssueFilter): Record<string, string> {
+  if (filter.labels.length === 0) {
+    return {}
+  }
+  return { labels: filter.labels.join(LABEL_SEPARATOR) }
+}
+
+/** Whether the plan `plan` is one `filter` selects; every plan is without a filter. */
+function planSelected(
+  filter: PlanFilter | undefined,
+  plan: { readonly slug: string; readonly title: string },
+): boolean {
+  return (
+    filter === undefined ||
+    containsText(plan.title, filter.title) ||
+    containsText(plan.slug, filter.title)
+  )
+}
+
+export type { IssueFacts }
+export { issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }
