@@ -17,6 +17,7 @@ import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
 import { inPathTree } from "@makina/core/planPaths.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
+import { sandboxMechanism } from "@makina/core/roleConfinement.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import {
   type AgentBindings,
@@ -44,9 +45,8 @@ import { HANDBACK_TOOL } from "./roleWire.ts"
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
 
-/** The refusal a Bash call gets when bubblewrap cannot create the role's sandbox: the command never runs. */
-const BASH_SANDBOX_REFUSAL =
-  "Bash cannot run for this role, because bubblewrap cannot create the sandbox its shell runs in; the command was not run"
+/** The refusal a Bash call gets when the platform's sandbox cannot be created for the role: the command never runs. */
+const BASH_SANDBOX_REFUSAL = `Bash cannot run for this role, because ${sandboxMechanism()} cannot create the sandbox its shell runs in; the command was not run`
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"

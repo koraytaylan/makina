@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "@makina/core/roleCheckoutOnly.ts"
-import { SANDBOX_REGISTRY_KEY, type SandboxProbe } from "@makina/core/roleConfinement.ts"
+import {
+  SANDBOX_REGISTRY_KEY,
+  type SandboxProbe,
+  sandboxMechanism,
+} from "@makina/core/roleConfinement.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { ask, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 
@@ -20,7 +24,8 @@ test("a checkout-only role whose checkout-only sandbox cannot be created is refu
   try {
     const verdict = await ask(f, "Bash", { command: "make check", description: "check" })
     expect(verdict.decision).toBe("deny")
-    expect(String(verdict.reason)).toContain("bubblewrap cannot create the sandbox")
+    // The refusal names the mechanism of the platform it is shown on: bubblewrap on Linux, Seatbelt on macOS.
+    expect(String(verdict.reason)).toContain(`${sandboxMechanism()} cannot create the sandbox`)
     expect(verdict.input).toBeUndefined()
   } finally {
     checkoutOnly.probe = savedCheckoutOnly

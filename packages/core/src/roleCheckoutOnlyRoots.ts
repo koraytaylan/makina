@@ -5,6 +5,7 @@
 import { homedir } from "node:os"
 import { dirname } from "node:path"
 import { existingCanonicalEntries } from "./existingPaths.ts"
+import { type HostPlatform, hostPlatform } from "./hostPlatform.ts"
 import { inPathTree } from "./planPaths.ts"
 import { type Confinement, USER_RUNTIME_ROOT } from "./roleConfinement.ts"
 
@@ -26,9 +27,32 @@ const PRIVATE_ROOTS: readonly string[] = [
   "/srv",
   USER_RUNTIME_ROOT,
 ]
+/**
+ * macOS's private roots, chosen on the same principle (the role must not see a person's files): every home
+ * directory and the shared one under `/Users`, mounted volumes, the shared scratch roots, and the per-user
+ * temporary and cache trees under `/private/var/folders`. The superuser's home (`/private/var/root`) is not
+ * listed: the system already refuses it to every other user.
+ */
+const MACOS_PRIVATE_ROOTS: readonly string[] = [
+  "/Users",
+  "/Volumes",
+  "/private/tmp",
+  "/private/var/tmp",
+  "/private/var/folders",
+]
+/** The private roots of `platform`. */
+function privateRoots(platform: HostPlatform): readonly string[] {
+  if (platform === "macos") {
+    return MACOS_PRIVATE_ROOTS
+  }
+  return PRIVATE_ROOTS
+}
 /** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
-async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string[]> {
-  const candidates = [homedir(), ...PRIVATE_ROOTS]
+async function checkoutOnlyHiddenRoots(
+  confinement: Confinement,
+  platform: HostPlatform = hostPlatform(),
+): Promise<string[]> {
+  const candidates = [homedir(), ...privateRoots(platform)]
   if (confinement.repository !== confinement.checkout) {
     candidates.push(confinement.repository)
   }

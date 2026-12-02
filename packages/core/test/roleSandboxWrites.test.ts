@@ -15,6 +15,7 @@ import {
 } from "../src/roleConfinement.ts"
 import { runShell } from "../src/runShell.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { bySandbox } from "./sandboxMechanism.ts"
 import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-role-writes-")
@@ -63,10 +64,12 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
         repository,
         checkoutOnlyCommand(script, BASH_PROGRAM, confinement, scope),
       )
-      for (const label of ["checkout", "build", "temporary", "home"]) {
+      for (const label of ["checkout", "build", "temporary"]) {
         expect(run.output).toContain(`${label}-written`)
       }
-      // The read-only system root refuses the write; the home is a private tmpfs, so its write never persists.
+      // The read-only system root refuses the write; the home is a private tmpfs under bubblewrap, so its write
+      // never persists, and Seatbelt refuses the write outright.
+      expect(run.output).toContain(bySandbox("home-written", "home-refused"))
       expect(run.output).toContain("system-refused")
       expect(run.output).not.toContain("system-written")
       expect(await hostEntries(repository)).toContain("probe.txt")
@@ -74,7 +77,8 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       expect(run.output).toContain("cache-refused")
       expect(run.output).not.toContain("cache-written")
       expect(await hostEntries(cache)).toEqual([])
-      expect(await hostEntries(scratchDirectory)).toEqual([])
+      // Bubblewrap gives each call an empty tmpfs there; under Seatbelt it is the role's own scratch directory.
+      expect(await hostEntries(scratchDirectory)).toEqual(bySandbox([], ["probe.txt"]))
       expect(await hostEntries(home)).not.toContain("private-probe.txt")
     })
   },
@@ -158,7 +162,7 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))(
       expect(run.output).toContain("outside-refused")
       expect(run.output).not.toContain("outside-written")
       expect(await hostEntries(outside)).toEqual([])
-      expect(await hostEntries(scratchDirectory)).toEqual([])
+      expect(await hostEntries(scratchDirectory)).toEqual(bySandbox([], ["probe.txt"]))
     })
   },
 )

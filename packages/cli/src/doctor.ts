@@ -132,7 +132,7 @@ async function runDoctor(
     platformLine(probes.platform),
     bunLine(probes.bunVersion, minimumBun),
     await gitLine(probes),
-    sandboxLine(sandbox),
+    sandboxLine(sandbox, probes.platform),
     ...(await hostLines(paths, probes.find, sandbox)),
   ]
   const ok = found.every((line) => line.mark !== "fix")

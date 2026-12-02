@@ -3,12 +3,8 @@ import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
-import {
-  confinedCommand,
-  NO_WRITABLE_SCOPE,
-  roleConfinement,
-  sandboxAvailable,
-} from "../src/roleConfinement.ts"
+import { confinedCommand, roleConfinement, sandboxAvailable } from "../src/roleConfinement.ts"
+import { NO_WRITABLE_SCOPE } from "../src/roleConfinementScope.ts"
 import { runShell } from "../src/runShell.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 

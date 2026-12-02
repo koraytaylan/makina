@@ -50,6 +50,7 @@ import { notifier, REPORT_FRAME } from "@makina/core/sessionActivity.ts"
 import { TMP_VARIABLE, withStateHome } from "@makina/core/test/env.ts"
 import { removeFixtures, scratchDirectories } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { ToolCalling } from "@makina/core/types.ts"
 import { neutralView } from "@makina/opencode/test/neutralSession.ts"
 import { PlanningApi } from "@makina/opencode/test/planningApi.ts"
@@ -304,11 +305,13 @@ function failedBatchDifference(): void {
 /** A role's shell: OpenCode's keeps its session's environment; the second host's gets the role's recorded one. */
 function shellEnvironmentDifference(): void {
   test("a role shell: OpenCode's inherits its environment; the second host's runs in the foreground with the role's recorded one", async () => {
-    expect(confinedCommand("env", BASH_PROGRAM, CONFINEMENT)).not.toContain("--args")
+    // What marks a replaced environment: bubblewrap's argument file, or Seatbelt's shell started with none.
+    const replaced = bySandbox("--args", "/usr/bin/env -i")
+    expect(confinedCommand("env", BASH_PROGRAM, CONFINEMENT)).not.toContain(replaced)
     try {
       const f = await fixture(implementingArchitectRules())
       const verdict = await ask(f, "Bash", { command: "env" })
-      expect(String(verdict.input?.command)).toContain("--args")
+      expect(String(verdict.input?.command)).toContain(replaced)
       expect(verdict.input).toMatchObject({
         [BASH_TIMEOUT]: ROLE_BASH_TIMEOUT_MS,
         [RUN_IN_BACKGROUND]: false,

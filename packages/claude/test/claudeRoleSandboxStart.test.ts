@@ -9,6 +9,7 @@ import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
 import { ROLE_EXECUTABLE } from "@makina/core/roleHomeTrees.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { SEATBELT } from "@makina/core/test/sandboxMechanism.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { LOOPBACK_HOST } from "../src/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
@@ -79,56 +80,64 @@ esac
 exit 0
 `
 
-test("a bubblewrap that cannot clear an environment refuses the start, plain and checkout-only alike", async () => {
-  const f = await fixture(implementingArchitectRules())
-  const plain = roleSpec(f, implementingArchitectRules())
-  const checkoutOnly = roleSpec(f, readOnlyArchitectRules())
-  await withoutBubblewrap(
-    async () => {
-      await expect(requireRoleSandbox(plain)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
-      await expect(requireRoleSandbox(checkoutOnly)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
-    },
-    (bare) =>
-      writeFile(join(bare, "bwrap"), BUBBLEWRAP_WITHOUT_CLEARENV, { mode: EXECUTABLE_MODE }),
-  )
+// These three remove bubblewrap from the PATH, which names no host without Seatbelt: macOS runs Seatbelt by its
+// absolute path, and claudeRoleSeatbeltStart.test.ts proves the same refusals there, inside a real outer sandbox.
+describe.skipIf(SEATBELT)("a bubblewrap too old to clear an environment", () => {
+  test("a bubblewrap that cannot clear an environment refuses the start, plain and checkout-only alike", async () => {
+    const f = await fixture(implementingArchitectRules())
+    const plain = roleSpec(f, implementingArchitectRules())
+    const checkoutOnly = roleSpec(f, readOnlyArchitectRules())
+    await withoutBubblewrap(
+      async () => {
+        await expect(requireRoleSandbox(plain)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
+        await expect(requireRoleSandbox(checkoutOnly)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
+      },
+      (bare) =>
+        writeFile(join(bare, "bwrap"), BUBBLEWRAP_WITHOUT_CLEARENV, { mode: EXECUTABLE_MODE }),
+    )
+  })
 })
 
-test("without bubblewrap a role does not start: the refusal is plain, and it writes no role state", async () => {
-  const directory = await checkout(scratch)
-  const stateRoot = join(await realpath(await scratch()), "state")
-  bindRealRuntime(stateRoot)
-  const api = engine(directory, MAIN_SESSION)
-  const sessionId = await environmentedRole(api, directory)
-  const failure = await withoutBubblewrap(() =>
-    failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
-  )
-  expect(failure).toBe(`refused: ${SANDBOX_REQUIRED_MESSAGE}`)
-  for (const name of STARTED_STATE) {
-    expect(existsSync(join(stateRoot, sessionId, name))).toBe(false)
-  }
+describe.skipIf(SEATBELT)("a role started without bubblewrap", () => {
+  test("without bubblewrap a role does not start: the refusal is plain, and it writes no role state", async () => {
+    const directory = await checkout(scratch)
+    const stateRoot = join(await realpath(await scratch()), "state")
+    bindRealRuntime(stateRoot)
+    const api = engine(directory, MAIN_SESSION)
+    const sessionId = await environmentedRole(api, directory)
+    const failure = await withoutBubblewrap(() =>
+      failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    )
+    expect(failure).toBe(`refused: ${SANDBOX_REQUIRED_MESSAGE}`)
+    for (const name of STARTED_STATE) {
+      expect(existsSync(join(stateRoot, sessionId, name))).toBe(false)
+    }
+  })
 })
 
-test("without bubblewrap the start gate refuses a plain role and a checkout-only role alike", async () => {
-  const f = await fixture(implementingArchitectRules())
-  const checkoutOnly = await fixture(readOnlyArchitectRules())
-  const specs = [
-    roleSpec(f, implementingArchitectRules()),
-    roleSpec(checkoutOnly, readOnlyArchitectRules()),
-  ]
-  const refusals = await withoutBubblewrap(() =>
-    Promise.all(
-      specs.map((spec) =>
-        requireRoleSandbox(spec).then(
-          () => "",
-          (error: Error) => error.message,
+describe.skipIf(SEATBELT)("the start gate without bubblewrap", () => {
+  test("without bubblewrap the start gate refuses a plain role and a checkout-only role alike", async () => {
+    const f = await fixture(implementingArchitectRules())
+    const checkoutOnly = await fixture(readOnlyArchitectRules())
+    const specs = [
+      roleSpec(f, implementingArchitectRules()),
+      roleSpec(checkoutOnly, readOnlyArchitectRules()),
+    ]
+    const refusals = await withoutBubblewrap(() =>
+      Promise.all(
+        specs.map((spec) =>
+          requireRoleSandbox(spec).then(
+            () => "",
+            (error: Error) => error.message,
+          ),
         ),
       ),
-    ),
-  )
-  expect(refusals).toEqual([
-    `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
-    `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
-  ])
+    )
+    expect(refusals).toEqual([
+      `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
+      `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
+    ])
+  })
 })
 
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", () => {

@@ -4,6 +4,7 @@
  */
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import type { HostPlatform } from "@makina/core/hostPlatform.ts"
 import { readPluginDirs } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
 import { installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
@@ -27,8 +28,16 @@ interface HostFinding {
   readonly runs: boolean
 }
 
-/** What the sandbox probe found, or the reason it could not tell. */
-function sandboxLine(sandbox: SandboxAnswer | string): DoctorLine {
+/** What to do where `platform`'s role sandbox cannot be made: bubblewrap on Linux, Seatbelt on macOS. */
+function sandboxAdvice(platform: HostPlatform): string {
+  if (platform === "macos") {
+    return "On macOS a sandbox cannot be created inside another one: run makina outside any sandbox, and check that /usr/bin/sandbox-exec runs."
+  }
+  return "On Linux, install bubblewrap and allow unprivileged user namespaces."
+}
+
+/** What the sandbox probe found on `platform`, or the reason it could not tell. */
+function sandboxLine(sandbox: SandboxAnswer | string, platform: HostPlatform): DoctorLine {
   if (typeof sandbox === "string") {
     return {
       mark: "note",
@@ -44,7 +53,7 @@ function sandboxLine(sandbox: SandboxAnswer | string): DoctorLine {
   }
   return {
     mark: "note",
-    text: `Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; ${openCode}. On Linux, install bubblewrap and allow unprivileged user namespaces.`,
+    text: `Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; ${openCode}. ${sandboxAdvice(platform)}`,
   }
 }
 

@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
 import { shellQuote } from "@makina/core/execution.ts"
 import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "@makina/core/roleCheckoutOnly.ts"
-import { BWRAP_PREFIX, PROCESS_NAMESPACE_WORDS } from "@makina/core/roleConfinement.ts"
+import { BWRAP_PREFIX, PROCESS_NAMESPACE_WORDS } from "@makina/core/roleSandboxBubblewrap.ts"
+import { SEATBELT_PROGRAM } from "@makina/core/roleSandboxSeatbelt.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import {
@@ -43,10 +45,24 @@ test("a checkout-only role's Bash hides the home and private roots, then binds b
   expect(verdict.decision).toBe("allow")
   const command = String(verdict.input?.command)
   const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote).join(" ")
-  expect(command.startsWith(`${BWRAP_PREFIX} ${namespace} `)).toBe(true)
-  expect(command).toContain(`'--tmpfs' '/home'`)
-  expect(command).toContain(`'--bind' '${f.confinement.checkout}' '${f.confinement.checkout}'`)
-  expect(command).not.toContain(`'--ro-bind' '${f.confinement.repository}'`)
+  const { checkout, repository } = f.confinement
+  expect(
+    command.startsWith(bySandbox(`${BWRAP_PREFIX} ${namespace} `, `${SEATBELT_PROGRAM} -p `)),
+  ).toBe(true)
+  expect(command).toContain(bySandbox(`'--tmpfs' '/home'`, `(subpath "/Users")`))
+  expect(command).toContain(
+    bySandbox(
+      `'--bind' '${checkout}' '${checkout}'`,
+      `(allow file-write* (subpath "${checkout}"))`,
+    ),
+  )
+  // The repository is never shown again: no read-only bind under bubblewrap, no read rule under Seatbelt.
+  expect(command).not.toContain(
+    bySandbox(
+      `'--ro-bind' '${repository}'`,
+      `(allow file-read* process-exec* (subpath "${repository}")`,
+    ),
+  )
 })
 
 test("a checkout-only role reads a tree its role variables name readable, and edits none of it", async () => {

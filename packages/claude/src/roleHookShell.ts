@@ -20,7 +20,7 @@ import {
   confinedCommand,
   sandboxAvailable,
 } from "@makina/core/roleConfinement.ts"
-import { environmentArguments } from "@makina/core/roleShellEnvironment.ts"
+import { environmentFileContent } from "@makina/core/roleShellEnvironment.ts"
 import type { RoleRulesFile } from "./roleRules.ts"
 import { recordedShellCommand, shellJobsDirectory } from "./roleShellJobs.ts"
 
@@ -34,13 +34,13 @@ interface SealedRules {
 }
 
 /**
- * Writes the role's recorded environment where the sandboxed shell's bubblewrap reads it, rewriting it on every
- * call, so no earlier content is ever trusted, and returns the file. It lies beside the rules, in private state
- * every role shell masks and every file tool refuses.
+ * Writes the role's recorded environment where the sandboxed shell's bubblewrap, or on macOS its loader, reads
+ * it, rewriting it on every call, so no earlier content is ever trusted, and returns the file. It lies beside the
+ * rules, in private state every role shell masks and every file tool refuses.
  */
 async function writeShellEnvironment(sealed: SealedRules): Promise<string> {
   const path = join(dirname(sealed.path), SHELL_ENVIRONMENT_FILE)
-  await writeFileAtomic(path, environmentArguments(sealed.file.environment), {
+  await writeFileAtomic(path, environmentFileContent(sealed.file.environment), {
     mode: PRIVATE_FILE_MODE,
   })
   return path

@@ -13,6 +13,8 @@ const fixture = scratchDirectories("makina-doctor-")
 const MACHINE_LINES = 3
 /** Where the Git line stands in a report. */
 const GIT_LINE = 2
+/** Where the role sandbox line stands in a report. */
+const SANDBOX_LINE = 3
 /** A version of three numbers. */
 const DOTTED_VERSION = /^\d+\.\d+\.\d+$/u
 /** The oldest Bun these reports judge against. */
@@ -107,10 +109,27 @@ test("with no role sandbox Claude Code cannot run, but OpenCode still can, so th
     healthy({ sandbox: () => Promise.resolve({ plain: false, checkoutOnly: false }) }),
   )
   expect(report.ok).toBe(true)
-  expect(report.lines[3]).toStartWith(
-    "note  Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; OpenCode role shells run with plain write confinement.",
+  expect(report.lines[SANDBOX_LINE]).toBe(
+    "note  Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; OpenCode role shells run with plain write confinement. On Linux, install bubblewrap and allow unprivileged user namespaces.",
   )
   expect(report.lines[4]).toEndWith("but its roles cannot start without the role sandbox.")
+})
+
+test("on macOS a role sandbox that cannot be made names Seatbelt's cause, never bubblewrap", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const report = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      platform: "macos",
+      sandbox: () => Promise.resolve({ plain: false, checkoutOnly: false }),
+    }),
+  )
+  expect(report.ok).toBe(true)
+  expect(report.lines[SANDBOX_LINE]).toBe(
+    "note  Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; OpenCode role shells run with plain write confinement. On macOS a sandbox cannot be created inside another one: run makina outside any sandbox, and check that /usr/bin/sandbox-exec runs.",
+  )
 })
 
 test("no host with makina installed, a host missing from PATH, a probe that could not tell and unreadable settings block a run", async () => {

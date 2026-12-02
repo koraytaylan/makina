@@ -9,6 +9,7 @@ import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "@makina/core/roleChec
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
 import { environmentArguments } from "@makina/core/roleShellEnvironment.ts"
 import { TMP_VARIABLE, withEnv } from "@makina/core/test/env.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/roleEnv.ts"
@@ -28,6 +29,10 @@ import {
 import { runHookProgram, withRoleVariables } from "./claudeRoleShellScreenFixture.ts"
 
 afterEach(removeRoleHookFixtures)
+
+/** How a rewritten command names `tree` writable: bubblewrap's bind, or Seatbelt's write rule. */
+const writableWords = (tree: string): string =>
+  bySandbox(`'--bind' '${tree}' '${tree}'`, `(allow file-write* (subpath "${tree}"))`)
 
 const ROLE_MARK = "ROLE_SHELL_MARK"
 const OUTER_MARK = "OUTER_SHELL_MARK"
@@ -62,7 +67,10 @@ test("the environment's values reach only a private file: the rewritten command 
   expect(String(verdict.input?.command)).not.toContain(SECRET_VALUE)
   const file = join(f.stateDir, SHELL_ENVIRONMENT_FILE)
   expect((await stat(file)).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)
-  expect(await readFile(file, "utf8")).toContain(`--setenv\0${ROLE_MARK}\0${SECRET_VALUE}\0`)
+  // Bubblewrap reads its `--setenv` words from the file; Seatbelt's loader reads the names and values in pairs.
+  expect(await readFile(file, "utf8")).toContain(
+    bySandbox(`--setenv\0${ROLE_MARK}\0${SECRET_VALUE}\0`, `\0${ROLE_MARK}\0${SECRET_VALUE}\0`),
+  )
 })
 
 test("a rewritten environment file never takes effect: each Bash call writes the recorded one again", async () => {
@@ -143,7 +151,7 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap", () => {
       }),
     )
     const command = String(verdict.input?.command)
-    expect(command).toContain(`'--bind' '${build}' '${build}'`)
+    expect(command).toContain(writableWords(build))
     expect(command).not.toContain(dirname(hookScratch))
     const run = await runCommand(command, f.checkout)
     expect(run).toMatchObject({ code: 0, stdout: roleScratch })

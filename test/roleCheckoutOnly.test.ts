@@ -27,14 +27,11 @@ import {
   globStaticDirectory,
   PLUGIN_CODE_ROOT,
 } from "@makina/core/roleCheckoutOnly.ts"
-import {
-  BWRAP_PREFIX,
-  checkoutOnlyCommand,
-  roleConfinement,
-  type SandboxProbe,
-} from "@makina/core/roleConfinement.ts"
+import { roleConfinement, type SandboxProbe } from "@makina/core/roleConfinement.ts"
 import { CLAUDE_HOME_DIRECTORY, ROLE_EXECUTABLE } from "@makina/core/roleHomeTrees.ts"
+import { BWRAP_PREFIX, bubblewrapCheckoutOnlyCommand } from "@makina/core/roleSandboxBubblewrap.ts"
 import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { Plan } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
@@ -176,7 +173,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       expect(await readFile(join(checkout, "inside"), "utf8")).toBe("ok")
       await expect(
         h.hooks.shell(reviewer, `cat ${join(h.root, "main-only")}`, checkout),
-      ).rejects.toThrow("No such file or directory")
+      ).rejects.toThrow(bySandbox("No such file or directory", "Operation not permitted"))
       // The home keeps only bound-back toolchains, Git configuration and the role's own trees: no
       // host's code, database or state, and no other project.
       const hostTrees = [
@@ -194,14 +191,19 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       // Where the host has no cargo there is nothing to keep, so only a host with one must show it.
       const cargo = await h.hooks.shell(reviewer, "cargo --version || true", checkout)
       expect(cargo.content.startsWith("cargo ") || Bun.which("cargo") === null).toBe(true)
-      const processes = await h.hooks.shell(reviewer, "ls /proc | grep -c '^[0-9]'", checkout)
+      // Bubblewrap's `/proc` shows the shell's own processes alone; under Seatbelt the process list is refused whole.
+      const processes = await h.hooks.shell(
+        reviewer,
+        bySandbox("ls /proc | grep -c '^[0-9]'", "pgrep . 2>/dev/null | grep -c '^[0-9]'; true"),
+        checkout,
+      )
       expect(Number(processes.content.trim())).toBeLessThan(FEW_PROCESSES)
     })
   },
 )
 
 test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
-  const command = checkoutOnlyCommand("echo hi", BASH_PROGRAM, CONFINEMENT, {
+  const command = bubblewrapCheckoutOnlyCommand("echo hi", BASH_PROGRAM, CONFINEMENT, {
     hidden: ["/home", "/tmp"],
     writable: ["/home/u/.cache/build"],
   })

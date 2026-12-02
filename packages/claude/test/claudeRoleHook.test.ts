@@ -6,7 +6,9 @@ import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
 import { MAKINA_MCP_SERVER } from "@makina/core/permissions.ts"
 import { CHECKOUT_ONLY_RULE } from "@makina/core/roleCheckoutOnly.ts"
-import { BWRAP_PREFIX } from "@makina/core/roleConfinement.ts"
+import { BWRAP_PREFIX } from "@makina/core/roleSandboxBubblewrap.ts"
+import { SEATBELT_PROGRAM } from "@makina/core/roleSandboxSeatbelt.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { mcpToolName } from "../src/mcpToolNames.ts"
@@ -158,9 +160,11 @@ test("a Bash role not confined to its checkout runs confined, role state masked,
   expect(verdict.decision).toBe("allow")
   expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })
   const command = String(verdict.input?.command)
-  expect(command.startsWith(`${BWRAP_PREFIX} `)).toBe(true)
-  expect(command).toContain(`'--tmpfs' '${f.stateRoot}'`)
-  expect(command).toContain("-c 'make check'")
+  expect(command.startsWith(bySandbox(`${BWRAP_PREFIX} `, `${SEATBELT_PROGRAM} -p `))).toBe(true)
+  expect(command).toContain(bySandbox(`'--tmpfs' '${f.stateRoot}'`, `(subpath "${f.stateRoot}")`))
+  // Bubblewrap runs the shell itself. Seatbelt's loader is handed the command as a word, and macOS always names
+  // a TMPDIR, so there the command is the last, quoted word of its recording shell.
+  expect(command).toContain(bySandbox("-c 'make check'", "'\\''make check'\\''' 9< "))
 })
 
 test("Bash is refused for a role whose rules deny it, without any rewrite", async () => {

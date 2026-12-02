@@ -5,6 +5,7 @@ import process from "node:process"
 import { ROLE_RECORD_FILE } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { SEATBELT } from "@makina/core/test/sandboxMechanism.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { RULES_FILE } from "../src/roleProcessStateFiles.ts"
 import { SANDBOX_REQUIRED_MESSAGE } from "../src/roleSandboxStart.ts"
@@ -34,17 +35,21 @@ async function gatedHarness() {
   return h
 }
 
-test("without bubblewrap a role agent does not start: the refusal is plain, no state is written and no agent runs", async () => {
-  const h = await gatedHarness()
-  const sessionId = await agentRole(h)
-  const failure = await withoutBubblewrap(() =>
-    failureTextOf(h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
-  )
-  expect(failure).toBe(`refused: ${SANDBOX_REQUIRED_MESSAGE}`)
-  expect(h.mod.requestsOf("role.spawn")).toEqual([])
-  for (const name of [RULES_FILE, ROLE_RECORD_FILE]) {
-    expect(existsSync(join(h.stateRoot, sessionId, name))).toBe(false)
-  }
+// Removing bubblewrap from the PATH names no host without Seatbelt; claudeRoleSeatbeltStart.test.ts proves the
+// start gate's refusal on macOS, inside a real outer sandbox.
+describe.skipIf(SEATBELT)("on a host whose sandbox is bubblewrap", () => {
+  test("without bubblewrap a role agent does not start: the refusal is plain, no state is written and no agent runs", async () => {
+    const h = await gatedHarness()
+    const sessionId = await agentRole(h)
+    const failure = await withoutBubblewrap(() =>
+      failureTextOf(h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    )
+    expect(failure).toBe(`refused: ${SANDBOX_REQUIRED_MESSAGE}`)
+    expect(h.mod.requestsOf("role.spawn")).toEqual([])
+    for (const name of [RULES_FILE, ROLE_RECORD_FILE]) {
+      expect(existsSync(join(h.stateRoot, sessionId, name))).toBe(false)
+    }
+  })
 })
 
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", () => {

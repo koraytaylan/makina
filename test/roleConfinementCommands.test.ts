@@ -11,18 +11,20 @@ import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { outsideCheckoutRefusal } from "@makina/core/roleCheckoutOnly.ts"
 import {
-  BWRAP_PREFIX,
-  bashWritesSharedGit,
-  checkoutOnlyCommand,
-  confinedCommand,
   confinementRefusal,
   ownWritableTrees,
-  plainSandboxProbeCommand,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
-  sandboxProbeCommand,
   sharedGitRefusal,
 } from "@makina/core/roleConfinement.ts"
+import { bashWritesSharedGit } from "@makina/core/roleConfinementScope.ts"
+import {
+  BWRAP_PREFIX,
+  bubblewrapCheckoutOnlyCommand as checkoutOnlyCommand,
+  bubblewrapConfinedCommand as confinedCommand,
+  plainSandboxProbeCommand,
+  sandboxProbeCommand,
+} from "@makina/core/roleSandboxBubblewrap.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"

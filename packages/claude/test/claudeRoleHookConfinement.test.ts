@@ -9,6 +9,7 @@ import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { PLUGIN_CODE_ROOT } from "@makina/core/roleCheckoutOnly.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
+import { bySandbox, SEATBELT } from "@makina/core/test/sandboxMechanism.ts"
 import { within } from "@makina/core/test/timing.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
@@ -55,16 +56,20 @@ test("a Bash call naming role state through a symbolic link is refused, and the 
   expect(await readFile(f.rulesPath, "utf8")).toBe(JSON.stringify(linked))
 })
 
-test("without bubblewrap, a Bash call is refused and its command is never run", async () => {
-  const f = await fixture(implementingArchitectRules())
-  const created = join(f.checkout, "never.txt")
-  const verdict = await withoutBubblewrap(() =>
-    ask(f, "Bash", { command: `printf ran > ${created}` }),
-  )
-  expect(verdict.decision).toBe("deny")
-  expect(String(verdict.reason)).toContain("bubblewrap cannot create the sandbox")
-  expect(verdict.input).toBeUndefined()
-  expect(existsSync(created)).toBe(false)
+// Removing bubblewrap from the PATH names no host without Seatbelt; on macOS claudeRoleShellSandboxRequired.test.ts
+// and claudeRoleSeatbeltStart.test.ts prove the refusal.
+describe.skipIf(SEATBELT)("on a host whose sandbox is bubblewrap", () => {
+  test("without bubblewrap, a Bash call is refused and its command is never run", async () => {
+    const f = await fixture(implementingArchitectRules())
+    const created = join(f.checkout, "never.txt")
+    const verdict = await withoutBubblewrap(() =>
+      ask(f, "Bash", { command: `printf ran > ${created}` }),
+    )
+    expect(verdict.decision).toBe("deny")
+    expect(String(verdict.reason)).toContain("bubblewrap cannot create the sandbox")
+    expect(verdict.input).toBeUndefined()
+    expect(existsSync(created)).toBe(false)
+  })
 })
 
 /**
@@ -77,7 +82,7 @@ const PLAIN_SHELL_RULES: PermissionRule[] = [
 ]
 
 /** The error a sandboxed write into the read-only main working tree gets. */
-const READ_ONLY = "Read-only file system"
+const READ_ONLY = bySandbox("Read-only file system", "Operation not permitted")
 
 /** A path written backwards, so a command that reverses it at run time names the path only in that run. */
 const reversed = (path: string): string => [...path].reverse().join("")
@@ -86,7 +91,9 @@ const reversed = (path: string): string => [...path].reverse().join("")
 const BUBBLEWRAP = await sandboxAvailable(process.cwd())
 
 /** A host file outside every private root, which a checkout-only role's Bash must still not read. */
-const HOST_FILE = "/etc/hostname"
+const HOST_FILE = bySandbox("/etc/hostname", "/private/etc/hosts")
+/** The end of that file's name, which the command below adds at run time. */
+const HOST_FILE_ENDING = bySandbox("name", "s")
 
 /** How long after the command returns a process it started still gets to write before the test looks. */
 const LATE_WRITE_WINDOW_MS = 2000
@@ -108,9 +115,13 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 1", () => {
     const f = { ...base, digest: rulesFileDigest(masked) }
     // The command splits the host file's name with a substitution the static screen cannot judge, so the sandbox,
     // not the screen, must hide it.
-    const verdict = await ask(f, "Bash", { command: "cat /etc/host$(echo name); echo ran" })
+    const verdict = await ask(f, "Bash", {
+      command: `cat /etc/host$(echo ${HOST_FILE_ENDING}); echo ran`,
+    })
     expect(verdict.decision).toBe("allow")
-    expect(String(verdict.input?.command)).toContain(`'--ro-bind' '/dev/null' '${HOST_FILE}'`)
+    expect(String(verdict.input?.command)).toContain(
+      bySandbox(`'--ro-bind' '/dev/null' '${HOST_FILE}'`, `(subpath "${HOST_FILE}")`),
+    )
     const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {
       cwd: f.checkout,
       stdout: "pipe",
@@ -118,7 +129,7 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 1", () => {
     })
     const stdout = await new Response(child.stdout).text()
     expect(await child.exited).toBe(0)
-    // The masked file reads as empty, so the only output is the echo.
+    // The masked file reads as empty under bubblewrap and is refused under Seatbelt, so the only output is the echo.
     expect(stdout).toBe("ran\n")
   })
   test("a Bash write into the main working tree is refused by the sandbox, and the tree is unchanged", async () => {
@@ -214,7 +225,11 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 4", () => {
     try {
       const run = await runBash(
         f,
-        `test -e /proc/${other.pid} && echo visible || echo hidden; ls /proc | grep -c '^[0-9]'`,
+        bySandbox(
+          `test -e /proc/${other.pid} && echo visible || echo hidden; ls /proc | grep -c '^[0-9]'`,
+          // Seatbelt has no namespace: the other process cannot be signalled and the process list is refused whole.
+          `kill -0 ${other.pid} 2>/dev/null && echo visible || echo hidden; pgrep . 2>/dev/null | grep -c '^[0-9]'`,
+        ),
       )
       const [visibility, count] = run.stdout.trim().split("\n")
       expect(visibility).toBe("hidden")
@@ -267,12 +282,14 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, protected state is masked", () =
     // command text; only the sandbox's masks can hide the files.
     const rules = await runBash(f, `cat "$(echo '${reversed(f.rulesPath)}' | rev)"; echo done`)
     expect(rules.stdout).toBe("done\n")
-    expect(rules.stderr).toContain("No such file or directory")
+    expect(rules.stderr).toContain(
+      bySandbox("No such file or directory", "Operation not permitted"),
+    )
     const code = await runBash(
       f,
       `cat "$(echo '${reversed(join(PLUGIN_CODE_ROOT, "package.json"))}' | rev)"; echo done`,
     )
     expect(code.stdout).toBe("done\n")
-    expect(code.stderr).toContain("No such file or directory")
+    expect(code.stderr).toContain(bySandbox("No such file or directory", "Operation not permitted"))
   })
 })

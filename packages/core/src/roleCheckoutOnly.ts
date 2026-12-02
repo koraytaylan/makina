@@ -15,6 +15,7 @@ import process from "node:process"
 import { refusalOf } from "./errorMessage.ts"
 import { existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
 import { canonicalPath, canonicalPaths } from "./fsCanonicalPath.ts"
+import { type HostPlatform, hostPlatform } from "./hostPlatform.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   checkoutOnlyHiddenRoots,
@@ -24,12 +25,12 @@ import {
 import {
   type CheckoutOnlyShellScope,
   type Confinement,
-  PROCESS_NAMESPACE_WORDS,
   probeSandbox,
-  sandboxProbeCommand,
   type WritableScope,
 } from "./roleConfinement.ts"
 import { HOME_CONTAINERS, HOST_TREES, ROLE_EXECUTABLE } from "./roleHomeTrees.ts"
+import { PROCESS_NAMESPACE_WORDS, sandboxProbeCommand } from "./roleSandboxBubblewrap.ts"
+import { seatbeltProbeCommand } from "./roleSandboxSeatbelt.ts"
 import { signingTrees } from "./roleSigning.ts"
 import {
   readOnlyToolchainCaches,
@@ -234,11 +235,21 @@ export function checkoutOnlySandboxProbeCommand(extra: readonly string[] = []): 
  * {@link probeSandbox}).
  */
 export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
-  return probeSandbox(
-    checkout,
-    CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-    checkoutOnlySandboxProbeCommand(),
-  )
+  return probeSandbox(checkout, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, checkoutOnlyProbeCommand())
+}
+
+/**
+ * The command that probes the checkout-only sandbox of `platform`: Seatbelt's probe on macOS, which holds a
+ * hidden root, else bubblewrap's with the `extra` words its view needs.
+ */
+export function checkoutOnlyProbeCommand(
+  extra: readonly string[] = [],
+  platform: HostPlatform = hostPlatform(),
+): string {
+  if (platform === "macos") {
+    return seatbeltProbeCommand()
+  }
+  return checkoutOnlySandboxProbeCommand(extra)
 }
 
 /**

@@ -9,6 +9,7 @@ import {
 import { gitOk } from "@makina/core/git.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
@@ -65,13 +66,14 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("with a bubblewrap san
     ).rejects.toThrow()
     await expect(
       h.hooks.shell(architect, `printf stray > ${join(h.root, "stray")}`, checkout),
-    ).rejects.toThrow("Read-only file system")
+    ).rejects.toThrow(bySandbox("Read-only file system", "Operation not permitted"))
     await expect(access(join(h.root, "stray"))).rejects.toThrow("ENOENT")
   })
 })
 
 /** Whether a sandboxed role's shell command is refused by the read-only filesystem. */
-const READ_ONLY = "Read-only file system"
+/** How a refused write reads: bubblewrap's read-only bind, or Seatbelt's denial. */
+const READ_ONLY = bySandbox("Read-only file system", "Operation not permitted")
 
 describe.skipIf(!(await sandboxAvailable(process.cwd())))(
   "with a bubblewrap sandbox over Git",
