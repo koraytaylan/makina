@@ -2,9 +2,12 @@ import { expect, test } from "bun:test"
 import process from "node:process"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import type { GateProgress } from "../src/gateResult.ts"
-import { gateSlot } from "../src/gateSlots.ts"
+import { applyGateSlotLimit, gateSlot } from "../src/gateSlots.ts"
 import { liveOutputObserver, runGates } from "../src/gates.ts"
 import { runShellWith } from "../src/runShell.ts"
+
+/** The bound the queueing test fills before a third command asks for a slot. */
+const TWO_SLOTS = 2
 
 test("the live observer shows the latest line, including the one still being printed, once per interval", () => {
   const emitted: string[] = []
@@ -48,17 +51,20 @@ test("a sweep reports each command as a start and its output as output events", 
 })
 
 test("a command queued behind every gate slot reports its wait before it waits", async () => {
+  // The bound is process-wide and the settings read last set it, so the test states the bound it fills.
+  applyGateSlotLimit(TWO_SLOTS)
   const first = await gateSlot()
   const second = await gateSlot()
   let waited: string | undefined
   const queued = gateSlot(undefined, () => {
     waited = "queued"
   })
-  expect(waited).toBe("queued")
+  // Released whatever the assertion finds, so a failure here never leaves later gates waiting for a slot.
   first()
   const release = await queued
   release()
   second()
+  expect(waited).toBe("queued")
 })
 
 test("an approved fix reports its start and its output as a fix step in the sweep", async () => {

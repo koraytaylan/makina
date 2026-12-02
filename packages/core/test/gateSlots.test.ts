@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGate } from "../src/gateRun.ts"
-import { applyGateSlotLimit } from "../src/gateSlots.ts"
+import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "../src/gateSlots.ts"
 import type { Gate } from "../src/types.ts"
 
 /** The bound that lets one gate run at a time. */
@@ -25,6 +25,11 @@ function recordingGate(name: string, file: string): Gate {
 function scratch(): Promise<string> {
   return mkdtemp(join(tmpdir(), "makina-gate-slots-"))
 }
+
+// The bound is process-wide, so a bound a test set would otherwise hold for every later test file of the process.
+afterEach(() => {
+  applyGateSlotLimit(DEFAULT_GATE_SLOTS)
+})
 
 test("gates beyond the bound wait for a free slot instead of running at once", async () => {
   applyGateSlotLimit(ONE_SLOT)
