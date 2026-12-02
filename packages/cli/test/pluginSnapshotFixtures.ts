@@ -11,14 +11,10 @@ import { unlessMissing } from "@makina/core/fsPath.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { initTestRepository } from "@makina/core/test/execution.ts"
-import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
-import { OPENCODE_PACKAGE } from "../scripts/pluginEntries.ts"
-import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
-import {
-  COMPLETE_MARKER,
-  RETAINED_SNAPSHOT_MS,
-  type SnapshotPaths,
-} from "../scripts/snapshotStore.ts"
+import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
+import { OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
+import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { COMPLETE_MARKER, RETAINED_SNAPSHOT_MS, type SnapshotPaths } from "../src/snapshotStore.ts"
 
 /** Successive values the server entry module exports in each committed revision. */
 const SECOND_REVISION = 2

@@ -3,15 +3,16 @@ import { expect, test } from "bun:test"
 import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, delimiter, join } from "node:path"
 import { compareCodeUnits } from "@makina/core/compare.ts"
+import { SNAPSHOT_POINTERS } from "@makina/core/deployedSnapshot.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { installSnapshot, placeSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
-import { ENTRY_MODULES, OPENCODE_PACKAGE } from "../scripts/pluginEntries.ts"
-import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
-import { COMPLETE_MARKER, STAGING_PREFIX } from "../scripts/snapshotStore.ts"
+import { ENTRY_MODULES, OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
+import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { installSnapshot, placeSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
+import { COMPLETE_MARKER, STAGING_PREFIX } from "../src/snapshotStore.ts"
 import {
   agePath,
   ageSnapshot,
@@ -128,7 +129,7 @@ test("an incomplete snapshot directory without the completion marker is built ag
     "export default 1\n",
   )
   expect((await readdir(join(snapshot, ".."))).toSorted(compareCodeUnits)).toEqual(
-    [commit, "current"].toSorted(compareCodeUnits),
+    [commit, ...SNAPSHOT_POINTERS].toSorted(compareCodeUnits),
   )
 })
 

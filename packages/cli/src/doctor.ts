@@ -1,0 +1,150 @@
+/**
+ * `makina doctor`: one screen that says whether this machine can run makina. Each line is marked `ok`, `note` (worth
+ * knowing, blocks nothing) or `fix` (blocks a run), says what is wrong and what to do, and the command succeeds only
+ * when no line is marked `fix`.
+ */
+import { homedir } from "node:os"
+import { errorMessage } from "@makina/core/errorMessage.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { type HostPlatform, hostPlatform, PLATFORM_NAMES } from "@makina/core/hostPlatform.ts"
+import { checkoutOnlySandboxAvailable } from "@makina/core/roleCheckoutOnly.ts"
+import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
+import { versionAtLeast } from "./cliManifest.ts"
+import { type DoctorLine, hostLines, type SandboxAnswer, sandboxLine } from "./doctorHosts.ts"
+import { findProgram, type ProgramFinder } from "./hosts.ts"
+import type { SnapshotPaths } from "./snapshotStore.ts"
+
+/** What the doctor looks at; each is this machine's unless a test passes its own. */
+interface DoctorProbes {
+  readonly platform: HostPlatform
+  readonly bunVersion: string
+  /** Git's own `--version` line; rejects when Git cannot run. */
+  readonly gitVersion: () => Promise<string>
+  /** Whether role shells can be sandboxed here, plainly and checkout-only; rejects when the probe could not tell. */
+  readonly sandbox: () => Promise<SandboxAnswer>
+  readonly find: ProgramFinder
+}
+
+/** What the doctor reports: its lines, and whether nothing blocks a run. */
+interface DoctorReport {
+  readonly lines: readonly string[]
+  readonly ok: boolean
+}
+
+/** Each line's mark, padded so the text lines up. */
+const MARK_WIDTH = 6
+
+/**
+ * The oldest Git makina runs on: it is the oldest the suite is run with, and `git merge-tree --write-tree`, which the
+ * landing checks use, does not exist before 2.38.
+ */
+const MINIMUM_GIT = "2.39"
+
+/** The version in Git's own `--version` line, such as `git version 2.39.5 (Apple Git-154)`. */
+const GIT_VERSION = /\b(?<version>\d+(?:\.\d+)+)/u
+
+/** The probes of this machine, run in `directory`. */
+function machineProbes(directory: string = homedir()): DoctorProbes {
+  return {
+    platform: hostPlatform(),
+    bunVersion: Bun.version,
+    gitVersion: async () => (await gitOk(directory, ["--version"])).trim(),
+    sandbox: async () => ({
+      plain: await sandboxAvailable(directory),
+      checkoutOnly: await checkoutOnlySandboxAvailable(directory),
+    }),
+    find: findProgram,
+  }
+}
+
+/** Whether makina runs on `platform` at all. */
+function platformLine(platform: HostPlatform): DoctorLine {
+  const name = PLATFORM_NAMES[platform]
+  if (platform === "windows") {
+    return {
+      mark: "fix",
+      text: "Platform: Windows. makina does not run on Windows itself; install WSL 2 and run makina inside its Linux.",
+    }
+  }
+  if (platform === "other") {
+    return { mark: "fix", text: `Platform: ${name}. makina runs on Linux, WSL 2 and macOS only.` }
+  }
+  return { mark: "ok", text: `Platform: ${name}.` }
+}
+
+/** Whether this Bun is new enough. */
+function bunLine(version: string, minimum: string): DoctorLine {
+  if (!versionAtLeast(version, minimum)) {
+    return {
+      mark: "fix",
+      text: `Bun: ${version}, older than the ${minimum} makina needs; run bun upgrade (see https://bun.sh).`,
+    }
+  }
+  return { mark: "ok", text: `Bun: ${version}.` }
+}
+
+/** Whether Git runs, and whether it is new enough; a version line that names no version blocks nothing. */
+async function gitLine(probes: DoctorProbes): Promise<DoctorLine> {
+  try {
+    const line = await probes.gitVersion()
+    const version = GIT_VERSION.exec(line)?.groups?.version
+    if (version === undefined) {
+      return {
+        mark: "note",
+        text: `Git: ${line}. Its version could not be read; makina needs Git ${MINIMUM_GIT} or later.`,
+      }
+    }
+    if (!versionAtLeast(version, MINIMUM_GIT)) {
+      return {
+        mark: "fix",
+        text: `Git: ${version}, older than the ${MINIMUM_GIT} makina needs; upgrade Git and run makina doctor again.`,
+      }
+    }
+    return { mark: "ok", text: `Git: ${line}.` }
+  } catch (error) {
+    return {
+      mark: "fix",
+      text: `Git: it did not run (${errorMessage(error)}); install Git and run makina doctor again.`,
+    }
+  }
+}
+
+/** The sandbox answer, or the reason the probe could not give one. */
+async function sandboxAnswer(probes: DoctorProbes): Promise<SandboxAnswer | string> {
+  try {
+    return await probes.sandbox()
+  } catch (error) {
+    return errorMessage(error)
+  }
+}
+
+/**
+ * Looks at this machine and the installs at `paths`, and reports each finding. Nothing is written.
+ * @param minimumBun The oldest Bun makina runs on, from the command line's manifest.
+ */
+async function runDoctor(
+  paths: SnapshotPaths,
+  minimumBun: string,
+  probes: DoctorProbes = machineProbes(),
+): Promise<DoctorReport> {
+  const sandbox = await sandboxAnswer(probes)
+  const found: DoctorLine[] = [
+    platformLine(probes.platform),
+    bunLine(probes.bunVersion, minimumBun),
+    await gitLine(probes),
+    sandboxLine(sandbox),
+    ...(await hostLines(paths, probes.find, sandbox)),
+  ]
+  const ok = found.every((line) => line.mark !== "fix")
+  let verdict = "Nothing blocks a run: start a session in a repository and run /makina-init."
+  if (!ok) {
+    verdict = "makina cannot run here yet: fix each line marked fix, then run makina doctor again."
+  }
+  return {
+    lines: [...found.map((line) => `${line.mark.padEnd(MARK_WIDTH)}${line.text}`), verdict],
+    ok,
+  }
+}
+
+export type { DoctorProbes }
+export { machineProbes, runDoctor }

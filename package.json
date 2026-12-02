@@ -8,6 +8,7 @@
   "scripts": {
     "test": "bun run scripts/test.ts",
     "deploy": "bun scripts/plugin-snapshot.ts refresh",
+    "pack-release": "bun scripts/pack-release.ts",
     "check": "biome check .",
     "lint": "biome lint .",
     "format": "biome format --write ."
@@ -16,6 +17,7 @@
     "@biomejs/biome": "^2.6.9",
     "@makina/claude": "workspace:*",
     "@makina/claude-guard": "workspace:*",
+    "@makina/cli": "workspace:*",
     "@makina/core": "workspace:*",
     "@makina/opencode": "workspace:*",
     "@types/bun": "^1.4.5",

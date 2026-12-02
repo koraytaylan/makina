@@ -10,7 +10,7 @@ import { existsSync } from "node:fs"
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { OPENCODE_PACKAGE } from "../pluginEntries.ts"
+import { OPENCODE_PACKAGE } from "@makina/cli/pluginEntries.ts"
 import { PLAN_SLUG, pollUntil, run } from "./liveSession.ts"
 
 const SESSION = "opencode"

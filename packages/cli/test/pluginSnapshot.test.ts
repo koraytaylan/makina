@@ -3,11 +3,12 @@ import { lstat, readdir, readFile, readlink, realpath, stat, writeFile } from "n
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { compareCodeUnits } from "@makina/core/compare.ts"
+import { SNAPSHOT_POINTERS } from "@makina/core/deployedSnapshot.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
-import { OPENCODE_PACKAGE } from "../scripts/pluginEntries.ts"
-import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
+import { OPENCODE_PACKAGE } from "../src/pluginEntries.ts"
+import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
 import {
   ageSnapshot,
   checkout,
@@ -72,7 +73,7 @@ test("each refresh loads a new commit under new paths, and keeps an older one on
   expect((await readdir(paths.snapshotHome)).toSorted(compareCodeUnits)).toEqual(
     [first, second]
       .map((path) => path.slice(paths.snapshotHome.length + 1))
-      .concat("current")
+      .concat(SNAPSHOT_POINTERS)
       .toSorted(compareCodeUnits),
   )
   // Past the retention, the first snapshot is kept only while a host still names it.
@@ -82,7 +83,7 @@ test("each refresh loads a new commit under new paths, and keeps an older one on
   expect((await readdir(paths.snapshotHome)).toSorted(compareCodeUnits)).toEqual(
     [second, third]
       .map((path) => path.slice(paths.snapshotHome.length + 1))
-      .concat("current")
+      .concat(SNAPSHOT_POINTERS)
       .toSorted(compareCodeUnits),
   )
   expect(await readFile(join(third, OPENCODE_PACKAGE, "index.ts"), "utf8")).toBe(

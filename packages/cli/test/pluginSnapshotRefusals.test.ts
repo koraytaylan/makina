@@ -11,8 +11,8 @@ import {
   scratchDirectories,
   UNDELETABLE_ENTRIES,
 } from "@makina/core/test/execution.ts"
-import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
-import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
+import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
 import {
   checkout,
   deployLeftovers,

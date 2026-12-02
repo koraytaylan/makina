@@ -27,13 +27,9 @@ import {
   claudeSettingsPath,
   environmentOnlyDirs,
   readPluginDirs,
-} from "../scripts/claudeSettings.ts"
-import {
-  defaultPaths,
-  installSnapshot,
-  pointEntriesLive,
-  runCommand,
-} from "../scripts/plugin-snapshot.ts"
+} from "../src/claudeSettings.ts"
+import { defaultPaths, runCommand } from "../src/deploy.ts"
+import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
 import {
   checkout,
   commitRevision,

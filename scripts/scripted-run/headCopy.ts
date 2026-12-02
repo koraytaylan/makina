@@ -3,7 +3,7 @@
 import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { linkSnapshotDependencies } from "../snapshotDependencies.ts"
+import { linkSnapshotDependencies } from "@makina/cli/snapshotDependencies.ts"
 import { run } from "./liveSession.ts"
 
 /** The checkout these scripts belong to. */

@@ -87,16 +87,19 @@ const OUTSIDE_CORE_LOADS = [
   'import "."',
   'import "./"',
 ]
-/** Where each lint probe sits: core's source, the rest of core's package, and each host package. */
+/** Where each lint probe sits: core's source, the rest of core's package, each host package and the command line. */
 const CORE_SOURCE = "core source"
 const CORE_REST = "core rest"
 const OPENCODE = "@makina/opencode"
 const CLAUDE = "@makina/claude"
 const GUARD = "@makina/claude-guard"
+const CLI = "@makina/cli"
 /** Code that never reaches the OpenCode adapter or its packages. */
-const NOT_OPENCODE = [CORE_SOURCE, CORE_REST, CLAUDE, GUARD]
+const NOT_OPENCODE = [CORE_SOURCE, CORE_REST, CLAUDE, GUARD, CLI]
 /** Code that never reaches the Claude Code adapter or its guard. */
-const NOT_CLAUDE = [CORE_SOURCE, CORE_REST, OPENCODE]
+const NOT_CLAUDE = [CORE_SOURCE, CORE_REST, OPENCODE, CLI]
+/** Code that never reaches the command line. */
+const NOT_CLI = [CORE_SOURCE, CORE_REST, OPENCODE, CLAUDE, GUARD]
 /** Each way to reach another host's code or packages, one per line, with the probes that refuse it. */
 const CROSS_HOST_LOADS: [string, string[]][] = [
   ['import "@makina/opencode"', NOT_OPENCODE],
@@ -111,6 +114,8 @@ const CROSS_HOST_LOADS: [string, string[]][] = [
   ['import "../../claude/src/sessionApi.ts"', NOT_CLAUDE],
   ['import "@makina/claude-guard/hooks/guardSupport.ts"', NOT_CLAUDE],
   ['import "../../claude-guard/hooks/guardSupport.ts"', NOT_CLAUDE],
+  ['import "@makina/cli/main.ts"', NOT_CLI],
+  ['import "../../cli/src/main.ts"', NOT_CLI],
 ]
 /** The scratch module each lint probe writes. */
 const PROBE_MODULE = "hostProbe.ts"
@@ -247,7 +252,7 @@ test("core and each host fail lint on every import of another host's package, fi
     CROSS_HOST_LOADS.map(([line]) => line),
   )
   expect(probes.map((probe) => probe.owner).sort(compareCodeUnits)).toEqual(
-    [CORE_SOURCE, CORE_REST, OPENCODE, CLAUDE, GUARD].sort(compareCodeUnits),
+    [CORE_SOURCE, CORE_REST, OPENCODE, CLAUDE, GUARD, CLI].sort(compareCodeUnits),
   )
   expect({ code, diagnostics }).toEqual({
     code: 1,

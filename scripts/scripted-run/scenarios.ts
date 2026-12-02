@@ -9,7 +9,7 @@ import { cp, mkdir, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
+import { GUARD_PLUGIN_FOLDER } from "@makina/cli/claudeSettings.ts"
 import { LiveSession, PLAN_SLUG, pollUntil, rebuildFixture, run } from "./liveSession.ts"
 import { type BashProbe, INTEGRATION_ROLE, roleScripts } from "./roleScripts.ts"
 import {

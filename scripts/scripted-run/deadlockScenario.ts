@@ -8,7 +8,7 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
+import { GUARD_PLUGIN_FOLDER } from "@makina/cli/claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import {
   ARCHITECT_PACKET,

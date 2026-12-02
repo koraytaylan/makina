@@ -1,0 +1,156 @@
+/** `makina doctor`: each finding marked and worded, and success only when nothing blocks a run. */
+import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { readCliManifest, versionAtLeast } from "../src/cliManifest.ts"
+import { type DoctorProbes, runDoctor } from "../src/doctor.ts"
+import { installSnapshot } from "../src/snapshotInstall.ts"
+import { checkout, writeSettings } from "./pluginSnapshotFixtures.ts"
+
+const fixture = scratchDirectories("makina-doctor-")
+
+/** How many lines open a report: the platform, Bun and Git. */
+const MACHINE_LINES = 3
+/** Where the Git line stands in a report. */
+const GIT_LINE = 2
+/** A version of three numbers. */
+const DOTTED_VERSION = /^\d+\.\d+\.\d+$/u
+/** The oldest Bun these reports judge against. */
+const MINIMUM_BUN = "1.4.5"
+
+/** A machine where everything works and both host programs are on PATH; each test changes what it judges. */
+function healthy(changes: Partial<DoctorProbes> = {}): DoctorProbes {
+  return {
+    platform: "linux",
+    bunVersion: "1.4.5",
+    gitVersion: () => Promise.resolve("git version 2.50.0"),
+    sandbox: () => Promise.resolve({ plain: true, checkoutOnly: true }),
+    find: (program) => Promise.resolve(`/usr/bin/${program}`),
+    ...changes,
+  }
+}
+
+test("a machine where makina is installed for both hosts reports each finding ok and nothing to fix", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths)
+  const report = await runDoctor(paths, MINIMUM_BUN, healthy())
+  expect(report.ok).toBe(true)
+  expect(report.lines).toEqual([
+    "ok    Platform: Linux.",
+    "ok    Bun: 1.4.5.",
+    "ok    Git: git version 2.50.0.",
+    "ok    Role sandbox: role shells are sandboxed here.",
+    `ok    Claude Code (claude at /usr/bin/claude) loads makina from ${snapshot}, ${snapshot}/packages/claude-guard, named in CLAUDE_CODE_PLUGIN_DIRS of ${paths.claudeSettings}.`,
+    `ok    OpenCode (opencode at /usr/bin/opencode) loads makina from ${snapshot}, through the entries in ${paths.entryDir}.`,
+    "Nothing blocks a run: start a session in a repository and run /makina-init.",
+  ])
+})
+
+test("native Windows, an old Bun and a Git that does not run each block a run and say what to do", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const report = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      platform: "windows",
+      bunVersion: "1.3.9",
+      gitVersion: () => Promise.reject(new Error("spawn git ENOENT")),
+    }),
+  )
+  expect(report.ok).toBe(false)
+  expect(report.lines.slice(0, MACHINE_LINES)).toEqual([
+    "fix   Platform: Windows. makina does not run on Windows itself; install WSL 2 and run makina inside its Linux.",
+    "fix   Bun: 1.3.9, older than the 1.4.5 makina needs; run bun upgrade (see https://bun.sh).",
+    "fix   Git: it did not run (spawn git ENOENT); install Git and run makina doctor again.",
+  ])
+  expect(report.lines.at(-1)).toBe(
+    "makina cannot run here yet: fix each line marked fix, then run makina doctor again.",
+  )
+})
+
+test("a Git older than makina needs blocks a run, and a version line that names no version is only noted", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const old = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({ gitVersion: () => Promise.resolve("git version 2.34.1 (Apple Git-137)") }),
+  )
+  expect(old.ok).toBe(false)
+  expect(old.lines[GIT_LINE]).toBe(
+    "fix   Git: 2.34.1, older than the 2.39 makina needs; upgrade Git and run makina doctor again.",
+  )
+  const oldest = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({ gitVersion: () => Promise.resolve("git version 2.39.5") }),
+  )
+  expect(oldest.lines[GIT_LINE]).toBe("ok    Git: git version 2.39.5.")
+  const unnamed = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({ gitVersion: () => Promise.resolve("git from a vendor") }),
+  )
+  expect(unnamed.ok).toBe(true)
+  expect(unnamed.lines[GIT_LINE]).toBe(
+    "note  Git: git from a vendor. Its version could not be read; makina needs Git 2.39 or later.",
+  )
+})
+
+test("with no role sandbox Claude Code cannot run, but OpenCode still can, so the doctor notes it and passes", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const report = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({ sandbox: () => Promise.resolve({ plain: false, checkoutOnly: false }) }),
+  )
+  expect(report.ok).toBe(true)
+  expect(report.lines[3]).toStartWith(
+    "note  Role sandbox: a role's checkout-only sandbox cannot be made here, so Claude Code roles do not start; OpenCode role shells run with plain write confinement.",
+  )
+  expect(report.lines[4]).toEndWith("but its roles cannot start without the role sandbox.")
+})
+
+test("no host with makina installed, a host missing from PATH, a probe that could not tell and unreadable settings block a run", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths, { host: "opencode" })
+  await writeSettings(paths, {})
+  await writeFile(paths.claudeSettings, "not json")
+  const report = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      sandbox: () => Promise.reject(new Error("the probe timed out")),
+      find: () => Promise.resolve(undefined),
+    }),
+  )
+  expect(report.ok).toBe(false)
+  expect(report.lines.slice(MACHINE_LINES)).toEqual([
+    "note  Role sandbox: the probe could not tell whether role shells can be sandboxed (the probe timed out); run makina doctor again.",
+    `note  Claude Code (no claude program on PATH): ${paths.claudeSettings} is not a JSON object; makina left it unchanged.`,
+    `note  OpenCode (no opencode program on PATH) loads makina from ${snapshot}, through the entries in ${paths.entryDir}; install OpenCode to use it.`,
+    "fix   No host can run makina here yet: run makina install for a host on PATH, installing Claude Code or OpenCode first if neither is.",
+    "makina cannot run here yet: fix each line marked fix, then run makina doctor again.",
+  ])
+})
+
+test("versions compare number by number, a pre-release tag aside, and the manifest names the oldest Bun", async () => {
+  expect(versionAtLeast("1.4.5", "1.4.5")).toBe(true)
+  expect(versionAtLeast("1.10.0", "1.4.5")).toBe(true)
+  expect(versionAtLeast("2.0", "1.4.5")).toBe(true)
+  expect(versionAtLeast("1.4.6-canary.1", "1.4.5")).toBe(true)
+  expect(versionAtLeast("1.4.4", "1.4.5")).toBe(false)
+  expect(versionAtLeast("1.3.99", "1.4.5")).toBe(false)
+  expect((await readCliManifest()).minimumBun).toMatch(DOTTED_VERSION)
+})
+
+test("a command line manifest with no version or no engines.bun of the form >=x.y.z is refused", async () => {
+  const scratch = await fixture()
+  const manifest = `${scratch}/package.json`
+  await writeFile(manifest, JSON.stringify({ version: "1.0.0", engines: { bun: "^1.4.5" } }))
+  await expect(readCliManifest(manifest)).rejects.toThrow(
+    `refused: ${manifest} declares no version or no engines.bun of the form >=x.y.z; reinstall makina`,
+  )
+})

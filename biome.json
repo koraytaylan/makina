@@ -79,6 +79,7 @@
                       "**/node_modules/**",
                       "**/claude/**",
                       "**/claude-guard/**",
+                      "**/cli/**",
                       "**/opencode/**",
                       "..",
                       "**/..",
@@ -118,6 +119,9 @@
                       "@makina/claude-guard",
                       "@makina/claude-guard/**",
                       "**/claude-guard/**",
+                      "@makina/cli",
+                      "@makina/cli/**",
+                      "**/cli/**",
                       "@makina/opencode",
                       "@makina/opencode/**",
                       "**/opencode/**"
@@ -147,9 +151,12 @@
                       "**/claude/**",
                       "@makina/claude-guard",
                       "@makina/claude-guard/**",
-                      "**/claude-guard/**"
+                      "**/claude-guard/**",
+                      "@makina/cli",
+                      "@makina/cli/**",
+                      "**/cli/**"
                     ],
-                    "message": "The OpenCode adapter and its tests never import the Claude Code adapter or its guard."
+                    "message": "The OpenCode adapter and its tests never import the Claude Code adapter, its guard or the command line."
                   }
                 ]
               }
@@ -174,11 +181,49 @@
                       "solid-js",
                       "solid-js/**",
                       "**/node_modules/**",
+                      "@makina/cli",
+                      "@makina/cli/**",
+                      "**/cli/**",
                       "@makina/opencode",
                       "@makina/opencode/**",
                       "**/opencode/**"
                     ],
-                    "message": "The Claude Code adapter, its guard and their tests never import the OpenCode adapter, its packages or an installed package's path."
+                    "message": "The Claude Code adapter, its guard and their tests never import the command line, the OpenCode adapter, its packages or an installed package's path."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/cli/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@opencode/**",
+                      "@opentui/**",
+                      "solid-js",
+                      "solid-js/**",
+                      "**/node_modules/**",
+                      "@makina/claude",
+                      "@makina/claude/**",
+                      "**/claude/**",
+                      "@makina/claude-guard",
+                      "@makina/claude-guard/**",
+                      "**/claude-guard/**",
+                      "@makina/opencode",
+                      "@makina/opencode/**",
+                      "**/opencode/**"
+                    ],
+                    "message": "The command line and its tests import only core: never a host adapter, its guard, their packages or an installed package's path."
                   }
                 ]
               }

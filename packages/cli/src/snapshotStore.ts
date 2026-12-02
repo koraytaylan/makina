@@ -4,7 +4,7 @@
  */
 import { readdir, rm, utimes } from "node:fs/promises"
 import { basename, join, sep } from "node:path"
-import { CURRENT_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
+import { SNAPSHOT_COMMIT, SNAPSHOT_POINTERS } from "@makina/core/deployedSnapshot.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -24,7 +24,10 @@ const COMPLETE_MARKER = ".makina-snapshot-complete"
 
 /** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
 interface SnapshotPaths {
-  /** This checkout, whose committed tree the snapshot exports and whose `node_modules` entries it links. */
+  /**
+   * The checkout whose committed tree a snapshot exports and whose `node_modules` entries it links, or the release
+   * directory a snapshot is copied from; either way the folder whose plugins are makina's own.
+   */
   repository: string
   /** Directory holding one snapshot directory per deployed commit. */
   snapshotHome: string
@@ -39,11 +42,11 @@ interface SnapshotPaths {
 }
 
 /**
- * Whether `target` is a complete snapshot of `commit`: it carries the marker written last when it was built, or,
- * made before that marker existed, it holds every file of the commit's tree and its `node_modules` (a directory, or
- * in a snapshot made before the workspace layout one link to the checkout's), and is then marked. One a prune stopped
- * partway (the marker goes first) is incomplete, so no snapshot that may be loading is ever removed and rebuilt in
- * place.
+ * Whether `target` is a complete snapshot named `commit`: it carries the marker written last when it was built, or,
+ * named by a commit and made before that marker existed, it holds every file of the commit's tree and its
+ * `node_modules` (a directory, or in a snapshot made before the workspace layout one link to the checkout's), and is
+ * then marked. A release snapshot, named by its version, was always marked. One a prune stopped partway (the marker
+ * goes first) is incomplete, so no snapshot that may be loading is ever removed and rebuilt in place.
  */
 async function snapshotComplete(
   paths: SnapshotPaths,
@@ -53,7 +56,7 @@ async function snapshotComplete(
   if (await pathPresent(join(target, COMPLETE_MARKER))) {
     return true
   }
-  if (!(await pathPresent(target))) {
+  if (!(SNAPSHOT_COMMIT.test(commit) && (await pathPresent(target)))) {
     return false
   }
   const listing = await gitOk(paths.repository, ["ls-tree", "-r", "-z", "--name-only", commit])
@@ -97,7 +100,7 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
       path: join(paths.snapshotHome, entry.name),
       directory: entry.isDirectory(),
     }))
-    .filter(({ path }) => !(keep.includes(path) || basename(path) === CURRENT_SNAPSHOT))
+    .filter(({ path }) => !(keep.includes(path) || SNAPSHOT_POINTERS.includes(basename(path))))
   const deployed = await Promise.all(
     candidates.map(async ({ path, directory }) => {
       if (!directory) {

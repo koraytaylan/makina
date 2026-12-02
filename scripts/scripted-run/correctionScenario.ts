@@ -7,11 +7,11 @@
 import { readFileSync } from "node:fs"
 import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { GUARD_PLUGIN_FOLDER } from "@makina/cli/claudeSettings.ts"
 import {
   PLAN_GATE_CORRECTION_LEAD,
   PLAN_GATE_CORRECTION_REVIEW_LEAD,
 } from "@makina/core/promptsCorrection.ts"
-import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import { FILE_PATH_KEY, fenced, roleScripts } from "./roleScripts.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"

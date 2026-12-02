@@ -1,24 +1,35 @@
 /** The deploy's load check: Claude Code's validator reads each served plugin folder, and an error refuses the deploy. */
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { runShell } from "@makina/core/runShell.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
-import { installSnapshot } from "../scripts/plugin-snapshot.ts"
+import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
+import { installSnapshot } from "../src/snapshotInstall.ts"
 import {
   claudePluginErrors,
   reportErrors,
   requireLoadablePlugins,
-} from "../scripts/snapshotValidate.ts"
+} from "../src/snapshotValidate.ts"
 import { checkout, deployLeftovers, writeSettings } from "./pluginSnapshotFixtures.ts"
 
 const fixture = scratchDirectories("makina-plugin-snapshot-validate-")
 
 /** This checkout, which holds the makina plugin and its guard plugin. */
-const PLUGIN_ROOT = resolve(import.meta.dir, "..")
+const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..", "..")
 
 /** The longest the real validator may take on both folders. */
 const REAL_VALIDATE_TIMEOUT_MS = 240_000
+/** The longest `claude --version` may take to say whether Claude Code runs here. */
+const CLAUDE_PROBE_TIMEOUT_MS = 30_000
+
+/**
+ * Whether a real Claude Code runs here, found where the validator's command finds it. The test preload puts a stub
+ * that refuses to run in its place, so a machine without Claude Code finds only the stub and cannot run the one test
+ * of Claude Code's own validator.
+ */
+const CLAUDE_RUNS =
+  (await runShell(PLUGIN_ROOT, "claude --version", undefined, CLAUDE_PROBE_TIMEOUT_MS)).code === 0
 
 /** The error the loader gave the hooks module that failed to load, as the report carries it. */
 const LOAD_ERROR = {
@@ -94,12 +105,14 @@ test("a redeploy refused for a snapshot the settings already name keeps that sna
   expect(await deployLeftovers(paths)).toContain(`snapshots/${snapshot.split("/").at(-1)}`)
 })
 
-test(
-  "Claude Code's own validator loads this checkout's makina and guard plugins with no error",
-  async () => {
-    const scratch = await fixture()
-    expect(await claudePluginErrors(PLUGIN_ROOT, scratch)).toEqual([])
-    expect(await claudePluginErrors(join(PLUGIN_ROOT, GUARD_PLUGIN_FOLDER), scratch)).toEqual([])
-  },
-  REAL_VALIDATE_TIMEOUT_MS,
-)
+describe.skipIf(!CLAUDE_RUNS)("with Claude Code installed", () => {
+  test(
+    "Claude Code's own validator loads this checkout's makina and guard plugins with no error",
+    async () => {
+      const scratch = await fixture()
+      expect(await claudePluginErrors(PLUGIN_ROOT, scratch)).toEqual([])
+      expect(await claudePluginErrors(join(PLUGIN_ROOT, GUARD_PLUGIN_FOLDER), scratch)).toEqual([])
+    },
+    REAL_VALIDATE_TIMEOUT_MS,
+  )
+})

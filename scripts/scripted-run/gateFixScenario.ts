@@ -7,8 +7,8 @@
 import { readFileSync } from "node:fs"
 import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { GUARD_PLUGIN_FOLDER } from "@makina/cli/claudeSettings.ts"
 import { GATE_CORRECTION_LEAD } from "@makina/core/prompts.ts"
-import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"
 

@@ -1,0 +1,60 @@
+/**
+ * The entry the launcher (`bin/makina.mjs`) runs with Bun. makina is installed from the folder this command line runs
+ * from: an unpacked release is copied into a snapshot whose dependencies Bun installs, and a checkout is snapshotted
+ * at its committed `HEAD`, as `bun run deploy` does.
+ */
+import process from "node:process"
+import { createInterface } from "node:readline/promises"
+import { errorMessage } from "@makina/core/errorMessage.ts"
+import { type CliContext, type CliOutcome, FAILURE_EXIT_CODE, runCommandLine } from "./cli.ts"
+import { readCliManifest } from "./cliManifest.ts"
+import { defaultPaths, PACKAGE_ROOT } from "./deploy.ts"
+import { machineProbes } from "./doctor.ts"
+import { findProgram } from "./hosts.ts"
+import { isRelease, releaseSource } from "./releaseSource.ts"
+import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
+
+/** Asks `question` on the terminal and resolves to the line typed in answer. */
+async function askOnTerminal(question: string): Promise<string> {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    return await terminal.question(question)
+  } finally {
+    terminal.close()
+  }
+}
+
+/** The snapshot source of the folder this command line runs from. */
+async function packageSource(): Promise<SnapshotSource> {
+  if (await isRelease(PACKAGE_ROOT)) {
+    return releaseSource(PACKAGE_ROOT)
+  }
+  return checkoutSource(PACKAGE_ROOT)
+}
+
+/** This machine's context: its default install locations, its terminal and its programs. */
+async function machineContext(): Promise<CliContext> {
+  return {
+    paths: defaultPaths(),
+    source: await packageSource(),
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    ask: askOnTerminal,
+    find: findProgram,
+    manifest: await readCliManifest(),
+    probes: machineProbes(),
+  }
+}
+
+if (import.meta.main) {
+  const outcome = await machineContext().then(
+    (context) => runCommandLine(process.argv.slice(2), context),
+    (error: unknown): CliOutcome => ({
+      stdout: [],
+      stderr: [errorMessage(error)],
+      code: FAILURE_EXIT_CODE,
+    }),
+  )
+  process.stdout.write(outcome.stdout.map((line) => `${line}\n`).join(""))
+  process.stderr.write(outcome.stderr.map((line) => `${line}\n`).join(""))
+  process.exitCode = outcome.code
+}

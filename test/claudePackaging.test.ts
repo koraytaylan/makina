@@ -4,8 +4,8 @@ import { join } from "node:path"
 import { MAKINA_TOOL_CALL_TIMEOUT_MS } from "@makina/claude/roleSettings.ts"
 import { PLUGIN_ROOT } from "@makina/claude/server.ts"
 import type { Json } from "@makina/claude/test/claudeMcpHarness.ts"
+import { GUARD_PLUGIN_FOLDER } from "@makina/cli/claudeSettings.ts"
 import { compareCodeUnits } from "@makina/core/compare.ts"
-import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
 
 const GUARD_MANIFEST = `${GUARD_PLUGIN_FOLDER}/.claude-plugin/plugin.json`
 const GUARD_HOOKS = `${GUARD_PLUGIN_FOLDER}/hooks/hooks.json`

@@ -218,13 +218,19 @@ function entryPath(
 /**
  * Writes `entries` as the plugin folder list, keeping every other setting: the file
  * is replaced atomically and flushed, created with the old file's exact permission bits.
+ * No entry at all removes the list, so the environment's list applies again as it did
+ * before an install declared one.
  */
 async function writePluginDirs(
   read: PluginDirsSettings,
   entries: readonly string[],
 ): Promise<void> {
-  const listed = entries.join(delimiter)
-  const text = `${JSON.stringify({ ...read.settings, env: { ...read.env, [CLAUDE_CODE_PLUGIN_DIRS_KEY]: listed } }, null, 2)}\n`
+  const { [CLAUDE_CODE_PLUGIN_DIRS_KEY]: _, ...others } = read.env
+  let env: Record<string, unknown> = others
+  if (entries.length > 0) {
+    env = { ...read.env, [CLAUDE_CODE_PLUGIN_DIRS_KEY]: entries.join(delimiter) }
+  }
+  const text = `${JSON.stringify({ ...read.settings, env }, null, 2)}\n`
   await mkdir(dirname(read.file), { recursive: true })
   await writeFileKeepingMode(read.file, text, { durable: true })
 }

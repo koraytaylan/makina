@@ -5,10 +5,10 @@ import { delimiter, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { GUARD_PLUGIN_FOLDER, PLUGIN_MANIFEST } from "../scripts/claudeSettings.ts"
-import { installSnapshot } from "../scripts/plugin-snapshot.ts"
-import { pointerPath } from "../scripts/pluginEntries.ts"
-import { COMPLETE_MARKER } from "../scripts/snapshotStore.ts"
+import { GUARD_PLUGIN_FOLDER, PLUGIN_MANIFEST } from "../src/claudeSettings.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
+import { installSnapshot } from "../src/snapshotInstall.ts"
+import { COMPLETE_MARKER } from "../src/snapshotStore.ts"
 import {
   ageSnapshot,
   checkout,

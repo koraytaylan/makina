@@ -8,11 +8,12 @@
  * starts again. A live entry names the checkout itself, which restores the
  * reload on every saved edit.
  */
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rm, rmdir } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { CURRENT_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
-import { unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { errorCode } from "@makina/core/errorMessage.ts"
+import { unlessAbsent, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { realPathOf, type SnapshotPaths, snapshotOf } from "./snapshotStore.ts"
 
@@ -22,6 +23,13 @@ const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
 const OPENCODE_PACKAGE = join("packages", "opencode")
 /** The scheme of the module URL an entry names. */
 const FILE_URL_PREFIX = "file:"
+
+/** How each entry an install writes begins, which tells it apart from a file of anyone else's. */
+const SNAPSHOT_ENTRY_HEAD = "// Snapshot entry for opencode-makina:"
+const LIVE_ENTRY_COMMENT = "Live entry for opencode-makina:"
+const LIVE_ENTRY_HEAD = `// ${LIVE_ENTRY_COMMENT}`
+/** The error code of a directory that still holds entries, which a removal leaves in place. */
+const DIRECTORY_NOT_EMPTY = "ENOTEMPTY"
 
 /** Entry source that re-exports the default export of one module file. */
 function entrySource(modulePath: string, comment: string): string {
@@ -36,7 +44,7 @@ function entrySource(modulePath: string, comment: string): string {
  * again, never as a reload of the running one.
  */
 function snapshotEntrySource(pointer: string, module: string): string {
-  return `// Snapshot entry for opencode-makina: the host reloads a plugin whose sources change, so this
+  return `${SNAPSHOT_ENTRY_HEAD} the host reloads a plugin whose sources change, so this
 // entry never changes; the snapshot it loads is the one the pointer names, and a deploy is
 // picked up when the host starts again rather than as a reload.
 import { readFileSync } from "node:fs"
@@ -85,7 +93,7 @@ async function pointEntriesLive(paths: SnapshotPaths, packageDir: string): Promi
       join(paths.entryDir, name),
       entrySource(
         join(packageDir, name),
-        "Live entry for opencode-makina: edits to the checkout reload the plugin.",
+        `${LIVE_ENTRY_COMMENT} edits to the checkout reload the plugin.`,
       ),
     ),
   )
@@ -130,13 +138,57 @@ async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
   return [snapshot]
 }
 
+/** Which entries an install left for OpenCode: snapshot entries, live entries naming a checkout, or none of makina's. */
+type EntryKind = "snapshot" | "live" | undefined
+
+/** The kind of makina entry the server entry module in the entry directory is, judged by how it begins. */
+async function installedEntryKind(paths: SnapshotPaths): Promise<EntryKind> {
+  const [server = ""] = ENTRY_MODULES
+  const text = await unlessMissing(readFile(join(paths.entryDir, server), "utf8"))
+  if (text?.startsWith(SNAPSHOT_ENTRY_HEAD)) {
+    return "snapshot"
+  }
+  if (text?.startsWith(LIVE_ENTRY_HEAD)) {
+    return "live"
+  }
+  return undefined
+}
+
+/**
+ * Removes what an install wrote for OpenCode: each entry module that is makina's own (a snapshot or live entry), the
+ * pointer, and the entry directory once nothing else is in it. A file of anyone else's is left as it is. Returns the
+ * entry files removed.
+ */
+async function removeEntries(paths: SnapshotPaths): Promise<string[]> {
+  const removed: string[] = []
+  await forEachSequentially(ENTRY_MODULES, async (name) => {
+    const entry = join(paths.entryDir, name)
+    const text = await unlessMissing(readFile(entry, "utf8"))
+    if (text?.startsWith(SNAPSHOT_ENTRY_HEAD) || text?.startsWith(LIVE_ENTRY_HEAD)) {
+      await rm(entry, { force: true })
+      removed.push(entry)
+    }
+  })
+  await rm(pointerPath(paths), { force: true })
+  try {
+    await unlessAbsent(rmdir(paths.entryDir))
+  } catch (error) {
+    if (errorCode(error) !== DIRECTORY_NOT_EMPTY) {
+      throw error
+    }
+  }
+  return removed
+}
+
 export {
   ENTRY_MODULES,
   entrySource,
+  installedEntryKind,
   OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointEntriesLive,
   pointedSnapshots,
   pointerPath,
+  removeEntries,
   snapshotEntrySource,
 }

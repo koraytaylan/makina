@@ -8,12 +8,14 @@
 import { randomUUID } from "node:crypto"
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { refusalOf } from "@makina/core/errorMessage.ts"
 import { shellQuote } from "@makina/core/execution.ts"
 import { parseJsonTextOrError } from "@makina/core/jsonSpans.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import { runShell } from "@makina/core/runShell.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
+import { findProgram, type ProgramFinder } from "./hosts.ts"
 
 /** The load errors Claude Code reports for one plugin folder; none means it loads. */
 type PluginValidator = (pluginDir: string, scratchDir: string) => Promise<readonly string[]>
@@ -53,16 +55,33 @@ function reportErrors(text: string): string[] {
   return [manifest, ...contents].flatMap(sectionErrors)
 }
 
+/** The program Claude Code runs as, whose validator reads a plugin folder. */
+const CLAUDE_PROGRAM = "claude"
+
 /**
  * The load errors Claude Code reports for `pluginDir`. The report is written to a file in `scratchDir`,
  * since a shell's captured output is bounded and the report is not.
+ * @throws {Error} A refusal when no `claude` program is found (by `find`, on makina's search path by default), so
+ *   a machine without Claude Code is told so rather than given an unreadable report.
  */
-async function claudePluginErrors(pluginDir: string, scratchDir: string): Promise<string[]> {
+async function claudePluginErrors(
+  pluginDir: string,
+  scratchDir: string,
+  find: ProgramFinder = findProgram,
+): Promise<string[]> {
+  const claude = await find(CLAUDE_PROGRAM)
+  if (claude === undefined) {
+    throw new Error(
+      refusalOf(
+        `Claude Code is not installed here (no ${CLAUDE_PROGRAM} program on PATH), so makina cannot check that it would load ${pluginDir}; install Claude Code and try again, or install makina for OpenCode alone`,
+      ),
+    )
+  }
   const report = join(scratchDir, `validate-${randomUUID()}.json`)
   try {
     await runShell(
       scratchDir,
-      `claude plugin validate --json ${shellQuote(pluginDir)} > ${shellQuote(report)}`,
+      `${shellQuote(claude)} plugin validate --json ${shellQuote(pluginDir)} > ${shellQuote(report)}`,
       undefined,
       VALIDATE_TIMEOUT_MS,
     )

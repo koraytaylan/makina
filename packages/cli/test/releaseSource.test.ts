@@ -1,0 +1,94 @@
+/** An install from an unpacked release: copied files, a name from its version and digest, and dependencies of its own. */
+import { expect, test } from "bun:test"
+import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { basename, join } from "node:path"
+import { pathPresent } from "@makina/core/fsPath.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
+import { bunInstall, releaseSource } from "../src/releaseSource.ts"
+import { NODE_MODULES } from "../src/snapshotDependencies.ts"
+import { installSnapshot } from "../src/snapshotInstall.ts"
+import { COMPLETE_MARKER } from "../src/snapshotStore.ts"
+import {
+  deployLeftovers,
+  pluginDirs,
+  pluginEntries,
+  writeSettings,
+} from "./pluginSnapshotFixtures.ts"
+import { recordingInstaller, unpackedRelease, WORKSPACE_MANIFEST_TEXT } from "./releaseFixtures.ts"
+
+/** How a release snapshot is named: the version, then sixteen hexadecimal digits of its digest. */
+const RELEASE_SNAPSHOT_NAME = /^1\.2\.3-[0-9a-f]{16}$/u
+
+const fixture = scratchDirectories("makina-release-source-")
+
+test("a release snapshot copies the served files, gets the workspace manifest back and installs its dependencies inside itself", async () => {
+  const paths = await unpackedRelease(fixture)
+  const installer = recordingInstaller()
+  const snapshot = await installSnapshot(paths, {
+    source: releaseSource(paths.repository, installer.install),
+  })
+  expect(basename(snapshot)).toMatch(RELEASE_SNAPSHOT_NAME)
+  expect(await readFile(join(snapshot, "package.json"), "utf8")).toBe(WORKSPACE_MANIFEST_TEXT)
+  expect(await readFile(join(snapshot, "packages", "opencode", "index.ts"), "utf8")).toBe(
+    "export default 1\n",
+  )
+  expect(await pathPresent(join(snapshot, "makina-workspace.json"))).toBe(false)
+  expect(await pathPresent(join(snapshot, NODE_MODULES, "dependency", "index.js"))).toBe(true)
+  // The install ran once, in the staging directory, before the snapshot was complete and in place.
+  expect(installer.installs).toHaveLength(1)
+  expect(installer.installs[0]).not.toBe(snapshot)
+  expect(await pluginDirs(paths.claudeSettings)).toEqual(pluginEntries(snapshot))
+  expect((await readFile(pointerPath(paths), "utf8")).trim()).toEndWith(snapshot)
+})
+
+test("the same release installed again reuses its snapshot, and any change to a served file names a new one", async () => {
+  const paths = await unpackedRelease(fixture)
+  const installer = recordingInstaller()
+  const source = releaseSource(paths.repository, installer.install)
+  const first = await installSnapshot(paths, { source })
+  expect(await installSnapshot(paths, { source })).toBe(first)
+  expect(installer.installs).toHaveLength(1)
+  await writeFile(join(paths.repository, "packages", "opencode", "index.ts"), "export default 9\n")
+  const second = await installSnapshot(paths, { source })
+  expect(second).not.toBe(first)
+  expect(basename(second)).toMatch(RELEASE_SNAPSHOT_NAME)
+})
+
+test("a failed dependency install leaves no snapshot and changes no entry or setting", async () => {
+  const paths = await unpackedRelease(fixture)
+  await writeSettings(paths, {})
+  const settings = await readFile(paths.claudeSettings, "utf8")
+  const source = releaseSource(paths.repository, () =>
+    Promise.reject(new Error("refused: Bun could not install makina's dependencies")),
+  )
+  await expect(installSnapshot(paths, { source })).rejects.toThrow(
+    "Bun could not install makina's dependencies",
+  )
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(settings)
+  expect(await deployLeftovers(paths)).toEqual([])
+})
+
+test("a release that lacks a served file or declares no version is refused before anything is written", async () => {
+  const paths = await unpackedRelease(fixture)
+  const source = releaseSource(paths.repository, recordingInstaller().install)
+  await rm(join(paths.repository, "bun.lock"))
+  await expect(installSnapshot(paths, { source })).rejects.toThrow(
+    `refused: the makina release at ${paths.repository} has no bun.lock, so nothing was installed`,
+  )
+  expect(await deployLeftovers(paths)).toEqual([])
+  const versionless = await unpackedRelease(fixture)
+  await writeFile(join(versionless.repository, "package.json"), "{}\n")
+  await expect(
+    installSnapshot(versionless, { source: releaseSource(versionless.repository) }),
+  ).rejects.toThrow("package.json declares no version, so it is no makina release")
+  expect(await deployLeftovers(versionless)).toEqual([])
+})
+
+test("Bun's install that fails is a refusal quoting Bun, and the snapshot it was for is never marked complete", async () => {
+  const scratch = await fixture()
+  await expect(bunInstall(scratch)).rejects.toThrow(
+    "refused: Bun could not install makina's dependencies, so nothing was installed (bun install --frozen-lockfile --production exited",
+  )
+  expect(await readdir(scratch)).not.toContain(COMPLETE_MARKER)
+})
