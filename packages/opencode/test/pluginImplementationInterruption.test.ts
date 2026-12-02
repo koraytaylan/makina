@@ -14,6 +14,7 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -245,6 +246,7 @@ test("a host that can neither move a session nor anchor a location registers eve
     `command ${APPROVE_COMMAND_NAME}`,
     `command ${REPAIR_COMMAND_NAME}`,
     `command ${STOP_PLAN_COMMAND_TEXT.name}`,
+    `command ${WATCH_COMMAND_TEXT.name}`,
   ])
   const implement = tools.get("implement")
   if (!implement) {

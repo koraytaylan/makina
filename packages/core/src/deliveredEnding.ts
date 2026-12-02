@@ -58,11 +58,12 @@ function autoDeliveredNotice(end: DeliveredAutoEnd, runs: string): string {
 
 /**
  * How auto mode ended: no plan is left, the provider halted it at `slug`, `slug` was delivered
- * and its request holds the one place in flight, or the plugin unloaded.
+ * and its request holds the one place in flight, a person stopped it, or the plugin unloaded.
  */
 type AutoModeEnd =
   | { readonly kind: "finished" }
   | { readonly kind: "interrupted" }
+  | { readonly kind: "stopped" }
   | { readonly kind: "halted"; readonly slug: string }
   | DeliveredAutoEnd
 

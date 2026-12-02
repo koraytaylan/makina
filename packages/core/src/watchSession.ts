@@ -1,0 +1,103 @@
+/**
+ * One running watch: what it is given, what it remembers between passes, and how it speaks. Every
+ * step a person would want to see is one notice in the invoking conversation, and nothing a person
+ * already read is said again: each subject keeps the last text said about it.
+ */
+import type { BackgroundControl } from "./backgroundControl.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
+import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
+import type { ModeRun, PlanStart } from "./modeRuns.ts"
+import type { Log } from "./pluginContract.ts"
+import type { PluginLifetime } from "./pluginLifetime.ts"
+import type { Notifier } from "./sessionActivity.ts"
+import type { FactoryConfig } from "./types.ts"
+import type { WorkSource } from "./workSource.ts"
+
+/** The watch's name at the start of its notices. */
+const WATCH_NAME = "Makina watch"
+
+/** What the watch reaches outside itself; the command binds the real ones (see `watchPorts`). */
+interface WatchPorts {
+  /** Starts one plan through the entry `/makina-implement <plan>` uses. */
+  readonly start: PlanStart
+  readonly intake: (inputs: IntakeInputs) => Promise<IntakeStep>
+  /** Host-driven planning of one item, as intake starts it. */
+  readonly plan: IntakeInputs["plan"]
+  /** The tracker the settings name, or undefined when the source is the plan records. */
+  readonly source: (root: string, config: FactoryConfig) => Promise<WorkSource | undefined>
+  /** Milliseconds between two passes when a pass found nothing to do. */
+  readonly pollMs: (config: FactoryConfig) => number
+  /** Milliseconds between two looks for the watch's stop marker; the control's own default when absent. */
+  readonly controlPollMs?: number
+}
+
+/** What a watch runs in: the plugin instance's log and lifetime, its conversation and its ports. */
+interface WatchHost {
+  readonly log: Log
+  readonly lifetime: PluginLifetime
+  readonly notify: Notifier
+  readonly ports: WatchPorts
+}
+
+/** What one watch in this process is doing, for `/makina-watch status`. */
+interface WatchActivity {
+  readonly sessionId: string
+  /** When the watch was first started, in milliseconds since the epoch; kept across a reload. */
+  readonly startedAt: number
+  /** The last thing it did, once it did something. */
+  last?: string
+  /** What it does or waits for now. */
+  now: string
+}
+
+/** One running watch and what it remembers between its passes. */
+interface WatchSession extends WatchHost {
+  readonly sessionId: string
+  readonly root: string
+  readonly control: BackgroundControl
+  /** The plans it runs, under its name, stopped by a person's stop only. */
+  readonly mode: ModeRun
+  /** The plans it attempted; each is attempted once per watch. */
+  readonly attempted: Set<string>
+  /** The last text said per subject. */
+  readonly said: Map<string, string>
+  readonly activity: WatchActivity
+  /** The settings the last pass read; the first ones the command or the load read until then. */
+  config: FactoryConfig
+}
+
+/** The subject of the watch's waits: one wait reason is said once while it does not change. */
+const WAIT_SUBJECT = "wait"
+
+/** The watches running in this process, by checkout root. */
+function watchActivities(): Map<string, WatchActivity> {
+  return reloadSafeRegistry("watch.activities", () => new Map<string, WatchActivity>())
+}
+
+/** Give the conversation one notice; a notice that cannot be delivered is logged, never fatal. */
+async function say(watch: Pick<WatchSession, "log" | "notify">, text: string): Promise<void> {
+  try {
+    await watch.notify.notice(text)
+  } catch (error) {
+    watch.log(`${WATCH_NAME} could not say "${text}": ${errorMessage(error)}`)
+  }
+}
+
+/** Say `text` about `subject` unless it is the last thing said about it. */
+async function sayOnce(watch: WatchSession, subject: string, text: string): Promise<void> {
+  if (watch.said.get(subject) === text) {
+    return
+  }
+  watch.said.set(subject, text)
+  await say(watch, text)
+}
+
+/** Record that the watch did `what`: a wait after it is said again, even for the same reason. */
+function didSomething(watch: WatchSession, what: string): void {
+  watch.activity.last = what
+  watch.said.delete(WAIT_SUBJECT)
+}
+
+export type { WatchActivity, WatchHost, WatchPorts, WatchSession }
+export { didSomething, say, sayOnce, WAIT_SUBJECT, WATCH_NAME, watchActivities }

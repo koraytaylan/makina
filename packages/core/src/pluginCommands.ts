@@ -1,4 +1,4 @@
-/** Every slash command in registration order, with the init, implement, plan, repair and stop-plan commands. */
+/** Every slash command in registration order, with the init, implement, plan, repair and stop-plan commands; the watch command is its own module. */
 import { basename } from "node:path"
 import { startPlanAuthor } from "./author.ts"
 import { requestStop } from "./checkpointStop.ts"
@@ -41,6 +41,7 @@ import {
   sessionLocation,
 } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
+import { watchCommandDefinition } from "./watchCommand.ts"
 
 /** `/makina-init` refuses with this before any scaffold when the host cannot move the session. */
 const INIT_MOVE_UNAVAILABLE_REFUSAL =
@@ -56,6 +57,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
     stopPlanCommandDefinition(api, host.stopPlanDescription),
+    watchCommandDefinition(workflows),
   ]
 }
 

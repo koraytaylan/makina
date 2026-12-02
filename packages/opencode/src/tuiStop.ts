@@ -2,12 +2,14 @@ import { STOP_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { plainFailureCause } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
+import { MODE_LABELS } from "@makina/core/modeControl.ts"
 import { sessionLabel, stopMessage, stopOutcome, stopTitle } from "@makina/core/stopControl.ts"
 import {
   approvalMarkers,
   failedMarker,
   liveFactoryPlans,
   markerTargetEnded,
+  modeMarkers,
   runMarker,
   type StopMarker,
   type StopPlan,
@@ -67,7 +69,13 @@ async function runStop(context: TuiContext): Promise<void> {
     choice3 = unresolvedRoot("plan approvals")
   }
   const approvals = choice3
-  const markers = [...runMarkers, ...approvals]
+  let modes: StopMarker[]
+  if (root) {
+    modes = await modeMarkers(root)
+  } else {
+    modes = Object.values(MODE_LABELS).flatMap(unresolvedRoot)
+  }
+  const markers = [...runMarkers, ...approvals, ...modes]
   const sessions = context.data.session
     .list()
     .filter((session) => relevant.ids.has(session.id))
@@ -84,6 +92,7 @@ async function runStop(context: TuiContext): Promise<void> {
       sessions: sessions.length,
       runs: runMarkers.length,
       approvals: approvals.length,
+      modes: modes.map((mode) => mode.label),
     }),
     message: stopMessage(sessions, markers),
     label: { confirm: "Stop immediately", cancel: "Cancel" },

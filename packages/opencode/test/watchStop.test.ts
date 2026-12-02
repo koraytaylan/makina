@@ -1,0 +1,232 @@
+/**
+ * The watch ends at once from every state: waiting, planning an item, or with a run on, whose stop
+ * marker it writes under its own name unless the run already has one. A stop turns the watch off;
+ * a plugin unload keeps it on for the next load and stops nothing the person did not stop.
+ */
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { join } from "node:path"
+import { saveCheckpoint } from "@makina/core/checkpoint.ts"
+import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { requestStop, stopRequestReason } from "@makina/core/checkpointStop.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import type { IntakeStep } from "@makina/core/intakeTypes.ts"
+import { requestWatchStop } from "@makina/core/modeControl.ts"
+import type { RunEnding } from "@makina/core/pluginContract.ts"
+import { pollUntil, settled } from "@makina/core/test/timing.ts"
+import { RESULT_SLUG } from "./commandSessions.ts"
+import {
+  cleanUpCommandFixtures,
+  IMPLEMENTATION_TEST_TIMEOUT_MS,
+  PASSING_PROOF_SETTINGS,
+  repository,
+  root,
+} from "./pluginImplementationHarness.ts"
+import {
+  fakeSource,
+  HOLD_MS,
+  refusedStart,
+  SHORT_POLL_MS,
+  startedRun,
+  startWatch,
+  stopWatch,
+  unloadWatch,
+  WATCH_POLLS,
+  WATCH_SESSION,
+  watchRecord,
+} from "./watchHarness.ts"
+
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
+afterEach(cleanUpCommandFixtures)
+
+const URL = "https://github.com/owner/name/pull/7"
+/** Hex digits of a full SHA-1 object id. */
+const SHA1_HEX_LENGTH = 40
+/** Passes a test lets look at the request in review. */
+const REVIEW_PASSES = 3
+/** The answer `/makina-implement <plan>` gives for a request still open. */
+const OPEN_REQUEST = `nothing to run: plan ${RESULT_SLUG} is in review; ${URL} is open`
+
+/** A run of the fixture plan the watch starts, holding its lock until `ending` settles. */
+function heldRun(): {
+  start: () => ReturnType<typeof startedRun>
+  ending: PromiseWithResolvers<RunEnding>
+  locked: () => boolean
+} {
+  const ending = Promise.withResolvers<RunEnding>()
+  let release: (() => Promise<void>) | undefined
+  ending.promise.then(
+    () => release?.(),
+    () => release?.(),
+  )
+  return {
+    start: async () => {
+      release = await acquireLock(root, RESULT_SLUG)
+      return startedRun("started", ending.promise)
+    },
+    ending,
+    locked: () => release !== undefined,
+  }
+}
+
+test("a stop while a run is on writes the run's marker as the watch's and ends once the run settled", async () => {
+  await repository()
+  const run = heldRun()
+  const probe = await startWatch({ start: run.start })
+  expect(await pollUntil(run.locked, WATCH_POLLS)).toBe(true)
+  await requestWatchStop(root)
+  const marked = async () => (await stopRequestReason(root, RESULT_SLUG)) !== undefined
+  expect(await pollUntil(marked, WATCH_POLLS)).toBe(true)
+  expect(await stopRequestReason(root, RESULT_SLUG)).toBe("stop requested from /makina-watch stop")
+  expect(await settled(probe.lifetime.settled(), HOLD_MS)).toBe(false)
+  run.ending.resolve("unfinished")
+  await probe.lifetime.settled()
+  expect(probe.outcomes).toEqual([
+    `Makina watch stopped after 1 plan attempted; it will not resume. When stopped: running ${RESULT_SLUG}. /makina-watch starts it again.`,
+  ])
+  expect(probe.sourceReads).toBe(0)
+  expect(await watchRecord()).toBeUndefined()
+})
+
+test("a stop leaves the marker a run already has, which names the run's real cause", async () => {
+  await repository()
+  const run = heldRun()
+  const probe = await startWatch({
+    start: async () => {
+      const started = await run.start()
+      await requestStop(root, RESULT_SLUG, "dashboard")
+      return started
+    },
+  })
+  expect(await pollUntil(run.locked, WATCH_POLLS)).toBe(true)
+  await requestWatchStop(root)
+  expect(await settled(probe.lifetime.settled(), HOLD_MS)).toBe(false)
+  expect(await stopRequestReason(root, RESULT_SLUG)).toBe("stop requested from the dashboard")
+  run.ending.resolve("unfinished")
+  await probe.lifetime.settled()
+  expect(probe.outcomes).toHaveLength(1)
+})
+
+test("an unload with a run on writes no marker and keeps the watch on for the next load", async () => {
+  await repository()
+  const run = heldRun()
+  const probe = await startWatch({ start: run.start })
+  expect(await pollUntil(run.locked, WATCH_POLLS)).toBe(true)
+  probe.lifetime.end()
+  expect(await settled(probe.lifetime.settled(), HOLD_MS)).toBe(false)
+  expect(await stopRequestReason(root, RESULT_SLUG)).toBeUndefined()
+  run.ending.resolve("unfinished")
+  expect(await unloadWatch(probe)).toBe(
+    `Makina watch was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: running ${RESULT_SLUG}.`,
+  )
+  expect(await watchRecord()).toEqual({
+    root,
+    sessionId: WATCH_SESSION,
+    startedAt: expect.any(Number),
+  })
+})
+
+test("a stop while an item is planned reaches intake at once and starts nothing after it", async () => {
+  await repository()
+  const signals: AbortSignal[] = []
+  const probe = await startWatch({
+    start: () => refusedStart("refused: not this time"),
+    source: () => Promise.resolve(fakeSource()),
+    intake: (inputs) => {
+      signals.push(inputs.signal)
+      return new Promise<IntakeStep>((resolve) => {
+        inputs.signal.addEventListener("abort", () => resolve({ kind: "idle" }), { once: true })
+      })
+    },
+  })
+  expect(await pollUntil(() => signals.length === 1, WATCH_POLLS)).toBe(true)
+  expect(await stopWatch(probe)).toBe(
+    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: taking work from GitHub. /makina-watch starts it again.",
+  )
+  expect(signals[0]?.aborted).toBe(true)
+  expect(probe.intakes).toHaveLength(1)
+  expect(probe.starts).toEqual([RESULT_SLUG])
+})
+
+/** Saves the fixture plan's run in `phase`, with the record of its delivered request. */
+async function deliveredRun(phase: "review" | "stopped"): Promise<void> {
+  await saveCheckpoint(root, {
+    slug: RESULT_SLUG,
+    planDir: `docs/plans/${RESULT_SLUG}`,
+    baseBranch: "main",
+    base: await revParse(root, "HEAD"),
+    phase,
+    planBranch: `plan/${RESULT_SLUG}`,
+    integrationWorktree: join(root, ".makina/factory", RESULT_SLUG, "integration"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+    delivery: {
+      forge: "github",
+      number: 7,
+      url: URL,
+      branch: `plan/${RESULT_SLUG}`,
+      head: "a".repeat(SHA1_HEX_LENGTH),
+      rounds: 0,
+    },
+  })
+}
+
+/** Puts the fixture plan's saved run in review, its request awaiting a merge. */
+function reviewRun(): Promise<void> {
+  return deliveredRun("review")
+}
+
+/** A start that answers an open request for the plan in review. */
+function openRequest() {
+  return Promise.resolve({
+    result: { content: OPEN_REQUEST },
+    settled: Promise.resolve<RunEnding>("unfinished"),
+  })
+}
+
+test("a request in review is looked at on every pass and its unchanged answer said once", async () => {
+  await repository()
+  await reviewRun()
+  const probe = await startWatch({ start: openRequest, pollMs: () => SHORT_POLL_MS })
+  expect(await pollUntil(() => probe.starts.length >= REVIEW_PASSES, WATCH_POLLS)).toBe(true)
+  await stopWatch(probe)
+  expect(new Set(probe.starts)).toEqual(new Set([RESULT_SLUG]))
+  expect(probe.notices.filter((text) => text === OPEN_REQUEST)).toHaveLength(1)
+  // Without request delivery, an open request holds nothing back: the pass goes on to its source.
+  expect(probe.sourceReads).toBeGreaterThan(0)
+})
+
+test("with request delivery, the watch waits for the merge of the open request before anything else", async () => {
+  await repository(
+    `${PASSING_PROOF_SETTINGS}\n[github]\ntoken_env = "GITHUB_TOKEN"\n\n[delivery]\nkind = "pull_request"\nforge = "github"\n`,
+  )
+  await reviewRun()
+  const probe = await startWatch({ start: openRequest })
+  const wait = `Makina watch: waiting for the merge of ${URL} (${RESULT_SLUG}): with request delivery one plan is in flight at a time; it looks again every 60 s.`
+  expect(await pollUntil(() => probe.notices.includes(wait), WATCH_POLLS)).toBe(true)
+  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  expect(probe.starts).toEqual([RESULT_SLUG])
+  expect(probe.sourceReads).toBe(0)
+  await stopWatch(probe)
+})
+
+test("a run the watch started from a request look is its one attempt of the plan, which it never resumes", async () => {
+  await repository()
+  await reviewRun()
+  const probe = await startWatch({
+    // The look answers with a run, as for requested changes, and that run leaves the plan stopped.
+    start: async () => {
+      await deliveredRun("stopped")
+      return startedRun("started the feedback round", Promise.resolve("unfinished"))
+    },
+  })
+  const idle =
+    "Makina watch: nothing to do: no plan is waiting to be implemented; it looks again every 60 s."
+  expect(await pollUntil(() => probe.notices.includes(idle), WATCH_POLLS)).toBe(true)
+  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  // The stopped plan is offered for a resume, yet it stays for a person.
+  expect(probe.starts).toEqual([RESULT_SLUG])
+  expect(await stopWatch(probe)).toBe(
+    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: nothing to do: no plan is waiting to be implemented. /makina-watch starts it again.",
+  )
+})

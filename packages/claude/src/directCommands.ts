@@ -1,5 +1,5 @@
 /**
- * The plan, implement and repair command runs of the second host. Each starts its workflow through
+ * The plan, implement, repair and watch command runs of the second host. Each starts its workflow through
  * the direct workflows the core bound (directBinding.ts), with no model turn, and returns one line
  * once the work is admitted or refused; the work runs detached, and its outcome arrives as the
  * run's summary. Each needs the main session's id, which the progress band, the role model
@@ -11,12 +11,14 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
 import { parsePlanNumber } from "@makina/core/planNumbers.ts"
 import { loadRunTarget } from "@makina/core/pluginAdmission.ts"
 import type { MakinaToolResult } from "@makina/core/pluginContract.ts"
+import { watchAction } from "@makina/core/watchCommand.ts"
 import { commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
@@ -27,6 +29,7 @@ const DIRECT_COMMAND_NAMES: ReadonlySet<string> = new Set([
   PLAN_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  WATCH_COMMAND_TEXT.name,
 ])
 
 /**
@@ -126,6 +129,23 @@ async function runRepair(args: string, context: CommandContext): Promise<string>
   )
 }
 
+/**
+ * Starts the watch, stops it or describes it, through the core's own `/makina-watch`; an argument the
+ * command does not take is refused with its usage before anything is read.
+ */
+async function runWatch(args: string, context: CommandContext): Promise<string> {
+  const sessionId = requireSessionId(context, WATCH_COMMAND_TEXT.name)
+  if (watchAction(args) === undefined) {
+    throw new CommandRefusal("invalid-arguments", `Usage: ${commandUsage(WATCH_COMMAND_TEXT.name)}`)
+  }
+  const root = await checkoutRoot(context.projectDir)
+  const result = await boundDirectWorkflows().watch({ sessionId, root, argument: args })
+  if (result.failed === true) {
+    throw new CommandRefusal("command-failed", result.content)
+  }
+  return result.content
+}
+
 export {
   DIRECT_COMMAND_NAMES,
   requireSessionId,
@@ -133,5 +153,6 @@ export {
   runPlan,
   runRepair,
   runTargetSlug,
+  runWatch,
   startedLine,
 }

@@ -1,4 +1,4 @@
-/** Host-neutral kill-switch targets: the live Makina runs and plan approvals a stop names, and the stop markers that request each stop and re-probe it. */
+/** Host-neutral kill-switch targets: the live Makina runs, plan approvals and modes (auto mode, the watch) a stop names, and the stop markers that request each stop and re-probe it. */
 
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
@@ -6,6 +6,7 @@ import { runIsStoppable, runLockIsLive, selfRepairIsLive } from "./checkpointLoc
 import { requestStop } from "./checkpointStop.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
+import { liveModes, MODE_LABELS, requestModeStop } from "./modeControl.ts"
 
 /** A stop target that could not be enumerated; its message is already plain words, not a raw error. */
 class UnenumeratedTargetError extends Error {}
@@ -99,6 +100,33 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
     })
   } catch (error) {
     return [failedMarker("plan approvals", "registry unreadable", plainFailureCause(error))]
+  }
+}
+
+/**
+ * Markers for the modes that keep starting runs, the watch and every auto mode, so a stop ends the
+ * mode itself and it starts nothing further. A registry that cannot be listed becomes one marker
+ * per mode whose write fails with that cause, as for plan approvals.
+ */
+async function modeMarkers(root: string): Promise<StopMarker[]> {
+  try {
+    return (await liveModes(root)).map((mode) => {
+      const label = MODE_LABELS[mode.kind]
+      return {
+        label,
+        detail: lockDetail(label, mode.lockError),
+        request: () => requestModeStop(root, mode),
+        ended: async () =>
+          !(await liveModes(root)).some(
+            (live) => live.kind === mode.kind && live.token === mode.token,
+          ),
+      }
+    })
+  } catch (error) {
+    const cause = plainFailureCause(error)
+    return Object.values(MODE_LABELS).map((label) =>
+      failedMarker(label, "registry unreadable", cause),
+    )
   }
 }
 
@@ -214,6 +242,7 @@ export {
   failedMarker,
   liveFactoryPlans,
   markerTargetEnded,
+  modeMarkers,
   runMarker,
   UnenumeratedTargetError,
   unresolvedFamilies,

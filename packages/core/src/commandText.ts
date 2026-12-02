@@ -1,7 +1,7 @@
 /**
  * The slash command names both hosts define (`/makina-stop`, `/makina-config` and `/makina-model-reset`),
  * and the name and help text of the commands both hosts show (`/makina-init`, with one text, and
- * `/makina-stop-plan`, with one text per host confirmation). The core commands and tools
+ * `/makina-stop-plan`, with one text per host confirmation, and `/makina-watch`). The core commands and tools
  * (pluginCommands.ts, pluginConfigTool.ts) and each host's adapter read these, so each name and
  * text is defined once. The factory settings `/makina-config` edits are defined here too, with the
  * config tool's description. Pure constants and one pure text helper, importing only the pure
@@ -104,6 +104,22 @@ const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
 } as const
 
+/** `/makina-watch`, continuous mode, which both hosts define with this one text. */
+const WATCH_COMMAND_TEXT = {
+  name: "makina-watch",
+  description:
+    "Start continuous mode: it implements the plans that are ready, follows every request in review to its merge and takes new work from the configured source, until /makina-watch stop or /makina-stop ends it. /makina-watch status says what it is doing.",
+} as const
+
+/** The argument that ends the watch. */
+const WATCH_STOP_ARGUMENT = "stop"
+
+/** The argument that describes the watch. */
+const WATCH_STATUS_ARGUMENT = "status"
+
+/** The argument hint of `/makina-watch`: bare starts it. */
+const WATCH_ARGUMENT_HINT = `[${WATCH_STOP_ARGUMENT}|${WATCH_STATUS_ARGUMENT}]`
+
 export {
   APPROVE_COMMAND_NAME,
   BASE_BRANCH_CONFIG_KEY,
@@ -130,4 +146,8 @@ export {
   STOP_SCOPE_TEXT,
   SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
+  WATCH_ARGUMENT_HINT,
+  WATCH_COMMAND_TEXT,
+  WATCH_STATUS_ARGUMENT,
+  WATCH_STOP_ARGUMENT,
 }

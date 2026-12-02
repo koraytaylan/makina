@@ -7,7 +7,7 @@ import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
-import { autoImplementTargets } from "@makina/core/pluginAutoImplement.ts"
+import { autoImplementTargets } from "@makina/core/modeRuns.ts"
 import { CommandSessions } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,

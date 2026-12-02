@@ -1,4 +1,4 @@
-/** The workflows a host starts without the conversation's model: implementation, repair and planning, each admitted and then run detached. */
+/** The workflows a host starts without the conversation's model: implementation, repair, planning and the watch, each admitted and then run detached. */
 import { runIsStoppable } from "./checkpointLock.ts"
 import { REPAIR_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { draftRepairScope } from "./draftRepair.ts"
@@ -16,6 +16,7 @@ import { repairRequiredTargets } from "./repairTargets.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { admitSessionPrompt, notifier } from "./sessionActivity.ts"
 import { sessionCheckoutRoot } from "./sessions.ts"
+import { type WatchRequest, watchCommand } from "./watchCommand.ts"
 
 /** Longest objective excerpt the planning start line quotes. */
 const MAX_OBJECTIVE_EXCERPT_CHARACTERS = 200
@@ -60,6 +61,8 @@ interface DirectWorkflows {
   }) => Promise<MakinaToolResult>
   /** Where the conversation's host-driven planning stands; the last ready branch stays until the next start. */
   readonly planningStatus: (sessionId: string) => DirectPlanningPhase | undefined
+  /** Answer one `/makina-watch`: start the watch, stop it, or describe it. */
+  readonly watch: (request: WatchRequest) => Promise<MakinaToolResult>
 }
 
 /** A refused start, read like the implement tool's refusals. */
@@ -164,6 +167,7 @@ function directWorkflows(workflows: PluginWorkflows, planningAsk?: PlanningAsk):
       return startDirectPlanning(workflows, phases, { sessionId, objective, ask: planningAsk })
     },
     planningStatus: (sessionId) => phases.get(sessionId),
+    watch: (request) => watchCommand(workflows, request),
   }
 }
 

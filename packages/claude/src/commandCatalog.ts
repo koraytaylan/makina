@@ -24,6 +24,8 @@ import {
   STOP_SCOPE_TEXT,
   SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
+  WATCH_ARGUMENT_HINT,
+  WATCH_COMMAND_TEXT,
 } from "../../core/src/commandText.ts"
 import { INHERIT_MODEL } from "../../core/src/modelPicker.ts"
 import { PANE_TITLE } from "./paneModel.ts"
@@ -117,6 +119,10 @@ const CLAUDE_COMMAND_CATALOG = [
     description:
       "Retry one failed task of a plan with a fresh budget: inside its run while the run is live, else by resuming the run, which retries every failed task.",
     argumentHint: "<plan dir or number> <task id>",
+  },
+  {
+    ...WATCH_COMMAND_TEXT,
+    argumentHint: WATCH_ARGUMENT_HINT,
   },
 ] as const satisfies readonly ClaudeCommandSpec[]
 

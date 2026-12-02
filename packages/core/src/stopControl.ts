@@ -108,11 +108,17 @@ function sessionLabel(session: { title?: string }): string {
 /**
  * Confirm title naming every non-empty scope the kill switch will stop: the
  * relevant running sessions, the Makina runs (including an unlistable run
- * state) and the plan approvals proving in the background (including an
- * unreadable approval registry), so no stopped category is hidden behind
- * another's count.
+ * state), the plan approvals proving in the background (including an
+ * unreadable approval registry) and the modes that keep starting runs, so no
+ * stopped category is hidden behind another's count.
  */
-function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
+function stopTitle(counts: {
+  sessions: number
+  runs: number
+  approvals: number
+  /** The label of each live mode (auto mode, the watch); each distinct one is named once. */
+  modes?: readonly string[]
+}): string {
   let choice: string | undefined
   if (counts.sessions > 0) {
     choice = `${counts.sessions} relevant running session(s)`
@@ -131,7 +137,9 @@ function stopTitle(counts: { sessions: number; runs: number; approvals: number }
   } else {
     choice3 = undefined
   }
-  const parts = [choice, choice2, choice3].filter((part) => part !== undefined)
+  const parts = [choice, choice2, choice3, ...new Set(counts.modes ?? [])].filter(
+    (part) => part !== undefined,
+  )
   const last = parts.pop()
   if (parts.length === 0) {
     return `Stop ${last}?`

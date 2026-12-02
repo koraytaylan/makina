@@ -23,6 +23,7 @@ import {
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
+  WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
@@ -37,6 +38,7 @@ import {
   approvalMarkers,
   liveFactoryPlans,
   markerTargetEnded,
+  modeMarkers,
   runMarker,
 } from "@makina/core/stopTargets.ts"
 import { runApprove } from "./approveCommand.ts"
@@ -54,7 +56,7 @@ import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
-import { runImplement, runPlan, runRepair } from "./directCommands.ts"
+import { runImplement, runPlan, runRepair, runWatch } from "./directCommands.ts"
 import { runModRequest } from "./modRequests.ts"
 import { PANE_TITLE } from "./paneModel.ts"
 import { runRetryTask } from "./retryTaskCommand.ts"
@@ -114,6 +116,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
     ...listing.plans.map((plan) => runMarker(root, plan, [])),
     ...listing.markers,
     ...(await approvalMarkers(root)),
+    ...(await modeMarkers(root)),
   ]
   if (markers.length === 0) {
     throw new CommandRefusal("nothing-to-stop", NOTHING_LIVE_TEXT)
@@ -232,6 +235,7 @@ const COMMAND_RUNS: Record<ClaudeCommandName, CommandRun> = {
   [IMPLEMENT_COMMAND_NAME]: runImplement,
   [REPAIR_COMMAND_NAME]: runRepair,
   [RETRY_TASK_COMMAND_NAME]: runRetryTask,
+  [WATCH_COMMAND_TEXT.name]: runWatch,
 }
 
 /** Whether a name is one the catalog registers, so the engine serves it. */

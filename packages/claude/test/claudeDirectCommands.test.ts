@@ -50,6 +50,7 @@ function bindRecording(result: MakinaToolResult = { content: "started" }): unkno
     startImplementation: record("implement"),
     startAutoImplementation: record("auto"),
     startRepair: record("repair"),
+    watch: record("watch"),
     planningStatus: () => undefined,
   }
   unbind = bindDirectWorkflows(direct)

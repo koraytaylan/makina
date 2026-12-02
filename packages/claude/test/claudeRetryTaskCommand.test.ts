@@ -38,6 +38,7 @@ function bindRecording(): unknown[] {
     },
     startAutoImplementation: unused,
     startRepair: unused,
+    watch: unused,
     planningStatus: () => undefined,
   }
   cleanups.push(bindDirectWorkflows(direct))

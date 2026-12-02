@@ -1,0 +1,221 @@
+/**
+ * What the two modes that keep starting runs share, auto mode and the watch: the choice of the next
+ * plan, the start of one plan through the entry `/makina-implement <plan>` uses and the wait for it,
+ * and the stop a person asks of a mode, told apart from a plugin unload.
+ */
+import { requestStop, type StopSource, stopRequested } from "./checkpointStop.ts"
+import { compareCodeUnits } from "./compare.ts"
+import { loadDashboardPlans } from "./dashboard.ts"
+import { offeredForImplementation } from "./dashboardRun.ts"
+import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { ignoreRejection } from "./noop.ts"
+import { runDependencies } from "./pluginAdmission.ts"
+import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
+import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
+import type { Notifier } from "./sessionActivity.ts"
+
+/** One plan a mode runs: the run it resumes, or the plan it starts. */
+interface AutoTarget {
+  readonly slug: string
+  /** Whether the plan's own run is resumed rather than started from the beginning. */
+  readonly resumed: boolean
+}
+
+/** The start of one plan through the entry `/makina-implement <plan>` uses; `signal` cancels a start not yet admitted. */
+type PlanStart = (slug: string, signal: AbortSignal) => Promise<ImplementationStart>
+
+/** One mode serving one conversation, as the plans it runs see it. */
+interface ModeRun {
+  /** How the mode is named at the start of its notices, such as "Makina auto mode". */
+  readonly name: string
+  readonly root: string
+  readonly log: Log
+  readonly notify: Notifier
+  readonly start: PlanStart
+  /** Aborted only when a person stops the mode (see {@link personStop}). */
+  readonly stop: AbortSignal
+  /**
+   * The stop source a person's stop writes on the run the mode started, unless that run already has
+   * a marker; absent, the mode leaves its run to the kill switch's own marker.
+   */
+  readonly runStopSource?: StopSource
+}
+
+/**
+ * The run states whose plan a mode resumes before it starts a plan with no run of its own: a
+ * stopped, failed or interrupted run left work that a resume continues.
+ */
+const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
+
+/**
+ * The plans a mode runs, in the order it runs them: the plans whose run stopped, failed or was
+ * interrupted first, then the plans with no run of their own, each group in plan-number order. A
+ * plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a
+ * live or stopping run, an unverified lock, a plan behind its dependencies and a plan whose own
+ * record states it completed.
+ */
+async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
+  const plans = await loadDashboardPlans(root)
+  const offered = plans.filter(offeredForImplementation)
+  const bySlug = (left: DashboardPlan, right: DashboardPlan): number =>
+    compareCodeUnits(left.slug, right.slug)
+  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
+  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
+  return [...resumed, ...fresh].map((plan) => ({
+    slug: plan.slug,
+    resumed: RESUMED_EXECUTIONS.has(plan.execution),
+  }))
+}
+
+/** The first plan of {@link autoImplementTargets} the mode has not attempted, read fresh. */
+async function nextTarget(
+  root: string,
+  attempted: ReadonlySet<string>,
+): Promise<AutoTarget | undefined> {
+  return (await autoImplementTargets(root)).find((candidate) => !attempted.has(candidate.slug))
+}
+
+/**
+ * The start of a plan in `input`'s checkout for its conversation: the plan is loaded and checked,
+ * then started as `/makina-implement <plan>` starts it. `auto` marks a run auto mode starts, so a
+ * plugin reload's resume marker carries auto mode on.
+ */
+function planStart(
+  dependencies: ImplementDependencies,
+  input: { readonly sessionId: string; readonly root: string },
+  auto?: true,
+): PlanStart {
+  const { api, log, toolCalling, onTaskStage } = dependencies
+  return async (slug, signal) => {
+    const deps = await runDependencies(
+      {
+        api,
+        log,
+        root: input.root,
+        [INVOKING_SESSION_ID_KEY]: input.sessionId,
+        toolCalling,
+        onTaskStage,
+      },
+      slug,
+    )
+    return startImplementationRun(
+      dependencies,
+      deps,
+      { [SESSION_ID_FIELD]: input.sessionId, signal },
+      auto,
+    )
+  }
+}
+
+/**
+ * A signal that aborts when `control` aborts while `parent` has not: a person's stop of a mode,
+ * never the plugin unload that also ends the mode's control. An abort is dispatched after its
+ * signal is marked aborted, so an unload is already visible on `parent` when `control` follows it.
+ */
+function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
+  const stopped = new AbortController()
+  const onAbort = (): void => {
+    if (!parent.aborted) {
+      stopped.abort(control.reason)
+    }
+  }
+  if (control.aborted) {
+    onAbort()
+  } else {
+    control.addEventListener("abort", onAbort, { once: true })
+  }
+  return stopped.signal
+}
+
+/**
+ * Run one plan of a mode: it resumes the plan's own run or starts it, and waits for the run to
+ * settle, and answers how it ended. A start the host refuses leaves the plan unfinished and is
+ * reported to the conversation with its cause; a start an automatic repair takes over is awaited
+ * through that repair, since the plan is not finished until the repaired run settles.
+ */
+async function runModeTarget(mode: ModeRun, target: AutoTarget): Promise<RunEnding> {
+  try {
+    const start = await mode.start(target.slug, mode.stop)
+    if (start.result.started !== true) {
+      await reportUnstarted(mode, target.slug, start.result.content)
+    }
+    return await settleStopping(mode, target.slug, start.settled)
+  } catch (error) {
+    await reportUnstarted(mode, target.slug, errorMessage(error))
+    return "unfinished"
+  }
+}
+
+/**
+ * Wait for the run of `slug` the mode started to settle. When a person stops a mode that stops its
+ * own run, the run's stop marker is written at once, and the wait goes on until the run settled.
+ */
+async function settleStopping(
+  mode: ModeRun,
+  slug: string,
+  settled: Promise<RunEnding>,
+): Promise<RunEnding> {
+  const source = mode.runStopSource
+  if (source === undefined) {
+    return settled
+  }
+  const onStop = (): void => ignoreRejection(stopStartedRun(mode, slug, source))
+  if (mode.stop.aborted) {
+    onStop()
+  } else {
+    mode.stop.addEventListener("abort", onStop, { once: true })
+  }
+  try {
+    return await settled
+  } finally {
+    mode.stop.removeEventListener("abort", onStop)
+  }
+}
+
+/**
+ * Write the stop marker of the run the mode started, unless the run already has one: a marker the
+ * kill switch wrote names the run's real cause. A run that already ended has nothing to stop, which
+ * is logged, never reported.
+ */
+async function stopStartedRun(mode: ModeRun, slug: string, source: StopSource): Promise<void> {
+  try {
+    if (await stopRequested(mode.root, slug)) {
+      return
+    }
+    await requestStop(mode.root, slug, source)
+  } catch (error) {
+    mode.log(`${mode.name} wrote no stop marker for ${slug}: ${errorMessage(error)}`)
+  }
+}
+
+/** Log and tell the conversation why the mode could not start a plan, so a refusal is never silent. */
+async function reportUnstarted(mode: ModeRun, slug: string, cause: string): Promise<void> {
+  const reason = `could not start ${slug}: ${cause}`
+  mode.log(`${mode.name} ${reason}`)
+  await mode.notify
+    .notice(`${mode.name} ${reason}`)
+    .catch((error: unknown) =>
+      mode.log(`${mode.name} could not report ${slug}'s refusal: ${errorMessage(error)}`),
+    )
+}
+
+/** The notice of the plan a mode runs next. */
+function targetNotice(name: string, target: AutoTarget): string {
+  if (target.resumed) {
+    return `${name}: resuming ${target.slug}.`
+  }
+  return `${name}: implementing ${target.slug}.`
+}
+
+export type { AutoTarget, ModeRun, PlanStart }
+export {
+  autoImplementTargets,
+  nextTarget,
+  personStop,
+  planStart,
+  runModeTarget,
+  settleStopping,
+  targetNotice,
+}

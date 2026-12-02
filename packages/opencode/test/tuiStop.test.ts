@@ -124,7 +124,7 @@ test("outside a git repository the relevant sessions are still interrupted", asy
   expect(toast.message).toBe("1 session(s) interrupted immediately")
 })
 
-test("a rejected repository probe still interrupts the relevant sessions and names the unresolved runs and approvals", async () => {
+test("a rejected repository probe still interrupts the relevant sessions and names the unresolved runs, approvals and modes", async () => {
   const missing = join(fixtureScratchRoot(), "makina-tui-stop-missing", "deleted-worktree")
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
@@ -135,7 +135,7 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual(["ses-a"])
   expect(h.dialogs[0]?.title).toBe(
-    "Stop 1 relevant running session(s), 1 Makina run(s) and 1 plan approval(s)?",
+    "Stop 1 relevant running session(s), 1 Makina run(s), 1 plan approval(s), auto mode and the watch?",
   )
   expect(h.dialogs[0]?.message).toContain("Makina runs (repository unresolved: ")
   expect(h.dialogs[0]?.message).toContain("plan approvals (repository unresolved: ")
@@ -144,6 +144,8 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   expect(toast.message).toContain("1 session(s) interrupted immediately")
   expect(toast.message).toContain("stop request failed for Makina runs: repository unresolved: ")
   expect(toast.message).toContain("stop request failed for plan approvals: repository unresolved: ")
+  expect(toast.message).toContain("stop request failed for auto mode: repository unresolved: ")
+  expect(toast.message).toContain("stop request failed for the watch: repository unresolved: ")
 })
 
 test("a session without a title is named as an untitled session, never by its id", async () => {

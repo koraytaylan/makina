@@ -1,0 +1,214 @@
+/**
+ * Continuous mode: the watch of one repository, bound to the conversation that started it. It runs
+ * detached for the plugin's lifetime, pass after pass (see `watchPass.ts`), until a person stops it,
+ * the provider halts a run, the plugin unloads, or it fails outside a step. An unload keeps the
+ * record that the watch is on, so the next load resumes the watch; every other end removes it.
+ */
+import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT } from "./commandText.ts"
+import { countOf } from "./countText.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { intakeStep } from "./intake.ts"
+import { removeWatchRecord, startWatchControl, writeWatchRecord } from "./modeControl.ts"
+import { personStop, planStart } from "./modeRuns.ts"
+import { ignoreRejection } from "./noop.ts"
+import type { ImplementDependencies, PluginWorkflows } from "./pluginContract.ts"
+import { abortableDelay } from "./pluginLifetime.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { workSourceOf } from "./services.ts"
+import type { FactoryConfig } from "./types.ts"
+import type { PassStep } from "./watchIntake.ts"
+import { watchStep } from "./watchPass.ts"
+import {
+  sayOnce,
+  WAIT_SUBJECT,
+  WATCH_NAME,
+  type WatchHost,
+  type WatchPorts,
+  type WatchSession,
+  watchActivities,
+} from "./watchSession.ts"
+
+/** Milliseconds in one second of `[watch] poll_seconds`. */
+const MILLISECONDS_PER_SECOND = 1000
+
+/** The conversation and checkout one watch serves, and when it was first started. */
+interface WatchStart {
+  readonly sessionId: string
+  readonly root: string
+  readonly startedAt: number
+}
+
+/**
+ * How a watch ended: a person stopped it, the plugin unloaded, the provider halted `slug`, or it
+ * failed on `cause` outside a step, where no wait could take the failure.
+ */
+type WatchEnd =
+  | { readonly kind: "stopped" }
+  | { readonly kind: "unloaded" }
+  | { readonly kind: "halted"; readonly slug: string }
+  | { readonly kind: "failed"; readonly cause: string }
+
+/** The workflows a watch drives: runs, and the planning intake starts. */
+type WatchWorkflows = ImplementDependencies & Pick<PluginWorkflows, "planning">
+
+/** The watch's ports in a plugin instance: its runs, intake, planning, tracker and poll interval. */
+function watchPorts(
+  workflows: WatchWorkflows,
+  input: Pick<WatchStart, "sessionId" | "root">,
+): WatchPorts {
+  return {
+    start: planStart(workflows, input),
+    intake: intakeStep,
+    plan: (request) => workflows.planning.planDirectly(request),
+    source: (root, config) => workSourceOf({ root, config }),
+    pollMs: (config) => config.watchPollSeconds * MILLISECONDS_PER_SECOND,
+  }
+}
+
+/**
+ * Register the watch of `start.root`'s repository, record that it is on, and run it detached for
+ * the plugin's lifetime, reporting to `start.sessionId`.
+ * @throws {Error} A refusal when a watch of the repository is already registered, or the failure
+ * to register it or to write its record; nothing is left registered then.
+ */
+async function beginWatch(
+  host: WatchHost,
+  start: WatchStart,
+  config: FactoryConfig,
+): Promise<void> {
+  const { log, lifetime } = host
+  const control = await startWatchControl(start.root, lifetime.signal, {
+    pollIntervalMs: host.ports.controlPollMs,
+    onCleanupFailure: (step, error) =>
+      log(`${WATCH_NAME} could not ${step}: ${errorMessage(error)}`),
+  })
+  try {
+    await writeWatchRecord(start.root, {
+      root: start.root,
+      sessionId: start.sessionId,
+      startedAt: start.startedAt,
+    })
+  } catch (error) {
+    await control.dispose()
+    throw error
+  }
+  const activity = { sessionId: start.sessionId, startedAt: start.startedAt, now: "starting" }
+  watchActivities().set(start.root, activity)
+  const watch: WatchSession = {
+    ...host,
+    sessionId: start.sessionId,
+    root: start.root,
+    control,
+    mode: {
+      name: WATCH_NAME,
+      root: start.root,
+      log,
+      notify: host.notify,
+      start: host.ports.start,
+      stop: personStop(control.signal, lifetime.signal),
+      runStopSource: "watch",
+    },
+    attempted: new Set<string>(),
+    said: new Map<string, string>(),
+    activity,
+    config,
+  }
+  ignoreRejection(lifetime.hold(runWatch(watch)))
+}
+
+/** How the watch ends now, or undefined while it goes on: a person's stop wins over an unload. */
+function endNow(watch: WatchSession): WatchEnd | undefined {
+  if (watch.mode.stop.aborted) {
+    return { kind: "stopped" }
+  }
+  if (watch.control.signal.aborted) {
+    return { kind: "unloaded" }
+  }
+  return undefined
+}
+
+/** Say why the watch waits, once while the reason does not change, then wait the poll interval or until it ends. */
+async function waitPoll(watch: WatchSession, reason: string): Promise<void> {
+  if (watch.control.signal.aborted) {
+    return
+  }
+  watch.activity.now = reason
+  const seconds = watch.config.watchPollSeconds
+  await sayOnce(watch, WAIT_SUBJECT, `${WATCH_NAME}: ${reason}; it looks again every ${seconds} s.`)
+  await abortableDelay(watch.ports.pollMs(watch.config), watch.control.signal)
+}
+
+/** One pass: its step, then the wait a step that found nothing to do or failed asks for. */
+async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT> {
+  const ended = endNow(watch)
+  if (ended !== undefined) {
+    return ended
+  }
+  const step: PassStep = await watchStep(watch)
+  if (step.kind === "halted") {
+    return step
+  }
+  if (step.kind === "wait") {
+    await waitPoll(watch, step.reason)
+  }
+  return REPEAT
+}
+
+/**
+ * Run the watch pass after pass until it ends, then end it; its control is released on every way
+ * out. A failure outside a step ends the watch as failed, never as an unload, so the record of a
+ * watch that cannot run is not kept for the next load.
+ */
+async function runWatch(watch: WatchSession): Promise<void> {
+  let end: WatchEnd
+  try {
+    end = await repeatSequentially(() => watchPass(watch))
+  } catch (error) {
+    end = { kind: "failed", cause: errorMessage(error) }
+    watch.log(`${WATCH_NAME} ended on an unexpected failure: ${end.cause}`)
+  }
+  await finishWatch(watch, end)
+}
+
+/**
+ * End the watch: a stop, a halt or a failure turns it off by removing its record, an unload keeps
+ * the record for the next load; the control is released and the conversation told what the watch
+ * was doing. No step here rejects (a control's dispose always resolves), so the end is always
+ * reported.
+ */
+async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
+  const { log, root, activity } = watch
+  if (watchActivities().get(root) === activity) {
+    watchActivities().delete(root)
+  }
+  if (end.kind !== "unloaded") {
+    await removeWatchRecord(root).catch((error: unknown) =>
+      log(`${WATCH_NAME} could not remove its record: ${errorMessage(error)}`),
+    )
+  }
+  await watch.control.dispose()
+  await watch.notify
+    .outcome(endNotice(watch, end))
+    .catch((error: unknown) =>
+      log(`${WATCH_NAME} could not report its end: ${errorMessage(error)}`),
+    )
+}
+
+/** The one notice a watch ends with, naming what it was doing. */
+function endNotice(watch: WatchSession, end: WatchEnd): string {
+  const doing = watch.activity.now
+  const attempted = countOf(watch.attempted.size, "plan")
+  if (end.kind === "stopped") {
+    return `${WATCH_NAME} stopped after ${attempted} attempted; it will not resume. When stopped: ${doing}. /${WATCH_COMMAND_TEXT.name} starts it again.`
+  }
+  if (end.kind === "unloaded") {
+    return `${WATCH_NAME} was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: ${doing}.`
+  }
+  if (end.kind === "failed") {
+    return `${WATCH_NAME} ended on an unexpected failure: ${end.cause}. It is off; /${WATCH_COMMAND_TEXT.name} starts it again. When it failed: ${doing}.`
+  }
+  return `${WATCH_NAME} ended: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. Resolve the provider problem, then run /${WATCH_COMMAND_TEXT.name} or /${IMPLEMENT_COMMAND_NAME} again.`
+}
+
+export type { WatchStart, WatchWorkflows }
+export { beginWatch, watchPorts }

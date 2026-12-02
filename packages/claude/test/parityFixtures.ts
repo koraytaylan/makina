@@ -65,9 +65,15 @@ export const CORE_COMMAND_NAMES = [
   "makina-approve",
   "makina-implement",
   "makina-repair",
+  "makina-watch",
 ]
 /** The core commands the second host runs itself, starting their workflows without a model turn. */
-export const DIRECT_COMMAND_NAMES = ["makina-plan", "makina-implement", "makina-repair"]
+export const DIRECT_COMMAND_NAMES = [
+  "makina-plan",
+  "makina-implement",
+  "makina-repair",
+  "makina-watch",
+]
 /** A committed repository holding the math plan at docs/plans/0001-add-math-module. */
 export async function planRepository(root: string, proof: boolean): Promise<void> {
   await mathRepository(root, 'base_branch="main"\n')

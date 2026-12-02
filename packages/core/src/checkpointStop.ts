@@ -2,13 +2,18 @@ import { readFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { runLockPath, stopRequestPath } from "./checkpoint.ts"
 import { clearStopRequest, runIsStoppable } from "./checkpointLock.ts"
-import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import {
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+  WATCH_COMMAND_TEXT,
+  WATCH_STOP_ARGUMENT,
+} from "./commandText.ts"
 import { isMissingFileError, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** Every route that can write a run's kill-switch marker. */
-const STOP_SOURCES = ["dashboard", "chat", "kill-switch", "automatic-repair"] as const
+const STOP_SOURCES = ["dashboard", "chat", "kill-switch", "automatic-repair", "watch"] as const
 
 /** The route that requested a run stop; it is recorded so the run names its actual cause. */
 type StopSource = (typeof STOP_SOURCES)[number]
@@ -21,6 +26,7 @@ const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
   chat: `/${STOP_PLAN_COMMAND_TEXT.name}`,
   "kill-switch": `the /${STOP_COMMAND_NAME} kill switch`,
   "automatic-repair": "the automatic repair's own limit",
+  watch: `/${WATCH_COMMAND_TEXT.name} ${WATCH_STOP_ARGUMENT}`,
 }
 
 /** Description for a legacy timestamp-only or unreadable stop request; it still stops the run. */

@@ -1,0 +1,93 @@
+/**
+ * The watch's restart: a plugin load that finds the record of a watch that is on, with no live
+ * watch and no stop asked, resumes it in the conversation the record names, after the startup
+ * auto-resume pass was started, so its first pass waits for the runs that pass adopts. Only the
+ * instance loaded at that conversation's location resumes it. Nothing here fails the load: a
+ * damaged record or a conversation that cannot be read is logged, and the record is kept.
+ */
+import { loadFactoryConfig, parseFactoryConfig } from "./config.ts"
+import { errorMessage, isRefusal } from "./errorMessage.ts"
+import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
+import { resumableWatch, type WatchRecord } from "./modeControl.ts"
+import { canonicalDirectory, type Log } from "./pluginContract.ts"
+import { notifier } from "./sessionActivity.ts"
+import { sessionLocation } from "./sessions.ts"
+import type { FactoryConfig } from "./types.ts"
+import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
+import { say, WATCH_NAME } from "./watchSession.ts"
+
+/** The record of the watch this instance resumes, or undefined when it resumes none. */
+async function watchToResume(
+  workflows: WatchWorkflows,
+  directory: string,
+): Promise<WatchRecord | undefined> {
+  const { api, log, lifetime } = workflows
+  let root: string
+  try {
+    root = await owningCheckoutRoot(directory)
+  } catch (error) {
+    // Git's own failure outside a work tree is the expected skip, so it logs only inside one.
+    if (!isRefusal(errorMessage(error)) && (await tryRepositoryRoot(directory)) !== undefined) {
+      log(`${WATCH_NAME} was not looked for in ${directory}: ${errorMessage(error)}`)
+    }
+    return undefined
+  }
+  const record = await resumableWatch(root)
+  if (record === undefined) {
+    return undefined
+  }
+  let location: string
+  try {
+    location = await sessionLocation(api, record.sessionId, lifetime.signal)
+  } catch (error) {
+    log(
+      `${WATCH_NAME} of ${root} was not resumed: its conversation ${record.sessionId} cannot be read (${errorMessage(error)}); the record is kept for a later load`,
+    )
+    return undefined
+  }
+  if ((await canonicalDirectory(location)) !== (await canonicalDirectory(directory))) {
+    return undefined
+  }
+  return record
+}
+
+/** The settings the resumed watch starts with; settings that cannot be read are its first pass's wait. */
+async function startingSettings(root: string, log: Log): Promise<FactoryConfig> {
+  try {
+    return await loadFactoryConfig(root)
+  } catch (error) {
+    log(`${WATCH_NAME} resumes with default settings until its own: ${errorMessage(error)}`)
+    return parseFactoryConfig("")
+  }
+}
+
+/** Resume the watch this instance's location hosts, if any; every failure is logged, never thrown. */
+async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): Promise<void> {
+  const { log } = workflows
+  try {
+    const record = await watchToResume(workflows, directory)
+    if (record === undefined) {
+      return
+    }
+    const { root, sessionId, startedAt } = record
+    const notify = notifier(workflows.api, sessionId)
+    await beginWatch(
+      {
+        log,
+        lifetime: workflows.lifetime,
+        notify,
+        ports: watchPorts(workflows, { sessionId, root }),
+      },
+      { sessionId, root, startedAt },
+      await startingSettings(root, log),
+    )
+    await say(
+      { log, notify },
+      `${WATCH_NAME} resumed after a host plugin reload; it first waits for the runs this load resumes.`,
+    )
+  } catch (error) {
+    log(`${WATCH_NAME} was not resumed: ${errorMessage(error)}`)
+  }
+}
+
+export { resumeWatchAtLoad }

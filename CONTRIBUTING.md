@@ -815,19 +815,38 @@ reviewers must check these manually:
   admission, a tool-call or session interruption must not abort the run or
   discard landed work, the verified final report is delivered through the
   invoking conversation when it settles, and only the plan's stop marker
-  (written by the dashboard, interactive `/makina-stop` or `/makina-stop-plan`)
-  or a plugin unload aborts active role work.
+  (written by the dashboard, interactive `/makina-stop`, `/makina-stop-plan`,
+  or the watch for the run it started when a person stops the watch)
+  or a plugin unload aborts active role work. Auto mode and the watch are
+  host-owned background work too: each registers a control the kill switch
+  can stop (`packages/core/src/modeControl.ts`), and each starts a run only
+  through the entry `/makina-implement <plan>` uses.
 - The dashboard and interactive `/makina-stop` kill switch confirm the relevant
   named running sessions (current family plus live run families, read after the
   dialog), write their stop markers (a run is live while its run lock or its
   automatic repair's self-repair lock is) (`/makina-stop` also writes the stop markers
-  of every plan approval running in the background, `requestApprovalStop`), then
-  interrupt every session immediately through the host cancellation API.
+  of every plan approval running in the background, `requestApprovalStop`, and
+  of the watch and every auto mode of the repository, `requestModeStop`), then
+  interrupt every session immediately through the host cancellation API. A
+  stopped mode starts nothing more and ends as stopped, never as failed.
 - On any stop marker the host aborts the run signal before awaiting any
   interrupt, interrupts every tracked session immediately through the host
-  cancellation API, cancels gates and aborts prompts.
+  cancellation API, cancels gates and aborts prompts. A mode's stop marker is
+  told apart from a plugin unload by its parent signal (`personStop`): on a
+  person's stop the watch cuts its wait short, aborts its intake planning,
+  writes the stop marker of the run it started with the source `watch` unless
+  that run already has one, waits for that run to settle and removes its
+  record; an unload writes no run marker and keeps the record, so the next
+  load resumes the watch in its conversation.
 - `/makina-stop-plan` targets only one run, or the automatic repair of its
-  failure.
+  failure; it never stops auto mode or the watch. `/makina-watch stop` stops
+  only the watch and the run it started.
+- A mode never loops on a plan: auto mode and the watch attempt a plan once,
+  a run the watch started from a look at a request counts as that attempt,
+  and a step of the watch that fails is a notice and a wait of the poll
+  interval, never an immediate retry. One watch runs per repository
+  (`startWatchControl`), and the watch and auto mode refuse to start while
+  the other runs.
 - A run that settles failed is not final: while holding the plan's self-repair
   lock, the host repairs it through the repair workflow (fresh repair architect,
   independent review, host continuation proof) and admits it again, retrying an

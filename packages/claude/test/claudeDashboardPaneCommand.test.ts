@@ -88,6 +88,7 @@ test("the pane reply carries the asking session's planning phase and the newest 
       startImplementation: () => Promise.reject(new Error("unused")),
       startAutoImplementation: () => Promise.reject(new Error("unused")),
       startRepair: () => Promise.reject(new Error("unused")),
+      watch: () => Promise.reject(new Error("unused")),
       planningStatus: (sessionId) => {
         sessions.push(sessionId)
         return { phase: "deciding" }

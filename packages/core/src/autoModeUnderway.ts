@@ -1,6 +1,6 @@
 /**
- * The runs auto mode waits for rather than starts: a failed run the startup auto-resume pass
- * adopted for automatic repair, or a run another command started, in this process.
+ * The runs auto mode and the watch wait for rather than start: a failed run the startup auto-resume
+ * pass adopted for automatic repair, or a run another command started, in this process.
  */
 import { backgroundRunKey } from "./backgroundRun.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -55,35 +55,64 @@ async function underwayPlans(root: string): Promise<UnderwayPlan[]> {
   return underway.sort((left, right) => compareCodeUnits(left.slug, right.slug))
 }
 
+/** The mode that waits: its name at the start of its notices, its log and conversation, and the signal that ends its wait. */
+interface WaitingMode {
+  readonly name: string
+  readonly log: Log
+  readonly notify: Notifier
+  readonly signal: AbortSignal
+}
+
+/** `work`'s value, or undefined as soon as `signal` aborts; a work that is not awaited keeps running. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) {
+    return Promise.resolve(undefined)
+  }
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = (): void => resolve(undefined)
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
+}
+
 /**
  * Wait for this process's startup auto-resume pass, then for one unvisited plan whose run or
  * automatic repair is under way, so a failed run the pass adopted is awaited through its
  * repair instead of being started a second time, refused, and reported unfinished while the
  * repair runs. Answers the plan and how its run ended, or undefined when nothing is under way.
+ * The mode's signal ends either wait at once and answers undefined: the run was not started by the
+ * mode, so it is left to settle on its own.
  */
 async function awaitUnderwayRun(
-  log: Log,
   root: string,
-  notify: Notifier,
   visited: Set<string>,
+  mode: WaitingMode,
 ): Promise<{ readonly slug: string; readonly ending: RunEnding } | undefined> {
+  const { log, notify } = mode
   const say = (text: string): Promise<void> =>
     notify
       .notice(text)
       .catch((error: unknown) =>
-        log(`makina auto mode could not say "${text}": ${errorMessage(error)}`),
+        log(`${mode.name} could not say "${text}": ${errorMessage(error)}`),
       )
   if (autoResumePassPending()) {
-    await say("Auto mode: waiting for the check of interrupted runs to finish.")
-    await autoResumePassesSettled()
+    await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
+    await untilAborted(autoResumePassesSettled(), mode.signal)
+  }
+  if (mode.signal.aborted) {
+    return undefined
   }
   const run = (await underwayPlans(root)).find((plan) => !visited.has(plan.slug))
   if (run === undefined) {
     return undefined
   }
   visited.add(run.slug)
-  await say(`Makina auto mode: ${run.slug} is already under way; waiting for it to settle.`)
-  return { slug: run.slug, ending: await run.ending }
+  await say(`${mode.name}: ${run.slug} is already under way; waiting for it to settle.`)
+  const ending = await untilAborted(run.ending, mode.signal)
+  if (ending === undefined) {
+    return undefined
+  }
+  return { slug: run.slug, ending }
 }
 
 /**
@@ -133,4 +162,5 @@ function heldUnfinished(plan: DashboardPlan): boolean {
   return executionMayBeLive(plan.execution) || plan.execution === RUN_STATE_LABELS.review
 }
 
+export type { WaitingMode }
 export { awaitUnderwayRun, heldPlanReasons, heldUnfinished, nothingToImplementText, underwayPlans }

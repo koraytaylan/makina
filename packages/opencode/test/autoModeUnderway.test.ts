@@ -48,6 +48,15 @@ function recordingNotifier(): { notify: Notifier; notices: string[] } {
 const NOTICE_POLLS = { attempts: 200, intervalMs: 10 }
 /** Time a wait that should hold is given to settle by mistake. */
 const HOLD_MS = 100
+/** Auto mode as the waiting mode, whose wait nothing ends early, telling `notify`. */
+function autoMode(notify: Notifier) {
+  return {
+    name: "Makina auto mode",
+    log: () => undefined,
+    notify,
+    signal: new AbortController().signal,
+  }
+}
 
 test("auto mode waits for the startup pass, then for the repair it adopted, and visits that plan once", async () => {
   await repository()
@@ -55,9 +64,11 @@ test("auto mode waits for the startup pass, then for the repair it adopted, and 
   trackAutoResumePass(pass.promise)
   const { notify, notices } = recordingNotifier()
   const visited = new Set<string>()
-  const waited = awaitUnderwayRun(() => undefined, root, notify, visited)
+  const waited = awaitUnderwayRun(root, visited, autoMode(notify))
   expect(await settled(waited, HOLD_MS)).toBe(false)
-  expect(notices).toEqual(["Auto mode: waiting for the check of interrupted runs to finish."])
+  expect(notices).toEqual([
+    "Makina auto mode: waiting for the check of interrupted runs to finish.",
+  ])
   // The pass adopts the failed run for automatic repair before it settles.
   const repair = Promise.withResolvers<RunEnding>()
   trackRunEnding(backgroundRunKey(root, SLUG), repair.promise)
@@ -68,7 +79,7 @@ test("auto mode waits for the startup pass, then for the repair it adopted, and 
   repair.resolve("unfinished")
   expect(await waited).toEqual({ slug: SLUG, ending: "unfinished" })
   expect(visited.has(SLUG)).toBe(true)
-  expect(await awaitUnderwayRun(() => undefined, root, notify, visited)).toBeUndefined()
+  expect(await awaitUnderwayRun(root, visited, autoMode(notify))).toBeUndefined()
 })
 
 test("a settled run is no longer under way, and nothing is waited for when none runs", async () => {
@@ -79,7 +90,7 @@ test("a settled run is no longer under way, and nothing is waited for when none 
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
   expect(await underwayPlans(root)).toEqual([])
   const { notify, notices } = recordingNotifier()
-  expect(await awaitUnderwayRun(() => undefined, root, notify, new Set())).toBeUndefined()
+  expect(await awaitUnderwayRun(root, new Set(), autoMode(notify))).toBeUndefined()
   expect(notices).toEqual([])
 })
 
@@ -88,13 +99,41 @@ test("a halted run under way is answered as halted", async () => {
   const halted = Promise.withResolvers<RunEnding>()
   trackRunEnding(backgroundRunKey(root, SLUG), halted.promise)
   const { notify, notices } = recordingNotifier()
-  const waited = awaitUnderwayRun(() => undefined, root, notify, new Set())
+  const waited = awaitUnderwayRun(root, new Set(), autoMode(notify))
   expect(await pollUntil(() => notices.length > 0, NOTICE_POLLS)).toBe(true)
   halted.resolve("halted")
   expect(await waited).toEqual({
     slug: SLUG,
     ending: "halted",
   })
+})
+
+test("a stopped mode ends its wait for the startup pass and for a run under way at once, leaving the run alone", async () => {
+  await repository()
+  const pass = Promise.withResolvers<void>()
+  trackAutoResumePass(pass.promise)
+  const { notify, notices } = recordingNotifier()
+  const stop = new AbortController()
+  const watch = { name: "Makina watch", log: () => undefined, notify, signal: stop.signal }
+  const waitingForPass = awaitUnderwayRun(root, new Set(), watch)
+  expect(await pollUntil(() => notices.length > 0, NOTICE_POLLS)).toBe(true)
+  expect(notices).toEqual(["Makina watch: waiting for the check of interrupted runs to finish."])
+  stop.abort()
+  expect(await waitingForPass).toBeUndefined()
+  pass.resolve()
+
+  const run = Promise.withResolvers<RunEnding>()
+  trackRunEnding(backgroundRunKey(root, SLUG), run.promise)
+  const again = new AbortController()
+  const visited = new Set<string>()
+  const waitingForRun = awaitUnderwayRun(root, visited, { ...watch, signal: again.signal })
+  const announced = `Makina watch: ${SLUG} is already under way; waiting for it to settle.`
+  expect(await pollUntil(() => notices.includes(announced), NOTICE_POLLS)).toBe(true)
+  again.abort()
+  expect(await waitingForRun).toBeUndefined()
+  expect(visited.has(SLUG)).toBe(true)
+  expect(await underwayPlans(root)).toEqual([expect.objectContaining({ slug: SLUG })])
+  run.resolve("landed")
 })
 
 /** Write a published plan that depends on `dependency`. */

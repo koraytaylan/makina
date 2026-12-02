@@ -10,29 +10,29 @@ import {
   nothingToImplementText,
   underwayPlans,
 } from "./autoModeUnderway.ts"
+import type { BackgroundControl } from "./backgroundControl.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
-import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
+import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
-import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { startAutoModeControl, watchIsLive } from "./modeControl.ts"
+import {
+  autoImplementTargets,
+  type ModeRun,
+  nextTarget,
+  personStop,
+  planStart,
+  runModeTarget,
+  targetNotice,
+} from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
-import { runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
-import { startImplementationRun } from "./pluginImplementTool.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { type Notifier, notifier } from "./sessionActivity.ts"
-
-/** One plan auto mode runs: the run it resumes, or the plan it starts. */
-interface AutoTarget {
-  readonly slug: string
-  /** Whether the plan's own run is resumed rather than started from the beginning. */
-  readonly resumed: boolean
-}
+import { notifier } from "./sessionActivity.ts"
 
 /** The conversation and checkout one auto mode serves. */
 interface AutoModeInput {
@@ -46,35 +46,12 @@ interface PreviousRun {
   readonly ending: Promise<RunEnding>
 }
 
-/**
- * The run states whose plan auto mode resumes before it starts a plan with no run of its
- * own: a stopped, failed or interrupted run left work that a resume continues.
- */
-const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
+/** Auto mode's name at the start of its notices. */
+const AUTO_MODE_NAME = "Makina auto mode"
 
 /** The line a started auto mode answers with. */
 const AUTO_MODE_TEXT =
   "Makina auto mode started: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left."
-
-/**
- * The plans auto mode runs, in the order it runs them: the plans whose run stopped, failed
- * or was interrupted first, then the plans with no run of their own, each group in
- * plan-number order. A plan the dashboard would not offer is never run: a proposal, a
- * landed plan, a plan in review, a live or stopping run, an unverified lock, a plan behind its
- * dependencies and a plan whose own record states it completed.
- */
-async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
-  const plans = await loadDashboardPlans(root)
-  const offered = plans.filter(offeredForImplementation)
-  const bySlug = (left: DashboardPlan, right: DashboardPlan): number =>
-    compareCodeUnits(left.slug, right.slug)
-  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
-  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
-  return [...resumed, ...fresh].map((plan) => ({
-    slug: plan.slug,
-    resumed: RESUMED_EXECUTIONS.has(plan.execution),
-  }))
-}
 
 /**
  * The plans auto mode leaves unfinished: the ones it would run next, the ones a dependency
@@ -99,12 +76,16 @@ async function unfinishedPlans(root: string): Promise<string[]> {
 /**
  * Start auto mode for one conversation and answer the command's line. The work itself runs
  * detached for the plugin's lifetime: each run's report reaches the conversation as it
- * settles, and the next plan starts after it.
+ * settles, and the next plan starts after it. A watch of the repository refuses it, since both
+ * would start the same plans.
  */
 async function startAutoImplement(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
 ): Promise<MakinaToolResult> {
+  if (await watchIsLive(input.root)) {
+    return { content: WATCH_RUNNING_REFUSAL, failed: true }
+  }
   await notifier(dependencies.api, input.sessionId).notice(
     "Auto mode: reading the plans to choose the first one to implement.",
   )
@@ -116,6 +97,9 @@ async function startAutoImplement(
   startAutoModeInBackground(dependencies, input)
   return { content: AUTO_MODE_TEXT, started: true }
 }
+
+/** The refusal of a bare implement while the watch of the repository runs. */
+const WATCH_RUNNING_REFUSAL = `Makina auto mode refused: the watch is running for this repository and already implements every plan that is ready; /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT} shows what it is doing.`
 
 /**
  * Run auto mode detached for the plugin's lifetime. `previous` is the run a plugin reload
@@ -131,142 +115,115 @@ function startAutoModeInBackground(
 }
 
 /**
- * Run the plans one after another until none is left: each plan is read fresh, so a plan
- * whose dependencies land during the run becomes runnable, and a plan is run at most once,
- * so a plan that fails never keeps the mode in a loop. A plan whose automatic repair the
- * provider rejected permanently ends the mode: every plan after it would fail the same way. A
- * delivered plan ends it too: its open request is the one plan in flight.
+ * Register auto mode with its stop control for as long as it runs, so a kill switch ends the mode
+ * itself, and run it; the control is released on every way out. A mode whose control cannot be
+ * registered runs nothing and says why.
  */
 async function runAutoMode(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
 ): Promise<void> {
-  const { log } = dependencies
+  const { log, lifetime } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
+  const say = (text: string): Promise<void> =>
+    notify
+      .outcome(text)
+      .catch((error: unknown) =>
+        log(`${AUTO_MODE_NAME} could not report its end: ${errorMessage(error)}`),
+      )
+  let control: BackgroundControl
+  try {
+    control = await startAutoModeControl(input.root, lifetime.signal, {
+      onCleanupFailure: (step, error) =>
+        log(`${AUTO_MODE_NAME} could not ${step}: ${errorMessage(error)}`),
+    })
+  } catch (error) {
+    await say(
+      `${AUTO_MODE_NAME} did not start: its stop control could not be registered (${errorMessage(error)}), so nothing was run. Run /${IMPLEMENT_COMMAND_NAME} again.`,
+    )
+    return
+  }
+  try {
+    const mode: ModeRun = {
+      name: AUTO_MODE_NAME,
+      root: input.root,
+      log,
+      notify,
+      start: planStart(dependencies, input, true),
+      stop: personStop(control.signal, lifetime.signal),
+    }
+    await say(await autoModeEnding(mode, control.signal, previous))
+  } finally {
+    await control.dispose()
+  }
+}
+
+/** Run auto mode to its end and answer the notice it ends with. */
+async function autoModeEnding(
+  mode: ModeRun,
+  ended: AbortSignal,
+  previous: PreviousRun | undefined,
+): Promise<string> {
   const visited = new Set<string>()
   let end: AutoModeEnd | undefined
   if (previous) {
     visited.add(previous.slug)
-    end = await endAfter(log, input.root, { slug: previous.slug, ending: await previous.ending })
+    end = await endAfter(mode.log, mode.root, {
+      slug: previous.slug,
+      ending: await previous.ending,
+    })
   }
-  end ??= await runRemainingPlans(dependencies, input, notify, visited)
-  const notice = await autoEndNotice(dependencies, input, visited, end)
-  await notify
-    .outcome(notice)
-    .catch((error: unknown) =>
-      log(`makina auto mode could not report its end: ${errorMessage(error)}`),
-    )
+  end ??= await runRemainingPlans(mode, ended, visited)
+  return autoEndNotice(mode.log, mode.root, visited, end)
 }
 
 /**
- * Run each plan that is left, in order, until none is, the provider halts the mode, or the
- * plugin unloads. Each attempt runs one plan and asks for the next one; the plans are read
- * again every time, so a plan whose dependencies land during the run becomes runnable and a
- * plan is never run twice.
+ * Run each plan that is left, in order, until none is, the provider halts the mode, a person stops
+ * it or the plugin unloads. Each attempt runs one plan and asks for the next one; the plans are
+ * read again every time, so a plan whose dependencies land during the run becomes runnable, and a
+ * plan is run at most once, so a plan that fails never keeps the mode in a loop. `ended` is the
+ * mode's control: aborted by a stop or an unload, it starts nothing further.
  */
 function runRemainingPlans(
-  dependencies: ImplementDependencies,
-  input: AutoModeInput,
-  notify: Notifier,
+  mode: ModeRun,
+  ended: AbortSignal,
   visited: Set<string>,
 ): Promise<AutoModeEnd> {
-  const { lifetime, log } = dependencies
+  const { log, root, notify } = mode
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
-    if (lifetime.signal.aborted) {
+    if (mode.stop.aborted) {
+      return { kind: "stopped" }
+    }
+    if (ended.aborted) {
       return { kind: "interrupted" }
     }
-    const underway = await awaitUnderwayRun(log, input.root, notify, visited)
+    const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended })
     if (underway !== undefined) {
-      return (await endAfter(log, input.root, underway)) ?? REPEAT
+      return (await endAfter(log, root, underway)) ?? REPEAT
     }
-    await notifier(dependencies.api, input.sessionId).notice(
-      "Auto mode: reading the plans to choose the next one to implement.",
-    )
-    const target = (await autoImplementTargets(input.root)).find(
-      (candidate) => !visited.has(candidate.slug),
-    )
+    if (ended.aborted) {
+      return REPEAT
+    }
+    await notify
+      .notice("Auto mode: reading the plans to choose the next one to implement.")
+      .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
+    const target = await nextTarget(root, visited)
     if (!target) {
       return { kind: "finished" }
     }
+    if (ended.aborted) {
+      return REPEAT
+    }
     visited.add(target.slug)
     await notify
-      .notice(autoTargetNotice(target))
+      .notice(targetNotice(AUTO_MODE_NAME, target))
       .catch((error: unknown) =>
-        log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
+        log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    const ending = await runAutoTarget(dependencies, input, target, notify)
-    return (await endAfter(log, input.root, { slug: target.slug, ending })) ?? REPEAT
+    const ending = await runModeTarget(mode, target)
+    return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
   })
-}
-
-/**
- * Run one plan of auto mode: it resumes the plan's own run or starts it, and waits for the
- * run to settle, and answers how it ended. A start the host refuses leaves the plan
- * unfinished and is reported to the conversation with its cause, and the mode continues with
- * the next plan; a start an automatic repair takes over is awaited through that repair, since
- * the plan is not finished until the repaired run settles.
- */
-async function runAutoTarget(
-  dependencies: ImplementDependencies,
-  input: AutoModeInput,
-  target: AutoTarget,
-  notify: Notifier,
-): Promise<RunEnding> {
-  const { api, lifetime, log, toolCalling, onTaskStage } = dependencies
-  try {
-    const deps = await runDependencies(
-      {
-        api,
-        log,
-        root: input.root,
-        [INVOKING_SESSION_ID_KEY]: input.sessionId,
-        toolCalling,
-        onTaskStage,
-      },
-      target.slug,
-    )
-    const start = await startImplementationRun(
-      dependencies,
-      deps,
-      { [SESSION_ID_FIELD]: input.sessionId, signal: lifetime.signal },
-      true,
-    )
-    if (start.result.started !== true) {
-      await reportUnstarted(dependencies, notify, target, start.result.content)
-      return start.settled
-    }
-    return await start.settled
-  } catch (error) {
-    await reportUnstarted(dependencies, notify, target, errorMessage(error))
-    return "unfinished"
-  }
-}
-
-/** Log and tell the conversation why auto mode could not start a plan, so a refusal is never silent. */
-async function reportUnstarted(
-  dependencies: ImplementDependencies,
-  notify: Notifier,
-  target: AutoTarget,
-  cause: string,
-): Promise<void> {
-  const reason = `could not start ${target.slug}: ${cause}`
-  dependencies.log(`makina auto mode ${reason}`)
-  await notify
-    .notice(`Makina auto mode ${reason}`)
-    .catch((error: unknown) =>
-      dependencies.log(
-        `makina auto mode could not report ${target.slug}'s refusal: ${errorMessage(error)}`,
-      ),
-    )
-}
-
-/** The notice of the plan auto mode runs next. */
-function autoTargetNotice(target: AutoTarget): string {
-  if (target.resumed) {
-    return `Makina auto mode: resuming ${target.slug}.`
-  }
-  return `Makina auto mode: implementing ${target.slug}.`
 }
 
 /**
@@ -282,24 +239,28 @@ function autoFinishedNotice(runs: number, remaining: readonly string[]): string 
 
 /**
  * The notice of the end of auto mode: it finished the plans it could, the plugin unloaded
- * under it, a delivered plan's request holds the one place in flight, or `halted` names the plan whose repair the provider rejected permanently, which
- * ended the mode before the rest.
+ * under it, a person stopped it, a delivered plan's request holds the one place in flight, or
+ * `halted` names the plan whose repair the provider rejected permanently, which ended the mode
+ * before the rest.
  */
 async function autoEndNotice(
-  dependencies: ImplementDependencies,
-  input: AutoModeInput,
+  log: Log,
+  root: string,
   visited: ReadonlySet<string>,
   end: AutoModeEnd,
 ): Promise<string> {
   const runs = visited.size
   if (end.kind === "interrupted") {
-    return autoInterruptedNotice(runs, autoModeResumingPlan(dependencies.log, input.root, visited))
+    return autoInterruptedNotice(runs, autoModeResumingPlan(log, root, visited))
+  }
+  if (end.kind === "stopped") {
+    return `${AUTO_MODE_NAME} stopped: a stop request ended it after ${countOf(runs, "plan")} attempted, and it starts no further plan. Run /${IMPLEMENT_COMMAND_NAME} to carry on with the remaining plans.`
   }
   if (end.kind === "delivered") {
     return autoDeliveredNotice(end, countOf(runs, "plan"))
   }
-  const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
-    dependencies.log(`makina auto mode could not read the remaining plans: ${errorMessage(error)}`)
+  const remaining = await unfinishedPlans(root).catch((error: unknown) => {
+    log(`${AUTO_MODE_NAME} could not read the remaining plans: ${errorMessage(error)}`)
     return [] as string[]
   })
   if (end.kind === "finished") {
@@ -327,7 +288,7 @@ function autoModeResumingPlan(
       return last
     }
   } catch (error) {
-    log(`makina auto mode could not read the resume marker of ${last}: ${errorMessage(error)}`)
+    log(`${AUTO_MODE_NAME} could not read the resume marker of ${last}: ${errorMessage(error)}`)
   }
   return undefined
 }
@@ -345,4 +306,4 @@ function autoInterruptedNotice(runs: number, resuming: string | undefined): stri
   return `${attempted} the next load resumes ${resuming}, and auto mode then carries on with the remaining plans.`
 }
 
-export { autoImplementTargets, startAutoImplement, startAutoModeInBackground }
+export { startAutoImplement, startAutoModeInBackground }

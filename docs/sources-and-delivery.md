@@ -279,31 +279,56 @@ when the plan completes.
 ## Continuous mode
 
 `/makina-watch` starts it, `/makina-watch stop` ends it, and
-`/makina-watch status` says what it is doing. Each pass does the first thing
-that applies:
+`/makina-watch status` says what it is doing. There is one watch per
+repository, bound to the conversation that started it. Each pass reads the
+settings and the plans again and does the first thing that applies:
 
-1. A request in review: look at it, and land, stop or run a feedback round.
-2. With request delivery and a request still open: wait.
-3. A plan to implement or resume: run it, as auto mode does.
-4. A new item in the source: take it through intake.
-5. Nothing: wait `watch.poll_seconds`, then look again.
+1. A run under way that the watch did not start (one a plugin load resumed,
+   or one a person started): wait for it to settle.
+2. Requests in review: look at each, oldest plan first, through the entry
+   `/makina-implement <plan>` uses, which lands the plan, stops its run or
+   runs a feedback round.
+3. With request delivery and a request still open: wait.
+4. A plan to implement or resume: run it, as auto mode does. A plan is
+   attempted once per watch, so a plan that stops or fails is left for a
+   person and is never retried in a loop. A run started from a look at a
+   request counts as that attempt.
+5. A new item in the source: one intake step.
+6. Nothing to do, or a step that failed: say why once, wait
+   `watch.poll_seconds`, then look again.
 
 With the defaults (`plans` source, local delivery) this is auto mode that does
-not end: plans approved while it runs are implemented as they appear.
+not end: plans approved while it runs are implemented as they appear. The
+watch and auto mode share the code that chooses and runs a plan
+(`packages/core/src/modeRuns.ts`), and neither starts while the other runs,
+since both would start the same plans.
 
 **Stopping.** `/makina-watch stop` and the `/makina-stop` kill switch write the
-watch's stop marker. The watch observes it at once, aborts the planning it is
-running, writes the stop marker of the run it started, and ends. Nothing is
-deferred to the end of a pass. `/makina-stop` now ends auto mode the same way;
-before, it stopped the current plan and auto mode started the next one.
+watch's stop marker. The watch observes it at once, wherever it is: a wait is
+cut short, the planning of an item is interrupted and the item stays for the
+next watch, and a run the watch started gets its stop marker, unless it
+already has one, and is awaited until it settled. Nothing is deferred to the
+end of a pass. A stopped watch is off and does not resume. `/makina-stop` now
+ends auto mode the same way; before, it stopped the current plan and auto mode
+started the next one. Auto mode and the watch register with one lock-and-marker
+scheme, the one plan approvals use (`packages/core/src/backgroundControl.ts`).
 
 **Restart.** The watch records that it is on under the state home. A plugin
-load that finds the record, no live watch and no stop marker resumes it in the
-conversation that started it, after the saved runs are adopted.
+unload is not a stop: the record stays. A plugin load that finds the record,
+no live watch and no stop marker resumes the watch in the conversation that
+started it, from the instance loaded at that conversation's location, after
+the load's own resume of saved runs has started; the watch's first pass waits
+for those runs.
+
+**Failures.** A step that fails (a tracker or forge that cannot be reached,
+settings that do not parse, plans that cannot be read) is a notice with its
+cause and a wait, never the end of the watch and never a tight loop. A run the
+provider halts for good ends the watch, as it ends auto mode. A failure outside
+any step ends the watch and turns it off, with the cause.
 
 **Visibility.** Every step is a notice in the invoking conversation: what the
 watch looked at, what it started, why it waits. A repeated wait is announced
-once, not on every poll.
+once, not on every poll, and so is every other unchanged answer.
 
 ## Limits
 

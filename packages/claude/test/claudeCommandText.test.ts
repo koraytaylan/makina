@@ -13,6 +13,7 @@ import {
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,
   SUMMARY_COMMAND_NAME,
+  WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { compareCodeUnits } from "@makina/core/compare.ts"
 import { startMakina } from "@makina/core/plugin.ts"
@@ -43,6 +44,7 @@ test("the catalog names exactly the mod commands, and only /makina and the direc
     IMPLEMENT_COMMAND_NAME,
     REPAIR_COMMAND_NAME,
     RETRY_TASK_COMMAND_NAME,
+    WATCH_COMMAND_TEXT.name,
   ])
   const opensPane = CLAUDE_COMMAND_CATALOG.filter((spec) => "opensPane" in spec && spec.opensPane)
   expect(opensPane.map((spec) => spec.name)).toEqual([

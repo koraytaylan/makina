@@ -5,6 +5,7 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  WATCH_COMMAND_TEXT,
 } from "./commandText.ts"
 
 /** Digits in a plan number; every plan directory and plan title shares this width. */
@@ -69,6 +70,7 @@ const stopPlanCommandPrefixPattern = new RegExp(
   "iu",
 )
 const initCommandPrefixPattern = new RegExp(`^\\/?${INIT_COMMAND_TEXT.name}(?:\\s+|$)`, "iu")
+const watchCommandPrefixPattern = new RegExp(`^\\/?${WATCH_COMMAND_TEXT.name}(?:\\s+|$)`, "iu")
 // The legacy plan-level STATUS.md `- **Status:** <value>` bullet.
 const planStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 // A plan STATUS.md heading's trailing status, such as `# Plan 0012 — Title — 🔄 In progress`.
@@ -141,5 +143,6 @@ export {
   trailingLineBreaksPattern,
   trailingNewlinesPattern,
   trailingPeriodPattern,
+  watchCommandPrefixPattern,
   workstreamNumberPattern,
 }

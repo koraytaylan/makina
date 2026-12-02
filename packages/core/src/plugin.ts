@@ -22,6 +22,7 @@ import { RepairAgents } from "./repairAgent.ts"
 import { interruptSession } from "./runControl.ts"
 import { HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 import { trackAutoResumePass } from "./supervisedRuns.ts"
+import { resumeWatchAtLoad } from "./watchResume.ts"
 
 /** Owner named in the aggregated failure of plugin unload cleanup. */
 const PLUGIN_CLEANUP_LABEL = "makina plugin"
@@ -124,6 +125,10 @@ async function startMakina(
       { ...workflows, directory, currentSessionId, lockWait, beforeAdoption, beforeResume },
       log,
     )
+    // After the pass started, so the resumed watch's first pass waits for the runs it adopts.
+    if (directory !== undefined) {
+      ignoreRejection(lifetime.hold(resumeWatchAtLoad(workflows, directory)))
+    }
   }
   return async () => {
     lifetime.end()

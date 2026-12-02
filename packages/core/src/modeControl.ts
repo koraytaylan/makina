@@ -1,0 +1,261 @@
+/**
+ * Stop control for the two modes that keep starting runs, auto mode and the watch, and the record
+ * that says the watch is on. Both register with {@link startControl}, so a kill switch in any
+ * process ends the mode itself and not only the run it is on: a stopped mode starts nothing further.
+ * The watch is exclusive in its repository; auto mode is not.
+ */
+import { mkdir, rm } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import {
+  type BackgroundControl,
+  type ControlKind,
+  type ControlOptions,
+  controlDir,
+  controlStopPath,
+  liveControls,
+  pruneControlDirectory,
+  requestControlStop,
+  startControl,
+} from "./backgroundControl.ts"
+import { asRefusal, errorCode } from "./errorMessage.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  pathPresent,
+  writeFileAtomic,
+} from "./fsPath.ts"
+import { parseJsonText } from "./jsonSpans.ts"
+import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { repositoryIdentity } from "./stateHome.ts"
+
+/** Abort reason recorded when a kill switch stops auto mode. */
+const AUTO_MODE_STOP_REASON = "auto mode stopped by the Makina kill switch"
+/** Abort reason recorded when `/makina-watch stop` or a kill switch stops the watch. */
+const WATCH_STOP_REASON = "the watch was stopped"
+
+const AUTO_MODE: ControlKind = {
+  directory: "auto",
+  stopReason: AUTO_MODE_STOP_REASON,
+  finished: "auto mode already ended",
+}
+
+const WATCH: ControlKind = {
+  directory: "watch",
+  stopReason: WATCH_STOP_REASON,
+  finished: "the watch already ended",
+}
+
+/** The watch's one lock name: a second watch of the repository finds it taken. */
+const WATCH_TOKEN = "watch"
+/** The file beside the watch's lock that says the watch is on, kept across a plugin reload. */
+const WATCH_RECORD_NAME = "on.json"
+/** Cap on the watch record's size; a larger file is not one makina wrote. */
+const MAX_WATCH_RECORD_BYTES = 16_384
+/** The error code of an exclusive write that found its file. */
+const FILE_EXISTS_CODE = "EEXIST"
+
+/** What each mode is called in a stop confirmation and its outcome. */
+const MODE_LABELS = { auto: "auto mode", watch: "the watch" } as const
+
+/** A live mode a kill switch can stop; `lockError` marks a lock that could not be judged. */
+interface ModeTarget {
+  kind: keyof typeof MODE_LABELS
+  token: string
+  lockError?: string
+}
+
+/** That the watch is on: the checkout it runs in and the conversation it reports to. */
+interface WatchRecord {
+  root: string
+  sessionId: string
+  /** When it was started, in milliseconds since the epoch. */
+  startedAt: number
+}
+
+const WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = ["root", "sessionId", "startedAt"]
+
+type ModeOptions = Pick<ControlOptions, "pollIntervalMs" | "onCleanupFailure">
+
+/** Register one auto mode of `checkout`'s repository, so a kill switch can end it. */
+function startAutoModeControl(
+  checkout: string,
+  parent: AbortSignal,
+  options: ModeOptions = {},
+): Promise<BackgroundControl> {
+  return startControl(AUTO_MODE, checkout, parent, { ...options, label: MODE_LABELS.auto })
+}
+
+/**
+ * Register the watch of `checkout`'s repository. A lock already there is judged before the watch is
+ * refused: the lock of a watch whose process no longer exists is reaped and the registration tried
+ * once more, so a crashed watch never keeps the next one out.
+ * @throws {Error} A refusal when a watch of the repository is already registered: by a live
+ * process, or by a lock that cannot be judged, which is treated as live.
+ */
+function startWatchControl(
+  checkout: string,
+  parent: AbortSignal,
+  options: ModeOptions = {},
+): Promise<BackgroundControl> {
+  const register = async (reaping: boolean): Promise<BackgroundControl> => {
+    try {
+      return await startControl(WATCH, checkout, parent, {
+        ...options,
+        label: MODE_LABELS.watch,
+        token: WATCH_TOKEN,
+      })
+    } catch (error) {
+      if (errorCode(error) !== FILE_EXISTS_CODE) {
+        throw error
+      }
+      // Listing reaps a dead owner's lock; whatever is still listed is live or unjudgeable.
+      if (!reaping || (await liveControls(WATCH, checkout)).length > 0) {
+        throw new Error(asRefusal("a watch is already running for this repository"), {
+          cause: error,
+        })
+      }
+      return register(false)
+    }
+  }
+  return register(true)
+}
+
+/** The live modes of `checkout`'s repository: its watch first, then every auto mode. */
+async function liveModes(checkout: string): Promise<ModeTarget[]> {
+  const [watches, autoModes] = await Promise.all([
+    liveControls(WATCH, checkout),
+    liveControls(AUTO_MODE, checkout),
+  ])
+  return [
+    ...watches.map(({ token, lockError }): ModeTarget => ({ kind: "watch", token, lockError })),
+    ...autoModes.map(({ token, lockError }): ModeTarget => ({ kind: "auto", token, lockError })),
+  ]
+}
+
+/**
+ * Write the stop marker of one live mode.
+ * @throws {Error} When the mode already ended, or with the real cause when that cannot be told.
+ */
+function requestModeStop(
+  checkout: string,
+  target: Pick<ModeTarget, "kind" | "token">,
+): Promise<void> {
+  if (target.kind === "watch") {
+    return requestControlStop(WATCH, checkout, target.token)
+  }
+  return requestControlStop(AUTO_MODE, checkout, target.token)
+}
+
+/** Whether a watch of `checkout`'s repository is registered by a live process or an unjudgeable lock. */
+async function watchIsLive(checkout: string): Promise<boolean> {
+  return (await liveControls(WATCH, checkout)).length > 0
+}
+
+/**
+ * Write the watch's stop marker.
+ * @throws {Error} When no watch is registered, or with the real cause when that cannot be told.
+ */
+function requestWatchStop(checkout: string): Promise<void> {
+  return requestControlStop(WATCH, checkout, WATCH_TOKEN)
+}
+
+function watchRecordPath(repository: string): string {
+  return join(controlDir(WATCH, repository), WATCH_RECORD_NAME)
+}
+
+/** Why `value` is not a watch record, or undefined when it is one. */
+function watchRecordIssue(value: unknown): string | undefined {
+  if (value === undefined) {
+    return "it is not JSON"
+  }
+  if (!(isPlainRecord(value) && hasExactKeys(value, WATCH_RECORD_KEYS))) {
+    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}`
+  }
+  if (typeof value.root !== "string" || value.root === "") {
+    return "root must be a non-empty string"
+  }
+  if (typeof value.sessionId !== "string" || value.sessionId === "") {
+    return "sessionId must be a non-empty string"
+  }
+  if (!isNonNegativeSafeInteger(value.startedAt)) {
+    return "startedAt must be a whole number of at least 0"
+  }
+  return undefined
+}
+
+/**
+ * The record that the watch of `checkout`'s repository is on, or undefined when there is none.
+ * @throws {Error} When the record cannot be read as one: a damaged record is named, never taken as
+ * a watch that is off.
+ */
+async function readWatchRecord(checkout: string): Promise<WatchRecord | undefined> {
+  const path = watchRecordPath(await repositoryIdentity(checkout))
+  const text = await readBoundedStateFile(path, MAX_WATCH_RECORD_BYTES)
+  if (text === undefined) {
+    return undefined
+  }
+  const value = parseJsonText(text)
+  const issue = watchRecordIssue(value)
+  if (issue !== undefined) {
+    throw new Error(
+      `the watch record at ${path} is unsound (${issue}); remove it to turn the watch off`,
+    )
+  }
+  return value as WatchRecord
+}
+
+/** Record that the watch of `checkout`'s repository is on, so a plugin reload resumes it. */
+async function writeWatchRecord(checkout: string, record: WatchRecord): Promise<void> {
+  const path = watchRecordPath(await repositoryIdentity(checkout))
+  await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await writeFileAtomic(path, `${JSON.stringify(record)}\n`, { mode: PRIVATE_FILE_MODE })
+}
+
+/** Record that the watch of `checkout`'s repository is off; a record already gone is no failure. */
+async function removeWatchRecord(checkout: string): Promise<void> {
+  const repository = await repositoryIdentity(checkout)
+  await rm(watchRecordPath(repository), { force: true })
+  await pruneControlDirectory(WATCH, repository)
+}
+
+/**
+ * The record of a watch that a plugin load in `root` resumes: one that is on for this checkout, is
+ * registered by no live process, and was not asked to stop. A stop marker left by a process that
+ * died before it could obey still counts: the watch is turned off, never resumed. The marker is
+ * read before the dead lock is reaped, because reaping removes both.
+ */
+async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
+  const record = await readWatchRecord(root)
+  if (record === undefined || record.root !== root) {
+    return undefined
+  }
+  const repository = await repositoryIdentity(root)
+  const stopRequested = await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))
+  if (await watchIsLive(root)) {
+    return undefined
+  }
+  if (stopRequested) {
+    await removeWatchRecord(root)
+    return undefined
+  }
+  return record
+}
+
+export type { ModeTarget, WatchRecord }
+export {
+  AUTO_MODE_STOP_REASON,
+  liveModes,
+  MODE_LABELS,
+  readWatchRecord,
+  removeWatchRecord,
+  requestModeStop,
+  requestWatchStop,
+  resumableWatch,
+  startAutoModeControl,
+  startWatchControl,
+  WATCH_STOP_REASON,
+  watchIsLive,
+  watchRecordPath,
+  writeWatchRecord,
+}
