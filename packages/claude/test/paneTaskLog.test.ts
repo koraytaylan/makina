@@ -147,9 +147,7 @@ test("the mod reads a whole log page by page, holds it under its digest, and rea
     await readOpenTaskLogs(counted)
     const read = paneLogState().logs.get(paneTaskKey({ plan: PLAN, task: TASK }))
     expect(typeof read).toBe("object")
-    if (typeof read === "object") {
-      expect(read.lines).toEqual(await loadLines(root))
-    }
+    expect(read).toMatchObject({ lines: await loadLines(root) })
     expect(requests).toBeGreaterThan(1)
     const before = requests
     await readOpenTaskLogs(counted)

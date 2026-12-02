@@ -40,7 +40,9 @@ const WIRE_FIELD_NAMES: ReadonlyMap<string, string> = new Map(
 
 /** The camelCase authoring name of a snake_case wire field. */
 function camelCaseOf(wireName: string): string {
-  return wireName.replace(/_([a-z0-9])/gu, (_match, letter: string) => letter.toUpperCase())
+  return wireName.replace(/_(?<letter>[a-z0-9])/gu, (_match, letter: string) =>
+    letter.toUpperCase(),
+  )
 }
 
 function toWire(value: unknown): unknown {

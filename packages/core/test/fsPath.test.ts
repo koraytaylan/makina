@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   chmod,
   mkdir,
@@ -32,6 +32,7 @@ import {
   NO_ACCESS_MODE,
   OWNER_ALL,
   PERMISSION_BITS,
+  RUNS_AS_ROOT,
   SHARED_FILE_MODE,
   scratchDirectories,
 } from "./execution.ts"
@@ -57,24 +58,28 @@ test("isAbsentPathError accepts only proven absence and rejects every other fail
   expect(isAbsentPathError(null)).toBe(false)
 })
 
-test("pathPresent reports only a provably missing path as absent and rethrows other failures", async () => {
+test("pathPresent reports only a provably missing path as absent", async () => {
   const root = await scratch()
-  const locked = join(root, "locked")
-  try {
-    await writeFile(join(root, "file"), "x")
-    await mkdir(locked)
-    expect(await pathPresent(join(root, "file"))).toBe(true)
-    expect(await pathPresent(join(root, "missing"))).toBe(false)
-    // A file in a parent position (ENOTDIR) still proves the path is absent.
-    expect(await pathPresent(join(root, "file", "child"))).toBe(false)
-    await chmod(locked, NO_ACCESS_MODE)
-    // Root bypasses permission bits, so the unreadable case is only observable for other users.
-    if (process.getuid?.() !== 0) {
+  await writeFile(join(root, "file"), "x")
+  expect(await pathPresent(join(root, "file"))).toBe(true)
+  expect(await pathPresent(join(root, "missing"))).toBe(false)
+  // A file in a parent position (ENOTDIR) still proves the path is absent.
+  expect(await pathPresent(join(root, "file", "child"))).toBe(false)
+})
+
+// Root bypasses permission bits, so the unreadable case is only observable for other users.
+describe.skipIf(RUNS_AS_ROOT)("pathPresent on an unreadable directory", () => {
+  test("pathPresent rethrows a failure that does not prove the path absent", async () => {
+    const root = await scratch()
+    const locked = join(root, "locked")
+    try {
+      await mkdir(locked)
+      await chmod(locked, NO_ACCESS_MODE)
       await expect(pathPresent(join(locked, "child"))).rejects.toMatchObject({ code: "EACCES" })
+    } finally {
+      await chmod(locked, OWNER_ALL).catch(() => undefined)
     }
-  } finally {
-    await chmod(locked, OWNER_ALL).catch(() => undefined)
-  }
+  })
 })
 
 test("writeFileAtomic replaces content, applies an exact mode and leaves no temporary file", async () => {

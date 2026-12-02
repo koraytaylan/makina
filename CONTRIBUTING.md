@@ -91,8 +91,14 @@ bunx --no-install tsc --noEmit
   `correctness/noUnreachable` is an error, `correctness/noUnusedVariables` a
   warning). Any error fails the check.
 - Only the two runtime-target rules prohibiting Node.js and Bun built-ins
-  (inapplicable to this Bun-hosted plugin and its Bun tests) and the Qwik domain
-  (irrelevant to this Solid/OpenTUI project) are scoped out.
+  (inapplicable to this Bun-hosted plugin and its Bun tests) and the Qwik, React
+  Native and Playwright domains (frameworks this Solid/OpenTUI project and its
+  Bun tests do not use) are scoped out.
+- `style/useConsistentTestIt` is set to this project's spelling: tests are
+  written `test(...)`, never `it(...)`, inside `describe` too.
+- Biome's Markdown formatter is off: it realigns every table and rewrites the
+  frontmatter of plan records, which the plan parser owns. Markdown is wrapped
+  by hand.
 - Do not add new warnings or infos in code you touch.
 - Never add inline suppressions or broaden or reconfigure a rule to pass.
 - `bun run test` runs the complete Bun test suite and requires at least 80%

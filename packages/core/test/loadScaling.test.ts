@@ -135,9 +135,10 @@ test("the pool claims a ready task while the bound allows another", () => {
   )
   const outcome = claimOutcome(state, scaler)
   expect(outcome.kind).toBe("claim")
-  if (outcome.kind === "claim") {
-    expect(outcome.task.id).toBe("ready")
+  if (outcome.kind !== "claim") {
+    throw new Error(`expected a claim, got ${outcome.kind}`)
   }
+  expect(outcome.task.id).toBe("ready")
 })
 
 test("the pool waits while the machine's load keeps it at its bound", () => {

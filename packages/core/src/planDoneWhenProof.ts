@@ -2,7 +2,7 @@
 import type { Gate, Plan, Task } from "./types.ts"
 
 /** An inline code span of a Done when, capturing its text. */
-const CODE_SPAN_PATTERN = /`([^`\n]+)`/gu
+const CODE_SPAN_PATTERN = /`(?<span>[^`\n]+)`/gu
 /** Shell quoting, which changes no word a command is compared by. */
 const QUOTE_PATTERN = /["']/gu
 /** Where one simple command ends inside a shell text: an operator, a grouping, a redirection or a line end. */

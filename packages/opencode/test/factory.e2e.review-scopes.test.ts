@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
+import { compareCodeUnits } from "@makina/core/compare.ts"
 import { REVIEWER_SLOTS } from "@makina/core/taskReviewRound.ts"
 import { CROSS_CUTTING_SCOPE_ID, MAX_SCOPE_CHANGED_LINES } from "@makina/core/taskReviewScopes.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
@@ -28,12 +29,15 @@ const INTERRUPT_WAIT = { attempts: 200, intervalMs: 5 }
 /** Changed lines one task's change holds: two full scopes and half of a third. */
 const CHANGED_LINES = MAX_SCOPE_CHANGED_LINES * 2 + MAX_SCOPE_CHANGED_LINES / 2
 
+/** Every scope of a round, in code-unit order as the sorted scopes a run saw are. */
+const ROUND_SCOPES = ["S1", "S2", "S3", CROSS_CUTTING_SCOPE_ID]
+
 /** The scope id a review packet names, so the reply can be matched to the scope it judged. */
-const SCOPE_ID = /"review_id": "([^"]+)"/u
+const SCOPE_ID = /"review_id": "(?<id>[^"]+)"/u
 
 /** The scope id a review packet names. */
 function scopeIdOf(prompt: string): string {
-  const id = SCOPE_ID.exec(prompt)?.[1]
+  const id = SCOPE_ID.exec(prompt)?.groups?.id
   if (id === undefined) {
     throw new Error("the review packet named no scope")
   }
@@ -49,13 +53,7 @@ function largeSource(lines = CHANGED_LINES): string {
 }
 
 /** The scope's own defect class, so the fixer is told what that scope found. */
-function scopeFinding(scope: string): {
-  title: string
-  severity: string
-  file: string
-  note: string
-  fix: string
-} {
+function scopeFinding(scope: string): NonNullable<Parameters<typeof verdictReply>[1]>[number] {
   return {
     title: `scope ${scope} has a defect`,
     severity: "major",
@@ -158,6 +156,7 @@ test(
     const seen: Seen = { fixes: [], scopes: [], rounds: 0 }
     let stopped = false
     const judgedWithFixes: { scope: string; fixes: number }[] = []
+    const othersDelivered: boolean[] = []
     const h = await harness("review-scopes-resume", "true", {
       develop: implementModule(seen),
       takeover: implementModule(seen),
@@ -176,7 +175,7 @@ test(
             async () => (await deliveredScopes(h.root)).length === others.length,
             DELIVERY_WAIT,
           )
-          expect(delivered).toBe(true)
+          othersDelivered.push(delivered)
           const interrupted = h.api.interrupted.length
           await requestStop(h.root, PLAN_SLUG, "dashboard")
           await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
@@ -188,8 +187,9 @@ test(
       },
     })
     expect(await h.run()).toStartWith("stopped")
+    expect(othersDelivered).toEqual([true])
     const judgedBeforeStop = [...seen.scopes]
-    expect([...judgedBeforeStop].sort()).toEqual(["S1", "S2", "S3", CROSS_CUTTING_SCOPE_ID].sort())
+    expect([...judgedBeforeStop].sort(compareCodeUnits)).toEqual(ROUND_SCOPES)
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // Every other scope was delivered before the interrupt and is reused; S2 was interrupted before
     // its verdict was delivered, so only it is judged in the resumed round.
@@ -246,7 +246,7 @@ test(
     expect(occurrences(first.get("S1") ?? "", "src/mathmod.ts:1:")).toBe(0)
     // The fix changed the file's last lines, which only the last scope holds.
     const fix = "+// fixed 1"
-    expect([...later.keys()].sort()).toEqual(["S1", "S2", "S3", CROSS_CUTTING_SCOPE_ID].sort())
+    expect([...later.keys()].sort(compareCodeUnits)).toEqual(ROUND_SCOPES)
     expect(later.get("S3")).toContain("Only the hunks your scope holds are shown")
     expect(occurrences(later.get("S3") ?? "", fix)).toBe(1)
     for (const scope of ["S1", "S2"]) {

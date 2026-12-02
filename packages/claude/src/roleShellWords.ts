@@ -36,7 +36,8 @@ const OPERATOR_CHARACTER = /[;&|<>(){},`]/u
 const OPENS_WORD = /[\s;&|(=:]/u
 const TILDE_ALONE_END = /[\s/;&|()]/u
 const TILDE_USER_NAME = /^[^\s/;&|()]*/u
-const ASSIGNMENT_WORD = /(?:^|[\s;&|()])([A-Za-z_]\w*)=((?:"[^"]*"|'[^']*'|\\.|[^\s;&|()"'])*)/gu
+const ASSIGNMENT_WORD =
+  /(?:^|[\s;&|()])(?<name>[A-Za-z_]\w*)=(?<value>(?:"[^"]*"|'[^']*'|\\.|[^\s;&|()"'])*)/gu
 /** The characters a backslash escapes inside double quotes; any other backslash stays literal there. */
 const DOUBLE_QUOTE_ESCAPABLE = new Set(["$", "`", '"', "\\", "\n"])
 /** The ANSI-C escapes that stand for one fixed character, keyed by their letter. */
@@ -299,7 +300,10 @@ function normalisedText(source: string, context: WordContext): string {
  */
 function recordAssignments(command: string, context: WordContext): void {
   for (const match of command.matchAll(ASSIGNMENT_WORD)) {
-    context.variables.set(match[1] ?? "", normalisedText(match[2] ?? "", context))
+    context.variables.set(
+      match.groups?.name ?? "",
+      normalisedText(match.groups?.value ?? "", context),
+    )
   }
 }
 

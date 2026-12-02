@@ -1,7 +1,7 @@
 import { pendingTasks } from "./planChecks.ts"
 import type { Plan } from "./types.ts"
 
-const FEASIBILITY_SECTION = /^## Feasibility\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/mu
+const FEASIBILITY_SECTION = /^## Feasibility\s*\n(?<body>[\s\S]*?)(?=^## |$(?![\s\S]))/mu
 
 const TABLE_COLUMNS = 4
 
@@ -12,14 +12,14 @@ const TABLE_EDGE_PIPES = /^\||(?<!\\)\|$/gu
 const TABLE_ESCAPED_PIPE = /\\\|/gu
 
 /** A GFM delimiter row: dash cells, optionally aligned, with optional edge pipes. */
-const TABLE_DELIMITER_ROW = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/u
+const TABLE_DELIMITER_ROW = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/u
 
 /** Every runnable packet needs a source-backed compatibility witness, not an escape hatch. */
 function feasibilityIssue(plan: Plan): string | undefined {
   if (!plan.preflightChecks?.length) {
     return `plan ${plan.slug} must declare baseline-only preflight_checks before it can be called implementation-ready`
   }
-  const section = FEASIBILITY_SECTION.exec(plan.architecture)?.[1] ?? ""
+  const section = FEASIBILITY_SECTION.exec(plan.architecture)?.groups?.body ?? ""
   const rows = feasibilityRows(section)
   for (const task of pendingTasks(plan)) {
     const matches = rows.filter((candidate) => candidate[0] === task.id)

@@ -21,7 +21,7 @@ import type { ScriptChooser } from "./scriptedModel.ts"
 const REQUIRED_FILE = "NOTICE"
 
 /** The plan checkout a correction packet names. */
-const PLAN_CHECKOUT = /plan checkout: (\S+?)\.?\s/u
+const PLAN_CHECKOUT = /plan checkout: (?<checkout>\S+?)\.?\s/u
 
 const CORRECTION_ROLE = "correction-architect"
 const CORRECTION_REVIEW_ROLE = "correction-reviewer"

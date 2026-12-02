@@ -1,4 +1,4 @@
-import { beforeEach, expect, test as it } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
@@ -42,7 +42,7 @@ const LINES_AFTER_REARMED_FAILURE = 2
 
 beforeEach(forgetPaneHolder)
 
-it("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
+test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
   const hooks = captureMod()
   const { ctx, logs, transcript } = paneContext()
   ctx.mcp.call = answeringHello(() => Promise.reject(new Error("engine down")))
@@ -54,7 +54,7 @@ it("a pane whose engine read fails shows the unreadable line and logs only the g
   expect(transcript).toEqual([])
 })
 
-it("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
+test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
   const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
@@ -71,7 +71,7 @@ it("a pane the engine refuses shows the unreadable line, and its refusal names n
   expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
 })
 
-it("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
+test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
   engineRequests(ctx, paneReplies(dashboardPaneModel([planFixture()])))
@@ -84,7 +84,7 @@ it("a pane whose listing fails stops drawing the model it had, and shows the unr
   ])
 })
 
-it("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
+test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
   const { ctx, logs, transcript } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
@@ -128,7 +128,7 @@ const PRESSED_TASK = {
   agentId: "agent-1",
 } as const
 
-it("a press puts the task's agent in the main view", async () => {
+test("a press puts the task's agent in the main view", async () => {
   const { ctx } = paneContext()
   const asked: unknown[] = []
   ctx.ui.view = (view) => {
@@ -140,7 +140,7 @@ it("a press puts the task's agent in the main view", async () => {
   expect(asked).toEqual([{ agentId: "agent-1" }])
 })
 
-it("a press the host denies, or that fails, is a toast naming the task", async () => {
+test("a press the host denies, or that fails, is a toast naming the task", async () => {
   const { ctx } = paneContext()
   const toasts: string[] = []
   ctx.ui.toast = (text) => toasts.push(text)

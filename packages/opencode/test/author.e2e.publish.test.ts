@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { approvePlan } from "@makina/core/author.ts"
 import { draftsDir, listDrafts } from "@makina/core/drafts.ts"
+import { errorMessage } from "@makina/core/errorMessage.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { noop } from "@makina/core/noop.ts"
 import { validatePlan } from "@makina/core/plan.ts"
@@ -20,6 +21,25 @@ import {
 } from "./authorFixtures.ts"
 
 const { buildRepo, stagingFor } = registerAuthorFixtures()
+
+const DRAFT = ["0004-add-math-functions"]
+const LEGACY_PREFLIGHT_CASES = {
+  passing: {
+    command: `test -f docs/plans/${DRAFT[0]}/witness.txt && git diff --quiet && git diff --cached --quiet`,
+    outcome: { status: "fulfilled", text: /^approved:/u },
+    ...{ published: true, drafts: [], witness: "baseline witness\n" },
+  },
+  failed: {
+    command: "exit 1",
+    outcome: { status: "rejected", text: /Plan feasibility failed/u },
+    ...{ published: false, drafts: DRAFT, witness: "" },
+  },
+  mutating: {
+    command: "touch unexpected.txt",
+    outcome: { status: "rejected", text: /gate 'baseline' changed project files or Git state/u },
+    ...{ published: false, drafts: DRAFT, witness: "" },
+  },
+} as const
 
 test(
   "approval publishes the draft under docs/plans/ and commits only it",
@@ -57,24 +77,14 @@ test(
   AUTHORING_TEST_TIMEOUT_MS,
 )
 
-test.each(["passing", "failed", "mutating"])(
+test.each(["passing", "failed", "mutating"] as const)(
   "legacy approval proves the final published path in isolation: %s witness",
   async (kind) => {
     stagingFor()
     const root = await buildRepo(`legacy-preflight-${kind}`)
     const name = "0004-add-math-functions"
     const draft = await stageDraft(root, name)
-    let command:
-      | "test -f docs/plans/0004-add-math-functions/witness.txt && git diff --quiet && git diff --cached --quiet"
-      | "exit 1"
-      | "touch unexpected.txt"
-    if (kind === "passing") {
-      command = `test -f docs/plans/${name}/witness.txt && git diff --quiet && git diff --cached --quiet`
-    } else if (kind === "failed") {
-      command = "exit 1"
-    } else {
-      command = "touch unexpected.txt"
-    }
+    const { command, outcome, published, drafts, witness } = LEGACY_PREFLIGHT_CASES[kind]
     await writeFile(join(draft, "witness.txt"), "baseline witness\n")
     await writeFile(
       join(draft, "PLAN.md"),
@@ -88,21 +98,20 @@ test.each(["passing", "failed", "mutating"])(
     await gitOk(root, ["add", "notes.txt"])
     const head = await gitOk(root, ["rev-parse", "HEAD"])
     const staged = await gitOk(root, ["diff", "--cached", "--binary"])
-    const approval = approvePlan({ root, arg: "0004", log: noop })
-    if (kind === "passing") {
-      expect(await approval).toStartWith("approved:")
-      expect(await Bun.file(join(root, "docs/plans", name, "witness.txt")).text()).toBe(
-        "baseline witness\n",
-      )
-    } else {
-      await expect(approval).rejects.toThrow(
-        (kind === "failed" && "Plan feasibility failed") ||
-          "gate 'baseline' changed project files or Git state",
-      )
-      expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
-      expect(await listDrafts(root)).toEqual([name])
-      expect(await Bun.file(join(root, "docs/plans", name, "PLAN.md")).exists()).toBe(false)
-    }
+    const settled = await approvePlan({ root, arg: "0004", log: noop }).then(
+      (report) => ({ status: "fulfilled", text: report }),
+      (error: unknown) => ({ status: "rejected", text: errorMessage(error) }),
+    )
+    expect(settled.status).toBe(outcome.status)
+    expect(settled.text).toMatch(outcome.text)
+    expect((await gitOk(root, ["rev-parse", "HEAD"])) === head).toBe(!published)
+    expect(await listDrafts(root)).toEqual(drafts)
+    expect(await Bun.file(join(root, "docs/plans", name, "PLAN.md")).exists()).toBe(published)
+    expect(
+      await Bun.file(join(root, "docs/plans", name, "witness.txt"))
+        .text()
+        .catch(() => ""),
+    ).toBe(witness)
     expect(await gitOk(root, ["diff", "--cached", "--binary"])).toBe(staged)
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("/approval")
     expect(await Bun.file(join(root, "unexpected.txt")).exists()).toBe(false)

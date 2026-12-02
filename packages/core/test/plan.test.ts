@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { compareCodeUnits } from "../src/compare.ts"
 import { DEPENDS_ON_KEY } from "../src/externalKeys.ts"
 import { loadPlan, validatePlan } from "../src/plan.ts"
 import { normalizePlanStatus } from "../src/planStatus.ts"
@@ -116,7 +117,9 @@ test("orders task packets by code units, independently of locale collation", asy
   try {
     const plan = await loadPlan(planDir)
     expect(plan.tasks.map((task) => task.id)).toEqual(["aa", "ch", "d", "z"])
-    expect(plan.tasks.map((task) => `0101-${task.id}.md`)).toEqual([...names].sort())
+    expect(plan.tasks.map((task) => `0101-${task.id}.md`)).toEqual(
+      [...names].sort(compareCodeUnits),
+    )
   } finally {
     collate.mockRestore()
   }

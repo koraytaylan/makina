@@ -7,7 +7,7 @@ import { isTaskKind, TASK_STATUSES, type Task, type TaskStatus } from "./types.t
 
 const MINIMUM_DONE_WHEN_LENGTH = 8
 const INVARIANT_CITATION_PATTERN = /\[INV-\d+(?:, ?INV-\d+)*\]/gu
-const DONE_WHEN_PATTERN = /^- \*\*Done when:\*\*(.+)$/gmu
+const DONE_WHEN_PATTERN = /^- \*\*Done when:\*\*(?<criterion>.+)$/gmu
 type TaskMetadataFields = Pick<
   Task,
   "id" | "title" | "workstream" | "kind" | "dependsOn" | "gated" | "touches" | "status" | "mergedAs"

@@ -26,7 +26,7 @@ const PLAN = "0001-add-widget"
 const PREPARE_LEAD_MS = 1000
 
 /** The recent list's heading with the count of the fixture's two events. */
-const RECENT_HEADING = /^RECENT 2$/
+const RECENT_HEADING = /^RECENT 2$/u
 
 const EMPTY: StageRecord = { cards: {}, recent: [] }
 

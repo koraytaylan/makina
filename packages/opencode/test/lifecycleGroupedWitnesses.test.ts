@@ -226,8 +226,8 @@ test("replayed task gates may write only ignored output, like the real task gate
 })
 
 /** The journal path the repair names in its evidence. */
-const REPAIR_JOURNAL_PATTERN = /Repair journal: (\S+)/u
+const REPAIR_JOURNAL_PATTERN = /Repair journal: (?<path>\S+)/u
 
 function journalPathOf(evidence: string): string {
-  return REPAIR_JOURNAL_PATTERN.exec(evidence)?.[1] ?? ""
+  return REPAIR_JOURNAL_PATTERN.exec(evidence)?.groups?.path ?? ""
 }

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { readPlanStatusMarker, readPlanStatusRecord } from "../src/status.ts"
 import {
@@ -10,7 +9,7 @@ import {
   planStatusError,
 } from "../src/statusDependencies.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
-import { NO_ACCESS_MODE, scratchDirectories } from "./execution.ts"
+import { NO_ACCESS_MODE, RUNS_AS_ROOT, scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER, board, publishPlan } from "./statusHarness.ts"
 
 const scratch = scratchDirectories("makina-status-test-")
@@ -27,26 +26,26 @@ test("planStatusError counts a non-directory at the plan path as missing", async
   )
 })
 
-test("planStatusError reports an unreadable dependency directory by its error, not as absent", async () => {
-  const root = await scratch()
-  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
-  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
-  const plans = join(root, "docs/plans")
-  await chmod(plans, NO_ACCESS_MODE)
-  try {
-    // Root bypasses permission bits, so the unreadable case is only observable for other users.
-    if (process.getuid?.() !== 0) {
+// Root bypasses permission bits, so the unreadable case is only observable for other users.
+describe.skipIf(RUNS_AS_ROOT)("planStatusError on an unreadable plans directory", () => {
+  test("reports an unreadable dependency directory by its error, not as absent", async () => {
+    const root = await scratch()
+    await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+    await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+    const plans = join(root, "docs/plans")
+    await chmod(plans, NO_ACCESS_MODE)
+    try {
       const refusal = await planStatusError(root, "0002-b", ["0001-a"])
       expect(refusal).toContain(
         "- 0001-a: plan directory at docs/plans/0001-a is unreadable (EACCES)",
       )
       expect(refusal).not.toContain("no plan directory")
+    } finally {
+      await chmod(plans, OWNER_ACCESS_MODE)
     }
-  } finally {
-    await chmod(plans, OWNER_ACCESS_MODE)
-  }
-  // Positive control: the same dependency releases once it is readable again.
-  expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
+    // Positive control: the same dependency releases once it is readable again.
+    expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
+  })
 })
 
 test("dependency blockers name missing plans first, then unfinished ones, and none once all complete", async () => {

@@ -172,7 +172,7 @@ function timelineItems(
   )
 }
 
-function timelineFileDetail(selection: DashboardSelection, path?: string) {
+function timelineFileDetail(selection: DashboardSelection, path?: string): string | undefined {
   const file = selection.current()?.files.find((entry) => entry.path === path)
   if (selection.activeItem()?.kind === "timeline" && file) {
     return fileMarkdown(file)

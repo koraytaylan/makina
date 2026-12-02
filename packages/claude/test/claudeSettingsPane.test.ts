@@ -119,11 +119,9 @@ test("a setting too long for the panel is refused with a pointer to the typed co
     textOf(await command(root, CONFIG_COMMAND_NAME, `${BASE_BRANCH_CONFIG_KEY} ${branch}`))
     const result = await command(root, MOD_REQUEST_COMMAND_NAME, SETTINGS_REQUEST_ARGUMENT)
     expect(reasonOf(result)).toBe("command-failed")
-    if (!result.ok) {
-      expect(result.message).toBe(
-        `the factory settings are too long for the settings panel; use /${CONFIG_COMMAND_NAME} and /${MODEL_COMMAND_NAME} instead`,
-      )
-    }
+    expect(result).toMatchObject({
+      message: `the factory settings are too long for the settings panel; use /${CONFIG_COMMAND_NAME} and /${MODEL_COMMAND_NAME} instead`,
+    })
   }))
 
 test("a valid model round-trips through its encoding", () => {

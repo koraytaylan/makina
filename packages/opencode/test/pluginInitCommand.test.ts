@@ -95,10 +95,29 @@ test("init awaits deferred host movement without falsely reporting the stale met
   }
 })
 
-test.each(["failure", "stale", "missing"])(
+test.each(["failure", "stale", "missing"] as const)(
   "init reports unsuccessful session movement: %s",
   async (mode) => {
     const { command, prompts, notices, dispose } = await initCommandFixture(mode)
+    // The committed scaffold stands, so the notice keeps its report and names the move blocker.
+    const committed = (): void => {
+      expect(described(notices).join("\n")).toContain(
+        `Makina initialized in ${join(root, "project")}`,
+      )
+      expect(described(notices).join("\n")).toContain("Blocker: repository initialized")
+      expect(described(notices).join("\n")).toContain("session move failed")
+      expect(described(notices).join("\n")).not.toContain("Makina initialization failed")
+    }
+    const checks = {
+      failure: committed,
+      stale: committed,
+      missing: async (): Promise<void> => {
+        expect(described(notices)).toEqual([
+          `Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`,
+        ])
+        await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
+      },
+    }
     try {
       await command.execute({
         [SESSION_ID_FIELD]: "test",
@@ -107,20 +126,7 @@ test.each(["failure", "stale", "missing"])(
       } as never)
       expect(prompts).toEqual([])
       expect(described(notices).join("\n")).not.toContain("Current session moved")
-      if (mode === "missing") {
-        expect(described(notices)).toEqual([
-          `Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`,
-        ])
-        await expect(readFile(join(root, "project/docs/plans/README.md"))).rejects.toThrow()
-      } else {
-        // The committed scaffold stands, so the notice keeps its report and names the move blocker.
-        expect(described(notices).join("\n")).toContain(
-          `Makina initialized in ${join(root, "project")}`,
-        )
-        expect(described(notices).join("\n")).toContain("Blocker: repository initialized")
-        expect(described(notices).join("\n")).toContain("session move failed")
-        expect(described(notices).join("\n")).not.toContain("Makina initialization failed")
-      }
+      await checks[mode]()
     } finally {
       await dispose()
     }

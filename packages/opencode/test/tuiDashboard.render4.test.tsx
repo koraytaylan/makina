@@ -55,7 +55,9 @@ test("a stopped plan's reason never hides an unreadable plan record", async () =
     })),
   )
   await renderDashboard()
-  await waitFrame("Execution: stopped · checkpoint gone · unreadable: task packets unreadable")
+  expect(
+    await waitFrame("Execution: stopped · checkpoint gone · unreadable: task packets unreadable"),
+  ).toContain("Execution: stopped · checkpoint gone · unreadable: task packets unreadable")
 })
 test("a live run names every in-flight task, not only the first", async () => {
   await fixture([packet("a", "Ash"), packet("b", "Birch"), packet("c", "Cedar")])
@@ -178,7 +180,9 @@ test("a task shows the time and tokens its work has taken beside its status", as
   harness.run("plan.next")
   harness.run("plan.next")
   // The Tasks branch details list every task with the same status label the sidebar rows carry.
-  await waitFrame("▶ processing (develop) · 3m 12s · 12.3k tok")
+  expect(await waitFrame("▶ processing (develop) · 3m 12s · 12.3k tok")).toContain(
+    "▶ processing (develop) · 3m 12s · 12.3k tok",
+  )
 })
 test("a reload that inserts a plan above the selection keeps run targeting the selected plan", async () => {
   await fixture([packet("a", "Ash")])

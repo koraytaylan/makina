@@ -23,7 +23,7 @@ const BASIC_MULTILINGUAL_PLANE_SIZE = 0x1_00_00
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
-const OMISSION_MARKER = /\.\.\.\[(\d+) characters omitted\]\.\.\./u
+const OMISSION_MARKER = /\.\.\.\[(?<count>\d+) characters omitted\]\.\.\./u
 const PAIR = "\u{1F600}"
 
 test("text within the bound is returned unchanged", () => {
@@ -61,7 +61,7 @@ test("a cut next to a surrogate pair omits the whole pair instead of splitting i
   expect(quoted).not.toContain(PAIR)
   // No lone surrogate survives either cut.
   expect(quoted.isWellFormed()).toBe(true)
-  const omitted = Number(OMISSION_MARKER.exec(quoted)?.[1])
+  const omitted = Number(OMISSION_MARKER.exec(quoted)?.groups?.count)
   expect(omitted).toBe(text.length - (kept - 1) * 2)
 })
 
@@ -119,7 +119,7 @@ test("printableStart keeps a fitting text whole and cuts a longer one at its end
   const spaced = "abc   defgh"
   expect(printableStart(spaced, "abc   ".length + END_CUT_MARK.length)).toBe(`abc${END_CUT_MARK}`)
   // A cut inside a surrogate pair leaves the pair out whole.
-  const paired = `go${"\u{1F600}"}on`
+  const paired = `go${PAIR}on`
   expect(printableStart(paired, "go".length + 1 + END_CUT_MARK.length)).toBe(`go${END_CUT_MARK}`)
   expect(printableStart(paired, 0)).toBe("")
 })

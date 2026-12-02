@@ -208,13 +208,15 @@ test(
           resource: "*",
           effect: "allow",
         })
-        if (session.title.startsWith("Architect: 000")) {
-          expect(session.permissions).toContainEqual({
-            action: "makina_plan",
-            resource: "*",
-            effect: "allow",
-          })
-        }
+      }
+      for (const session of [...origin.api.sessions.values()].filter((candidate) =>
+        candidate.title.startsWith("Architect: 000"),
+      )) {
+        expect(session.permissions).toContainEqual({
+          action: "makina_plan",
+          resource: "*",
+          effect: "allow",
+        })
       }
       expect(
         await readFile(

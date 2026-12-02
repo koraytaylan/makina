@@ -26,7 +26,7 @@ const ACCEPT_REPLY = `\`\`\`json\n${JSON.stringify({ verdict: "ACCEPT", findings
 const FILE_PATH_KEY = "file_path"
 const DEVELOPER_PACKET = taskPacket("developer")
 const REVIEWER_PACKET = taskPacket("reviewer")
-const ARCHITECT_PACKET = /You are the task architect[\s\S]*?task worktree: (\S+?)\.?\s/u
+const ARCHITECT_PACKET = /You are the task architect[\s\S]*?task worktree: (?<worktree>\S+?)\.?\s/u
 /** A developer's report that it cannot meet its packet, which hands the task to an architect. */
 const DEVELOPER_FAILURE = {
   status: "FAILED",

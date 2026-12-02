@@ -1,7 +1,9 @@
 /** Planning file safety and commits: inspect the owned planning paths, snapshot a review scope and commit only the owned files. */
+
 import { createHash } from "node:crypto"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
+import { compareCodeUnits } from "./compare.ts"
 import { EXECUTION_DIRECTORY } from "./executionFields.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { gitOk, WITHOUT_HOOKS } from "./git.ts"
@@ -74,7 +76,7 @@ async function planningSnapshot(root: string, scope: string): Promise<string> {
   )
     .split("\0")
     .filter(Boolean)
-  const files = [...new Set(listed)].sort()
+  const files = [...new Set(listed)].sort(compareCodeUnits)
   frameRecord(hash, String(files.length))
   await forEachSequentially(files, async (file) => {
     frameRecord(hash, JSON.stringify(await snapshotEntry(root, file)))

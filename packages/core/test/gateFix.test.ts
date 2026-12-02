@@ -20,7 +20,7 @@ const STYLE: Gate = {
 }
 
 /** A sweep log line saying a command started, capturing the gate's name. */
-const STARTED = /^gate '(.+)': started/u
+const STARTED = /^gate '(?<name>.+)': started/u
 
 /** A fix value of the wrong type. */
 const NON_STRING_FIX = 3
@@ -29,7 +29,7 @@ const NON_STRING_FIX = 3
 function started(log: readonly string[]): string[] {
   return log.flatMap((line) => {
     const match = STARTED.exec(line)
-    return (match && [match[1] ?? ""]) || []
+    return (match && [match.groups?.name ?? ""]) || []
   })
 }
 

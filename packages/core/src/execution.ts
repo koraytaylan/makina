@@ -30,7 +30,7 @@ export function shellQuote(value: string): string {
  * One checkout's build-directory name under {@link buildRoot}: a lowercase SHA-256
  * hex key, sized from {@link sha256Hex} itself so the pattern cannot drift from it.
  */
-export const BUILD_KEY = new RegExp(`^[0-9a-f]{${sha256Hex("").length}}$`)
+export const BUILD_KEY = new RegExp(`^[0-9a-f]{${sha256Hex("").length}}$`, "u")
 
 /**
  * Shared root holding every checkout's build directory. Read on each call because

@@ -110,15 +110,17 @@ test("a start or resume is offered exactly where a bare implement offers the pla
   const plans = executions.flatMap((execution) =>
     variants.map((overrides) => planFixture({ execution, ...overrides })),
   )
+  const isBlocked = (plan: (typeof plans)[number]) =>
+    plan.dependencyBlockers !== undefined && plan.execution !== "complete"
   for (const plan of plans) {
+    expect(planRow(plan).action === "stop").toBe(canRequestStop(plan))
+  }
+  for (const plan of plans.filter(isBlocked)) {
+    // A blocked plan is explained whatever its other state would offer, except a landed one.
+    expect(planRow(plan).action === "blocked").toBe(canRequestStop(plan) === false)
+  }
+  for (const plan of plans.filter((candidate) => !isBlocked(candidate))) {
     const { action } = planRow(plan)
-    expect(action === "stop").toBe(canRequestStop(plan))
-    const blocked = plan.dependencyBlockers !== undefined && plan.execution !== "complete"
-    if (blocked) {
-      // A blocked plan is explained whatever its other state would offer, except a landed one.
-      expect(action === "blocked").toBe(canRequestStop(plan) === false)
-      continue
-    }
     const offered = !canRequestStop(plan) && offeredForImplementation(plan)
     expect(action === "start" || action === "resume").toBe(offered)
   }

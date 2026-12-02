@@ -12,7 +12,7 @@ const SSE_HEADERS = { "content-type": "text/event-stream", "cache-control": "no-
 const JSON_HEADERS = { "content-type": "application/json" }
 const USAGE = { inputTokens: 10, outputTokens: 5 }
 const TOOL_ID_PREFIX = "toolu_scripted_"
-const SNAKE_WORD = /_([a-z])/gu
+const SNAKE_WORD = /_(?<letter>[a-z])/gu
 const CAMEL_WORD = /[A-Z]/gu
 
 /** `value` with every object key rewritten by `name`: the API's words are snake case, this file's are not. */

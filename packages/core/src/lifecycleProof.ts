@@ -1,6 +1,7 @@
 import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import type { GateRunOptions } from "./gateResult.ts"
@@ -130,7 +131,7 @@ async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]
   const rewritten = pinned
     .filter((entry, index) => JSON.stringify(entry) !== JSON.stringify(current[index]))
     .map((entry) => entry.path)
-  const changed = [...new Set([...tracked, ...rewritten])].sort()
+  const changed = [...new Set([...tracked, ...rewritten])].sort(compareCodeUnits)
   if (changed.length > 0) {
     throw new Error(
       `Execution fixtures or actions changed constraint sources before they were proven: ${changed.join(", ")}`,
@@ -166,7 +167,7 @@ async function changedTrackedPaths(directory: string, paths: string[] = []): Pro
         .split("\0")
         .filter(Boolean),
     ),
-  ].sort()
+  ].sort(compareCodeUnits)
 }
 
 /**

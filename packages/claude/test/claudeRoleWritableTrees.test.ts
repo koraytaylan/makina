@@ -117,7 +117,7 @@ describe("a name for protected state in a tree only a role's shell writes", () =
   })
 
   test("does not refuse a role whose rules allow it no shell, which writes only its checkout", async () => {
-    await startWithLinkedBuildName(DEVELOPER_RULES)
+    await expect(startWithLinkedBuildName(DEVELOPER_RULES)).resolves.toBeUndefined()
   })
 })
 

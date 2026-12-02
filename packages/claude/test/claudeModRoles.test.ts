@@ -1,4 +1,4 @@
-import { beforeEach, expect, test as it } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
 import { applyRoleRequest, STOP_CONFIRM_POLLS } from "../src/modRoles.ts"
 import type { ModHookContext } from "../src/modTypes.js"
@@ -42,7 +42,7 @@ function offered($: ModHookContext): Promise<unknown> | undefined {
   )
 }
 
-it("a role type is registered from its file, under the name the host gives it", async () => {
+test("a role type is registered from its file, under the name the host gives it", async () => {
   const { host, $ } = roleHarness({}, { [SPEC_FILE]: JSON.stringify(SPEC) })
   const request = { kind: "role.register" as const, specFile: SPEC_FILE }
   expect(await applyRoleRequest($, request, LIVE_SIGNAL)).toEqual({
@@ -52,7 +52,7 @@ it("a role type is registered from its file, under the name the host gives it", 
   expect(host.registered).toEqual([SPEC as never])
 })
 
-it("a file that is no agent type's definition registers nothing", async () => {
+test("a file that is no agent type's definition registers nothing", async () => {
   const { host, $ } = roleHarness({}, { [SPEC_FILE]: JSON.stringify({ ...SPEC, memory: "user" }) })
   const request = { kind: "role.register" as const, specFile: SPEC_FILE }
   expect(await applyRoleRequest($, request, LIVE_SIGNAL)).toEqual({
@@ -62,7 +62,7 @@ it("a file that is no agent type's definition registers nothing", async () => {
   expect(host.registered).toEqual([])
 })
 
-it("a spawn starts the agent with the prompt the engine wrote, and answers its id and model", async () => {
+test("a spawn starts the agent with the prompt the engine wrote, and answers its id and model", async () => {
   const { host, $ } = roleHarness()
   expect(await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)).toEqual({
     outcome: "spawned",
@@ -74,14 +74,14 @@ it("a spawn starts the agent with the prompt the engine wrote, and answers its i
   ).toEqual([{ type: ROLE_TYPE, description: "Developer", prompt: PROMPT }])
 })
 
-it("a spawn at the host's limit answers full and starts nothing", async () => {
+test("a spawn at the host's limit answers full and starts nothing", async () => {
   const { host, $ } = roleHarness()
   await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)
   expect(await applyRoleRequest($, spawnRequest(1), LIVE_SIGNAL)).toEqual({ outcome: "full" })
   expect(host.agents.length).toBe(1)
 })
 
-it("a host refusal at the limit is a wait, and below it a failure, whatever its text says", async () => {
+test("a host refusal at the limit is a wait, and below it a failure, whatever its text says", async () => {
   const refusal = () => Promise.reject(new Error("refused: 20 spawns are running at once"))
   const below = roleHarness({ spawn: refusal })
   expect(await applyRoleRequest(below.$, spawnRequest(), LIVE_SIGNAL)).toEqual({
@@ -115,7 +115,7 @@ it("a host refusal at the limit is a wait, and below it a failure, whatever its 
   expect(await applyRoleRequest(counted, spawnRequest(1), LIVE_SIGNAL)).toEqual({ outcome: "full" })
 })
 
-it("a hook's refusal of a spawn is answered as denied, with its reason", async () => {
+test("a hook's refusal of a spawn is answered as denied, with its reason", async () => {
   const deny = "this role agent has no readable role record, so it was not started"
   const { $ } = roleHarness({ spawn: () => Promise.resolve({ deny }) })
   expect(await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)).toEqual({
@@ -124,7 +124,7 @@ it("a hook's refusal of a spawn is answered as denied, with its reason", async (
   })
 })
 
-it("a spawn that started no agent, or lost its prompt, is a failed answer and never a throw", async () => {
+test("a spawn that started no agent, or lost its prompt, is a failed answer and never a throw", async () => {
   const none = roleHarness({ spawn: () => Promise.resolve({ model: "m" }) })
   expect(await applyRoleRequest(none.$, spawnRequest(), LIVE_SIGNAL)).toEqual({
     outcome: "failed",
@@ -138,7 +138,7 @@ it("a spawn that started no agent, or lost its prompt, is a failed answer and ne
   expect(lost.host.agents).toEqual([])
 })
 
-it("a role type is hidden from the model, and another type is left to the chain", async () => {
+test("a role type is hidden from the model, and another type is left to the chain", async () => {
   const { $ } = roleHarness()
   expect(await offered($)).toEqual({ isOffered: false })
   const { hooks } = roleHooks()
@@ -148,13 +148,13 @@ it("a role type is hidden from the model, and another type is left to the chain"
   expect(other).toEqual({ isOffered: true })
 })
 
-it("a failed offer hook still hides a role type", async () => {
+test("a failed offer hook still hides a role type", async () => {
   const handler = roleHooks().caught.get("agent.offer")
   const next = Object.assign(() => Promise.resolve({ isOffered: true }), { called: false })
   expect(await handler?.(undefined, { agent: ROLE_TYPE }, next)).toEqual({ isOffered: false })
 })
 
-it("a send opens the offer around that one send and sets the turn's admission first", async () => {
+test("a send opens the offer around that one send and sets the turn's admission first", async () => {
   const { host, $ } = roleHarness()
   let during: unknown
   const watched = {
@@ -175,7 +175,7 @@ it("a send opens the offer around that one send and sets the turn's admission fi
   expect(host.sent).toEqual([{ agentId: AGENT, text: PROMPT }])
 })
 
-it("a refused send closes the offer and opens no admission", async () => {
+test("a refused send closes the offer and opens no admission", async () => {
   const reason = "no agent by that id"
   const { harness, $ } = roleHarness({
     send: () => Promise.resolve({ isDelivered: false, reason }),
@@ -189,7 +189,7 @@ it("a refused send closes the offer and opens no admission", async () => {
   expect(postedEvents(harness)).toEqual([])
 })
 
-it("a send that throws is a failed answer, with the offer closed", async () => {
+test("a send that throws is a failed answer, with the offer closed", async () => {
   const { $ } = roleHarness({ send: () => Promise.reject(new Error("the send broke")) })
   expect(await applyRoleRequest($, sendRequest(), LIVE_SIGNAL)).toEqual({
     outcome: "failed",
@@ -198,7 +198,7 @@ it("a send that throws is a failed answer, with the offer closed", async () => {
   expect(await offered($)).toEqual({ isOffered: false })
 })
 
-it("a stop confirms the agent ended before it answers", async () => {
+test("a stop confirms the agent ended before it answers", async () => {
   const { host, $ } = roleHarness({ stopTo: "killed" })
   await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)
   const request = { kind: "role.stop" as const, agentId: AGENT }
@@ -209,7 +209,7 @@ it("a stop confirms the agent ended before it answers", async () => {
   expect(host.stops).toEqual([AGENT])
 })
 
-it("an agent already ended or no longer listed counts as stopped, whatever the stop answers", async () => {
+test("an agent already ended or no longer listed counts as stopped, whatever the stop answers", async () => {
   const { host, $ } = roleHarness()
   await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)
   const [agent] = host.agents
@@ -229,7 +229,7 @@ it("an agent already ended or no longer listed counts as stopped, whatever the s
   })
 })
 
-it("a stop the host never confirms answers unconfirmed, so no checkout is judged under a live agent", async () => {
+test("a stop the host never confirms answers unconfirmed, so no checkout is judged under a live agent", async () => {
   const { host, $ } = roleHarness()
   await applyRoleRequest($, spawnRequest(), LIVE_SIGNAL)
   const request = { kind: "role.stop" as const, agentId: AGENT }
@@ -241,7 +241,7 @@ it("a stop the host never confirms answers unconfirmed, so no checkout is judged
   expect(STOP_CONFIRM_POLLS).toBeGreaterThan(1)
 })
 
-it("a list names only role agents, the live ones first, and counts what its bound left out", async () => {
+test("a list names only role agents, the live ones first, and counts what its bound left out", async () => {
   const { host, $ } = roleHarness()
   const base = { description: "", prompt: "", messages: [] }
   host.agents.push({ ...base, id: "ended", type: ROLE_TYPE, status: "completed" })
@@ -265,7 +265,7 @@ it("a list names only role agents, the live ones first, and counts what its boun
   )
 })
 
-it("a list the host cannot give is a failed answer", async () => {
+test("a list the host cannot give is a failed answer", async () => {
   const { $ } = roleHarness({ listsBeforeFailing: 0 })
   expect(await applyRoleRequest($, { kind: "role.list" }, LIVE_SIGNAL)).toEqual({
     outcome: "failed",

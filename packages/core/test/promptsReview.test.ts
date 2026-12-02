@@ -5,7 +5,7 @@ import { reviewBriefPacket } from "../src/promptsIntegration.ts"
 import { parseVerdict } from "../src/verdict.ts"
 import { instructions, packets, plan, task } from "./promptsFixture.ts"
 
-const VERDICT_EXAMPLE = /```json\n([\s\S]*?)\n```/gu
+const VERDICT_EXAMPLE = /```json\n(?<body>[\s\S]*?)\n```/gu
 const _EMPTY_DIFF_FENCE = /```diff\s*```/u
 
 test("every review packet names the full severity vocabulary from its single source", () => {
@@ -26,7 +26,9 @@ describe("review verdict contract", () => {
     expect(packet).toContain("Reply with ONLY one fenced json block, no other text.")
     expect(packet).toContain("file, note (the evidence), and fix")
 
-    const examples = [...packet.matchAll(VERDICT_EXAMPLE)].map((match) => parseVerdict(match[1]))
+    const examples = [...packet.matchAll(VERDICT_EXAMPLE)].map((match) =>
+      parseVerdict(match.groups?.body ?? ""),
+    )
     expect(examples.map((example) => example?.verdict)).toEqual(["ACCEPT", "REJECT"])
     expect(examples[0]?.findings).toEqual([])
     expect(examples[1]?.findings).toEqual([

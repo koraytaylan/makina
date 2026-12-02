@@ -38,9 +38,9 @@ export const HEADER_SEPARATOR = / +/u
 export const UNICODE_LIMIT = 3
 export const SHORT_LIMIT = 4
 /** Internal resolver helpers the pinned single-call Timeline body must never use. */
-export const LAYOUT_RESOLVER_PATTERN = /\b(?:indexNodes|resolveNodes|assignWaves|displayRow)\s*\(/
+export const LAYOUT_RESOLVER_PATTERN = /\b(?:indexNodes|resolveNodes|assignWaves|displayRow)\s*\(/u
 /** Group-filtered projection calls the pinned Timeline body must never make. */
-export const TASK_FILTER_PATTERN = /tasks\.(?:filter|map)\s*\(/
+export const TASK_FILTER_PATTERN = /tasks\.(?:filter|map)\s*\(/u
 
 export function task(id: string, dependsOn: string[] = [], title = id): WaveTask {
   return { id, title, status: "todo", dependsOn }

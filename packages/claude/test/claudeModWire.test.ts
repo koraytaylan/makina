@@ -1,4 +1,4 @@
-import { expect, test as it } from "bun:test"
+import { expect, test } from "bun:test"
 import { MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_POLL_TOOL, BRIDGE_REPLY_TOOL } from "../src/bridgeProtocol.ts"
@@ -18,7 +18,7 @@ import {
   streamPassThrough,
 } from "./claudeModLoopHarness.ts"
 
-it("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
+test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
   const hooks = captureHooks()
   const toolCall = (tool: string, origin?: { readonly plugin: string }) => {
     const next = Object.assign((event: unknown) => Promise.resolve(event), { origin })
@@ -40,7 +40,7 @@ it("model-origin calls to the bridge tools are denied, while the mod and other t
   }
 })
 
-it("host_poll results are validated, refusals keep their reason, and unknown shapes throw", () => {
+test("host_poll results are validated, refusals keep their reason, and unknown shapes throw", () => {
   expect(parseHostPollResult(parseToolPayload(pollResult([NOTICE])))).toEqual({
     ok: true,
     items: [NOTICE],
@@ -64,7 +64,7 @@ it("host_poll results are validated, refusals keep their reason, and unknown sha
   }
 })
 
-it("host_reply results are acked or refused, and tool results carry one JSON text block", () => {
+test("host_reply results are acked or refused, and tool results carry one JSON text block", () => {
   expect(parseHostReplyResult({ ok: true, id: NOTICE.id, status: "already-acked" })).toEqual({
     ok: true,
     id: NOTICE.id,
@@ -84,7 +84,7 @@ const ROLE_WINDOW_ATTEMPTS = 20
 const ROLE_WINDOW_INTERVAL_MS = 2
 const ROLE_ENVIRONMENT = { [ROLE_RULES_VARIABLE]: "/state/rules.json" }
 
-it("a role process never starts the bridge loop, reads the main credential, or posts facts", async () => {
+test("a role process never starts the bridge loop, reads the main credential, or posts facts", async () => {
   const ctx = hookContext([pollResult([NOTICE]), CLOSED], undefined, ROLE_ENVIRONMENT)
   const hooks = captureHooks()
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
@@ -106,7 +106,7 @@ it("a role process never starts the bridge loop, reads the main credential, or p
   expect(ctx.replies).toEqual([])
 })
 
-it("a main chat whose environment cannot be read fails closed and never starts the bridge loop", async () => {
+test("a main chat whose environment cannot be read fails closed and never starts the bridge loop", async () => {
   const ctx = hookContext([pollResult([NOTICE]), CLOSED])
   const unreadable = { ...ctx.$, env: { get: () => Promise.reject(new Error("env unavailable")) } }
   await captureHooks()["session.start"](

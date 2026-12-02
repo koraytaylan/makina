@@ -201,5 +201,5 @@ test("finishing an already-deleted role session does not mask its outcome", asyn
     clearEnvironment: () => Promise.resolve(),
     synthetic: () => Promise.resolve({}),
   } as unknown as SessionApi
-  await finishRoleSession(api, "parent", "deleted-child")
+  await expect(finishRoleSession(api, "parent", "deleted-child")).resolves.toBeUndefined()
 })

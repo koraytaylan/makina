@@ -164,11 +164,10 @@ test("keeps malformed, historical, and duplicate-id packets in filename order", 
         workstream: " second ",
       },
     ])
-    for (const task of plans[0]?.tasks ?? []) {
-      if (task.id !== "duplicate") {
-        expect(Object.hasOwn(task, "workstream")).toBe(false)
-      }
-    }
+    const withWorkstream = (plans[0]?.tasks ?? []).filter(
+      (task) => task.id !== "duplicate" && Object.hasOwn(task, "workstream"),
+    )
+    expect(withWorkstream).toEqual([])
   }))
 
 test("an empty frontmatter block falls back to the packet filename", () =>

@@ -104,7 +104,7 @@ test("two non-chore tasks may not claim the same non-lockfile path", async () =>
 
 test("chore exemption and lockfile exemption for shared paths", async () => {
   const Chore = packetFrontmatter({ kind: "chore", id: "sweep" })
-  const Lock = (id: string) => packetFrontmatter({ id }, ["Cargo.lock"])
+  const lockFrontmatter = (id: string) => packetFrontmatter({ id }, ["Cargo.lock"])
   const { issues } = await validatePlan(
     await planFixture([
       { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
@@ -115,12 +115,12 @@ test("chore exemption and lockfile exemption for shared paths", async () => {
       },
       {
         name: "0103-l1.md",
-        frontmatter: Lock("l1"),
+        frontmatter: lockFrontmatter("l1"),
         body: packetBody("lockfile updated. [INV-1]"),
       },
       {
         name: "0104-l2.md",
-        frontmatter: Lock("l2"),
+        frontmatter: lockFrontmatter("l2"),
         body: packetBody("lockfile updated again. [INV-1]"),
       },
     ]),

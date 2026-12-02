@@ -16,7 +16,7 @@ const TASK_PACKET = "0101-add-math-functions"
 const CHANGED_LINES = 150
 
 /** The scope id a review packet names, so the reply can be matched to the scope it judged. */
-const SCOPE_ID = /"review_id": "([^"]+)"/u
+const SCOPE_ID = /"review_id": "(?<id>[^"]+)"/u
 
 /** The lead of the host's verdict-format correction, which the same reviewer answers. */
 const VERDICT_RETRY_LEAD = "Your reply was not a valid verdict"
@@ -29,7 +29,7 @@ const REVIEWED_SCOPE_PACKETS = UNDELIVERED_SCOPE_PACKETS + 1
 
 /** The scope id a review packet names. */
 function scopeIdOf(prompt: string): string {
-  const id = SCOPE_ID.exec(prompt)?.[1]
+  const id = SCOPE_ID.exec(prompt)?.groups?.id
   if (id === undefined) {
     throw new Error("the review packet named no scope")
   }

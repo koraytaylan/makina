@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { compareCodeUnits } from "@makina/core/compare.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { within } from "@makina/core/test/timing.ts"
@@ -245,7 +246,9 @@ test("an agent id that could leave the bindings directory is refused and writes 
   await expect(
     writeAgentBinding(f.stateRoot, outside, { roleId: ROLE_ID, rulesDigest }),
   ).rejects.toThrow("names a malformed agent id")
-  expect((await readdir(f.stateRoot)).toSorted()).toEqual(["by-agent", ROLE_ID, "role"].toSorted())
+  expect((await readdir(f.stateRoot)).toSorted(compareCodeUnits)).toEqual(
+    ["by-agent", ROLE_ID, "role"].toSorted(compareCodeUnits),
+  )
 })
 
 test("the role process's own seal judges a call, so an agent of that role keeps its rules", async () => {

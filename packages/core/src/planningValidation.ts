@@ -1,4 +1,5 @@
 /** Validates a planning batch's plans against its agreed scope, and the static issues a newly authored plan must not have. */
+import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
@@ -23,7 +24,10 @@ function confinedToBatchPlans(record: PlanningRecord, paths: readonly string[]):
 
 /** Order-insensitive equality of two plan dependency lists. */
 function sameDependencies(left: readonly string[], right: readonly string[]): boolean {
-  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
+  return (
+    JSON.stringify([...left].sort(compareCodeUnits)) ===
+    JSON.stringify([...right].sort(compareCodeUnits))
+  )
 }
 
 /**

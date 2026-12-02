@@ -29,7 +29,7 @@ const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
  */
 const EARLY_EXIT_TEST_TIMEOUT_MS = 120_000
 /** The refusals an early exit can name: its exit before the identity or the start, or a closed stdin once it exited. */
-const EARLY_EXIT_REFUSAL = /^refused: role (process exited|stdin is closed)/
+const EARLY_EXIT_REFUSAL = /^refused: role (?:process exited|stdin is closed)/u
 
 afterEach(closeStartedRoles)
 

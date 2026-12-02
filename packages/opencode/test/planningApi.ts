@@ -7,7 +7,18 @@ import { type FakeSession, PlanningApiState } from "./planningApiState.ts"
 import { authorPlan, packetContent } from "./planningAuthorModel.ts"
 import { correctReviewReply, reviewReply } from "./planningReviewModel.ts"
 
-const packetPathPattern = /ONLY docs\/plans\/([^/]+)\/tasks\/([^\s.]+\.md)/u
+const packetPathPattern = /ONLY docs\/plans\/(?<plan>[^/]+)\/tasks\/(?<packet>[^\s.]+\.md)/u
+
+const settled = (): Promise<void> => Promise.resolve()
+
+/** The plan directory and packet file a packet author is told to write, from its prompt. */
+function packetPathOf(text: string): { plan: string; packet: string } {
+  const { plan, packet } = packetPathPattern.exec(text)?.groups ?? {}
+  if (!(plan && packet)) {
+    throw new Error("missing packet path")
+  }
+  return { plan, packet }
+}
 
 export const BLOCKED_PACKET_REPLY = "BLOCKED: the addition contract contradicts INV-1"
 
@@ -46,12 +57,8 @@ export class PlanningApi extends PlanningApiState {
     }
     return Promise.resolve()
   }
-  environment(): Promise<void> {
-    return Promise.resolve()
-  }
-  remove(): Promise<void> {
-    return Promise.resolve()
-  }
+  environment = settled
+  remove = settled
   async interrupt(input: { [SESSION_ID_FIELD]: string }): Promise<void> {
     this.interrupted.push(input.sessionID)
     const session = this.sessions.get(input.sessionID)
@@ -66,9 +73,7 @@ export class PlanningApi extends PlanningApiState {
       )
     }
   }
-  wait(): Promise<void> {
-    return Promise.resolve()
-  }
+  wait = settled
   context(input: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.sessions.get(input.sessionID)?.messages ?? [])
   }
@@ -112,10 +117,7 @@ export class PlanningApi extends PlanningApiState {
       )
     }
     if (session.title.startsWith("Reviewer packet author:")) {
-      const match = packetPathPattern.exec(text)
-      if (!match) {
-        throw new Error("missing packet path")
-      }
+      const { plan, packet } = packetPathOf(text)
       await this.packetStarted?.(session.id)
       if (this.controls.has("failedDelegation")) {
         throw new Error("packet author unavailable")
@@ -127,7 +129,7 @@ export class PlanningApi extends PlanningApiState {
         return BLOCKED_PACKET_REPLY
       }
       await writeFile(
-        join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
+        join(session.directory, "docs", "plans", plan, "tasks", packet),
         packetContent(this),
       )
       return "COMPLETE"

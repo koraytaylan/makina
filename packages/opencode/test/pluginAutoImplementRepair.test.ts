@@ -28,7 +28,7 @@ afterEach(cleanUpCommandFixtures)
 const FIRST_SLUG = "0001-result"
 const SECOND_SLUG = "0002-second"
 /** The id line of the fixture packet, which the reserved-id plan renames. */
-const RESULT_PACKET_ID_LINE = /^id: result$/m
+const RESULT_PACKET_ID_LINE = /^id: result$/mu
 /** How long the test lets a mode that does not wait finish before it checks the mode is still running. */
 const REPAIR_SETTLE_WINDOW_MS = 300
 

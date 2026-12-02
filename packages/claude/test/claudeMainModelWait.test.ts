@@ -20,10 +20,13 @@ test("a resume waits for the model the mod posts just after a load", async () =>
 
 test("the wait gives up at its bound, so the resume refuses in its own words", async () => {
   const facts: MainSessionFacts = { model: undefined, effort: undefined }
-  await within(
-    waitForMainModel(() => facts, new AbortController().signal, 0),
-    "the bound",
-  )
+  await expect(
+    within(
+      waitForMainModel(() => facts, new AbortController().signal, 0),
+      "the bound",
+    ),
+  ).resolves.toBeUndefined()
+  expect(facts.model).toBeUndefined()
 })
 
 test("an unload ends the wait at once", async () => {
@@ -31,8 +34,10 @@ test("an unload ends the wait at once", async () => {
   const abort = new AbortController()
   const waiting = waitForMainModel(() => facts, abort.signal, LONG_WAIT_MS)
   abort.abort()
-  await within(
-    waiting.catch(() => undefined),
-    "the unload",
-  )
+  await expect(
+    within(
+      waiting.catch(() => undefined),
+      "the unload",
+    ),
+  ).resolves.toBeUndefined()
 })

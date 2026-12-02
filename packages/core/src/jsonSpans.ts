@@ -66,7 +66,8 @@ function closingBrace(text: string, open: number, closes: Map<number, number>): 
   }
   const stack: BraceFrame[] = []
   let frame: BraceFrame = { start: open, index: open + 1, inString: false, escaped: false }
-  for (;;) {
+  let outermost: number | undefined
+  while (outermost === undefined) {
     const close = scanFrame(text, frame, closes)
     if (close === undefined) {
       stack.push(frame)
@@ -74,13 +75,15 @@ function closingBrace(text: string, open: number, closes: Map<number, number>): 
     } else {
       closes.set(frame.start, close)
       const parent = stack.pop()
-      if (!parent) {
-        return close
+      if (parent) {
+        // The parent rescans the nested brace and now finds its memoized result.
+        frame = parent
+      } else {
+        outermost = close
       }
-      // The parent rescans the nested brace and now finds its memoized result.
-      frame = parent
     }
   }
+  return outermost
 }
 
 /** A half-open `[start, end)` range of text holding one balanced `{...}` span. */

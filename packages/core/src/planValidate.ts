@@ -10,7 +10,7 @@ import { parseTask } from "./planTask.ts"
 import type { Plan, Task } from "./types.ts"
 
 /** A markdown link from PLAN.md to a packet under `tasks/`, capturing the packet file name. */
-const PACKET_LINK_PATTERN = /\]\((?:\.\/)?tasks\/([^)\s#]+\.md)\)/gu
+const PACKET_LINK_PATTERN = /\]\((?:\.\/)?tasks\/(?<name>[^)\s#]+\.md)\)/gu
 
 /** Validation result with a usable plan only when no independent authoring issues remain. */
 interface PlanValidation {

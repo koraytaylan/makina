@@ -73,11 +73,10 @@ test.each([
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  if (kind === "contradictory") {
-    expect(result.error).toContain("The repair needs your answers before it can continue")
-  } else {
-    expect(result.error).toContain("repair remains blocked, not accepted")
+  const specificBlockers: Record<string, string> = {
+    contradictory: "The repair needs your answers before it can continue",
   }
+  expect(result.error).toContain(specificBlockers[kind] ?? "repair remains blocked, not accepted")
   expect(h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect:"))).toBe(
     true,
   )

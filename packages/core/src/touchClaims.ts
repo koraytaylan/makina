@@ -2,7 +2,9 @@
  * Canonical reading of plan `touches` claims, shared by plan validation and
  * execution-contract fixture ownership so both judge a claim identically.
  */
+
 import { posix } from "node:path"
+import { compareCodeUnits } from "./compare.ts"
 
 /** Any glob metacharacter; a claim or claim segment holding one is read as a pattern. */
 const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
@@ -98,7 +100,7 @@ function unclaimedChanges(
 ): string[] {
   const claimed = new Set(touches.map(canonicalTouch))
   const outside = changed.filter((path) => !(exempt(path) || claimed.has(canonicalTouch(path))))
-  return [...new Set(outside)].sort()
+  return [...new Set(outside)].sort(compareCodeUnits)
 }
 
 export {

@@ -25,7 +25,7 @@ const OWNER_RECORD_FILE = "owner.json"
 /** Byte bound for the owner record; a larger file fails the read closed. */
 const MAX_OWNER_RECORD_BYTES = 1024
 /** A staging directory's name: its owner's pid and start time, then a random id. */
-const STAGING_NAME = /^\.staging-(\d+)-(\d+)-[0-9a-f-]+$/u
+const STAGING_NAME = /^\.staging-(?<pid>\d+)-(?<startTime>\d+)-[0-9a-f-]+$/u
 
 function ownerRecordPath(stateDir: string): string {
   return join(stateDir, OWNER_RECORD_FILE)
@@ -65,9 +65,9 @@ async function makeOwnedStateDirectory(stateDir: string): Promise<void> {
 
 /** The recorded owner of `stateDir`, or undefined when none is recorded; an unreadable or malformed record throws. */
 async function readStateOwner(stateDir: string): Promise<OwnerRecord | undefined> {
-  const staged = STAGING_NAME.exec(basename(stateDir))
-  if (staged?.[1] !== undefined && staged[2] !== undefined) {
-    return { pid: Number(staged[1]), startTime: staged[2] }
+  const staged = STAGING_NAME.exec(basename(stateDir))?.groups
+  if (staged?.pid !== undefined && staged.startTime !== undefined) {
+    return { pid: Number(staged.pid), startTime: staged.startTime }
   }
   const path = ownerRecordPath(stateDir)
   const text = await readBoundedStateFile(path, MAX_OWNER_RECORD_BYTES)

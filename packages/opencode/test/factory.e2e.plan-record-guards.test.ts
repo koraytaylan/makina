@@ -89,17 +89,24 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
     expect(refusal).toContain(expected)
     expect(refusal).toContain("preserving user work and the unlanded plan branch")
     expect(checkpoint.failureReason).toContain(expected)
-    if (kind === "user plan edit") {
-      expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
-        "User edit: preserve me.\n",
-      )
+    const preserved: Record<string, () => Promise<void>> = {
+      "user plan edit": async () => {
+        expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
+          "User edit: preserve me.\n",
+        )
+      },
+      "advanced base": async () => {
+        expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
+      },
+      "switched branch": async () => {
+        expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
+      },
     }
-    if (kind === "advanced base") {
-      expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
+    const checkPreserved = preserved[kind]
+    if (!checkPreserved) {
+      throw new Error(`unknown landing-base case ${kind}`)
     }
-    if (kind === "switched branch") {
-      expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
-    }
+    await checkPreserved()
     expect(checkpoint.phase).toBe("failed")
     expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
     expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)

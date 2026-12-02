@@ -11,11 +11,11 @@ import { scratchDirectories } from "./execution.ts"
 const TIMED_OUT_PROBE_TEST_MS = 30_000
 
 /** The rejection of a probe whose outcome is unknown: the host ended it or could not start it. */
-const UNKNOWN_PROBE_REJECTION = /did not run to its own exit/
+const UNKNOWN_PROBE_REJECTION = /did not run to its own exit/u
 
 /** The rejection of a probe the host could not start: its build directory cannot be created. */
 const UNSTARTABLE_PROBE_REJECTION =
-  /^rejected: the sandbox probe in .* could not start, so this host's sandbox support is unknown: .*ENOTDIR/
+  /^rejected: the sandbox probe in .* could not start, so this host's sandbox support is unknown: .*ENOTDIR/u
 
 const scratch = scratchDirectories("makina-role-probe-")
 

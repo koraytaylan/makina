@@ -12,6 +12,10 @@ import {
 /** How an implementation role's packet opens, whether a developer or an architect owns the task. */
 const IMPLEMENTATION_PACKETS = ["You are the factory developer", "You are the task architect"]
 
+const settledEnvironment = (): Promise<void> => Promise.resolve()
+
+const settledWait = (): Promise<unknown> => Promise.resolve(undefined)
+
 export class CommandSessions {
   /** The fixture root of the test that created this session. */
   private readonly currentRoot: () => string
@@ -125,9 +129,7 @@ export class CommandSessions {
     return Promise.resolve(undefined)
   }
 
-  environment(): Promise<void> {
-    return Promise.resolve()
-  }
+  environment = settledEnvironment
 
   remove({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<void> {
     if (!sessionID.startsWith("anchor-")) {
@@ -205,9 +207,7 @@ export class CommandSessions {
     return Promise.resolve('{"verdict":"ACCEPT","findings":[]}')
   }
 
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
-  }
+  wait = settledWait
   context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
   }

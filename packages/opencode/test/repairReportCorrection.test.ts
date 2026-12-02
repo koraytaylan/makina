@@ -234,6 +234,7 @@ test("a blocked status is corrected to FAILED, so the repair takes another archi
     status: "blocked",
   }
   let turns = 0
+  const correctionPrompts: string[] = []
   h.setWorker((role, text) => {
     if (role === "reviewer") {
       return Promise.resolve(ACCEPT_REPAIR)
@@ -243,7 +244,7 @@ test("a blocked status is corrected to FAILED, so the repair takes another archi
       return Promise.resolve(JSON.stringify(blocked))
     }
     if (turns === 2) {
-      expect(text).toContain("write any other status, such as blocked or partial, as FAILED")
+      correctionPrompts.push(text)
       return Promise.resolve(JSON.stringify({ ...blocked, status: "FAILED" }))
     }
     return Promise.resolve(completeReport("Recovered baseline"))
@@ -251,6 +252,9 @@ test("a blocked status is corrected to FAILED, so the repair takes another archi
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(true)
+  expect(correctionPrompts).toEqual([
+    expect.stringContaining("write any other status, such as blocked or partial, as FAILED"),
+  ])
   // The blocked pass, its format correction, then the fresh architect's completion.
   const BlockedThenCorrectedThenFresh = 3
   expect(turns).toBe(BlockedThenCorrectedThenFresh)

@@ -91,7 +91,9 @@ test("a clear issued during a slow start proceeds once the start fails inside th
   const clearing = api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId }) ?? Promise.resolve()
   await delay(WINDOW_MS)
   fail(new Error("refused: role process exited before its identity was recorded"))
-  await within(clearing, "clear after the start failed", PROMPT_BOUND_MS)
+  await expect(
+    within(clearing, "clear after the start failed", PROMPT_BOUND_MS),
+  ).resolves.toBeUndefined()
 })
 
 test("a turn prompted right after an idle exit, before the restart launches, is cancelled by an interrupt and a removal without waiting out the restart", async () => {

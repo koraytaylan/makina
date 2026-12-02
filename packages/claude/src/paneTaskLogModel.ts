@@ -27,10 +27,10 @@ const REQUEST_FIELD_COUNT = 4
 const DIGEST_LENGTH = 64
 
 /** A digest is the SHA-256 of the log's lines, in lowercase hex. */
-const DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${DIGEST_LENGTH}}$`)
+const DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${DIGEST_LENGTH}}$`, "u")
 
 /** A request's line index: a whole number spelled without a sign or leading zero. */
-const START_PATTERN = /^(0|[1-9]\d*)$/
+const START_PATTERN = /^(?:0|[1-9]\d*)$/u
 
 /** A page's fields, exactly. */
 const PAGE_KEYS = ["digest", "total", "start", "lines"] as const

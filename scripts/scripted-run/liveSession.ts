@@ -25,7 +25,7 @@ const COMMITTER_DATE_KEY = "GIT_COMMITTER_DATE"
 const MODEL_URL_KEY = "ANTHROPIC_BASE_URL"
 const PLUGIN_DIRECTORIES_KEY = "CLAUDE_CODE_PLUGIN_DIRS"
 const NO_BREAK_SPACE = "\u00a0"
-const PROMPT_LINE = /^❯ *(Try ".*)?$/mu
+const PROMPT_LINE = /^❯ *(?:Try ".*)?$/mu
 const TRUST_QUESTION = "trust this folder"
 
 /** What one live session runs against. */

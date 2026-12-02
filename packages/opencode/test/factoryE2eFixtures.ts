@@ -27,15 +27,16 @@ export const checkpointModule = await import("@makina/core/checkpoint.ts")
 
 export const checkpointLockModule = await import("@makina/core/checkpointLock.ts")
 
-export const TASK_HEADING_PATTERN = /# Task (010\d-\S+)/u
+export const TASK_HEADING_PATTERN = /# Task (?<task>010\d-\S+)/u
 
-export const CHECKOUT_PATTERN = /checkout: (\S+)/u
+export const CHECKOUT_PATTERN = /checkout: (?<checkout>\S+)/u
 
-export const TASK_WORKTREE_PATTERN = /task worktree: (\S+)/u
+export const TASK_WORKTREE_PATTERN = /task worktree: (?<worktree>\S+)/u
 
 export const CHECKOUT_PUNCTUATION = /\.$/u
 
-export const REVIEW_CHECKOUT = /review checkout pinned to the reviewed plan branch: (\S+)/u
+export const REVIEW_CHECKOUT =
+  /review checkout pinned to the reviewed plan branch: (?<checkout>\S+)/u
 
 /** Any chat milestone that announces how many approved gates are about to run. */
 export const GATE_COUNT_ANNOUNCEMENT = /running \d+ approved/u
@@ -87,21 +88,21 @@ export const WHITESPACE_CHECK = {
   scope: "task" as const,
 }
 
-export const INTEGRATION_SCOPE_ID = /Scope: ([a-f0-9]{64});/u
+export const INTEGRATION_SCOPE_ID = /Scope: (?<id>[a-f0-9]{64});/u
 
-export const REVIEW_ID_PATTERN = /"review_id":"([a-f0-9]{64})"/u
+export const REVIEW_ID_PATTERN = /"review_id":"(?<id>[a-f0-9]{64})"/u
 
 export const INTEGRATION_REVIEW_SESSIONS_AFTER_REJECTION = 3
 
 export const BOUNDED_REVIEW_PREFIX = "You are the integration reviewer for a host-partitioned"
 
-export const BOUNDED_BATCH_NUMBER = /; batch (\d+)\/(\d+);/u
+export const BOUNDED_BATCH_NUMBER = /; batch (?<batch>\d+)\/(?<total>\d+);/u
 
-export const EXHAUSTIVE_BATCHES = /; (\d+) exhaustive batches;/u
+export const EXHAUSTIVE_BATCHES = /; (?<count>\d+) exhaustive batches;/u
 
-export const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (.+?manifest\.json)/u
+export const FIX_EVIDENCE_MANIFEST = /preserved losslessly in (?<path>.+?manifest\.json)/u
 
-export const AUTHORIZATION_PATH = /append one entry to the authorization record at (\S+)/u
+export const AUTHORIZATION_PATH = /append one entry to the authorization record at (?<path>\S+)/u
 
 /** A host "Task <id> failed" milestone, after any activity banner line. */
 export const TASK_FAILED_MILESTONE = /(?:^|\n)Task \S+ failed: /u

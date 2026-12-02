@@ -3,7 +3,7 @@ import { ConfigEditError } from "./configEditValues.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 
 /** Splits text into lines, capturing each `\n` or `\r\n` ending between them. */
-const LINE_ENDING = /(\r?\n)/u
+const LINE_ENDING = /(?<ending>\r?\n)/u
 
 /**
  * The index of the first TOML table header at or after `from`, or

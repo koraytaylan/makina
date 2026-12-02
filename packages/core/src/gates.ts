@@ -10,7 +10,7 @@ import { reusableProof, verifiedGate } from "./verifiedGate.ts"
 /** The shortest interval between two live output events of one command. */
 const LIVE_OUTPUT_INTERVAL_MS = 1000
 /** A line break of the output stream, LF or CRLF. */
-const LINE_BREAK = /\r?\n/
+const LINE_BREAK = /\r?\n/u
 /** The longest live output line a progress event carries. */
 const LIVE_OUTPUT_LINE_CHARACTERS = 160
 

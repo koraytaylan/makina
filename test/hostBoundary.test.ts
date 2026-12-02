@@ -49,12 +49,12 @@ const ENTRY_EXPORT = "."
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u
 /** The `--traceResolution` lines opening and closing one resolution, `--listFiles` paths and errors. */
 const TRACE_KEPT_LINES = "^(========|/)|error TS"
-/** The containing file is the second capture. */
+/** The containing file is the `container` capture. */
 const TRACE_OPENED =
-  /^======== Resolving (?:module|type reference directive) '(.+?)'(?: from|, containing file) '(.+?)'/u
-/** The resolved file, when one was found, is the second capture. */
+  /^======== Resolving (?:module|type reference directive) '(?<module>.+?)'(?: from|, containing file) '(?<container>.+?)'/u
+/** The resolved file, when one was found, is the `resolved` capture. */
 const TRACE_CLOSED =
-  /^======== (?:Module name|Type reference directive) '(.+?)' was (?:successfully resolved to '(.+?)'|not resolved)/u
+  /^======== (?:Module name|Type reference directive) '(?<module>.+?)' was (?:successfully resolved to '(?<resolved>.+?)'|not resolved)/u
 /** Silences every diagnostic in a module, which the resolution check must see through. */
 const NO_CHECK = "// @ts-nocheck"
 
@@ -133,8 +133,10 @@ function traceResolutions(lines: string[]): Resolution[] {
   const resolutions: Resolution[] = []
   let from: string | undefined
   for (const line of lines) {
-    const [, , opener] = TRACE_OPENED.exec(line) ?? []
-    const [, name, resolved] = TRACE_CLOSED.exec(line) ?? []
+    const opener = TRACE_OPENED.exec(line)?.groups?.container
+    const closed = TRACE_CLOSED.exec(line)?.groups
+    const name = closed?.module
+    const resolved = closed?.resolved
     if (opener !== undefined) {
       from = opener
     } else if (name !== undefined && from !== undefined) {

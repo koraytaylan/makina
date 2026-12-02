@@ -247,7 +247,7 @@ function sharedGitStateChanges(
         return [branch]
       }),
   )
-  const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort()
+  const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort(compareCodeUnits)
   const changes = names
     .filter(
       (name) =>

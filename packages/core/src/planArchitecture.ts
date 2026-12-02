@@ -2,7 +2,7 @@ import { lineBreakPattern } from "./patterns.ts"
 import { PLAN_ARCHITECTURE_DOCUMENT } from "./planPaths.ts"
 import type { Task } from "./types.ts"
 
-const INVARIANT_ROW_PATTERN = /^\|\s*(INV-\d+)\s*\|/gmu
+const INVARIANT_ROW_PATTERN = /^\|\s*(?<id>INV-\d+)\s*\|/gmu
 const INVARIANT_REFERENCE_PATTERN = /INV-\d+/gu
 /** A fence opener: its marker character and run length decide which line may close it. */
 const FENCE_OPEN_PATTERN = /^[ \t]*(?<marker>`{3,}|~{3,})/u

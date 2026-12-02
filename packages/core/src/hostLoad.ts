@@ -44,7 +44,7 @@ const SCALE_STEP = 2
 /** The whitespace between the fields of a `/proc/loadavg` line. */
 const WHITESPACE = /\s+/u
 /** The key and the value of one `/proc/meminfo` line. */
-const MEMINFO_LINE = /^([A-Za-z_()]+):\s+(\d+)/u
+const MEMINFO_LINE = /^(?<key>[A-Za-z_()]+):\s+(?<value>\d+)/u
 
 /** The load averages of one `/proc/loadavg` line. */
 function parseLoadavg(text: string): { load1: number; load5: number } | undefined {
@@ -61,9 +61,9 @@ function parseLoadavg(text: string): { load1: number; load5: number } | undefine
 function meminfoValues(text: string): Map<string, number> {
   const values = new Map<string, number>()
   for (const line of text.split("\n")) {
-    const match = MEMINFO_LINE.exec(line)
-    if (match) {
-      values.set(match[1], Number(match[2]))
+    const fields = MEMINFO_LINE.exec(line)?.groups
+    if (fields?.key !== undefined && fields.value !== undefined) {
+      values.set(fields.key, Number(fields.value))
     }
   }
   return values

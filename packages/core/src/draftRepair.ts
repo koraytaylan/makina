@@ -22,7 +22,7 @@ import { forEachSequentially } from "./sequential.ts"
 
 /** `planning:<branch-slug>/<plan-reference>`; the plan reference stops at the first delimiter. */
 const DRAFT_REFERENCE_PATTERN =
-  /(?:^|[\s,;(])planning:([A-Za-z0-9][A-Za-z0-9._-]*)\/([^\s,;()[\]{}<>"'`]+)/gu
+  /(?:^|[\s,;(])planning:(?<branch>[A-Za-z0-9][A-Za-z0-9._-]*)\/(?<plan>[^\s,;()[\]{}<>"'`]+)/gu
 
 /** Longest list of out-of-batch paths a refusal names. */
 const MAX_REPORTED_PATHS = 8

@@ -42,6 +42,19 @@ const CORE_COMMAND_NAMES = [
   STOP_PLAN_COMMAND_TEXT.name,
 ]
 
+/** Each tool's name with the permission it declares; a tool that declares none is left out. */
+function declaredPermissions(
+  definitions: Iterable<MakinaTool>,
+): { name: string; permission: string }[] {
+  const declared: { name: string; permission: string }[] = []
+  for (const { name, permission } of definitions) {
+    if (permission !== undefined) {
+      declared.push({ name, permission })
+    }
+  }
+  return declared
+}
+
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
   return {
     name,
@@ -138,12 +151,9 @@ test("the core registers every tool before every command, and each keyed tool is
       true,
     )
     const permissions: readonly string[] = Object.values(MAKINA_PERMISSIONS)
-    for (const definition of tools.values()) {
-      const permission: string | undefined = definition.permission
-      if (permission !== undefined) {
-        expect(permissions).toContain(permission)
-        expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
-      }
+    for (const { name, permission } of declaredPermissions(tools.values())) {
+      expect(permissions).toContain(permission)
+      expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${name}`)
     }
   } finally {
     await unload()
@@ -168,11 +178,8 @@ test("the engine serves the core tools, including verify, and lists every core c
       "validate_plan",
       "verify",
     ])
-    for (const definition of parts.tools()) {
-      const permission: string | undefined = definition.permission
-      if (permission !== undefined) {
-        expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
-      }
+    for (const { name, permission } of declaredPermissions(parts.tools())) {
+      expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${name}`)
     }
     expect(parts.commands.list().map((entry) => entry.name)).toEqual(CORE_COMMAND_NAMES)
     for (const entry of parts.commands.list()) {

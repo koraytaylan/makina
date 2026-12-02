@@ -45,13 +45,14 @@ interface PlanNumberSpan {
 
 /** `9 and onwards`, `9+`, `9 onward`: a span open at the top. */
 const OPEN_PLAN_NUMBER_SPAN =
-  /(?<![\w.-])(\d{1,4})(?:\s*\+|\s+(?:and|&)\s+(?:onwards?|later|up|beyond|above|higher)\b|\s+onwards?\b)/gu
+  /(?<![\w.-])(?<from>\d{1,4})(?:\s*\+|\s+(?:and|&)\s+(?:onwards?|later|up|beyond|above|higher)\b|\s+onwards?\b)/gu
 /** `from 9`, `from plan 9`: the same open span, spelled as a start point. */
-const FROM_PLAN_NUMBER = /\bfrom\s+(?:plans?\s+)?(\d{1,4})\b/gu
+const FROM_PLAN_NUMBER = /\bfrom\s+(?:plans?\s+)?(?<from>\d{1,4})\b/gu
 /** `plans 9-12`, `plan 9 to 12`: a bounded span; the plan keyword keeps dates out. */
-const BOUNDED_PLAN_NUMBERS = /\bplans?\s+(\d{1,4})\s*(?:-|–|—|to|through|\.\.)\s*(\d{1,4})\b/gu
+const BOUNDED_PLAN_NUMBERS =
+  /\bplans?\s+(?<from>\d{1,4})\s*(?:-|–|—|to|through|\.\.)\s*(?<to>\d{1,4})\b/gu
 /** `plan 9`, `plans 9`: one plan number. */
-const SINGLE_PLAN_NUMBER = /\bplans?\s+(\d{1,4})\b/gu
+const SINGLE_PLAN_NUMBER = /\bplans?\s+(?<number>\d{1,4})\b/gu
 
 /**
  * The numeric plan spans a free-text repair request names. Dates, slugs and

@@ -32,6 +32,7 @@ test("the reviewer validates real repaired records, not just the developer's com
 test("review findings return to a fresh architect with the accumulated evidence", async () => {
   const h = await fixture()
   let reviews = 0
+  const architectPromptsAfterReview: string[] = []
   h.setWorker((role, text) => {
     if (role === "reviewer") {
       const first = reviews === 0
@@ -45,12 +46,16 @@ test("review findings return to a fresh architect with the accumulated evidence"
       return Promise.resolve(choice)
     }
     if (reviews > 0) {
-      expect(text).toContain("Recover the stale baseline")
+      architectPromptsAfterReview.push(text)
     }
     return Promise.resolve(completeReport("Repaired the original refusal"))
   })
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(architectPromptsAfterReview.length).toBeGreaterThan(0)
+  for (const prompt of architectPromptsAfterReview) {
+    expect(prompt).toContain("Recover the stale baseline")
+  }
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",
@@ -61,14 +66,10 @@ test("review findings return to a fresh architect with the accumulated evidence"
 
 test("a rejected architect review guides a fresh repair architect and independent review", async () => {
   const h = await fixture()
-  let architect = false
+  const architectPrompts: string[] = []
   h.setWorker((role, text) => {
     if (role === "architect") {
-      if (architect) {
-        expect(text).toContain("Original refusal remains")
-      }
-      architect = true
-      expect(text).toContain("perform the repair yourself")
+      architectPrompts.push(text)
     }
     let choice2: string
     if (role === "reviewer") {
@@ -80,6 +81,13 @@ test("a rejected architect review guides a fresh repair architect and independen
   })
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(architectPrompts.length).toBeGreaterThan(1)
+  for (const prompt of architectPrompts) {
+    expect(prompt).toContain("perform the repair yourself")
+  }
+  for (const prompt of architectPrompts.slice(1)) {
+    expect(prompt).toContain("Original refusal remains")
+  }
   const roles = h.create.mock.calls.map(([input]) => input?.title)
   expect(roles.slice(-2)).toEqual([
     "Architect: Makina repair · test/main#high",
@@ -157,9 +165,10 @@ test.each(["bare", "fenced", "prose wrapped", "negative test"])(
 test("prose-wrapped architect completion reaches a real independent reviewer within one repair pass", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
+  const reviewerPrompts: string[] = []
   h.setWorker((role, text) => {
     if (role === "reviewer") {
-      expect(text).toEndWith("never edit, commit, recover lifecycle state, or spawn agents.")
+      reviewerPrompts.push(text)
       return Promise.resolve(`Review complete.\n\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``)
     }
     return Promise.resolve(
@@ -168,6 +177,10 @@ test("prose-wrapped architect completion reaches a real independent reviewer wit
   })
   await h.invoke("repair plan 4 and onwards")
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(reviewerPrompts.length).toBeGreaterThan(0)
+  for (const prompt of reviewerPrompts) {
+    expect(prompt).toEndWith("never edit, commit, recover lifecycle state, or spawn agents.")
+  }
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Architect: Makina repair · test/main#high",
     "Architect review: Makina repair · test/main#high",

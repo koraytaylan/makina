@@ -159,11 +159,11 @@ describe("empty frontmatter blocks", () => {
 })
 
 describe("plan-level frontmatter (PLAN.md)", () => {
-  const PlanDoc = (frontmatter: string): string => `---\n${frontmatter}\n---\n# scope\n`
+  const planDocument = (frontmatter: string): string => `---\n${frontmatter}\n---\n# scope\n`
 
   test("reads depends_on and status from PLAN.md frontmatter", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")], {
-      plan: PlanDoc("objective: build a thing\ndepends_on: [0001-base]\nstatus: completed"),
+      plan: planDocument("objective: build a thing\ndepends_on: [0001-base]\nstatus: completed"),
     })
     const plan = await loadPlan(planDir)
     expect(plan.dependsOn).toEqual(["0001-base"])
@@ -179,11 +179,11 @@ describe("plan-level frontmatter (PLAN.md)", () => {
 
   test("refuses a malformed plan status and a non-list depends_on", async () => {
     const badStatus = await makePlan([TASK("0101-a.md", "a")], {
-      plan: PlanDoc("status: whenever"),
+      plan: planDocument("status: whenever"),
     })
     await expect(loadPlan(badStatus)).rejects.toThrow(STATUS_ENUM_ISSUE)
     const badDeps = await makePlan([TASK("0101-a.md", "a")], {
-      plan: PlanDoc("depends_on: 3"),
+      plan: planDocument("depends_on: 3"),
     })
     await expect(loadPlan(badDeps)).rejects.toThrow(DEPENDS_ON_LIST_ISSUE)
   })

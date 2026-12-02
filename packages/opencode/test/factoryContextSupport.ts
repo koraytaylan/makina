@@ -62,7 +62,7 @@ export function parseWord(text: string): string | null {
 
 /** A lone UTF-16 surrogate: a high half not followed by a low half, or a low half not preceded by a high half. */
 export const LONE_SURROGATE =
-  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u
 
 /** A tracked-session dependency whose host interrupt confirms or rejects every finish. */
 export function finishDeps(confirm: boolean) {

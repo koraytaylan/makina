@@ -47,9 +47,9 @@ const REPORT_HEADING = /^Makina factory report for [^\n]*:\n/u
 /** The product's name opening a line the mod already prefixes with it. */
 const PRODUCT_OPENING = /^Makina (?:factory )?/u
 /** A count and the word the core spells with `(s)`, as `2/3 task(s)` or `1 round(s)`. */
-const COUNTED_WORD = /(\d+)(?:\/(\d+))? (\w+)\(s\)/gu
+const COUNTED_WORD = /(?<count>\d+)(?:\/(?<total>\d+))? (?<word>\w+)\(s\)/gu
 /** A word spelled with `(s)` and no count, which names several. */
-const UNCOUNTED_WORD = /(\w+)\(s\)/gu
+const UNCOUNTED_WORD = /(?<word>\w+)\(s\)/gu
 
 /** One counted word without its `(s)`; of `2/3 task(s)`, the total is what the word counts. */
 function plainCount(_: string, count: string, total: string | undefined, word: string): string {
@@ -65,7 +65,7 @@ function readableSummary(text: string): string {
     .replace(REPORT_HEADING, "")
     .replace(PRODUCT_OPENING, "")
     .replace(COUNTED_WORD, plainCount)
-    .replace(UNCOUNTED_WORD, "$1s")
+    .replace(UNCOUNTED_WORD, "$<word>s")
 }
 
 /**

@@ -51,9 +51,10 @@ function stepPastAbsent(step: WalkStep, symlinkTarget: string | undefined): Walk
  */
 function canonicalPathSync(path: string): string {
   let step = startWalk(path)
-  for (;;) {
+  let resolved: string | undefined
+  while (resolved === undefined) {
     try {
-      return join(realpathSync(step.path), ...step.missing)
+      resolved = join(realpathSync(step.path), ...step.missing)
     } catch (error) {
       if (!walksPast(step, error)) {
         throw error
@@ -66,6 +67,7 @@ function canonicalPathSync(path: string): string {
       step = stepPastAbsent(step, target)
     }
   }
+  return resolved
 }
 
 /**

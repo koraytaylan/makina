@@ -12,6 +12,9 @@ import { TASK_HEADING_PATTERN } from "./factoryE2eFixtures.ts"
 import { integrationDispatch } from "./factoryE2eScripts.ts"
 
 /** Scripted `SessionApi` with prompt dispatch: the answers a fake conversation gives. */
+const settledWait = (_input: { [SESSION_ID_FIELD]: string }): Promise<unknown> =>
+  Promise.resolve(undefined)
+
 export class FakeApi extends FakeApiCore {
   private failureDelegate(
     prompt: string,
@@ -96,7 +99,7 @@ export class FakeApi extends FakeApiCore {
       session.prompts.push(text)
       session.turns.push({ role: "user", text })
       const { kind, handler } = this.dispatch(session, text)
-      const task = TASK_HEADING_PATTERN.exec(text)?.[1] ?? session.lastTask
+      const task = TASK_HEADING_PATTERN.exec(text)?.groups?.task ?? session.lastTask
       if (!text.startsWith("Your reply was not a valid verdict")) {
         session.lastKind = kind
         session.lastTask = task
@@ -122,9 +125,7 @@ export class FakeApi extends FakeApiCore {
     }
   }
 
-  wait(_input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    return Promise.resolve(undefined)
-  }
+  wait = settledWait
 
   context(input: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     const session = this.sessions.get(input.sessionID)

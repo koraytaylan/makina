@@ -23,6 +23,9 @@ import {
 } from "./recoverFixture.ts"
 import { required } from "./required.ts"
 
+/** The refusal a kind must name; every other kind only has to refuse. */
+const SPECIFIC_REFUSALS: Readonly<Partial<Record<string, RegExp>>> = { conflict: CONFLICT_REFUSAL }
+
 setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)
 afterEach(() => removeFixtures(recoveryDirectories.splice(0)))
 
@@ -59,11 +62,7 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
     const head = await revParse(h.path, "HEAD")
     const taskHead = await revParse(h.taskPath, "HEAD")
     const refusal = recoverFactoryRun(h.root, "4")
-    if (kind === "conflict") {
-      await expect(refusal).rejects.toThrow(CONFLICT_REFUSAL)
-    } else {
-      await expect(refusal).rejects.toThrow()
-    }
+    await expect(refusal).rejects.toThrow(SPECIFIC_REFUSALS[kind])
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
     expect(await revParse(h.path, "HEAD")).toBe(head)
     expect(await revParse(h.taskPath, "HEAD")).toBe(taskHead)

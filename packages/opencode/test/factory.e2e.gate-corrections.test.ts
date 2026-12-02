@@ -90,6 +90,7 @@ test(
 test(
   "the host gate sweep reuses the developer's own passing sweep of the identical checkout",
   async () => {
+    const developerSweeps: boolean[] = []
     const h = await harness("developer-proof-reuse", "bun run checks/verify-mathmod.ts", {
       develop: async ({ task, prompt }) => {
         const reply = await devWork(prompt)
@@ -104,13 +105,15 @@ test(
               rejectCheckoutChanges: true,
             },
           )
-          expect(results.every((result) => result.passed)).toBe(true)
+          developerSweeps.push(results.every((result) => result.passed))
         }
         return reply
       },
       review: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
+    expect(developerSweeps.length).toBeGreaterThan(0)
+    expect(developerSweeps.every(Boolean)).toBe(true)
     expect(h.logs).toContainEqual(
       expect.stringContaining("gate 'unit': reused host proof for identical inputs"),
     )

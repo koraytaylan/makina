@@ -66,18 +66,14 @@ test(
     expect(
       h.api.created.some((role) => String(role.title).startsWith("Reviewer: integration review")),
     ).toBe(false)
-    for (const role of h.api.created) {
-      const title = String(role.title)
-      if (title.startsWith("Architect:")) {
-        expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
-      } else {
-        expect(role.permissions).toContainEqual({
-          action: "shell",
-          resource: "*",
-          effect: "deny",
-        })
-        expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
-      }
+    const isArchitect = (role: { title?: unknown }): boolean =>
+      String(role.title).startsWith("Architect:")
+    for (const role of h.api.created.filter(isArchitect)) {
+      expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
+    }
+    for (const role of h.api.created.filter((candidate) => !isArchitect(candidate))) {
+      expect(role.permissions).toContainEqual({ action: "shell", resource: "*", effect: "deny" })
+      expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
   },

@@ -50,7 +50,7 @@ export function blockTask0101(blocker: () => string): ScriptHandler {
 
 /** Append the amendment architect's own entry to the authorization record a packet names. */
 export async function recordAmendmentAuthorization(prompt: string): Promise<void> {
-  const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+  const path = AUTHORIZATION_PATH.exec(prompt)?.groups?.path
   if (!path) {
     throw new Error("amendment packet did not name the authorization record")
   }
@@ -63,7 +63,7 @@ export async function recordAmendmentAuthorization(prompt: string): Promise<void
 
 /** The task criterion file beside the authorization record a packet names. */
 export function criterionFileOf(prompt: string): string {
-  const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+  const path = AUTHORIZATION_PATH.exec(prompt)?.groups?.path
   if (!path) {
     throw new Error("amendment packet did not name the authorization record")
   }

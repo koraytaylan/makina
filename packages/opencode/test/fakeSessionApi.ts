@@ -2,6 +2,16 @@ import type { SessionInfo, TranscriptMessage } from "@makina/core/sessionShapes.
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/modelGrammar.ts"
 
+const unexpectedCreate = (): Promise<{ id: string }> =>
+  Promise.reject(new Error("unexpected create"))
+
+const unexpectedRemove = (): Promise<void> => Promise.reject(new Error("unexpected remove"))
+
+const parentSession = (): Promise<SessionInfo> =>
+  Promise.resolve({ id: "parent", directory: undefined, model: undefined })
+
+const settledWait = (): Promise<unknown> => Promise.resolve(undefined)
+
 export const conversation = (messages: [string, string][]): TranscriptMessage[] =>
   messages.map(([type, text], index) => ({
     type,
@@ -17,17 +27,11 @@ export class Fake implements SessionApi {
   prompts: Record<string, unknown>[] = []
   failNext = 0
 
-  create(): Promise<{ id: string }> {
-    return Promise.reject(new Error("unexpected create"))
-  }
+  create = unexpectedCreate
 
-  remove(): Promise<void> {
-    return Promise.reject(new Error("unexpected remove"))
-  }
+  remove = unexpectedRemove
 
-  get(): Promise<SessionInfo> {
-    return Promise.resolve({ id: "parent", directory: undefined, model: undefined })
-  }
+  get = parentSession
 
   prompt(input: Record<string, unknown>): Promise<unknown> {
     this.prompts.push(input)
@@ -42,9 +46,7 @@ export class Fake implements SessionApi {
     return Promise.resolve({})
   }
 
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
-  }
+  wait = settledWait
 
   context(): Promise<readonly TranscriptMessage[]> {
     return Promise.resolve(conversation(this.turns))

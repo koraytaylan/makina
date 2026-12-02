@@ -31,12 +31,12 @@ class FakeRoleProcess implements RoleProcess {
   private closing = false
   /** Pending turn waits; each returns whether it has settled and so can leave the list. */
   private waiters: (() => boolean)[] = []
-  private resolveExit: (event: ExitEvent) => void = () => undefined
+  private readonly resolveExit: (event: ExitEvent) => void
 
   constructor() {
-    this.exited = new Promise((resolve) => {
-      this.resolveExit = resolve
-    })
+    const { promise, resolve } = Promise.withResolvers<ExitEvent>()
+    this.exited = promise
+    this.resolveExit = resolve
   }
 
   /** Like the real process, a start whose signal is aborted, or aborts while it waits, rejects with the abort's reason. */

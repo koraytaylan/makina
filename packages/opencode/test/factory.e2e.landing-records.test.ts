@@ -161,6 +161,7 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
 test("failed sessions are stopped and retained while retry budgets reset and the architect keeps the task", async () => {
   const state = { broken: true }
   const isBroken = (): boolean => state.broken
+  const briefings: string[] = []
   const h = await harness(
     "developer-error",
     "true",
@@ -169,15 +170,15 @@ test("failed sessions are stopped and retained while retry budgets reset and the
         if (isBroken()) {
           throw new Error("model unavailable")
         }
-        if (prompt.includes("# Task 0101-add-math-functions")) {
-          expect(prompt).toContain("model unavailable")
-          expect(prompt).toContain("architect model unavailable")
-        }
+
         return devWork(prompt)
       },
       takeover: ({ prompt }) => {
         if (isBroken()) {
           throw new Error("architect model unavailable")
+        }
+        if (prompt.includes("# Task 0101-add-math-functions")) {
+          briefings.push(prompt)
         }
         return devWork(prompt)
       },
@@ -191,6 +192,11 @@ test("failed sessions are stopped and retained while retry budgets reset and the
   expect(h.api.interrupted).toHaveLength(h.api.created.length)
   state.broken = false
   expect(await h.run()).toStartWith("completed:")
+  expect(briefings.length).toBeGreaterThan(0)
+  for (const briefing of briefings) {
+    expect(briefing).toContain("model unavailable")
+    expect(briefing).toContain("architect model unavailable")
+  }
   expect(h.api.interrupted).toHaveLength(h.api.created.length)
   const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
     "add-math-functions"

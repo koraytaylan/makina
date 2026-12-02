@@ -61,16 +61,17 @@ function finishedTurnApi(finish: string | undefined): Fake {
   return api
 }
 
-test.each(["length", "content-filter"])(
+/** The error class each provider finish reason surfaces as. */
+const FINISH_ERRORS = { length: SessionTurnError, "content-filter": SessionContentFilterError }
+
+test.each(["length", "content-filter"] as const)(
   "a reply that ended with finish=%s surfaces the provider reason without retrying",
   async (finish) => {
     const api = finishedTurnApi(finish)
     const turn = promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })
     await expect(turn).rejects.toBeInstanceOf(SessionTurnError)
     await expect(turn).rejects.toThrow(`assistant reply ended with finish=${finish}`)
-    if (finish === "content-filter") {
-      await expect(turn).rejects.toBeInstanceOf(SessionContentFilterError)
-    }
+    await expect(turn).rejects.toBeInstanceOf(FINISH_ERRORS[finish])
     expect(api.prompts).toHaveLength(1)
   },
 )

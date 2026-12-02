@@ -18,7 +18,7 @@ import { signal } from "./planningApiState.ts"
 const TEST_TIMEOUT_MS = 30_000
 /** The complete refusal for a factory.toml-pinned planning model the host catalog does not offer. */
 const UNAVAILABLE_PLANNING_MODEL =
-  /^refused: factory\.toml models\.(architect|reviewer) = "[^"]+" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own$/u
+  /^refused: factory\.toml models\.(?:architect|reviewer) = "[^"]+" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own$/u
 const roots: string[] = []
 const planners: Planning[] = []
 const briefs: PlanBrief[] = [

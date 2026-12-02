@@ -171,43 +171,38 @@ test("a timed wait, a sleep and a process of another unit are never deadlocked",
   }
 })
 
+const createChild = (): Promise<{ id: string }> => Promise.resolve({ id: "child" })
+
+const settled = (): Promise<void> => Promise.resolve()
+
 /** A host whose role session waits until the role's deadlocked command is gone, then replies. */
 class DeadlockedRole extends Fake {
   directory = "/parent"
   variables: Record<string, string> = {}
   ended: Promise<void> = Promise.resolve()
 
-  override create(): Promise<{ id: string }> {
-    return Promise.resolve({ id: "child" })
-  }
+  override create = createChild
 
   move(input: { directory: string }): Promise<void> {
     this.directory = input.directory
     return Promise.resolve()
   }
 
-  override get(): Promise<SessionInfo> {
-    return Promise.resolve({ id: "child", directory: this.directory, model: undefined })
-  }
+  override get = (): Promise<SessionInfo> =>
+    Promise.resolve({ id: "child", directory: this.directory, model: undefined })
 
   environment(input: { variables: Record<string, string> }): Promise<void> {
     this.variables = input.variables
     return Promise.resolve()
   }
 
-  clearEnvironment(): Promise<void> {
-    return Promise.resolve()
-  }
+  clearEnvironment = settled
 
-  interrupt(): Promise<void> {
-    return Promise.resolve()
-  }
+  interrupt = settled
 
-  override remove(): Promise<void> {
-    return Promise.resolve()
-  }
+  override remove = settled
 
-  override async wait(): Promise<unknown> {
+  override wait = async (): Promise<unknown> => {
     await this.ended
     return undefined
   }

@@ -18,7 +18,7 @@ import {
   WIDE_WIDTH,
 } from "./dashboardWavesFixtures.ts"
 
-describe("timelineView", () => {
+describe("timelineView whole-plan geometry", () => {
   test("preserves whole-plan geometry and rows before grouping", () => {
     const inputs = [
       streamed("join", "B", ["short", "long"]),
@@ -60,7 +60,7 @@ describe("timelineView", () => {
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView single layout call", () => {
   test("uses one whole-plan layout call before partitioning", async () => {
     const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
     const signature =
@@ -68,7 +68,7 @@ describe("timelineView", () => {
     const DeclarationParts = 2
     expect(source.split(signature)).toHaveLength(DeclarationParts)
     const body = source.slice(source.indexOf(signature) + signature.length)
-    expect(body.match(/layoutTaskWaves\s*\(/g)).toEqual(["layoutTaskWaves("])
+    expect(body.match(/layoutTaskWaves\s*\(/gu)).toEqual(["layoutTaskWaves("])
     expect(body.trimStart().startsWith("const view = layoutTaskWaves(tasks, width)")).toBe(true)
     expect(body.indexOf("layoutTaskWaves(tasks, width)")).toBeLessThan(body.indexOf("new Map"))
     expect(body).toContain("[...view.waves.flat(), ...view.unresolved]")
@@ -77,7 +77,7 @@ describe("timelineView", () => {
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView group order", () => {
   test("orders verbatim groups with a collision-free fallback last", () => {
     const inputs = [
       streamed("a", "a"),
@@ -117,7 +117,7 @@ describe("timelineView", () => {
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView occurrence conservation", () => {
   test("conserves every resolved and unresolved occurrence", () => {
     const repeated = streamed("repeated", "repeat")
     const inputs = [
@@ -151,7 +151,7 @@ describe("timelineView", () => {
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView labels and empty output", () => {
   test("truncates named labels at 26 display columns", () => {
     const LabelLimit = 26
     const prefix = `${"😀".repeat((LabelLimit - 2) / 2)}x`
@@ -192,15 +192,14 @@ describe("timelineView", () => {
         const view = timelineView(inputs, width)
         expect(view.subtitle).toBe("Timeline — logical order, not elapsed time")
         expect(view.header).toBe(layoutTaskWaves(inputs, width).header)
-        if (view.mode === "compact") {
-          expect(view.header).toBe("")
-        }
+        // A compact view carries no header; a wide one may.
+        expect(view.mode === "compact" && view.header !== "").toBe(false)
       }
     }
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView determinism", () => {
   test("is deterministic without mutating inputs", () => {
     const inputs = [streamed("a", "B"), streamed("b", "a", ["a"]), task("c", ["b"])]
     const snapshot = structuredClone(inputs)
@@ -237,7 +236,7 @@ describe("timelineView", () => {
   })
 })
 
-describe("timelineView", () => {
+describe("timelineView input shapes", () => {
   test("accepts existing WaveTask and DashboardTask shapes without casts", () => {
     const existing: WaveTask = task("existing")
     const loaded: DashboardTask = {

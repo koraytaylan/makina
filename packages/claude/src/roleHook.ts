@@ -170,7 +170,7 @@ async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<Hoo
   const named = await protectedShellRefusal(command, {
     cwd: input.cwd,
     protectedPaths: file.protectedPaths,
-    checkout: file.confinement?.checkout,
+    checkout: file.confinement.checkout,
     environment: file.environment,
   })
   if (named !== undefined) {

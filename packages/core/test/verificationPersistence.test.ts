@@ -115,12 +115,13 @@ test("the proof cache evicts the least recently used proof, keeping frequently r
     })
   const halfway = MAX_CACHED_PROOFS / 2
   const indexes = Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index)
-  await forEachSequentially(indexes, async (index) => {
-    await prove(index)
-    if (index === halfway) {
-      expect((await prove(0)).reused).toBe(true)
-    }
-  })
+  const proveEach = (batch: number[]) =>
+    forEachSequentially(batch, async (index) => {
+      await prove(index)
+    })
+  await proveEach(indexes.slice(0, halfway + 1))
+  expect((await prove(0)).reused).toBe(true)
+  await proveEach(indexes.slice(halfway + 1))
   expect((await prove(0)).reused).toBe(true)
   // One more proof overflows the bound: the oldest proof never read again goes first.
   await prove(MAX_CACHED_PROOFS)

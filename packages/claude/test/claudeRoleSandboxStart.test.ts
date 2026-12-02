@@ -134,9 +134,13 @@ test("without bubblewrap the start gate refuses a plain role and a checkout-only
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", () => {
   test("the start gate passes for a plain role and for a checkout-only role when bubblewrap creates their sandboxes", async () => {
     const f = await fixture(implementingArchitectRules())
-    await requireRoleSandbox(roleSpec(f, implementingArchitectRules()))
+    await expect(
+      requireRoleSandbox(roleSpec(f, implementingArchitectRules())),
+    ).resolves.toBeUndefined()
     const checkoutOnly = await fixture(readOnlyArchitectRules())
-    await requireRoleSandbox(roleSpec(checkoutOnly, readOnlyArchitectRules()))
+    await expect(
+      requireRoleSandbox(roleSpec(checkoutOnly, readOnlyArchitectRules())),
+    ).resolves.toBeUndefined()
   })
 
   test("a checkout name linked to protected state refuses the role's start, and no role state is written", async () => {

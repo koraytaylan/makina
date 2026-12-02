@@ -2,7 +2,7 @@ import { jsonSpans, parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** A whole-line ``` or ```json fence; its content starts right after the opening line's newline. */
-const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
+const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n(?<content>[\s\S]*?)^```[^\S\n]*$/gmu
 // Distinguish object fields (including incomplete competing payloads) from prose brace expansions.
 const JSON_OBJECT_START = /\{\s*(?:"|\}|[\w$]+\s*:)/u
 

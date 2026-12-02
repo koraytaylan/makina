@@ -61,7 +61,7 @@ function sameReviewEvidence(original: string, corrected: string): boolean {
 }
 
 /** A reviewer-authored expectation inside a check's `note`, never inside the command's output. */
-const EXPECTED_EXIT_ANNOTATION = /\bexpectedExitCode\s*[:=]\s*(-?\d+)\b/u
+const EXPECTED_EXIT_ANNOTATION = /\bexpectedExitCode\s*[:=]\s*(?<code>-?\d+)\b/u
 
 /** The only fields a format correction may add to an architect report: empty, evidence-free defaults. */
 const FORMAT_ONLY_ARCHITECT_DEFAULTS: Readonly<Record<string, unknown>> = { reason: "", failed: [] }
@@ -149,7 +149,7 @@ function sameAnnotatedProofs(
     if (proof.expectedExitCode !== undefined || typeof proof.note !== "string") {
       return proof
     }
-    const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.note)?.[1]
+    const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.note)?.groups?.code
     if (expected === undefined) {
       return proof
     }

@@ -35,7 +35,7 @@ interface QuestionRegistry {
 const PLAN_QUESTIONS_REGISTRY_NAME = "claude-plan-questions"
 
 /** A mod request about a question set: its request word, the set id, and the answer text after them. */
-const QUESTION_REQUEST_PATTERN = /^(\S+) (\S+)(?: (.+))?$/su
+const QUESTION_REQUEST_PATTERN = /^(?<request>\S+) (?<id>\S+)(?: (?<rest>.+))?$/su
 
 function questionRegistry(): QuestionRegistry {
   return reloadSafeRegistry<QuestionRegistry>(PLAN_QUESTIONS_REGISTRY_NAME, () => ({

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { compareCodeUnits } from "@makina/core/compare.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { BRIDGE_INSTANCE_PATTERN, BRIDGE_TOKEN_DIRECTORY } from "../src/bridgeProtocol.ts"
 import {
@@ -34,7 +35,9 @@ test("a start prunes the credentials of exited engines and of its own pid, and k
   const names = [`${DEAD_PID}-${SUFFIX}`, `${process.pid}-${SUFFIX}`, "notes.txt"]
   await Promise.all(names.map((name) => writeFile(join(directory, name), "stale")))
   await pruneStaleCredentials(directory, process.pid)
-  expect((await readdir(directory)).sort()).toEqual([instance, "notes.txt"].sort())
+  expect((await readdir(directory)).sort(compareCodeUnits)).toEqual(
+    [instance, "notes.txt"].sort(compareCodeUnits),
+  )
 })
 
 test("an engine removes its own credential when it unloads, and a second removal is not an error", async () => {

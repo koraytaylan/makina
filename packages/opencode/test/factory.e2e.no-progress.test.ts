@@ -227,6 +227,7 @@ test(
   "a branch carrying an unapproved contract change goes to a warned architect and a warned reviewer, never a developer",
   async () => {
     const warning = "# Unapproved contract change on this branch"
+    const taskReviews: string[] = []
     const h = await harness("contract-drift", "true", {
       develop: async ({ prompt }) => {
         if (!prompt.includes("# Task 0101-")) {
@@ -244,7 +245,7 @@ test(
       },
       review: ({ prompt }) => {
         if (prompt.includes("# Task 0101-")) {
-          expect(prompt).toContain(warning)
+          taskReviews.push(prompt)
         }
         return verdictReply("ACCEPT")
       },
@@ -261,6 +262,10 @@ test(
     const developersBefore = developers()
     expect(await h.run()).toStartWith("completed:")
     expect(developers()).toBe(developersBefore)
+    expect(taskReviews.length).toBeGreaterThan(0)
+    for (const review of taskReviews) {
+      expect(review).toContain(warning)
+    }
     expect((await savedTask(h.root))?.architectTakenOver).toBe(true)
   },
   FACTORY_TEST_TIMEOUT_MS,

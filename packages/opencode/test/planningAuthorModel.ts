@@ -6,7 +6,7 @@ import { statusClean } from "@makina/core/gitStatus.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET } from "@makina/core/test/planFixture.ts"
 import { type FakeSession, type PlanningApiState, signal } from "./planningApiState.ts"
 
-const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
+const planOwnerPattern = /OWNER of docs\/plans\/(?<slug>[^/]+)\//u
 
 /** The PLAN.md frontmatter line declaring the integration-scoped group check. */
 const groupChecksLinePattern = /^checks: \[\{name: group,.*\n/mu
@@ -59,7 +59,7 @@ async function authorPlan(
   session: FakeSession,
   text: string,
 ): Promise<string> {
-  const slug = planOwnerPattern.exec(text)?.[1]
+  const slug = planOwnerPattern.exec(text)?.groups?.slug
   if (!slug) {
     throw new Error("missing plan owner")
   }

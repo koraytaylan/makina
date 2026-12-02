@@ -3,9 +3,8 @@
 import { describe, expect, test } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { collectInstructionFiles } from "../src/promptsInstructions.ts"
-import { scratchDirectories } from "./execution.ts"
+import { RUNS_AS_ROOT, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-instructions-")
 
@@ -55,21 +54,21 @@ describe("collectInstructionFiles", () => {
     })
   })
 
-  test("fails closed on an unreadable directory instead of dropping its instructions", async () => {
-    const root = await scratch()
-    const locked = join(root, "locked")
-    try {
-      await mkdir(locked)
-      await writeFile(join(locked, "AGENTS.md"), "binding")
-      await chmod(locked, NO_ACCESS_MODE)
-      // Root bypasses permission bits, so the unreadable case is only observable for other users.
-      if (process.getuid?.() !== 0) {
+  // Root bypasses permission bits, so the unreadable case is only observable for other users.
+  describe.skipIf(RUNS_AS_ROOT)("an unreadable directory", () => {
+    test("fails closed instead of dropping its instructions", async () => {
+      const root = await scratch()
+      const locked = join(root, "locked")
+      try {
+        await mkdir(locked)
+        await writeFile(join(locked, "AGENTS.md"), "binding")
+        await chmod(locked, NO_ACCESS_MODE)
         await expect(collectInstructionFiles(root, ["locked/file.ts"])).rejects.toMatchObject({
           code: "EACCES",
         })
+      } finally {
+        await chmod(locked, OWNER_ACCESS_MODE).catch(() => undefined)
       }
-    } finally {
-      await chmod(locked, OWNER_ACCESS_MODE).catch(() => undefined)
-    }
+    })
   })
 })

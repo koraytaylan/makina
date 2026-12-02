@@ -49,7 +49,7 @@ async function passProbe(h: AgentHarness, refusals = 1) {
 
 /** Progress notices a role's start or a slot wait posts; they are not warnings. */
 const PROGRESS_NOTICE =
-  /^(Starting |Waiting for a free host agent slot|Checking the role|Stopping a role)/u
+  /^(?:Starting |Waiting for a free host agent slot|Checking the role|Stopping a role)/u
 
 /** The probe's warnings: progress notices (a role's start, a wait for a slot) are not warnings. */
 function warnings(notices: readonly string[]): string[] {

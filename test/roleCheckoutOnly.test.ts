@@ -191,10 +191,9 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       const visible = await h.hooks.shell(reviewer, `${probe}; true`, checkout)
       expect(visible.content.trim()).toBe("")
       // Toolchains installed under the home still run, so architects keep their diagnostics.
-      if (Bun.which("cargo") !== null) {
-        const cargo = await h.hooks.shell(reviewer, "cargo --version", checkout)
-        expect(cargo.content).toStartWith("cargo ")
-      }
+      // Where the host has no cargo there is nothing to keep, so only a host with one must show it.
+      const cargo = await h.hooks.shell(reviewer, "cargo --version || true", checkout)
+      expect(cargo.content.startsWith("cargo ") || Bun.which("cargo") === null).toBe(true)
       const processes = await h.hooks.shell(reviewer, "ls /proc | grep -c '^[0-9]'", checkout)
       expect(Number(processes.content.trim())).toBeLessThan(FEW_PROCESSES)
     })

@@ -55,7 +55,7 @@ async function executionBaselineIssues(
   const refIssues = await mapBounded(
     refs,
     INSPECTION_CONCURRENCY,
-    async (ref) => {
+    async (ref): Promise<string | undefined> => {
       if ((await resolveRevision(root, `${ref}^{tree}`)) === undefined) {
         return `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`
       }

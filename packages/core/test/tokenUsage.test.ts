@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { compareCodeUnits } from "../src/compare.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import {
   addTokens,
@@ -50,7 +51,7 @@ describe("newMessageTokens", () => {
       cacheWrite: 5,
     })
     expect(totalTokens(newMessageTokens(messages, skip))).toBe(0)
-    expect([...skip].toSorted()).toEqual(["a1", "c1"])
+    expect([...skip].toSorted(compareCodeUnits)).toEqual(["a1", "c1"])
   })
 
   test("ignores unusable shapes instead of counting guesses", () => {

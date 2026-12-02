@@ -126,9 +126,11 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
     ...(await factoryStateSlugs(root)),
   ])
   return [
-    ...paths.sort(),
+    ...paths.sort(compareCodeUnits),
     LOCAL_FACTORY_SETTINGS,
-    ...[...slugs].sort().map((slug) => `${FACTORY_STATE_PATH}/${slug}/${CHECKPOINT_FILE}`),
+    ...[...slugs]
+      .sort(compareCodeUnits)
+      .map((slug) => `${FACTORY_STATE_PATH}/${slug}/${CHECKPOINT_FILE}`),
   ]
 }
 

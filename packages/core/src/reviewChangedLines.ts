@@ -8,7 +8,7 @@ import { type DiffHunk, diffFiles, diffFileText } from "./unifiedDiff.ts"
 /** The new-side line ranges the task's changes since the rejected snapshot touch, by file path. */
 type ChangedLines = Map<string, [number, number][]>
 
-const FILE_LOCATION = /^(.+?)(?::(\d+))?$/
+const FILE_LOCATION = /^(?<path>.+?)(?::(?<line>\d+))?$/u
 
 /** The task's changes since its rejected snapshot: the diff and the new-side lines it touches. */
 interface LaterChanges {
@@ -75,14 +75,14 @@ function hunkRange({ newStart, newCount }: DiffHunk): [number, number] {
 
 /** A finding's location: the path it names and the first line it cites, when it cites one. */
 function findingSite(finding: Finding): { path: string; line?: number } | undefined {
-  const match = FILE_LOCATION.exec((finding.file ?? "").trim())
-  if (match === null || match[1] === undefined || match[1] === "") {
+  const site = FILE_LOCATION.exec((finding.file ?? "").trim())?.groups
+  if (site?.path === undefined || site.path === "") {
     return undefined
   }
-  if (match[2] === undefined) {
-    return { path: match[1] }
+  if (site.line === undefined) {
+    return { path: site.path }
   }
-  return { path: match[1], line: Number(match[2]) }
+  return { path: site.path, line: Number(site.line) }
 }
 
 /** Whether two paths name one file: equal, or one is the tail of the other. */

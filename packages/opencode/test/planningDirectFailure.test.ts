@@ -23,7 +23,7 @@ import {
 
 const DISCOVERY_CORRECTION = "Format correction only, not a new discovery:"
 const LONG_HEADER = "a header that is far too long"
-const DISCARD_LINE = /^To discard it: (.+)$/mu
+const DISCARD_LINE = /^To discard it: (?<command>.+)$/mu
 
 registerDirectPlanningHooks()
 
@@ -160,7 +160,7 @@ test(
     const { root, api, planner } = context
     const report = await failedBatch(context)
     const [record] = await listPlanningRecords(root)
-    const command = DISCARD_LINE.exec(report)?.[1] ?? ""
+    const command = DISCARD_LINE.exec(report)?.groups?.command ?? ""
     expect((await sh(root, command)).code).toBe(0)
     expect(await branchExists(root, "plans/math-tools")).toBe(false)
     expect(await pathPresent(record?.directory ?? "")).toBe(false)

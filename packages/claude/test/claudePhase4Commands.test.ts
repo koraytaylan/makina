@@ -53,7 +53,7 @@ const PAGED_PLAN_NUMBER_WIDTH = 4
 /** Title width of each paged plan, so every summary line is long and the checkout pages. */
 const PAGED_TITLE_WIDTH = 100
 /** A summary line's slug, a page's shown range, and the pointer a page gives to the next one. */
-const SUMMARY_SLUG_LINE = /^(\d{4}-plan) \(/u
+const SUMMARY_SLUG_LINE = /^(?<slug>\d{4}-plan) \(/u
 const SHOWN_RANGE = new RegExp(`Plans (\\d+)-(\\d+) of ${PAGED_PLAN_COUNT} shown`, "u")
 const NEXT_PAGE_POINTER = new RegExp(
   `run /${SUMMARY_COMMAND_NAME} (\\d+) for the next page\\.$`,
@@ -127,20 +127,18 @@ test(`/${SUMMARY_COMMAND_NAME} [page] shows each page of a checkout too large fo
   const header = pages[0]?.split("\n")[0]
   const slugs: string[] = []
   let shownBefore = 0
-  for (const [index, text] of pages.entries()) {
+  for (const text of pages) {
     const lines = text.split("\n")
     expect(lines[0]).toBe(header)
-    const pageSlugs = lines.flatMap((line) => line.match(SUMMARY_SLUG_LINE)?.[1] ?? [])
+    const pageSlugs = lines.flatMap((line) => line.match(SUMMARY_SLUG_LINE)?.groups?.slug ?? [])
     slugs.push(...pageSlugs)
     const range = text.match(SHOWN_RANGE)
     expect(range).not.toBeNull()
     expect(Number(range?.[1])).toBe(shownBefore + 1)
     expect(Number(range?.[2]) - Number(range?.[1]) + 1).toBe(pageSlugs.length)
     shownBefore += pageSlugs.length
-    if (index === pages.length - 1) {
-      expect(text).toMatch(new RegExp(`of ${PAGED_PLAN_COUNT} shown\\.$`, "u"))
-    }
   }
+  expect(pages.at(-1)).toMatch(new RegExp(`of ${PAGED_PLAN_COUNT} shown\\.$`, "u"))
   expect(shownBefore).toBe(PAGED_PLAN_COUNT)
   expect(new Set(slugs).size).toBe(PAGED_PLAN_COUNT)
   const past = await command(root, SUMMARY_COMMAND_NAME, String(pages.length + 1))

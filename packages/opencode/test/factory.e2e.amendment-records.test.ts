@@ -247,7 +247,7 @@ test("an amendment whose authorization record is left blank is refused uncommitt
     ),
     takeover: () => planBlockerReport("The criterion still contradicts", ["Read"], ["bound"]),
     amendment: async ({ prompt }) => {
-      const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
+      const path = AUTHORIZATION_PATH.exec(prompt)?.groups?.path
       if (!path) {
         throw new Error("amendment packet did not name the authorization record")
       }

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "./compare.ts"
 import { taskStateLabel, taskTitleLabel } from "./dashboardTaskStatus.ts"
 import { indexNodes, type Node, resolveNodes } from "./dashboardWaveGraph.ts"
 import { displayWidth, padLabel, truncateLabel } from "./dashboardWaveLabels.ts"
@@ -189,7 +190,7 @@ function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): T
       group.rows.push(row)
     }
   }
-  const groups = [...named.keys()].toSorted().flatMap((raw) => {
+  const groups = [...named.keys()].toSorted(compareCodeUnits).flatMap((raw) => {
     const group = named.get(raw)
     if (group) {
       return [group]

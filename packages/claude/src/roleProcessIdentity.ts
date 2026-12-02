@@ -16,7 +16,7 @@ const MAX_PROC_CMDLINE_BYTES = 1_048_576
 const STAT_START_TIME_INDEX = 19
 /** Field 5 of `/proc/<pid>/stat` (process group), counted from field 3 after the command name. */
 const STAT_PROCESS_GROUP_INDEX = 2
-const DIGITS = /^\d+$/
+const DIGITS = /^\d+$/u
 /** The error code Linux reports for a read of a `/proc` file whose process was reaped mid-read. */
 const PROC_GONE_CODE = "ESRCH"
 

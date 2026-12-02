@@ -71,7 +71,7 @@ test("recovery re-pins a saved base and re-derives landings that a history rewri
   await gitOk(h.path, ["merge-base", "--is-ancestor", h.revision, "HEAD"])
   await gitOk(h.path, ["merge-base", "--is-ancestor", h.published, "HEAD"])
   const records = await loadPlan(join(h.path, REL))
-  expect(records.tasks.map((task) => `${task.status} ${task.mergedAs ?? ""}`)[0]).toBe(
+  expect(records.tasks.map((task) => `${task.status} ${task.mergedAs}`)[0]).toBe(
     `done ${h.revision}`,
   )
   const backups = (await readdir(slugDir(h.root, SLUG))).filter((name) =>

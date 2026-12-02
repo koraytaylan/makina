@@ -109,8 +109,8 @@ test("a stop during a resumed run's preflight is reported as the stop, not a ref
   await writeFile(
     planPath,
     (await readFile(planPath, "utf8")).replace(
-      /(integration-whitespace|role: architect), command: "git diff --check"/g,
-      `$1, command: "${hanging}"`,
+      /(?<head>integration-whitespace|role: architect), command: "git diff --check"/gu,
+      `$<head>, command: "${hanging}"`,
     ),
   )
   await gitOk(root, ["commit", "-qam", "chore: hang the armed witness"])

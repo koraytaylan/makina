@@ -92,9 +92,9 @@ export function architectCatalogLine(prompt: string, plan: Plan, config: Factory
 /** The checkout a packet names — the conversation's worker needs it in text. */
 export function checkoutOf(prompt: string): string {
   const checkout = (
-    REVIEW_CHECKOUT.exec(prompt)?.[1] ??
-    TASK_WORKTREE_PATTERN.exec(prompt)?.[1] ??
-    CHECKOUT_PATTERN.exec(prompt)?.[1] ??
+    REVIEW_CHECKOUT.exec(prompt)?.groups?.checkout ??
+    TASK_WORKTREE_PATTERN.exec(prompt)?.groups?.worktree ??
+    CHECKOUT_PATTERN.exec(prompt)?.groups?.checkout ??
     ""
   ).replace(CHECKOUT_PUNCTUATION, "")
   if (!checkout) {
@@ -159,7 +159,7 @@ export function finalVerdictReply(
   verdict = "ACCEPT",
   findings: unknown[] = [],
 ): string {
-  const id = REVIEW_ID_PATTERN.exec(prompt)?.[1]
+  const id = REVIEW_ID_PATTERN.exec(prompt)?.groups?.id
   let choice3: Partial<{ [REVIEW_ID_KEY]: string }>
   if (id) {
     choice3 = { [REVIEW_ID_KEY]: id }
