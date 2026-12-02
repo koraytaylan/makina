@@ -4,6 +4,7 @@ import { realpath } from "node:fs/promises"
 import { spawnRoleProcess } from "@makina/core/runShell.ts"
 import { REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { setsidCommand } from "@makina/core/test/newSession.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { type ProcessIdentity, processIdentity } from "../src/roleProcessIdentity.ts"
 import {
@@ -11,7 +12,7 @@ import {
   reapRecordedRoleProcess,
   writePidRecord,
 } from "../src/roleProcessRegistry.ts"
-import { identityCommandLine, setsidCommand } from "./claudeProcessFixture.ts"
+import { identityCommandLine } from "./claudeProcessFixture.ts"
 
 const scratch = scratchDirectories("claude-role-survival-")
 

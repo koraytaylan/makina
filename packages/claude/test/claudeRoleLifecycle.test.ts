@@ -6,6 +6,7 @@ import { asRefusal } from "@makina/core/errorMessage.ts"
 import { noop } from "@makina/core/noop.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { setsidWords } from "@makina/core/test/newSession.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { Subprocess } from "bun"
 import { reapOrphanRoles } from "../src/lifecycle.ts"
@@ -13,7 +14,7 @@ import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/roleProcessAdmission.ts"
 import { processIdentity } from "../src/roleProcessIdentity.ts"
 import { MAX_ROLE_RESTARTS } from "../src/roleProcessSupervise.ts"
 import { signal } from "./claudeMcpHarness.ts"
-import { processGroupOf, setsidWords } from "./claudeProcessFixture.ts"
+import { processGroupOf } from "./claudeProcessFixture.ts"
 import {
   CAP_REFUSAL,
   DEAD_PID,

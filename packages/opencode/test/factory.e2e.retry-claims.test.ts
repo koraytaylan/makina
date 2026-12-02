@@ -54,7 +54,7 @@ test("retrying a failed task whose branch packet is already in progress claims i
   // Simulate failTask's swallowed status write: the branch packet still says in_progress.
   const marked = await sh(
     worktree,
-    `files=$(git grep -l '^status: failed' -- ${PLAN_RECORD_PATH}) && sed -i 's/^status: failed$/status: in_progress/' $files && git commit -qam 'test: lose the failure record'`,
+    `files=$(git grep -l '^status: failed' -- ${PLAN_RECORD_PATH}) && perl -pi -e 's/^status: failed$/status: in_progress/' $files && git commit -qam 'test: lose the failure record'`,
   )
   expect(marked.code).toBe(0)
   state.broken = false

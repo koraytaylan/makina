@@ -8,6 +8,7 @@ import { CARGO_TARGET_DIR_KEY, GIT_DIR_KEY, GIT_INDEX_FILE_KEY } from "../src/ex
 import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
+import { setsidCommand } from "./newSession.ts"
 
 const TIMEOUT_MS = 100
 /** The largest delay a JavaScript timer accepts, the gate timeout ceiling. */
@@ -106,7 +107,7 @@ async function withEscapedDescendant(
   run: (command: string) => Promise<Awaited<ReturnType<typeof runShell>>>,
 ): Promise<{ result: Awaited<ReturnType<typeof runShell>>; elapsed: number }> {
   const started = Date.now()
-  const result = await run(`setsid sleep ${ESCAPED_SLEEP_SECONDS} & echo $!${tail}`)
+  const result = await run(`${setsidCommand()} sleep ${ESCAPED_SLEEP_SECONDS} & echo $!${tail}`)
   const elapsed = Date.now() - started
   const pid = Number(result.output.split("\n")[0])
   try {

@@ -5,6 +5,7 @@ import process from "node:process"
 import { errorCode, errorMessage } from "@makina/core/errorMessage.ts"
 import { HOME_KEY } from "@makina/core/externalKeys.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { setsidCommand } from "@makina/core/test/newSession.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { createRoleProcessFactory } from "../src/roleProcess.ts"
@@ -37,14 +38,14 @@ const IGNORE_ERRNO = "ESRCH"
 afterEach(unbindHarnessRuntime)
 
 /**
- * A launcher whose stub leaves a `setsid` descendant holding its stdout, so its exit is signalled and its
+ * A launcher whose stub leaves a descendant in a session of its own holding its stdout, so its exit is signalled and its
  * recorded finish waits out the stream drain. The descendant's pid is appended to the holders file.
  */
 async function holdingRoles(root: string) {
   const holders = join(root, HOLDERS_FILE)
   const executable = await writeClaudeLauncher(
     root,
-    `(/usr/bin/setsid /usr/bin/sleep ${HOLDER_SECONDS} & echo $! >> '${holders}')\n`,
+    `(${setsidCommand()} /usr/bin/sleep ${HOLDER_SECONDS} & echo $! >> '${holders}')\n`,
   )
   const createProcess = createRoleProcessFactory(() => stubFlags())
   return { holders, real: { executable, createProcess } }

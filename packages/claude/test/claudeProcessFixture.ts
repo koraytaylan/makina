@@ -1,7 +1,7 @@
 /**
  * Process facts the role-process tests read, on each system that has them: Linux through `/proc`, macOS through
- * `ps` (the reader the host itself uses), and the command that starts a program in a new session, which is the
- * `setsid` program on Linux and a Perl call of `setsid(2)` on macOS, where no such program ships.
+ * `ps` (the reader the host itself uses). The command that starts a program in a new session is
+ * `@makina/core/test/newSession.ts`.
  */
 
 import { readFileSync } from "node:fs"
@@ -13,25 +13,6 @@ import { readPsRecord } from "../src/roleProcessPs.ts"
 
 /** Whether this system is read through `/proc`. */
 const READS_PROC = hasLinuxKernel(hostPlatform())
-
-/** The Perl program that makes itself a session leader, then runs its arguments in its place. */
-const PERL_SETSID = "POSIX::setsid() or die $!; exec @ARGV or die $!"
-
-/** The words that run the words after them as the leader of a new session and process group. */
-function setsidWords(): readonly string[] {
-  if (READS_PROC) {
-    return ["setsid"]
-  }
-  return ["/usr/bin/perl", "-MPOSIX", "-e", PERL_SETSID, "--"]
-}
-
-/** {@link setsidWords} as a shell command prefix. */
-function setsidCommand(): string {
-  if (READS_PROC) {
-    return "setsid"
-  }
-  return `/usr/bin/perl -MPOSIX -e '${PERL_SETSID}' --`
-}
 
 /** The `/proc/<pid>/stat` text of `pid`, or undefined when no process has it. */
 function procStat(pid: number): string | undefined {
@@ -75,4 +56,4 @@ function identityCommandLine(words: readonly string[]): string {
   return words.join(" ")
 }
 
-export { identityCommandLine, isZombie, processGroupOf, setsidCommand, setsidWords }
+export { identityCommandLine, isZombie, processGroupOf }

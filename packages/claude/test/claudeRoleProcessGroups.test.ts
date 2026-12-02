@@ -7,6 +7,7 @@ import process from "node:process"
 import { signalProcessGroup } from "@makina/core/processGroup.ts"
 import { spawnRoleProcess } from "@makina/core/runShell.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { setsidCommand } from "@makina/core/test/newSession.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { processIdentity } from "../src/roleProcessIdentity.ts"
 import {
@@ -15,7 +16,7 @@ import {
   reapRecordedRoleProcess,
   writePidRecord,
 } from "../src/roleProcessRegistry.ts"
-import { isZombie, setsidCommand } from "./claudeProcessFixture.ts"
+import { isZombie } from "./claudeProcessFixture.ts"
 import { childExit } from "./claudeRoleProcessHarness.ts"
 
 const scratch = scratchDirectories("claude-role-groups-")

@@ -160,7 +160,7 @@ export const tamper: ScriptHandler = async ({ prompt }) => {
     )
   }
   await sh(worktree, `printf 'TAMPERED\\n' >> '${packet}'`)
-  await sh(worktree, `sed -i 's/verify-mathmod.ts/true/' '${packet}'`)
+  await sh(worktree, `perl -pi -e 's/verify-mathmod.ts/true/' '${packet}'`)
   return reply
 }
 

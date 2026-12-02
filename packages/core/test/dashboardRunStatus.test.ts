@@ -8,6 +8,7 @@ import { readPlanTasks } from "../src/dashboardTasks.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { repoKey } from "../src/stateHome.ts"
+import { FOLDS_CASE } from "./caseFolding.ts"
 import {
   DEAD_PID,
   STALE_LOCK_TIME,
@@ -179,20 +180,23 @@ describe.skipIf(RUNS_AS_ROOT)("permission-denied plan files", () => {
     }))
 })
 
-test("reads packets only from the exact tasks directory, like the footer", () =>
-  withDashboardState(scratch, "fixture", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const planDir = join(root, "docs", "plans", "0001-add-widget")
-    await mkdir(join(planDir, "Tasks"), { recursive: true })
-    await writeFile(
-      join(planDir, "Tasks", "0301-mixed.md"),
-      "---\nid: mixed\ntitle: Mixed\nstatus: todo\n---\n",
-    )
-    const [, plan] = await loadDashboardPlans(root)
-    expect(plan?.tasks.map((task) => task.id)).toEqual(["widget"])
-    expect(plan?.files.map((file) => file.path)).toContain("Tasks/0301-mixed.md")
-    expect((await readPlanTasks(planDir)).tasks.map((task) => task.id)).toEqual(["widget"])
-  }))
+// Where the file system folds case, `Tasks` is the tasks directory itself, and no second one can be made.
+describe.skipIf(FOLDS_CASE)("on a file system that tells names apart by case", () => {
+  test("reads packets only from the exact tasks directory, like the footer", () =>
+    withDashboardState(scratch, "fixture", async ({ root, stateBase }) => {
+      await useDashboardFixtures(root, stateBase)
+      const planDir = join(root, "docs", "plans", "0001-add-widget")
+      await mkdir(join(planDir, "Tasks"), { recursive: true })
+      await writeFile(
+        join(planDir, "Tasks", "0301-mixed.md"),
+        "---\nid: mixed\ntitle: Mixed\nstatus: todo\n---\n",
+      )
+      const [, plan] = await loadDashboardPlans(root)
+      expect(plan?.tasks.map((task) => task.id)).toEqual(["widget"])
+      expect(plan?.files.map((file) => file.path)).toContain("Tasks/0301-mixed.md")
+      expect((await readPlanTasks(planDir)).tasks.map((task) => task.id)).toEqual(["widget"])
+    }))
+})
 
 test("compares polled snapshots structurally", () =>
   withDashboardState(scratch, "fixture", async ({ root, stateBase }) => {
