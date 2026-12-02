@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import process from "node:process"
 import { diagnosticsPath } from "@makina/core/diagnostics.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
@@ -11,9 +10,10 @@ import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { Subprocess } from "bun"
 import { reapOrphanRoles } from "../src/lifecycle.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/roleProcessAdmission.ts"
-import { PROC_ROOT, processIdentity, statProcessGroup } from "../src/roleProcessIdentity.ts"
+import { processIdentity } from "../src/roleProcessIdentity.ts"
 import { MAX_ROLE_RESTARTS } from "../src/roleProcessSupervise.ts"
 import { signal } from "./claudeMcpHarness.ts"
+import { processGroupOf, setsidWords } from "./claudeProcessFixture.ts"
 import {
   CAP_REFUSAL,
   DEAD_PID,
@@ -208,26 +208,24 @@ test("a record whose pid now belongs to another process is removed without signa
  * Whether `pid` leads its own process group. `setsid` makes the child its group leader only after it
  * has exec'd, so a record written earlier would name a group that does not exist yet.
  */
-function leadsOwnGroup(pid: number): boolean {
-  return (
-    statProcessGroup(readFileSync(join(PROC_ROOT, String(pid), "stat"), "utf8")) === String(pid)
-  )
+async function leadsOwnGroup(pid: number): Promise<boolean> {
+  return (await processGroupOf(pid)) === pid
 }
 
 test(
   "a live role group whose record matches is killed and its record removed",
   async () => {
     const root = await scratchRoot()
-    const child: Subprocess = Bun.spawn(["setsid", "sh", "-c", `sleep 30; : ${SESSION_ID}`], {
-      stdout: "ignore",
-      stderr: "ignore",
-    })
+    const child: Subprocess = Bun.spawn(
+      [...setsidWords(), "sh", "-c", `sleep 30; : ${SESSION_ID}`],
+      {
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    )
     try {
       const { pid } = child
-      const started = await pollUntil(
-        () => existsSync(join(PROC_ROOT, String(pid), "stat")) && leadsOwnGroup(pid),
-        POLL,
-      )
+      const started = await pollUntil(() => leadsOwnGroup(pid), POLL)
       expect(started).toBe(true)
       const identity = await within(processIdentity(pid), LABEL)
       expect(identity?.startTime).toBeDefined()

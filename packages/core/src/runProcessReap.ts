@@ -4,8 +4,13 @@
  * and a daemonized server escapes its gate's group. The host therefore kills, by identity rather than by group, every
  * live process that belongs to a unit of work it is ending: either its working directory lies inside the unit's
  * directory, or its environment carries the unit's own variable (a role's private `TMPDIR`), which survives a `cd`,
- * `setsid` or daemonizing. The sweep rescans until none is left. Linux `/proc` is the only source of that view, so a
- * platform without it reports the sweep as not done rather than guessing.
+ * `setsid` or daemonizing. The sweep rescans until none is left.
+ *
+ * Linux `/proc` shows both: each process's working directory and its environment. macOS shows only the working
+ * directory, through `lsof` (lsofDirectories.ts), and only of this user's processes: `ps` there prints no
+ * process's environment, its own user's included. On macOS a sweep by directory is therefore complete, and a sweep
+ * by variable reports itself as not done, killing nothing. Any other platform reports every sweep as not done.
+ * A sweep never guesses: a process it cannot read is never taken for one of the unit's.
  */
 
 import { readdir, readFile, readlink } from "node:fs/promises"
@@ -13,6 +18,8 @@ import { join, sep } from "node:path"
 import process from "node:process"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
+import { hostPlatform } from "./hostPlatform.ts"
+import { isPlainLsofPath, workingDirectories } from "./lsofDirectories.ts"
 
 const PROC_ROOT = "/proc"
 /** The suffix `/proc/<pid>/cwd` carries once the directory was removed. */
@@ -71,6 +78,11 @@ async function environmentEntries(pid: number): Promise<readonly string[]> {
   }
 }
 
+/** Whether a working directory is `root` or lies beneath it. */
+function liesIn(directory: string, root: string): boolean {
+  return directory === root || directory.startsWith(`${root}${sep}`)
+}
+
 /** Whether a process's directory or environment places it in `match`. */
 async function matches(
   pid: number,
@@ -79,7 +91,7 @@ async function matches(
 ): Promise<boolean> {
   if (root !== undefined) {
     const directory = await workingDirectory(pid)
-    if (directory !== undefined && (directory === root || directory.startsWith(`${root}${sep}`))) {
+    if (directory !== undefined && liesIn(directory, root)) {
       return true
     }
   }
@@ -90,12 +102,43 @@ async function matches(
   return false
 }
 
+/**
+ * Live pids of this user, other than `self`, that `match` places in the unit, from what macOS shows: their working
+ * directories. A match by variable cannot be seen there, so it is refused rather than answered as none.
+ */
+async function macProcessesMatching(
+  match: ProcessMatch,
+  root: string | undefined,
+  self: number,
+): Promise<number[]> {
+  if (match.variable !== undefined) {
+    throw new Error(
+      `macOS shows no process's environment, so the processes carrying ${match.variable.name} cannot be found`,
+    )
+  }
+  if (root === undefined) {
+    return []
+  }
+  if (!isPlainLsofPath(root)) {
+    throw new Error(
+      `lsof cannot name ${root} exactly, so the processes working in it cannot be found`,
+    )
+  }
+  const directories = await workingDirectories()
+  return [...directories]
+    .filter(([pid, directory]) => pid !== self && liesIn(directory, root))
+    .map(([pid]) => pid)
+}
+
 /** Live pids, other than `self`, that `match` places in the unit. */
 async function processesMatching(
   match: ProcessMatch,
   root: string | undefined,
   self: number,
 ): Promise<number[]> {
+  if (hostPlatform() === "macos") {
+    return macProcessesMatching(match, root, self)
+  }
   const pids = (await readdir(PROC_ROOT))
     .filter((entry) => ALL_DIGITS.test(entry))
     .map(Number)

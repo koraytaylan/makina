@@ -1,10 +1,16 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { type ChildProcess, spawn } from "node:child_process"
 import { open, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PARENT_ID_KEY, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
-import { deadlockWatch, stopDeadlocked, waitsForGood } from "@makina/core/processDeadlock.ts"
+import { hasLinuxKernel, hostPlatform } from "@makina/core/hostPlatform.ts"
+import {
+  deadlockWatch,
+  futexSyscall,
+  stopDeadlocked,
+  waitsForGood,
+} from "@makina/core/processDeadlock.ts"
 import { promptAndExtract } from "@makina/core/promptTurn.ts"
 import { finishRoleSession } from "@makina/core/roleFinish.ts"
 import { spawnSession } from "@makina/core/roleSpawn.ts"
@@ -53,6 +59,11 @@ const SLEEP = source("import time", "time.sleep(600)")
 
 /** A call number the unit cases name as `futex`; the judgement takes it from its caller. */
 const FUTEX = 202
+/** The `futex` call number of arm64 Linux. */
+const ARM64_FUTEX = 98
+
+/** Whether this system shows a thread's system call, which only Linux does. */
+const READS_SYSTEM_CALLS = hasLinuxKernel(hostPlatform())
 
 /** How long a fixture is given to reach its wait. */
 const WAIT_BUDGET = { attempts: 100, intervalMs: 20 }
@@ -120,55 +131,72 @@ test("an untimed wait on a private futex is a wait for good; a timed, shared or 
   expect(waitsForGood("-1 0x7ff0 0x7ff1", FUTEX)).toBe(false)
 })
 
-test("a process every thread of which waits for good is deadlocked at the second look, not the first", async () => {
-  const value = crypto.randomUUID()
-  const fixture = await python(TWO_THREAD_DEADLOCK, { [MARK]: value })
-  try {
-    const watch = watchOf(value)
-    expect(await watch.look()).toEqual([])
-    const [found, ...others] = await watch.look()
-    expect(others).toEqual([])
-    expect(found?.pid).toBe(fixture.pid)
-    expect(found?.threads).toBe(2)
-    expect(found?.command).toContain("python3 -c")
-  } finally {
-    await end(fixture)
-  }
+test("the watch judges only where a Linux kernel shows the futex call of a known architecture", () => {
+  expect(futexSyscall("linux", "x64")).toBe(FUTEX)
+  expect(futexSyscall("wsl", "arm64")).toBe(ARM64_FUTEX)
+  expect(futexSyscall("linux", "riscv64")).toBeUndefined()
+  expect(futexSyscall("macos", "arm64")).toBeUndefined()
+  expect(futexSyscall("windows", "x64")).toBeUndefined()
+  expect(futexSyscall("other", "x64")).toBeUndefined()
 })
 
-test("a deadlocked process is told why in its output and killed", async () => {
-  const value = crypto.randomUUID()
-  const fixture = await python(`print("before", flush=True)\n${SELF_DEADLOCK}`, { [MARK]: value })
-  const watch = watchOf(value)
-  await watch.look()
-  const [found] = await watch.look()
-  if (found === undefined) {
-    await end(fixture)
-    throw new Error("the deadlock was not found")
-  }
-  const report = await stopDeadlocked(found)
-  await within(fixture.exited, "the deadlocked process's exit")
-  expect(report).toContain(`killed process ${fixture.pid}`)
-  expect(report).toContain("deadlocked")
-  const output = await readFile(fixture.output, "utf8")
-  // The note is appended once, after what the process wrote, never over it.
-  expect(output).toStartWith("before\n")
-  expect(output.match(/makina: the host killed process/gu)).toHaveLength(1)
+test("a look at a unit with no deadlocked process finds none and fails nothing, on every system", async () => {
+  const watch = watchOf(crypto.randomUUID())
+  expect(await watch.look()).toEqual([])
+  expect(await watch.look()).toEqual([])
 })
 
-test("a timed wait, a sleep and a process of another unit are never deadlocked", async () => {
-  const value = crypto.randomUUID()
-  const timed = await python(TIMED_WAIT, { [MARK]: value })
-  const sleeping = await python(SLEEP, { [MARK]: value })
-  const elsewhere = await python(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
-  try {
+describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system call", () => {
+  test("a process every thread of which waits for good is deadlocked at the second look, not the first", async () => {
+    const value = crypto.randomUUID()
+    const fixture = await python(TWO_THREAD_DEADLOCK, { [MARK]: value })
+    try {
+      const watch = watchOf(value)
+      expect(await watch.look()).toEqual([])
+      const [found, ...others] = await watch.look()
+      expect(others).toEqual([])
+      expect(found?.pid).toBe(fixture.pid)
+      expect(found?.threads).toBe(2)
+      expect(found?.command).toContain("python3 -c")
+    } finally {
+      await end(fixture)
+    }
+  })
+
+  test("a deadlocked process is told why in its output and killed", async () => {
+    const value = crypto.randomUUID()
+    const fixture = await python(`print("before", flush=True)\n${SELF_DEADLOCK}`, { [MARK]: value })
     const watch = watchOf(value)
     await watch.look()
-    expect(await watch.look()).toEqual([])
-    expect(await watch.look()).toEqual([])
-  } finally {
-    await Promise.all([end(timed), end(sleeping), end(elsewhere)])
-  }
+    const [found] = await watch.look()
+    if (found === undefined) {
+      await end(fixture)
+      throw new Error("the deadlock was not found")
+    }
+    const report = await stopDeadlocked(found)
+    await within(fixture.exited, "the deadlocked process's exit")
+    expect(report).toContain(`killed process ${fixture.pid}`)
+    expect(report).toContain("deadlocked")
+    const output = await readFile(fixture.output, "utf8")
+    // The note is appended once, after what the process wrote, never over it.
+    expect(output).toStartWith("before\n")
+    expect(output.match(/makina: the host killed process/gu)).toHaveLength(1)
+  })
+
+  test("a timed wait, a sleep and a process of another unit are never deadlocked", async () => {
+    const value = crypto.randomUUID()
+    const timed = await python(TIMED_WAIT, { [MARK]: value })
+    const sleeping = await python(SLEEP, { [MARK]: value })
+    const elsewhere = await python(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
+    try {
+      const watch = watchOf(value)
+      await watch.look()
+      expect(await watch.look()).toEqual([])
+      expect(await watch.look()).toEqual([])
+    } finally {
+      await Promise.all([end(timed), end(sleeping), end(elsewhere)])
+    }
+  })
 })
 
 const createChild = (): Promise<{ id: string }> => Promise.resolve({ id: "child" })
@@ -208,34 +236,39 @@ class DeadlockedRole extends Fake {
   }
 }
 
-test("a role turn waiting on a deadlocked command of the role's sees it killed and reported, and ends", async () => {
-  const api = new DeadlockedRole()
-  const checkout = await scratch()
-  const id = await spawnSession(api, {
-    [PARENT_ID_KEY]: "parent",
-    title: "developer",
-    directory: checkout,
-    permissions: [],
-    model: "test/model",
-  })
-  try {
-    const fixture = await python(SELF_DEADLOCK, { [TMPDIR_KEY]: api.variables[TMPDIR_KEY] })
-    api.ended = fixture.exited
-    const notices: string[] = []
-    const reply = await within(
-      promptAndExtract(api, id, "go", {
-        retries: 0,
-        backoffMs: 1,
-        waitTickMs: 50,
-        onNotice: (text) => notices.push(text),
-      }),
-      "the role's turn",
-    )
-    expect(reply).toBe("reply to: go")
-    expect(notices).toHaveLength(1)
-    expect(notices[0]).toContain(`killed process ${fixture.pid}`)
-    expect(await readFile(fixture.output, "utf8")).toContain("could never finish")
-  } finally {
-    await finishRoleSession(api, "parent", id)
-  }
-})
+describe.skipIf(!READS_SYSTEM_CALLS)(
+  "a role turn, where /proc shows each thread's system call",
+  () => {
+    test("a role turn waiting on a deadlocked command of the role's sees it killed and reported, and ends", async () => {
+      const api = new DeadlockedRole()
+      const checkout = await scratch()
+      const id = await spawnSession(api, {
+        [PARENT_ID_KEY]: "parent",
+        title: "developer",
+        directory: checkout,
+        permissions: [],
+        model: "test/model",
+      })
+      try {
+        const fixture = await python(SELF_DEADLOCK, { [TMPDIR_KEY]: api.variables[TMPDIR_KEY] })
+        api.ended = fixture.exited
+        const notices: string[] = []
+        const reply = await within(
+          promptAndExtract(api, id, "go", {
+            retries: 0,
+            backoffMs: 1,
+            waitTickMs: 50,
+            onNotice: (text) => notices.push(text),
+          }),
+          "the role's turn",
+        )
+        expect(reply).toBe("reply to: go")
+        expect(notices).toHaveLength(1)
+        expect(notices[0]).toContain(`killed process ${fixture.pid}`)
+        expect(await readFile(fixture.output, "utf8")).toContain("could never finish")
+      } finally {
+        await finishRoleSession(api, "parent", id)
+      }
+    })
+  },
+)

@@ -1,10 +1,11 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
+import { hasLinuxKernel, hostPlatform } from "../src/hostPlatform.ts"
 import { noop } from "../src/noop.ts"
 import { reapProcesses, reapRunProcesses } from "../src/runProcessReap.ts"
 
@@ -62,24 +63,76 @@ test("leaves a process outside the run's directory alone", async () => {
   }
 })
 
-test("kills a detached process by its variable even after it left the run's directory", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "makina-reap-scratch-"))
-  const elsewhere = await mkdtemp(join(tmpdir(), "makina-reap-elsewhere-"))
-  const variable = { name: "MAKINA_REAP_TEST_SCRATCH", value: scratch }
+/** A long sleep in its own process group, started in `cwd` and carrying `variable`. */
+function detachedCarrier(
+  cwd: string,
+  variable: { name: string; value: string },
+): { pid: number; exited: Promise<void> } {
   const child = spawn("sleep", ["600"], {
-    cwd: elsewhere,
+    cwd,
     detached: true,
     stdio: "ignore",
     env: { ...hostEnvironment(), [variable.name]: variable.value },
   })
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-  try {
-    const result = await reapProcesses("scratch", { variable }, noop, -1)
-    expect(result.killed).toBeGreaterThanOrEqual(1)
-    expect(result.survivors).toEqual([])
-    await exited
-  } finally {
-    await rm(scratch, { recursive: true, force: true })
-    await rm(elsewhere, { recursive: true, force: true })
-  }
+  return { pid: child.pid ?? 0, exited }
+}
+
+describe.skipIf(!hasLinuxKernel(hostPlatform()))("where /proc shows each environment", () => {
+  test("kills a detached process by its variable even after it left the run's directory", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "makina-reap-scratch-"))
+    const elsewhere = await mkdtemp(join(tmpdir(), "makina-reap-elsewhere-"))
+    const variable = { name: "MAKINA_REAP_TEST_SCRATCH", value: scratch }
+    const { exited } = detachedCarrier(elsewhere, variable)
+    try {
+      const result = await reapProcesses("scratch", { variable }, noop, -1)
+      expect(result.killed).toBeGreaterThanOrEqual(1)
+      expect(result.survivors).toEqual([])
+      await exited
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+      await rm(elsewhere, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(hostPlatform() !== "macos")("on macOS", () => {
+  test("a sweep by variable reports itself as not done and kills nothing", async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), "makina-reap-elsewhere-"))
+    const variable = { name: "MAKINA_REAP_TEST_SCRATCH", value: elsewhere }
+    const carrier = detachedCarrier(elsewhere, variable)
+    const logged: string[] = []
+    try {
+      const result = await reapProcesses("scratch", { variable }, (line) => logged.push(line), -1)
+      expect(result).toEqual({ killed: 0, survivors: [] })
+      expect(logged).toEqual([
+        `process sweep of scratch could not finish: macOS shows no process's environment, so the processes carrying ${variable.name} cannot be found`,
+      ])
+      expect(() => process.kill(carrier.pid, 0)).not.toThrow()
+    } finally {
+      process.kill(carrier.pid, "SIGKILL")
+      await carrier.exited
+      await rm(elsewhere, { recursive: true, force: true })
+    }
+  })
+
+  test("a sweep of a directory lsof cannot name exactly reports itself as not done and kills nothing", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "makina-reap-run-"))
+    const run = join(parent, "rün")
+    await mkdir(run)
+    const inside = sleeper(run)
+    const logged: string[] = []
+    try {
+      const result = await reapRunProcesses(run, (line) => logged.push(line), -1)
+      expect(result).toEqual({ killed: 0, survivors: [] })
+      expect(logged).toEqual([
+        `process sweep of ${run} could not finish: lsof cannot name ${await realpath(run)} exactly, so the processes working in it cannot be found`,
+      ])
+      expect(() => process.kill(inside.pid, 0)).not.toThrow()
+    } finally {
+      process.kill(inside.pid, "SIGKILL")
+      await inside.exited
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
 })

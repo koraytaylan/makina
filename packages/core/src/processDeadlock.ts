@@ -8,6 +8,9 @@
  *
  * A thread's system call is readable only with ptrace access to it. A role's sandboxed shell runs in a user namespace
  * the host owns, so the host can read it; a process outside any sandbox may be unreadable, and is then never judged.
+ *
+ * Only Linux shows a thread's system call. Elsewhere, macOS included, the watch never looks: it does no work, finds
+ * nothing and reports nothing, so a role's turn waits there as it would with no deadlock.
  */
 
 import { constants } from "node:fs"
@@ -15,6 +18,7 @@ import { open, readdir, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { excerpt } from "./excerpt.ts"
+import { type HostPlatform, hasLinuxKernel, hostPlatform } from "./hostPlatform.ts"
 import { killProcess, matchingProcesses, type ProcessMatch } from "./runProcessReap.ts"
 import { forEachSequentially } from "./sequential.ts"
 
@@ -119,9 +123,20 @@ interface DeadlockWatch {
   readonly look: () => Promise<DeadlockedProcess[]>
 }
 
-/** A watch over the live processes `match` places in a unit of work; on an unknown architecture it never finds one. */
+/**
+ * The `futex` call number the detector judges on `platform` and `arch`, or undefined where it never looks: a
+ * system without a Linux kernel, or an architecture it does not know.
+ */
+function futexSyscall(platform: HostPlatform, arch: NodeJS.Architecture): number | undefined {
+  if (!hasLinuxKernel(platform)) {
+    return undefined
+  }
+  return FUTEX_SYSCALLS[arch]
+}
+
+/** A watch over the live processes `match` places in a unit of work; where it never looks it never finds one. */
 function deadlockWatch(match: ProcessMatch, self: number = process.pid): DeadlockWatch {
-  const futex = FUTEX_SYSCALLS[process.arch]
+  const futex = futexSyscall(hostPlatform(), process.arch)
   let previous = new Map<number, string>()
   return {
     async look() {
@@ -207,4 +222,4 @@ async function stopDeadlocked(found: DeadlockedProcess): Promise<string> {
 }
 
 export type { DeadlockedProcess, DeadlockWatch }
-export { deadlockWatch, stopDeadlocked, waitsForGood }
+export { deadlockWatch, futexSyscall, stopDeadlocked, waitsForGood }

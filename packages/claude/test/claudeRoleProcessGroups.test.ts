@@ -8,13 +8,14 @@ import { signalProcessGroup } from "@makina/core/processGroup.ts"
 import { spawnRoleProcess } from "@makina/core/runShell.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
-import { PROC_ROOT, processIdentity } from "../src/roleProcessIdentity.ts"
+import { processIdentity } from "../src/roleProcessIdentity.ts"
 import {
   killOwnedRoleGroups,
   readPidRecord,
   reapRecordedRoleProcess,
   writePidRecord,
 } from "../src/roleProcessRegistry.ts"
+import { isZombie, setsidCommand } from "./claudeProcessFixture.ts"
 import { childExit } from "./claudeRoleProcessHarness.ts"
 
 const scratch = scratchDirectories("claude-role-groups-")
@@ -81,16 +82,6 @@ const ZOMBIE_HOLD_SECONDS = 3
  */
 const ZOMBIE_TEST_TIMEOUT_MS = 20_000
 
-/** Whether `pid`'s /proc stat record reports the zombie state. */
-function isZombie(pid: number): boolean {
-  try {
-    const stat = readFileSync(join(PROC_ROOT, String(pid), "stat"), "utf8")
-    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z")
-  } catch {
-    return false
-  }
-}
-
 /**
  * A role whose leader is a real zombie. The leader starts a background child in its own process group and
  * exits; its parent `sh` writes the leader's pid to `$0` and then `exec`s `sleep`, which holds the
@@ -104,7 +95,7 @@ async function zombieLeaderGroup(
     "/bin/sh",
     [
       "-c",
-      `setsid sh -c 'sleep 30 & exit 0' & echo $! > "$0"; exec sleep ${ZOMBIE_HOLD_SECONDS}`,
+      `${setsidCommand()} sh -c 'sleep 30 & exit 0' & echo $! > "$0"; exec sleep ${ZOMBIE_HOLD_SECONDS}`,
       pidFile,
     ],
     { cwd: root, env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]) },
@@ -131,7 +122,7 @@ test(
   async () => {
     const root = await realpath(await scratch())
     const { pid, sessionId, parent, exited } = await zombieLeaderGroup(root)
-    expect(isZombie(pid)).toBe(true)
+    expect(await isZombie(pid)).toBe(true)
     expect((await processIdentity(pid))?.commandLine).toBe("")
     expect(groupExists(pid)).toBe(true)
     const identity = await within(processIdentity(pid), "zombie identity")

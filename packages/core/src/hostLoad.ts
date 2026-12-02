@@ -4,10 +4,17 @@
  *
  * The sample reads the operating system's own counters, so the rule stays the
  * same on every host: a machine short of memory or busy beyond its processor
- * count gets fewer parallel workers, and an idle machine gets them back.
+ * count gets fewer parallel workers, and an idle machine gets them back. Linux
+ * gives them in `/proc`; macOS gives them through `sysctl`, whose memory level
+ * counts the memory the kernel can reclaim as available, where the free-memory
+ * counter of Node.js counts only the pages no one uses and reads as a machine
+ * always short of memory.
  */
 import { readFileSync } from "node:fs"
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os"
+import { LC_ALL_KEY } from "./externalKeys.ts"
+import { hostPlatform } from "./hostPlatform.ts"
+import { type ProgramRun, runProgramSync } from "./runProgram.ts"
 
 /** A view of the machine's load and memory pressure at one moment. */
 interface HostLoad {
@@ -46,6 +53,16 @@ const WHITESPACE = /\s+/u
 /** The key and the value of one `/proc/meminfo` line. */
 const MEMINFO_LINE = /^(?<key>[A-Za-z_()]+):\s+(?<value>\d+)/u
 
+const SYSCTL_PROGRAM = "/usr/sbin/sysctl"
+/** The share of memory the kernel counts as available, in percent, then the swap usage line. */
+const MAC_MEMORY_KEYS = ["kern.memorystatus_level", "vm.swapusage"]
+const SYSCTL_TIMEOUT_MS = 2000
+const MAX_SYSCTL_BYTES = 4096
+const PERCENT = 100
+const ALL_DIGITS = /^\d+$/u
+/** The total and used swap of a `vm.swapusage` line, which `sysctl` gives in megabytes. */
+const SWAP_USAGE = /total = (?<total>\d+(?:\.\d+)?)M\s+used = (?<used>\d+(?:\.\d+)?)M/u
+
 /** The load averages of one `/proc/loadavg` line. */
 function parseLoadavg(text: string): { load1: number; load5: number } | undefined {
   const fields = text.trim().split(WHITESPACE)
@@ -83,6 +100,30 @@ function parseMeminfo(text: string): { available: number; swapUsed: number } | u
     available: share(available, total),
     swapUsed: share(swapTotal - swapFree, swapTotal),
   }
+}
+
+/**
+ * The memory and swap shares of a `sysctl -n kern.memorystatus_level vm.swapusage`
+ * text, or undefined when either line does not read as one.
+ */
+function parseMacMemory(text: string): { available: number; swapUsed: number } | undefined {
+  const [level = "", usage = ""] = text.split("\n")
+  const swap = SWAP_USAGE.exec(usage)?.groups
+  if (!ALL_DIGITS.test(level) || Number(level) > PERCENT || swap === undefined) {
+    return undefined
+  }
+  return {
+    available: share(Number(level), PERCENT),
+    swapUsed: share(Number(swap.used), Number(swap.total)),
+  }
+}
+
+/** The memory and swap shares a `sysctl` run reads as; a failed run reads as none. */
+function macMemoryOf(run: ProgramRun): { available: number; swapUsed: number } | undefined {
+  if (run.ended === "failed" || run.code !== 0) {
+    return undefined
+  }
+  return parseMacMemory(run.stdout)
 }
 
 /** One part of a whole, as a share from 0 to 1. */
@@ -124,13 +165,36 @@ function portableLoad(cpuCount: number): HostLoad {
 }
 
 /**
+ * The load of a macOS machine, or undefined when `sysctl` gives no memory
+ * level it can read: a guess from the free-memory counter would always read as
+ * a machine short of memory.
+ */
+function macHostLoad(cpuCount: number): HostLoad | undefined {
+  const run = runProgramSync(SYSCTL_PROGRAM, ["-n", ...MAC_MEMORY_KEYS], {
+    variables: { [LC_ALL_KEY]: "C" },
+    timeoutMs: SYSCTL_TIMEOUT_MS,
+    maxBytes: MAX_SYSCTL_BYTES,
+  })
+  const memory = macMemoryOf(run)
+  if (memory === undefined) {
+    return undefined
+  }
+  const [load1 = 0, load5 = 0] = loadavg()
+  return { load1, load5, cpuCount, memoryAvailable: memory.available, swapUsed: memory.swapUsed }
+}
+
+/**
  * The load of this machine, or undefined when it cannot be read at all. The
- * operating system's counters are read where they exist; a host without them
- * falls back to the portable load average and free-memory share, which knows
- * nothing of swap and so reports no swap pressure.
+ * operating system's counters are read where they exist, on macOS through
+ * `sysctl`; any other host without them falls back to the portable load average
+ * and free-memory share, which knows nothing of swap and so reports no swap
+ * pressure.
  */
 function readHostLoad(): HostLoad | undefined {
   const cpuCount = Math.max(1, availableParallelism())
+  if (hostPlatform() === "macos") {
+    return macHostLoad(cpuCount)
+  }
   const loadavgText = readFileIfPresent("/proc/loadavg")
   const meminfoText = readFileIfPresent("/proc/meminfo")
   let load: { load1: number; load5: number } | undefined
@@ -180,4 +244,4 @@ function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBo
 }
 
 export type { ConcurrencyBounds, HostLoad }
-export { decideConcurrency, parseLoadavg, parseMeminfo, readHostLoad }
+export { decideConcurrency, macMemoryOf, parseLoadavg, parseMeminfo, readHostLoad }

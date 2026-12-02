@@ -1,12 +1,14 @@
 /**
- * Identity of a live process as Linux `/proc` reports it: the start time and command line that tell a role's
- * recorded process from a recycled pid. A platform without `/proc` fails closed rather than guessing.
+ * Identity of a live process: the start time and command line that tell a role's recorded process from a
+ * recycled pid. Linux reports it through `/proc`, macOS through `ps` (roleProcessPs.ts); any other platform fails
+ * closed rather than guessing. An identity is only ever compared with one read on the same system.
  */
 
 import { join } from "node:path"
-import process from "node:process"
 import { asRefusal, errorCode } from "@makina/core/errorMessage.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
+import { hasLinuxKernel, hostPlatform } from "@makina/core/hostPlatform.ts"
+import { readPsRecord } from "./roleProcessPs.ts"
 
 const PROC_ROOT = "/proc"
 /** Byte bounds for the `/proc` files read for identity; a larger file fails the read closed. */
@@ -20,7 +22,10 @@ const DIGITS = /^\d+$/u
 /** The error code Linux reports for a read of a `/proc` file whose process was reaped mid-read. */
 const PROC_GONE_CODE = "ESRCH"
 
-/** Identity of a process as Linux reports it: its start time and its full command line. */
+/**
+ * Identity of a process: its start time and its full command line, which is empty for a zombie. Linux separates
+ * the command line's arguments with NUL, macOS with spaces, so a reader only ever looks for a word inside it.
+ */
 interface ProcessIdentity {
   readonly startTime: string
   readonly commandLine: string
@@ -67,11 +72,8 @@ function statStartTime(stat: string): string | undefined {
   return startTime
 }
 
-/** The identity of a live process, or undefined when no process has this pid. */
-async function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
-  if (process.platform !== "linux") {
-    throw new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid"))
-  }
+/** The identity `/proc` gives a live process, or undefined when no process has this pid. */
+async function procIdentity(pid: number): Promise<ProcessIdentity | undefined> {
   const stat = await readProcFile(pid, "stat", MAX_PROC_STAT_BYTES)
   if (stat === undefined) {
     return undefined
@@ -87,5 +89,31 @@ async function processIdentity(pid: number): Promise<ProcessIdentity | undefined
   return { startTime, commandLine: command }
 }
 
+/** The identity `ps` gives a live process, or undefined when no process has this pid. */
+async function psIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+  const record = await readPsRecord(pid)
+  if (record === undefined) {
+    return undefined
+  }
+  if (record.zombie) {
+    return { startTime: record.startTime, commandLine: "" }
+  }
+  return { startTime: record.startTime, commandLine: record.commandLine }
+}
+
+/** The identity of a live process, or undefined when no process has this pid. */
+function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+  const platform = hostPlatform()
+  if (hasLinuxKernel(platform)) {
+    return procIdentity(pid)
+  }
+  if (platform === "macos") {
+    return psIdentity(pid)
+  }
+  return Promise.reject(
+    new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid")),
+  )
+}
+
 export type { ProcessIdentity }
-export { PROC_ROOT, processIdentity, statProcessGroup }
+export { PROC_ROOT, processIdentity, statProcessGroup, statStartTime }

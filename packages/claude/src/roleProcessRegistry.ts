@@ -2,8 +2,8 @@
  * Process-wide record of live role processes and their on-disk pid records. A pid record names the
  * process group a role was started in; before a role starts again, a record left by an engine that
  * died is reaped only when the recorded process still matches its start time and session id, so a
- * recycled pid is never signalled. Identity is read from Linux `/proc`, so a leftover record on
- * another platform fails closed.
+ * recycled pid is never signalled. Identity is read from Linux `/proc` or macOS `ps`
+ * (roleProcessIdentity.ts), so a leftover record on any other platform fails closed.
  */
 
 import { readdir, rm } from "node:fs/promises"
@@ -77,7 +77,7 @@ function untrackRoleProcess(role: RoleProcess): void {
 
 /**
  * Records a role's process under its state directory, naming this engine process as its owner. The
- * owner identity is read from /proc at write time, so a later engine can tell a live owner from a dead one.
+ * owner identity is read at write time, so a later engine can tell a live owner from a dead one.
  */
 async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">): Promise<void> {
   const owner = await engineOwner()
@@ -86,7 +86,7 @@ async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">
   })
 }
 
-/** This engine process as an owner of role state, its identity read from /proc. */
+/** This engine process as an owner of role state, with its identity. */
 async function engineOwner(): Promise<OwnerRecord> {
   const self = await processIdentity(process.pid)
   if (self === undefined) {

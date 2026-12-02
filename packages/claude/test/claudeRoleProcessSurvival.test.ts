@@ -11,6 +11,7 @@ import {
   reapRecordedRoleProcess,
   writePidRecord,
 } from "../src/roleProcessRegistry.ts"
+import { identityCommandLine, setsidCommand } from "./claudeProcessFixture.ts"
 
 const scratch = scratchDirectories("claude-role-survival-")
 
@@ -28,7 +29,7 @@ const LEADER_EXEC_MS = 10
  * session), so the record matches the process that stays in the group rather than the `setsid` wrapper.
  */
 function execedLeaderIdentity(pid: number, sessionId: string): Promise<ProcessIdentity> {
-  const shellCommandLine = `/bin/sh\u0000-c\u0000sleep 30; :\u0000${sessionId}`
+  const shellCommandLine = identityCommandLine(["/bin/sh", "-c", "sleep 30; :", sessionId])
   return repeatSequentially(async (attempt) => {
     const identity = await processIdentity(pid)
     if (identity?.commandLine.startsWith(shellCommandLine) === true) {
@@ -51,7 +52,7 @@ test(
     // stops the leader it stays a zombie in its group, and the group probe still counts a zombie as alive.
     const parent = spawnRoleProcess(
       "/bin/sh",
-      ["-c", `setsid /bin/sh -c 'sleep 30; :' ${sessionId} & echo $!; kill -STOP $$`],
+      ["-c", `${setsidCommand()} /bin/sh -c 'sleep 30; :' ${sessionId} & echo $!; kill -STOP $$`],
       { cwd: root, env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]) },
     )
     try {
