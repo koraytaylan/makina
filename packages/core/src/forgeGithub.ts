@@ -51,7 +51,9 @@ function listedPullRequest(value: unknown, subject: string): ChangeRequest {
 
 /**
  * A pull request as GitHub gives one alone: merged when GitHub says so, conflicted only when its
- * `mergeable` is false (null means GitHub has not computed it yet).
+ * `mergeable` is false (null means GitHub has not computed it yet). The merge commit is read where
+ * a reply names it: the API version this client asks for removed `merge_commit_sha` from every pull
+ * request, so github.com names none and nothing may depend on it.
  */
 function pullRequest(value: unknown, subject: string): ChangeRequest {
   const { record, number, url, head, state } = pullRequestBase(value, subject)
