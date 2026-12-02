@@ -1,7 +1,9 @@
 /** The `implement` tool: admitting a background run and framing its start for the invoking conversation. */
 import { autoModeField } from "./backgroundRun.ts"
+import { loadCheckpoint } from "./checkpoint.ts"
 import { LockHeldError, selfRepairIsLive } from "./checkpointLock.ts"
 import { PRODUCT_NAME, STOP_PLAN_COMMAND_TEXT, SUMMARY_COMMAND_NAME } from "./commandText.ts"
+import { followDelivery } from "./deliverySettle.ts"
 import { errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
@@ -133,6 +135,15 @@ async function startImplementationRun(
   const framed = (text: string) => frameReport(planPath, text)
   if (execution.signal.aborted) {
     return { result: framed(INTERRUPTED_BEFORE_START), settled: SETTLED_WITHOUT_RUN }
+  }
+  // A delivered plan is not implemented again: its request is looked at, with no admission or role.
+  const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+  if (saved?.phase === "review" && saved.delivery !== undefined) {
+    const report = await followDelivery(
+      { ...deps, signal: execution.signal },
+      { ...saved, delivery: saved.delivery },
+    )
+    return { result: framed(report), settled: SETTLED_WITHOUT_RUN }
   }
   // An automatic repair resumes the run itself; a second start would race it.
   if (await selfRepairIsLive(deps.root, deps.plan.slug).catch(() => true)) {

@@ -27,6 +27,7 @@ const STAGE_HEADLINES: Record<FactoryActivity["stage"], string> = {
   review: "Review",
   fix: "Fix",
   landing: "Landing the plan",
+  delivering: "Delivering the plan",
 }
 
 /** The headline of an activity: its stage with its position when the total is known. */

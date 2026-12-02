@@ -11,8 +11,25 @@ import {
   FINAL_SWEEP,
   MAX_GATE_EVIDENCE_CHARACTERS,
   runPlanTier,
+  type SweepOccasion,
 } from "./planTierSweep.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+
+/** The final sweep as a run names it: before landing, or before delivery as a request. */
+function finalSweepOccasion(deps: FactoryDeps): SweepOccasion {
+  if (deps.config.delivery === undefined) {
+    return FINAL_SWEEP
+  }
+  return { ...FINAL_SWEEP, when: " before delivery", next: nextStep(deps) }
+}
+
+/** What the run does once the final plan gates passed. */
+function nextStep(deps: FactoryDeps): string {
+  if (deps.config.delivery === undefined) {
+    return FINAL_SWEEP.next
+  }
+  return "delivering the plan as a request"
+}
 
 /** Announce, then settle, the plan record against the integration checkout before the final gates. */
 async function checkFinalPlanRecord(
@@ -55,7 +72,7 @@ async function runFinalGates(
   const outcome = await runPlanTier(deps, checkpoint, integrationWorktree, {
     gates,
     repeats,
-    occasion: FINAL_SWEEP,
+    occasion: finalSweepOccasion(deps),
   })
   if ("failures" in outcome) {
     return finalGateFailure(outcome, gates.length, outcome.uncorrected)
@@ -71,10 +88,10 @@ async function landWithoutPlanTier(
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    "Final plan gates: the plan declares no repo-wide gate; every task passed its own gates, so landing the plan.",
+    `Final plan gates: the plan declares no repo-wide gate; every task passed its own gates, so ${nextStep(deps)}.`,
     { stage: "gate", passed: true },
   )
-  deps.log("final plan gates: no plan-tier gate is declared; landing the plan.")
+  deps.log(`final plan gates: no plan-tier gate is declared; ${nextStep(deps)}.`)
   return { ok: true, plan: deps.plan, head: await revParse(integrationWorktree, "HEAD") }
 }
 

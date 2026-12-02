@@ -101,6 +101,7 @@ const RUN_TASK_TRACK_STAGE_OF: Readonly<Record<string, (typeof RUN_TASK_TRACK_ST
   amend: "develop",
   fix: "develop",
   repair: "develop",
+  deliver: "land",
 }
 
 /** The spinner's frames; a host's refresh tick advances it one frame per refresh. */

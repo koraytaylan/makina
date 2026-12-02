@@ -52,6 +52,7 @@ const CARD_STATUSES: Readonly<Record<string, PaneTaskStatus>> = {
   queued: "todo",
   review: IN_REVIEW_KEY,
   land: IN_REVIEW_KEY,
+  deliver: IN_REVIEW_KEY,
   done: "done",
   failed: "failed",
   stopped: "stopped",

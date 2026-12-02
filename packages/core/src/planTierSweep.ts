@@ -282,5 +282,5 @@ async function commitGateFixes(
   return undefined
 }
 
-export type { FailedSweep, PlanTier }
+export type { FailedSweep, PlanTier, SweepOccasion }
 export { FINAL_SWEEP, LANDING_SWEEP, MAX_GATE_EVIDENCE_CHARACTERS, runPlanTier }

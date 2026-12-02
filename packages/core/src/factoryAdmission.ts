@@ -1,4 +1,5 @@
 import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
+import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity, publishProgress } from "./factoryActivity.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
@@ -126,7 +127,8 @@ async function admissionRefusalOf(
 
 /**
  * Order admission from cheapest to most expensive: the reserved task id and the
- * structural repository/plan checks, then every role model, then the witness
+ * structural repository/plan checks, then, with request delivery, the one plan in flight
+ * (see {@link inFlightRefusal}), then every role model, then the witness
  * preflight under the stop monitor's signal. A structural refusal or "nothing
  * to run" therefore never reads the invoking session, and an unrunnable model
  * configuration refuses before the multi-minute preflight spends any work. The
@@ -153,6 +155,10 @@ async function admissionDecision(
   const structural = await structuralRefusal(deps)
   if (structural !== undefined) {
     return structural
+  }
+  const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
+  if (inFlight !== undefined) {
+    return unrepairable(inFlight)
   }
   await roleMilestone(
     deps.api,

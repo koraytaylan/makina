@@ -17,6 +17,7 @@ import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
+import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -44,12 +45,6 @@ interface PreviousRun {
   readonly slug: string
   readonly ending: Promise<RunEnding>
 }
-
-/** How auto mode ended: no plan is left, the provider halted it at `slug`, or the plugin unloaded. */
-type AutoModeEnd =
-  | { readonly kind: "finished" }
-  | { readonly kind: "interrupted" }
-  | { readonly kind: "halted"; readonly slug: string }
 
 /**
  * The run states whose plan auto mode resumes before it starts a plan with no run of its
@@ -139,7 +134,8 @@ function startAutoModeInBackground(
  * Run the plans one after another until none is left: each plan is read fresh, so a plan
  * whose dependencies land during the run becomes runnable, and a plan is run at most once,
  * so a plan that fails never keeps the mode in a loop. A plan whose automatic repair the
- * provider rejected permanently ends the mode: every plan after it would fail the same way.
+ * provider rejected permanently ends the mode: every plan after it would fail the same way. A
+ * delivered plan ends it too: its open request is the one plan in flight.
  */
 async function runAutoMode(
   dependencies: ImplementDependencies,
@@ -152,9 +148,7 @@ async function runAutoMode(
   let end: AutoModeEnd | undefined
   if (previous) {
     visited.add(previous.slug)
-    if ((await previous.ending) === "halted") {
-      end = { kind: "halted", slug: previous.slug }
-    }
+    end = await endAfter(log, input.root, { slug: previous.slug, ending: await previous.ending })
   }
   end ??= await runRemainingPlans(dependencies, input, notify, visited)
   const notice = await autoEndNotice(dependencies, input, visited, end)
@@ -183,11 +177,8 @@ function runRemainingPlans(
       return { kind: "interrupted" }
     }
     const underway = await awaitUnderwayRun(log, input.root, notify, visited)
-    if (underway?.ending === "halted") {
-      return { kind: "halted", slug: underway.slug }
-    }
     if (underway !== undefined) {
-      return REPEAT
+      return (await endAfter(log, input.root, underway)) ?? REPEAT
     }
     await notifier(dependencies.api, input.sessionId).notice(
       "Auto mode: reading the plans to choose the next one to implement.",
@@ -204,10 +195,8 @@ function runRemainingPlans(
       .catch((error: unknown) =>
         log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    if ((await runAutoTarget(dependencies, input, target, notify)) === "halted") {
-      return { kind: "halted", slug: target.slug }
-    }
-    return REPEAT
+    const ending = await runAutoTarget(dependencies, input, target, notify)
+    return (await endAfter(log, input.root, { slug: target.slug, ending })) ?? REPEAT
   })
 }
 
@@ -293,7 +282,7 @@ function autoFinishedNotice(runs: number, remaining: readonly string[]): string 
 
 /**
  * The notice of the end of auto mode: it finished the plans it could, the plugin unloaded
- * under it, or `halted` names the plan whose repair the provider rejected permanently, which
+ * under it, a delivered plan's request holds the one place in flight, or `halted` names the plan whose repair the provider rejected permanently, which
  * ended the mode before the rest.
  */
 async function autoEndNotice(
@@ -305,6 +294,9 @@ async function autoEndNotice(
   const runs = visited.size
   if (end.kind === "interrupted") {
     return autoInterruptedNotice(runs, autoModeResumingPlan(dependencies.log, input.root, visited))
+  }
+  if (end.kind === "delivered") {
+    return autoDeliveredNotice(end, countOf(runs, "plan"))
   }
   const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
     dependencies.log(`makina auto mode could not read the remaining plans: ${errorMessage(error)}`)

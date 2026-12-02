@@ -96,7 +96,7 @@ async function landCompletedPlan(
   integration: IntegrationAcceptance,
 ): Promise<string> {
   const { root, plan, config } = deps
-  const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
+  const { checkpoint, planBranch, integrationWorktree, runnable, skipped } = state
   const landingStarted = Date.now()
   reportTaskStage(deps, INTEGRATION_CARD, "land")
   await publishProgress(deps, {
@@ -106,10 +106,7 @@ async function landCompletedPlan(
     total: 1,
     startedAt: landingStarted,
   })
-  const taskLines = runnable
-    .filter((task) => statuses.get(task.id) === "done")
-    .map((task) => formatLandedTask(task, checkpoint))
-    .join("\n")
+  const taskLines = landedTaskLines(state)
   await assertLandingBase(deps, checkpoint)
   await assertAcceptedPlanHead(deps, state, integration.head, "land the plan")
   await announceLanding(deps, `Landing plan ${plan.slug} on the base branch.`)
@@ -185,6 +182,16 @@ async function cleanUpLandedPlan(
   )
 }
 
+/** The tasks a finished plan landed, one `- id: title (merged as <oid>)` line each, as a landing lists them. */
+function landedTaskLines(
+  state: Pick<FactoryExecutionState, "checkpoint" | "runnable" | "statuses">,
+): string {
+  return state.runnable
+    .filter((task) => state.statuses.get(task.id) === "done")
+    .map((task) => formatLandedTask(task, state.checkpoint))
+    .join("\n")
+}
+
 function formatLandedTask(task: Task, checkpoint: Checkpoint): string {
   const landingOid = checkpoint.tasks[task.id]?.landingOid
   let choice2: string
@@ -196,4 +203,10 @@ function formatLandedTask(task: Task, checkpoint: Checkpoint): string {
   return `- ${task.id}: ${task.title}${choice2}`
 }
 
-export { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan }
+export {
+  assertAcceptedPlanHead,
+  assertLandingBase,
+  cleanUpLandedPlan,
+  landCompletedPlan,
+  landedTaskLines,
+}

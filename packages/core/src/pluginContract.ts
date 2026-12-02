@@ -212,11 +212,12 @@ type RepairEnd =
   | { kind: "yielded" }
 
 /**
- * How a delivered run ended for whoever waits on it: `landed`, `unfinished` (failed,
- * yielded, unloaded or awaiting an auto-resume), or `halted` when the provider rejected
- * its automatic repair permanently, a condition every other run shares.
+ * How a reported run ended for whoever waits on it: `landed` (any other settled report),
+ * `delivered` when it rests in review with its request open, `unfinished` (failed, yielded,
+ * unloaded or awaiting an auto-resume), or `halted` when the provider rejected its automatic
+ * repair permanently, a condition every other run shares.
  */
-type RunEnding = "landed" | "unfinished" | "halted"
+type RunEnding = "landed" | "delivered" | "unfinished" | "halted"
 
 /**
  * A run's settled outcome, with the reload attempts its unload marker recorded,

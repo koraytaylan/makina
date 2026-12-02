@@ -138,6 +138,7 @@ function stageColor(stage: string, palette: SidebarPalette): RGBA | string {
     gates: palette.warning,
     review: palette.info,
     land: palette.warning,
+    deliver: palette.warning,
     teardown: palette.success,
   }
   return colors[stage] ?? palette.text

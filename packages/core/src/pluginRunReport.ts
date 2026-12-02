@@ -1,6 +1,7 @@
 /** Delivery of a background run's settled outcome, or of its pending auto-resume, to the invoking conversation. */
 import { backgroundRunKey, clearAutoResumeMarker } from "./backgroundRun.ts"
 import { PRODUCT_NAME } from "./commandText.ts"
+import { settledRunEnding } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "./factory.ts"
 import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryReport.ts"
@@ -36,8 +37,9 @@ import type { ToolCalling } from "./types.ts"
  * hold is released before the settlement is reported.
  *
  * The returned promise settles once the run settled and its report was delivered, and
- * resolves with how the run ended: a failed, yielded or unloaded run never landed, and a run
- * whose automatic repair the provider rejected permanently halts whatever waits on it.
+ * resolves with how the run ended: a failed, yielded or unloaded run never landed, a run that
+ * rests in review was delivered, and a run whose automatic repair the provider rejected
+ * permanently halts whatever waits on it.
  */
 function deliverRunReport(
   deps: RunDependencies,
@@ -79,7 +81,7 @@ function deliverRunReport(
     if (attempts !== undefined && attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
       clearAutoResumeMarker(root, slug)
     }
-    return halted ?? "landed"
+    return halted ?? (await settledRunEnding(root, slug, log))
   }
   const delivered = superviseRun(deps, outcome, supervision, priorAttempts)
     .then(settled)

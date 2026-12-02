@@ -1678,6 +1678,94 @@ Confinement is a guardrail against a model working in the wrong place, not a
 security boundary: every role keeps the network, and planning roles keep web
 fetch and search.
 
+## Delivering a plan as a pull or merge request
+
+With `[delivery]` set to `kind = "pull_request"` a finished plan is not landed
+on the base branch. Once every task landed on the plan branch, the final plan
+gates passed and the plan's completion is recorded there, makina:
+
+1. checks the base checkout again, as a local landing does: it must be on the
+   base branch, at the run's base and clean, and the plan branch must end in
+   the commit the final gates accepted;
+2. fetches the remote's base branch, to count the commits of the run's base
+   that the remote does not have yet;
+3. pushes exactly that commit to the remote named by `delivery.remote` as the
+   plan branch (`plan/<slug>`);
+4. finds the pull request (GitHub) or merge request (GitLab) open from that
+   branch, or opens one against the base branch, titled like the local
+   landing's commit, its body naming the plan, the landed tasks, the gated
+   tasks skipped and the final plan gates passed, and a draft when
+   `delivery.draft = true`;
+5. saves the run in `review` with the request's number, URL, branch and head,
+   and reports `delivered: plan <slug> — ...; it lands on <base> when the
+   request is merged`.
+
+Nothing is merged: the base branch, the integration checkout and the local
+plan branch stay as they are. The dashboard shows the run in review with its
+request, and the run lands on the base branch only when the request is
+merged.
+
+**Following the request.** A delivered run waits in review.
+`/makina-implement <slug>` on it starts no run: it looks at the request once.
+
+- **Open:** nothing changes. makina says so, and names a conflict with the
+  base branch for you to resolve on the forge.
+- **Changes requested** by a reviewer the forge says belongs to the
+  repository: makina reports the request and how many review notes it
+  carries.
+- **Closed without a merge:** the run is stopped with that cause. Its plan
+  branch, its checkout and its delivery record are kept, and running the plan
+  again delivers it as a new request.
+- **Merged:** makina fetches the remote's base branch, checks that it holds
+  the merge, and moves your local base branch to it: by a fast-forward, or,
+  when the local base holds commits the remote did not have (the commits the
+  request carried), by a move past them once each one is proven to be part of
+  the merged request. Then the plan is recorded as landed and its branch and
+  worktrees are removed. A merge commit, a squash and a rebase all land.
+
+Nothing changes, and the plan stays in review with the reason reported, when
+the base checkout is on another branch or has uncommitted changes, when the
+local base holds a commit the merged request does not, when another plan's run
+is live, or when a stop was requested. A forge or a remote that cannot be
+reached during the look is reported as a refusal that names it, never as an
+outcome of the run. A plugin reload never resumes a run in review.
+
+**Faults are stops.** A remote that cannot be fetched from or pushed to, a
+forge that refuses the token or does not answer, or a plan branch on the
+remote that holds commits this run did not make stops the run; it never
+fails it, so no automatic repair starts for a network, a permission or a
+reviewer. The stop names the step, the remote or the forge, and what to do;
+a remote's URL is never shown, only its name. The completion stays recorded
+on the plan branch and no request is left half-made.
+
+**Running the plan again repeats the delivery.** `/makina-implement <slug>`
+after such a stop redoes no task and records completion no second time: the
+final plan gates run again, and the same completion commit is pushed and its
+request found or opened. A request already open from the plan branch is
+reused and reported as updated; a recorded request that was closed is
+replaced by a new one. The same holds for a local landing interrupted after
+completion was recorded: the next run lands the commit already made.
+
+**One plan in flight.** With request delivery a plan does not start or resume
+while another plan of the repository is in review or running: the refusal
+names the other plan and its request, and the plan starts after that request
+is merged. Auto mode ends after a delivery with one notice naming the
+request, starts nothing more while it is open, and `/makina-implement <slug>`
+looks at the request once it is merged. Local delivery keeps none of these
+limits.
+
+**Carried base commits are published.** When the run's base holds commits the
+remote's base branch does not have yet (commits made locally and never
+pushed), the plan branch carries them and the request publishes them for
+review with the plan; the report counts them.
+
+makina never pushes to the base branch (a plan branch named like it is a
+stop before any network call), never force-pushes, never merges a request
+and never deletes a remote branch. Git must already be able to push to and
+fetch from the remote without a prompt (a credential helper, an SSH key):
+the forge token in `token_env` authorizes the API calls only, and Git never
+sees it.
+
 ## Model
 
 On Claude Code a role's model is written `<model>#<effort>` in `[models]` and in

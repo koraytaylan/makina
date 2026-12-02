@@ -43,9 +43,26 @@ function stopCause(deps: FactoryDeps): string {
 }
 
 /**
+ * Phases a run's own stop or failure never overwrites: a delivered request exists on the forge and
+ * the phase `review` is what remembers it, and a landed base already holds the plan. Only the
+ * settlement of the request takes a run out of review.
+ */
+const SETTLED_RUN_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set(["review", "landed"])
+
+/** Whether `checkpoint` is settled, so the run's `outcome` is logged and its phase kept. */
+function keepsSettledPhase(deps: FactoryDeps, checkpoint: Checkpoint, outcome: string): boolean {
+  if (!SETTLED_RUN_PHASES.has(checkpoint.phase)) {
+    return false
+  }
+  deps.log(`the run's ${outcome} left its ${checkpoint.phase} checkpoint as it was`)
+  return true
+}
+
+/**
  * Persist a stopped run: name its actual cause (with an optional suffix such as
  * a concurrent failure), record it as the checkpoint's stop reason in the
- * stopped phase, and return that cause for the caller's report.
+ * stopped phase, and return that cause for the caller's report. A run in review or landed keeps
+ * its phase and record.
  */
 async function persistStop(
   deps: FactoryDeps,
@@ -53,6 +70,9 @@ async function persistStop(
   suffix = "",
 ): Promise<string> {
   const cause = `${stopCause(deps)}${suffix}`
+  if (keepsSettledPhase(deps, checkpoint, `stop (${cause})`)) {
+    return cause
+  }
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(deps.root, checkpoint)
@@ -62,7 +82,8 @@ async function persistStop(
 /**
  * Persist a failed run: record `cause` as the checkpoint's failure reason in the
  * failed phase, with the failing checks' own output as its evidence when there is
- * any, then save, and return that cause for the caller's report.
+ * any, then save, and return that cause for the caller's report. A run in review or landed keeps
+ * its phase and record.
  */
 async function persistFailure(
   deps: FactoryDeps,
@@ -70,6 +91,9 @@ async function persistFailure(
   cause: string,
   evidence?: string,
 ): Promise<string> {
+  if (keepsSettledPhase(deps, checkpoint, `failure (${cause})`)) {
+    return cause
+  }
   checkpoint.phase = "failed"
   checkpoint.failureReason = cause
   checkpoint.failureEvidence = evidence || undefined

@@ -20,18 +20,12 @@ async function mergePlan(options: {
     options
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
   const { head } = integration
+  const subject = landingSubject(strategy, plan.slug)
   if (strategy === "merge") {
     await undoFailedLanding(
       root,
       ["merge", "--abort"],
-      gitOk(root, [
-        ...WITHOUT_HOOKS,
-        "merge",
-        "--no-ff",
-        head,
-        "-m",
-        `chore: merge plan ${plan.slug}`,
-      ]),
+      gitOk(root, [...WITHOUT_HOOKS, "merge", "--no-ff", head, "-m", subject]),
     )
     return
   }
@@ -43,8 +37,21 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     root,
     { planBranch, head },
-    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}`,
+    `${subject}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gateLines(gates)}`,
   )
+}
+
+/** The subject line of the commit a local landing of plan `slug` writes with `strategy`. */
+function landingSubject(strategy: FactoryConfig["landStrategy"], slug: string): string {
+  if (strategy === "merge") {
+    return `chore: merge plan ${slug}`
+  }
+  return `chore: land plan ${slug}`
+}
+
+/** The gates a landing names, one `- name: command` line each. */
+function gateLines(gates: FactoryConfig["gates"]): string {
+  return gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")
 }
 
 /** Paths a `git diff --name-only` invocation names, with renames split into deletion and addition. */
@@ -140,4 +147,4 @@ async function assertLandedTree(root: string, head: string): Promise<void> {
   }
 }
 
-export { assertLandedTree, diffPaths, mergePlan }
+export { assertLandedTree, diffPaths, gateLines, landingSubject, mergePlan }

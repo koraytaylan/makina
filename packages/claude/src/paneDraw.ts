@@ -92,6 +92,7 @@ const STAGE_COLORS: Readonly<Record<string, string>> = {
   gates: "planMode",
   review: "autoAccept",
   land: "warning",
+  deliver: "warning",
   teardown: "success",
 }
 

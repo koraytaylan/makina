@@ -289,4 +289,4 @@ async function pushCommit(
   }
 }
 
-export { fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl }
+export { BRANCH_REF_PREFIX, fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl }

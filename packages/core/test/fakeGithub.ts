@@ -29,9 +29,12 @@
  * - The clock stamps each event one minute after the previous one from 2026-01-01T00:00:00Z, unless the
  *   test passes `at`. People default to the `MEMBER` association; `null` is a deleted account.
  * - What the adapters post is authored by `viewer` (default `{ login: "makina-bot" }`).
+ * - With `bareRepository`, the branches of that bare repository (a path) are read before every
+ *   request and set as a push would set them, so a run that pushes there needs no `pushBranch`.
  */
 
 import { AUTHORIZATION_HEADER, USER_AGENT_HEADER } from "../src/externalKeys.ts"
+import { gitOk } from "../src/git.ts"
 import type { GithubConnection } from "../src/githubApi.ts"
 import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
 import { answer, notFound, type PullDraft, type RouteContext } from "./fakeGithubRoutes.ts"
@@ -52,6 +55,8 @@ interface FakeGithubOptions {
   /** The largest page any listing serves; default GitHub's maximum, 100. */
   readonly pageSize?: number
   readonly viewer?: FakePerson
+  /** A bare repository whose branches the fake takes as pushed before it answers each request. */
+  readonly bareRepository?: string
 }
 
 /** One request the fake received. */
@@ -140,6 +145,22 @@ async function recorded(request: Request): Promise<FakeRequest> {
   }
 }
 
+/** The fields of a bare repository's branch listing: the branch name and its commit. */
+const BRANCH_FIELDS = ["refname:lstrip=2", "objectname"]
+
+/** Set every branch of the bare repository at `path` as pushed, at the commit it names there. */
+async function syncBareBranches(path: string, pushBranch: FakeGithub["pushBranch"]): Promise<void> {
+  const listing = await gitOk(path, [
+    "for-each-ref",
+    `--format=${BRANCH_FIELDS.map((field) => `%(${field})`).join("%00")}`,
+    "refs/heads",
+  ])
+  for (const line of listing.split("\n").filter((entry) => entry !== "")) {
+    const [branch = "", sha = ""] = line.split("\0")
+    pushBranch(branch, sha)
+  }
+}
+
 /** The answer to one request: 401 without the token or a user agent, else the repository's answer. */
 async function served(
   request: Request,
@@ -149,6 +170,9 @@ async function served(
 ): Promise<Response> {
   const received = await recorded(request)
   requests.push(received)
+  if (options.bareRepository !== undefined) {
+    await syncBareBranches(options.bareRepository, pullControls(context().store).pushBranch)
+  }
   const authorized = request.headers.get(AUTHORIZATION_HEADER) === `Bearer ${options.token}`
   if (!authorized || (request.headers.get(USER_AGENT_HEADER) ?? "") === "") {
     return unauthorized()

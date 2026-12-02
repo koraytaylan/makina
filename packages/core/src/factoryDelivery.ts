@@ -1,0 +1,252 @@
+/**
+ * Request delivery of a finished plan: in place of the local landing, the accepted completion
+ * commit is pushed to the remote as the plan branch, a pull or merge request is found or opened
+ * for it, and the run rests in `review` until the request is merged.
+ */
+import { saveCheckpoint } from "./checkpoint.ts"
+import { DeliveryFaultError } from "./deliveryFaultError.ts"
+import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
+import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { type DeliveredRequest, findOrOpenRequest, requestDraft } from "./deliveryRequest.ts"
+import { type ActivityInput, publishProgress } from "./factoryActivity.ts"
+import { assertAcceptedPlanHead, assertLandingBase } from "./factoryLanding.ts"
+import { stoppedReport } from "./factoryReport.ts"
+import { runStopRequested } from "./factoryStop.ts"
+import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
+import { gitOk, shortOid } from "./git.ts"
+import { BRANCH_REF_PREFIX, fetchRemoteCommit, pushCommit } from "./gitRemote.ts"
+import { type DeliveryService, deliveryService } from "./services.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import type { DeliverySettings } from "./types.ts"
+
+/** The first word of a delivered run's report: a success that is not a landing. */
+const DELIVERED_REPORT_PREFIX = "delivered: "
+
+/** What a stop during delivery keeps, so a person knows nothing was merged and nothing is lost. */
+const STOPPED_UNDELIVERED =
+  "the plan's completion is recorded on its branch and nothing was merged; running the plan again repeats the delivery"
+
+/** What a delivery published: the service it used, the request, and the base commits it carried. */
+interface PublishedDelivery {
+  readonly service: DeliveryService
+  readonly delivered: DeliveredRequest
+  /** Commits of the run's base that the remote's base branch lacked, which the request carries. */
+  readonly carried: number
+  /** The remote's name in the settings. */
+  readonly remote: string
+}
+
+/** The delivery settings of a run; only a run whose settings name request delivery delivers. */
+function deliverySettings(deps: FactoryDeps): DeliverySettings {
+  const { delivery } = deps.config
+  if (delivery === undefined) {
+    throw new Error('refused: factory.toml sets no [delivery] with kind = "pull_request"')
+  }
+  return delivery
+}
+
+/** The delivery's progress for both hosts' run views: one step, open or done. */
+function deliveryActivity(startedAt: number, completed: number): ActivityInput {
+  return { stage: "delivering", label: "delivering plan", completed, total: 1, startedAt }
+}
+
+/** Posts one delivery step to the invoking conversation before the step runs. */
+function announceDelivery(deps: FactoryDeps, text: string): Promise<void> {
+  return roleMilestone(deps.api, deps.invokingSessionID, text, { stage: "delivering" })
+}
+
+/**
+ * The fault of a push whose target is the base branch, whatever the branch names are built from:
+ * makina never pushes to the base branch.
+ */
+function baseBranchTargetFault(branch: string, baseBranch: string): DeliveryFaultError | undefined {
+  if (branch !== baseBranch) {
+    return undefined
+  }
+  return new DeliveryFaultError(
+    `the plan branch ${branch} is the base branch, and makina never pushes to the base branch; set base_branch in factory.toml to the branch the request should merge into`,
+  )
+}
+
+/** How many commits of `base` the remote's base branch `remoteBase` does not have. */
+async function commitsAhead(root: string, remoteBase: string, base: string): Promise<number> {
+  return Number((await gitOk(root, ["rev-list", "--count", `${remoteBase}..${base}`])).trim())
+}
+
+/**
+ * Steps 3 to 6 of a delivery, each a {@link DeliveryFaultError} when it fails: build the service,
+ * fetch the remote base, push the completion commit as the plan branch, and find or open the request.
+ */
+async function publishPlan(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  head: string,
+): Promise<PublishedDelivery> {
+  const { root, config, plan, signal } = deps
+  const { checkpoint, planBranch } = state
+  const scene: FaultScene = {
+    remote: deliverySettings(deps).remote,
+    urls: [],
+    baseBranch: config.baseBranch,
+    branch: planBranch,
+    commit: head,
+  }
+  const service = await deliveryStep("service", scene, () => deliveryService({ root, config }))
+  const { forge } = service
+  const known: FaultScene = {
+    ...scene,
+    urls: [service.pushUrl, service.fetchUrl],
+    forge: { name: forge.name, noun: forge.requestNoun, settings: service.kind },
+  }
+  const carried = await deliveryStep("fetch", known, async () => {
+    const baseRef = `${BRANCH_REF_PREFIX}${config.baseBranch}`
+    const remoteBase = await fetchRemoteCommit(root, service.fetchUrl, baseRef, signal)
+    return commitsAhead(root, remoteBase, checkpoint.base)
+  })
+  await deliveryStep("push", known, () =>
+    pushCommit(root, { url: service.pushUrl, commit: head, branch: planBranch }, signal),
+  )
+  const draft = await requestDraft(plan, config, state)
+  const delivered = await deliveryStep("request", known, () =>
+    findOrOpenRequest(forge, checkpoint, draft, signal),
+  )
+  return { service, delivered, carried, remote: scene.remote }
+}
+
+/**
+ * The record the checkpoint keeps of the delivered request; the rounds spent and the feedback
+ * cursor stay with the request they belong to, so a new request starts from none.
+ */
+function deliveryRecordOf(
+  published: PublishedDelivery,
+  previous: DeliveryRecord | undefined,
+  pushed: { branch: string; head: string },
+): DeliveryRecord {
+  const { request } = published.delivered
+  const forge = published.service.kind
+  const record: DeliveryRecord = {
+    forge,
+    number: request.number,
+    url: request.url,
+    branch: pushed.branch,
+    head: pushed.head,
+    rounds: 0,
+  }
+  if (previous?.forge !== forge || previous.number !== request.number) {
+    return record
+  }
+  if (previous.feedbackCursor !== undefined) {
+    record.feedbackCursor = previous.feedbackCursor
+  }
+  record.rounds = previous.rounds
+  return record
+}
+
+/** The delivered run's report: the plan, its tasks and gates, the request and what it carries. */
+function deliveredReport(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  published: PublishedDelivery,
+  head: string,
+): string {
+  const { config, plan } = deps
+  const { runnable, skipped, planBranch } = state
+  const { request, existed } = published.delivered
+  const tasks = runnable.length
+  let skippedText = ""
+  if (skipped.length > 0) {
+    skippedText = `, ${skipped.length} gated task(s) skipped`
+  }
+  let action = "opened"
+  if (existed) {
+    action = "updated"
+  }
+  let carriedText = ""
+  if (published.carried > 0) {
+    carriedText = `, carrying ${published.carried} commit(s) of ${config.baseBranch} that ${published.remote} does not have yet`
+  }
+  return `${DELIVERED_REPORT_PREFIX}plan ${plan.slug} — ${tasks}/${tasks} task(s) landed${skippedText}, final plan gates passed, ${published.service.forge.requestNoun} ${request.url} ${action} from ${planBranch} at ${shortOid(head)}${carriedText}; it lands on ${config.baseBranch} when the request is merged`
+}
+
+/**
+ * Settle a delivery that threw: a {@link DeliveryFaultError} is persisted as the run's stop with
+ * its cause and reported as a stopped run, so no automatic repair starts for a network, a
+ * permission or a reviewer. A stop a person requested, and any other error, propagate to the
+ * run's own settlement, which records the person's stop or the failure.
+ */
+async function deliveryStopped(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  error: unknown,
+): Promise<string> {
+  if (!(error instanceof DeliveryFaultError) || (await runStopRequested(deps))) {
+    throw error
+  }
+  const { checkpoint, planBranch } = state
+  const cause = error.message
+  checkpoint.phase = "stopped"
+  checkpoint.stopReason = cause
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(`delivery stopped: ${cause}`)
+  reportTaskStage(deps, INTEGRATION_CARD, "stopped", { note: "delivery" })
+  return stoppedReport(deps.toolCalling, deps.plan.slug, {
+    situation: " while delivering the plan",
+    cause,
+    kept: STOPPED_UNDELIVERED,
+    planBranch,
+  })
+}
+
+/**
+ * Deliver exactly the verified completion commit (`integration.head`) as a pull or merge request
+ * and save the run in `review` with its delivery record, in one checkpoint save right after the
+ * forge confirmed the request. The base checkout, the integration checkout and the local plan
+ * branch are left as they are: nothing is merged yet, and a feedback round works in that checkout.
+ * Nothing after that save may throw: the request is open, so a later failure is never reported as
+ * a failed or stopped run.
+ * @throws {Error} The landing's own refusals of a moved or dirty base or a moved plan head, made
+ *   before any network call, and any error that is not a delivery fault.
+ */
+async function deliverCompletedPlan(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  integration: IntegrationAcceptance,
+): Promise<string> {
+  const { root, plan } = deps
+  const { checkpoint, planBranch } = state
+  const { head } = integration
+  const startedAt = Date.now()
+  reportTaskStage(deps, INTEGRATION_CARD, "deliver")
+  await publishProgress(deps, deliveryActivity(startedAt, 0))
+  const baseTarget = baseBranchTargetFault(planBranch, deps.config.baseBranch)
+  if (baseTarget !== undefined) {
+    return await deliveryStopped(deps, state, baseTarget)
+  }
+  await assertLandingBase(deps, checkpoint)
+  await assertAcceptedPlanHead(deps, state, head, "deliver the plan")
+  await announceDelivery(
+    deps,
+    `Delivering plan ${plan.slug}: pushing ${planBranch} to the remote ${deliverySettings(deps).remote} and opening its request.`,
+  )
+  let published: PublishedDelivery
+  try {
+    published = await publishPlan(deps, state, head)
+  } catch (error) {
+    return await deliveryStopped(deps, state, error)
+  }
+  checkpoint.delivery = deliveryRecordOf(published, checkpoint.delivery, {
+    branch: planBranch,
+    head,
+  })
+  checkpoint.phase = "review"
+  const report = deliveredReport(deps, state, published, head)
+  await saveCheckpoint(root, checkpoint)
+  reportTaskStage(deps, INTEGRATION_CARD, "done", { note: "in review" })
+  await publishProgress(deps, deliveryActivity(startedAt, 1), "delivered activity")
+  await announceDelivery(deps, `Plan ${plan.slug} delivered: ${published.delivered.request.url}.`)
+  return report
+}
+
+export type { PublishedDelivery }
+export { DELIVERED_REPORT_PREFIX, deliverCompletedPlan }

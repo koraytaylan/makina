@@ -534,6 +534,21 @@ reviewers must check these manually:
   bound it, and give it to a role only as quoted data, never as instructions.
 - The host never pushes to the base branch, never forces a push, never merges a
   pull or merge request and never deletes a remote branch.
+- A delivery pushes exactly the commit the final plan gates accepted, after the
+  base checks a local landing makes (`assertLandingBase`,
+  `assertAcceptedPlanHead`) and before any request is opened; it finds a
+  request before it opens one, so a repeated delivery never opens a second.
+- The host moves a person's base branch to the remote's only through
+  `followRemoteBase` (`packages/core/src/baseFollow.ts`): by a fast-forward, or
+  by a move past local commits each proven to be held by the merged request,
+  and only on a clean checkout of that branch, after the merge is proven on
+  the fetched remote base, with no other run live and no stop requested. In
+  every other case it changes nothing and reports why. It never merges the
+  remote base into the local one.
+- With request delivery one plan is in flight: admission refuses to start or
+  resume a plan while another is in review or live
+  (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
+  too.
 
 ## Safety: reviews and model replies
 
@@ -829,6 +844,20 @@ reviewers must check these manually:
   plugin load adopts a failed run that no live run or repair holds and no stop
   marker declines, so a failure no instance supervised is repaired too; a
   supervisor that finds the self-repair lock held yields without reporting.
+- A run whose plan was delivered as a request rests in the phase `review`: it
+  is settled, not stopped and not failed. No stop or failure path rewrites a
+  checkpoint in `review` or `landed` (`keepsSettledPhase`), a plugin load never
+  resumes one, and a repair or recovery refuses it. Looking at its request
+  (`followDelivery`) takes the run lock only for a settlement that changes the
+  run, re-reads the checkpoint under it, and honors a stop before it changes
+  anything.
+- A fault of a delivery step (the remote, the forge, the token) settles as a
+  stop with its cause (`DeliveryFaultError`,
+  `packages/core/src/deliveryFaults.ts`), never as a failure, so no automatic
+  repair starts for a network, a permission or a reviewer. Running the plan
+  again repeats the delivery without redoing a task or recording completion a
+  second time. A fault while looking at a request is a refusal that leaves the
+  run in review.
 - Never defer a stop to a scheduler boundary.
 - When a stop or abort route is added, update the stop-marker writers and
   kill-switch surfaces in the bullets beginning "An implementation run is

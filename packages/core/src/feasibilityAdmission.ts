@@ -18,6 +18,7 @@ import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { juniorTaskIssues } from "./planTaskGrain.ts"
 import { provenReadiness, type ReadinessInputs, recordReadiness } from "./readinessProof.ts"
 import { verifiedExecutionBaseline } from "./recoverAdmission.ts"
+import { inReviewNote } from "./runInReview.ts"
 import type { ModelGrammar } from "./sessionShapes.ts"
 import { planStatusError } from "./statusDependencies.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
@@ -112,6 +113,13 @@ async function implementationPrecheck(
     }
   }
   const saved = await loadCheckpoint(root, plan.slug)
+  // A run in review is followed through its request, never run again.
+  if (saved?.phase === "review") {
+    return {
+      kind: "nothing",
+      reason: `nothing to run: plan ${plan.slug} is ${inReviewNote(saved)}`,
+    }
+  }
   if ((!saved || saved.phase === "landed") && pendingTasks(plan).length === 0) {
     return {
       kind: "nothing",
