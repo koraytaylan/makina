@@ -1,18 +1,24 @@
 /** The Claude Code settings files a deploy refuses before it changes anything, and what it leaves untouched then. */
 import { describe, expect, test } from "bun:test"
-import { chmod, link, mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { chmod, link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
-import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
-import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
-import { forEachSequentially } from "../src/sequential.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import {
   OWNER_ALL,
   RUNS_AS_ROOT,
   SHARED_FILE_MODE,
   scratchDirectories,
   UNDELETABLE_ENTRIES,
-} from "./execution.ts"
-import { checkout, deployLeftovers, writeSettings } from "./pluginSnapshotFixtures.ts"
+} from "@makina/core/test/execution.ts"
+import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
+import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
+import {
+  checkout,
+  deployLeftovers,
+  WORKSPACE_PACKAGE,
+  writeSettings,
+} from "./pluginSnapshotFixtures.ts"
 
 /** A file mode that lets its owner read but not write it. */
 const READ_ONLY_FILE_MODE = 0o444
@@ -106,6 +112,25 @@ test("a plugin folder the list would split, or a checkout entry Claude Code woul
   await forEachSequentially(checkouts, async ([repository, refusal]) => {
     await expect(pointEntriesLive({ ...paths, repository })).rejects.toThrow(refusal)
   })
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+  expect(await deployLeftovers(paths)).toEqual([])
+})
+
+test("a checkout with no installed dependencies, or no link for a workspace package, is refused before anything changes", async () => {
+  const paths = await checkout(fixture)
+  await writeSettings(paths, {})
+  const original = await readFile(paths.claudeSettings, "utf8")
+  const modules = join(paths.repository, NODE_MODULES)
+  await rm(join(modules, WORKSPACE_PACKAGE))
+  await expect(installSnapshot(paths)).rejects.toThrow(
+    `refused: ${modules} holds no link for the workspace package ${WORKSPACE_PACKAGE}, so a snapshot of ${paths.repository} would not load; run bun install in ${paths.repository}, then try again`,
+  )
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+  expect(await deployLeftovers(paths)).toEqual([])
+  await rm(modules, { recursive: true })
+  await expect(installSnapshot(paths)).rejects.toThrow(
+    `refused: ${paths.repository} has no ${NODE_MODULES} directory, so a snapshot of it would not load; run bun install in ${paths.repository}, then try again`,
+  )
   expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
   expect(await deployLeftovers(paths)).toEqual([])
 })

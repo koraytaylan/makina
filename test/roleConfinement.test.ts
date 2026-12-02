@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { access, readFile, realpath, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { gitOk } from "../src/git.ts"
-import { sandboxAvailable } from "../src/roleConfinement.ts"
-import { factoryTaskCheckout, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
-import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
+import {
+  factoryTaskCheckout,
+  removeRoleHookFixtures,
+} from "@makina/claude/test/claudeRoleHarness.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")

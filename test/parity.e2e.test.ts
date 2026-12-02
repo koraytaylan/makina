@@ -1,6 +1,6 @@
 /**
  * Phase 6 parity suite, shared outcomes: the plan lifecycle scenarios of `test/factory.e2e.test.ts`
- * and `test/author.e2e.test.ts` that both host adapters must produce identically. Every scenario runs
+ * and `packages/opencode/test/author.e2e.test.ts` that both host adapters must produce identically. Every scenario runs
  * once per host through the same core entry point, with that host's session API. No model calls and no
  * live server; each test is bounded by its timeout. Behavior that differs by host is asserted in
  * `test/parityDifferences.e2e.test.ts`, never skipped here.
@@ -8,24 +8,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { approvePlan, startPlanAuthor } from "../src/author.ts"
-import { loadCheckpoint } from "../src/checkpoint.ts"
-import { parseFactoryConfig } from "../src/config.ts"
-import { draftsDir, listDrafts } from "../src/drafts.ts"
-import { runFactory } from "../src/factory.ts"
-import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
-import { gitOk } from "../src/git.ts"
-import { revParse } from "../src/gitRepository.ts"
-import { commitAll } from "../src/gitTree.ts"
-import { noop } from "../src/noop.ts"
-import { loadPlan } from "../src/plan.ts"
-import { existingPlans } from "../src/planNumbers.ts"
-import { planningCoordinator } from "../src/planningPrompts.ts"
-import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
-import { SessionTransportError } from "../src/sessionTransportError.ts"
-import { sh } from "./execution.ts"
-import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
-import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
+import { API_FAILURE_TEXT } from "@makina/claude/test/fixtures/claudeStubRecords.ts"
 import {
   DRAFT_NAME,
   FACTORY_INVOCATION,
@@ -40,10 +23,27 @@ import {
   SECOND_HOST,
   stageDraft,
   TAKEN_NAME,
-} from "./parityFixtures.ts"
+} from "@makina/claude/test/parityFixtures.ts"
+import { approvePlan, startPlanAuthor } from "@makina/core/author.ts"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { parseFactoryConfig } from "@makina/core/config.ts"
+import { draftsDir, listDrafts } from "@makina/core/drafts.ts"
+import { runFactory } from "@makina/core/factory.ts"
+import { isRecoverableRoleSession } from "@makina/core/factoryRoleSessions.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { noop } from "@makina/core/noop.ts"
+import { loadPlan } from "@makina/core/plan.ts"
+import { existingPlans } from "@makina/core/planNumbers.ts"
+import { planningCoordinator } from "@makina/core/planningPrompts.ts"
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
+import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
+import { sh } from "@makina/core/test/execution.ts"
+import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
+import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { stageScenarios } from "./parityStages.ts"
-import { MATH_ARCHITECTURE } from "./planFixture.ts"
 
 const { hostFor, approvalRoot } = parityLifecycle()
 registerFactoryE2eHooks()

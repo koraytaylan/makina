@@ -3,6 +3,11 @@
 # solid-js against the universal reactive runtime instead of the server stub.
 preload = ["@opentui/solid/preload"]
 
+# One node_modules at the workspace root, with each workspace package linked under its name: a
+# deployed snapshot copies those links, so a snapshot's packages import each other and never the checkout.
+[install]
+linker = "hoisted"
+
 [test]
-preload = ["@opentui/solid/preload", "./test/stateIsolation.ts"]
+preload = ["@opentui/solid/preload", "./packages/core/test/stateIsolation.ts"]
 coverage = true

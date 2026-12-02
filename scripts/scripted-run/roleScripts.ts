@@ -5,8 +5,8 @@
  */
 
 import { join } from "node:path"
-import { PROBE_PROMPT, PROBE_TARGET } from "../../src/claude/roleAgentProbe.ts"
-import { REVIEW_ID_KEY } from "../../src/externalKeys.ts"
+import { PROBE_PROMPT, PROBE_TARGET } from "@makina/claude/roleAgentProbe.ts"
+import { REVIEW_ID_KEY } from "@makina/core/externalKeys.ts"
 import fixture from "./fixture.json" with { type: "json" }
 import type { RoleScript, ScriptChooser, ToolStep } from "./scriptedModel.ts"
 

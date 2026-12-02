@@ -21,23 +21,43 @@ article below is a citable body of law.
 
 ## Project and toolchain
 
-- This is a Bun-hosted, strict TypeScript ESM project with two host adapters: a
-  plugin for OpenCode V2 (`src/index.ts`, `src/tui.ts`) and a Claude Code plugin
-  (`src/claude/`, `.claude-plugin/`, `hooks/`) with its companion guard plugin
-  (`claude-guard/`), which must load with it. It is not either host
-  itself; it uses Bun's test runner and has no separate build script.
-- OpenTUI and Solid render the TUI pages and footer, not React or browser DOM
-  components.
-- `package.json` exports the TypeScript entrypoints directly; `tsconfig.json`,
-  `bunfig.toml`, and `biome.json` define the supported toolchain.
+- This is a Bun-hosted, strict TypeScript ESM workspace (root `package.json`,
+  `"workspaces": ["packages/*"]`) with two host adapters: a plugin for OpenCode
+  V2 and a Claude Code plugin with its companion guard plugin, which must load
+  with it. It is not either host itself; it uses Bun's test runner and has no
+  separate build script.
+- The packages are `@makina/core` (`packages/core`, the host-neutral engine),
+  `@makina/opencode` (`packages/opencode`, whose entries
+  `packages/opencode/index.ts` and `packages/opencode/tui.ts` sit at the package
+  root), `@makina/claude` (`packages/claude`) and `@makina/claude-guard`
+  (`packages/claude-guard`, the companion guard plugin). `core` imports no other
+  package; `opencode` and `claude` import `core` and never each other; `claude`
+  imports `claude-guard`. All four are private: nothing is published.
+- The Claude Code plugin's folder is the workspace root: its manifest
+  `.claude-plugin/plugin.json` and `hooks/hooks.json` stay there and name files
+  in `packages/claude/src`. The guard plugin's folder is `packages/claude-guard`
+  (`packages/claude-guard/.claude-plugin/plugin.json`).
+- The root `package.json` (workspaces and scripts), `tsconfig.json`,
+  `bunfig.toml` and `biome.json` define the one supported toolchain; every
+  command runs from the repository root; each package's `package.json` exports
+  its TypeScript sources directly. OpenTUI and Solid render the TUI pages and
+  footer, not React or browser DOM components.
+- Inside a package, imports are relative with explicit `.ts`. Across packages
+  they use the package name through its `exports` map (`@makina/core/git.ts` is
+  `packages/core/src/git.ts`). The one exception: Claude Code's hooks-module
+  loader refuses a package specifier and any file outside the plugin's folder,
+  so the mod (`packages/claude/src/register.ts`) and everything it imports at
+  run time, and the guard's `packages/claude-guard/hooks/*.ts`, import by
+  relative path inside their plugin folder (core as `../../core/src/<x>.ts`),
+  never by package name.
 - Use documented OpenCode V2 APIs and installed package types; consult the
   official OpenCode V2 docs when changing integrations, and never guess private
   APIs or patch OpenCode itself to make this plugin work.
 - The Claude Code host uses only documented Claude Code plugin, hook and MCP
   APIs; never guess private Claude Code APIs or patch Claude Code. The mod
-  (`src/claude/register.ts`) runs in Claude's loader, so it imports only pure
-  local modules and no package. The guard plugin
-  (`claude-guard/hooks/guardRegister.ts`) is held to the same rule.
+  (`packages/claude/src/register.ts`) runs in Claude's loader, so it imports
+  only pure local modules and no package. The guard plugin
+  (`packages/claude-guard/hooks/guardRegister.ts`) is held to the same rule.
 
 ## Dependencies and repository hygiene
 
@@ -128,74 +148,97 @@ bunx --no-install tsc --noEmit
 
 ## Shared helpers and single sources of truth
 
-- The shared helper modules are `src/git.ts` (with `src/gitProcess.ts`,
-  `src/gitRepository.ts`, `src/gitTree.ts`, `src/gitStatus.ts`,
-  `src/gitMerge.ts` and `src/gitWorktree.ts`), `src/lifecycle.ts` (with
-  `src/executionWitness.ts` and `src/lifecycleProof.ts`), `src/runShell.ts`
-  (with `src/runShellOutput.ts` and `src/runShellResult.ts`),
-  `src/execution.ts`, `src/fsPath.ts` (with `src/fsBoundedRead.ts` and
-  `src/fsCanonicalPath.ts`), `src/sequential.ts`,
-  `src/taskPool.ts`, `src/planningPool.ts`, `src/dispose.ts`,
-  `src/checkoutSnapshot.ts`, `src/checkpoint.ts` (with
-  `src/checkpointValidate.ts`, `src/checkpointLock.ts`,
-  `src/checkpointStop.ts` and `src/checkpointIgnore.ts`), `src/planPaths.ts`,
-  `src/planNumbers.ts`, `src/patterns.ts`, `src/plan.ts` (with
-  `src/planFrontmatter.ts`, `src/planDocument.ts`, `src/planValidate.ts`,
-  `src/planStatus.ts`, `src/planTask.ts` and the other `src/planTask*.ts`
-  modules), `src/planRecord.ts` (with `src/planRecordDocuments.ts` and
-  `src/planRecordRepair.ts`),
-  `src/integrationEdits.ts`, `src/touchClaims.ts`,
-  `src/taskGraph.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts`,
-  `src/verdict.ts`, `src/developerReport.ts`, `src/record.ts`,
-  `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
-  `src/sha256.ts`, `src/backoff.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
-  `src/permissions.ts`, `src/sessions.ts` (with `src/sessionFailure.ts`,
-  `src/sessionActivity.ts`, `src/roleModels.ts`, `src/roleSpawn.ts`,
-  `src/roleEnvironment.ts`, `src/roleFinish.ts`, `src/promptTurn.ts`,
-  `src/turnObserve.ts` and `src/turnTranscript.ts`), `src/factoryContext.ts` (with
-  `src/factoryRoles.ts` and `src/factoryRoleSessions.ts`),
-  `src/verification.ts` (with `src/verificationRegistry.ts`,
-  `src/gateFingerprint.ts`, `src/verifiedGate.ts`, `src/proofCache.ts` and
-  `src/proofDigest.ts`), and the TUI helpers in `src/opencode/tuiCommand.ts`,
-  `src/dashboard.ts`, `src/dashboardWaves.ts` (with
-  `src/dashboardWaveLabels.ts`), `src/dashboardLayout.ts` and `src/config.ts`.
+- The shared helper modules are `packages/core/src/git.ts` (with
+  `packages/core/src/gitProcess.ts`, `packages/core/src/gitRepository.ts`,
+  `packages/core/src/gitTree.ts`, `packages/core/src/gitStatus.ts`,
+  `packages/core/src/gitMerge.ts` and `packages/core/src/gitWorktree.ts`),
+  `packages/core/src/lifecycle.ts` (with `packages/core/src/executionWitness.ts`
+  and `packages/core/src/lifecycleProof.ts`), `packages/core/src/runShell.ts`
+  (with `packages/core/src/runShellOutput.ts` and
+  `packages/core/src/runShellResult.ts`), `packages/core/src/execution.ts`,
+  `packages/core/src/fsPath.ts` (with `packages/core/src/fsBoundedRead.ts` and
+  `packages/core/src/fsCanonicalPath.ts`), `packages/core/src/sequential.ts`,
+  `packages/core/src/taskPool.ts`, `packages/core/src/planningPool.ts`,
+  `packages/core/src/dispose.ts`, `packages/core/src/checkoutSnapshot.ts`,
+  `packages/core/src/checkpoint.ts` (with
+  `packages/core/src/checkpointValidate.ts`,
+  `packages/core/src/checkpointLock.ts`, `packages/core/src/checkpointStop.ts`
+  and `packages/core/src/checkpointIgnore.ts`),
+  `packages/core/src/planPaths.ts`, `packages/core/src/planNumbers.ts`,
+  `packages/core/src/patterns.ts`, `packages/core/src/plan.ts` (with
+  `packages/core/src/planFrontmatter.ts`, `packages/core/src/planDocument.ts`,
+  `packages/core/src/planValidate.ts`, `packages/core/src/planStatus.ts`,
+  `packages/core/src/planTask.ts` and the other `packages/core/src/planTask*.ts`
+  modules), `packages/core/src/planRecord.ts` (with
+  `packages/core/src/planRecordDocuments.ts` and
+  `packages/core/src/planRecordRepair.ts`),
+  `packages/core/src/integrationEdits.ts`, `packages/core/src/touchClaims.ts`,
+  `packages/core/src/taskGraph.ts`, `packages/core/src/structuredReply.ts`,
+  `packages/core/src/jsonSpans.ts`, `packages/core/src/verdict.ts`,
+  `packages/core/src/developerReport.ts`, `packages/core/src/record.ts`,
+  `packages/core/src/errorMessage.ts`, `packages/core/src/excerpt.ts`,
+  `packages/core/src/utf8.ts`, `packages/core/src/compare.ts`,
+  `packages/core/src/sha256.ts`, `packages/core/src/backoff.ts`,
+  `packages/core/src/noop.ts`, `packages/core/src/hostRegistry.ts`,
+  `packages/core/src/stateHome.ts`, `packages/core/src/permissions.ts`,
+  `packages/core/src/sessions.ts` (with `packages/core/src/sessionFailure.ts`,
+  `packages/core/src/sessionActivity.ts`, `packages/core/src/roleModels.ts`,
+  `packages/core/src/roleSpawn.ts`, `packages/core/src/roleEnvironment.ts`,
+  `packages/core/src/roleFinish.ts`, `packages/core/src/promptTurn.ts`,
+  `packages/core/src/turnObserve.ts` and `packages/core/src/turnTranscript.ts`),
+  `packages/core/src/factoryContext.ts` (with
+  `packages/core/src/factoryRoles.ts` and
+  `packages/core/src/factoryRoleSessions.ts`),
+  `packages/core/src/verification.ts` (with
+  `packages/core/src/verificationRegistry.ts`,
+  `packages/core/src/gateFingerprint.ts`, `packages/core/src/verifiedGate.ts`,
+  `packages/core/src/proofCache.ts` and `packages/core/src/proofDigest.ts`), and
+  the TUI helpers in `packages/opencode/src/tuiCommand.ts`,
+  `packages/core/src/dashboard.ts`, `packages/core/src/dashboardWaves.ts` (with
+  `packages/core/src/dashboardWaveLabels.ts`),
+  `packages/core/src/dashboardLayout.ts` and `packages/core/src/config.ts`.
 - Search the shared helper modules listed in this article before writing any
   helper, and import them; never add a module-local copy, and extend a shared
   helper in place when it lacks a case.
 - When parallel workers split a change by file, one change owns any new shared
   helper and the rest import it.
 - Put a helper in its only consumer's module or a named shared module; never add
-  unrelated helpers to the catch-all `src/factoryContext.ts` or the legacy
-  `src/drafts.ts`; when splitting a module, move each symbol to its user.
+  unrelated helpers to the catch-all `packages/core/src/factoryContext.ts` or
+  the legacy `packages/core/src/drafts.ts`; when splitting a module, move each
+  symbol to its user.
 - Before declaring a constant, import the existing one rather than re-declaring
   or re-aliasing it.
 - Give each concept one name and one type: import existing types (for example
-  from `src/types.ts`).
-- Run any Git process through `src/git.ts` only.
-- Spawn every non-Git subprocess through `src/runShell.ts`; add no other spawn
-  site.
-- Create scratch and build directories through `src/execution.ts`; never
-  `os.tmpdir()`.
+  from `packages/core/src/types.ts`).
+- Run any Git process through `packages/core/src/git.ts` only.
+- Spawn every non-Git subprocess through `packages/core/src/runShell.ts`; add no
+  other spawn site.
+- Create scratch and build directories through `packages/core/src/execution.ts`;
+  never `os.tmpdir()`.
 - Use `writeFileAtomic` with `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE`
-  (`src/fsPath.ts`) for every state, marker, lock, record and `factory.toml`
-  write.
-- Classify absence with `src/fsPath.ts`: `unlessMissing` (ENOENT only) for host
-  state, `unlessAbsent`/`isAbsentPathError` (ENOENT or ENOTDIR) otherwise.
-- Use `src/sequential.ts` for ordered, bounded or serialized async work and
-  `createTaskPool` (`src/taskPool.ts`)/`PlanningPool` (`src/planningPool.ts`)
-  for worker pools.
-- Never spell a run path or branch prefix; derive it from `src/checkpoint.ts`.
+  (`packages/core/src/fsPath.ts`) for every state, marker, lock, record and
+  `factory.toml` write.
+- Classify absence with `packages/core/src/fsPath.ts`: `unlessMissing` (ENOENT
+  only) for host state, `unlessAbsent`/`isAbsentPathError` (ENOENT or ENOTDIR)
+  otherwise.
+- Use `packages/core/src/sequential.ts` for ordered, bounded or serialized async
+  work and `createTaskPool` (`packages/core/src/taskPool.ts`)/`PlanningPool`
+  (`packages/core/src/planningPool.ts`) for worker pools.
+- Never spell a run path or branch prefix; derive it from
+  `packages/core/src/checkpoint.ts`.
 - Never spell `docs/plans`, record names or number widths; derive them from
-  `src/planPaths.ts`, `src/planNumbers.ts`, `src/patterns.ts`.
-- Never concatenate or slice `refused: `; use the `src/errorMessage.ts` refusal
-  helpers.
-- Bound text with `src/excerpt.ts`/`src/utf8.ts`, never a raw `slice()` cut.
-- Order strings with `compareCodeUnits` (`src/compare.ts`), never
+  `packages/core/src/planPaths.ts`, `packages/core/src/planNumbers.ts`,
+  `packages/core/src/patterns.ts`.
+- Never concatenate or slice `refused: `; use the
+  `packages/core/src/errorMessage.ts` refusal helpers.
+- Bound text with `packages/core/src/excerpt.ts`/`packages/core/src/utf8.ts`,
+  never a raw `slice()` cut.
+- Order strings with `compareCodeUnits` (`packages/core/src/compare.ts`), never
   `localeCompare`.
-- Keep process-wide state in `reloadSafeRegistry` (`src/hostRegistry.ts`), never
-  a module singleton.
-- Name tool permissions through `MAKINA_PERMISSIONS` (`src/permissions.ts`),
-  never a `makina_*` literal.
+- Keep process-wide state in `reloadSafeRegistry`
+  (`packages/core/src/hostRegistry.ts`), never a module singleton.
+- Name tool permissions through `MAKINA_PERMISSIONS`
+  (`packages/core/src/permissions.ts`), never a `makina_*` literal.
 
 ## Change discipline
 
@@ -211,9 +254,9 @@ bunx --no-install tsc --noEmit
   promises that cannot reject, unreachable re-checks, write-only fields, unused
   parameters, exports used only in their own module, or production code that
   exists only for tests.
-- When a `src` module is added, split or renamed, update the agent guide's
-  concern-to-module table (`AGENTS.md`, "Project map") and any shared-helper
-  listing that names it in the same commit.
+- When a module under `packages/*/src` is added, split or renamed, update the
+  agent guide's concern-to-module table (`AGENTS.md`, "Project map") and any
+  shared-helper listing that names it in the same commit.
 
 ## Documentation comments
 
@@ -264,28 +307,40 @@ reviewers must check these manually:
   responses, never call live models or require a running server, and exercise
   real Git, worktree, gate and filesystem behavior in isolated fixtures.
 - Remove every fixture after each test (`removeFixtures`).
-- Build fixtures only from the shared test helpers (`test/execution.ts`,
-  `test/env.ts`, `test/init.ts`, `test/timing.ts`, `test/sessionApi.ts`,
-  `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts` (with
-  `test/repairSessionHarness.ts` and `test/pluginSessionsFixture.ts`),
-  `test/developerReport.ts`, `test/moveEvents.ts`, the engine
-  harnesses `test/claudeBridgeHarness.ts` (with `test/claudeBridgeQueueHarness.ts` and
-  `test/claudeModUiHarness.ts`), `test/claudeLifecycleFixtures.ts`,
-  `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
-  harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
-  `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleAgentHarness.ts`,
-  `test/claudeFakeMod.ts`,
-  `test/claudeSessionApiHarness.ts`, the round-16 role and router modules
-  `test/claudeServerRouter.test.ts` and `test/claudeSessionApiFailure.test.ts`, the
-  host-neutral `test/neutralSession.ts`, and `commitAll` from `src/gitTree.ts`) and
-  extend them in place.
+- Build fixtures only from the shared test helpers
+  (`packages/core/test/execution.ts`, `packages/core/test/env.ts`,
+  `packages/core/test/init.ts`, `packages/core/test/timing.ts`,
+  `packages/opencode/test/sessionApi.ts`,
+  `packages/opencode/test/pluginHooks.ts`, `packages/core/test/planFixture.ts`,
+  `packages/opencode/test/repairHarness.ts` (with
+  `packages/opencode/test/repairSessionHarness.ts` and
+  `packages/opencode/test/pluginSessionsFixture.ts`),
+  `packages/core/test/developerReport.ts`,
+  `packages/opencode/test/moveEvents.ts`, the engine harnesses
+  `packages/claude/test/claudeBridgeHarness.ts` (with
+  `packages/claude/test/claudeBridgeQueueHarness.ts` and
+  `packages/claude/test/claudeModUiHarness.ts`),
+  `packages/claude/test/claudeLifecycleFixtures.ts`,
+  `packages/claude/test/claudeMcpHarness.ts` and
+  `packages/claude/test/claudeModLoopHarness.ts`, the role-process harnesses
+  `packages/claude/test/claudeRoleHarness.ts`,
+  `packages/claude/test/claudeRoleBridgeHarness.ts`,
+  `packages/claude/test/claudeRoleLifecycleFixtures.ts`,
+  `packages/claude/test/claudeRoleAgentHarness.ts`,
+  `packages/claude/test/claudeFakeMod.ts`,
+  `packages/claude/test/claudeSessionApiHarness.ts`, the round-16 role and
+  router modules `packages/claude/test/claudeServerRouter.test.ts` and
+  `packages/claude/test/claudeSessionApiFailure.test.ts`, the host-neutral
+  `packages/opencode/test/neutralSession.ts`, and `commitAll` from
+  `packages/core/src/gitTree.ts`) and extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
   directly or `mkdtemp` ad hoc, isolate `XDG_STATE_HOME` with `withStateHome`,
   create repositories with a pinned identity and `commit.gpgsign=false`, remove
   build output under `~/.cache/makina/build`, bound every wait with `within` or
   `pollUntil`, and dispose every plugin instance a test creates.
-- Import production constants, bounds, registry keys and parsers from `src`
-  (export them if needed); never re-spell a value or re-implement a parser.
+- Import production constants, bounds, registry keys and parsers from the
+  package's `src` (export them if needed); never re-spell a value or
+  re-implement a parser.
 - Assert exactly what the title promises against shipped code: no expectations
   derived from `docs/plans`, no tautologies, no scraping source files, and no
   title contradicting an invariant.
@@ -361,7 +416,7 @@ reviewers must check these manually:
   failure-label prefix.
 - Refuse at authoring time any task id that collides with a host-owned name (the
   reserved integration-checkout id `INTEGRATION_CHECKOUT_NAME` from
-  `src/planFrontmatter.ts`).
+  `packages/core/src/planFrontmatter.ts`).
 - Planning stays in the invoking chat, with its own preflight; discovery owns
   decomposition, per-plan architects own architecture, reviewer-role children
   author individual packets, and independent architects review only their
@@ -471,8 +526,9 @@ reviewers must check these manually:
   the final verdict wins, a malformed or competing final payload fails closed
   (never an earlier ACCEPT), and an off-schema verdict or findings shape is
   refused, never coerced; any normalization may only escalate: off-contract
-  finding severities map only upward (`SEVERITY_SYNONYMS` in `src/verdict.ts`),
-  an unknown severity blocks as major, and findings force REJECT.
+  finding severities map only upward (`SEVERITY_SYNONYMS` in
+  `packages/core/src/verdict.ts`), an unknown severity blocks as major, and
+  findings force REJECT.
 - A format-correction turn may only re-serialize the original payload, never add
   keys, flip REJECT to ACCEPT or excuse a failure.
 - Hash-check evidence and checkout state between review sessions; never truncate
@@ -489,12 +545,12 @@ reviewers must check these manually:
   in disposable per-batch checkouts; serialize worktree registration/removal and
   force-remove/prune every isolated checkout in `finally` on success or failure,
   with deterministic result ordering and no shared diagnostic writes.
-- The scopes of one task review round are judged at the same time, in the
-  task's own checkout rather than disposable ones, so the host proofs of that
-  checkout stay reusable: every reviewer holds the checkout read-only, the
-  pinned snapshot is checked around each reviewer's turn and any change fails
-  the review, the reviewers in flight never exceed the process-wide reviewer
-  slots (`REVIEWER_SLOTS` in `src/taskReviewRound.ts`), each verdict is
+- The scopes of one task review round are judged at the same time, in the task's
+  own checkout rather than disposable ones, so the host proofs of that checkout
+  stay reusable: every reviewer holds the checkout read-only, the pinned
+  snapshot is checked around each reviewer's turn and any change fails the
+  review, the reviewers in flight never exceed the process-wide reviewer slots
+  (`REVIEWER_SLOTS` in `packages/core/src/taskReviewRound.ts`), each verdict is
   recorded as it arrives, and the round's findings keep the scopes' order.
 - Review diffs must combine all best common ancestors after recovery, never pick
   the smallest diff or hide collateral edits by filtering to touches; protected
@@ -523,9 +579,9 @@ reviewers must check these manually:
 - Enforce read-only roles up front, never with a bare `*` allow: read-only
   architects use `readOnlyArchitectRules()` (the architect allow followed by
   denies for every `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry) and task
-  reviewers use `reviewerRules()` (`src/factoryRoles.ts`); key every mutating
-  tool in `MAKINA_PERMISSIONS`; a snapshot only detects violations, whose edits
-  are restored and fail the step, never committed.
+  reviewers use `reviewerRules()` (`packages/core/src/factoryRoles.ts`); key
+  every mutating tool in `MAKINA_PERMISSIONS`; a snapshot only detects
+  violations, whose edits are restored and fail the step, never committed.
 - Preserve native terminal provider diagnostics and prompt alignment; do not
   retry permanent request failures as missing assistant text, leak raw response
   bodies, resubmit admitted work (including merely because waiting or extraction
@@ -656,7 +712,8 @@ reviewers must check these manually:
 - Charge a retry only once the attempt is judged, never for a requested stop.
 - A role session lost other than to a stop, or whose turn lost its provider
   connection, spends no retry or merge budget, only the bounded
-  `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryRoleSessions.ts`).
+  `MAX_ROLE_SESSION_RECOVERIES` budget
+  (`packages/core/src/factoryRoleSessions.ts`).
 - A fresh invocation resets only the no-progress (`stalled`), session-recovery
   and review-recovery counters; cumulative rounds keep counting toward the
   ceiling.

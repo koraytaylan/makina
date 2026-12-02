@@ -1,38 +1,52 @@
 /**
- * Fixtures of the plugin snapshot suites: a committed checkout with both entry modules and its later revisions, the
+ * Fixtures of the plugin snapshot suites: a committed, installed workspace checkout with both entry modules and its
+ * later revisions, the
  * Claude Code settings writer and list reader, a path or snapshot made to look long deployed, and what a deploy left
  * behind.
  */
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, symlink, utimes, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { unlessMissing } from "@makina/core/fsPath.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { initTestRepository } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
+import { OPENCODE_PACKAGE } from "../scripts/pluginEntries.ts"
+import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
 import {
   COMPLETE_MARKER,
   RETAINED_SNAPSHOT_MS,
   type SnapshotPaths,
 } from "../scripts/snapshotStore.ts"
-import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
-import { unlessMissing } from "../src/fsPath.ts"
-import { revParse } from "../src/gitRepository.ts"
-import { commitAll } from "../src/gitTree.ts"
-import { initTestRepository } from "./execution.ts"
 
 /** Successive values the server entry module exports in each committed revision. */
 const SECOND_REVISION = 2
 const THIRD_REVISION = 3
 
+/** The workspace package the fixture checkout holds: the OpenCode package with both entry modules. */
+const WORKSPACE_PACKAGE = "@makina/opencode"
+
 /**
- * A committed checkout with both plugin entry modules and a local dependency directory, made in a directory from
- * `fixture`, the calling suite's own scratch factory, so each suite removes what it made.
+ * A committed workspace checkout with both plugin entry modules in its OpenCode package, installed as the hoisted
+ * linker installs it: a dependency directory and a relative link to the package under a scope directory. Made in a
+ * directory from `fixture`, the calling suite's own scratch factory, so each suite removes what it made.
  */
 async function checkout(fixture: () => Promise<string>): Promise<SnapshotPaths> {
   const scratch = await fixture()
   const repository = join(scratch, "repository")
-  await mkdir(join(repository, "src"), { recursive: true })
-  await mkdir(join(repository, "node_modules", "dependency"), { recursive: true })
-  await writeFile(join(repository, ".gitignore"), "/node_modules/\n")
-  await writeFile(join(repository, "src", "index.ts"), "export default 1\n")
-  await writeFile(join(repository, "src", "tui.ts"), "export default 2\n")
+  const opencode = join(repository, OPENCODE_PACKAGE)
+  await mkdir(opencode, { recursive: true })
+  await mkdir(join(repository, NODE_MODULES, "dependency"), { recursive: true })
+  await mkdir(join(repository, NODE_MODULES, "@makina"), { recursive: true })
+  await symlink(
+    join("..", "..", OPENCODE_PACKAGE),
+    join(repository, NODE_MODULES, WORKSPACE_PACKAGE),
+  )
+  await writeFile(join(repository, ".gitignore"), `/${NODE_MODULES}/\n`)
+  await writeFile(join(opencode, "package.json"), JSON.stringify({ name: WORKSPACE_PACKAGE }))
+  await writeFile(join(opencode, "index.ts"), "export default 1\n")
+  await writeFile(join(opencode, "tui.ts"), "export default 2\n")
   await initTestRepository(repository)
   await commitAll(repository, "chore: first")
   return {
@@ -47,7 +61,7 @@ async function checkout(fixture: () => Promise<string>): Promise<SnapshotPaths> 
 
 /** Commit one more revision of the server entry module. */
 async function commitRevision(repository: string, value: number): Promise<string> {
-  await writeFile(join(repository, "src", "index.ts"), `export default ${value}\n`)
+  await writeFile(join(repository, OPENCODE_PACKAGE, "index.ts"), `export default ${value}\n`)
   await commitAll(repository, `chore: revision ${value}`)
   return revParse(repository, "HEAD")
 }
@@ -108,5 +122,6 @@ export {
   pluginEntries,
   SECOND_REVISION,
   THIRD_REVISION,
+  WORKSPACE_PACKAGE,
   writeSettings,
 }

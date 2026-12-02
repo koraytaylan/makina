@@ -3,7 +3,7 @@
   "mcpServers": {
     "makina": {
       "command": "bun",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts"],
+      "args": ["${CLAUDE_PLUGIN_ROOT}/packages/claude/src/server.ts"],
       "timeout": 604800000
     }
   }

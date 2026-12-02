@@ -31,22 +31,22 @@
  * SnapshotPaths instead, so they never reach the user's configuration.
  */
 import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm, symlink } from "node:fs/promises"
+import { mkdir, rename, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { removeBuildDirectory } from "../src/execution.ts"
+import { removeBuildDirectory } from "@makina/core/execution.ts"
 import {
   CLAUDE_CODE_PLUGIN_DIRS_KEY,
   MAKINA_PLUGIN_ENTRY_DIR_KEY,
   MAKINA_SNAPSHOT_HOME_KEY,
-} from "../src/externalKeys.ts"
-import { pathPresent, writeFileAtomic } from "../src/fsPath.ts"
-import { gitOk } from "../src/git.ts"
-import { revParse } from "../src/gitRepository.ts"
-import { type HostEnvironment, hostEnvironment } from "../src/hostEnvironment.ts"
-import { runShell } from "../src/runShell.ts"
+} from "@makina/core/externalKeys.ts"
+import { pathPresent, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
+import { runShell } from "@makina/core/runShell.ts"
 import {
   claudeSettingsPath,
   environmentOnlyDirs,
@@ -56,14 +56,15 @@ import {
   writePluginDirs,
 } from "./claudeSettings.ts"
 import {
+  OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointedSnapshots,
   pointEntriesLive as writeLiveEntries,
 } from "./pluginEntries.ts"
+import { linkSnapshotDependencies } from "./snapshotDependencies.ts"
 import {
   COMPLETE_MARKER,
   makinaEntryJudge,
-  NODE_MODULES,
   pruneSnapshots,
   renewSnapshots,
   type SnapshotPaths,
@@ -74,8 +75,11 @@ import { requireLoadablePlugins } from "./snapshotValidate.ts"
 
 /** Name of the Git archive a snapshot is extracted from. */
 const ARCHIVE_NAME = "snapshot.tar"
-/** The paths a snapshot serves to a host: the sources, and the Claude Code manifest, hooks and guard plugin it loads. */
-const SERVED_PATHS = ["src", ".claude-plugin", "hooks", GUARD_PLUGIN_FOLDER] as const
+/**
+ * The paths a snapshot serves to a host: the packages (the guard plugin among them), and the Claude Code manifest and
+ * hooks.
+ */
+const SERVED_PATHS = ["packages", ".claude-plugin", "hooks"] as const
 
 function defaultPaths(environment: HostEnvironment = hostEnvironment()): SnapshotPaths {
   return {
@@ -97,8 +101,9 @@ function defaultPaths(environment: HostEnvironment = hostEnvironment()): Snapsho
  * Export the committed tree of `HEAD` into its own snapshot directory, assembled
  * under a staging name and renamed into place, so a reader never sees a partial
  * snapshot; an existing complete snapshot of the same commit is reused, and an
- * incomplete one is built again under a staging name of its own. `node_modules` is linked, never copied. Returns
- * the snapshot directory.
+ * incomplete one is built again under a staging name of its own. Its `node_modules` is a directory of its own, whose
+ * workspace packages are the snapshot's and whose other dependencies are linked, never copied (see
+ * linkSnapshotDependencies, which refuses a checkout with no installed workspace). Returns the snapshot directory.
  */
 async function snapshotCommit(paths: SnapshotPaths): Promise<string> {
   const commit = await revParse(paths.repository, "HEAD")
@@ -118,7 +123,7 @@ async function snapshotCommit(paths: SnapshotPaths): Promise<string> {
     if (extracted.code !== 0) {
       throw new Error(`could not extract the ${commit} snapshot: ${extracted.output}`)
     }
-    await symlink(join(paths.repository, NODE_MODULES), join(staging, NODE_MODULES), "dir")
+    await linkSnapshotDependencies(paths.repository, staging)
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${commit}\n`)
     await placeSnapshot(paths, staging, target, commit)
   } finally {
@@ -217,7 +222,7 @@ async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   const settings = await planClaudeSettings(paths, paths.repository)
   // The snapshots a host loaded until now are named as of now, renewed before the entries and settings stop naming them.
   await renewSnapshots(paths, [...previous, ...settings.previous])
-  await writeLiveEntries(paths, join(paths.repository, "src"))
+  await writeLiveEntries(paths, join(paths.repository, OPENCODE_PACKAGE))
   await settings.write()
 }
 

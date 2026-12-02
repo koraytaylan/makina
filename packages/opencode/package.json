@@ -1,0 +1,28 @@
+{
+  "name": "@makina/opencode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.ts",
+    "./*": "./src/*",
+    "./test/*": "./test/*"
+  },
+  "dependencies": {
+    "@makina/core": "workspace:*",
+    "@opencode/plugin": "latest"
+  },
+  "peerDependencies": {
+    "@opencode/theme": ">=2.0.27",
+    "@opentui/core": ">=0.5.17",
+    "@opentui/solid": ">=0.5.17",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/theme": "^2.0.27",
+    "@opentui/core": "^0.6.1",
+    "@opentui/solid": "^0.6.1",
+    "solid-js": "^1.9.17"
+  }
+}

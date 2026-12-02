@@ -12,5 +12,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "@opentui/solid"
   },
-  "include": ["src", "test", "claude-guard"]
+  "include": ["packages", "test"]
 }

@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
-import { BASH_PROGRAM } from "../src/execution.ts"
-import { reloadSafeRegistry } from "../src/hostRegistry.ts"
-import { outsideCheckoutRefusal } from "../src/roleCheckoutOnly.ts"
+import {
+  CHECKOUT,
+  CONFINEMENT,
+  factoryTaskCheckout,
+  removeRoleHookFixtures,
+} from "@makina/claude/test/claudeRoleHarness.ts"
+import { BASH_PROGRAM } from "@makina/core/execution.ts"
+import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
+import { outsideCheckoutRefusal } from "@makina/core/roleCheckoutOnly.ts"
 import {
   BWRAP_PREFIX,
   bashWritesSharedGit,
@@ -16,15 +22,9 @@ import {
   type SandboxProbe,
   sandboxProbeCommand,
   sharedGitRefusal,
-} from "../src/roleConfinement.ts"
-import {
-  CHECKOUT,
-  CONFINEMENT,
-  factoryTaskCheckout,
-  removeRoleHookFixtures,
-} from "./claudeRoleHarness.ts"
-import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
+} from "@makina/core/roleConfinement.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")

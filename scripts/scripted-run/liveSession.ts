@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { forEachSequentially, REPEAT, repeatSequentially } from "../../src/sequential.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import fixture from "./fixture.json" with { type: "json" }
 
 const SESSION = "scripted"

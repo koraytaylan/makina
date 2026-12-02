@@ -11,27 +11,27 @@ import { constants } from "node:fs"
 import { access, mkdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
-import { errorCode } from "../src/errorMessage.ts"
+import { errorCode } from "@makina/core/errorMessage.ts"
 import {
   CLAUDE_CODE_PLUGIN_DIRS_KEY,
   CLAUDE_CONFIG_DIR_KEY,
   HOME_KEY,
   MAKINA_CLAUDE_SETTINGS_KEY,
-} from "../src/externalKeys.ts"
-import { readBoundedStateFile } from "../src/fsBoundedRead.ts"
-import { canonicalPath } from "../src/fsCanonicalPath.ts"
-import { pathPresent, unlessMissing, writeFileKeepingMode } from "../src/fsPath.ts"
-import { type HostEnvironment, hostEnvironment } from "../src/hostEnvironment.ts"
-import { parseJsonText } from "../src/jsonSpans.ts"
-import { isPlainRecord } from "../src/record.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
+} from "@makina/core/externalKeys.ts"
+import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
+import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { pathPresent, unlessMissing, writeFileKeepingMode } from "@makina/core/fsPath.ts"
+import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
+import { parseJsonText } from "@makina/core/jsonSpans.ts"
+import { isPlainRecord } from "@makina/core/record.ts"
+import { CLAUDE_HOME_DIRECTORY } from "@makina/core/roleHomeTrees.ts"
 
 /** The user settings file in a Claude Code configuration directory. */
 const CLAUDE_SETTINGS_FILE = "settings.json"
 /** A plugin folder's manifest, which names the plugin. */
 const PLUGIN_MANIFEST = join(".claude-plugin", "plugin.json")
 /** The folder of the guard plugin inside makina's own: Claude Code loads it as a second plugin, from its own list entry. */
-const GUARD_PLUGIN_FOLDER = "claude-guard"
+const GUARD_PLUGIN_FOLDER = join("packages", "claude-guard")
 /** Byte bound for a plugin manifest read to learn its name. */
 const MAX_PLUGIN_MANIFEST_BYTES = 65_536
 /** The prefix Claude Code expands to the home directory in a plugin folder entry. */

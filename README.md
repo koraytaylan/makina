@@ -691,7 +691,7 @@ unfinished dependency plan or an unavailable model) is still reported at once.
 A stop during that repair reports the refusal and the stop, and a plugin unload
 before any run was saved asks for `/makina-implement` again.
 
-`/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
+`/makina-config` runs from the plugin's TUI entry (`packages/opencode/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,
 and a concurrency prompt, applied through the same fail-closed validation
 the factory uses. Escape anywhere cancels with nothing written.
@@ -864,7 +864,7 @@ a stop from the dashboard, `/makina-stop-plan` or `/makina-stop`, and any marker
 while the plan's run, automatic repair or start is live, are never lifted.
 
 `/makina` runs from the same TUI entry using the dashboard session panel
-(`src/opencode/tuiDashboard.tsx`); plan review has no separate full-page route or command.
+(`packages/opencode/src/tuiDashboard.tsx`); plan review has no separate full-page route or command.
 Use ↑/↓ to browse the sidebar and →/← to expand/collapse plans; → on Timeline
 focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/collapses
 workstreams, and → on a task opens its packet (← returns to the timeline).
@@ -981,12 +981,15 @@ free slots instead of running every gate at once.
 
 ## Install
 
-Load this checkout by adding its absolute directory to the `plugins` array in
-your global `~/.config/opencode/opencode.json(c)` (preserving other settings):
+Run `bun install` in the checkout first: it is a Bun workspace whose plugin is
+the `packages/opencode` package, and its one `node_modules` sits at the checkout
+root. Load the checkout by adding the absolute directory of that package to the
+`plugins` array in your global `~/.config/opencode/opencode.json(c)` (preserving
+other settings):
 
 ```jsonc
 {
-  "plugins": ["/home/you/Workspace/makina/opencode-makina"]
+  "plugins": ["/home/you/Workspace/makina/opencode-makina/packages/opencode"]
 }
 ```
 
@@ -996,19 +999,20 @@ Alternatively, add a loader directory under `~/.config/opencode/plugins/`:
 mkdir -p ~/.config/opencode/plugins/makina
 cat > ~/.config/opencode/plugins/makina/index.ts <<'EOF'
 // Server entry: factory + tools + commands.
-export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/index.ts"
+export { default } from "file:///home/you/Workspace/makina/opencode-makina/packages/opencode/index.ts"
 EOF
 cat > ~/.config/opencode/plugins/makina/tui.ts <<'EOF'
 // TUI entry: /makina-config, the /makina dashboard, /makina-stop, role model pickers and progress footer.
-export { default } from "file:///home/you/Workspace/makina/opencode-makina/src/tui.ts"
+export { default } from "file:///home/you/Workspace/makina/opencode-makina/packages/opencode/tui.ts"
 EOF
 ```
 
-That is the entire install: `src/index.ts` serves the factory and commands,
-`tui.ts` serves the TUI entry — the `/makina-config` editor, the `/makina`
-dashboard, interactive `/makina-stop`, the role model pickers with
-`/makina-model-reset`, and the progress footer. (The project keeps its own
-`node_modules`; the `file://` imports resolve through the real path.)
+That is the entire install: `packages/opencode/index.ts` serves the factory and
+commands, `packages/opencode/tui.ts` serves the TUI entry — the `/makina-config`
+editor, the `/makina` dashboard, interactive `/makina-stop`, the role model
+pickers with `/makina-model-reset`, and the progress footer. (The workspace
+keeps its own `node_modules` at the checkout root; the `file://` imports
+resolve through the real path.)
 
 OpenCode reloads a plugin whenever a module it loaded changes, and a reload
 interrupts every active factory run (which then resumes automatically). Loading
@@ -1022,18 +1026,29 @@ bun scripts/plugin-snapshot.ts live # point them, and the Claude Code settings, 
 ```
 
 `bun run deploy` exports the committed `HEAD` (never uncommitted edits) into its
-own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`, names it
-in `~/.local/share/makina/plugin-snapshot/current`, and keeps that snapshot, the
-one that pointer and the Claude Code settings named before it, and every snapshot
-deployed or named within the last two weeks, which a Claude Code session started
-from it may still run from; older ones are removed.
+own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`. A
+snapshot holds its own `node_modules` directory: the checkout's dependencies are
+linked, never copied, and each workspace package link points at the snapshot's
+own `packages/<name>`, so the snapshot's packages import each other and never
+the checkout's working tree. A deploy from a checkout whose `node_modules` lacks
+those workspace package links is refused, telling you to run `bun install`. The
+deploy names the snapshot in `~/.local/share/makina/plugin-snapshot/current`,
+and keeps that snapshot, the one that pointer and the Claude Code settings named
+before it, and every snapshot deployed or named within the last two weeks, which
+a Claude Code session started from it may still run from; older ones are
+removed.
 
 The `index.ts` and `tui.ts` loader entries under
-`~/.config/opencode/plugins/makina/` read that pointer and load the snapshot it
-names, so the entries themselves never change and the host has nothing to
-reload: a deployed version is picked up the next time the host starts, never as
-a reload of the running one, and an active run is never interrupted by a deploy.
-The same deploy installs the snapshot for Claude Code, as the
+`~/.config/opencode/plugins/makina/` read that pointer and load
+`<snapshot>/packages/opencode/index.ts` and
+`<snapshot>/packages/opencode/tui.ts`, so the entries themselves never change
+and the host has nothing to reload: a deployed version is picked up the next
+time the host starts, never as a reload of the running one, and an active run is
+never interrupted by a deploy. The one exception is the first deploy after this
+checkout became a workspace: it rewrites the two entry files, whose content
+names the new `packages/opencode` path, so a running OpenCode reloads the plugin
+once at that deploy, interrupting its active runs, which then resume
+automatically. The same deploy installs the snapshot for Claude Code, as the
 next section describes.
 
 `bun scripts/plugin-snapshot.ts live` points the entries back at the working
@@ -1043,8 +1058,8 @@ back to that behavior.
 ### Claude Code plugin
 
 `bun run deploy` installs the plugin for every new Claude Code session: it names
-the snapshot directory and its `claude-guard` folder, the companion `makina-guard`
-plugin, in `env.CLAUDE_CODE_PLUGIN_DIRS` of
+the snapshot directory and its `packages/claude-guard` folder, the companion
+`makina-guard` plugin, in `env.CLAUDE_CODE_PLUGIN_DIRS` of
 `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), in place of
 any entry naming a snapshot, this checkout or another folder of either plugin
 (another clone, for instance), and keeps every other folder and setting. A settings file it cannot read or replace safely (not a JSON object, an
@@ -1068,25 +1083,26 @@ any other plugin folders you keep in the list yourself):
 ```sh
 claude --settings '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' \
   --plugin-dir /home/you/Workspace/makina/opencode-makina \
-  --plugin-dir /home/you/Workspace/makina/opencode-makina/claude-guard
+  --plugin-dir /home/you/Workspace/makina/opencode-makina/packages/claude-guard
 ```
 
-The checkout's `.claude-plugin/plugin.json` names the plugin and starts the engine
-as a stdio MCP server, and `hooks/hooks.json` loads the mod
-(`src/claude/register.ts`); the engine runs with `bun`, so `bun` must be on `PATH`.
-The guard plugin in `claude-guard/` holds the hooks the mod itself cannot run for
-agents it spawned; it clears the permission check on the mod's own engine calls,
-and it passes every other agent and prompt through untouched. The engine lives with
-the session: loading the plugin serves it, and session exit or `/reload-plugins`
-unloads it, which aborts active runs, saves their checkpoints and leaves a resume
-marker, so the next session adopts and resumes them. Each factory role runs as a
-background subagent of this session, in its own checkout, on the model and effort
-its role is pinned to; it shows in Claude Code's own tasks list under its title.
-Roles are confined as [Role confinement](#role-confinement) describes, by a hook
-carried on each role's agent type, which holds with no plugin loaded. Claude Code
-roles also need bubblewrap, below: a role does not start without it. A role
-receives your user-level `CLAUDE.md` in its system prompt and never a project's,
-so a checkout a role can write cannot steer a reviewer.
+The plugin's folder is the checkout root: its `.claude-plugin/plugin.json` names
+the plugin and starts the engine as a stdio MCP server, and `hooks/hooks.json`
+loads the mod (`packages/claude/src/register.ts`); the engine runs with `bun`,
+so `bun` must be on `PATH`. The guard plugin in `packages/claude-guard/` holds
+the hooks the mod itself cannot run for agents it spawned; it clears the
+permission check on the mod's own engine calls, and it passes every other agent
+and prompt through untouched. The engine lives with the session: loading the
+plugin serves it, and session exit or `/reload-plugins` unloads it, which aborts
+active runs, saves their checkpoints and leaves a resume marker, so the next
+session adopts and resumes them. Each factory role runs as a background subagent
+of this session, in its own checkout, on the model and effort its role is pinned
+to; it shows in Claude Code's own tasks list under its title. Roles are confined
+as [Role confinement](#role-confinement) describes, by a hook carried on each
+role's agent type, which holds with no plugin loaded. Claude Code roles also
+need bubblewrap, below: a role does not start without it. A role receives your
+user-level `CLAUDE.md` in its system prompt and never a project's, so a checkout
+a role can write cannot steer a reviewer.
 
 Roles run under Claude Code's concurrent subagent limit
 (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, 20 by default), which `concurrency` may not
@@ -1770,10 +1786,20 @@ bun run format  # Apply Biome formatting
 bunx --no-install tsc --noEmit
 ```
 
-`bunfig.toml` preloads `@opentui/solid/preload`, so Bun compiles the TUI's
+The checkout is a Bun workspace (`packages/core`, `packages/opencode`,
+`packages/claude` and `packages/claude-guard`, all private); every command runs
+from the repository root. `bunfig.toml` pins `[install] linker = "hoisted"`, so
+`bun install` puts one `node_modules` at the root with each workspace package
+linked under its name. A focused proof is
+`bun test packages/core/test/plan.test.ts` (any test file), run from the root:
+the root `bunfig.toml` preloads the isolation fence
+`packages/core/test/stateIsolation.ts`, so a test started from inside a package
+directory is not fenced and fails closed.
+
+`bunfig.toml` also preloads `@opentui/solid/preload`, so Bun compiles the TUI's
 JSX (`.tsx`) with `babel-preset-solid` and runs `solid-js` against the
 reactive runtime instead of its server stub; the dashboard is tested
-headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
+headlessly with OpenTUI's test renderer (`packages/opencode/test/tuiDashboard.render.test.tsx`).
 
 ## Not implemented (yet)
 

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { MAKINA_TOOL_CALL_TIMEOUT_MS } from "@makina/claude/roleSettings.ts"
+import { PLUGIN_ROOT } from "@makina/claude/server.ts"
+import type { Json } from "@makina/claude/test/claudeMcpHarness.ts"
+import { compareCodeUnits } from "@makina/core/compare.ts"
 import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
-import { MAKINA_TOOL_CALL_TIMEOUT_MS } from "../src/claude/roleSettings.ts"
-import { PLUGIN_ROOT } from "../src/claude/server.ts"
-import { compareCodeUnits } from "../src/compare.ts"
-import type { Json } from "./claudeMcpHarness.ts"
 
 const GUARD_MANIFEST = `${GUARD_PLUGIN_FOLDER}/.claude-plugin/plugin.json`
 const GUARD_HOOKS = `${GUARD_PLUGIN_FOLDER}/hooks/hooks.json`
@@ -16,73 +16,74 @@ const PACKAGING_FILES = [
   GUARD_HOOKS,
 ]
 /** The mod's module graph, from its hooks entry: every file Bun reports as bundled into it. */
-const MOD_ENTRY = "src/claude/register.ts"
+const MOD_ENTRY = "packages/claude/src/register.ts"
 const MOD_GRAPH_FILES = [
-  "src/approvalWording.ts",
-  "src/backoff.ts",
-  "src/claude/applyFailure.ts",
-  "src/claude/bandModel.ts",
-  "src/claude/bridgeGuards.ts",
-  "src/claude/bridgePoll.ts",
-  "src/claude/bridgeProtocol.ts",
-  "src/claude/bridgeReplies.ts",
-  "src/claude/bridgeRequests.ts",
-  "src/claude/commandCatalog.ts",
-  "src/claude/commandConfirm.ts",
-  "src/claude/dashboardPaneView.tsx",
-  "src/claude/malformedPollReply.ts",
-  "src/claude/mcpToolNames.ts",
-  "src/claude/modCommands.ts",
-  "src/claude/modFacts.ts",
-  "src/claude/modPane.ts",
-  "src/claude/modPaneLog.ts",
-  "src/claude/modPaneRead.ts",
-  "src/claude/modPaneRender.ts",
-  "src/claude/modPanePlans.ts",
-  "src/claude/modPlanActions.ts",
-  "src/claude/modQuestions.ts",
-  "src/claude/modRoles.ts",
-  "src/claude/modRoleTurns.ts",
-  "src/claude/modSummary.ts",
-  "src/claude/modSettings.ts",
-  "src/claude/modSupport.ts",
-  "src/claude/paneDetailView.tsx",
-  "src/claude/paneDraw.ts",
-  "src/claude/paneFields.ts",
-  "src/claude/paneLog.ts",
-  "src/claude/paneModel.ts",
-  "src/claude/panePlanDraw.ts",
-  "src/claude/panePlanModel.ts",
-  "src/claude/panePlansView.tsx",
-  "src/claude/paneRetryView.tsx",
-  "src/claude/paneSectionView.tsx",
-  "src/claude/paneTaskLogModel.ts",
-  "src/claude/progressBandHook.ts",
-  "src/claude/progressBandView.tsx",
-  "src/claude/register.ts",
-  "src/claude/roleContract.ts",
-  "src/claude/roleWire.ts",
-  "src/claude/roleWireAnswers.ts",
-  "src/claude/roleWireEvents.ts",
-  "src/claude/sessionModel.ts",
-  "src/claude/settingsPane.ts",
-  "src/claude/settingsPaneView.tsx",
-  "src/claude/unreadableReply.ts",
-  "src/commandText.ts",
-  "src/errorMessage.ts",
-  "src/excerpt.ts",
-  "src/externalKeys.ts",
-  "src/hostRegistry.ts",
-  "src/jsonSpans.ts",
-  "src/modelPicker.ts",
-  "src/noop.ts",
-  "src/permissions.ts",
-  "src/planningQuestion.ts",
-  "src/record.ts",
-  "src/runTaskView.ts",
-  "src/sequential.ts",
-  "src/taskLog.ts",
-  "src/types.ts",
+  "packages/claude-guard/hooks/guardSupport.ts",
+  "packages/claude/src/applyFailure.ts",
+  "packages/claude/src/bandModel.ts",
+  "packages/claude/src/bridgeGuards.ts",
+  "packages/claude/src/bridgePoll.ts",
+  "packages/claude/src/bridgeProtocol.ts",
+  "packages/claude/src/bridgeReplies.ts",
+  "packages/claude/src/bridgeRequests.ts",
+  "packages/claude/src/commandCatalog.ts",
+  "packages/claude/src/commandConfirm.ts",
+  "packages/claude/src/dashboardPaneView.tsx",
+  "packages/claude/src/malformedPollReply.ts",
+  "packages/claude/src/mcpToolNames.ts",
+  "packages/claude/src/modCommands.ts",
+  "packages/claude/src/modFacts.ts",
+  "packages/claude/src/modPane.ts",
+  "packages/claude/src/modPaneLog.ts",
+  "packages/claude/src/modPanePlans.ts",
+  "packages/claude/src/modPaneRead.ts",
+  "packages/claude/src/modPaneRender.ts",
+  "packages/claude/src/modPlanActions.ts",
+  "packages/claude/src/modQuestions.ts",
+  "packages/claude/src/modRoleTurns.ts",
+  "packages/claude/src/modRoles.ts",
+  "packages/claude/src/modSettings.ts",
+  "packages/claude/src/modSummary.ts",
+  "packages/claude/src/modSupport.ts",
+  "packages/claude/src/paneDetailView.tsx",
+  "packages/claude/src/paneDraw.ts",
+  "packages/claude/src/paneFields.ts",
+  "packages/claude/src/paneLog.ts",
+  "packages/claude/src/paneModel.ts",
+  "packages/claude/src/panePlanDraw.ts",
+  "packages/claude/src/panePlanModel.ts",
+  "packages/claude/src/panePlansView.tsx",
+  "packages/claude/src/paneRetryView.tsx",
+  "packages/claude/src/paneSectionView.tsx",
+  "packages/claude/src/paneTaskLogModel.ts",
+  "packages/claude/src/progressBandHook.ts",
+  "packages/claude/src/progressBandView.tsx",
+  "packages/claude/src/register.ts",
+  "packages/claude/src/roleContract.ts",
+  "packages/claude/src/roleWire.ts",
+  "packages/claude/src/roleWireAnswers.ts",
+  "packages/claude/src/roleWireEvents.ts",
+  "packages/claude/src/sessionModel.ts",
+  "packages/claude/src/settingsPane.ts",
+  "packages/claude/src/settingsPaneView.tsx",
+  "packages/claude/src/unreadableReply.ts",
+  "packages/core/src/approvalWording.ts",
+  "packages/core/src/backoff.ts",
+  "packages/core/src/commandText.ts",
+  "packages/core/src/errorMessage.ts",
+  "packages/core/src/excerpt.ts",
+  "packages/core/src/externalKeys.ts",
+  "packages/core/src/hostRegistry.ts",
+  "packages/core/src/jsonSpans.ts",
+  "packages/core/src/modelPicker.ts",
+  "packages/core/src/noop.ts",
+  "packages/core/src/permissions.ts",
+  "packages/core/src/planningQuestion.ts",
+  "packages/core/src/record.ts",
+  "packages/core/src/runTaskView.ts",
+  "packages/core/src/sequential.ts",
+  "packages/core/src/taskLog.ts",
+  "packages/core/src/types.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")
 
@@ -107,7 +108,6 @@ function keysDeep(value: unknown): string[] {
  */
 async function modGraph(
   entry = MOD_ENTRY,
-  folder = "src/",
 ): Promise<{ readonly files: string[]; readonly external: string[] }> {
   const result = await Bun.build({
     entrypoints: [join(PLUGIN_ROOT, entry)],
@@ -119,10 +119,7 @@ async function modGraph(
   }
   const files: string[] = []
   const external: string[] = []
-  const modInputs = Object.entries(result.metafile.inputs).filter(([input]) =>
-    input.startsWith(folder),
-  )
-  for (const [input, meta] of modInputs) {
+  for (const [input, meta] of Object.entries(result.metafile.inputs)) {
     files.push(input)
     const packageImports = meta.imports.filter((imported) => imported.external === true)
     external.push(...packageImports.map((imported) => imported.path))
@@ -136,7 +133,7 @@ test("the plugin manifest names the plugin, declares its MCP server and carries 
     mcpServers: {
       makina: {
         command: "bun",
-        args: [`${PLUGIN_ROOT_VARIABLE}/src/claude/server.ts`],
+        args: [`${PLUGIN_ROOT_VARIABLE}/packages/claude/src/server.ts`],
         timeout: MAKINA_TOOL_CALL_TIMEOUT_MS,
       },
     },
@@ -149,7 +146,7 @@ test("no project MCP configuration sits at the plugin root, where a session in t
 
 test("the hooks manifest points at the mod module, which exists on disk", async () => {
   const manifest = await packagingJson("hooks/hooks.json")
-  expect(manifest).toEqual({ modules: ["../src/claude/register.ts"] })
+  expect(manifest).toEqual({ modules: ["../packages/claude/src/register.ts"] })
   const [module] = manifest.modules as string[]
   expect(await Bun.file(join(PLUGIN_ROOT, "hooks", module ?? "")).exists()).toBe(true)
   expect(await Bun.file(join(PLUGIN_ROOT, MOD_ENTRY)).exists()).toBe(true)
@@ -178,7 +175,7 @@ test("the guard plugin is named apart from the mod, loads its own module and car
 
 test("the guard's module graph stays inside its plugin folder, since Claude Code refuses anything else", async () => {
   const folder = `${GUARD_PLUGIN_FOLDER}/`
-  const graph = await modGraph(`${folder}hooks/guardRegister.ts`, "")
+  const graph = await modGraph(`${folder}hooks/guardRegister.ts`)
   expect(graph.external).toEqual([])
   expect(graph.files.filter((file) => !file.startsWith(folder))).toEqual([])
   expect(graph.files).toEqual([`${folder}hooks/guardRegister.ts`, `${folder}hooks/guardSupport.ts`])

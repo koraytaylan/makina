@@ -8,6 +8,7 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import {
   ARCHITECT_PACKET,
@@ -71,7 +72,7 @@ function deadlockingArchitect(): ScriptChooser {
 const deadlockKilled: Scenario = async (root) => {
   const copy = await headCopy(root)
   const open = await openRun(root, "deadlock", deadlockingArchitect(), {
-    pluginDirectories: [copy, join(copy, "claude-guard")],
+    pluginDirectories: [copy, join(copy, GUARD_PLUGIN_FOLDER)],
   })
   const failures = await finishRun(open)
   const results = open.model.results.filter((result) => result.label === DEADLOCK_LABEL)

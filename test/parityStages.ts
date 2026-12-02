@@ -2,26 +2,26 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { integrationWorktreePath } from "../src/checkpoint.ts"
-import { createClaudeHost } from "../src/claude/host.ts"
-import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
-import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { noop } from "../src/noop.ts"
-import { startMakina } from "../src/plugin.ts"
-import type { SessionApi } from "../src/sessions.ts"
-import type { ToolCalling } from "../src/types.ts"
-import { engineConfig } from "./claudeLifecycleFixtures.ts"
-import { withStateHome } from "./env.ts"
-import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
+import { createClaudeHost } from "@makina/claude/host.ts"
+import { engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
 import {
   FACTORY_INVOCATION,
   MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
   PLAN_SLUG,
-} from "./parityFixtures.ts"
-import { makinaHost } from "./pluginHooks.ts"
+} from "@makina/claude/test/parityFixtures.ts"
+import { integrationWorktreePath } from "@makina/core/checkpoint.ts"
+import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { noop } from "@makina/core/noop.ts"
+import { startMakina } from "@makina/core/plugin.ts"
+import type { SessionApi } from "@makina/core/sessions.ts"
+import { withStateHome } from "@makina/core/test/env.ts"
+import type { ToolCalling } from "@makina/core/types.ts"
+import { harness } from "@makina/opencode/test/factoryE2eHarness.ts"
+import { ACCEPT, DEVELOP } from "@makina/opencode/test/factoryE2eScripts.ts"
+import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 
 /** The title a task's coordinator session carried while a model drove a task's stages. */
 const COORDINATOR_TITLE = "Task orchestrator"

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { gitOk } from "../src/git.ts"
-import { commitAll } from "../src/gitTree.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
 
 /**
  * A repository whose Git directory lives outside its working tree (`git init --separate-git-dir`), with one

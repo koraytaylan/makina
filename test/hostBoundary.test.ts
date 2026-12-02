@@ -1,40 +1,50 @@
 import { expect, test } from "bun:test"
-import { copyFile, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises"
 import { isBuiltin } from "node:module"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { compareCodeUnits } from "@makina/core/compare.ts"
+import { scratchDirectories, sh } from "@makina/core/test/execution.ts"
 import { ENTRY_MODULES } from "../scripts/pluginEntries.ts"
-import { compareCodeUnits } from "../src/compare.ts"
-import { scratchDirectories, sh } from "./execution.ts"
 import {
   BIOME_CONFIG,
   type BiomeOverride,
+  biomeGlob,
   CORE_LOADER_PLUGIN,
   CORE_TSCONFIG,
-  type CoreBoundary,
   coreBoundary,
-  entryHostAdapters,
-  MODULE_NAME_PATTERN,
+  corePackage,
+  coreRestIncludes,
+  DEPENDENCY_GLOB,
+  directoryGlob,
+  forbiddenImports,
+  groupIncludes,
+  hostGroups,
+  overrideFor,
+  pathsKeyMatches,
   ROOT,
   readJson,
-  SOURCE_DIRECTORY,
+  restrictedGroups,
+  sourceModules,
+  workspacePackages,
 } from "./hostBoundary.ts"
 
-const SOURCE = join(ROOT, SOURCE_DIRECTORY)
 /** Fewer core modules than this would mean the boundary checks almost nothing. */
 const MINIMUM_CORE_MODULES = 50
 /** Core modules end in this: plain TypeScript, so the core type-check covers each and none compiles JSX. */
 const CORE_MODULE_EXTENSION = ".ts"
-/** Relative specifiers into installed packages, which the package-name globs never match. */
-const DEPENDENCY_GLOB = "**/node_modules/**"
 const DEPENDENCY_DIRECTORY = "node_modules"
-/** Core is flat in `src`, so any parent segment leaves it; absolute specifiers name any file. */
+/** Any parent segment leaves core's flat source directory; absolute specifiers name any file. */
 const OUTSIDE_SOURCE_GLOBS = ["..", "**/..", "**/../**", "/**"]
-/** `.` and `./` load `src/index.ts`, the server entrypoint. */
+/** `.` and `./` load a directory index, never a named core module beside the importer. */
 const DIRECTORY_INDEX_GLOBS = [".", "./"]
-/** The stub every host package resolves to in the core type-check, so a probe's copy needs it. */
+/** The stub every host and workspace package resolves to in the core type-check, so a probe's copy needs it. */
 const HOST_PACKAGE_STUB = "test/coreHostPackages.d.ts"
 /** The configuration `tsconfig.core.json` extends. */
 const ROOT_TSCONFIG = "tsconfig.json"
+/** The `exports` subpaths of the OpenCode entries, in `ENTRY_MODULES` order. */
+const ENTRY_EXPORTS = [".", "./tui"]
+/** The `exports` subpath of the server entry, which only the OpenCode package declares. */
+const ENTRY_EXPORT = "."
 /** Type declaration files, the only installed files core may resolve. */
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u
 /** The `--traceResolution` lines opening and closing one resolution, `--listFiles` paths and errors. */
@@ -47,56 +57,12 @@ const TRACE_CLOSED =
   /^======== (?:Module name|Type reference directive) '(.+?)' was (?:successfully resolved to '(.+?)'|not resolved)/u
 /** Silences every diagnostic in a module, which the resolution check must see through. */
 const NO_CHECK = "// @ts-nocheck"
-const PACKAGE_MANIFEST = "package.json"
 
 const scratchDirectory = scratchDirectories("core-type-check-")
 /** Bound on the core type-check, well above its few seconds. */
 const TYPE_CHECK_TIMEOUT_MS = 60_000
-/** A trailing `*` in a tsconfig `paths` key, which spans every subpath. */
-const PATHS_WILDCARD = /\*$/u
 /** A trailing `/*` subpath wildcard, leaving the package root. */
 const PATHS_SUBPATH = /\/\*$/u
-
-/** Every specifier spelling of the entrypoints and of the package's own name, which loads them. */
-async function entryGlobs(boundary: CoreBoundary): Promise<string[]> {
-  const { name } = await readJson<{ name: string }>(PACKAGE_MANIFEST)
-  return [
-    name,
-    `${name}/**`,
-    ...DIRECTORY_INDEX_GLOBS,
-    ...boundary.entries.flatMap((entry) => {
-      const stem = entry.replace(MODULE_NAME_PATTERN, "")
-      return [`**/${stem}`, `**/${stem}.*`]
-    }),
-  ]
-}
-
-function isCore(module: string, boundary: CoreBoundary): boolean {
-  const [first] = module.split(sep)
-  return !(boundary.adapters.includes(first ?? "") || boundary.entries.includes(module))
-}
-
-/** The Biome glob for a tsconfig `paths` key: a trailing `*` spans every subpath. */
-function biomeGlob(pathsKey: string): string {
-  return pathsKey.replace(PATHS_WILDCARD, "**")
-}
-
-function adapterGlob(adapter: string): string {
-  return `**/${adapter}/**`
-}
-
-function restrictedGroups(override: BiomeOverride | undefined): string[] {
-  const patterns = override?.linter?.rules?.style?.noRestrictedImports?.options.patterns ?? []
-  return patterns.flatMap((pattern) => pattern.group)
-}
-
-/** Every `src` module path relative to `src`, from the directory listing alone. */
-async function sourceModules(): Promise<string[]> {
-  const entries = await readdir(SOURCE, { recursive: true, withFileTypes: true })
-  return entries
-    .filter((entry) => entry.isFile() && MODULE_NAME_PATTERN.test(entry.name))
-    .map((entry) => relative(SOURCE, join(entry.parentPath, entry.name)))
-}
 
 /** One module or type reference resolution the core type-check traced. */
 interface Resolution {
@@ -109,7 +75,7 @@ interface Resolution {
 interface CoreTypeCheck {
   code: number
   errors: string[]
-  /** Loaded `src` modules, relative to `src`. */
+  /** Loaded core source modules, relative to core's source directory, ordered. */
   checked: string[]
   /** Loaded files that are neither core modules nor non-host installed declarations. */
   strays: string[]
@@ -126,7 +92,7 @@ async function coreTypeCheck(root: string): Promise<CoreTypeCheck> {
   const boundary = await coreBoundary()
   const hostRoots = boundary.hostPackages.map((key) => key.replace(PATHS_SUBPATH, ""))
   // tsc names every file by its resolved path, even through a linked node_modules.
-  const source = join(await realpath(root), SOURCE_DIRECTORY)
+  const source = join(await realpath(root), boundary.source)
   const dependencies = (await realpath(join(root, DEPENDENCY_DIRECTORY))) + sep
   // Keep only the trace's block delimiters, listed files and errors, so the output stays far below the pipe cap.
   const { code, output } = await sh(
@@ -135,9 +101,7 @@ async function coreTypeCheck(root: string): Promise<CoreTypeCheck> {
   )
   const lines = output.split("\n")
   const isCoreModule = (path: string) =>
-    path.startsWith(source + sep) &&
-    path.endsWith(CORE_MODULE_EXTENSION) &&
-    isCore(relative(source, path), boundary)
+    path.startsWith(source + sep) && path.endsWith(CORE_MODULE_EXTENSION)
   const isInstalledDeclaration = (path: string) =>
     path.startsWith(dependencies) &&
     DECLARATION_FILE.test(path) &&
@@ -154,7 +118,8 @@ async function coreTypeCheck(root: string): Promise<CoreTypeCheck> {
     errors: lines.filter((line) => line.includes("error TS")),
     checked: listed
       .filter((path) => path.startsWith(source + sep))
-      .map((path) => relative(source, path)),
+      .map((path) => relative(source, path))
+      .sort(compareCodeUnits),
     strays: listed.filter((path) => !(isCoreModule(path) || isInstalledDeclaration(path))),
     escapes: traceResolutions(lines)
       .filter((resolution) => isCoreModule(resolution.from) && !reachesAllowedModule(resolution))
@@ -181,7 +146,7 @@ function traceResolutions(lines: string[]): Resolution[] {
 }
 
 test(
-  "core modules type-check and resolve only core modules, builtins and non-host installed declarations, with every host package and adapter unavailable",
+  "every core module type-checks and resolves only core modules, builtins and non-host installed declarations, with every host and workspace package unavailable",
   async () => {
     const { code, errors, checked, strays, escapes } = await coreTypeCheck(ROOT)
     expect({ code, errors, strays, escapes }).toEqual({
@@ -190,6 +155,7 @@ test(
       strays: [],
       escapes: [],
     })
+    expect(checked).toEqual(await sourceModules())
     expect(checked).toContain("sessions.ts")
     expect(checked).toContain("plugin.ts")
   },
@@ -197,9 +163,15 @@ test(
 )
 
 test(
-  "a core module reaching a host package, an adapter or an unloadable file escapes the core type-check even under @ts-nocheck",
+  "a core module reaching a host package, a workspace package, its own package name or another package's files escapes the core type-check even under @ts-nocheck",
   async () => {
     const root = await scratchDirectory()
+    const boundary = await coreBoundary()
+    const { source } = boundary
+    const packages = await workspacePackages()
+    const [host] = hostGroups(boundary, packages).flatMap((group) => group.packages)
+    const hostModule = join(host?.directory ?? "", "hostProbe.ts")
+    const toHost = relative(source, hostModule)
     await Promise.all(
       [CORE_TSCONFIG, ROOT_TSCONFIG, HOST_PACKAGE_STUB].map(async (path) => {
         await mkdir(dirname(join(root, path)), { recursive: true })
@@ -207,30 +179,37 @@ test(
       }),
     )
     await symlink(join(ROOT, DEPENDENCY_DIRECTORY), join(root, DEPENDENCY_DIRECTORY))
-    const [adapter = ""] = (await coreBoundary()).adapters
     const probes: [string, string][] = [
-      ["clean.ts", 'import { join } from "node:path"\nexport const joined = join("a", "b")'],
-      ["typed.ts", `${NO_CHECK}\nexport type Host = typeof import("@opentui/core")`],
-      ["sideEffect.ts", `${NO_CHECK}\nimport "@opencode/plugin"`],
       [
-        "attributed.ts",
+        join(source, "clean.ts"),
+        'import { join } from "node:path"\nexport const joined = join("a", "b")',
+      ],
+      [join(source, "typed.ts"), `${NO_CHECK}\nexport type Host = typeof import("@opentui/core")`],
+      [join(source, "sideEffect.ts"), `${NO_CHECK}\nimport "@opencode/plugin"`],
+      [
+        join(source, "attributed.ts"),
         `${NO_CHECK}\nimport { Plugin } from "./helper.dat" with { type: "ts" }\nexport { Plugin }`,
       ],
-      ["adapter.ts", `${NO_CHECK}\nexport * from "./${adapter}/hostProbe.ts"`],
-      [join(adapter, "hostProbe.ts"), "export const host = 1"],
+      [join(source, "relative.ts"), `${NO_CHECK}\nexport * from "${toHost}"`],
+      [hostModule, "export const host = 1"],
+      ...packages.map((workspace, index): [string, string] => [
+        join(source, `named${index}.ts`),
+        `${NO_CHECK}\nexport type Named = typeof import("${workspace.name}/clean.ts")`,
+      ]),
     ]
     await Promise.all(
       probes.map(async ([module, text]) => {
-        await mkdir(dirname(join(root, SOURCE_DIRECTORY, module)), { recursive: true })
-        await writeFile(join(root, SOURCE_DIRECTORY, module), text)
+        await mkdir(dirname(join(root, module)), { recursive: true })
+        await writeFile(join(root, module), text)
       }),
     )
     const { code, escapes } = await coreTypeCheck(root)
     expect({ code, escapes }).toEqual({
       code: 0,
       escapes: [
-        `adapter.ts: ./${adapter}/hostProbe.ts`,
         "attributed.ts: ./helper.dat",
+        ...packages.map((workspace, index) => `named${index}.ts: ${workspace.name}/clean.ts`),
+        `relative.ts: ${toHost}`,
         "sideEffect.ts: @opencode/plugin",
         "typed.ts: @opentui/core",
       ],
@@ -239,47 +218,84 @@ test(
   TYPE_CHECK_TIMEOUT_MS,
 )
 
-test("core holds only plain TypeScript modules, so none escapes the core type-check or compiles JSX, and is non-vacuous", async () => {
+test("core holds only plain TypeScript modules, excludes none of them, keeps the OpenCode entries outside it, and is non-vacuous", async () => {
   const boundary = await coreBoundary()
+  const packages = await workspacePackages()
   const modules = await sourceModules()
-  expect(boundary.entries).toEqual([...ENTRY_MODULES])
-  for (const entry of ENTRY_MODULES) {
-    expect(modules).toContain(entry)
-  }
-  const core = modules.filter((module) => isCore(module, boundary))
-  expect(core).toContain("sessions.ts")
-  expect(core).toContain("plugin.ts")
-  expect(core.length).toBeGreaterThan(MINIMUM_CORE_MODULES)
-  expect(core.filter((module) => !module.endsWith(CORE_MODULE_EXTENSION))).toEqual([])
+  expect(boundary.excluded).toEqual([])
+  expect(modules).toContain("sessions.ts")
+  expect(modules).toContain("plugin.ts")
+  expect(modules.length).toBeGreaterThan(MINIMUM_CORE_MODULES)
+  expect(modules.filter((module) => !module.endsWith(CORE_MODULE_EXTENSION))).toEqual([])
+  const entryHosts = packages.filter((workspace) => ENTRY_EXPORT in workspace.exports)
+  expect(entryHosts).toHaveLength(1)
+  const [entryHost] = entryHosts
+  expect(ENTRY_EXPORTS.map((subpath) => entryHost?.exports[subpath])).toEqual(
+    ENTRY_MODULES.map((entry) => `./${entry}`),
+  )
+  const entries = ENTRY_MODULES.map((entry) => join(entryHost?.directory ?? "", entry))
+  const files = await Promise.all(entries.map((path) => stat(join(ROOT, path))))
+  expect(files.every((file) => file.isFile())).toBe(true)
+  expect(entries.filter((path) => !relative(boundary.source, path).startsWith(".."))).toEqual([])
 })
 
-test("Biome restricts core and each adapter to exactly the split tsconfig.core.json declares", async () => {
+test("tsconfig.core.json maps every workspace package and every package a host declares beyond core's own to the stub", async () => {
   const boundary = await coreBoundary()
+  const packages = await workspacePackages()
+  const core = corePackage(boundary, packages)
+  const { compilerOptions } = await readJson<{
+    compilerOptions: { paths: Record<string, string[]> }
+  }>(CORE_TSCONFIG)
+  const unmapped = (name: string) =>
+    !boundary.hostPackages.some((pathsKey) => pathsKeyMatches(pathsKey, name))
+  expect(packages.filter((workspace) => unmapped(workspace.name))).toEqual([])
+  expect(
+    packages
+      .filter((workspace) => workspace !== core)
+      .flatMap((workspace) => workspace.declared)
+      .filter((name) => !core?.declared.includes(name) && unmapped(name)),
+  ).toEqual([])
+  expect(new Set(Object.values(compilerOptions.paths).flat())).toEqual(
+    new Set([`./${HOST_PACKAGE_STUB}`]),
+  )
+})
+
+test("Biome restricts core, the rest of its package and each host to exactly the split tsconfig.core.json and the manifests declare", async () => {
+  const boundary = await coreBoundary()
+  const packages = await workspacePackages()
+  const core = corePackage(boundary, packages)
   const { overrides } = await readJson<{ overrides: BiomeOverride[] }>(BIOME_CONFIG)
-  const core = overrides.find((override) => override.plugins?.includes(`./${CORE_LOADER_PLUGIN}`))
-  expect(core?.includes).toEqual([
-    `${SOURCE_DIRECTORY}/**`,
-    ...boundary.adapters.map((adapter) => `!${SOURCE_DIRECTORY}/${adapter}/**`),
-    ...boundary.entries.map((entry) => `!${SOURCE_DIRECTORY}/${entry}`),
-  ])
-  expect(restrictedGroups(core)).toEqual([
+  const coreOverride = overrides.find((override) =>
+    override.plugins?.includes(`./${CORE_LOADER_PLUGIN}`),
+  )
+  expect(coreOverride?.includes).toEqual([`${boundary.source}/**`])
+  expect(restrictedGroups(coreOverride)).toEqual([
     ...boundary.hostPackages.map(biomeGlob),
     DEPENDENCY_GLOB,
-    ...boundary.adapters.map(adapterGlob),
+    ...packages.filter((workspace) => workspace !== core).map(directoryGlob),
     ...OUTSIDE_SOURCE_GLOBS,
-    ...(await entryGlobs(boundary)),
+    ...DIRECTORY_INDEX_GLOBS,
   ])
-  const entryHosts = await entryHostAdapters(boundary)
-  expect(entryHosts).toHaveLength(1)
-  for (const adapter of boundary.adapters) {
-    const own = overrides.find((override) =>
-      override.includes.includes(`${SOURCE_DIRECTORY}/${adapter}/**`),
-    )
-    const forbidden = boundary.adapters.filter((other) => other !== adapter).map(adapterGlob)
-    // Only the adapter owning the entries may import the host packages the entries load.
-    if (!entryHosts.includes(adapter)) {
-      forbidden.unshift(...boundary.hostPackages.map(biomeGlob), DEPENDENCY_GLOB)
-    }
-    expect(restrictedGroups(own)).toEqual(forbidden)
-  }
+  const coreRest = await overrideFor(coreRestIncludes(boundary))
+  expect(restrictedGroups(coreRest)).toEqual(
+    forbiddenImports(
+      boundary,
+      packages,
+      packages.filter((workspace) => workspace === core),
+    ),
+  )
+  const groups = hostGroups(boundary, packages)
+  expect(groups.flatMap((group) => group.packages).length).toBe(packages.length - 1)
+  // Only the host owning the OpenCode entries may import the host packages they load.
+  const hostOwners = groups.filter(
+    (group) => !forbiddenImports(boundary, packages, group.packages).includes(DEPENDENCY_GLOB),
+  )
+  expect(hostOwners).toHaveLength(1)
+  expect(hostOwners[0]?.packages.some((workspace) => ENTRY_EXPORT in workspace.exports)).toBe(true)
+  const owns = await Promise.all(groups.map((group) => overrideFor(groupIncludes(group))))
+  expect(owns.map(restrictedGroups)).toEqual(
+    groups.map((group) => forbiddenImports(boundary, packages, group.packages)),
+  )
+  const restricting = overrides.filter((override) => restrictedGroups(override).length > 0)
+  expect(restricting).toHaveLength(groups.length + 2)
 })

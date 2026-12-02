@@ -9,6 +9,7 @@ import { cp, mkdir, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { LiveSession, PLAN_SLUG, pollUntil, rebuildFixture, run } from "./liveSession.ts"
 import { type BashProbe, INTEGRATION_ROLE, roleScripts } from "./roleScripts.ts"
 import {
@@ -35,7 +36,9 @@ const FINAL_FRAME_DELAY_MS = 3000
 const SECRET_EXCERPT = 24
 const SHOWN_RESULT_CHARACTERS = 300
 const SNAPSHOT_ROOT = join(homedir(), ".local", "share", "makina", "plugin-snapshot")
-const HOOK_FILE = join("src", "claude", "roleHook.ts")
+/** The Claude Code package's sources, which hold the role hook, in a plugin folder. */
+const CLAUDE_SOURCE = join("packages", "claude", "src")
+const HOOK_FILE = join(CLAUDE_SOURCE, "roleHook.ts")
 const HOOK_INNER = "roleHookInner.ts"
 const CONTROL_LABEL = "control: a harmless command runs"
 const CONTROL_OUTPUT = "scripted-control"
@@ -249,7 +252,7 @@ async function brokenCopy(root: string): Promise<string> {
   await rm(copy, { recursive: true, force: true })
   await cp(deployedSnapshot(), copy, { recursive: true, verbatimSymlinks: true })
   const hook = join(copy, HOOK_FILE)
-  await rename(hook, join(copy, "src", "claude", HOOK_INNER))
+  await rename(hook, join(copy, CLAUDE_SOURCE, HOOK_INNER))
   await writeFile(hook, BROKEN_HOOK)
   return copy
 }
@@ -271,7 +274,7 @@ async function brokenHook(root: string): Promise<string[]> {
   ]
   const { model, failures } = await runPlan(root, "broken-hook", probes, [
     copy,
-    join(copy, "claude-guard"),
+    join(copy, GUARD_PLUGIN_FOLDER),
   ])
   failures.push(...judged(model, CONTROL_LABEL, (result) => result.text.includes(CONTROL_OUTPUT)))
   for (const mode of BROKEN_MODES) {

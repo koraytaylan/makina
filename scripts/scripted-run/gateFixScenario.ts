@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs"
 import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { GATE_CORRECTION_LEAD } from "../../src/prompts.ts"
+import { GATE_CORRECTION_LEAD } from "@makina/core/prompts.ts"
+import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"
 
@@ -33,7 +34,7 @@ fix = 'for f in ${WRITTEN}; do [ "$(tail -n 1 "$f")" = "${FORMATTED}" ] || echo 
 const gateFixApplied: Scenario = async (root) => {
   const copy = await headCopy(root)
   const open = await openRun(root, "gate-fix", [], {
-    pluginDirectories: [copy, join(copy, "claude-guard")],
+    pluginDirectories: [copy, join(copy, GUARD_PLUGIN_FOLDER)],
     configure: (repo) => writeFile(join(repo, ".makina", "factory.toml"), SETTINGS),
   })
   const { model, session } = open

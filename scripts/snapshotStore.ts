@@ -4,26 +4,27 @@
  */
 import { readdir, rm, utimes } from "node:fs/promises"
 import { basename, join, sep } from "node:path"
-import { CURRENT_SNAPSHOT } from "../src/deployedSnapshot.ts"
-import { canonicalPath } from "../src/fsCanonicalPath.ts"
-import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "../src/fsPath.ts"
-import { gitOk } from "../src/git.ts"
-import { relativeInside } from "../src/planPaths.ts"
+import { CURRENT_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
+import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { relativeInside } from "@makina/core/planPaths.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER, pluginName } from "./claudeSettings.ts"
+import { NODE_MODULES } from "./snapshotDependencies.ts"
 import type { PluginValidator } from "./snapshotValidate.ts"
 
 /** The name prefix of a snapshot being assembled; never named by an entry. */
 const STAGING_PREFIX = ".staging-"
 /** How long a snapshot is kept after it was last deployed or named: two weeks, past any session's likely length. */
 const RETAINED_SNAPSHOT_MS = 1_209_600_000
-/** The link to the checkout's dependencies each snapshot holds. */
-const NODE_MODULES = "node_modules"
+/** The guard plugin's folder before the workspace layout, which a checkout's earlier `live` entry may still name. */
+const LEGACY_GUARD_PLUGIN_FOLDER = "claude-guard"
 /** Written into a snapshot last, just before it is renamed into place, and removed first when it is pruned. */
 const COMPLETE_MARKER = ".makina-snapshot-complete"
 
 /** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
 interface SnapshotPaths {
-  /** This checkout, whose committed tree the snapshot exports and whose `node_modules` it links. */
+  /** This checkout, whose committed tree the snapshot exports and whose `node_modules` entries it links. */
   repository: string
   /** Directory holding one snapshot directory per deployed commit. */
   snapshotHome: string
@@ -39,9 +40,10 @@ interface SnapshotPaths {
 
 /**
  * Whether `target` is a complete snapshot of `commit`: it carries the marker written last when it was built, or,
- * made before that marker existed, it holds every file of the commit's tree and its dependency link, and is then
- * marked. One a prune stopped partway (the marker goes first) is incomplete, so no snapshot that may be loading is
- * ever removed and rebuilt in place.
+ * made before that marker existed, it holds every file of the commit's tree and its `node_modules` (a directory, or
+ * in a snapshot made before the workspace layout one link to the checkout's), and is then marked. One a prune stopped
+ * partway (the marker goes first) is incomplete, so no snapshot that may be loading is ever removed and rebuilt in
+ * place.
  */
 async function snapshotComplete(
   paths: SnapshotPaths,
@@ -56,7 +58,7 @@ async function snapshotComplete(
   }
   const listing = await gitOk(paths.repository, ["ls-tree", "-r", "-z", "--name-only", commit])
   const names = listing.split("\0").filter(Boolean)
-  // The dependency link is no tree file, so it is checked beside them.
+  // The dependencies are no tree file, so they are checked beside them.
   const present = await Promise.all(
     [...names, NODE_MODULES].map((name) => lstatIfPresent(join(target, name))),
   )
@@ -145,16 +147,18 @@ interface EntryJudgement {
 
 /**
  * The judge of plugin folder entries for `paths`: an entry is makina's own when its real path is this checkout or its
- * guard plugin, anything under the snapshot home, or another folder whose manifest names either plugin (another clone,
- * or a snapshot under another home), so neither plugin is ever listed twice. A relative entry is never makina's own.
+ * guard plugin (in its folder now or before the workspace layout), anything under the snapshot home, or another folder
+ * whose manifest names either plugin (another clone, or a snapshot under another home), so neither plugin is ever
+ * listed twice. A relative entry is never makina's own.
  */
 async function makinaEntryJudge(
   paths: SnapshotPaths,
 ): Promise<(entry: string) => Promise<EntryJudgement>> {
   const guardFolder = join(paths.repository, GUARD_PLUGIN_FOLDER)
-  const [repository, guard, snapshotHome, ...names] = await Promise.all([
+  const [repository, guard, legacyGuard, snapshotHome, ...names] = await Promise.all([
     realPathOf(paths.repository),
     realPathOf(guardFolder),
+    realPathOf(join(paths.repository, LEGACY_GUARD_PLUGIN_FOLDER)),
     realPathOf(paths.snapshotHome),
     pluginName(paths.repository),
     pluginName(guardFolder),
@@ -170,6 +174,7 @@ async function makinaEntryJudge(
     const ours =
       real === repository ||
       real === guard ||
+      real === legacyGuard ||
       snapshot !== undefined ||
       names.some((name) => name !== undefined && name === named)
     return { ours, snapshot }
@@ -198,7 +203,6 @@ export type { SnapshotPaths }
 export {
   COMPLETE_MARKER,
   makinaEntryJudge,
-  NODE_MODULES,
   pruneSnapshots,
   RETAINED_SNAPSHOT_MS,
   realPathOf,

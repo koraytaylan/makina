@@ -1,0 +1,14 @@
+{
+  "name": "@makina/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*",
+    "./test/*": "./test/*"
+  },
+  "dependencies": {
+    "smol-toml": "^1.4.1",
+    "yaml": "^2.8.0"
+  }
+}

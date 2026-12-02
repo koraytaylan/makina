@@ -2,6 +2,14 @@
 
 Status: proposal for review. Nothing here changes behavior until its phase lands.
 
+The paths below predate the workspace split: `src/claude/` is now
+`packages/claude/src/`, `claude-guard/` is `packages/claude-guard/`,
+`src/opencode/` is `packages/opencode/src/`, the OpenCode entries `src/index.ts`
+and `src/tui.ts` are `packages/opencode/index.ts` and
+`packages/opencode/tui.ts`, other `src/` modules are `packages/core/src/`, and
+`test/` files moved to `packages/{core,opencode,claude}/test/` or stayed in
+`test/`.
+
 ## Goal and invariants
 
 Ship Makina as a Claude Code plugin alongside the OpenCode plugin, from one

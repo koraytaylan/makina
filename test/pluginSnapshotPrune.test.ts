@@ -2,15 +2,16 @@
 import { expect, test } from "bun:test"
 import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, delimiter, join } from "node:path"
+import { compareCodeUnits } from "@makina/core/compare.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { installSnapshot, placeSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
-import { ENTRY_MODULES } from "../scripts/pluginEntries.ts"
-import { COMPLETE_MARKER, NODE_MODULES, STAGING_PREFIX } from "../scripts/snapshotStore.ts"
-import { compareCodeUnits } from "../src/compare.ts"
-import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
-import { pathPresent } from "../src/fsPath.ts"
-import { revParse } from "../src/gitRepository.ts"
-import { forEachSequentially } from "../src/sequential.ts"
-import { scratchDirectories } from "./execution.ts"
+import { ENTRY_MODULES, OPENCODE_PACKAGE } from "../scripts/pluginEntries.ts"
+import { NODE_MODULES } from "../scripts/snapshotDependencies.ts"
+import { COMPLETE_MARKER, STAGING_PREFIX } from "../scripts/snapshotStore.ts"
 import {
   agePath,
   ageSnapshot,
@@ -120,10 +121,12 @@ test("an incomplete snapshot directory without the completion marker is built ag
   const commit = await revParse(paths.repository, "HEAD")
   // What a prune that stopped partway could leave behind.
   const partial = join(paths.snapshotHome, commit)
-  await mkdir(join(partial, "src"), { recursive: true })
-  await writeFile(join(partial, "src", "index.ts"), "export default 'partial'\n")
+  await mkdir(join(partial, OPENCODE_PACKAGE), { recursive: true })
+  await writeFile(join(partial, OPENCODE_PACKAGE, "index.ts"), "export default 'partial'\n")
   const snapshot = await installSnapshot(paths)
-  expect(await readFile(join(snapshot, "src", "index.ts"), "utf8")).toBe("export default 1\n")
+  expect(await readFile(join(snapshot, OPENCODE_PACKAGE, "index.ts"), "utf8")).toBe(
+    "export default 1\n",
+  )
   expect((await readdir(join(snapshot, ".."))).toSorted(compareCodeUnits)).toEqual(
     [commit, "current"].toSorted(compareCodeUnits),
   )
@@ -140,23 +143,25 @@ test("a complete snapshot built before the completion marker is kept and marked,
   expect(await pathPresent(join(snapshot, COMPLETE_MARKER))).toBe(true)
 })
 
-test("a snapshot built before the completion marker that lost its dependency link is built again", async () => {
+test("a snapshot built before the completion marker that lost its dependency directory is built again", async () => {
   const paths = await checkout(fixture)
   const snapshot = await installSnapshot(paths)
   await rm(join(snapshot, COMPLETE_MARKER))
-  await rm(join(snapshot, NODE_MODULES))
+  await rm(join(snapshot, NODE_MODULES), { recursive: true })
   expect(await installSnapshot(paths)).toBe(snapshot)
-  expect((await lstat(join(snapshot, NODE_MODULES))).isSymbolicLink()).toBe(true)
+  expect((await lstat(join(snapshot, NODE_MODULES))).isDirectory()).toBe(true)
 })
 
 test("a snapshot built before the completion marker that lost a tracked file is built again", async () => {
   const paths = await checkout(fixture)
   const snapshot = await installSnapshot(paths)
   await rm(join(snapshot, COMPLETE_MARKER))
-  // The dependency link is still there; only a file of the commit's tree is missing.
-  await rm(join(snapshot, "src", "tui.ts"))
+  // The dependency directory is still there; only a file of the commit's tree is missing.
+  await rm(join(snapshot, OPENCODE_PACKAGE, "tui.ts"))
   expect(await installSnapshot(paths)).toBe(snapshot)
-  expect(await readFile(join(snapshot, "src", "tui.ts"), "utf8")).toBe("export default 2\n")
+  expect(await readFile(join(snapshot, OPENCODE_PACKAGE, "tui.ts"), "utf8")).toBe(
+    "export default 2\n",
+  )
 })
 
 test("an unnamed directory without the completion marker is removed, and another deploy's young staging one is kept", async () => {

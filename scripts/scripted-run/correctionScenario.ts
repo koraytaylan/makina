@@ -10,7 +10,8 @@ import { join } from "node:path"
 import {
   PLAN_GATE_CORRECTION_LEAD,
   PLAN_GATE_CORRECTION_REVIEW_LEAD,
-} from "../../src/promptsCorrection.ts"
+} from "@makina/core/promptsCorrection.ts"
+import { GUARD_PLUGIN_FOLDER } from "../claudeSettings.ts"
 import { headCopy } from "./headCopy.ts"
 import { FILE_PATH_KEY, fenced, roleScripts } from "./roleScripts.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"
@@ -65,7 +66,7 @@ function correctionRoles(): ScriptChooser {
 const planGateCorrected: Scenario = async (root) => {
   const copy = await headCopy(root)
   const open = await openRun(root, "plan-gate-correction", correctionRoles(), {
-    pluginDirectories: [copy, join(copy, "claude-guard")],
+    pluginDirectories: [copy, join(copy, GUARD_PLUGIN_FOLDER)],
     configure: (repo) => writeFile(join(repo, ".makina", "factory.toml"), SETTINGS),
   })
   const { model, session } = open

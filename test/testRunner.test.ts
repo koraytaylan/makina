@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { fixtureScratchRoot } from "../src/execution.ts"
+import { fixtureScratchRoot } from "@makina/core/execution.ts"
 
 const RUNNER_TIMEOUT_MS = 10_000
 /** Exit status the coverage runner uses for a failed coverage gate. */

@@ -6,37 +6,23 @@
 import { describe, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { startPlanAuthor } from "../src/author.ts"
-
-import { runHostCommand } from "../src/claude/commands.ts"
-import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
-import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
-import { RETIRED_ROLE_MESSAGE } from "../src/claude/settingsCommands.ts"
-import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
-import { IMPLEMENT_COMMAND_NAME, MODEL_COMMAND_NAME } from "../src/commandText.ts"
-import { readFactoryConfigText } from "../src/config.ts"
-import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "../src/configModels.ts"
-import { BASH_PROGRAM } from "../src/execution.ts"
-import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { implementingArchitectRules } from "../src/factoryRoles.ts"
-import { branchExists } from "../src/gitRepository.ts"
-import { ROLE_LABELS } from "../src/modelPicker.ts"
-import { noop } from "../src/noop.ts"
-import { Planning } from "../src/planning.ts"
-import { startMakina } from "../src/plugin.ts"
-import { confinedCommand } from "../src/roleConfinement.ts"
-import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
-import type { ToolCalling } from "../src/types.ts"
-import { ask, CONFINEMENT, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import { runHostCommand } from "@makina/claude/commands.ts"
+import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
+import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
+import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
+import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
+import {
+  ask,
+  CONFINEMENT,
+  fixture,
+  removeRoleHookFixtures,
+} from "@makina/claude/test/claudeRoleHarness.ts"
 import {
   boundSession,
   checkout,
   createRole,
   unbindHarnessRuntime,
-} from "./claudeSessionApiHarness.ts"
-import { TMP_VARIABLE, withStateHome } from "./env.ts"
-import { removeFixtures, scratchDirectories } from "./execution.ts"
-import { neutralView } from "./neutralSession.ts"
+} from "@makina/claude/test/claudeSessionApiHarness.ts"
 import {
   CORE_COMMAND_NAMES,
   DIRECT_COMMAND_NAMES,
@@ -46,14 +32,32 @@ import {
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
-} from "./parityFixtures.ts"
+} from "@makina/claude/test/parityFixtures.ts"
+import { startPlanAuthor } from "@makina/core/author.ts"
+import { IMPLEMENT_COMMAND_NAME, MODEL_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { readFactoryConfigText } from "@makina/core/config.ts"
+import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
+import { BASH_PROGRAM } from "@makina/core/execution.ts"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
+import { branchExists } from "@makina/core/gitRepository.ts"
+import { ROLE_LABELS } from "@makina/core/modelPicker.ts"
+import { noop } from "@makina/core/noop.ts"
+import { Planning } from "@makina/core/planning.ts"
+import { startMakina } from "@makina/core/plugin.ts"
+import { confinedCommand } from "@makina/core/roleConfinement.ts"
+import { notifier, REPORT_FRAME } from "@makina/core/sessionActivity.ts"
+import { TMP_VARIABLE, withStateHome } from "@makina/core/test/env.ts"
+import { removeFixtures, scratchDirectories } from "@makina/core/test/execution.ts"
+import { mathRepository } from "@makina/core/test/planFixture.ts"
+import type { ToolCalling } from "@makina/core/types.ts"
+import { neutralView } from "@makina/opencode/test/neutralSession.ts"
+import { PlanningApi } from "@makina/opencode/test/planningApi.ts"
+import { signal } from "@makina/opencode/test/planningApiState.ts"
+import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
+import { holdingAdapter } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { bareImplementNotices } from "./parityStages.ts"
-import { mathRepository } from "./planFixture.ts"
-import { PlanningApi } from "./planningApi.ts"
-import { signal } from "./planningApiState.ts"
-import { makinaHost } from "./pluginHooks.ts"
-import { holdingAdapter } from "./pluginSessionsFixture.ts"
 
 const { hostFor } = parityLifecycle()
 const planningRoot = scratchDirectories("parity-planning-")

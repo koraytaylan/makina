@@ -3,7 +3,7 @@ bun.lock
 .makina/
 coverage/
 # Written by Claude Code when it loads the guard plugin from this checkout
-/claude-guard/tsconfig.json
+/packages/claude-guard/tsconfig.json
 
 # Makina factory state
 /.makina/factory/

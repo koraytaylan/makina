@@ -1,11 +1,10 @@
 {
-  "name": "opencode-makina",
-  "version": "0.1.0",
+  "name": "makina-workspace",
+  "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts",
-    "./tui": "./src/tui.ts"
-  },
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "test": "bun run scripts/test.ts",
     "deploy": "bun scripts/plugin-snapshot.ts refresh",
@@ -13,24 +12,13 @@
     "lint": "biome lint .",
     "format": "biome format --write ."
   },
-  "dependencies": {
-    "@opencode/plugin": "latest",
-    "smol-toml": "^1.4.1",
-    "yaml": "^2.8.0"
-  },
-  "peerDependencies": {
-    "@opencode/theme": ">=2.0.27",
-    "@opentui/core": ">=0.5.17",
-    "@opentui/solid": ">=0.5.17",
-    "solid-js": ">=1.9.0"
-  },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
-    "@opencode/theme": "^2.0.27",
-    "@opentui/core": "^0.6.1",
-    "@opentui/solid": "^0.6.1",
+    "@makina/claude": "workspace:*",
+    "@makina/claude-guard": "workspace:*",
+    "@makina/core": "workspace:*",
+    "@makina/opencode": "workspace:*",
     "@types/bun": "^1.4.3",
-    "solid-js": "^1.9.17",
     "typescript": "^5.9.3"
   }
 }

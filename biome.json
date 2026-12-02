@@ -49,7 +49,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/**", "!src/opencode/**", "!src/claude/**", "!src/index.ts", "!src/tui.ts"],
+      "includes": ["packages/core/src/**"],
       "plugins": ["./lint/coreRuntimeRequire.grit"],
       "linter": {
         "rules": {
@@ -64,23 +64,19 @@
                       "@opentui/**",
                       "solid-js",
                       "solid-js/**",
+                      "@makina/**",
                       "**/node_modules/**",
-                      "**/opencode/**",
                       "**/claude/**",
+                      "**/claude-guard/**",
+                      "**/opencode/**",
                       "..",
                       "**/..",
                       "**/../**",
                       "/**",
-                      "opencode-makina",
-                      "opencode-makina/**",
                       ".",
-                      "./",
-                      "**/index",
-                      "**/index.*",
-                      "**/tui",
-                      "**/tui.*"
+                      "./"
                     ],
-                    "message": "Core modules reach a host only through MakinaHost and SessionApi and import only core modules beside them in src, never a host package, an adapter, a parent or absolute path, the package's own name or an entrypoint; move host-specific code into its adapter directory."
+                    "message": "Core modules reach a host only through MakinaHost and SessionApi and import only core modules beside them in packages/core/src, never a host package, a workspace package (its own name included), a host package's directory, an installed package's path, a parent or absolute path, or a directory index; move host-specific code into its host package."
                   }
                 ]
               }
@@ -90,27 +86,7 @@
       }
     },
     {
-      "includes": ["src/opencode/**", "src/index.ts", "src/tui.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": ["**/claude/**"],
-                    "message": "The OpenCode adapter never imports the second host's adapter."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["src/claude/**"],
+      "includes": ["packages/core/**", "!packages/core/src/**"],
       "linter": {
         "rules": {
           "style": {
@@ -125,9 +101,17 @@
                       "solid-js",
                       "solid-js/**",
                       "**/node_modules/**",
+                      "@makina/claude",
+                      "@makina/claude/**",
+                      "**/claude/**",
+                      "@makina/claude-guard",
+                      "@makina/claude-guard/**",
+                      "**/claude-guard/**",
+                      "@makina/opencode",
+                      "@makina/opencode/**",
                       "**/opencode/**"
                     ],
-                    "message": "The second host's adapter never imports the OpenCode adapter or its packages."
+                    "message": "Core's tests and other files reach only core; code that reaches a host belongs in that host's package or the root test directory."
                   }
                 ]
               }
@@ -137,7 +121,63 @@
       }
     },
     {
-      "includes": ["src/index.ts", "src/tui.ts"],
+      "includes": ["packages/opencode/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@makina/claude",
+                      "@makina/claude/**",
+                      "**/claude/**",
+                      "@makina/claude-guard",
+                      "@makina/claude-guard/**",
+                      "**/claude-guard/**"
+                    ],
+                    "message": "The OpenCode adapter and its tests never import the Claude Code adapter or its guard."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/claude/**", "packages/claude-guard/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@opencode/**",
+                      "@opentui/**",
+                      "solid-js",
+                      "solid-js/**",
+                      "**/node_modules/**",
+                      "@makina/opencode",
+                      "@makina/opencode/**",
+                      "**/opencode/**"
+                    ],
+                    "message": "The Claude Code adapter, its guard and their tests never import the OpenCode adapter, its packages or an installed package's path."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/opencode/index.ts", "packages/opencode/tui.ts"],
       "linter": {
         "rules": {
           "style": {

@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
 import { installSnapshot } from "../scripts/plugin-snapshot.ts"
 import {
@@ -9,7 +10,6 @@ import {
   reportErrors,
   requireLoadablePlugins,
 } from "../scripts/snapshotValidate.ts"
-import { scratchDirectories } from "./execution.ts"
 import { checkout, deployLeftovers, writeSettings } from "./pluginSnapshotFixtures.ts"
 
 const fixture = scratchDirectories("makina-plugin-snapshot-validate-")
@@ -22,8 +22,8 @@ const REAL_VALIDATE_TIMEOUT_MS = 240_000
 
 /** The error the loader gave the hooks module that failed to load, as the report carries it. */
 const LOAD_ERROR = {
-  path: "modules.../src/claude/register.ts",
-  message: 'src/claude/modPane.ts, compiled line 177: $ is passed to "planAction"',
+  path: "modules.../packages/claude/src/register.ts",
+  message: 'packages/claude/src/modPane.ts, compiled line 177: $ is passed to "planAction"',
   code: null,
 }
 

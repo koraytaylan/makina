@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test"
-import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
-import { boundDirectWorkflows } from "../src/claude/directBinding.ts"
-import { createClaudeHost } from "../src/claude/host.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
-import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
+import { SESSION_ID_FIELD } from "@makina/claude/contract.ts"
+import { boundDirectWorkflows } from "@makina/claude/directBinding.ts"
+import { createClaudeHost } from "@makina/claude/host.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "@makina/claude/roleProcessAdmission.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "@makina/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
   MODEL_EFFORT_SEPARATOR,
   parseClaudeModelReference,
-} from "../src/claude/sessionModel.ts"
-import { toMcpTool } from "../src/claude/toolMapping.ts"
+} from "@makina/claude/sessionModel.ts"
+import { settleTo } from "@makina/claude/test/claudeBridgeQueueHarness.ts"
+import { command, engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
+import { SESSION_ID } from "@makina/claude/test/claudeMcpHarness.ts"
+import { toMcpTool } from "@makina/claude/toolMapping.ts"
 import {
   APPROVE_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,
@@ -18,20 +21,17 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
-} from "../src/commandText.ts"
-import { compareCodeUnits } from "../src/compare.ts"
-import { errorMessage, isRefusal } from "../src/errorMessage.ts"
-import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
-import { planningCoordinator } from "../src/planningPrompts.ts"
-import { startMakina } from "../src/plugin.ts"
-import type { MakinaTool } from "../src/pluginContract.ts"
-import { settleTo } from "./claudeBridgeQueueHarness.ts"
-import { command, engineConfig } from "./claudeLifecycleFixtures.ts"
-import { SESSION_ID } from "./claudeMcpHarness.ts"
-import { withStateHome } from "./env.ts"
-import { scratchDirectories } from "./execution.ts"
-import { makinaHost } from "./pluginHooks.ts"
-import { retainingSessionApi } from "./sessionApi.ts"
+} from "@makina/core/commandText.ts"
+import { compareCodeUnits } from "@makina/core/compare.ts"
+import { errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
+import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "@makina/core/permissions.ts"
+import { planningCoordinator } from "@makina/core/planningPrompts.ts"
+import { startMakina } from "@makina/core/plugin.ts"
+import type { MakinaTool } from "@makina/core/pluginContract.ts"
+import { withStateHome } from "@makina/core/test/env.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
+import { retainingSessionApi } from "@makina/opencode/test/sessionApi.ts"
 
 const scratch = scratchDirectories("claude-host-")
 

@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync, readlinkSync } from "node:fs"
 import process from "node:process"
-import { noop } from "../../src/noop.ts"
+import { noop } from "@makina/core/noop.ts"
 import { type LiveSession, pollUntil } from "./liveSession.ts"
 import { MAIN_ROLE, MAIN_TURN_WORD } from "./roleScripts.ts"
 import { finishRun, openRun, type Scenario } from "./scenarios.ts"

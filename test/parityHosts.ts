@@ -6,25 +6,17 @@
 import { afterEach, beforeEach } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
-import { settleAll } from "../src/dispose.ts"
-import { IS_API_ERROR_MESSAGE_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { promptAndExtract } from "../src/promptTurn.ts"
-import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
-import type { SessionApi } from "../src/sessions.ts"
+import { createClaudeSessionApi } from "@makina/claude/sessionApi.ts"
 import {
   type AgentHarness,
   agentHarness,
   agentRole,
   promptedAgent,
   spawnedAgent,
-} from "./claudeRoleAgentHarness.ts"
-import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
-import type { Api } from "./claudeSessionApiHarness.ts"
-import { assignEnv, captureEnv } from "./env.ts"
-import { scratchDirectories } from "./execution.ts"
-import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
-import { neutralView } from "./neutralSession.ts"
+} from "@makina/claude/test/claudeRoleAgentHarness.ts"
+import { failureOf } from "@makina/claude/test/claudeRoleLifecycleFixtures.ts"
+import type { Api } from "@makina/claude/test/claudeSessionApiHarness.ts"
+import { API_FAILURE_TEXT } from "@makina/claude/test/fixtures/claudeStubRecords.ts"
 import {
   approvalFixture,
   MAIN_CHAT,
@@ -34,7 +26,19 @@ import {
   OPENCODE,
   planRepository,
   SECOND_HOST,
-} from "./parityFixtures.ts"
+} from "@makina/claude/test/parityFixtures.ts"
+import { settleAll } from "@makina/core/dispose.ts"
+import {
+  IS_API_ERROR_MESSAGE_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+} from "@makina/core/externalKeys.ts"
+import { promptAndExtract } from "@makina/core/promptTurn.ts"
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
+import type { SessionApi } from "@makina/core/sessions.ts"
+import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { neutralView } from "@makina/opencode/test/neutralSession.ts"
 
 /** The kind of API failure a refused connection is recorded with. */
 const SERVER_ERROR_KIND = "server_error"

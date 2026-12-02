@@ -1,0 +1,157 @@
+import { expect, test } from "bun:test"
+import { join } from "node:path"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { runTokens } from "@makina/core/runTokens.ts"
+import {
+  emptyTokens,
+  sumTokens,
+  type TokenStages,
+  type TokenTotals,
+  totalTokens,
+} from "@makina/core/tokenUsage.ts"
+import { E2E_TURN_TOTAL } from "./factoryE2eFakeSession.ts"
+import {
+  EXPECTED_SESSION_OPERATIONS,
+  FACTORY_TEST_TIMEOUT_MS,
+  GATE_COUNT_ANNOUNCEMENT,
+  RUN_LOG,
+  registerFactoryE2eHooks,
+} from "./factoryE2eFixtures.ts"
+import { harness } from "./factoryE2eHarness.ts"
+import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
+
+registerFactoryE2eHooks()
+
+/** Tokens a tally reports, zero while absent. */
+function spent(tokens: TokenTotals | undefined): number {
+  return totalTokens(tokens ?? emptyTokens())
+}
+
+/** Tokens its stages report together, zero while absent. */
+function spentByStages(stages: TokenStages | undefined): number {
+  return spent(sumTokens(Object.values(stages ?? {})))
+}
+
+test(
+  "happy path: tasks pass gates and land with valid statuses",
+  async () => {
+    const h = await harness("happy-artifacts", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+    })
+    const report = await h.run()
+    expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
+    expect(report).toContain("final plan gates passed")
+    const taskOne = await Bun.file(
+      join(h.root, "docs/plans/0001-add-math-module/tasks/0101-add-math-functions.md"),
+    ).text()
+    const taskTwo = await Bun.file(
+      join(h.root, "docs/plans/0001-add-math-module/tasks/0102-add-negate-function.md"),
+    ).text()
+    expect(taskOne).toContain("status: done")
+    expect(taskTwo).toContain("status: done")
+    const board = await Bun.file(join(h.root, "docs/plans/STATUS.md")).text()
+    expect(board).toContain("✅ Complete")
+    expect(board).toContain("| 2/2 |")
+    const activity = h.api.activity.map((entry) => String(entry.description))
+    expect(activity).toContainEqual(expect.stringContaining("validating the plan, saved baseline"))
+    const models = activity.filter((entry) => entry.includes("Models: developer"))
+    expect(models).toHaveLength(1)
+    // Every role is pinned before dispatch, so no role is announced as unresolved.
+    expect(models[0]).not.toContain("inherited")
+    expect(activity).toContainEqual(
+      expect.stringContaining("all runnable tasks are landed; starting the final plan gates"),
+    )
+    // Only the plan's own check is plan tier: the task-scoped configured gate and both packet
+    // proofs passed in each task's sweep, so each sweep of the plan tier announces one gate: the
+    // sweep after the first landing, and the final gates.
+    expect(activity.filter((entry) => GATE_COUNT_ANNOUNCEMENT.test(entry))).toEqual([
+      "Plan gates after a landing: running 1 approved gates on the combined plan tree.",
+      "Final plan gates: running 1 approved gates on the combined plan tree before landing.",
+    ])
+    expect(activity).toContainEqual(expect.stringContaining("Final plan gates passed: 1/1"))
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "records each task's time and token spend and the integration roles' spend",
+  async () => {
+    const h = await harness("metrics", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+    })
+    const before = Date.now()
+    await h.run()
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    const tasks = Object.values(checkpoint?.tasks ?? {})
+    expect(tasks).toHaveLength(2)
+    for (const task of tasks) {
+      expect(task.startedAt).toBeGreaterThanOrEqual(before)
+      expect(task.finishedAt).toBeGreaterThanOrEqual(task.startedAt ?? Number.POSITIVE_INFINITY)
+      // Developer and reviewer turns each report whole multiples of the fake usage.
+      expect(totalTokens(task.tokens ?? emptyTokens()) % E2E_TURN_TOTAL).toBe(0)
+      expect(totalTokens(task.tokens ?? emptyTokens())).toBeGreaterThan(0)
+      // The stages split the same spend: nothing is counted twice or lost.
+      expect(spentByStages(task.tokenStages)).toBe(spent(task.tokens))
+      expect(Object.keys(task.tokenStages ?? {})).toContain("reviewer")
+    }
+    // The final plan gates run no role, so the run's spend is exactly its tasks' spend.
+    const taskTotal = tasks.reduce((sum, task) => sum + spent(task.tokens), 0)
+    expect(totalTokens(runTokens(checkpoint ?? { tasks: {} }) ?? emptyTokens())).toBe(taskTotal)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "default roles inherit the selected model and are parented on the main chat, which is never prompted",
+  async () => {
+    const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+    })
+    await h.run()
+    expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
+    expect(
+      h.api.created
+        .filter((entry) => entry.parentID === "fake-parent")
+        .map((entry) => String(entry.title).split(" · ")[0]),
+    ).toEqual([
+      "Developer: 0101-add-math-functions",
+      "Reviewer: 0101-add-math-functions",
+      "Developer: 0102-add-negate-function",
+      "Reviewer: 0102-add-negate-function",
+    ])
+    expect(
+      h.api.created
+        .filter((entry) => String(entry.title).startsWith("Developer:"))
+        .map((entry) => entry.parentID),
+    ).toEqual(["fake-parent", "fake-parent"])
+    expect(
+      h.api.created.every(
+        (entry) => JSON.stringify(entry.model) === JSON.stringify(h.api.parentModel),
+      ),
+    ).toBe(true)
+    expect(h.api.promptsOf("fake-parent")).toEqual([])
+    expect(h.api.activity.every((entry) => entry.resume === false)).toBe(true)
+    expect(
+      h.api.activity.some((entry) => String(entry.text).includes("Task add-math-functions done:")),
+    ).toBe(true)
+    expect(
+      h.api.prompts.filter((text) => text.startsWith("You are the factory developer")),
+    ).toHaveLength(2)
+    expect(
+      h.api.prompts.filter((text) => text.startsWith("You are the factory reviewer")),
+    ).toHaveLength(2)
+    expect(h.api.maxInFlight).toBe(1)
+    expect(h.logs).toContain(
+      `${RUN_LOG}task add-math-functions: developing in a developer subagent on test/parent-model#high — Add math functions to mathmod`,
+    )
+    expect(
+      h.logs.some((line) =>
+        line.startsWith("Factory 0001-add-math-module: 2/2 landed — add-negate-function landed"),
+      ),
+    ).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

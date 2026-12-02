@@ -8,11 +8,11 @@
 import { randomUUID } from "node:crypto"
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { shellQuote } from "../src/execution.ts"
-import { parseJsonTextOrError } from "../src/jsonSpans.ts"
-import { isPlainRecord } from "../src/record.ts"
-import { runShell } from "../src/runShell.ts"
-import { forEachSequentially } from "../src/sequential.ts"
+import { shellQuote } from "@makina/core/execution.ts"
+import { parseJsonTextOrError } from "@makina/core/jsonSpans.ts"
+import { isPlainRecord } from "@makina/core/record.ts"
+import { runShell } from "@makina/core/runShell.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 
 /** The load errors Claude Code reports for one plugin folder; none means it loads. */

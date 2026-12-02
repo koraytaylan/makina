@@ -3,9 +3,20 @@ import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { BASH_PROGRAM } from "../src/execution.ts"
-import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryRoles.ts"
-import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import {
+  CHECKOUT,
+  CONFINEMENT,
+  factoryTaskCheckout,
+  factoryTaskCheckoutNamed,
+  removeRoleHookFixtures,
+} from "@makina/claude/test/claudeRoleHarness.ts"
+import { BASH_PROGRAM } from "@makina/core/execution.ts"
+import {
+  developerRules,
+  implementingArchitectRules,
+  reviewerRules,
+} from "@makina/core/factoryRoles.ts"
+import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
@@ -15,25 +26,18 @@ import {
   confinesToCheckout,
   globStaticDirectory,
   PLUGIN_CODE_ROOT,
-} from "../src/roleCheckoutOnly.ts"
+} from "@makina/core/roleCheckoutOnly.ts"
 import {
   BWRAP_PREFIX,
   checkoutOnlyCommand,
   roleConfinement,
   type SandboxProbe,
-} from "../src/roleConfinement.ts"
-import { CLAUDE_HOME_DIRECTORY, ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
-import type { Plan } from "../src/types.ts"
-import { readOnlyArchitectRules } from "../src/verification.ts"
-import {
-  CHECKOUT,
-  CONFINEMENT,
-  factoryTaskCheckout,
-  factoryTaskCheckoutNamed,
-  removeRoleHookFixtures,
-} from "./claudeRoleHarness.ts"
-import { initTestRepository, scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
+} from "@makina/core/roleConfinement.ts"
+import { CLAUDE_HOME_DIRECTORY, ROLE_EXECUTABLE } from "@makina/core/roleHomeTrees.ts"
+import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
+import type { Plan } from "@makina/core/types.ts"
+import { readOnlyArchitectRules } from "@makina/core/verification.ts"
+import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 
 const scratch = scratchDirectories("makina-role-checkout-only-")
 const cleanups: Array<() => Promise<void>> = []
@@ -46,8 +50,6 @@ const fixture = () => pluginSessionsFixture(cleanups)
 
 /** More than the sandboxed shell's own processes, fewer than any host. */
 const FEW_PROCESSES = 5
-
-const COMMAND = "echo hi"
 
 const PLAN = { slug: "0001-scope", relPath: "docs/plans/0001-scope", tasks: [] } as unknown as Plan
 
@@ -200,7 +202,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
 )
 
 test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
-  const command = checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, {
+  const command = checkoutOnlyCommand("echo hi", BASH_PROGRAM, CONFINEMENT, {
     hidden: ["/home", "/tmp"],
     writable: ["/home/u/.cache/build"],
   })

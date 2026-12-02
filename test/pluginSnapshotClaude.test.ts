@@ -5,6 +5,24 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, relative } from "node:path"
 import process from "node:process"
 import {
+  CLAUDE_CODE_PLUGIN_DIRS_KEY,
+  CLAUDE_CONFIG_DIR_KEY,
+  HOME_KEY,
+  MAKINA_CLAUDE_SETTINGS_KEY,
+  MAKINA_PLUGIN_ENTRY_DIR_KEY,
+  MAKINA_SNAPSHOT_HOME_KEY,
+} from "@makina/core/externalKeys.ts"
+import { PERMISSION_MODULUS } from "@makina/core/fsPath.ts"
+import { CLAUDE_HOME_DIRECTORY } from "@makina/core/roleHomeTrees.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import { withEnv } from "@makina/core/test/env.ts"
+import {
+  NO_ACCESS_MODE,
+  OWNER_ALL,
+  RUNS_AS_ROOT,
+  scratchDirectories,
+} from "@makina/core/test/execution.ts"
+import {
   CLAUDE_SETTINGS_FILE,
   claudeSettingsPath,
   environmentOnlyDirs,
@@ -16,19 +34,6 @@ import {
   pointEntriesLive,
   runCommand,
 } from "../scripts/plugin-snapshot.ts"
-import {
-  CLAUDE_CODE_PLUGIN_DIRS_KEY,
-  CLAUDE_CONFIG_DIR_KEY,
-  HOME_KEY,
-  MAKINA_CLAUDE_SETTINGS_KEY,
-  MAKINA_PLUGIN_ENTRY_DIR_KEY,
-  MAKINA_SNAPSHOT_HOME_KEY,
-} from "../src/externalKeys.ts"
-import { PERMISSION_MODULUS } from "../src/fsPath.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
-import { forEachSequentially } from "../src/sequential.ts"
-import { withEnv } from "./env.ts"
-import { NO_ACCESS_MODE, OWNER_ALL, RUNS_AS_ROOT, scratchDirectories } from "./execution.ts"
 import {
   checkout,
   commitRevision,
@@ -176,7 +181,12 @@ test("install reports plugin changes it did not deploy because they are not comm
   const paths = await checkout(fixture)
   expect((await runCommand(paths, "install")).join("\n")).not.toContain("uncommitted")
   await forEachSequentially(
-    ["src/index.ts", ".claude-plugin/plugin.json", "hooks/hooks.json"],
+    [
+      "packages/opencode/index.ts",
+      "packages/claude-guard/hooks/hooks.json",
+      ".claude-plugin/plugin.json",
+      "hooks/hooks.json",
+    ],
     async (file) => {
       const fresh = await checkout(fixture)
       await mkdir(join(fresh.repository, file, ".."), { recursive: true })

@@ -11,13 +11,15 @@
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { CURRENT_SNAPSHOT } from "../src/deployedSnapshot.ts"
-import { unlessMissing, writeFileAtomic } from "../src/fsPath.ts"
-import { forEachSequentially } from "../src/sequential.ts"
+import { CURRENT_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
+import { unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { realPathOf, type SnapshotPaths, snapshotOf } from "./snapshotStore.ts"
 
-/** Entry files the host loads: each serves one module of the plugin source. */
+/** Entry files the host loads: each serves one entry module of the OpenCode package. */
 const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
+/** The OpenCode package's folder in the checkout and in each snapshot, which holds the entry modules. */
+const OPENCODE_PACKAGE = join("packages", "opencode")
 /** The scheme of the module URL an entry names. */
 const FILE_URL_PREFIX = "file:"
 
@@ -41,7 +43,7 @@ import { readFileSync } from "node:fs"
 
 const pointer = ${JSON.stringify(pointer)}
 const snapshot = readFileSync(pointer, "utf8").trim()
-const loaded = await import(\`\${snapshot}/src/${module}\`)
+const loaded = await import(\`\${snapshot}/${OPENCODE_PACKAGE}/${module}\`)
 export default loaded.default
 `
 }
@@ -72,14 +74,17 @@ async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): P
   })
 }
 
-/** Point the installed entries at the checkout's own source, restoring the reload on every saved edit. */
-async function pointEntriesLive(paths: SnapshotPaths, sourceDir: string): Promise<void> {
+/**
+ * Point the installed entries at the checkout's own OpenCode package `packageDir`, restoring the reload on every
+ * saved edit.
+ */
+async function pointEntriesLive(paths: SnapshotPaths, packageDir: string): Promise<void> {
   await mkdir(paths.entryDir, { recursive: true })
   await forEachSequentially(ENTRY_MODULES, (name) =>
     writeFileAtomic(
       join(paths.entryDir, name),
       entrySource(
-        join(sourceDir, name),
+        join(packageDir, name),
         "Live entry for opencode-makina: edits to the checkout reload the plugin.",
       ),
     ),
@@ -128,6 +133,7 @@ async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
 export {
   ENTRY_MODULES,
   entrySource,
+  OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointEntriesLive,
   pointedSnapshots,

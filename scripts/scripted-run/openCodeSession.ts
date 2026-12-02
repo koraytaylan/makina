@@ -10,6 +10,7 @@ import { existsSync } from "node:fs"
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { OPENCODE_PACKAGE } from "../pluginEntries.ts"
 import { PLAN_SLUG, pollUntil, run } from "./liveSession.ts"
 
 const SESSION = "opencode"
@@ -30,7 +31,7 @@ interface OpenCodeOptions {
   /** The scenario's root; the isolated OpenCode lives under `<root>/opencode`. */
   readonly root: string
   readonly modelUrl: string
-  /** The plugin folder whose `src/index.ts` and `src/tui.ts` the session loads. */
+  /** The plugin folder whose `packages/opencode/index.ts` and `packages/opencode/tui.ts` the session loads. */
   readonly plugin: string
 }
 
@@ -96,7 +97,7 @@ class OpenCodeSession {
     await writeFile(join(config, "opencode.jsonc"), settings(this.options.modelUrl))
     await Promise.all(
       ["index", "tui"].map((entry) => {
-        const source = join(this.options.plugin, "src", `${entry}.ts`)
+        const source = join(this.options.plugin, OPENCODE_PACKAGE, `${entry}.ts`)
         const text = `import plugin from ${JSON.stringify(source)}\nexport default plugin\n`
         return writeFile(join(entries, `${entry}.ts`), text)
       }),

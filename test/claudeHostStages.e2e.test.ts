@@ -3,16 +3,11 @@
  * processes, so the commands, the core and the role lifecycle all run, and only the models are faked.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { loadCheckpoint } from "../src/checkpoint.ts"
-import { runHostCommand } from "../src/claude/commands.ts"
-import { createClaudeHost } from "../src/claude/host.ts"
-import { boardKey, runBoardView, SCRIPTED_STAGE_HOLD_MS } from "../src/claude/runBoard.ts"
-import { IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../src/commandText.ts"
-import { noop } from "../src/noop.ts"
-import { startMakina } from "../src/plugin.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "../src/sequential.ts"
-import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
-import { engineConfig } from "./claudeLifecycleFixtures.ts"
+import { runHostCommand } from "@makina/claude/commands.ts"
+import { createClaudeHost } from "@makina/claude/host.ts"
+import { boardKey, runBoardView, SCRIPTED_STAGE_HOLD_MS } from "@makina/claude/runBoard.ts"
+import { dashboardTask, planFixture } from "@makina/claude/test/claudeDashboardPaneFixtures.ts"
+import { engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
 import {
   assistant,
   bind,
@@ -20,14 +15,31 @@ import {
   harness,
   turn,
   unbindHarnessRuntime,
-} from "./claudeSessionApiHarness.ts"
-import { completeReport } from "./developerReport.ts"
-import { scratchDirectories } from "./execution.ts"
-import { E2E_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
-import { buildRepo } from "./factoryE2eHarness.ts"
-import { devWork, finalVerdictReply, verdictReply } from "./factoryE2eScripts.ts"
-import { MAIN_CHAT, MAIN_EFFORT, MAIN_MODEL, PLAN_SLUG } from "./parityFixtures.ts"
-import { pollUntil } from "./timing.ts"
+} from "@makina/claude/test/claudeSessionApiHarness.ts"
+import {
+  MAIN_CHAT,
+  MAIN_EFFORT,
+  MAIN_MODEL,
+  PLAN_SLUG,
+} from "@makina/claude/test/parityFixtures.ts"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { noop } from "@makina/core/noop.ts"
+import { startMakina } from "@makina/core/plugin.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
+import { completeReport } from "@makina/core/test/developerReport.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import {
+  E2E_TEST_TIMEOUT_MS,
+  registerFactoryE2eHooks,
+} from "@makina/opencode/test/factoryE2eFixtures.ts"
+import { buildRepo } from "@makina/opencode/test/factoryE2eHarness.ts"
+import {
+  devWork,
+  finalVerdictReply,
+  verdictReply,
+} from "@makina/opencode/test/factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 setDefaultTimeout(E2E_TEST_TIMEOUT_MS)

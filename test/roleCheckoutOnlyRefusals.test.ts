@@ -2,19 +2,19 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { isRefusal, refusalReason } from "../src/errorMessage.ts"
-import { gitOk } from "../src/git.ts"
-import { commitAll } from "../src/gitTree.ts"
+import { removeRoleHookFixtures } from "@makina/claude/test/claudeRoleHarness.ts"
+import { isRefusal, refusalReason } from "@makina/core/errorMessage.ts"
+import { gitOk } from "@makina/core/git.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
 import {
   CHECKOUT_ONLY_RULE,
   checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
   globStaticDirectory,
-} from "../src/roleCheckoutOnly.ts"
-import type { Confinement } from "../src/roleConfinement.ts"
-import { removeRoleHookFixtures } from "./claudeRoleHarness.ts"
-import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
+} from "@makina/core/roleCheckoutOnly.ts"
+import type { Confinement } from "@makina/core/roleConfinement.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { pluginSessionsFixture } from "@makina/opencode/test/pluginSessionsFixture.ts"
 
 const scratch = scratchDirectories("makina-role-checkout-only-refusals-")
 const cleanups: Array<() => Promise<void>> = []

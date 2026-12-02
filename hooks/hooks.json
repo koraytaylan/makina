@@ -1,3 +1,3 @@
 {
-  "modules": ["../src/claude/register.ts"]
+  "modules": ["../packages/claude/src/register.ts"]
 }
