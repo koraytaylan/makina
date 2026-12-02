@@ -7,6 +7,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { FactoryDeps, TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { unlessAbsent } from "./fsPath.ts"
+import type { HostPlatform } from "./hostPlatform.ts"
 import type { MakinaPermissionName } from "./permissions.ts"
 import type { Planning } from "./planning.ts"
 import type { PlanningAsk } from "./planningDirect.ts"
@@ -146,6 +147,8 @@ interface MakinaSetupOptions {
   autoResumeLockWait?: LockWaitBudget
   /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
   log?: Log
+  /** Test seam replacing the system the plugin starts on. */
+  platform?: HostPlatform
 }
 
 /** Host capabilities the implementation tool binds to each run. */

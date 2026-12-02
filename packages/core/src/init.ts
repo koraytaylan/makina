@@ -5,6 +5,7 @@ import { canonicalPath } from "./fsCanonicalPath.ts"
 import { git, gitOk } from "./git.ts"
 import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitRepository.ts"
 import { MAKINA_DIR } from "./gitStatus.ts"
+import { hostRefusal } from "./hostSupport.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
@@ -111,7 +112,7 @@ async function commitScaffold(root: string, paths: string[]): Promise<void> {
  * checkout root, with a single Git probe. Without a folder an enclosing
  * checkout's root is used; an explicit folder is initialized itself, so an
  * enclosing repository leaves `isRoot` false.
- * @throws {Error} When the path is unsafe or lies inside `.git`.
+ * @throws {Error} When the path is unsafe, lies inside `.git`, or lies where makina does not work (hostSupport.ts).
  */
 async function initializationDirectory(
   directory: string,
@@ -126,6 +127,11 @@ async function initializationDirectory(
   const root = await canonicalPath(resolve(base, expandInitializationPath(folder)))
   if (root.split(sep).includes(".git")) {
     throw new Error("refused: cannot initialize inside .git")
+  }
+  // Refused before anything is created, so a person learns it here and not at the first run.
+  const host = await hostRefusal(root)
+  if (host !== undefined) {
+    throw new Error(host)
   }
   await mkdir(root, { recursive: true })
   const found = await tryRepositoryRoot(root)

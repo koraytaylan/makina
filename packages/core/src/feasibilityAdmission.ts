@@ -11,6 +11,7 @@ import { lstatIfPresent } from "./fsPath.ts"
 import type { GateRunOptions } from "./gateResult.ts"
 import { currentBranch, tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
+import { hostRefusal } from "./hostSupport.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
@@ -68,8 +69,9 @@ type AdmissionPrecheck =
   | { kind: "proceed"; saved: Checkpoint | undefined }
 
 /**
- * The repository checks every run needs before anything else, a feedback round's included: a Git
- * repository on the configured base branch with a clean tree, and the plan's dependencies complete.
+ * The repository checks every run needs before anything else, a feedback round's included: a system
+ * makina runs on, with the repository off any Windows drive (hostSupport.ts), a Git repository on
+ * the configured base branch with a clean tree, and the plan's dependencies complete.
  * @returns The refusal, or undefined when every check holds.
  */
 async function repositoryRefusal(
@@ -77,6 +79,10 @@ async function repositoryRefusal(
   plan: Plan,
   config: FactoryConfig,
 ): Promise<string | undefined> {
+  const host = await hostRefusal(root)
+  if (host !== undefined) {
+    return host
+  }
   if ((await tryRepositoryRoot(root)) === undefined) {
     return `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`
   }

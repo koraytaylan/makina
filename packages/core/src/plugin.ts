@@ -4,6 +4,8 @@ import { appendDiagnostic } from "./diagnostics.ts"
 import { directWorkflows } from "./directWorkflows.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
+import type { HostPlatform } from "./hostPlatform.ts"
+import { unsupportedHostRefusal } from "./hostSupport.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { Planning } from "./planning.ts"
 import { autoResumeInterruptedRuns, DEFAULT_LOCK_WAIT } from "./pluginAutoResume.ts"
@@ -91,13 +93,34 @@ function interruptLiveSessions(api: SessionApi, sessions: Set<string>, log: Log)
 }
 
 /**
+ * Refuses a system makina does not run on before anything is registered, since every command would
+ * fail there later and obscurely. No disposer reaches the host on a failed start, so the host's
+ * sessions are disposed here.
+ */
+async function requireSupportedHost(
+  host: MakinaHost,
+  platform: HostPlatform | undefined,
+): Promise<void> {
+  const unsupported = unsupportedHostRefusal(platform)
+  if (unsupported !== undefined) {
+    await failAfterCleanup(
+      new Error(unsupported),
+      [() => host.sessions.dispose()],
+      PLUGIN_CLEANUP_LABEL,
+    )
+  }
+}
+
+/**
  * Install Makina's tools and commands on `host`, then auto-resume its
  * interrupted runs; the returned unload aborts and drains this instance's work.
+ * @throws {Error} A refusal on a system makina does not run on, after the host's sessions are disposed.
  */
 async function startMakina(
   host: MakinaHost,
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
+  await requireSupportedHost(host, options.platform)
   const { sessions } = host
   setHostConcurrencyCeiling(host.concurrencyCeiling)
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options

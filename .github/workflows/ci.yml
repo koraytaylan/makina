@@ -1,0 +1,60 @@
+# The required checks of CONTRIBUTING.md ("Required checks"), on every system makina runs on.
+# Windows is not listed: makina runs there only under WSL 2, which is the Linux job.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      # A role's shell runs in a bubblewrap sandbox on Linux, and the tests run real ones. Ubuntu 24.04
+      # lets only programs with an AppArmor profile create the user namespace bubblewrap needs.
+      - name: Install bubblewrap and allow its user namespace
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends bubblewrap
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid true
+
+      # macOS sandboxes a role's shell with Seatbelt, which ships with the system.
+      - name: Check the macOS sandbox
+        if: runner.os == 'macOS'
+        run: /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+
+      - name: Give Git an identity
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+
+      # The lockfile is not committed, so this resolves the newest versions the manifests allow.
+      - run: bun install
+
+      - run: bun run check
+      - run: bunx --no-install tsc --noEmit
+      - run: bunx --no-install tsc --noEmit -p tsconfig.core.json
+      - run: bun run test
