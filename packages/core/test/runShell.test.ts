@@ -9,6 +9,7 @@ import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { setsidCommand } from "./newSession.ts"
+import { pollUntil } from "./timing.ts"
 
 const TIMEOUT_MS = 100
 /** The largest delay a JavaScript timer accepts, the gate timeout ceiling. */
@@ -32,6 +33,12 @@ const ESCAPED_DIAGNOSTIC =
 /** Above Bash's own runtime with an escaped descendant, below runShell's drain grace. */
 const PRE_DRAIN_DEADLINE_MS = 600
 const EMOJI = "\u{1F600}"
+
+/**
+ * How long a background job the gate's end killed is given to leave the process list: the kill is sent before
+ * the gate returns, and the kernel ends the job a moment later.
+ */
+const GONE_POLL = { attempts: 100, intervalMs: 10 }
 
 /** Whether `pid` no longer runs (absent or an unreaped zombie). */
 function processGone(pid: number): boolean {
@@ -69,13 +76,13 @@ test("a background job holding the output pipes neither stalls nor outlives the 
   const result = await runShell(process.cwd(), "sleep 60 & echo $!")
   expect(Date.now() - started).toBeLessThan(BACKGROUND_BOUND_MS)
   expect(result.code).toBe(0)
-  expect(processGone(Number(result.output))).toBe(true)
+  expect(await pollUntil(() => processGone(Number(result.output)), GONE_POLL)).toBe(true)
 })
 
 test("a redirected background job is reaped when the gate exits", async () => {
   const result = await runShell(process.cwd(), "sleep 60 >/dev/null 2>&1 & echo $!")
   expect(result.code).toBe(0)
-  expect(processGone(Number(result.output))).toBe(true)
+  expect(await pollUntil(() => processGone(Number(result.output)), GONE_POLL)).toBe(true)
 })
 
 /** Run `body` with an escaped `setsid` descendant, killing it afterwards whatever happens. */
@@ -186,7 +193,8 @@ test("a gate deadline kills descendants and reports its millisecond bound", asyn
   expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
   expect(result.timedOut).toBe(true)
   expect(result.output).toContain(`timed out after ${TIMEOUT_MS} ms`)
-  expect(processGone(Number(result.output.split("\n")[0]))).toBe(true)
+  const job = Number(result.output.split("\n")[0])
+  expect(await pollUntil(() => processGone(job), GONE_POLL)).toBe(true)
 })
 
 test("an unset CARGO_TARGET_DIR still builds into the checkout's own target directory", async () => {
@@ -242,7 +250,7 @@ test("explicit task-tool cancellation kills the gate process group", async () =>
   const signal = AbortSignal.timeout(TIMEOUT_MS)
   const result = await runShell(process.cwd(), "sleep 60 & echo $!; wait", signal)
   expect(result.code).toBe(INTERRUPTED_EXIT_CODE)
-  expect(processGone(Number(result.output.trim()))).toBe(true)
+  expect(await pollUntil(() => processGone(Number(result.output.trim())), GONE_POLL)).toBe(true)
 })
 
 test("a non-Error group-kill failure still reaches the gate diagnostics", async () => {
