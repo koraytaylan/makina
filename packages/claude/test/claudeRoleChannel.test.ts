@@ -10,6 +10,7 @@ import {
   type RoleReplyPart,
   type RoleTurnEnd,
 } from "../src/roleWireEvents.ts"
+import { recordingSubscriber } from "./claudeBridgeQueueHarness.ts"
 import { signal } from "./claudeMcpHarness.ts"
 
 const ADMISSION = "admission-1"
@@ -44,19 +45,18 @@ function end(units: number, fields: Partial<RoleTurnEnd> = {}): RoleTurnEnd {
   }
 }
 
-/** The ids the queue holds for the mod now. */
-async function queuedIds(queue: ReturnType<typeof createBridgeQueue>): Promise<string[]> {
-  const polled = await queue.poll({ waitMs: 0, loopId: "test-loop" }, signal())
-  if (!polled.ok) {
-    return []
-  }
-  return polled.items.map((item) => item.id)
+/** The ids the queue holds for the mod now: those of the requests a subscriber that attaches is pushed. */
+function queuedIds(queue: ReturnType<typeof createBridgeQueue>): string[] {
+  const { pushed, subscriber } = recordingSubscriber()
+  const detach = queue.subscribe(subscriber)
+  detach()
+  return pushed.map((request) => request.id)
 }
 
 test("a request resolves with the mod's reply to it, read as a role answer", async () => {
   const { channel, queue } = channelOver()
   const answer = channel.request(LIST, signal())
-  const [id = ""] = await queuedIds(queue)
+  const [id = ""] = queuedIds(queue)
   expect(
     queue.reply({ id, payload: { ...HANDLED, outcome: "listed", agents: [], omitted: 0 } }),
   ).toEqual({ ok: true, id, status: "acked" })
@@ -71,12 +71,12 @@ test("a request resolves with the mod's reply to it, read as a role answer", asy
 test("a reply of no known answer rejects naming the request, and the queue moves on", async () => {
   const { channel, queue } = channelOver()
   const answer = channel.request(LIST, signal())
-  const [id = ""] = await queuedIds(queue)
+  const [id = ""] = queuedIds(queue)
   queue.reply({ id, payload: { ...HANDLED, outcome: "logged" } })
   await expect(within(answer, "bad answer")).rejects.toThrow(
     asRefusal("the answer to role.list is not one the wire knows"),
   )
-  expect(await queuedIds(queue)).toEqual([])
+  expect(queuedIds(queue)).toEqual([])
   await queue.close()
 })
 
@@ -97,7 +97,7 @@ test("a cancelled request leaves the queue, so the mod never applies it", async 
   await expect(within(answer, "cancelled request")).rejects.toThrow(
     asRefusal("the request was cancelled before the mod answered it"),
   )
-  expect(await queuedIds(queue)).toEqual([])
+  expect(queuedIds(queue)).toEqual([])
   await queue.close()
 })
 
@@ -108,7 +108,7 @@ test("a request cancelled before it starts is never queued", async () => {
   await expect(within(channel.request(LIST, controller.signal), "aborted")).rejects.toThrow(
     asRefusal("the request was cancelled before it was queued"),
   )
-  expect(await queuedIds(queue)).toEqual([])
+  expect(queuedIds(queue)).toEqual([])
   await queue.close()
 })
 
@@ -121,7 +121,7 @@ test("a request the queue refuses rejects with its reason and queues nothing", a
   await expect(within(channel.request(oversized, signal()), "refused")).rejects.toThrow(
     asRefusal("host request payload is not a known request kind"),
   )
-  expect(await queuedIds(queue)).toEqual([])
+  expect(queuedIds(queue)).toEqual([])
   await queue.close()
 })
 

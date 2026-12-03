@@ -21,7 +21,9 @@ below.
 
 Verified against Claude Code 2.1.312 (mod API types shipped with that build) and
 the code.claude.com docs on 2026-10-28. Items marked **spike** are unconfirmed
-and must pass Phase 0 before anything depends on them.
+and must pass Phase 0 before anything depends on them. The engine server's
+transport (the mod's `$.http.fetch` over a Unix socket and `$.process.spawn`) was
+verified on Claude Code 2.1.335.
 
 ## What is host-coupled today
 
@@ -45,23 +47,27 @@ OpenCode-specific (see Known gaps).
 ## Architecture
 
 ```text
-Claude Code session
-├─ mod (src/claude/register.ts)  thin host adapter, no Node APIs
+Claude Code process
+├─ mod (packages/claude/src/register.ts)  thin host adapter, no Node APIs
 │   ├─ commands, panes, band, toasts, dialogs
-│   ├─ role control: interrupt and stop markers for engine-spawned roles
-│   ├─ tool.call hook: per-role permission enforcement
-│   └─ bridge client ── $.mcp.call("makina", "host_*") ──┐
-└─ stdio MCP server (bun src/claude/server.ts)            │
-    ├─ the unchanged core (factory, planning, repair) ◄───┘
-    ├─ model-facing tools: makina_plan, makina_implement, makina_repair,
-    │   makina_config, makina_validate_plan, makina_verify, ...
-    └─ ClaudeSessionApi: SessionApi over the bridge
+│   ├─ role control: spawn, send, stop and list of the engine's role agents
+│   ├─ engine calls ── $.http.fetch on the server's socket ────────────┐
+│   └─ attach process (bun attach.ts) ◄── requests the server pushes ──┤
+├─ MCP server command: a relay (bun relay.ts) ── MCP traffic ──────────┤
+│                                                                      ▼
+└─ engine server (bun server.ts), detached, one per Claude Code process
+    ├─ the unchanged core (factory, planning, repair)
+    ├─ model-facing tools: plan, implement, repair, config, validate_plan,
+    │   verify
+    └─ ClaudeSessionApi: SessionApi over the role wire
 ```
 
-Two processes are needed: a mod runs in the engine's sandbox with no Node,
+The core cannot run in the mod: a mod runs in Claude's loader with no Node,
 filesystem-process or Git access beyond `$.fs`/`$.process`, while the core needs
-`node:fs`, `runShell` and Git. The MCP server is the core's process, so Claude
-Code owns its lifetime exactly as OpenCode owns the server plugin's.
+`node:fs`, `runShell` and Git. It runs in the engine server, a process of its
+own that the first relay of a Claude Code process starts detached. Claude Code
+owns the relay's lifetime, as it owns any MCP server's; the engine server owns
+its own, and ends with its Claude Code process.
 
 ### Decisions
 
@@ -80,12 +86,22 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    other. The plugin's patterns are the one deny-list of runtime loaders,
    loader carriers and module escapes core may not use, so a loader name
    assembled at runtime stays with review.
-2. **Engine lifetime equals plugin-instance lifetime.** The MCP server starts
-   with the session. Session exit or `/reload-plugins` is the existing *unload*:
-   it aborts runs, saves checkpoints and leaves resume markers. Server start is
-   the existing *load*: it adopts and auto-resumes runs. No new daemon is added,
-   so the "runs, stops and resume" articles hold unchanged. The resume path
-   absorbs the fact that stdio MCP background work does not survive exit.
+2. **The engine is a server of its own, as long-lived as its Claude Code
+   process.** The first relay of a Claude Code process starts the server
+   detached (`packages/claude/src/server.ts`), in a directory named for that
+   process's id, the server's own and a digest of the plugin's code root
+   (`packages/claude/src/engineEndpoint.ts`). Every later relay finds it by
+   connecting, which is the only proof that a server lives. A plugin reload, a
+   reconnect of the MCP server and `/clear` therefore unload nothing. The
+   server's end is the existing *unload*: it aborts runs, saves checkpoints
+   and leaves resume markers. It comes when the Claude Code process is gone,
+   when no relay has been connected for 30 seconds, or on a stop signal
+   (`packages/claude/src/engineLifetime.ts`). The server's start is the
+   existing *load*: it adopts and auto-resumes runs. So the "runs, stops and
+   resume" articles hold unchanged. An earlier design ran the engine inside
+   the stdio MCP server and had the mod long-poll it from a hook. A reload, a
+   call held at session end and a lost tick each broke that delivery, so the
+   loop was removed and nothing in the mod runs on a timer.
 3. **Role sessions are background subagents of the session.** The engine decides
    and the mod executes: it registers a content-addressed agent type, spawns, sends,
    stops and lists (`src/claude/roleAgents.ts`, `src/claude/modRoles.ts`). The
@@ -188,7 +204,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        (`held` in `roleWritableScope`). Caches and `/tmp` outside those trees are read-only.
      - mount masks (`src/roleConfinement.ts`): every protected asset is masked: the
        shared role state root (every bridge token and rules file), the state home,
-       the main session's bridge credential and the plugin's code root. A mask is an
+       the engine server's directory and the plugin's code root. A mask is an
        empty tmpfs over a directory or `/dev/null` over a file, applied after the
        role's own binds unless it holds the checkout, so the masked path is not
        reachable.
@@ -258,7 +274,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    The static `--allowedTools` and `--disallowedTools` lists are a second fence.
    The original design put this in a `--plugin-dir` mod; the documented command
    hook enforces the same rules. The mod is loaded into a role process too, but
-   its bridge work (the poll loop, the posted facts and the session end settle)
+   its engine work (the attach stream, the posted facts and the session end settle)
    runs only in the main chat, which a role process is not (the engine seals each
    role with `MAKINA_ROLE_RULES`; `src/claude/register.ts` fails closed).
 
@@ -275,7 +291,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    prompting". `environment` and `interrupt` stay required.
 6. **Two bridges.**
    - **Role to engine.** A role agent calls `verify` over the main session's own
-     stdio server, and its hook stamps the role's credential on each call, which
+     MCP server, which the relay carries to the engine server, and its hook stamps
+     the role's credential on each call, which
      the router binds to the role's session and a role lane admits. Only under
      `MAKINA_ROLE_RUNTIME=process` the engine serves a loopback HTTP MCP endpoint
      (`127.0.0.1`, ephemeral port). Each role has its own bearer token and session
@@ -283,15 +300,27 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      token's role, so a token alone reaches nothing. The role's MCP config carries
      both, and `--strict-mcp-config` keeps the user's connectors away from roles.
      A role is offered only the bridge tools its rules allow.
-   - **Main session to engine.** The mod loops `host_poll` (a bounded long-poll
-     under `HOST_REQUEST_TIMEOUT_MS`) and acknowledges with `host_reply`. The
-     engine sorts main-session messages by their frame: a final report is a
-     `summary` payload (a system row in the conversation plus a toast, no turn), a
-     notice is a `notice` payload (a toast), a role milestone goes to the pane's
-     recent events and a `ui.refresh`, and planning decisions are a `question`
-     payload the mod asks in dialogs. Any other main-session prompt stays a `report`
-     payload, which the mod submits as a turn. A queue refusal returns to the core
-     as that refusal. `host_facts` reports the main session's model and effort.
+   - **Main session to engine.** The mod learns where the server listens from the
+     one MCP tool `host_hello`, which answers a socket path and a credential
+     file's path. It reads the credential with `$.fs.read` for each call and
+     makes the calls `host_reply`, `host_facts`, `host_command` and
+     `host_role_event` as HTTP requests on the socket, with the credential as a
+     bearer token (`packages/claude/src/engineListener.ts`,
+     `packages/claude/src/modSupport.ts`). The server's requests travel the other
+     way on one stream: the mod starts an attach process
+     (`packages/claude/src/attach.ts`) whose output is one request a line,
+     applies each in order and answers it with `host_reply`
+     (`packages/claude/src/modAttach.ts`, `packages/claude/src/modAnswers.ts`).
+     The queue keeps a request until it is answered and pushes every unanswered
+     one again to the next attach, so a reload or a lost attach process loses
+     nothing; a newer attach supersedes the older one. The engine sorts
+     main-session messages by their frame: a final report is a `summary` payload
+     (lines on the transcript plus a toast, no turn), a notice is a `notice`
+     payload (a toast), a role milestone goes to the pane's recent events and a
+     `ui.refresh`, and planning decisions are a `question` payload the mod asks in
+     dialogs. Any other main-session prompt stays a `report` payload, which the
+     mod submits as a turn. A queue refusal returns to the core as that refusal.
+     `host_facts` reports the main session's model and effort.
 
 7. **Reports and notices never start a model turn.**
    - `Notifier.report` (`REPORT_FRAME`) becomes a summary: the mod writes its
@@ -372,8 +401,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 The repository root becomes a Claude plugin without disturbing the OpenCode
 exports:
 
-- `.claude-plugin/plugin.json` with `name` and `mcpServers` (running
-  `bun ${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts`) only, so no version field is
+- `.claude-plugin/plugin.json` with `name` and `mcpServers` (running the relay,
+  `bun ${CLAUDE_PLUGIN_ROOT}/packages/claude/src/relay.ts`) only, so no version field is
   added; a root `.mcp.json` would also load as a project server in a session
   inside the checkout, so none exists.
 - `hooks/hooks.json` with `{ "modules": ["../src/claude/register.ts"] }`, or a
@@ -432,8 +461,8 @@ docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS
    dashboard run admissions live in the reload-safe registry, so they survive
    a TUI plugin reload. The full suite verifies it.
 2. **Engine:** `src/claude/server.ts` registers the existing tools, the bridge
-   (`host_poll`/`host_reply`), and load/unload through a second `MakinaHost`
-   passed to `startMakina`.
+   (then a long-poll, since replaced by the engine server's pushed stream, decision
+   6), and load/unload through a second `MakinaHost` passed to `startMakina`.
 3. **Sessions:** `ClaudeSessionApi`, the create-time checkout binding
    (decision 5), the role agent registry and the
    `tool.call` permission enforcement. Tests use a fake `$` and the existing
@@ -500,25 +529,25 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
 2. **External interrupt.** No external process can interrupt an interactive session,
    so `/makina-stop` works only inside the session that owns the run. Blocker:
    Claude Code platform.
-3. **Session end and the held poll.** Claude Code waits for an in-flight `host_poll`
-   before it sends SIGINT, so the hold sets the exit delay. The shipped hold is 250 ms
-   (`BRIDGE_POLL_WAIT_MS`; each hold ends in one empty reply, so the loop polls about four
-   times a second). Measured on 2.1.312 with a trivial print-mode prompt, median of the
-   recorded wall times (four runs at 25 s, five each otherwise): 25.9 s at the former
-   25 s hold, 5.3 s at 1 s, 4.6 s at 250 ms, against 4.7 s
-   with no makina plugin on the same machine. Blocker: the 3 s exit target is below the
-   no-plugin baseline measured here, so the user must confirm or re-scope that target.
-4. **Bridge credential scope and the session id after `/clear`.** The engine reads
-   `CLAUDE_CODE_SESSION_ID` once, which can differ from the mod's `$.session.id()`
-   (a pre-started process is claimed under a new id), so neither id keys the
-   credential. Each engine writes its own `<plugin root>/.makina/bridge-tokens/<pid>-<random>`
-   and names it through the token-less `host_hello`, so concurrent sessions of one
-   plugin never overwrite each other's credential. The main model can read these
-   files; roles cannot. Blocker: Claude Code mod API.
-5. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
-   `host_facts`, `host_command` and `host_hello`. The mod API cannot hide a tool, so the
-   `tool.call` deny and the credential are the only gates. Blocker: Claude Code mod
-   API.
+3. **Engine code under a live checkout.** A server keeps the code it started
+   with until it ends. Where the plugin folder is a checkout edited in place
+   (`bun scripts/plugin-snapshot.ts live`, or `--plugin-dir`), a `/reload-plugins`
+   reloads the mod and reconnects the relay, but an engine change takes effect
+   only in the next server: end the session, or stop the server with a signal. A
+   deployed snapshot never changes in place, so this touches development alone.
+4. **Engine credential scope and the session id after `/clear`.** The engine server
+   reads `CLAUDE_CODE_SESSION_ID` once, when it starts, which can differ from the
+   mod's `$.session.id()` (a pre-started process is claimed under a new id), so
+   neither id keys the credential. Each server writes its credential in a
+   directory of its own under the state home
+   (`engine/<Claude Code pid>-<server pid>-<digest>/key`) and names it, with its
+   socket, through the token-less `host_hello`, so concurrent sessions never
+   share a credential. The main model can read these files; roles cannot. Blocker:
+   Claude Code mod API.
+5. **Advertised bridge tool.** `tools/list` advertises `host_hello`. The mod API
+   cannot hide a tool, so the `tool.call` deny is its only gate; it answers two
+   paths and no secret, and every call that acts travels on the socket behind the
+   credential. Blocker: Claude Code mod API.
 6. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no
    `stat`, so the length check after the read is the only gate. Blocker: Claude
    Code mod API.

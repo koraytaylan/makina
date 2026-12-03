@@ -1,56 +1,31 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
-import { PRODUCT_NAME } from "@makina/core/commandText.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { BRIDGE_TOKEN_DIRECTORY } from "../src/bridgeProtocol.ts"
-import {
-  CREDENTIAL_ROOT_VARIABLE,
-  MCP_HARNESS_ENTRY,
-  PROJECT_DIR_VARIABLE,
-} from "./claudeMcpHarness.ts"
+import { killServers, SERVER_BOUND_MS, startEngineServer } from "./claudeEngineServerHarness.ts"
 
-const scratch = scratchDirectories("claude-project-dir-")
-/** Bound on the server process exiting, so a hung entry fails at a named limit. */
-const EXIT_BOUND_MS = 20_000
+const scratch = scratchDirectories("es-")
 
-test("the server refuses to start without CLAUDE_PROJECT_DIR, before it writes any bridge credential", async () => {
-  const credentialRoot = await scratch()
-  const { stderr, code } = await runServerEntry({
-    ...Object.fromEntries(
-      Object.entries(Bun.env).filter(([name]) => name !== PROJECT_DIR_VARIABLE),
-    ),
-    [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
-  })
-  expect(code).toBe(1)
-  expect(stderr).toContain(`${PRODUCT_NAME} claude server failed: CLAUDE_PROJECT_DIR is not set`)
-  expect(existsSync(join(credentialRoot, BRIDGE_TOKEN_DIRECTORY))).toBe(false)
+afterEach(killServers)
+
+test("the server refuses to start without CLAUDE_PROJECT_DIR, before it makes a directory or writes a credential", async () => {
+  const server = await startEngineServer({ stateHome: await scratch() })
+  expect(server.report).toBe(
+    "the makina engine server could not start: CLAUDE_PROJECT_DIR is not set",
+  )
+  expect(await within(server.exited, "server exit", SERVER_BOUND_MS)).toBe(1)
+  expect(existsSync(server.root)).toBe(false)
 })
 
-/** Runs the test server entry with exactly `env`, waiting at most EXIT_BOUND_MS. */
-async function runServerEntry(
-  env: Record<string, string>,
-): Promise<{ stderr: string; code: number }> {
-  const server = Bun.spawn([process.execPath, MCP_HARNESS_ENTRY], {
-    env,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  })
-  try {
-    return await within(
-      Promise.all([new Response(server.stderr).text(), server.exited]).then(([stderr, code]) => ({
-        stderr,
-        code,
-      })),
-      "server startup refusal",
-      EXIT_BOUND_MS,
-    )
-  } finally {
-    // A hung entry must not outlive the test that timed out waiting for it.
-    server.kill("SIGKILL")
-    await server.exited
-  }
-}
+test("the server refuses to start without the Claude Code process it serves, says why in the diagnostics log, and makes no directory", async () => {
+  const stateHome = await scratch()
+  const server = await startEngineServer({ stateHome, project: await scratch(), argv: [] })
+  expect(await within(server.exited, "server exit", SERVER_BOUND_MS)).toBe(1)
+  expect(server.report).toBe("")
+  expect(existsSync(server.root)).toBe(false)
+  expect(await readFile(join(stateHome, "makina", "diagnostics.log"), "utf8")).toContain(
+    "the makina engine server could not start: the Claude Code process id is missing from the arguments",
+  )
+})

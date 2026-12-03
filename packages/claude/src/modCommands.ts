@@ -16,6 +16,8 @@ import {
   parseConfirmation,
 } from "./commandCatalog.ts"
 import { cancelledReply, confirmedArguments } from "./commandConfirm.ts"
+import { type Attachment, ensureAttached } from "./modAttach.ts"
+import { whileCommandRuns } from "./modDelivery.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
 import {
@@ -74,10 +76,15 @@ function echoCommand($: ModHookContext, name: string, args: string): void {
   }
 }
 
-/** The main session's state the hooks share: whether it is interactive and the id of its latest model turn. */
+/**
+ * The main session's state the hooks share: whether it is interactive, the id of its latest model
+ * turn, and its attachment to the engine server's request stream with the signal of the session's end.
+ */
 interface MainSession {
   interactive: boolean
   turnId: string | undefined
+  readonly attachment: Attachment
+  readonly ending: AbortSignal
 }
 
 /**
@@ -109,6 +116,8 @@ async function commandRunReply(
   }
   await postFactsBeforeCommand($)
   const outcome = await runCommandInEngine($, name, runArgs)
+  // A lost attachment returns with the next command, and never by a timer.
+  ensureAttached($, session.attachment, session.ending)
   $.ui.toast(toastText(outcome.text))
   if (outcome.ok && opensPaneAfterReply(spec, session.interactive)) {
     await openDashboardPane($)
@@ -139,7 +148,9 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (paneText !== undefined) {
         return { text: paneText }
       }
-      return { text: await commandRunReply($, spec, e.args, session) }
+      return {
+        text: await whileCommandRuns($, () => commandRunReply($, spec, e.args, session)),
+      }
     })
   }
 }

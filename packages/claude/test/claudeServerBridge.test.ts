@@ -1,22 +1,20 @@
 import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
 import { PLAN_COMMAND_NAME, STOP_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { noop } from "@makina/core/noop.ts"
 import { within } from "@makina/core/test/timing.ts"
-import {
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_HELLO_TOOL,
-  BRIDGE_POLL_TOOL,
-  BRIDGE_POLL_WAIT_MS,
-  BRIDGE_REPLY_TOOL,
-} from "../src/bridgeProtocol.ts"
+import { BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/bridgeQueue.ts"
+import { createCallAdmission } from "../src/callAdmission.ts"
 import { createCommandRegistry } from "../src/commandRegistry.ts"
-import type { McpToolCallResult } from "../src/contract.ts"
 import { startClaudeServer } from "../src/lifecycle.ts"
 import type { FramedLine } from "../src/mcpMessages.ts"
+import type { McpRouter } from "../src/mcpProtocol.ts"
 import { serveMcp } from "../src/mcpServe.ts"
-import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
-import { routeCall } from "../src/toolRouter.ts"
+import { createMainSessionFacts, createRoleCredentials } from "../src/roleRegistry.ts"
+import { serverRouter } from "../src/toolRouter.ts"
+import { recordingSubscriber } from "./claudeBridgeQueueHarness.ts"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
 import {
   coreHost,
   engineConfig,
@@ -25,85 +23,41 @@ import {
   textOf,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import {
-  BRIDGE_TEST_INSTANCE,
-  BRIDGE_TEST_TOKEN,
-  initializeRequest,
-  signal,
-} from "./claudeMcpHarness.ts"
+import { initializeRequest, signal } from "./claudeMcpHarness.ts"
 
-/** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
-const INPUT_END_BUDGET_MS = 5000
+/** Longest a connection's end or the unload may take; neither waits on anything the mod holds. */
+const SETTLE_BUDGET_MS = 5000
 /** The initialize request the MCP client sends first. */
 const INITIALIZE = initializeRequest(1)
 
-/** The bridge context routeCall takes, as the lifecycle builds it. */
-type BridgeCallContext = Parameters<typeof routeCall>[0]
-
-/** One bridge call through the router with the bridge token; bridge tools never read the core session. */
-function bridgeCall(
-  queue: ReturnType<typeof fakeQueue>["queue"],
-  name: string,
-  args: unknown,
-  commands = createCommandRegistry(),
-): Promise<McpToolCallResult> {
-  const context: BridgeCallContext = {
-    token: BRIDGE_TEST_TOKEN,
-    instance: BRIDGE_TEST_INSTANCE,
-    queue,
-    commands,
-    facts: createMainSessionFacts(),
-    command: { projectDir: "/unused-by-this-test" },
-    roleEvent: () => ({ ok: true }),
-  }
-  return routeCall(
-    context,
-    { tools: () => [], sessionId: undefined, signal: signal() },
-    { name, args, cancel: signal() },
+/** The router one MCP connection is served through, over `queue`, as the lifecycle builds it. */
+function mcpRouter(queue: ReturnType<typeof fakeQueue>["queue"]): McpRouter {
+  const config = engineConfig(projectDirectory())
+  const parts = coreHost([])(config)
+  return serverRouter(
+    {
+      config,
+      parts,
+      bridge: {
+        endpoint: config.endpoint,
+        queue,
+        commands: parts.commands,
+        facts: createMainSessionFacts(),
+        command: { projectDir: config.projectDir },
+        roleEvent: () => ({ ok: true }),
+      },
+      admission: createCallAdmission(),
+      roles: createRoleCredentials(),
+    },
+    signal(),
   )
 }
 
-test("host_command with a missing token is refused and never reads the queue", async () => {
+test("host_hello answers where the engine server listens and keeps its credential, without a token, and never reads the queue", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_COMMAND_TOOL, { name: PLAN_COMMAND_NAME, args: "" })
-  expect(result.isError).toBe(true)
-  expect(textOf(result)).toEqual({
-    ok: false,
-    reason: "unauthorized",
-    message: UNAUTHORIZED_MESSAGE,
-  })
-  expect(calls).toEqual([])
-})
-
-test("host_hello answers the engine instance without a token and never reads the queue", async () => {
-  const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_HELLO_TOOL, {})
+  const result = await mcpRouter(queue).call(BRIDGE_HELLO_TOOL, {}, signal())
   expect(result.isError).toBe(false)
-  expect(textOf(result)).toEqual({ ok: true, instance: BRIDGE_TEST_INSTANCE })
-  expect(calls).toEqual([])
-})
-
-test("host_poll with a wrong token is refused and never reaches the queue", async () => {
-  const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_POLL_TOOL, {
-    waitMs: 0,
-    loopId: "loop-1",
-    token: "not-the-token",
-  })
-  expect(result.isError).toBe(true)
-  expect(textOf(result)).toMatchObject({ ok: false, reason: "unauthorized" })
-  expect(calls).toEqual([])
-})
-
-test("host_reply with a wrong token is refused and acks nothing", async () => {
-  const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_REPLY_TOOL, {
-    id: "0-1",
-    payload: null,
-    token: `${BRIDGE_TEST_TOKEN}-extra`,
-  })
-  expect(result.isError).toBe(true)
-  expect(textOf(result)).toMatchObject({ ok: false, reason: "unauthorized" })
+  expect(textOf(result)).toEqual({ ok: true, ...ENGINE_TEST_ENDPOINT })
   expect(calls).toEqual([])
 })
 
@@ -121,21 +75,8 @@ test("a duplicate command is refused and the registry keeps the first entry", ()
   expect(commands.list()).toEqual([{ name: PLAN_COMMAND_NAME, description: "first" }])
 })
 
-test("host_poll with an out-of-range wait is refused by the parser, not clamped", async () => {
-  const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_POLL_TOOL, {
-    waitMs: Number.MAX_SAFE_INTEGER,
-    loopId: "loop-1",
-    token: BRIDGE_TEST_TOKEN,
-  })
-  expect(result.isError).toBe(true)
-  expect(textOf(result)).toMatchObject({ ok: false, reason: "invalid-arguments" })
-  expect(calls).toEqual([])
-})
-
-test("input end starts the unload, so a held host_poll is answered closed well inside its wait", async () => {
+test("a connection's end leaves the mod's subscription attached, and the unload ends it as closed at once", async () => {
   const queue = createBridgeQueue()
-  const replies: string[] = []
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), "session-5"), queue, {
       createHost: coreHost([]),
@@ -143,24 +84,15 @@ test("input end starts the unload, so a held host_poll is answered closed well i
     }),
     WAIT_LABEL,
   )
-  const poll = JSON.stringify({
-    jsonrpc: "2.0",
-    id: 2,
-    method: "tools/call",
-    params: {
-      name: BRIDGE_POLL_TOOL,
-      arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "loop-1", token: BRIDGE_TEST_TOKEN },
-    },
-  })
-  const input: FramedLine[] = [
-    { kind: "line", text: INITIALIZE },
-    { kind: "line", text: poll },
-  ]
+  const { ends, subscriber } = recordingSubscriber()
+  lifecycle.subscribe(subscriber)
+  const input: FramedLine[] = [{ kind: "line", text: INITIALIZE }]
   await within(
-    lifecycle.run(Readable.from(input), (line) => replies.push(line), new AbortController().signal),
-    "input end run",
-    INPUT_END_BUDGET_MS,
+    lifecycle.serve(Readable.from(input), noop, new AbortController().signal),
+    "connection end",
+    SETTLE_BUDGET_MS,
   )
-  const answer = replies.map((line) => JSON.parse(line)).find((reply) => reply.id === 2)
-  expect(JSON.parse(answer.result.content[0].text)).toEqual({ ok: true, items: [], closed: true })
+  expect(ends).toEqual([])
+  await within(lifecycle.unload(), "unload", SETTLE_BUDGET_MS)
+  expect(ends).toEqual(["closed"])
 })

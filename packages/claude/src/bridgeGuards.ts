@@ -1,9 +1,8 @@
 import { isPlainJsonObject } from "../../core/src/record.ts"
 import {
-  BRIDGE_POLL_WAIT_MS,
-  BRIDGE_TOOL_NAMES,
+  BRIDGE_CALL_NAMES,
+  type BridgeCallName,
   type BridgeJson,
-  type BridgeToolName,
   HOST_REQUEST_ID_PATTERN,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_PAYLOAD_BYTES,
@@ -14,9 +13,9 @@ function isBoundedNonEmptyString(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max
 }
 
-/** Whether a value names one of the bridge MCP tools. */
-function isBridgeToolName(value: unknown): value is BridgeToolName {
-  return (BRIDGE_TOOL_NAMES as readonly unknown[]).includes(value)
+/** Whether a value names one of the calls the mod makes over the engine server's socket. */
+function isBridgeCallName(value: unknown): value is BridgeCallName {
+  return (BRIDGE_CALL_NAMES as readonly unknown[]).includes(value)
 }
 
 /** Whether a value is a queue id the bridge can have issued. */
@@ -27,16 +26,6 @@ function isQueueId(value: unknown): value is string {
 /** Whether a JSON value's UTF-8 encoding fits MAX_PAYLOAD_BYTES. */
 function isWithinPayloadBound(payload: BridgeJson): boolean {
   return encodedByteLength(payload) <= MAX_PAYLOAD_BYTES
-}
-
-/** Whether a value is an integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
-function isValidPollWaitMs(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= BRIDGE_POLL_WAIT_MS
-  )
 }
 
 /** Whether a value is a JSON value that crosses the bridge: plain objects and arrays, finite numbers, bounded depth. */
@@ -73,9 +62,8 @@ function encodedByteLength(value: unknown): number {
 export {
   encodedByteLength,
   isBoundedNonEmptyString,
+  isBridgeCallName,
   isBridgeJson,
-  isBridgeToolName,
   isQueueId,
-  isValidPollWaitMs,
   isWithinPayloadBound,
 }

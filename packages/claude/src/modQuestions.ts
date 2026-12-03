@@ -6,10 +6,10 @@
  * as unanswered; an answer is never picked on the person's behalf.
  */
 
-import { plainCauseText } from "@makina/core/errorMessage.ts"
-import { excerpt, printableText } from "@makina/core/excerpt.ts"
-import type { PlanningQuestion } from "@makina/core/planningQuestion.ts"
-import { foldSequentially } from "@makina/core/sequential.ts"
+import { plainCauseText } from "../../core/src/errorMessage.ts"
+import { excerpt, printableText } from "../../core/src/excerpt.ts"
+import type { PlanningQuestion } from "../../core/src/planningQuestion.ts"
+import { foldSequentially } from "../../core/src/sequential.ts"
 import {
   PLAN_ANSWER_REQUEST,
   PLAN_CANCEL_REQUEST,

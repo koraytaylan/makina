@@ -10,33 +10,30 @@ import {
 import { loadFactoryConfig } from "@makina/core/config.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
-import { BRIDGE_COMMAND_TOOL, MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
-import { parseHostCommandResult, parseToolPayload } from "../src/bridgeReplies.ts"
+import { BRIDGE_CALL_NAMES, BRIDGE_COMMAND_CALL, MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
+import { parseHostCommandResult } from "../src/bridgeReplies.ts"
+import { createCallAdmission } from "../src/callAdmission.ts"
 import { commandLabel } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
+import { mcpTextResult } from "../src/contract.ts"
 import { NO_PLANS_TEXT } from "../src/dashboardSummary.ts"
-import {
-  BRIDGE_DENY_MESSAGE,
-  MAX_TRANSCRIPT_LINE_CHARACTERS,
-  pluginMcpToolName,
-} from "../src/modSupport.ts"
-import { routeCall } from "../src/toolRouter.ts"
+import { MAX_TRANSCRIPT_LINE_CHARACTERS } from "../src/modSupport.ts"
+import { createRoleCredentials } from "../src/roleRegistry.ts"
+import { bridgeCall, serverRouter } from "../src/toolRouter.ts"
 import {
   bridgeCommand,
   captureMod,
   commandRunHandler,
   configFile,
   engineBridge,
-  engineFor,
   inSession,
   modContext,
-  passThrough,
   reasonOf,
   repository,
-  type ToolCallHandler,
   textOf,
 } from "./claudeBridgeHarness.ts"
-import { BRIDGE_TEST_TOKEN, signal } from "./claudeMcpHarness.ts"
+import { coreHost, engineConfig } from "./claudeLifecycleFixtures.ts"
+import { signal } from "./claudeMcpHarness.ts"
 
 pinHermeticGitIdentity()
 
@@ -52,31 +49,14 @@ test("host_command runs a command through the bridge and returns its text", asyn
   expect((await loadFactoryConfig(root)).concurrency).toBe(2)
 })
 
-test("host_command with a wrong bridge token is unauthorized and runs nothing", async () => {
-  const root = await repository(scratch)
-  const refused = await bridgeCommand(
-    engineBridge(root),
-    CONFIG_COMMAND_NAME,
-    "concurrency 5",
-    "not-the-token",
-  )
-  expect(reasonOf(refused)).toBe("unauthorized")
-  expect(await configFile(root)).toBeUndefined()
-})
-
 test("host_command arguments whose text is not a string are invalid-arguments", async () => {
   const root = await repository(scratch)
-  const malformed = await routeCall(
-    engineBridge(root),
-    { tools: () => [], sessionId: undefined, signal: signal() },
-    {
-      name: BRIDGE_COMMAND_TOOL,
-      args: { name: SUMMARY_COMMAND_NAME, args: 5, token: BRIDGE_TEST_TOKEN },
-      cancel: signal(),
-    },
+  const malformed = await bridgeCall(
+    { bridge: engineBridge(root), admission: createCallAdmission() },
+    BRIDGE_COMMAND_CALL,
+    { name: SUMMARY_COMMAND_NAME, args: 5 },
   )
-  expect(malformed.isError).toBe(true)
-  expect(parseHostCommandResult(parseToolPayload(malformed))).toMatchObject({
+  expect(parseHostCommandResult(malformed)).toMatchObject({
     ok: false,
     reason: "invalid-arguments",
   })
@@ -147,13 +127,28 @@ test("host_command for a malformed name is refused as unknown-command without ec
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("the mod denies a model-origin call to host_command, which no model turn may reach", async () => {
+test("host_command is no MCP tool, so no model turn may reach it: the engine neither lists it nor runs it", async () => {
   const root = await repository(scratch)
-  const { ctx } = modContext(root, engineFor(engineBridge(root)))
-  const toolCall = captureMod().get("tool.call") as ToolCallHandler
-  expect(
-    await toolCall(ctx, { tool: pluginMcpToolName("makina", BRIDGE_COMMAND_TOOL) }, passThrough),
-  ).toEqual({ deny: BRIDGE_DENY_MESSAGE })
+  const config = engineConfig(root)
+  const router = serverRouter(
+    {
+      config,
+      parts: coreHost([])(config),
+      bridge: engineBridge(root),
+      admission: createCallAdmission(),
+      roles: createRoleCredentials(),
+    },
+    signal(),
+  )
+  const listed = router.list().map((tool) => tool.name)
+  expect(BRIDGE_CALL_NAMES.filter((name) => listed.includes(name))).toEqual([])
+  const outcome = await router.call(
+    BRIDGE_COMMAND_CALL,
+    { name: CONFIG_COMMAND_NAME, args: "concurrency 5" },
+    signal(),
+  )
+  expect(outcome).toEqual(mcpTextResult(`unknown tool ${BRIDGE_COMMAND_CALL}`, true))
+  expect(await configFile(root)).toBeUndefined()
 })
 
 test("a refusal that echoes control characters from the argument text prints them as spaces", async () => {

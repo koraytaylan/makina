@@ -35,13 +35,20 @@ function resolveProtectedPath(path: string): string {
   }
 }
 
-/** The canonical paths no role may reach: the role state root, the state home and the main session's bridge credential. */
-function protectedRoleState(roleStateRoot: string, credentialPath: string | undefined): string[] {
+/**
+ * The canonical paths no role may reach: the role state root, the state home and the engine server's own
+ * directory, which holds its socket and credential. That directory lies under the state home wherever the
+ * server chose it, and is named all the same, so a server placed elsewhere stays out of a role's reach.
+ */
+function protectedRoleState(
+  roleStateRoot: string,
+  endpointDirectory: string | undefined,
+): string[] {
   return [
     roleStateRoot,
     // Host-owned records (proofs, attempts, approval, planning) live under the state home.
     makinaStateHome(),
-    ...[credentialPath].filter((path): path is string => path !== undefined),
+    ...[endpointDirectory].filter((path): path is string => path !== undefined),
   ].map(resolveProtectedPath)
 }
 
@@ -60,7 +67,7 @@ function bindRoles(
     readonly queue: BridgeProducer
   },
 ): () => void {
-  const { roles, roleStateRoot, credentialPath } = deps
+  const { roles, roleStateRoot, endpointDirectory } = deps
   const { agents, bridge, mainFacts, parts, queue } = wiring
   if (roleStateRoot === undefined) {
     return noop
@@ -76,7 +83,7 @@ function bindRoles(
     },
   }
   if (agents !== undefined) {
-    const protectedPaths = protectedRoleState(roleStateRoot, credentialPath)
+    const protectedPaths = protectedRoleState(roleStateRoot, endpointDirectory)
     return bindClaudeRoleRuntime({ ...shared, protectedPaths, agents })
   }
   if (roles === undefined || bridge === undefined) {
@@ -84,7 +91,7 @@ function bindRoles(
   }
   return bindClaudeRoleRuntime({
     ...shared,
-    protectedPaths: protectedRoleState(roleStateRoot, credentialPath),
+    protectedPaths: protectedRoleState(roleStateRoot, endpointDirectory),
     roles,
     bridge,
     invokeTool: (sessionId, name, args, signal) =>
@@ -106,7 +113,7 @@ function startRoleAgents(
     queue,
     credentials,
     stateRoot: roleStateRoot,
-    protectedPaths: protectedRoleState(roleStateRoot, deps.credentialPath),
+    protectedPaths: protectedRoleState(roleStateRoot, deps.endpointDirectory),
     ceiling: roleCeiling(),
     notify: (text) => {
       queue.enqueue({ kind: "notice", text })

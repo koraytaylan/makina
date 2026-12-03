@@ -10,12 +10,11 @@ import {
   drawPane,
   engineRequests,
   forgetPaneHolder,
-  mcpText,
   paneContext,
   paneReplies,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
-import { answeringHello } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
 import { drawnText } from "./claudeModUiHarness.ts"
 
 /** What the pane draws for one plan with no live run: the idle header and summary line, the plan section and its table row, and the footer. */
@@ -45,7 +44,9 @@ beforeEach(forgetPaneHolder)
 test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
   const hooks = captureMod()
   const { ctx, logs, transcript } = paneContext()
-  ctx.mcp.call = answeringHello(() => Promise.reject(new Error("engine down")))
+  ctx.http.fetch = fakeEngine(() => {
+    throw new Error("engine down")
+  }).services.http.fetch
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
@@ -58,9 +59,11 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
   const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
-  ctx.mcp.call = answeringHello(() =>
-    Promise.resolve(mcpText({ ok: false, reason: "command-failed", message: refusal })),
-  )
+  ctx.http.fetch = fakeEngine(() => ({
+    ok: false,
+    reason: "command-failed",
+    message: refusal,
+  })).services.http.fetch
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
@@ -87,8 +90,8 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
 test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
   const { ctx, logs, transcript } = paneContext()
-  const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
-  ctx.mcp.call = answeringHello(() => Promise.resolve(healthy))
+  const healthy = { ok: true, text: encodePaneModel(dashboardPaneModel([])) }
+  ctx.http.fetch = fakeEngine(() => healthy).services.http.fetch
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await forEachSequentially(Array.from({ length: PERSISTENT_FAILURE_TICKS }), () =>

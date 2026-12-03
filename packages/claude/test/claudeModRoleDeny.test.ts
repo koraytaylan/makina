@@ -1,7 +1,8 @@
 import { beforeEach, expect, test } from "bun:test"
 import { SHELL_ID_KEY, TASK_ID_KEY } from "@makina/core/externalKeys.ts"
 import { noop } from "@makina/core/noop.ts"
-import { BRIDGE_REPLY_TOOL } from "../src/bridgeProtocol.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
 import {
   aimsAtRoleAgent,
   applyRoleRequest,
@@ -9,10 +10,10 @@ import {
   ROLE_DENY_MESSAGE,
 } from "../src/modRoles.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/modSupport.ts"
-import type { ModHookContext, ModOn } from "../src/modTypes.js"
+import type { ModOn } from "../src/modTypes.js"
 import { register } from "../src/register.ts"
-import { LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
-import { AGENT, clearRoleMemory, roleHarness, spawnRequest } from "./claudeModRolesHarness.ts"
+import { deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
+import { AGENT, clearRoleMemory, roleHarness, spawnRequest, WAIT } from "./claudeModRolesHarness.ts"
 
 const NAMED_ROLE = "role-name"
 
@@ -96,13 +97,13 @@ test("the mod's own stop of a role goes on", async () => {
   expect(seen.length).toBe(1)
 })
 
-test("a call aimed elsewhere goes on, and a bridge call from a model is refused as before", async () => {
+test("a call aimed elsewhere goes on, and a model's call of the bridge tool is refused as before", async () => {
   const { $ } = await runningRole()
   const { hook } = toolCallHook()
   const { seen, next } = originNext("engine")
   await hook?.($, { tool: "Read" }, next)
   expect(seen.length).toBe(1)
-  const tool = pluginMcpToolName("makina", BRIDGE_REPLY_TOOL)
+  const tool = pluginMcpToolName("makina", BRIDGE_HELLO_TOOL)
   expect(await hook?.($, { tool }, originNext(undefined).next)).toEqual({
     deny: BRIDGE_DENY_MESSAGE,
   })
@@ -116,16 +117,20 @@ test("a check that fails refuses the call, and one that fails after it went on k
   expect(await handler?.(undefined, {}, ran)).toEqual({ result: "ran" })
 })
 
-test("/clear ends no session: the bridge stays up, since the host raises no new start after it", async () => {
+test("/clear ends no session: the attachment to the engine stays, since the host raises no new start after it, and any other end leaves it", async () => {
   const { hooks } = toolCallHook()
-  const { $ } = roleHarness()
+  const { $, engine } = deliveryHarness()
   const ended: unknown[] = []
-  const end = hooks.get("session.end")
-  const e = { reason: "clear" }
-  await end?.($ as ModHookContext, e, (event: unknown) => {
+  const next = (event: unknown) => {
     ended.push(event)
     return Promise.resolve(undefined)
-  })
+  }
+  await hooks.get("session.start")?.($, { cwd: "/checkout", isInteractive: true }, noop)
+  expect(await pollUntil(() => engine.attaches.length === 1, WAIT)).toBe(true)
+  const e = { reason: "clear" }
+  await hooks.get("session.end")?.($, e, next)
   expect(ended).toEqual([e])
-  expect(await $.mcp.call("server", "tool", {})).toBeDefined()
+  expect(engine.attaches[0]?.left()).toBe(false)
+  await hooks.get("session.end")?.($, { reason: "exit" }, next)
+  expect(engine.attaches[0]?.left()).toBe(true)
 })

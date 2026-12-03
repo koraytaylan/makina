@@ -1,35 +1,36 @@
 /**
- * Shared helpers of the Claude Code mod's registration modules: the engine calls and their
- * credential, the transcript writer, the bridge tool names and the sleep and main-chat checks. The
- * mod is loaded by Claude's own loader, so this module imports only relative modules and type
- * declarations.
+ * Shared helpers of the Claude Code mod's registration modules: the calls to the engine server and
+ * their credential, the transcript writer, the sleep and the main-chat check. The mod reaches the
+ * server over the server's own Unix socket; MCP is asked only where that socket is. The mod is
+ * loaded by Claude's own loader, so this module imports only relative modules and type declarations.
  */
 
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
 import { asRefusal, plainCauseText } from "../../core/src/errorMessage.ts"
 import { printableExcerpt, printableStart } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
+import { parseJsonText } from "../../core/src/jsonSpans.ts"
 import { MAKINA_MCP_SERVER } from "../../core/src/permissions.ts"
 import {
-  BRIDGE_COMMAND_TOOL,
+  AUTHORIZATION_HEADER,
+  BEARER_SCHEME,
+  BRIDGE_CALL_PATH,
+  BRIDGE_COMMAND_CALL,
   BRIDGE_HELLO_TOOL,
-  BRIDGE_TOOL_NAMES,
+  type BridgeCallName,
   type BridgeRefusalReason,
-  bridgeTokenRelativePath,
+  ENGINE_CALL_TIMEOUT_MS,
+  ENGINE_COMMAND_TIMEOUT_MS,
+  ENGINE_ORIGIN,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_COMMAND_TEXT_CHARS,
 } from "./bridgeProtocol.ts"
-import {
-  isUnauthorizedPayload,
-  parseHostCommandResult,
-  parseHostHelloInstance,
-  parseToolPayload,
-} from "./bridgeReplies.ts"
+import { parseHostCommandResult, parseHostHelloResult, parseToolPayload } from "./bridgeReplies.ts"
 import { commandLabel } from "./commandCatalog.ts"
 import { mcpToolName, pluginMcpServerName } from "./mcpToolNames.ts"
 import type { ModHookContext } from "./modTypes.js"
 
-/** Refusal shown to the model when it calls a host-only bridge tool directly. */
+/** Refusal shown to the model when it calls the mod's own tool directly. */
 const BRIDGE_DENY_MESSAGE = `This ${PRODUCT_NAME} tool is used only by the ${PRODUCT_NAME} mod itself.`
 
 /**
@@ -50,12 +51,27 @@ function toastText(text: string): string {
  */
 const MAX_TRANSCRIPT_LINE_CHARACTERS = 2000
 
-/** Process-wide registry key of the engine instance whose credential file the mod reads. */
-const BRIDGE_INSTANCE_REGISTRY_NAME = "claude-bridge-instance"
+/** Process-wide registry key of where the mod last found its engine server. */
+const ENGINE_ADDRESS_REGISTRY_NAME = "claude-engine-address"
 
-/** The engine instance the mod last learned from host_hello, kept across reloads; undefined until learned. */
-interface BridgeInstance {
-  instance: string | undefined
+/** The HTTP status of a request whose credential the server refused. */
+const UNAUTHORIZED_STATUS = 401
+
+/** Where an engine server listens and keeps its credential, as host_hello answers. */
+interface EngineEndpointPaths {
+  readonly socket: string
+  readonly credential: string
+}
+
+/** The endpoint the mod last learned from host_hello, kept across reloads; undefined until learned. */
+interface EngineAddress {
+  endpoint: EngineEndpointPaths | undefined
+}
+
+/** A server's socket and the credential read for it: what one call to the server needs. */
+interface EngineAccess {
+  readonly socket: string
+  readonly token: string
 }
 
 /** The namespaced MCP server key the mod calls the engine by. */
@@ -74,8 +90,8 @@ interface CommandOutcome {
 }
 
 /**
- * Runs one mod command in the engine through the host_command bridge tool and returns the text it
- * answers with. A failure to reach the engine is the command's text too, so nothing escapes as a throw.
+ * Runs one mod command in the engine through the host_command call and returns the text it answers
+ * with. A failure to reach the engine is the command's text too, so nothing escapes as a throw.
  */
 async function runCommandInEngine(
   $: ModHookContext,
@@ -101,9 +117,8 @@ async function engineCommandOutcome(
   name: string,
   args: string,
 ): Promise<CommandOutcome> {
-  const token = await readBridgeToken($)
   const result = parseHostCommandResult(
-    parseToolPayload(await callBridgeTool($, BRIDGE_COMMAND_TOOL, { name, args, token })),
+    await callEngine($, BRIDGE_COMMAND_CALL, { name, args }, ENGINE_COMMAND_TIMEOUT_MS),
   )
   if (result.ok) {
     return { ok: true, text: result.text }
@@ -138,9 +153,9 @@ function pluginMcpToolName(pluginName: string, tool: string): string {
   return mcpToolName(pluginMcpServerName(pluginName, MAKINA_MCP_SERVER), tool)
 }
 
-/** Whether a tool call names one of this plugin's host-only bridge tools. */
+/** Whether a tool call names host_hello, the one tool of this plugin's server that only the mod may call. */
 function isBridgeTool($: ModHookContext, tool: string): boolean {
-  return BRIDGE_TOOL_NAMES.some((name) => tool === pluginMcpToolName($.plugin.name, name))
+  return tool === pluginMcpToolName($.plugin.name, BRIDGE_HELLO_TOOL)
 }
 
 /** Resolves after `ms`, or as soon as `signal` aborts, cancelling the clock timer. */
@@ -160,70 +175,36 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
   })
 }
 
-/** The cached engine instance, shared by every hook of this process. */
-function bridgeInstance(): BridgeInstance {
+/** The cached engine address, shared by every hook of this process. */
+function engineAddress(): EngineAddress {
   return reloadSafeRegistry(
-    BRIDGE_INSTANCE_REGISTRY_NAME,
-    (): BridgeInstance => ({ instance: undefined }),
+    ENGINE_ADDRESS_REGISTRY_NAME,
+    (): EngineAddress => ({ endpoint: undefined }),
   )
 }
 
 /**
- * Asks this session's engine, through host_hello, which instance names its credential file, and caches it. The
- * engine's server joins the session after the mod's session.start, so the server is connected first: a call before
- * that finds no tool, and a server that cannot connect is refused with its reason.
+ * Asks Claude Code, through host_hello, where this session's engine server listens, and caches the answer.
+ * The engine's MCP server joins the session after the mod's session.start, so it is connected first: that
+ * connection starts the relay, which starts the engine server when none runs. A server that cannot connect
+ * is refused with its reason.
  */
-async function learnBridgeInstance($: ModHookContext): Promise<string> {
+async function learnEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
   const connected = await $.mcp.connect(MAKINA_MCP_SERVER)
   if (!connected.isConnected) {
     throw new Error(asRefusal(`the ${PRODUCT_NAME} server did not connect: ${connected.message}`))
   }
-  const instance = parseHostHelloInstance(
+  const hello = parseHostHelloResult(
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_HELLO_TOOL, {})),
   )
-  bridgeInstance().instance = instance
-  return instance
+  const endpoint = { socket: hello.socket, credential: hello.credential }
+  engineAddress().endpoint = endpoint
+  return endpoint
 }
 
-/**
- * Calls one bridge tool on this session's engine. An unauthorized refusal means the cached instance names another
- * engine's credential (this session's engine restarted), so the cache is dropped and the next read learns it anew.
- */
-async function callBridgeTool(
-  $: ModHookContext,
-  tool: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  const result = await $.mcp.call(serverName($), tool, args)
-  let payload: unknown
-  try {
-    payload = parseToolPayload(result)
-  } catch {
-    return result
-  }
-  if (isUnauthorizedPayload(payload)) {
-    bridgeInstance().instance = undefined
-  }
-  return result
-}
-
-/**
- * Reads the credential this session's engine wrote, from the file its instance names. A cached instance whose file
- * cannot be read is learned again once, since its engine may have restarted under a new instance. The model runs as
- * the same user and can rewrite the file, so an empty or over-long credential is refused before the loop sends it.
- * The declared `$.fs.read` takes no byte bound, so the length check after the read is the only gate.
- */
-async function readBridgeToken($: ModHookContext): Promise<string> {
-  const read = (instance: string) =>
-    $.fs.read(`${$.plugin.root}/${bridgeTokenRelativePath(instance)}`)
-  const cached = bridgeInstance().instance
-  let text: string
-  if (cached === undefined) {
-    text = await read(await learnBridgeInstance($))
-  } else {
-    text = await read(cached).catch(async () => read(await learnBridgeInstance($)))
-  }
-  const token = text.trim()
+/** The credential in an endpoint's file; an empty or over-long one is refused before anything sends it. */
+async function readCredential($: ModHookContext, endpoint: EngineEndpointPaths): Promise<string> {
+  const token = (await $.fs.read(endpoint.credential)).trim()
   if (token === "") {
     throw new Error(asRefusal("the Claude Code connection key file is empty"))
   }
@@ -238,7 +219,73 @@ async function readBridgeToken($: ModHookContext): Promise<string> {
 }
 
 /**
- * Whether this process is the main chat, which alone may use the bridge. The engine seals every
+ * This session's engine server and its credential. A cached endpoint whose credential cannot be read
+ * belongs to a server that has ended, so the endpoint is learned again once, which finds the server
+ * that took its place. The declared `$.fs.read` takes no byte bound, so the length check after the
+ * read is the only gate.
+ */
+async function engineAccess($: ModHookContext): Promise<EngineAccess> {
+  const cached = engineAddress().endpoint
+  if (cached !== undefined) {
+    try {
+      return { socket: cached.socket, token: await readCredential($, cached) }
+    } catch {
+      engineAddress().endpoint = undefined
+    }
+  }
+  const endpoint = await learnEngineEndpoint($)
+  return { socket: endpoint.socket, token: await readCredential($, endpoint) }
+}
+
+/**
+ * Makes one bridge call on the engine server `access` names and resolves with the JSON it answers.
+ * A request the server did not answer, or whose credential it refused, drops the cached endpoint, so
+ * the next call asks Claude Code where the server is now.
+ * @throws {Error} When the request does not reach the server, or its answer is not JSON.
+ */
+async function callEngineAt(
+  $: ModHookContext,
+  access: EngineAccess,
+  call: { readonly name: BridgeCallName; readonly body: Record<string, unknown> },
+  timeoutMs: number = ENGINE_CALL_TIMEOUT_MS,
+): Promise<unknown> {
+  const response = await $.http
+    .fetch(`${ENGINE_ORIGIN}${BRIDGE_CALL_PATH}${call.name}`, {
+      method: "POST",
+      headers: {
+        [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${access.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(call.body),
+      socketPath: access.socket,
+      timeoutMs,
+    })
+    .catch((error: unknown) => {
+      engineAddress().endpoint = undefined
+      throw error
+    })
+  if (response.status === UNAUTHORIZED_STATUS) {
+    engineAddress().endpoint = undefined
+  }
+  const answer = parseJsonText(response.text)
+  if (answer === undefined) {
+    throw new TypeError("an answer that is not JSON")
+  }
+  return answer
+}
+
+/** Makes one bridge call on this session's engine server; see {@link callEngineAt}. */
+async function callEngine(
+  $: ModHookContext,
+  name: BridgeCallName,
+  body: Record<string, unknown>,
+  timeoutMs: number = ENGINE_CALL_TIMEOUT_MS,
+): Promise<unknown> {
+  return callEngineAt($, await engineAccess($), { name, body }, timeoutMs)
+}
+
+/**
+ * Whether this process is the main chat, which alone may reach the engine server. The engine seals every
  * role process with `MAKINA_ROLE_RULES`, and a role must never hold the main credential, so an
  * unreadable environment counts as a role (fail closed). The name is a literal because the mod API
  * lists the variables a module reads by literal name; the role side spells the same name in
@@ -255,9 +302,12 @@ async function isMainChatSession($: ModHookContext): Promise<boolean> {
 
 export {
   BRIDGE_DENY_MESSAGE,
-  BRIDGE_INSTANCE_REGISTRY_NAME,
   type CommandOutcome,
-  callBridgeTool,
+  callEngine,
+  callEngineAt,
+  ENGINE_ADDRESS_REGISTRY_NAME,
+  type EngineAccess,
+  engineAccess,
   engineCommandOutcome,
   isBridgeTool,
   isMainChatSession,
@@ -265,7 +315,6 @@ export {
   logTranscript,
   MAX_TRANSCRIPT_LINE_CHARACTERS,
   pluginMcpToolName,
-  readBridgeToken,
   runCommandInEngine,
   serverName,
   sleepFor,

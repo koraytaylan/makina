@@ -4,22 +4,24 @@ import type { SessionApi } from "@makina/core/sessions.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { BRIDGE_FACTS_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/bridgeQueue.ts"
+import { createCallAdmission } from "../src/callAdmission.ts"
 import { createCommandRegistry } from "../src/commandRegistry.ts"
 import type { ClaudeHostParts } from "../src/contract.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { createClaudeHost } from "../src/host.ts"
 import { startClaudeServer } from "../src/lifecycle.ts"
-import { createMainSessionFacts } from "../src/roleRegistry.ts"
-import { type BridgeContext, routeCall } from "../src/toolRouter.ts"
+import { createMainSessionFacts, FACTS_INVALID_MESSAGE } from "../src/roleRegistry.ts"
+import { type BridgeContext, bridgeCall } from "../src/toolRouter.ts"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
 import {
   engineConfig,
   projectDirectory,
   serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { BRIDGE_TEST_INSTANCE, framedInput, signal } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import {
   eventQueue,
   failureOf,
@@ -55,17 +57,14 @@ test("the lifecycle binds the role runtime until unload, so a role prompt reache
   expect(reached.message).toBe("role turns are not used here")
   expect(supervisor.process(created.id)).toBeDefined()
 
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, WAIT_LABEL)
+  await within(lifecycle.unload(), WAIT_LABEL)
 
   const after = await createPromptableRole(api, root)
   const unbound = await failureOf(api.prompt({ [SESSION_ID_FIELD]: after.id, text: "task" }))
   expect(unbound.message).toContain("the Claude Code role runtime is not running")
 })
 
-test("a role's mask covers the whole role state root and the bridge credential, not only its own directory", async () => {
+test("a role's mask covers the whole role state root and the engine server's directory, not only its own directory", async () => {
   const root = await scratch()
   await initTestRepository(root)
   const events: string[] = []
@@ -75,7 +74,7 @@ test("a role's mask covers the whole role state root and the bridge credential, 
     events,
     queue: eventQueue(events),
     roles: supervisorOver(roles.create),
-    credentialPath: join(root, "credential", "bridge-token"),
+    endpointDirectory: join(root, "engine"),
   })
   const created = await createPromptableRole(api, root)
   await failureOf(api.prompt({ [SESSION_ID_FIELD]: created.id, text: "task", id: "msg_1" }))
@@ -83,12 +82,9 @@ test("a role's mask covers the whole role state root and the bridge credential, 
   expect(roles.made[0]?.specs()[0]?.maskPaths).toEqual([
     join(root, "roles"),
     expect.stringMatching(STATE_HOME_SUFFIX),
-    join(root, "credential", "bridge-token"),
+    join(root, "engine"),
   ])
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, WAIT_LABEL)
+  await within(lifecycle.unload(), WAIT_LABEL)
 })
 
 test("a notice the bridge queue refuses reaches the core as that refusal, not as a silent drop", async () => {
@@ -116,39 +112,34 @@ test("a notice the bridge queue refuses reaches the core as that refusal, not as
     api.synthetic?.({ [SESSION_ID_FIELD]: sessionId, text: "milestone" }) ?? Promise.resolve(),
   )
   expect(refused.message).toContain("bridge queue is closed")
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, WAIT_LABEL)
+  await within(lifecycle.unload(), WAIT_LABEL)
 })
 
-test("host_facts stores the main session's model and effort, and refuses a wrong bridge token", async () => {
+test("host_facts stores the main session's model and effort, and refuses a body with any other field", async () => {
   const facts = createMainSessionFacts()
   const bridge: BridgeContext = {
-    token: "bridge-token",
-    instance: BRIDGE_TEST_INSTANCE,
+    endpoint: ENGINE_TEST_ENDPOINT,
     queue: createBridgeQueue(),
     commands: createCommandRegistry(),
     facts,
     command: { projectDir: "/unused-by-this-test" },
     roleEvent: () => ({ ok: true }),
   }
-  const session = { tools: () => [], sessionId: undefined, signal: signal() }
-  const recorded = await routeCall(bridge, session, {
-    name: BRIDGE_FACTS_TOOL,
-    args: { model: "sonnet", effort: "high", token: "bridge-token" },
-    cancel: signal(),
-  })
-  expect(recorded.isError).toBe(false)
-  expect(JSON.parse(recordedText(recorded))).toEqual({ ok: true, changed: true })
+  const context = { bridge, admission: createCallAdmission() }
+  const recorded = await bridgeCall(context, BRIDGE_FACTS_CALL, { model: "sonnet", effort: "high" })
+  expect(recorded).toEqual({ ok: true, changed: true })
   expect(facts.current()).toEqual({ model: "sonnet", effort: "high" })
 
-  const refused = await routeCall(bridge, session, {
-    name: BRIDGE_FACTS_TOOL,
-    args: { model: "opus", effort: "low", token: "wrong-token" },
-    cancel: signal(),
+  const refused = await bridgeCall(context, BRIDGE_FACTS_CALL, {
+    model: "opus",
+    effort: "low",
+    token: BRIDGE_TEST_TOKEN,
   })
-  expect(refused.isError).toBe(true)
+  expect(refused).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: FACTS_INVALID_MESSAGE,
+  })
   expect(facts.current()).toEqual({ model: "sonnet", effort: "high" })
 })
 
@@ -162,9 +153,9 @@ async function startWiredEngine(wiring: {
   readonly queue: ReturnType<typeof eventQueue>
   readonly roles: ReturnType<typeof supervisorOver>
   readonly sessionId?: string
-  readonly credentialPath?: string
+  readonly endpointDirectory?: string
 }): Promise<{ readonly api: SessionApi; readonly lifecycle: EngineLifecycle }> {
-  const { root, events, queue, roles, sessionId, credentialPath } = wiring
+  const { root, events, queue, roles, sessionId, endpointDirectory } = wiring
   let parts: ClaudeHostParts | undefined
   const lifecycle = await within(
     withStateHome("claude-role-wiring-", () =>
@@ -177,7 +168,7 @@ async function startWiredEngine(wiring: {
         createRoleBridge: () => fakeBridge(events),
         roles,
         roleStateRoot: join(root, "roles"),
-        credentialPath,
+        endpointDirectory,
       }),
     ),
     WAIT_LABEL,
@@ -200,9 +191,4 @@ async function createPromptableRole(api: SessionApi, root: string): Promise<{ id
   })
   await api.environment?.({ [SESSION_ID_FIELD]: created.id, variables: {}, checkout: root })
   return created
-}
-
-/** The text of a router result's single content entry. */
-function recordedText(result: { readonly content: readonly { readonly text: string }[] }): string {
-  return result.content[0]?.text ?? ""
 }

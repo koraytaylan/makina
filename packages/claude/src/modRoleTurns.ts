@@ -17,10 +17,10 @@ import {
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
-import { BRIDGE_RETRY_BACKOFF_MS, BRIDGE_ROLE_EVENT_TOOL } from "./bridgeProtocol.ts"
-import { parseHostRoleEventResult, parseToolPayload } from "./bridgeReplies.ts"
+import { BRIDGE_RETRY_BACKOFF_MS, BRIDGE_ROLE_EVENT_CALL } from "./bridgeProtocol.ts"
+import { parseHostRoleEventResult } from "./bridgeReplies.ts"
 import type { ModMessage, ModTurnComplete } from "./modRoleTypes.js"
-import { callBridgeTool, logDebug, readBridgeToken, sleepFor, toastText } from "./modSupport.ts"
+import { callEngine, logDebug, sleepFor, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { HANDBACK_TOOL } from "./roleWire.ts"
 import { MAX_ROLE_REASON_CHARACTERS } from "./roleWireAnswers.ts"
@@ -157,9 +157,9 @@ function postRoleEvent(
   return repeatSequentially(async () => {
     attempts += 1
     try {
-      const token = await readBridgeToken($)
-      const raw = await callBridgeTool($, BRIDGE_ROLE_EVENT_TOOL, { event, token })
-      const result = parseHostRoleEventResult(parseToolPayload(raw))
+      const result = parseHostRoleEventResult(
+        await callEngine($, BRIDGE_ROLE_EVENT_CALL, { event }),
+      )
       if (result.ok || result.reason === "invalid-arguments") {
         return
       }

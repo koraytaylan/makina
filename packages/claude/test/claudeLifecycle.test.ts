@@ -1,17 +1,23 @@
 import { expect, test } from "bun:test"
+import { noop } from "@makina/core/noop.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { within } from "@makina/core/test/timing.ts"
 import type { BridgeProducer } from "../src/bridgeQueue.ts"
 import { createClaudeHost } from "../src/host.ts"
-import { type ClaudeServerDeps, startClaudeServer } from "../src/lifecycle.ts"
-import { settleTo } from "./claudeBridgeQueueHarness.ts"
+import {
+  type ClaudeServerDeps,
+  redrawingStageListener,
+  startClaudeServer,
+} from "../src/lifecycle.ts"
+import { newQueue, queuedCount, settleTo } from "./claudeBridgeQueueHarness.ts"
 import {
   coreHost,
   engineConfig,
   failingDisposeHost,
   fakeQueue,
   projectDirectory,
+  serveToUnload,
   serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
@@ -19,6 +25,9 @@ import { framedInput, SESSION_ID, signal } from "./claudeMcpHarness.ts"
 
 /** Words a host name appears under; the direct host's plan description must carry none of them. */
 const HOST_WORDING = /opencode|code mode/iu
+
+/** What an unload records, in order, over the fixtures' host and queue. */
+const UNLOAD_EVENTS = ["sessions.dispose:start", "sessions.dispose:end", "queue.close"]
 
 /** Starts the Claude lifecycle on the fake queue with the test's host and serve, bounded by `label`. */
 function startLifecycle(
@@ -53,13 +62,13 @@ test("unload disposes sessions before the bridge queue closes, after the abort",
     WAIT_LABEL,
   )
   const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  const running = serveToUnload(lifecycle, framedInput([]), noop, controller.signal)
   controller.abort()
-  await within(running, "run after abort")
-  expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
+  await within(running, "unload after abort")
+  expect(events).toEqual(UNLOAD_EVENTS)
 })
 
-test("a run that starts with an aborted signal unloads at once and resolves", async () => {
+test("a connection that starts with an aborted signal ends at once and leaves the engine loaded", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
   const lifecycle = await startLifecycle(
@@ -72,14 +81,13 @@ test("a run that starts with an aborted signal unloads at once and resolves", as
   )
   const aborted = new AbortController()
   aborted.abort()
-  await within(
-    lifecycle.run(framedInput([]), () => undefined, aborted.signal),
-    "aborted run",
-  )
-  expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
+  await within(lifecycle.serve(framedInput([]), noop, aborted.signal), "aborted connection")
+  expect(events).toEqual([])
+  await within(lifecycle.unload(), WAIT_LABEL)
+  expect(events).toEqual(UNLOAD_EVENTS)
 })
 
-test("a failed reply write unloads once, aborts the run and rethrows the write failure", async () => {
+test("a failed reply write aborts its connection and rethrows the write failure, the engine stays loaded, and unloads once", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
   const lifecycle = await startLifecycle(
@@ -95,21 +103,22 @@ test("a failed reply write unloads once, aborts the run and rethrows the write f
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
-    lifecycle.run(
+    lifecycle.serve(
       framedInput([]),
       () => {
         throw new Error("EPIPE")
       },
       signal(),
     ),
-    "run with a failed write",
+    "connection with a failed write",
   )
   expect((error as Error).message).toBe("the Claude Code server could not send an answer: EPIPE")
-  expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
-  expect(events).toContain("queue.close")
+  expect(events).toEqual([])
+  await within(Promise.all([lifecycle.unload(), lifecycle.unload()]), WAIT_LABEL)
+  expect(events).toEqual(UNLOAD_EVENTS)
 })
 
-test("an asynchronous write failure reported to the writer unloads once and rethrows it", async () => {
+test("an asynchronous write failure reported to the writer aborts its connection and is rethrown, the engine stays loaded, and unloads once", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
   const lifecycle = await startLifecycle(
@@ -125,21 +134,22 @@ test("an asynchronous write failure reported to the writer unloads once and reth
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
-    lifecycle.run(
+    lifecycle.serve(
       framedInput([]),
       (_line, onFailure) => {
         queueMicrotask(() => onFailure(new Error("EPIPE")))
       },
       signal(),
     ),
-    "run with an asynchronous write failure",
+    "connection with an asynchronous write failure",
   )
   expect((error as Error).message).toBe("the Claude Code server could not send an answer: EPIPE")
-  expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
-  expect(events).toContain("queue.close")
+  expect(events).toEqual([])
+  await within(Promise.all([lifecycle.unload(), lifecycle.unload()]), WAIT_LABEL)
+  expect(events).toEqual(UNLOAD_EVENTS)
 })
 
-test("a failing run keeps its own error when the cleanup also fails", async () => {
+test("a failing connection rejects with its own error and unloads nothing; the unload after it reports its own failure and still closes the queue", async () => {
   const boom = new Error("run exploded")
   const events: string[] = []
   const { queue } = fakeQueue(events)
@@ -151,17 +161,19 @@ test("a failing run keeps its own error when the cleanup also fails", async () =
     },
     WAIT_LABEL,
   )
-  const error = await labelledRejectionOf(
-    lifecycle.run(framedInput([]), () => undefined, new AbortController().signal),
-    "failing run",
+  const served = await labelledRejectionOf(
+    lifecycle.serve(framedInput([]), noop, new AbortController().signal),
+    "failing connection",
   )
-  expect(error).toBeInstanceOf(AggregateError)
-  expect((error as AggregateError).cause).toBe(boom)
-  expect((error as AggregateError).message).toBe("run exploded")
+  expect(served).toBe(boom)
+  expect(events).not.toContain("queue.close")
+  const unloaded = await labelledRejectionOf(lifecycle.unload(), "failing unload")
+  expect(unloaded).toBeInstanceOf(AggregateError)
+  expect((unloaded as Error).message).toContain("session cleanup failed")
   expect(events).toContain("queue.close")
 })
 
-test("a cleanup failure after a clean serve is reported and the queue still closes", async () => {
+test("an unload failure after a clean connection is reported and the queue still closes", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
   const lifecycle = await startLifecycle(
@@ -173,8 +185,8 @@ test("a cleanup failure after a clean serve is reported and the queue still clos
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
-    lifecycle.run(framedInput([]), () => undefined, new AbortController().signal),
-    "clean run with failing cleanup",
+    serveToUnload(lifecycle, framedInput([])),
+    "clean connection with a failing unload",
   )
   expect(error).toBeInstanceOf(AggregateError)
   expect((error as Error).message).toContain("transcript store busy")
@@ -210,4 +222,21 @@ test("the makina_plan tool description on the direct host names no host", async 
   } finally {
     await unload()
   }
+})
+
+test("a task stage reaches the host's own listener first, then asks the mod to redraw; a closed queue's refusal is no error", async () => {
+  const { queue, calls } = fakeQueue()
+  const stage = { root: "/repo", plan: "0001-plan", task: "widget", stage: "gate", at: 1 }
+  const heard: string[] = []
+  redrawingStageListener((event) => {
+    heard.push(`${event.task}:${event.stage}:${calls.length}`)
+  }, queue)(stage)
+  expect(heard).toEqual(["widget:gate:0"])
+  expect(calls).toEqual(["enqueue:ui.refresh"])
+  redrawingStageListener(undefined, queue)(stage)
+  expect(calls).toEqual(["enqueue:ui.refresh", "enqueue:ui.refresh"])
+  const closed = newQueue()
+  await closed.close()
+  redrawingStageListener(undefined, closed)(stage)
+  expect(queuedCount()).toBe(0)
 })

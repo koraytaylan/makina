@@ -1,20 +1,16 @@
 import { afterEach, expect, test } from "bun:test"
-import { within } from "@makina/core/test/timing.ts"
 import { isQueueId } from "../src/bridgeGuards.ts"
-import { BRIDGE_POLL_WAIT_MS, MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
+import { MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
 import { type BridgeProducer, createBridgeQueue, type EnqueueResult } from "../src/bridgeQueue.ts"
 import type { HostRequestPayload } from "../src/bridgeRequests.ts"
 import {
-  AWAIT_MS,
   closeQueues,
   created,
   queueClosed,
   queuedCount,
-  UNCANCELLED,
+  recordingSubscriber,
 } from "./claudeBridgeQueueHarness.ts"
 
-/** Loop identity the held polls use. */
-const LOOP = "producer-loop"
 /** Refusal text of a payload that is not a known request kind. */
 const UNKNOWN_KIND_MESSAGE = "host request payload is not a known request kind"
 /** Refusal text of a closed queue. */
@@ -42,16 +38,13 @@ function acceptedId(result: EnqueueResult): string {
   return result.id
 }
 
-test("enqueue: a queued notice is delivered by the held poll at once, under its id", async () => {
+test("enqueue: a queued notice is pushed to the attached subscriber at once, under its id", () => {
   const queue = openProducer()
-  const held = queue.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }, UNCANCELLED)
+  const { pushed, ends, subscriber } = recordingSubscriber()
+  queue.subscribe(subscriber)
   const id = acceptedId(queue.enqueue(notice("ready")))
-  const answer = await within(held, "held poll", AWAIT_MS)
-  expect(answer).toEqual({
-    ok: true,
-    items: [{ id, payload: { kind: "notice", text: "ready" } }],
-    closed: false,
-  })
+  expect(pushed).toEqual([{ id, payload: { kind: "notice", text: "ready" } }])
+  expect(ends).toEqual([])
 })
 
 test("enqueue: a ui.refresh still unacked coalesces into its id, and a refresh after its ack queues again", () => {

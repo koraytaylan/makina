@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL, BRIDGE_TOOL_NAMES } from "../src/bridgeProtocol.ts"
+import { BRIDGE_CALL_NAMES, BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
 import { createRoleBridge, ROLE_HTTP_STATUS } from "../src/roleBridge.ts"
 import {
   CONTEXT_WINDOW_SUFFIX,
@@ -13,9 +13,9 @@ import {
   createMainSessionFacts,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
-  UNAUTHORIZED_MESSAGE,
 } from "../src/roleRegistry.ts"
 import { AWAIT_MS } from "./claudeBridgeQueueHarness.ts"
+import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import {
   advertisedNames,
   closeBridges,
@@ -85,8 +85,7 @@ test("a registration whose tools are at fault is refused, and stores nothing", (
   const offered = (tools: string[]) => () =>
     bridge.register({ sessionId: crypto.randomUUID(), tools, invoke })
   const cases: [string, () => unknown][] = [
-    [`bridge tool ${BRIDGE_POLL_TOOL} cannot be offered to a role`, offered([BRIDGE_POLL_TOOL])],
-    [`bridge tool ${BRIDGE_FACTS_TOOL} cannot be offered to a role`, offered([BRIDGE_FACTS_TOOL])],
+    [`bridge tool ${BRIDGE_HELLO_TOOL} cannot be offered to a role`, offered([BRIDGE_HELLO_TOOL])],
     ["role tool task is already registered", offered(["task", "task"])],
     ["refused: role tool nowhere is not an installed tool", offered(["nowhere"])],
   ]
@@ -137,66 +136,51 @@ test("a closed bridge refuses every connection", async () => {
   ).rejects.toThrow()
 })
 
-/** Arguments of a host_facts call for the facts tests, with overrides for the field under test. */
-function factsArgs(token: string, overrides: Record<string, unknown> = {}) {
-  return { model: `claude-opus-5-5${CONTEXT_WINDOW_SUFFIX}`, effort: "high", token, ...overrides }
-}
-
-const FACTS_TOKEN = "facts-token-value"
 const FACTS_MODEL = `claude-opus-5-5${CONTEXT_WINDOW_SUFFIX}`
 
-test("a host_facts call without the bridge token is unauthorized, and the store keeps its facts", () => {
-  const store = createMainSessionFacts()
-  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: true })
-  const refusal = {
-    ok: false as const,
-    reason: "unauthorized" as const,
-    message: UNAUTHORIZED_MESSAGE,
-  }
-  expect(store.record(factsArgs("other", { effort: "low" }), FACTS_TOKEN)).toEqual(refusal)
-  expect(store.record({ model: "opus", effort: "low" }, FACTS_TOKEN)).toEqual(refusal)
-  for (const given of [null, "facts", ["token"]]) {
-    expect(store.record(given, FACTS_TOKEN)).toEqual(refusal)
-  }
-  expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
-})
+/** The body of a host_facts call for the facts tests, with overrides for the field under test. */
+function factsBody(overrides: Record<string, unknown> = {}) {
+  return { model: FACTS_MODEL, effort: "high", ...overrides }
+}
 
-test("the facts invalid-arguments refusal names the three exact fields and no internal bridge tool", () => {
+test("the facts invalid-arguments refusal names the two exact fields and no bridge tool or call", () => {
   expect(FACTS_INVALID_MESSAGE).toBe(
-    `facts request must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`,
+    `facts request must be exactly model and effort, each text of 1 to ${MAX_FACT_LENGTH} characters`,
   )
-  expect(BRIDGE_TOOL_NAMES.filter((name) => FACTS_INVALID_MESSAGE.includes(name))).toEqual([])
+  const names = [BRIDGE_HELLO_TOOL, ...BRIDGE_CALL_NAMES]
+  expect(names.filter((name) => FACTS_INVALID_MESSAGE.includes(name))).toEqual([])
 })
 
-test("host_facts arguments that are not exactly the two bounded facts are invalid, and the store keeps its facts", () => {
+test("a host_facts body that is not exactly the two bounded facts is invalid, and the store keeps its facts", () => {
   const store = createMainSessionFacts()
-  store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)
+  store.record(factsBody())
   const refusal = {
     ok: false as const,
     reason: "invalid-arguments" as const,
     message: FACTS_INVALID_MESSAGE,
   }
   const refused = [
-    factsArgs(FACTS_TOKEN, { extra: 1 }),
-    { model: "opus", token: FACTS_TOKEN },
-    factsArgs(FACTS_TOKEN, { model: "" }),
-    factsArgs(FACTS_TOKEN, { effort: 7 }),
-    factsArgs(FACTS_TOKEN, { effort: "e".repeat(MAX_FACT_LENGTH + 1) }),
+    factsBody({ extra: 1 }),
+    factsBody({ token: BRIDGE_TEST_TOKEN }),
+    { model: "opus" },
+    factsBody({ model: "" }),
+    factsBody({ effort: 7 }),
+    factsBody({ effort: "e".repeat(MAX_FACT_LENGTH + 1) }),
+    null,
+    "facts",
+    [FACTS_MODEL, "high"],
   ]
-  for (const args of refused) {
-    expect(store.record(args, FACTS_TOKEN)).toEqual(refusal)
+  for (const body of refused) {
+    expect(store.record(body)).toEqual(refusal)
   }
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
 })
 
 test("an accepted host_facts call reports whether the facts changed, and current returns a copy", () => {
   const store = createMainSessionFacts()
-  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: true })
-  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: false })
-  expect(store.record(factsArgs(FACTS_TOKEN, { effort: "max" }), FACTS_TOKEN)).toEqual({
-    ok: true,
-    changed: true,
-  })
+  expect(store.record(factsBody())).toEqual({ ok: true, changed: true })
+  expect(store.record(factsBody())).toEqual({ ok: true, changed: false })
+  expect(store.record(factsBody({ effort: "max" }))).toEqual({ ok: true, changed: true })
   const copy: { model?: string; effort?: string } = store.current()
   copy.effort = "tampered"
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "max" })

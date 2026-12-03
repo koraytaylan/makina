@@ -1,13 +1,15 @@
 /**
- * Makina's Claude Code mod. It denies model-origin calls to the bridge tools, posts the main
- * loop's model and effort to the engine on each turn step and before each command run, and runs
- * the makina slash commands in the engine through host_command. The mod holds no poll loop, so the
- * engine's queued requests are not delivered to Claude's surface. The pane and the band are drawn
- * on demand, and no status is pinned under the prompt. This module is loaded by Claude's own
- * loader, so it imports only relative modules and type declarations; the hooks it registers live
- * in the modules beside it.
+ * Makina's Claude Code mod. It denies model-origin calls to the tool that says where the engine
+ * server listens, posts the main loop's model and effort to the engine on each turn step and before
+ * each command run, runs the makina slash commands in the engine, and attaches the main chat to the
+ * engine server's request stream, on which the server pushes what it has for Claude's surface. The
+ * mod asks the server for nothing on a timer: the pane and the band are drawn when the server says
+ * there is something new, and no status is pinned under the prompt. This module is loaded by
+ * Claude's own loader, so it imports only relative modules and type declarations; the hooks it
+ * registers live in the modules beside it.
  */
 
+import { type Attachment, ensureAttached } from "./modAttach.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
 import { registerDashboardPane } from "./modPaneRender.ts"
@@ -30,8 +32,14 @@ export const register: Register = (on) => {
   registerProgressBand(on)
   registerRoleHooks(on, unload.signal)
   let started = false
+  const attachment: Attachment = { running: false }
   // Commands start no turn of their own; the main loop's turn id is the one /makina-stop aborts.
-  const session: MainSession = { interactive: false, turnId: undefined }
+  const session: MainSession = {
+    interactive: false,
+    turnId: undefined,
+    attachment,
+    ending: unload.signal,
+  }
   on("session.start", async ($, e, next) => {
     if (!started) {
       started = true
@@ -40,6 +48,7 @@ export const register: Register = (on) => {
         // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
         $.ui.status(undefined)
         registerCommands($)
+        ensureAttached($, attachment, unload.signal)
       }
     }
     return next(e)

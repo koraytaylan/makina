@@ -1,7 +1,7 @@
 /**
- * Admission of tool calls by lane. A call over its lane's limit is refused at once rather than
- * queued, so the stdio reader is never held back by in-flight work and a bridge reply always
- * gets through while core calls run.
+ * Admission of calls by lane. A call over its lane's limit is refused at once rather than queued,
+ * so reading a connection is never held back by in-flight work and the mod's bridge calls always
+ * get through while core calls run.
  */
 
 import {
@@ -10,23 +10,20 @@ import {
 } from "@makina/core/externalKeys.ts"
 import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
-import { isBridgeToolName } from "./bridgeGuards.ts"
-import { BRIDGE_POLL_TOOL } from "./bridgeProtocol.ts"
+import { isBridgeCallName } from "./bridgeGuards.ts"
+import { BRIDGE_HELLO_TOOL } from "./bridgeProtocol.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
 
 /** Core tool calls one engine runs at once; the next core call is refused until one settles. */
 const MAX_CORE_CALLS_IN_FLIGHT = 8
 
-/** host_poll calls held at once; each waits out its bounded poll window. */
-const MAX_POLL_CALLS_IN_FLIGHT = 4
-
-/** Bridge calls other than host_poll at once; this bounds only a runaway caller. */
+/** The mod's bridge calls at once; this bounds only a runaway caller. */
 const MAX_BRIDGE_CALLS_IN_FLIGHT = 64
 
 /** A decimal subagent ceiling, as the host's own variable spells it. */
 const SUBAGENT_CEILING_PATTERN = /^[1-9][0-9]*$/u
 
-type CallLane = "core" | "poll" | "bridge" | "role"
+type CallLane = "core" | "bridge" | "role"
 
 /**
  * The host's concurrent subagent ceiling: its own variable, which moves it either way, or its default. A value the
@@ -48,10 +45,7 @@ function laneOf(name: string, args: unknown): CallLane {
   if (isPlainRecord(args) && Object.hasOwn(args, MAKINA_ROLE_CREDENTIAL_KEY)) {
     return "role"
   }
-  if (name === BRIDGE_POLL_TOOL) {
-    return "poll"
-  }
-  if (isBridgeToolName(name)) {
+  if (name === BRIDGE_HELLO_TOOL || isBridgeCallName(name)) {
     return "bridge"
   }
   return "core"
@@ -66,13 +60,12 @@ interface CallAdmission {
 }
 
 /**
- * Creates one admission state; each engine process creates its own. The role lane holds one call per subagent the
+ * Creates one admission state; each engine creates its own, shared by every connection it serves. The role lane holds one call per subagent the
  * host may run at once, and the bridge lane keeps quick bridge calls from queueing behind core work.
  */
 function createCallAdmission(roleCalls: number = subagentCeiling()): CallAdmission {
   const limits: Readonly<Record<CallLane, number>> = {
     core: MAX_CORE_CALLS_IN_FLIGHT,
-    poll: MAX_POLL_CALLS_IN_FLIGHT,
     bridge: MAX_BRIDGE_CALLS_IN_FLIGHT,
     role: roleCalls,
   }
@@ -101,6 +94,5 @@ export {
   createCallAdmission,
   MAX_BRIDGE_CALLS_IN_FLIGHT,
   MAX_CORE_CALLS_IN_FLIGHT,
-  MAX_POLL_CALLS_IN_FLIGHT,
   subagentCeiling,
 }

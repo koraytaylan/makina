@@ -6,7 +6,6 @@
  */
 
 import { asRefusal } from "@makina/core/errorMessage.ts"
-import { forgetOldestSettled } from "./bridgePoll.ts"
 import { bridgeRefusal, type HostRoleEventResult } from "./bridgeProtocol.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import type { RoleRequestPayload } from "./roleWire.ts"
@@ -19,6 +18,7 @@ import {
   type RoleWireEvent,
   type TurnEndReason,
 } from "./roleWireEvents.ts"
+import { forgetOldestSettled } from "./settledIds.ts"
 
 /** Replies one channel joins at once; past it the oldest is dropped, which its turn end then reports as a gap. */
 const MAX_OPEN_ROLE_REPLIES = 64

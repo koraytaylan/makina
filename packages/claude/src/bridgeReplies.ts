@@ -1,33 +1,30 @@
 /**
- * Parsers of the bridge's tool results as the mod receives them: each validates an MCP result's
- * shape and throws on anything it does not recognize, so the loop never acts on a malformed reply.
+ * Parsers of what the engine server answers the mod: each validates a result's shape and throws on
+ * anything it does not recognize, so the mod never acts on a malformed answer.
  */
 
 import { parseJsonText } from "../../core/src/jsonSpans.ts"
 import { isPlainRecord } from "../../core/src/record.ts"
-import { isBridgeJson } from "./bridgeGuards.ts"
-import { pollAnswer } from "./bridgePoll.ts"
+import { isBoundedNonEmptyString, isBridgeJson, isQueueId } from "./bridgeGuards.ts"
 import {
-  BRIDGE_INSTANCE_PATTERN,
   BRIDGE_REFUSAL_REASONS,
   type BridgeRefusal,
   bridgeRefusal,
   type HostCommandResult,
-  type HostPollResult,
+  type HostHelloResult,
   type HostReplyResult,
   type HostRequest,
   type HostRoleEventResult,
+  MAX_ENGINE_PATH_CHARACTERS,
 } from "./bridgeProtocol.ts"
 
 /** What an unreadable result says in the transcript; the person never sees the tool name it came from. */
 const MALFORMED_REPLY_TEXT = "a result in an unexpected shape"
 
-/** Validates one queued request as host_poll delivers it. */
-function parseRequest(value: unknown): HostRequest {
-  if (!isPlainRecord(value) || typeof value.id !== "string") {
-    throw new TypeError("a request in an unexpected shape")
-  }
-  if (!isBridgeJson(value.payload)) {
+/** Validates one request the engine server pushed, as one line of the attach process's output holds it. */
+function parsePushedRequest(line: string): HostRequest {
+  const value = parseJsonText(line)
+  if (!(isPlainRecord(value) && isQueueId(value.id) && isBridgeJson(value.payload))) {
     throw new TypeError("a request in an unexpected shape")
   }
   return { id: value.id, payload: value.payload }
@@ -56,23 +53,6 @@ function parseBridgeEnvelope(
     return { refusal: parseRefusal(value) }
   }
   return { success: value }
-}
-
-/** Validates host_poll's raw result; throws on any shape it does not recognize. */
-function parseHostPollResult(value: unknown): HostPollResult {
-  const envelope = parseBridgeEnvelope(value)
-  if ("refusal" in envelope) {
-    return envelope.refusal
-  }
-  const { success } = envelope
-  if (!Array.isArray(success.items) || typeof success.closed !== "boolean") {
-    throw new TypeError(MALFORMED_REPLY_TEXT)
-  }
-  if (success.superseded !== undefined && success.superseded !== true) {
-    throw new TypeError(MALFORMED_REPLY_TEXT)
-  }
-  const items = success.items.map(parseRequest)
-  return pollAnswer(items, success.closed, success.superseded === true)
 }
 
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */
@@ -125,28 +105,25 @@ function parseHostCommandResult(value: unknown): HostCommandResult {
   return { ok: true, text: success.text }
 }
 
+/** Whether a value is an absolute path short enough to be one host_hello answers. */
+function isEnginePath(value: unknown): value is string {
+  return isBoundedNonEmptyString(value, MAX_ENGINE_PATH_CHARACTERS) && value.startsWith("/")
+}
+
 /**
- * Validates host_hello's raw result down to the engine instance, which names a file the mod reads, so anything but
- * the exact instance shape throws rather than reach a path.
+ * Validates host_hello's raw result down to the two paths it answers. The mod reads one and sends
+ * requests over the other, so anything but two absolute paths throws rather than reach either.
  */
-function parseHostHelloInstance(value: unknown): string {
+function parseHostHelloResult(value: unknown): HostHelloResult {
   const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     throw new TypeError(envelope.refusal.message)
   }
-  const { instance } = envelope.success
-  if (typeof instance !== "string" || !BRIDGE_INSTANCE_PATTERN.test(instance)) {
+  const { socket, credential } = envelope.success
+  if (!(isEnginePath(socket) && isEnginePath(credential))) {
     throw new TypeError(MALFORMED_REPLY_TEXT)
   }
-  return instance
-}
-
-/**
- * Whether a raw result is the bridge's unauthorized refusal, read without throwing: the mod's credential then belongs
- * to another engine instance, so its cached instance is dropped.
- */
-function isUnauthorizedPayload(value: unknown): boolean {
-  return isPlainRecord(value) && value.ok === false && value.reason === "unauthorized"
+  return { ok: true, socket, credential }
 }
 
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
@@ -166,12 +143,11 @@ function parseToolPayload(result: unknown): unknown {
 }
 
 export {
-  isUnauthorizedPayload,
   parseHostCommandResult,
   parseHostFactsResult,
-  parseHostHelloInstance,
-  parseHostPollResult,
+  parseHostHelloResult,
   parseHostReplyResult,
   parseHostRoleEventResult,
+  parsePushedRequest,
   parseToolPayload,
 }

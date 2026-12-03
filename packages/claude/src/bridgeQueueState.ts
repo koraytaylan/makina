@@ -4,21 +4,23 @@
  * singleton. Items enter `unacked` only through the producer's enqueue in bridgeQueue.ts.
  */
 
-import { encodedByteLength } from "./bridgeGuards.ts"
-import { forgetOldestSettled } from "./bridgePoll.ts"
-import {
-  type BridgeJson,
-  type HostRequest,
-  MAX_POLL_BYTES,
-  MAX_POLL_ITEMS,
-  POLL_REPLY_ENVELOPE_BYTES,
-} from "./bridgeProtocol.ts"
-import type { HeldPoll } from "./bridgeQueuePoll.ts"
+import type { BridgeJson, HostRequest } from "./bridgeProtocol.ts"
+import { forgetOldestSettled } from "./settledIds.ts"
 
 /** A producer waiting for the payload the mod replies to one request with. */
 interface ReplyWaiter {
   readonly resolve: (payload: BridgeJson) => void
   readonly reject: (error: Error) => void
+}
+
+/** Why the queue stopped pushing to a subscriber: a newer one attached, or the queue closed. */
+type SubscriptionEnd = "superseded" | "closed"
+
+/** The attached mod's end of the queue: each request is pushed as it is queued, never asked for. */
+interface QueueSubscriber {
+  readonly push: (request: HostRequest) => void
+  /** Called once when the queue stops pushing to this subscriber on its own account. */
+  readonly end: (reason: SubscriptionEnd) => void
 }
 
 /** Process-wide queue state, registered once so a reloaded module reuses it. */
@@ -29,7 +31,8 @@ interface QueueState {
   readonly waiters: Map<string, ReplyWaiter>
   /** Ids acked recently, so a repeated reply reports already-acked. */
   readonly settled: Set<string>
-  held: HeldPoll | undefined
+  /** The one subscriber the queue pushes to; a newer one supersedes it. */
+  subscriber: QueueSubscriber | undefined
 }
 
 /** Builds an empty, open queue. */
@@ -39,31 +42,8 @@ function createState(): QueueState {
     unacked: new Map(),
     waiters: new Map(),
     settled: new Set(),
-    held: undefined,
+    subscriber: undefined,
   }
-}
-
-/**
- * The unacked requests one poll returns, in queue order, within MAX_POLL_ITEMS and the byte budget
- * left after the reply envelope; the rest stay queued for a later poll. A poll always returns at
- * least one item, so an oversized head cannot stall the queue.
- */
-function deliverQueued(state: QueueState): readonly HostRequest[] {
-  const budget = MAX_POLL_BYTES - POLL_REPLY_ENVELOPE_BYTES
-  const delivered: HostRequest[] = []
-  let bytes = 0
-  for (const request of state.unacked.values()) {
-    if (delivered.length === MAX_POLL_ITEMS) {
-      break
-    }
-    const size = encodedByteLength(request)
-    if (delivered.length > 0 && bytes + size > budget) {
-      break
-    }
-    bytes += size
-    delivered.push(request)
-  }
-  return delivered
 }
 
 /** Removes an acked item and records its id as settled; undefined when the id is not unacked. */
@@ -78,5 +58,5 @@ function detach(state: QueueState, id: string): HostRequest | undefined {
   return request
 }
 
-export type { QueueState, ReplyWaiter }
-export { createState, deliverQueued, detach }
+export type { QueueState, QueueSubscriber, ReplyWaiter, SubscriptionEnd }
+export { createState, detach }

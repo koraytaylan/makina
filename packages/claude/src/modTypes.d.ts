@@ -27,6 +27,7 @@ import type {
   ModToolCheck,
   ModTurnComplete,
 } from "./modRoleTypes.js"
+import type { ModHttp, ModMcp, ModProcess } from "./modServiceTypes.js"
 
 /** Events the mod hooks, keyed by name. */
 interface ModEvents {
@@ -100,10 +101,9 @@ interface ModTimer {
   cancel: () => void
 }
 
-/** Clock services: `after` schedules a callback once; `every` calls it each period until its timer is cancelled; `now` reads the time. */
+/** Clock services: `after` schedules a callback once; `now` reads the time. */
 interface ModClock {
   after: (ms: number, fn: () => void) => ModTimer
-  every: (ms: number, fn: () => void) => ModTimer
   now: () => Promise<number>
 }
 
@@ -111,20 +111,6 @@ interface ModClock {
 interface ModPlugin {
   readonly name: string
   readonly root: string
-}
-
-/**
- * MCP services: `call` invokes a tool on a plugin-shipped server and resolves with its MCP result;
- * `connect` resolves once a server the plugin's manifest lists has joined the session, or says why not.
- */
-interface ModMcp {
-  call: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
-  connect: (
-    server: string,
-  ) => Promise<
-    | { readonly isConnected: true; readonly server: string }
-    | { readonly isConnected: false; readonly reason: string; readonly message: string }
-  >
 }
 
 /** A node of the platform's render tree: an element the mod drew, or text. */
@@ -263,6 +249,8 @@ interface ModHookContext {
   readonly plugin: ModPlugin
   readonly clock: ModClock
   readonly mcp: ModMcp
+  readonly http: ModHttp
+  readonly process: ModProcess
   readonly ui: ModUi
   readonly fs: ModFs
   readonly prompt: ModPrompt

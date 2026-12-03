@@ -31,7 +31,7 @@ import type { RoleSupervisor } from "../src/roleProcesses.ts"
 import { notThisSession } from "../src/sessionErrors.ts"
 import { engineConfig, serveUntilAborted, WAIT_LABEL } from "./claudeLifecycleFixtures.ts"
 import { locatingRecordingHost } from "./claudeLocatingHost.ts"
-import { framedInput, SESSION_ID } from "./claudeMcpHarness.ts"
+import { SESSION_ID } from "./claudeMcpHarness.ts"
 import {
   eventQueue,
   fakeRoles,
@@ -113,7 +113,7 @@ function roleDriver(enabled: boolean): RoleSupervisor | undefined {
   return supervisorOver(fakeRoles().create)
 }
 
-/** A load over `root` with the given host, stopped once `ready` holds or after its budget. */
+/** A load over `root` with the given host, unloaded once `ready` holds or after its budget. */
 async function loadedOver(
   root: string,
   createHost: CreateClaudeHost,
@@ -128,11 +128,8 @@ async function loadedOver(
     }),
     WAIT_LABEL,
   )
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
   await pollUntil(ready, POLL)
-  controller.abort()
-  await within(running, LABEL)
+  await within(lifecycle.unload(), LABEL)
 }
 
 test("a failed run this session owns is adopted on load when the engine has a role driver", async () => {
@@ -211,11 +208,8 @@ test("a saved run whose invoking session is unreadable reports its skipped resum
     }),
     WAIT_LABEL,
   )
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
   await pollUntil(() => prompts.length > 0, POLL)
-  controller.abort()
-  await within(running, LABEL)
+  await within(lifecycle.unload(), LABEL)
   expect(refused).toEqual([])
   expect(prompts).toHaveLength(1)
   expect(prompts[0]).toContain(`Makina did not auto-resume ${planDirPath(root, slug)}`)

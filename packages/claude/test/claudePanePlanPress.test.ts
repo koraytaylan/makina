@@ -5,7 +5,7 @@ import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_COMMAND_TOOL, BRIDGE_FACTS_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL, BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import {
   CANCEL_LABEL,
@@ -22,12 +22,12 @@ import { captureMod } from "./claudeBridgeHarness.ts"
 import {
   drawPane,
   forgetPaneHolder,
-  mcpText,
   paneContext,
   paneReplies,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
-import { answeringHello, POLL_ATTEMPTS, POLL_INTERVAL_MS, toolResult } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   answerDialog,
   DISMISSED,
@@ -50,7 +50,7 @@ beforeEach(() => {
 })
 
 /** One engine call the press made: a facts post, or a command with its arguments. */
-interface EngineCall {
+interface PressCall {
   readonly tool: string
   readonly name?: unknown
   readonly args?: unknown
@@ -68,20 +68,20 @@ async function pressHarness(
   const hooks = captureMod()
   const { ctx, transcript } = paneContext()
   const toasts: string[] = []
-  const calls: EngineCall[] = []
+  const calls: PressCall[] = []
   let invalidations = 0
   const replies = paneReplies(dashboardPaneModel([planFixture(plan)]))
-  ctx.mcp.call = answeringHello((_server, tool, args) => {
-    if (tool === BRIDGE_FACTS_TOOL) {
-      calls.push({ tool, args })
-      return Promise.resolve(toolResult({ ok: true, changed: true }))
+  ctx.http.fetch = fakeEngine(({ name, body }) => {
+    if (name === BRIDGE_FACTS_CALL) {
+      calls.push({ tool: name, args: body })
+      return { ok: true, changed: true }
     }
-    calls.push({ tool, name: args.name, args: args.args })
-    if (args.name === MOD_REQUEST_COMMAND_NAME) {
-      return Promise.resolve(mcpText(replies[String(args.args)]))
+    calls.push({ tool: name, name: body.name, args: body.args })
+    if (body.name === MOD_REQUEST_COMMAND_NAME) {
+      return replies[String(body.args)]
     }
-    return Promise.resolve(toolResult(reply))
-  })
+    return reply
+  }).services.http.fetch
   ctx.ui.resolve = () => RECORDING_PRESSABLE_ELEMENTS
   ctx.ui.toast = (text) => {
     toasts.push(text)
@@ -101,9 +101,9 @@ async function pressHarness(
 }
 
 /** The commands the engine was asked to run, apart from the pane's own reads. */
-function commandRuns(calls: readonly EngineCall[]) {
+function commandRuns(calls: readonly PressCall[]) {
   return calls.filter(
-    (call) => call.tool === BRIDGE_COMMAND_TOOL && call.name !== MOD_REQUEST_COMMAND_NAME,
+    (call) => call.tool === BRIDGE_COMMAND_CALL && call.name !== MOD_REQUEST_COMMAND_NAME,
   )
 }
 
@@ -119,13 +119,13 @@ test("a confirmed start posts the session's facts, runs the typed implement with
     },
   ])
   expect(h.calls.map((call) => call.tool)).toEqual([
-    BRIDGE_FACTS_TOOL,
-    BRIDGE_COMMAND_TOOL,
-    BRIDGE_COMMAND_TOOL,
+    BRIDGE_FACTS_CALL,
+    BRIDGE_COMMAND_CALL,
+    BRIDGE_COMMAND_CALL,
   ])
   expect(h.calls[0]?.args).toMatchObject({ model: "sonnet", effort: EFFORT })
   expect(commandRuns(h.calls)).toEqual([
-    { tool: BRIDGE_COMMAND_TOOL, name: IMPLEMENT_COMMAND_NAME, args: SLUG },
+    { tool: BRIDGE_COMMAND_CALL, name: IMPLEMENT_COMMAND_NAME, args: SLUG },
   ])
   expect(h.calls.at(-1)?.name).toBe(MOD_REQUEST_COMMAND_NAME)
   expect(h.toasts).toEqual([STARTED])
@@ -138,7 +138,7 @@ test("a confirmed resume runs implement and a confirmed stop runs the typed stop
   expect(await pollUntil(() => resumed.invalidations() > 0, POLL)).toBe(true)
   expect(resumed.asked[0]?.question).toBe(`Resume implementing ${SLUG}?`)
   expect(commandRuns(resumed.calls)).toEqual([
-    { tool: BRIDGE_COMMAND_TOOL, name: IMPLEMENT_COMMAND_NAME, args: SLUG },
+    { tool: BRIDGE_COMMAND_CALL, name: IMPLEMENT_COMMAND_NAME, args: SLUG },
   ])
   const stopped = await pressHarness({ execution: "running" }, [STOP_PLAN_CONFIRM_LABEL])
   await stopped.press(`plan-${SLUG}-stop`)
@@ -149,7 +149,7 @@ test("a confirmed resume runs implement and a confirmed stop runs the typed stop
     header: PANE_TITLE,
   })
   expect(commandRuns(stopped.calls)).toEqual([
-    { tool: BRIDGE_COMMAND_TOOL, name: STOP_PLAN_COMMAND_TEXT.name, args: SLUG },
+    { tool: BRIDGE_COMMAND_CALL, name: STOP_PLAN_COMMAND_TEXT.name, args: SLUG },
   ])
 })
 

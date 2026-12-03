@@ -4,7 +4,7 @@ import type { DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TaskStatus } from "@makina/core/types.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import {
   commandLabel,
   MOD_REQUEST_COMMAND_NAME,
@@ -29,11 +29,11 @@ import {
   descendingPlans,
   drawPane,
   forgetPaneHolder,
-  mcpText,
   paneContext,
   paneReplies,
 } from "./claudeDashboardPaneFixtures.ts"
-import { answeringHello, POLL_ATTEMPTS, POLL_INTERVAL_MS, toolResult } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   answerDialog,
   DISMISSED,
@@ -125,15 +125,15 @@ async function pressHarness(answers: readonly (string | null)[]) {
   const runs: unknown[] = []
   let invalidations = 0
   const replies = paneReplies(paneWith([FAILED]))
-  ctx.mcp.call = answeringHello((_server, tool, args) => {
-    if (tool === BRIDGE_COMMAND_TOOL && args.name === MOD_REQUEST_COMMAND_NAME) {
-      return Promise.resolve(mcpText(replies[String(args.args)]))
+  ctx.http.fetch = fakeEngine(({ name, body }) => {
+    if (name === BRIDGE_COMMAND_CALL && body.name === MOD_REQUEST_COMMAND_NAME) {
+      return replies[String(body.args)]
     }
-    if (tool === BRIDGE_COMMAND_TOOL) {
-      runs.push({ name: args.name, args: args.args })
+    if (name === BRIDGE_COMMAND_CALL) {
+      runs.push({ name: body.name, args: body.args })
     }
-    return Promise.resolve(toolResult({ ok: true, text: RETRIED, changed: true }))
-  })
+    return { ok: true, text: RETRIED, changed: true }
+  }).services.http.fetch
   ctx.ui.resolve = () => RECORDING_PRESSABLE_ELEMENTS
   ctx.ui.toast = (text) => {
     toasts.push(text)

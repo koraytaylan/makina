@@ -8,7 +8,7 @@ import {
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { PANE_ID, PANE_TITLE } from "../src/paneModel.ts"
 import {
@@ -20,7 +20,7 @@ import {
   passThrough,
   repository,
 } from "./claudeBridgeHarness.ts"
-import { type Json, toolResult } from "./claudeMcpHarness.ts"
+import type { Json } from "./claudeMcpHarness.ts"
 import { RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 pinHermeticGitIdentity()
@@ -40,11 +40,11 @@ async function startSession(
 ) {
   const root = await repository(scratch)
   const engine = engineFor(engineBridge(root))
-  const fake = modContext(root, (tool, args) => {
-    if (tool === BRIDGE_COMMAND_TOOL && String(args.name) !== MOD_REQUEST_COMMAND_NAME) {
-      return Promise.resolve(toolResult(start()))
+  const fake = modContext(root, (name, body) => {
+    if (name === BRIDGE_COMMAND_CALL && String(body.name) !== MOD_REQUEST_COMMAND_NAME) {
+      return start()
     }
-    return engine(tool, args)
+    return engine(name, body)
   })
   const opened: unknown[] = []
   const transcript: string[] = []

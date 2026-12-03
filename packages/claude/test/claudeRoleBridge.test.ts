@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mapSequentially } from "@makina/core/sequential.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
-import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_CALL_NAMES, BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
 import type { McpToolCallResult } from "../src/contract.ts"
 import { JSON_RPC_ERRORS } from "../src/mcpMessages.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/mcpProtocol.ts"
@@ -71,7 +71,7 @@ test("a tool the role was not registered for is refused and never reaches the in
     sessionId,
     ...bridge.register({ sessionId, tools: ["task"], invoke: recordingRoleInvoker(calls) }),
   }
-  const refused = ["status", BRIDGE_POLL_TOOL, BRIDGE_FACTS_TOOL]
+  const refused = ["status", BRIDGE_HELLO_TOOL, ...BRIDGE_CALL_NAMES]
   const answers = await mapSequentially(refused, (name) => callTool(bridge, role, name, {}))
   expect(answers.map((answer) => answer.error)).toEqual(
     refused.map((name) => ({

@@ -2,10 +2,9 @@ import { expect, test } from "bun:test"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import type { MakinaTool } from "@makina/core/pluginContract.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { BRIDGE_POLL_TOOL } from "../src/bridgeProtocol.ts"
-import type { BridgeProducer } from "../src/bridgeQueue.ts"
-import { parseHostPollResult, parseToolPayload } from "../src/bridgeReplies.ts"
-import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/callAdmission.ts"
+import { BRIDGE_REPLY_CALL, bridgeRefusal } from "../src/bridgeProtocol.ts"
+import { parseHostReplyResult } from "../src/bridgeReplies.ts"
+import { MAX_BRIDGE_CALLS_IN_FLIGHT, MAX_CORE_CALLS_IN_FLIGHT } from "../src/callAdmission.ts"
 import { createEngineInstallations, engineHostParts } from "../src/host.ts"
 import { startClaudeServer } from "../src/lifecycle.ts"
 import { callCoreTool, LANE_FULL_MESSAGE } from "../src/toolRouter.ts"
@@ -14,9 +13,11 @@ import {
   fakeQueue,
   probeTool,
   projectDirectory,
+  serveToUnload,
+  serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { BRIDGE_TEST_TOKEN, framedInput, signal } from "./claudeMcpHarness.ts"
+import { framedInput, signal } from "./claudeMcpHarness.ts"
 
 test("a core call past its lane limit is refused at once, and the held calls still settle", async () => {
   const events: string[] = []
@@ -52,10 +53,7 @@ test("a core call past its lane limit is refused at once, and the held calls sti
     }),
     WAIT_LABEL,
   )
-  await within(
-    lifecycle.run(framedInput([]), () => undefined, signal()),
-    "lane run",
-  )
+  await within(serveToUnload(lifecycle, framedInput([])), "lane connection")
   expect(refused).toEqual({
     content: [
       {
@@ -71,43 +69,27 @@ test("a core call past its lane limit is refused at once, and the held calls sti
   }
 })
 
-test("a host_poll past its lane limit is refused in the bridge shape, so the mod retries it with backoff", async () => {
-  const { queue } = fakeQueue()
-  let release: () => void = () => undefined
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const gated: BridgeProducer = {
-    ...queue,
-    poll: async () => {
-      await gate
-      return { ok: true, items: [], closed: false }
-    },
-  }
-  const pollArgs = { token: BRIDGE_TEST_TOKEN, waitMs: 0, loopId: "lane-loop" }
-  let refused: unknown
-  let settled: unknown[] = []
+test("a bridge call past its lane limit is refused at once in the bridge shape the mod retries on, and the calls in flight still settle", async () => {
+  const { queue, calls } = fakeQueue()
   const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory(), "session-poll-lane"), gated, {
+    startClaudeServer(engineConfig(projectDirectory(), "session-bridge-lane"), queue, {
       createHost: (config) => engineHostParts(config, createEngineInstallations()),
-      serve: async (_input, _output, stop, router) => {
-        const held = Array.from({ length: MAX_POLL_CALLS_IN_FLIGHT }, () =>
-          router.call(BRIDGE_POLL_TOOL, pollArgs, stop),
-        )
-        refused = await router.call(BRIDGE_POLL_TOOL, pollArgs, stop)
-        release()
-        settled = await Promise.all(held)
-      },
+      serve: serveUntilAborted(),
     }),
     WAIT_LABEL,
   )
-  await within(
-    lifecycle.run(framedInput([]), () => undefined, signal()),
-    "poll lane run",
+  const reply = (sequence: number) =>
+    lifecycle.bridgeCall(BRIDGE_REPLY_CALL, { id: `0-${sequence}`, payload: null })
+  // Each call takes its slot as it is made and none settles before the next is made, so the last finds the lane full.
+  const held = Array.from({ length: MAX_BRIDGE_CALLS_IN_FLIGHT }, (_call, index) =>
+    reply(index + 1),
   )
-  const payload = parseToolPayload(refused)
-  expect(parseHostPollResult(payload)).toMatchObject({ ok: false, reason: "lane-full" })
-  expect(settled).toHaveLength(MAX_POLL_CALLS_IN_FLIGHT)
+  const refused = await within(reply(MAX_BRIDGE_CALLS_IN_FLIGHT + 1), "refused bridge call")
+  const settled = await within(Promise.all(held), "bridge calls in flight")
+  await within(lifecycle.unload(), WAIT_LABEL)
+  expect(parseHostReplyResult(refused)).toEqual(bridgeRefusal("lane-full", LANE_FULL_MESSAGE))
+  expect(settled.map((result) => result.ok)).toEqual(held.map(() => true))
+  expect(calls.filter((call) => call.startsWith("reply:"))).toHaveLength(MAX_BRIDGE_CALLS_IN_FLIGHT)
 })
 
 test("a core tool call with a session id runs the tool with that id and its signal", async () => {

@@ -1,10 +1,13 @@
 /** Bridge queue harness: seeded queue ids, bounds and the queues a suite creates and closes. */
 
 import { registryKey, reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import { BRIDGE_POLL_WAIT_MS, type BridgeJson, MAX_LOOP_ID_LENGTH } from "../src/bridgeProtocol.ts"
-import { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue } from "../src/bridgeQueue.ts"
-import { createState } from "../src/bridgeQueueState.ts"
-import type { BridgeQueue } from "../src/contract.ts"
+import type { BridgeJson, HostRequest } from "../src/bridgeProtocol.ts"
+import {
+  BRIDGE_QUEUE_REGISTRY_NAME,
+  type BridgeProducer,
+  createBridgeQueue,
+} from "../src/bridgeQueue.ts"
+import { createState, type SubscriptionEnd } from "../src/bridgeQueueState.ts"
 
 const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 const host = globalThis as typeof globalThis & Record<symbol, unknown>
@@ -16,29 +19,21 @@ function queueState() {
 
 /** Prefix of the queue ids the suite seeds, standing in for the id a producer would issue. */
 export const NONCE = "testnonce"
-export const LOOP = "loop"
 export const FIRST_ID = `${NONCE}-1`
 export const SECOND_ID = `${NONCE}-2`
 export const UNISSUED_ID = `${NONCE}-999`
-export const HELD = { waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }
-export const NOTHING = { ok: true as const, items: [], closed: false }
-/** A cancel signal no test aborts, for polls that are not cancelled. */
+/** A cancel signal no test aborts, for requests that are not cancelled. */
 export const UNCANCELLED = new AbortController().signal
-/** A hold that expires on its own, well under the suite's await bound. */
-export const SHORT_WAIT_MS = 10
 /** Bound on any promise the suite awaits, so a hung queue fails instead of stalling. */
 export const AWAIT_MS = 2000
 /** `"é"` is four UTF-8 bytes of JSON text. */
 export const QUOTED_E_ACUTE_BYTES = 4
 export const NULL_JSON_BYTES = 4
-export const FRACTIONAL_WAIT_MS = 1.5
 export const OVERSIZE_ID_LENGTH = 70
-export const OVERSIZE_LOOP_ID_LENGTH = MAX_LOOP_ID_LENGTH + 1
-export const OUT_OF_RANGE_WAIT_MS = BRIDGE_POLL_WAIT_MS + 1
 
-export const created: BridgeQueue[] = []
+export const created: BridgeProducer[] = []
 
-export function newQueue(): BridgeQueue {
+export function newQueue(): BridgeProducer {
   const queue = createBridgeQueue()
   created.push(queue)
   return queue
@@ -49,7 +44,25 @@ export function seedItem(id: string, payload: BridgeJson): void {
   queueState().unacked.set(id, { id, payload })
 }
 
-/** The number of requests the queue still holds unacked, read from its shared state without a poll. */
+/** A subscriber that records each request it is pushed and how its subscription was ended. */
+export function recordingSubscriber() {
+  const pushed: HostRequest[] = []
+  const ends: SubscriptionEnd[] = []
+  return {
+    pushed,
+    ends,
+    subscriber: {
+      push: (request: HostRequest) => {
+        pushed.push(request)
+      },
+      end: (reason: SubscriptionEnd) => {
+        ends.push(reason)
+      },
+    },
+  }
+}
+
+/** The number of requests the queue still holds unacked, read from its shared state. */
 export function queuedCount(): number {
   return queueState().unacked.size
 }

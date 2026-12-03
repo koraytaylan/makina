@@ -1,26 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { within } from "@makina/core/test/timing.ts"
-import { encodedByteLength } from "../src/bridgeGuards.ts"
-import {
-  MAX_PAYLOAD_BYTES,
-  MAX_POLL_BYTES,
-  MAX_POLL_ITEMS,
-  MAX_SETTLED_IDS,
-} from "../src/bridgeProtocol.ts"
+import { MAX_SETTLED_IDS, MAX_UNACKED_REQUESTS } from "../src/bridgeProtocol.ts"
 import {
   acked,
   closeQueues,
   FIRST_ID,
-  HELD,
-  LOOP,
   NONCE,
-  NOTHING,
   newQueue,
   okOrThrow,
   queueClosed,
   queuedCount,
+  recordingSubscriber,
   SECOND_ID,
-  SHORT_WAIT_MS,
   seedItem,
   UNCANCELLED,
   UNISSUED_ID,
@@ -28,83 +19,113 @@ import {
 
 afterEach(closeQueues)
 
-/** Headroom left under MAX_PAYLOAD_BYTES for the envelope of a near-maximal payload. */
-const TEXT_HEADROOM_BYTES = 64
-/** Queued items, each near MAX_PAYLOAD_BYTES, so no two fit one poll reply. */
-const OVERSIZED_ITEM_COUNT = 3
+/** A notice request carrying `text`. */
+function notice(text: string) {
+  return { kind: "notice" as const, text }
+}
 
-describe("poll", () => {
-  test("returns empty at once for waitMs 0, and empty after a short hold when nothing is queued", async () => {
+describe("subscription", () => {
+  test("a subscriber is pushed nothing while nothing is queued, then each request the moment it is queued", () => {
     const queue = newQueue()
-    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")).toEqual(
-      NOTHING,
-    )
-    expect(
-      await within(queue.poll({ waitMs: SHORT_WAIT_MS, loopId: LOOP }, UNCANCELLED), "held poll"),
-    ).toEqual(NOTHING)
+    const { pushed, ends, subscriber } = recordingSubscriber()
+    queue.subscribe(subscriber)
+    expect(pushed).toEqual([])
+    const first = okOrThrow(queue.enqueue(notice("one")), "enqueue")
+    expect(pushed.map((request) => request.payload)).toEqual([notice("one")])
+    const second = okOrThrow(queue.enqueue(notice("two")), "enqueue")
+    expect(pushed).toEqual([
+      { id: first.id, payload: notice("one") },
+      { id: second.id, payload: notice("two") },
+    ])
+    expect(ends).toEqual([])
   })
 
-  test("a poll from a different loop supersedes the held poll, and a repeat of the held loop does not", async () => {
+  test("a newer subscriber supersedes the older one, which is told once and pushed nothing more", () => {
     const queue = newQueue()
-    const first = queue.poll({ ...HELD, loopId: "loop-a" }, UNCANCELLED)
-    expect(
-      await within(queue.poll({ ...HELD, loopId: "loop-a" }, UNCANCELLED), "repeat poll"),
-    ).toEqual(NOTHING)
-    const second = queue.poll({ waitMs: SHORT_WAIT_MS, loopId: "loop-b" }, UNCANCELLED)
-    expect(await within(first, "superseded poll")).toEqual({ ...NOTHING, superseded: true })
-    expect(await within(second, "superseding poll")).toEqual(NOTHING)
+    const older = recordingSubscriber()
+    queue.subscribe(older.subscriber)
+    const newer = recordingSubscriber()
+    queue.subscribe(newer.subscriber)
+    queue.enqueue(notice("after the takeover"))
+    expect(older.ends).toEqual(["superseded"])
+    expect(older.pushed).toEqual([])
+    expect(newer.ends).toEqual([])
+    expect(newer.pushed.map((request) => request.payload)).toEqual([notice("after the takeover")])
   })
 
-  test("a close resolves a held poll with closed:true", async () => {
+  test("a close ends the subscription as closed, and a subscriber of the closed queue is ended at once", async () => {
     const queue = newQueue()
-    const held = queue.poll(HELD, UNCANCELLED)
+    const attached = recordingSubscriber()
+    queue.subscribe(attached.subscriber)
     await queue.close()
-    expect(await within(held, "held poll")).toEqual({ ok: true, items: [], closed: true })
+    expect(attached.ends).toEqual(["closed"])
+    const late = recordingSubscriber()
+    const detach = queue.subscribe(late.subscriber)
+    expect(late.ends).toEqual(["closed"])
+    expect(late.pushed).toEqual([])
+    detach()
+    expect(queueClosed()).toBe(true)
   })
 })
 
 describe("at-least-once delivery", () => {
-  test("an unacked item is redelivered after a lost poll until its reply arrives", async () => {
+  test("an unanswered request is pushed again to each next subscriber until its reply arrives", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, { phase: "done" })
-    const first = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "first poll"),
-      "poll",
-    )
-    const lost = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll after loss"),
-      "poll",
-    )
-    expect(lost.items).toEqual(first.items)
+    const first = recordingSubscriber()
+    queue.subscribe(first.subscriber)
+    const afterLoss = recordingSubscriber()
+    queue.subscribe(afterLoss.subscriber)
+    expect(afterLoss.pushed).toEqual(first.pushed)
+    expect(afterLoss.pushed).toEqual([{ id: FIRST_ID, payload: { phase: "done" } }])
     expect(queue.reply({ id: FIRST_ID, payload: { acked: true } })).toEqual(acked(FIRST_ID))
-    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")).toEqual(
-      NOTHING,
-    )
+    const afterReply = recordingSubscriber()
+    queue.subscribe(afterReply.subscriber)
+    expect(afterReply.pushed).toEqual([])
   })
 
-  test("every unacked item is returned together, in queue order", async () => {
+  test("every unanswered request is pushed to a new subscriber, in queue order", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, "a")
     seedItem(SECOND_ID, "b")
-    const { items } = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll"),
-      "poll",
-    )
-    expect(items.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
-    expect(items.map((item) => item.payload)).toEqual(["a", "b"])
+    const { pushed, subscriber } = recordingSubscriber()
+    queue.subscribe(subscriber)
+    expect(pushed.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
+    expect(pushed.map((item) => item.payload)).toEqual(["a", "b"])
+  })
+})
+
+describe("the bound on unanswered requests", () => {
+  test("past MAX_UNACKED_REQUESTS the oldest request no producer waits on is dropped, and the newest is kept", () => {
+    const queue = newQueue()
+    const ids: string[] = []
+    for (let index = 0; index <= MAX_UNACKED_REQUESTS; index += 1) {
+      ids.push(okOrThrow(queue.enqueue(notice(`notice ${index}`)), "enqueue").id)
+    }
+    expect(queuedCount()).toBe(MAX_UNACKED_REQUESTS)
+    const { pushed, subscriber } = recordingSubscriber()
+    queue.subscribe(subscriber)
+    expect(pushed.map((request) => request.id)).toEqual(ids.slice(1))
+    expect(queue.reply({ id: ids[0] ?? "", payload: null })).toMatchObject({ reason: "unknown-id" })
   })
 
-  test("a poll returns at most MAX_POLL_ITEMS items, and the rest stay queued", async () => {
+  test("a request a producer waits on is never dropped for the bound: the oldest unwaited one goes instead", async () => {
     const queue = newQueue()
-    for (let index = 1; index <= MAX_POLL_ITEMS + 1; index += 1) {
-      seedItem(`${NONCE}-${index}`, index)
+    const { pushed, subscriber } = recordingSubscriber()
+    queue.subscribe(subscriber)
+    const answer = queue.request(notice("waited on"), UNCANCELLED)
+    for (let index = 0; index < MAX_UNACKED_REQUESTS; index += 1) {
+      queue.enqueue(notice(`notice ${index}`))
     }
-    const { items } = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll"),
-      "poll",
+    expect(queuedCount()).toBe(MAX_UNACKED_REQUESTS)
+    const [waited, dropped] = pushed
+    expect(queue.reply({ id: dropped?.id ?? "", payload: null })).toMatchObject({
+      reason: "unknown-id",
+    })
+    expect(queue.reply({ id: waited?.id ?? "", payload: { seen: true } })).toEqual(
+      acked(waited?.id ?? ""),
     )
-    expect(items).toHaveLength(MAX_POLL_ITEMS)
-    expect(queuedCount()).toBe(MAX_POLL_ITEMS + 1)
+    expect(await within(answer, "the waited answer")).toEqual({ seen: true })
   })
 })
 
@@ -146,35 +167,14 @@ describe("reply refusals", () => {
 })
 
 describe("close", () => {
-  test("close discards unacked items, and afterwards polls, replies and the queue state show the closed state", async () => {
+  test("close discards unanswered requests, and afterwards replies, requests and the queue state show the closed state", async () => {
     const queue = newQueue()
     seedItem(FIRST_ID, null)
     await queue.close()
-    expect(await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED)).toEqual({
-      ok: true,
-      items: [],
-      closed: true,
-    })
     expect(queue.reply({ id: FIRST_ID, payload: null })).toMatchObject({ reason: "closed" })
     expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "closed" })
+    expect(queue.enqueue(notice("too late"))).toMatchObject({ ok: false, reason: "closed" })
     expect({ queued: queuedCount(), closed: queueClosed() }).toEqual({ queued: 0, closed: true })
     await queue.close()
   })
-})
-
-test("a poll reply stays within MAX_POLL_BYTES, and an unacked item is redelivered before the next one", async () => {
-  const queue = newQueue()
-  const text = "x".repeat(MAX_PAYLOAD_BYTES - TEXT_HEADROOM_BYTES)
-  for (let index = 1; index <= OVERSIZED_ITEM_COUNT; index += 1) {
-    seedItem(`${NONCE}-${index}`, { index, text })
-  }
-  const first = await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED)
-  expect(encodedByteLength(first)).toBeLessThanOrEqual(MAX_POLL_BYTES)
-  expect(okOrThrow(first, "poll").items.map((item) => item.id)).toEqual([FIRST_ID])
-  queue.reply({ id: FIRST_ID, payload: null })
-  expect(
-    okOrThrow(await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll").items.map(
-      (item) => item.id,
-    ),
-  ).toEqual([SECOND_ID])
 })

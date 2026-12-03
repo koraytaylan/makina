@@ -2,7 +2,7 @@
 import { ROLE_AGENT_TYPE_PREFIX } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
 import { noop } from "@makina/core/noop.ts"
-import { BRIDGE_ROLE_EVENT_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_ROLE_EVENT_CALL } from "../src/bridgeProtocol.ts"
 import { registerRoleHooks } from "../src/modRoles.ts"
 import { ROLE_MEMORY_REGISTRY_NAME } from "../src/modRoleTurns.ts"
 import type { ModMessage } from "../src/modRoleTypes.js"
@@ -66,7 +66,7 @@ function roleHarness(
 /** The role events the mod posted, in order. */
 function postedEvents(harness: ReturnType<typeof deliveryHarness>): RoleWireEvent[] {
   return harness.calls
-    .filter(({ tool }) => tool === BRIDGE_ROLE_EVENT_TOOL)
+    .filter(({ tool }) => tool === BRIDGE_ROLE_EVENT_CALL)
     .map(({ args }) => args.event as unknown as RoleWireEvent)
 }
 

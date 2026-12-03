@@ -5,11 +5,13 @@
 
 import type { MakinaCommand, MakinaHost, MakinaTool } from "@makina/core/pluginContract.ts"
 import type {
-  HostPollResult,
+  BridgeCallName,
+  BridgeCallResult,
+  HostHelloResult,
   HostReplyResult,
-  PollRequest,
   ReplyRequest,
 } from "./bridgeProtocol.ts"
+import type { QueueSubscriber } from "./bridgeQueueState.ts"
 import type { FramedLine } from "./mcpMessages.ts"
 
 /**
@@ -81,13 +83,8 @@ interface ClaudeEngineConfig {
   readonly projectDir: string
   /** CLAUDE_CODE_SESSION_ID of the main session, or undefined when Claude did not provide one. */
   readonly sessionId: string | undefined
-  /**
-   * Bridge credential the engine wrote for the mod to read. The model runs as the same
-   * user and can read that file too, so the mod's tool.call deny on bridge tools is the gate.
-   */
-  readonly bridgeToken: string
-  /** The engine instance that names its credential file; host_hello answers it without a credential. */
-  readonly bridgeInstance: string
+  /** Where this engine's server listens and keeps its credential: what host_hello answers the mod. */
+  readonly endpoint: Omit<HostHelloResult, "ok">
 }
 
 /** Tools and commands one engine host installed, plus the host the core consumes. */
@@ -108,11 +105,11 @@ type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
 interface BridgeQueue {
-  /** Long-poll slice behind host_poll; resolves within waitMs, or at once when `cancel` aborts first. */
-  poll: (args: PollRequest, cancel: AbortSignal) => Promise<HostPollResult>
-  /** Acks one queued id; refuses a closed queue or an unknown id. The router validates the arguments first. */
+  /** Attaches the mod's end of the queue and returns its detach; see bridgeQueue.ts. */
+  subscribe: (subscriber: QueueSubscriber) => () => void
+  /** Acks one queued id; refuses a closed queue or an unknown id. The server validates the body first. */
   reply: (args: ReplyRequest) => HostReplyResult
-  /** Unload: resolves the held poll with closed:true and discards the queue. */
+  /** Unload: ends the subscription and discards the queue. */
   close: () => Promise<void>
 }
 
@@ -138,13 +135,23 @@ interface CommandRegistry {
  */
 type LineWriter = (line: string, onFailure: (error: unknown) => void) => void
 
-/** Server lifecycle: MCP stdio loop plus startMakina load and unload. */
+/** One loaded engine: what its server serves it through, and its one unload. */
 interface ClaudeServerLifecycle {
   /**
-   * Serves framed input lines until the input ends or `signal` aborts; either one starts the
-   * unload, which closes held polls and aborts runs. Resolves after the unload drained.
+   * Serves one MCP connection's framed lines until its input ends or `signal` aborts. Either one aborts
+   * the core calls that connection has in flight; the engine stays loaded for the next connection.
    */
-  run: (input: AsyncIterable<FramedLine>, output: LineWriter, signal: AbortSignal) => Promise<void>
+  serve: (
+    input: AsyncIterable<FramedLine>,
+    output: LineWriter,
+    signal: AbortSignal,
+  ) => Promise<void>
+  /** Answers one bridge call of the mod; the caller has checked its credential, its body is untrusted. */
+  bridgeCall: (name: BridgeCallName, body: unknown) => Promise<BridgeCallResult>
+  /** Attaches the mod's end of the bridge queue and returns its detach. */
+  subscribe: BridgeQueue["subscribe"]
+  /** Unloads the engine once, in order; later calls share that unload. */
+  unload: () => Promise<void>
 }
 
 export type {

@@ -11,7 +11,7 @@ import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { startClaudeServer } from "../src/lifecycle.ts"
 import { engineConfig, serveUntilAborted, WAIT_LABEL } from "./claudeLifecycleFixtures.ts"
 import { locatingRecordingHost } from "./claudeLocatingHost.ts"
-import { framedInput, SESSION_ID } from "./claudeMcpHarness.ts"
+import { SESSION_ID } from "./claudeMcpHarness.ts"
 import {
   eventQueue,
   fakeRoles,
@@ -43,12 +43,9 @@ test("a saved run whose invoking session lookup fails for another reason keeps i
     }),
     WAIT_LABEL,
   )
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
   // The failed lookup is a refusal that keeps the marker, with one reload attempt spent.
   const kept = await pollUntil(() => readAutoResumeMarker(root, slug)?.attempts === 1, POLL)
-  controller.abort()
-  await within(running, LABEL)
+  await within(lifecycle.unload(), LABEL)
   expect(kept).toBe(true)
   // No report reached the live session: a prompt would record its name.
   expect(calls).not.toContain("prompt")

@@ -4,27 +4,19 @@ import { factoryConfigPath } from "@makina/core/config.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { noop } from "@makina/core/noop.ts"
 import { initTestRepository } from "@makina/core/test/execution.ts"
-import {
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_POLL_TOOL,
-  type HostCommandResult,
-} from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL, type HostCommandResult } from "../src/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/bridgeQueue.ts"
-import { parseHostCommandResult, parseToolPayload } from "../src/bridgeReplies.ts"
+import { parseHostCommandResult } from "../src/bridgeReplies.ts"
+import { createCallAdmission } from "../src/callAdmission.ts"
 import { createCommandRegistry } from "../src/commandRegistry.ts"
 import { runHostCommand } from "../src/commands.ts"
 import type { ModHookContext, ModOn } from "../src/modTypes.js"
 import { register } from "../src/register.ts"
 import { createMainSessionFacts } from "../src/roleRegistry.ts"
-import { type BridgeContext, routeCall } from "../src/toolRouter.ts"
+import { type BridgeContext, bridgeCall } from "../src/toolRouter.ts"
 import { withIdleRoleServices } from "./claudeFakeAgents.ts"
-import {
-  BRIDGE_TEST_INSTANCE,
-  BRIDGE_TEST_TOKEN,
-  connectedServer,
-  signal,
-  toolResult,
-} from "./claudeMcpHarness.ts"
+import { ENGINE_TEST_ENDPOINT, type EngineCall, fakeEngine } from "./claudeFakeEngine.ts"
+import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
 /** Handlers the mod registers, typed as the loader calls them. */
 type CommandRunHandler = (
@@ -45,11 +37,10 @@ export function command(root: string, name: string, args = ""): Promise<HostComm
   return runHostCommand({ projectDir: root }, name, args)
 }
 
-/** The bridge context the engine's router reads, with a fresh queue and command registry. */
-export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): BridgeContext {
+/** The bridge context the engine's calls read, with a fresh queue and command registry. */
+export function engineBridge(projectDir: string): BridgeContext {
   return {
-    token,
-    instance: BRIDGE_TEST_INSTANCE,
+    endpoint: ENGINE_TEST_ENDPOINT,
     queue: createBridgeQueue(),
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),
@@ -58,22 +49,18 @@ export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): Bri
   }
 }
 
-/**
- * One host_command round trip through the engine router, decoded the way the mod decodes it. The
- * token is the caller's: the mod sends the credential it read, which the engine checks against its own.
- */
+/** One host_command call as the engine server runs it for the mod, with its result checked as the mod checks it. */
 export async function bridgeCommand(
   bridge: BridgeContext,
   name: string,
   args: string,
-  token = BRIDGE_TEST_TOKEN,
 ): Promise<HostCommandResult> {
-  const result = await routeCall(
-    bridge,
-    { tools: () => [], sessionId: undefined, signal: signal() },
-    { name: BRIDGE_COMMAND_TOOL, args: { name, args, token }, cancel: signal() },
+  return parseHostCommandResult(
+    await bridgeCall({ bridge, admission: createCallAdmission() }, BRIDGE_COMMAND_CALL, {
+      name,
+      args,
+    }),
   )
-  return parseHostCommandResult(parseToolPayload(result))
 }
 
 /** The factory config file's text, or undefined when the checkout has none. */
@@ -137,10 +124,14 @@ export function captureMod(): Map<string, unknown> {
   return hooks
 }
 
-/** A mod context whose engine calls go to `engine`, with its registrations and turn aborts recorded. */
+/**
+ * A mod context whose bridge calls `engine` answers, by the call's name and body, with its registrations
+ * and turn aborts recorded. Its attach process starts and says nothing, as one whose stream is not up yet,
+ * so nothing but the test's own steps reaches the engine.
+ */
 export function modContext(
   root: string,
-  engine: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+  engine: (name: string, body: Record<string, unknown>) => unknown,
 ) {
   const registered: string[] = []
   const aborts: string[] = []
@@ -148,23 +139,17 @@ export function modContext(
   const statuses: (string | undefined)[] = []
   const toasts: string[] = []
   const logs: { readonly text: string; readonly to: "transcript" | "debug" }[] = []
-  const periodic: { readonly ms: number; readonly fire: () => void }[] = []
+  const server = fakeEngine(
+    (call: EngineCall) => {
+      calls.push(call.name)
+      return engine(call.name, call.body)
+    },
+    { silent: true },
+  )
   const ctx: ModHookContext = withIdleRoleServices({
     plugin: { name: "makina", root },
-    clock: {
-      after: () => ({ cancel: () => undefined }),
-      every: (ms: number, fire: () => void) => {
-        periodic.push({ ms, fire })
-        return { cancel: () => undefined }
-      },
-    },
-    mcp: {
-      connect: connectedServer,
-      call: (_server: string, tool: string, args: Record<string, unknown>) => {
-        calls.push(tool)
-        return engine(tool, args)
-      },
-    },
+    clock: { after: () => ({ cancel: () => undefined }) },
+    ...server.services,
     ui: {
       log: (text: string, options: { readonly to: "transcript" | "debug" }) => {
         logs.push({ text, to: options.to })
@@ -204,21 +189,14 @@ export function modContext(
       },
     },
   })
-  return { ctx, registered, aborts, calls, statuses, toasts, logs, periodic }
+  return { ctx, registered, aborts, calls, statuses, toasts, logs, server }
 }
 
-/** The engine a mod reaches over the bridge: host_poll is answered closed, every other call runs through the router. */
+/** The engine a mod reaches: every bridge call runs as the engine server runs it over `bridge`. */
 export function engineFor(bridge: BridgeContext) {
-  return (name: string, args: Record<string, unknown>): Promise<unknown> => {
-    if (name === BRIDGE_POLL_TOOL) {
-      return Promise.resolve(toolResult({ ok: true, items: [], closed: true }))
-    }
-    return routeCall(
-      bridge,
-      { tools: () => [], sessionId: undefined, signal: signal() },
-      { name, args, cancel: signal() },
-    )
-  }
+  const context = { bridge, admission: createCallAdmission() }
+  return (name: string, body: Record<string, unknown>): Promise<unknown> =>
+    bridgeCall(context, name as Parameters<typeof bridgeCall>[1], body)
 }
 
 /** Passes an event to the next hook unchanged. */
@@ -242,7 +220,7 @@ export async function startMainSession(root: string, interactive: boolean) {
   return { hooks, fake }
 }
 
-/** Runs `body` in a main-chat session over `root`, then ends the session so its loops settle. */
+/** Runs `body` in a main-chat session over `root`, then ends the session, which leaves its attach stream. */
 export async function inSession(
   root: string,
   interactive: boolean,

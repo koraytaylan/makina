@@ -26,7 +26,7 @@ import {
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
 import { locatingRecordingHost } from "./claudeLocatingHost.ts"
-import { framedInput, SESSION_ID } from "./claudeMcpHarness.ts"
+import { SESSION_ID } from "./claudeMcpHarness.ts"
 import { POLL, savedRun } from "./claudeRoleLifecycleFixtures.ts"
 
 /** The coordinator a run of the old system recorded, a `claude -p` session. */
@@ -79,8 +79,6 @@ test("an engine of role agents writes each role's stop marker before anything el
       startClaudeServer(engineConfig(root, SESSION_ID), queue, { ...deps, createHost: capturing }),
       WAIT_LABEL,
     )
-    const controller = new AbortController()
-    const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
     const api = created?.host.sessions.api
     if (api === undefined) {
       throw new Error("the host was not created")
@@ -99,8 +97,7 @@ test("an engine of role agents writes each role's stop marker before anything el
     })
     await api.prompt({ [SESSION_ID_FIELD]: id, text: "go", id: "msg_1" })
     marker = join(deps.roleStateRoot ?? "", id, "stopped")
-    controller.abort()
-    await within(running, WAIT_LABEL)
+    await within(lifecycle.unload(), WAIT_LABEL)
     expect(seen).toEqual([true])
     expect(mod.agents[0]?.status).toBe("killed")
   })
@@ -127,11 +124,8 @@ test("a load adopts a marked run only after its sweep confirmed every stray agen
       startClaudeServer(engineConfig(root, SESSION_ID), modQueue(mod), deps),
       WAIT_LABEL,
     )
-    const controller = new AbortController()
-    const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
     await pollUntil(() => readAutoResumeMarker(root, slug) === undefined, POLL)
-    controller.abort()
-    await within(running, WAIT_LABEL)
+    await within(lifecycle.unload(), WAIT_LABEL)
   })
   expect(mod.agents[0]?.status).toBe("killed")
   expect(calls.length).toBeGreaterThan(0)
@@ -159,12 +153,9 @@ test("a stray agent that cannot be confirmed stopped keeps every resume marker",
       startClaudeServer(engineConfig(root, SESSION_ID), modQueue(mod), deps),
       WAIT_LABEL,
     )
-    const controller = new AbortController()
-    const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
     await pollUntil(() => mod.requestsOf("role.stop").length > 0, POLL)
     await Bun.sleep(SETTLE_MS)
-    controller.abort()
-    await within(running, WAIT_LABEL)
+    await within(lifecycle.unload(), WAIT_LABEL)
   })
   expect(readAutoResumeMarker(root, slug)).toBeDefined()
   // The only synthetic host call on load is the notice that the interrupted-run scan shows.
@@ -203,12 +194,9 @@ test("a run stopped under the old system, with a process coordinator, a failed t
       startClaudeServer(engineConfig(root, SESSION_ID), modQueue(mod), deps),
       WAIT_LABEL,
     )
-    const controller = new AbortController()
-    const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
     await pollUntil(() => mod.requestsOf("role.list").length > 0, POLL)
     await Bun.sleep(SETTLE_MS)
-    controller.abort()
-    await within(running, WAIT_LABEL)
+    await within(lifecycle.unload(), WAIT_LABEL)
   })
   // The only synthetic host call on load is the notice that the interrupted-run scan shows.
   expect(calls.filter((call) => call !== "synthetic")).toEqual([])
@@ -231,9 +219,6 @@ test("role state and scratch this load does not own are left alone", async () =>
     }),
     WAIT_LABEL,
   )
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, WAIT_LABEL)
+  await within(lifecycle.unload(), WAIT_LABEL)
   expect(existsSync(join(stateRoot, "agent-types"))).toBe(true)
 })

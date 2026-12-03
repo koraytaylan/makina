@@ -1,49 +1,70 @@
 import { noop } from "@makina/core/noop.ts"
-import { BRIDGE_REPLY_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_REPLY_CALL } from "../src/bridgeProtocol.ts"
 import type { ModHookContext, ModOn } from "../src/modTypes.js"
 import { register } from "../src/register.ts"
 import { withIdleRoleServices } from "./claudeFakeAgents.ts"
-import {
-  BRIDGE_TEST_TOKEN,
-  CLOSED,
-  connectedServer,
-  type Json,
-  toolResult,
-} from "./claudeMcpHarness.ts"
+import { type FakeEngineOptions, fakeEngine } from "./claudeFakeEngine.ts"
+import { BRIDGE_TEST_TOKEN, type Json } from "./claudeMcpHarness.ts"
 
-/**
- * The scripted engine call of hookContext: a reply is acked and recorded, and every other call takes
- * the next scripted answer.
- */
-function scriptedCall(
-  queue: Json[],
-  calls: { readonly server: string; readonly tool: string; readonly args: Json }[],
-  replies: Json[],
-) {
-  return (server: string, tool: string, args: Json): Promise<Json> => {
-    calls.push({ server, tool, args })
-    if (tool === BRIDGE_REPLY_TOOL) {
-      replies.push(args)
-      return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
-    }
-    return Promise.resolve(queue.shift() ?? CLOSED)
+/** What a bridge call no script answers is answered with: accepted. */
+const ACCEPTED: Json = { ok: true, changed: true }
+
+/** The UI services: each log kept by its sink, each toast kept, and no dialog, pane or drawing. */
+function scriptedUi(kept: {
+  readonly logs: string[]
+  readonly debugLogs: string[]
+  readonly toasts: string[]
+}) {
+  return {
+    log: (text: string, options: { readonly to: "transcript" | "debug" }) => {
+      if (options.to === "debug") {
+        kept.debugLogs.push(text)
+      } else {
+        kept.logs.push(text)
+      }
+    },
+    ask: () => Promise.reject(new Error("no dialog answered in this test")),
+    toast: (text: string) => {
+      kept.toasts.push(text)
+    },
+    status: () => undefined,
+    open: () => Promise.resolve({ isPlaced: false }),
+    panes: () => Promise.resolve([]),
+    invalidate: () => undefined,
+    close: () => Promise.resolve(),
+    resolve: () => {
+      throw new Error("no render hook drew in this test")
+    },
   }
 }
 
-/** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
+/**
+ * Scripted engine, clock, UI and file services for register's hooks, recording every call. A reply is
+ * acked and recorded; every other bridge call takes the next of `answers`, and is accepted once they
+ * are used up. The attach process comes up as `attach` says, by default at once.
+ */
 export function hookContext(
-  polls: readonly Json[],
+  answers: readonly Json[] = [],
   credentialFile = `${BRIDGE_TEST_TOKEN}\n`,
   environment: Readonly<Record<string, string>> = {},
+  attach: FakeEngineOptions = {},
 ) {
-  const queue = [...polls]
-  const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
+  const queue = [...answers]
+  const calls: { readonly tool: string; readonly args: Json; readonly token: string }[] = []
   const replies: Json[] = []
   const logs: string[] = []
   const debugLogs: string[] = []
   const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
   const reads: string[] = []
   const toasts: string[] = []
+  const engine = fakeEngine((call) => {
+    calls.push({ tool: call.name, args: call.body, token: call.token })
+    if (call.name === BRIDGE_REPLY_CALL) {
+      replies.push(call.body)
+      return { ok: true, id: String(call.body.id), status: "acked" }
+    }
+    return queue.shift() ?? ACCEPTED
+  }, attach)
   const $: ModHookContext = withIdleRoleServices({
     plugin: { name: "makina", root: "/plugin/root" },
     prompt: {
@@ -64,30 +85,9 @@ export function hookContext(
           },
         }
       },
-      every: () => ({ cancel: () => undefined }),
     },
-    mcp: { connect: connectedServer, call: scriptedCall(queue, calls, replies) },
-    ui: {
-      log: (text: string, options: { readonly to: "transcript" | "debug" }) => {
-        if (options.to === "debug") {
-          debugLogs.push(text)
-        } else {
-          logs.push(text)
-        }
-      },
-      ask: () => Promise.reject(new Error("no dialog answered in this test")),
-      toast: (text: string) => {
-        toasts.push(text)
-      },
-      status: () => undefined,
-      open: () => Promise.resolve({ isPlaced: false }),
-      panes: () => Promise.resolve([]),
-      invalidate: () => undefined,
-      close: () => Promise.resolve(),
-      resolve: () => {
-        throw new Error("no render hook drew in this test")
-      },
-    },
+    ...engine.services,
+    ui: scriptedUi({ logs, debugLogs, toasts }),
     fs: {
       read: (path: string) => {
         reads.push(path)
@@ -97,7 +97,7 @@ export function hookContext(
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   })
-  return { $, calls, replies, logs, debugLogs, timers, reads, toasts }
+  return { $, calls, replies, logs, debugLogs, timers, reads, toasts, engine }
 }
 
 /** Captures the session hooks register wires, keyed by event name. */

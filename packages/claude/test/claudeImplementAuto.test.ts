@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import {
   captureMod,
   commandRunHandler,
@@ -13,7 +13,6 @@ import {
   repository,
   type SessionStartHandler,
 } from "./claudeBridgeHarness.ts"
-import { toolResult } from "./claudeMcpHarness.ts"
 
 const scratch = scratchDirectories("claude-implement-auto-")
 
@@ -40,12 +39,12 @@ async function implementSession(options: {
   const engine = engineFor(engineBridge(root))
   const runs: string[] = []
   const dialogs: AskedDialog[] = []
-  const fake = modContext(root, (tool, args) => {
-    if (tool === BRIDGE_COMMAND_TOOL && args.name === IMPLEMENT_COMMAND_NAME) {
-      runs.push(String(args.args))
-      return Promise.resolve(toolResult({ ok: true, text: START_LINE }))
+  const fake = modContext(root, (name, body) => {
+    if (name === BRIDGE_COMMAND_CALL && body.name === IMPLEMENT_COMMAND_NAME) {
+      runs.push(String(body.args))
+      return { ok: true, text: START_LINE }
     }
-    return engine(tool, args)
+    return engine(name, body)
   })
   fake.ctx.ui.ask = (question, dialog) => {
     if (!("options" in dialog)) {

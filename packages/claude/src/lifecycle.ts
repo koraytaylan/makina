@@ -1,11 +1,10 @@
 /**
- * Server lifecycle of the Claude Code engine: one startMakina load per MCP server process, the
- * reaping of role processes an earlier engine left behind before any run is adopted, the roles (as
- * agents, or under the revert setting as processes with their bridge), the token-checked bridge and
- * core tool router, and one idempotent unload shared by input end, the stop signal and a failed reply
- * write. The unload writes every role agent's stop marker first, since the engine has about half a
- * second before it is killed and the mod goes before it does; it drains role processes while the
- * role bridge still serves them, then closes the bridge and the bridge queue.
+ * Lifecycle of the Claude Code engine: one startMakina load per engine server, the reaping of role
+ * processes an earlier engine left behind before any run is adopted, the roles (as agents, or under
+ * the revert setting as processes with their bridge), the routers every connection is served
+ * through, and one idempotent unload. A connection that ends aborts only its own calls; the server
+ * decides when the engine unloads. The unload writes every role agent's stop marker first, drains
+ * role processes while the role bridge still serves them, then closes the bridge and the bridge queue.
  */
 
 import { readdir } from "node:fs/promises"
@@ -16,6 +15,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { startMakina } from "@makina/core/plugin.ts"
+import type { MakinaHost } from "@makina/core/pluginContract.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
@@ -46,7 +46,7 @@ import { removeOrphanState } from "./roleStateOwner.ts"
 import { recordRunEvent } from "./runEvents.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
-import { type RouterContext, serverRouter } from "./toolRouter.ts"
+import { bridgeCall, type RouterContext, serverRouter } from "./toolRouter.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -78,14 +78,14 @@ async function reapOrphanRole(stateDir: string): Promise<void> {
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
 interface ClaudeServerDeps {
   readonly createHost: CreateClaudeHost
-  /** The MCP stdio loop; it serves framed lines through the router until input ends or the signal aborts. */
+  /** The MCP loop; it serves one connection's framed lines through the router until its input ends or the signal aborts. */
   readonly serve: typeof serveMcp
   /** Bound on a resume's wait for the main session's model; tests shorten it. */
   readonly mainModelWaitMs?: number
   /** Directory whose per-role subdirectories hold the pid records reaped, and the dead engines' directories removed, before adoption; absent reaps nothing. */
   readonly roleStateRoot?: string
-  /** The main session's bridge credential file, which role shells and reads must never reach. */
-  readonly credentialPath?: string
+  /** The engine server's own directory, with its socket and credential, which role shells and reads must never reach. */
+  readonly endpointDirectory?: string
   /**
    * Starts the role bridge, serving the tools `definitions` returns at each role registration; absent
    * when the engine serves no roles (its tests and headless startup), so no bridge listens.
@@ -110,24 +110,19 @@ function unloadOnce(steps: readonly (() => Promise<unknown>)[]): () => Promise<v
 }
 
 /**
- * Serves one input stream until it ends or the signal aborts. Input end, the signal and a failed reply
- * write all abort in-flight core calls and then unload once; a write failure is rethrown after unload.
+ * Serves one MCP connection until its input ends or the signal aborts. Either one, and a failed
+ * reply write, aborts the core calls this connection has in flight and nothing else: the engine
+ * stays loaded. A write failure is rethrown once the connection's calls have settled.
  */
-async function serveUntilStopped(
-  session: Pick<ClaudeServerDeps, "serve"> & {
-    readonly context: RouterContext
-    readonly unload: () => Promise<void>
-  },
-  input: Parameters<ClaudeServerLifecycle["run"]>[0],
+async function serveConnection(
+  session: Pick<ClaudeServerDeps, "serve"> & { readonly context: RouterContext },
+  input: Parameters<ClaudeServerLifecycle["serve"]>[0],
   output: LineWriter,
   signal: AbortSignal,
 ): Promise<void> {
-  const { serve, context, unload } = session
+  const { serve, context } = session
   const stop = new AbortController()
-  const endInput = (): void => {
-    stop.abort()
-    ignoreRejection(unload())
-  }
+  const endInput = (): void => stop.abort()
   const writes: { failure?: { readonly error: unknown } } = {}
   const failWrite = (error: unknown): void => {
     writes.failure ??= { error }
@@ -152,12 +147,9 @@ async function serveUntilStopped(
       stop.signal,
       serverRouter(context, stop.signal),
     )
-  } catch (error) {
-    return failAfterCleanup(error, [unload], SERVER_CLEANUP_LABEL)
   } finally {
     signal.removeEventListener("abort", endInput)
   }
-  await unload()
   if (writes.failure !== undefined) {
     throw new Error(
       `the Claude Code server could not send an answer: ${errorMessage(writes.failure.error)}`,
@@ -170,7 +162,7 @@ async function drainRoles(roles: RoleSupervisor | undefined): Promise<void> {
   await roles?.drain()
 }
 
-/** The router's state for one engine: its config, host parts, bridge credential, queue, facts and call lanes. */
+/** The routers' state for one engine: its config, host parts, queue, facts and call lanes. */
 function routerContext(
   config: ClaudeEngineConfig,
   parts: ClaudeHostParts,
@@ -186,8 +178,7 @@ function routerContext(
     config,
     parts,
     bridge: {
-      token: config.bridgeToken,
-      instance: config.bridgeInstance,
+      endpoint: config.endpoint,
       queue,
       commands: parts.commands,
       facts,
@@ -196,6 +187,21 @@ function routerContext(
     },
     admission: createCallAdmission(),
     roles: credentials,
+  }
+}
+
+/**
+ * The host's stage listener, followed by a request that the mod redraw: the run views show each
+ * stage. The queue repeats a redraw it has not been answered for, and one it refuses, as a closed
+ * queue does, has no one left to draw for.
+ */
+function redrawingStageListener(
+  listener: MakinaHost["onTaskStage"],
+  queue: BridgeProducer,
+): NonNullable<MakinaHost["onTaskStage"]> {
+  return (event) => {
+    listener?.(event)
+    queue.enqueue({ kind: "ui.refresh" })
   }
 }
 
@@ -224,6 +230,7 @@ async function loadEngine(
     const agents = startRoleAgents(deps, queue, credentials)
     const unloadMakina = await startMakina({
       ...parts.host,
+      onTaskStage: redrawingStageListener(parts.host.onTaskStage, queue),
       resumesSavedRuns: deps.roles !== undefined || agents !== undefined,
       ...(agents !== undefined && {
         beforeAdoption: agents.sweep,
@@ -238,9 +245,9 @@ async function loadEngine(
 }
 
 /**
- * Load Makina for one Claude Code session and return its lifecycle. Each session runs its own engine
- * process, so a successor waits on the run lock, not on a predecessor's drain. A failed startup
- * releases what it built, and the bridge queue closes on every failure.
+ * Load Makina for one Claude Code process and return its lifecycle. Each Claude Code process has its
+ * own engine server, so a successor waits on the run lock, not on a predecessor's drain. A failed
+ * startup releases what it built, and the bridge queue closes on every failure.
  */
 async function startClaudeServer(
   config: ClaudeEngineConfig,
@@ -293,10 +300,13 @@ async function startClaudeServer(
     () => queue.close(),
   ])
   return {
-    run: (input, output, signal) =>
-      serveUntilStopped({ serve: deps.serve, context, unload }, input, output, signal),
+    serve: (input, output, signal) =>
+      serveConnection({ serve: deps.serve, context }, input, output, signal),
+    bridgeCall: (name, body) => bridgeCall(context, name, body),
+    subscribe: (subscriber) => queue.subscribe(subscriber),
+    unload,
   }
 }
 
 export type { ClaudeServerDeps }
-export { reapOrphanRoles, startClaudeServer }
+export { reapOrphanRoles, redrawingStageListener, startClaudeServer }

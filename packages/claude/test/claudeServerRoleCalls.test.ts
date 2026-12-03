@@ -2,17 +2,19 @@ import { expect, test } from "bun:test"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { MAKINA_ROLE_CREDENTIAL_KEY } from "@makina/core/externalKeys.ts"
 import type { MakinaTool } from "@makina/core/pluginContract.ts"
-import { BRIDGE_ROLE_EVENT_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_ROLE_EVENT_CALL } from "../src/bridgeProtocol.ts"
+import { createCallAdmission } from "../src/callAdmission.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { createRoleCredentials } from "../src/roleRegistry.ts"
 import type { RoleWireEvent } from "../src/roleWireEvents.ts"
 import {
   type BridgeContext,
+  bridgeCall,
   callCoreTool,
-  routeCall,
   UNKNOWN_ROLE_MESSAGE,
 } from "../src/toolRouter.ts"
-import { fakeQueue, textOf } from "./claudeLifecycleFixtures.ts"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
+import { fakeQueue } from "./claudeLifecycleFixtures.ts"
 import { BRIDGE_TEST_TOKEN, signal } from "./claudeMcpHarness.ts"
 
 const ROLE_ID = "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10"
@@ -82,8 +84,7 @@ test("a stamp that names no live role is refused and runs nothing", async () => 
 /** A bridge context whose role events land in `events`. */
 function roleEventBridge(events: RoleWireEvent[]): BridgeContext {
   return {
-    token: BRIDGE_TEST_TOKEN,
-    instance: "",
+    endpoint: ENGINE_TEST_ENDPOINT,
     queue: fakeQueue().queue,
     commands: undefined as never,
     facts: undefined as never,
@@ -95,12 +96,12 @@ function roleEventBridge(events: RoleWireEvent[]): BridgeContext {
   }
 }
 
-/** Calls host_role_event through the router. */
-function postEvent(events: RoleWireEvent[], args: unknown) {
-  return routeCall(
-    roleEventBridge(events),
-    { tools: () => [], sessionId: undefined, signal: signal() },
-    { name: BRIDGE_ROLE_EVENT_TOOL, args, cancel: signal() },
+/** Makes one host_role_event call with `body`, as the engine server runs it for the mod. */
+function postEvent(events: RoleWireEvent[], body: unknown) {
+  return bridgeCall(
+    { bridge: roleEventBridge(events), admission: createCallAdmission() },
+    BRIDGE_ROLE_EVENT_CALL,
+    body,
   )
 }
 
@@ -114,20 +115,21 @@ const REPLY_PART: RoleWireEvent = {
 
 test("host_role_event hands a well-formed event to the role channel", async () => {
   const events: RoleWireEvent[] = []
-  const outcome = await postEvent(events, { event: REPLY_PART, token: BRIDGE_TEST_TOKEN })
-  expect(textOf(outcome)).toEqual({ ok: true })
+  const outcome = await postEvent(events, { event: REPLY_PART })
+  expect(outcome).toEqual({ ok: true })
   expect(events).toEqual([REPLY_PART])
 })
 
-test("host_role_event refuses a wrong credential, a malformed event and an extra field, and takes none of them", async () => {
+test("host_role_event refuses a malformed event and any extra field, a credential among them, and takes none of them", async () => {
   const events: RoleWireEvent[] = []
   const refused = await Promise.all(
     [
-      { event: REPLY_PART, token: "wrong" },
-      { event: { kind: "part" }, token: BRIDGE_TEST_TOKEN },
-      { event: REPLY_PART, extra: 1, token: BRIDGE_TEST_TOKEN },
-    ].map((args) => postEvent(events, args)),
+      { event: { kind: "part" } },
+      { event: REPLY_PART, extra: 1 },
+      { event: REPLY_PART, token: BRIDGE_TEST_TOKEN },
+    ].map((body) => postEvent(events, body)),
   )
-  expect(refused.map((outcome) => outcome.isError)).toEqual([true, true, true])
+  const refusal = { ok: false, reason: "invalid-arguments" }
+  expect(refused).toMatchObject([refusal, refusal, refusal])
   expect(events).toEqual([])
 })

@@ -15,12 +15,11 @@ import {
   drawPane,
   engineRequests,
   forgetPaneHolder,
-  mcpText,
   paneContext,
   paneReplies,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
-import { answeringHello } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
 import { drawnText } from "./claudeModUiHarness.ts"
 
 /** Plans whose rows take several replies, with titles long enough to fill them quickly. */
@@ -192,14 +191,14 @@ test("a read a newer one overtook changes nothing, so the pane keeps the newer r
   const newer = paneReplies(dashboardPaneModel(descendingPlans(2)))
   const gate = Promise.withResolvers<void>()
   let reads = 0
-  ctx.mcp.call = answeringHello(async (_server, _tool, args) => {
+  ctx.http.fetch = fakeEngine(async ({ body }) => {
     reads += 1
     if (reads === 1) {
       await gate.promise
-      return mcpText(older[String(args.args)])
+      return older[String(body.args)]
     }
-    return mcpText(newer[String(args.args)])
-  })
+    return newer[String(body.args)]
+  }).services.http.fetch
   const overtaken = refreshOpenPane(ctx, REFRESH)
   await refreshOpenPane(ctx, REFRESH)
   gate.resolve()

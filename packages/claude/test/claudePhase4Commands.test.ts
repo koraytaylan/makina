@@ -22,13 +22,13 @@ import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { DEFAULT_BASE_BRANCH } from "@makina/core/types.ts"
 import {
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_HELLO_TOOL,
+  BRIDGE_COMMAND_CALL,
+  bridgeRefusal,
   MAX_COMMAND_TEXT_CHARS,
 } from "../src/bridgeProtocol.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/dashboardSummary.ts"
-import { BRIDGE_INSTANCE_REGISTRY_NAME } from "../src/modSupport.ts"
+import { ENGINE_ADDRESS_REGISTRY_NAME } from "../src/modSupport.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
 import {
   captureMod,
@@ -48,6 +48,9 @@ import {
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-phase4-commands-")
+
+/** The status the engine server answers, before the call runs, a request whose credential it refuses. */
+const UNAUTHORIZED_STATUS = 401
 
 /** Digits of a page number past what a JavaScript number holds exactly, so a converted echo would misprint it. */
 const DIGITS_TOO_LARGE_FOR_A_NUMBER = 400
@@ -212,16 +215,17 @@ test("the mod registers every catalog command with Claude Code when the main ses
   expect(registered).toEqual(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name))
 })
 
-test("a mod command runs in the engine over the bridge and shows the engine's text, asking once which engine is its own", async () => {
+test("a mod command runs in the engine over the bridge and shows the engine's text, asking once where its engine listens", async () => {
   const root = await repository(scratch)
-  const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
-  // The learned engine instance is kept for the process, so the test starts from a mod that has learned none.
-  delete (globalThis as Record<symbol, unknown>)[registryKey(BRIDGE_INSTANCE_REGISTRY_NAME)]
+  const { ctx, calls, server } = modContext(root, engineFor(engineBridge(root)))
+  // The learned engine address is kept for the process, so the test starts from a mod that has learned none.
+  delete (globalThis as Record<symbol, unknown>)[registryKey(ENGINE_ADDRESS_REGISTRY_NAME)]
   const run = commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)
   expect(await run(ctx, { args: "" })).toEqual({ text: NO_PLANS_TEXT })
-  expect(calls).toEqual([BRIDGE_HELLO_TOOL, BRIDGE_COMMAND_TOOL])
+  expect(calls).toEqual([BRIDGE_COMMAND_CALL])
   expect(await run(ctx, { args: "" })).toEqual({ text: NO_PLANS_TEXT })
-  expect(calls).toEqual([BRIDGE_HELLO_TOOL, BRIDGE_COMMAND_TOOL, BRIDGE_COMMAND_TOOL])
+  expect(calls).toEqual([BRIDGE_COMMAND_CALL, BRIDGE_COMMAND_CALL])
+  expect(server.hellos.count).toBe(1)
 })
 
 test("a failure to reach Claude Code is shown as one printable line in the reply and the toast", async () => {
@@ -234,15 +238,14 @@ test("a failure to reach Claude Code is shown as one printable line in the reply
   expect(toasts).toEqual([failed.text])
 })
 
-test("a reply the mod cannot read is shown as a failure to reach Claude Code, without the internal tool name", async () => {
+test("a reply the mod cannot read is shown as a failure to reach Claude Code, without the internal call name", async () => {
   const root = await repository(scratch)
-  const malformed = { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] }
-  const { ctx, toasts } = modContext(root, () => Promise.resolve(malformed))
+  const { ctx, toasts } = modContext(root, () => ({ ok: true }))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toStartWith(
     `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: `,
   )
-  expect(failed.text).not.toContain(BRIDGE_COMMAND_TOOL)
+  expect(failed.text).not.toContain(BRIDGE_COMMAND_CALL)
   expect(toasts).toEqual([failed.text])
 })
 
@@ -261,10 +264,8 @@ test("a long failure to reach Claude Code is never shown raw, and stays within t
 
 test("an engine reply longer than the command text limit is bounded before the mod shows it", async () => {
   const root = await repository(scratch)
-  const oversized = JSON.stringify({ ok: true, text: "t".repeat(MAX_COMMAND_TEXT_CHARS * 2) })
-  const { ctx } = modContext(root, () =>
-    Promise.resolve({ content: [{ type: "text", text: oversized }] }),
-  )
+  const oversized = { ok: true, text: "t".repeat(MAX_COMMAND_TEXT_CHARS * 2) }
+  const { ctx } = modContext(root, () => oversized)
   const shown = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(shown.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
 })
@@ -283,7 +284,8 @@ test("a command failure outside its refusals is bounded to the command text limi
 test("a mod command shows the engine's refusal, or a failure to reach it, as its text", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
-  const refusing = modContext(root, engineFor(engineBridge(root, "wrong-token")))
+  const unauthorized = bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
+  const refusing = modContext(root, () => ({ httpStatus: UNAUTHORIZED_STATUS, body: unauthorized }))
   const refused = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(refusing.ctx, {
     args: "concurrency 4",
   })

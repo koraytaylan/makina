@@ -9,9 +9,9 @@ import { EFFORT_LEVEL_KEY, MODEL_SETTINGS_KEY } from "../../core/src/externalKey
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { isPlainRecord } from "../../core/src/record.ts"
-import { BRIDGE_FACTS_TOOL, type BridgeRefusalReason } from "./bridgeProtocol.ts"
-import { parseHostFactsResult, parseToolPayload } from "./bridgeReplies.ts"
-import { callBridgeTool, logDebug, logTranscript, readBridgeToken } from "./modSupport.ts"
+import { BRIDGE_FACTS_CALL, type BridgeRefusalReason } from "./bridgeProtocol.ts"
+import { parseHostFactsResult } from "./bridgeReplies.ts"
+import { callEngineAt, engineAccess, logDebug, logTranscript } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
 
@@ -71,7 +71,8 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
 async function postFactPair($: ModHookContext, model: string, effort: string): Promise<void> {
   const facts = { model, effort }
   const key = JSON.stringify([facts.model, facts.effort])
-  const token = await readBridgeToken($)
+  const access = await engineAccess($)
+  const { token } = access
   const posted = postedFacts()
   if (posted.token !== token) {
     posted.key = undefined
@@ -81,7 +82,7 @@ async function postFactPair($: ModHookContext, model: string, effort: string): P
     return
   }
   const reply = parseHostFactsResult(
-    parseToolPayload(await callBridgeTool($, BRIDGE_FACTS_TOOL, { ...facts, token })),
+    await callEngineAt($, access, { name: BRIDGE_FACTS_CALL, body: facts }),
   )
   if (!reply.ok) {
     throw new Error(

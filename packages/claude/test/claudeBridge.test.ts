@@ -1,62 +1,39 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { CONFIG_COMMAND_NAME } from "@makina/core/commandText.ts"
-import { HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
-import { within } from "@makina/core/test/timing.ts"
-import {
-  parseHostCommandArguments,
-  parseHostPollArguments,
-  parseHostReplyArguments,
-} from "../src/bridgeArguments.ts"
+import { parseHostCommandArguments, parseHostReplyArguments } from "../src/bridgeArguments.ts"
 import { encodedByteLength, isBridgeJson } from "../src/bridgeGuards.ts"
 import {
-  BRIDGE_POLL_WAIT_MS,
+  MAX_BRIDGE_BODY_BYTES,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_PAYLOAD_BYTES,
 } from "../src/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/bridgeQueue.ts"
+import { MAX_MCP_LINE_BYTES } from "../src/contract.ts"
 import {
-  AWAIT_MS,
   acked,
   closeQueues,
   created,
   FIRST_ID,
-  FRACTIONAL_WAIT_MS,
-  HELD,
-  LOOP,
-  NOTHING,
   NULL_JSON_BYTES,
   newQueue,
-  OUT_OF_RANGE_WAIT_MS,
   OVERSIZE_ID_LENGTH,
-  OVERSIZE_LOOP_ID_LENGTH,
-  okOrThrow,
   QUOTED_E_ACUTE_BYTES,
   queueClosed,
   queuedCount,
+  recordingSubscriber,
+  SECOND_ID,
   seedItem,
-  UNCANCELLED,
 } from "./claudeBridgeQueueHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
 afterEach(closeQueues)
 
-/** Timer slack a hold may finish early by, since timers can fire a few milliseconds before their delay. */
-const HOLD_TIMER_SLACK_MS = 10
-/** Longest a held poll may overrun its hold before the test reports the timer as broken. */
-const HOLD_OVERRUN_BUDGET_MS = 1000
+/** The requests two enqueues leave unanswered. */
+const SECOND_COUNT = 2
 
 describe("contract, constants and JSON guard", () => {
-  test("the poll hold stays below the request timeout", () => {
-    expect(BRIDGE_POLL_WAIT_MS).toBeLessThan(HOST_REQUEST_TIMEOUT_MS)
-  })
-
-  test("a held poll with nothing queued ends after the shipped hold, which bounds how long session exit waits on it", async () => {
-    const queue = newQueue()
-    const started = performance.now()
-    expect(await within(queue.poll(HELD, UNCANCELLED), "held poll", AWAIT_MS)).toEqual(NOTHING)
-    const elapsed = performance.now() - started
-    expect(elapsed).toBeGreaterThanOrEqual(BRIDGE_POLL_WAIT_MS - HOLD_TIMER_SLACK_MS)
-    expect(elapsed).toBeLessThan(BRIDGE_POLL_WAIT_MS + HOLD_OVERRUN_BUDGET_MS)
+  test("a bridge call's body may be as long as one line of MCP traffic, so a command's text keeps the room it had", () => {
+    expect(MAX_BRIDGE_BODY_BYTES).toBe(MAX_MCP_LINE_BYTES)
   })
 
   test("encodedByteLength counts UTF-8 bytes, and isBridgeJson refuses non-JSON and over-deep values", () => {
@@ -77,36 +54,8 @@ describe("contract, constants and JSON guard", () => {
 })
 
 describe("argument parsers fail closed", () => {
-  test("host_poll accepts an exact in-range object and refuses out-of-range or non-numeric waitMs", () => {
-    const valid = { loopId: LOOP, token: BRIDGE_TEST_TOKEN }
-    expect(parseHostPollArguments({ ...valid, waitMs: 0 })).toEqual({ loopId: LOOP, waitMs: 0 })
-    expect(parseHostPollArguments({ ...valid, waitMs: BRIDGE_POLL_WAIT_MS })).toMatchObject({
-      waitMs: BRIDGE_POLL_WAIT_MS,
-    })
-    for (const waitMs of [-1, OUT_OF_RANGE_WAIT_MS, FRACTIONAL_WAIT_MS, "5", Number.NaN, null]) {
-      expect(parseHostPollArguments({ ...valid, waitMs })).toEqual({ refusal: "invalid-arguments" })
-    }
-  })
-
-  test("host_poll refuses non-objects, extra or missing keys, and a bad loopId", () => {
-    const valid = { waitMs: 0, loopId: LOOP, token: BRIDGE_TEST_TOKEN }
-    expect(parseHostPollArguments("poll")).toEqual({ refusal: "invalid-arguments" })
-    expect(parseHostPollArguments({ ...valid, extra: 1 })).toEqual({ refusal: "invalid-arguments" })
-    expect(parseHostPollArguments({ waitMs: 0, loopId: LOOP })).toEqual({
-      refusal: "invalid-arguments",
-    })
-    expect(parseHostPollArguments({ ...valid, loopId: "" })).toEqual({
-      refusal: "invalid-arguments",
-    })
-    expect(
-      parseHostPollArguments({ ...valid, loopId: "x".repeat(OVERSIZE_LOOP_ID_LENGTH) }),
-    ).toEqual({
-      refusal: "invalid-arguments",
-    })
-  })
-
   test("host_reply accepts a well-formed id and JSON payload, and refuses malformed input", () => {
-    const valid = { id: "abc-1", payload: null, token: BRIDGE_TEST_TOKEN }
+    const valid = { id: "abc-1", payload: null }
     expect(parseHostReplyArguments({ ...valid, payload: { ok: true } })).toEqual({
       id: "abc-1",
       payload: { ok: true },
@@ -122,14 +71,25 @@ describe("argument parsers fail closed", () => {
     for (const id of badIds) {
       expect(parseHostReplyArguments({ ...valid, id })).toEqual({ refusal: "invalid-arguments" })
     }
+    expect(parseHostReplyArguments("reply")).toEqual({ refusal: "invalid-arguments" })
     expect(parseHostReplyArguments({ ...valid, payload: undefined })).toEqual({
       refusal: "invalid-arguments",
     })
-    expect(parseHostReplyArguments({ id: "abc-1", token: BRIDGE_TEST_TOKEN })).toEqual({
-      refusal: "invalid-arguments",
-    })
+    expect(parseHostReplyArguments({ id: "abc-1" })).toEqual({ refusal: "invalid-arguments" })
     expect(parseHostReplyArguments({ ...valid, payload: "x".repeat(MAX_PAYLOAD_BYTES) })).toEqual({
       refusal: "payload-too-large",
+    })
+  })
+
+  test("a body that still carries a credential is refused: the credential travels in the request's header alone", () => {
+    expect(
+      parseHostReplyArguments({ id: "abc-1", payload: null, token: BRIDGE_TEST_TOKEN }),
+    ).toEqual({ refusal: "invalid-arguments" })
+    expect(
+      parseHostCommandArguments({ name: CONFIG_COMMAND_NAME, args: "", token: BRIDGE_TEST_TOKEN }),
+    ).toEqual({
+      refusal: "invalid-arguments",
+      message: `refused: /${CONFIG_COMMAND_NAME} arguments are invalid; nothing ran`,
     })
   })
 })
@@ -137,16 +97,16 @@ describe("argument parsers fail closed", () => {
 describe("host_command argument text has no length limit", () => {
   test("an argument text longer than a whole bridge payload is parsed whole", () => {
     const args = "x".repeat(MAX_PAYLOAD_BYTES)
-    expect(
-      parseHostCommandArguments({ name: CONFIG_COMMAND_NAME, args, token: BRIDGE_TEST_TOKEN }),
-    ).toEqual({ name: CONFIG_COMMAND_NAME, args })
+    expect(parseHostCommandArguments({ name: CONFIG_COMMAND_NAME, args })).toEqual({
+      name: CONFIG_COMMAND_NAME,
+      args,
+    })
   })
 })
 
 describe("host_command refusals name the command and the cause", () => {
   test("a refused host_command carries its message, naming the command and the cause", () => {
-    const valid = { name: CONFIG_COMMAND_NAME, args: "", token: BRIDGE_TEST_TOKEN }
-    expect(parseHostCommandArguments({ ...valid, args: 5 })).toEqual({
+    expect(parseHostCommandArguments({ name: CONFIG_COMMAND_NAME, args: 5 })).toEqual({
       refusal: "invalid-arguments",
       message: `refused: /${CONFIG_COMMAND_NAME} arguments are invalid; nothing ran`,
     })
@@ -154,45 +114,47 @@ describe("host_command refusals name the command and the cause", () => {
 })
 
 describe("queue lifecycle", () => {
-  test("a queue created after its predecessor closed accepts polls and replies", async () => {
+  test("a queue created after its predecessor closed pushes its requests and takes their replies", async () => {
     const predecessor = newQueue()
     await predecessor.close()
     const successor = newQueue()
     expect({ queued: queuedCount(), closed: queueClosed() }).toEqual({ queued: 0, closed: false })
     seedItem(FIRST_ID, { text: "after the predecessor" })
-    const { items } = okOrThrow(
-      await successor.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED),
-      "poll",
-    )
-    expect(items).toEqual([{ id: FIRST_ID, payload: { text: "after the predecessor" } }])
+    const { pushed, ends, subscriber } = recordingSubscriber()
+    successor.subscribe(subscriber)
+    expect(pushed).toEqual([{ id: FIRST_ID, payload: { text: "after the predecessor" } }])
+    expect(ends).toEqual([])
     expect(successor.reply({ id: FIRST_ID, payload: null })).toEqual(acked(FIRST_ID))
   })
 
-  test("a cancelled held poll answers at once, and the same loop's next poll holds again", async () => {
+  test("a detached subscriber is pushed nothing more, and its detach leaves a newer subscriber attached", () => {
     const queue = newQueue()
-    const cancel = new AbortController()
-    const held = queue.poll(HELD, cancel.signal)
-    cancel.abort()
-    expect(await within(held, "cancelled poll", AWAIT_MS)).toEqual(NOTHING)
-    const HoldMs = 100
-    const started = performance.now()
-    expect(
-      await within(
-        queue.poll({ waitMs: HoldMs, loopId: LOOP }, new AbortController().signal),
-        "next poll",
-        AWAIT_MS,
-      ),
-    ).toEqual(NOTHING)
-    expect(performance.now() - started).toBeGreaterThanOrEqual(HoldMs - HOLD_TIMER_SLACK_MS)
+    const first = recordingSubscriber()
+    const detachFirst = queue.subscribe(first.subscriber)
+    const second = recordingSubscriber()
+    const detachSecond = queue.subscribe(second.subscriber)
+    detachFirst()
+    queue.enqueue({ kind: "notice", text: "for the newer one" })
+    expect(first.pushed).toEqual([])
+    expect(second.pushed.map((request) => request.payload)).toEqual([
+      { kind: "notice", text: "for the newer one" },
+    ])
+    detachSecond()
+    queue.enqueue({ kind: "notice", text: "for nobody yet" })
+    expect(second.pushed).toHaveLength(1)
+    expect(second.ends).toEqual([])
+    expect(queuedCount()).toBe(SECOND_COUNT)
   })
 
-  test("two queue handles share one registry state", async () => {
+  test("two queue handles share one registry state", () => {
     const writer = newQueue()
     const reader = createBridgeQueue()
     created.push(reader)
     seedItem(FIRST_ID, "shared")
-    const { items } = okOrThrow(await reader.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")
-    expect(items.map((item) => item.id)).toEqual([FIRST_ID])
+    seedItem(SECOND_ID, "also shared")
+    const { pushed, subscriber } = recordingSubscriber()
+    reader.subscribe(subscriber)
+    expect(pushed.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
     expect(writer.reply({ id: FIRST_ID, payload: null })).toEqual(acked(FIRST_ID))
   })
 })

@@ -17,7 +17,7 @@ import {
   serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { framedInput, signal } from "./claudeMcpHarness.ts"
+import { signal } from "./claudeMcpHarness.ts"
 import {
   DEAD_PID,
   eventQueue,
@@ -47,10 +47,7 @@ test("unload drains a running role after the sessions, before the bridge and the
     WAIT_LABEL,
   )
   await within(supervisor.start(lifecycleRoleSpec("running"), signal()), LABEL)
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, LABEL)
+  await within(lifecycle.unload(), LABEL)
   expect(events).toEqual([
     "sessions.dispose:start",
     "sessions.dispose:end",
@@ -105,10 +102,7 @@ test("startup logs a malformed orphan record, keeps it, and still loads the host
     WAIT_LABEL,
   )
   expect(recordAtLoad).toBe("[]")
-  const controller = new AbortController()
-  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
-  controller.abort()
-  await within(running, LABEL)
+  await within(lifecycle.unload(), LABEL)
   expect(readFileSync(diagnosticsPath(), "utf8")).toContain(
     `role state broken could not be reaped: ${asRefusal(`pid record ${path} is malformed`)}`,
   )
@@ -138,9 +132,9 @@ async function symlinkLoop(root: string, name: string): Promise<string> {
   return a
 }
 
-test("an unresolvable credential path refuses the start, releasing the host, bridge and queue", async () => {
+test("an unresolvable engine server directory refuses the start, releasing the host, bridge and queue", async () => {
   const root = await scratch()
-  const credentialPath = join(await symlinkLoop(root, "loop"), "credential")
+  const endpointDirectory = join(await symlinkLoop(root, "loop"), "engine")
   const events: string[] = []
   const roles = fakeRoles(() => ({}), events)
   const failure = await failureOf(
@@ -150,11 +144,11 @@ test("an unresolvable credential path refuses the start, releasing the host, bri
       createRoleBridge: () => fakeBridge(events),
       roles: supervisorOver(roles.create),
       roleStateRoot: join(root, "roles"),
-      credentialPath,
+      endpointDirectory,
     }),
   )
   expect(failure.message).toBe(
-    asRefusal(`protected path ${credentialPath} could not be resolved: ELOOP`),
+    asRefusal(`protected path ${endpointDirectory} could not be resolved: ELOOP`),
   )
   expect(events).toEqual([
     "sessions.dispose:start",

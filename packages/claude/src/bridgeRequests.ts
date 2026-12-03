@@ -13,8 +13,8 @@ import {
   MAX_PLANNING_DECISIONS,
   MIN_DECISION_OPTIONS,
   type PlanningQuestion,
-} from "@makina/core/planningQuestion.ts"
-import { hasExactKeys, isNonNegativeSafeInteger, isPlainJsonObject } from "@makina/core/record.ts"
+} from "../../core/src/planningQuestion.ts"
+import { hasExactKeys, isNonNegativeSafeInteger, isPlainJsonObject } from "../../core/src/record.ts"
 import { isBridgeJson } from "./bridgeGuards.ts"
 import type { BridgeJson } from "./bridgeProtocol.ts"
 import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"

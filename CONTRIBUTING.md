@@ -66,6 +66,14 @@ article below is a citable body of law.
   (`packages/claude/src/register.ts`) runs in Claude's loader, so it imports
   only pure local modules and no package. The guard plugin
   (`packages/claude-guard/hooks/guardRegister.ts`) is held to the same rule.
+- The Claude Code engine runs in a server process of its own
+  (`packages/claude/src/server.ts`), one for each Claude Code process, which
+  outlives a plugin reload. The plugin's MCP command
+  (`packages/claude/src/relay.ts`) only carries traffic to it and holds no
+  state. The mod reaches the server by single requests and receives what the
+  server has for it on a stream the server pushes to; neither the mod nor the
+  relay asks the engine for anything on a timer, and no engine state lives in
+  a hook.
 
 ## Dependencies and repository hygiene
 
@@ -386,8 +394,12 @@ reviewers must check these manually:
   `packages/claude/test/claudeBridgeQueueHarness.ts` and
   `packages/claude/test/claudeModUiHarness.ts`),
   `packages/claude/test/claudeLifecycleFixtures.ts`,
-  `packages/claude/test/claudeMcpHarness.ts` and
-  `packages/claude/test/claudeModLoopHarness.ts`, the role-process harnesses
+  `packages/claude/test/claudeMcpHarness.ts`,
+  `packages/claude/test/claudeModLoopHarness.ts` and the engine server's
+  `packages/claude/test/claudeFakeEngine.ts`,
+  `packages/claude/test/claudeEngineListenerHarness.ts`,
+  `packages/claude/test/claudeEngineServerHarness.ts` and
+  `packages/claude/test/claudeModAttachHarness.ts`, the role-process harnesses
   `packages/claude/test/claudeRoleHarness.ts`,
   `packages/claude/test/claudeRoleBridgeHarness.ts`,
   `packages/claude/test/claudeRoleLifecycleFixtures.ts`,
@@ -816,8 +828,8 @@ reviewers must check these manually:
   install cache stay read-only even inside a writable tree. The sandbox masks the
   home directory, every per-user and scratch root, the repository's main working
   tree, other processes and every protected asset (the shared role state root with every
-  role binding, credential and rules file, the state home, the main session's bridge
-  credential and the plugin's code root),
+  role binding, credential and rules file, the state home, the engine server's
+  directory with its socket and credential, and the plugin's code root),
   and it never binds a tree of OpenCode, Makina or Claude Code itself. Both
   mechanisms build that one view from one scope
   (`packages/core/src/roleConfinementScope.ts`). Seatbelt refuses a masked path

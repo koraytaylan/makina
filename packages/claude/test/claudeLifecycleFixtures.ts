@@ -1,13 +1,19 @@
 import process from "node:process"
+import { noop } from "@makina/core/noop.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "@makina/core/pluginContract.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
-import type { HostPollResult } from "../src/bridgeProtocol.ts"
 import type { BridgeProducer } from "../src/bridgeQueue.ts"
-import type { ClaudeEngineConfig, ClaudeHostParts, CreateClaudeHost } from "../src/contract.ts"
+import type {
+  ClaudeEngineConfig,
+  ClaudeHostParts,
+  ClaudeServerLifecycle,
+  CreateClaudeHost,
+  LineWriter,
+} from "../src/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/host.ts"
 import type { FramedLine } from "../src/mcpMessages.ts"
 import type { McpRouter } from "../src/mcpProtocol.ts"
-import { BRIDGE_TEST_INSTANCE, BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
 
 /** A registrable command with a no-op body, named as its description defaults to. */
 function command(name: string, description = `${name} description`): MakinaCommand {
@@ -54,10 +60,11 @@ function fakeQueue(events: string[] = []): { queue: BridgeProducer; calls: strin
       calls.push(`request:${payload.kind}`)
       return Promise.resolve(null)
     },
-    poll: (args) => {
-      calls.push(`poll:${args.loopId}`)
-      const result: HostPollResult = { ok: true, items: [], closed: false }
-      return Promise.resolve(result)
+    subscribe: () => {
+      calls.push("subscribe")
+      return () => {
+        calls.push("unsubscribe")
+      }
     },
     reply: (args) => {
       calls.push(`reply:${args.id}`)
@@ -107,12 +114,7 @@ function withSessions(parts: ClaudeHostParts, sessions: MakinaHost["sessions"]):
 }
 
 function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfig {
-  return {
-    projectDir,
-    sessionId,
-    bridgeToken: BRIDGE_TEST_TOKEN,
-    bridgeInstance: BRIDGE_TEST_INSTANCE,
-  }
+  return { projectDir, sessionId, endpoint: ENGINE_TEST_ENDPOINT }
 }
 
 /** A serve loop that resolves once its signal aborts. */
@@ -130,6 +132,20 @@ function serveUntilAborted(): (
         signal.addEventListener("abort", () => resolve(), { once: true })
       }
     })
+}
+
+/**
+ * Serves one MCP connection to its input's end and then unloads the engine, as an engine server does
+ * whose only relay ended with its Claude Code process.
+ */
+async function serveToUnload(
+  lifecycle: ClaudeServerLifecycle,
+  input: Parameters<ClaudeServerLifecycle["serve"]>[0],
+  output: LineWriter = noop,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<void> {
+  await lifecycle.serve(input, output, signal)
+  await lifecycle.unload()
 }
 
 /** The parsed JSON text of an MCP tool result. */
@@ -161,6 +177,7 @@ export {
   fakeQueue,
   probeTool,
   projectDirectory,
+  serveToUnload,
   serveUntilAborted,
   textOf,
   WAIT_LABEL,

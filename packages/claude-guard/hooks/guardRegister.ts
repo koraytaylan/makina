@@ -1,6 +1,6 @@
 /**
  * Makina's guard plugin, the companion of the mod that spawns role agents. Claude Code skips a plugin's own hooks
- * for an agent it spawned outside a live hook frame, and the mod spawns from its bridge loop, so what must see those
+ * for an agent it spawned outside a live hook frame, and the mod spawns as the engine's requests arrive, so what must see those
  * agents lives here, in a second plugin: placing each role agent in its checkout, pinning its model and effort on
  * every request, recording its compactions, which the spawner does not hear either, dropping the hand-backs and
  * task notifications that would wake the main model, and clearing the permission check on the mod's own bridge calls.

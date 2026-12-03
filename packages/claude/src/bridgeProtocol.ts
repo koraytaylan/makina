@@ -1,54 +1,17 @@
 /**
- * Pure wire contract between the Claude Code mod and the MCP engine's bridge
- * queue: types, named caps and refusal reasons. It imports nothing, so the mod
- * can load this module inside Claude's hook loader.
+ * Pure wire contract between the Claude Code mod and the engine server: the calls the mod makes over
+ * the server's Unix socket, the requests the server pushes to the mod, their types, named caps and
+ * refusal reasons. It imports nothing, so the mod can load this module inside Claude's hook loader.
  */
-
-/**
- * Longest a held host_poll waits before returning empty. Session exit waits for an in-flight host_poll,
- * so this sets the exit delay. Measured on host 2.1.312, a trivial prompt's exit took 25.9 s at the former
- * 25 s hold, 5.3 s at 1 s and 4.6 s at 250 ms (median of the recorded runs: four at 25 s, five each otherwise),
- * against 4.7 s with no makina plugin
- * on the same machine. Each hold ends in one empty reply, so a shorter hold only raises the poll rate.
- * It must stay below HOST_REQUEST_TIMEOUT_MS.
- */
-const BRIDGE_POLL_WAIT_MS = 250
-
-/** Items one host_poll returns at most; the byte budget in deliverQueued is the tighter limit for large items. */
-const MAX_POLL_ITEMS = 64
 
 /** UTF-8 byte bound of JSON.stringify(payload), checked on reply. */
 const MAX_PAYLOAD_BYTES = 16_384
 
-/**
- * UTF-8 byte bound of one whole host_poll reply. It stays under the MCP result limit Claude Code
- * enforces (about 32 KB of text measured on 2.1.312); a larger result is replaced by an error the
- * mod cannot parse. Items past the bound stay queued for the next poll.
- */
-const MAX_POLL_BYTES = 24_576
-
-/** Reserve for the reply envelope around its items, so the items alone never fill MAX_POLL_BYTES. */
-const POLL_REPLY_ENVELOPE_BYTES = 256
-
 /** Acked ids remembered so a repeated reply is idempotent. */
 const MAX_SETTLED_IDS = 256
 
-/** First retry delay after a mod poll error; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
+/** First delay before the mod retries a failed delivery or attaches again; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
 const BRIDGE_RETRY_BACKOFF_MS = 1000
-
-/**
- * Directory of the bridge credentials, relative to the plugin root: each engine writes its own file, named by its
- * instance, so concurrent sessions of one plugin never overwrite each other's credential.
- */
-const BRIDGE_TOKEN_DIRECTORY = ".makina/bridge-tokens"
-
-/** Shape of an engine instance: its process id, a hyphen and 32 lowercase hex digits. */
-const BRIDGE_INSTANCE_PATTERN = /^[1-9][0-9]{0,9}-[0-9a-f]{32}$/u
-
-/** The credential path of one engine instance, relative to the plugin root. */
-function bridgeTokenRelativePath(instance: string): string {
-  return `${BRIDGE_TOKEN_DIRECTORY}/${instance}`
-}
 
 /** The only address the role endpoint binds; a role reaches it on loopback and nothing else can. */
 const LOOPBACK_HOST = "127.0.0.1"
@@ -65,7 +28,7 @@ type BridgeJson =
   | readonly BridgeJson[]
   | { readonly [key: string]: BridgeJson }
 
-/** One queued host request as delivered by host_poll. */
+/** One queued host request as the engine server pushes it to the attached mod. */
 interface HostRequest {
   /** Queue id, unique per server process lifetime; HOST_REQUEST_ID_PATTERN names its shape. */
   readonly id: string
@@ -99,118 +62,122 @@ function bridgeRefusal(reason: BridgeRefusalReason, message: string): BridgeRefu
   return { ok: false, reason, message }
 }
 
-/** Arguments of the host_poll MCP tool. */
-interface HostPollArguments {
-  /** Integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
-  readonly waitMs: number
-  /**
-   * Identity of the polling mod loop. A poll from a different loopId supersedes the held poll; a poll
-   * repeating the held poll's loopId answers at once without holding or superseding it.
-   */
-  readonly loopId: string
-  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
-  readonly token: string
-}
-
-/** Result of host_poll. */
-type HostPollResult =
-  | {
-      readonly ok: true
-      readonly items: readonly HostRequest[]
-      readonly closed: boolean
-      readonly superseded?: true
-    }
-  | BridgeRefusal
-
-/** Arguments of the host_reply MCP tool. */
-interface HostReplyArguments {
+/** Body of the host_reply call, which acks one pushed request with the mod's answer to it. */
+interface ReplyRequest {
   readonly id: string
   readonly payload: BridgeJson
-  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
-  readonly token: string
 }
-
-/** The poll fields the queue takes, once the credential has been checked. */
-type PollRequest = Omit<HostPollArguments, "token">
-
-/** The reply fields the queue takes, once the credential has been checked. */
-type ReplyRequest = Omit<HostReplyArguments, "token">
-
-/** The command fields the engine runs, once the credential has been checked. */
-type CommandRequest = Omit<HostCommandArguments, "token">
 
 /** Result of host_reply. */
 type HostReplyResult =
   | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
   | BridgeRefusal
 
-/** Arguments of the host_command MCP tool, which runs one mod command in the engine. */
-interface HostCommandArguments {
+/** Body of the host_command call, which runs one mod command in the engine. */
+interface CommandRequest {
   /** A command name from the engine's Claude command table. */
   readonly name: string
   /** The raw argument text the person typed after the command name, possibly empty. */
   readonly args: string
-  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
-  readonly token: string
 }
 
 /** Result of host_command: the text the mod shows as the command's output, or the refusal. */
 type HostCommandResult = { readonly ok: true; readonly text: string } | BridgeRefusal
 
-/** Arguments of the host_role_event MCP tool, which carries one RoleWireEvent as `event`. */
-interface HostRoleEventArguments {
-  readonly event: BridgeJson
-  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
-  readonly token: string
-}
-
 /** Result of host_role_event: the event was taken, or the refusal. */
 type HostRoleEventResult = { readonly ok: true } | BridgeRefusal
 
-/** Result of host_hello: the instance that names this engine's credential file. */
-interface HostHelloResult {
-  readonly ok: true
-  readonly instance: string
-}
+/** Result of host_facts: whether the posted facts differ from the ones held, or the refusal. */
+type HostFactsResult = { readonly ok: true; readonly changed: boolean } | BridgeRefusal
 
-/** Name of the held-poll bridge tool; its calls get their own admission lane. */
-const BRIDGE_POLL_TOOL = "host_poll"
-
-/** Name of the reply bridge tool that acks one request by id. */
-const BRIDGE_REPLY_TOOL = "host_reply"
-
-/** Name of the facts bridge tool through which the mod posts the main session's model and effort. */
-const BRIDGE_FACTS_TOOL = "host_facts"
-
-/** Name of the command bridge tool that runs one mod command in the engine and returns its text. */
-const BRIDGE_COMMAND_TOOL = "host_command"
-
-/** Name of the bridge tool through which the mod posts a role agent's turn end, in parts. */
-const BRIDGE_ROLE_EVENT_TOOL = "host_role_event"
-
-/** Name of the one bridge tool that takes no credential: it names the engine instance whose credential file to read. */
-const BRIDGE_HELLO_TOOL = "host_hello"
-
-/** Names of the bridge MCP tools, which the model must never call. */
-const BRIDGE_TOOL_NAMES = [
-  BRIDGE_POLL_TOOL,
-  BRIDGE_REPLY_TOOL,
-  BRIDGE_FACTS_TOOL,
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_HELLO_TOOL,
-  BRIDGE_ROLE_EVENT_TOOL,
-] as const
+/** What a bridge call answers: its own result, or the refusal every call shares. */
+type BridgeCallResult = HostReplyResult | HostFactsResult | HostRoleEventResult | HostCommandResult
 
 /**
- * Longest command output text the engine returns. Its JSON form stays under the MCP result limit even
- * when every character is a control character escaped to six bytes.
+ * Result of host_hello: where this session's engine server listens and where its credential is kept.
+ * Both are paths, never the credential itself, so the answer holds nothing a model could use.
  */
+interface HostHelloResult {
+  readonly ok: true
+  /** Absolute path of the server's Unix socket. */
+  readonly socket: string
+  /** Absolute path of the file that holds the server's bearer credential. */
+  readonly credential: string
+}
+
+/** The call that acks one pushed request by id. */
+const BRIDGE_REPLY_CALL = "host_reply"
+
+/** The call through which the mod posts the main session's model and effort. */
+const BRIDGE_FACTS_CALL = "host_facts"
+
+/** The call that runs one mod command in the engine and returns its text. */
+const BRIDGE_COMMAND_CALL = "host_command"
+
+/** The call through which the mod posts a role agent's turn end, in parts. */
+const BRIDGE_ROLE_EVENT_CALL = "host_role_event"
+
+/**
+ * The one MCP tool the engine keeps for the mod. It takes no credential and answers two paths: the
+ * mod's tool.call hook denies it to every model all the same.
+ */
+const BRIDGE_HELLO_TOOL = "host_hello"
+
+/** The calls the mod makes over the engine server's socket, each a POST under BRIDGE_CALL_PATH. */
+const BRIDGE_CALL_NAMES = [
+  BRIDGE_REPLY_CALL,
+  BRIDGE_FACTS_CALL,
+  BRIDGE_COMMAND_CALL,
+  BRIDGE_ROLE_EVENT_CALL,
+] as const
+
+/** The URL the mod's calls name. Over a Unix socket only its path is read; the host is a label. */
+const ENGINE_ORIGIN = "http://makina"
+
+/** Path prefix of a bridge call: the call's name follows it. */
+const BRIDGE_CALL_PATH = "/bridge/"
+
+/** Path of the stream on which the server pushes its queued requests to the mod's attach process. */
+const ENGINE_ATTACH_PATH = "/attach"
+
+/** Path of the stream a relay carries Claude Code's MCP traffic on. */
+const ENGINE_MCP_PATH = "/mcp"
+
+/**
+ * Most bytes of one bridge call's body. A command's argument text has no bound of its own, so this
+ * is what one line of MCP traffic may carry: `MAX_MCP_LINE_BYTES` of `contract.ts`, spelled again
+ * because this module imports nothing.
+ */
+const MAX_BRIDGE_BODY_BYTES = 1_048_576
+
+/** Longest the mod waits for a command's answer: the most Claude Code allows one request. */
+const ENGINE_COMMAND_TIMEOUT_MS = 600_000
+
+/** Longest the mod waits for any other call's answer. */
+const ENGINE_CALL_TIMEOUT_MS = 30_000
+
+/** Close code of an attach stream a newer one replaced. */
+const ATTACH_SUPERSEDED_CODE = 4001
+
+/** Exit code of an attach process whose stream a newer one replaced: the mod does not attach again. */
+const ATTACH_SUPERSEDED_EXIT = 3
+
+/** The first line an attach process writes, once the server accepted its stream; every later line is one request. */
+const ATTACHED_LINE = "attached"
+
+/**
+ * Most requests the queue keeps unanswered. Past it, the oldest request no producer waits on is
+ * dropped, so a session whose mod never attaches cannot grow the queue without bound.
+ */
+const MAX_UNACKED_REQUESTS = 1024
+
+/** Longest command output text the engine returns. */
 const MAX_COMMAND_TEXT_CHARS = 4096
 
-type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number]
+type BridgeCallName = (typeof BRIDGE_CALL_NAMES)[number]
 
-/** Longest loop identity the mod may send; a longer one is refused as invalid-arguments. */
-const MAX_LOOP_ID_LENGTH = 128
+/** Longest path host_hello may answer; a longer one is refused by the mod. */
+const MAX_ENGINE_PATH_CHARACTERS = 1024
 
 /** Longest bridge credential accepted; a longer or empty one is refused as unauthorized. */
 const MAX_BRIDGE_TOKEN_LENGTH = 256
@@ -221,57 +188,57 @@ const MAX_BRIDGE_JSON_DEPTH = 32
 /** Shape of a queue id: an alphanumeric prefix, a hyphen and a positive decimal sequence. */
 const HOST_REQUEST_ID_PATTERN = /^[0-9A-Za-z]{1,64}-[1-9][0-9]{0,15}$/u
 
-/** The HTTP authorization scheme of the bridge credential; the engine writes it and parses it with this name. */
+/** The HTTP authorization scheme of a bearer credential; the engine and the mod write and parse it with this name. */
 const BEARER_SCHEME = "Bearer"
 
-/** The request header that carries the bridge credential; the engine writes it and the bridge reads it with this name. */
+/** The request header that carries a bearer credential. */
 const AUTHORIZATION_HEADER = "Authorization"
 
 export type {
+  BridgeCallName,
+  BridgeCallResult,
   BridgeJson,
   BridgeRefusal,
   BridgeRefusalReason,
-  BridgeToolName,
   CommandRequest,
   HostCommandResult,
+  HostFactsResult,
   HostHelloResult,
-  HostPollArguments,
-  HostPollResult,
-  HostReplyArguments,
   HostReplyResult,
   HostRequest,
-  HostRoleEventArguments,
   HostRoleEventResult,
-  PollRequest,
   ReplyRequest,
 }
 export {
+  ATTACH_SUPERSEDED_CODE,
+  ATTACH_SUPERSEDED_EXIT,
+  ATTACHED_LINE,
   AUTHORIZATION_HEADER,
   BEARER_SCHEME,
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_FACTS_TOOL,
+  BRIDGE_CALL_NAMES,
+  BRIDGE_CALL_PATH,
+  BRIDGE_COMMAND_CALL,
+  BRIDGE_FACTS_CALL,
   BRIDGE_HELLO_TOOL,
-  BRIDGE_INSTANCE_PATTERN,
-  BRIDGE_POLL_TOOL,
-  BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
-  BRIDGE_REPLY_TOOL,
+  BRIDGE_REPLY_CALL,
   BRIDGE_RETRY_BACKOFF_MS,
-  BRIDGE_ROLE_EVENT_TOOL,
-  BRIDGE_TOKEN_DIRECTORY,
-  BRIDGE_TOOL_NAMES,
+  BRIDGE_ROLE_EVENT_CALL,
   bridgeRefusal,
-  bridgeTokenRelativePath,
+  ENGINE_ATTACH_PATH,
+  ENGINE_CALL_TIMEOUT_MS,
+  ENGINE_COMMAND_TIMEOUT_MS,
+  ENGINE_MCP_PATH,
+  ENGINE_ORIGIN,
   HOST_REQUEST_ID_PATTERN,
   LOOPBACK_HOST,
+  MAX_BRIDGE_BODY_BYTES,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_COMMAND_TEXT_CHARS,
-  MAX_LOOP_ID_LENGTH,
+  MAX_ENGINE_PATH_CHARACTERS,
   MAX_PAYLOAD_BYTES,
-  MAX_POLL_BYTES,
-  MAX_POLL_ITEMS,
   MAX_SETTLED_IDS,
-  POLL_REPLY_ENVELOPE_BYTES,
+  MAX_UNACKED_REQUESTS,
   ROLE_SESSION_HEADER,
 }

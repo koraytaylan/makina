@@ -1,6 +1,6 @@
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { DASHBOARD_PANE_REGISTRY_NAME } from "../src/modPaneRead.ts"
 import type { ModHookContext, ModUiRender } from "../src/modTypes.js"
@@ -13,7 +13,7 @@ import {
 import { panePlansRequest, parsePanePlanPage } from "../src/panePlanModel.ts"
 import { panePlansReply, rememberPanePlans } from "../src/panePlans.ts"
 import { modContext, passThrough } from "./claudeBridgeHarness.ts"
-import { answeringHello } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
 import { RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** The width of a plan number in {@link descendingPlans}. */
@@ -127,14 +127,14 @@ export function drawPane(
 /** The request the mod sends for each pane or band read, in the order a redraw makes them. */
 export function engineRequests(ctx: ModHookContext, replies: Record<string, unknown>) {
   const requests: string[] = []
-  ctx.mcp.call = answeringHello((_server, tool, args) => {
-    if (tool !== BRIDGE_COMMAND_TOOL) {
-      return Promise.reject(new Error(`unexpected tool ${tool}`))
+  ctx.http.fetch = fakeEngine(({ name, body }) => {
+    if (name !== BRIDGE_COMMAND_CALL) {
+      throw new Error(`unexpected call ${name}`)
     }
-    const argument = String(args.args)
+    const argument = String(body.args)
     requests.push(argument)
-    return Promise.resolve(mcpText(replies[argument]))
-  })
+    return replies[argument]
+  }).services.http.fetch
   return requests
 }
 

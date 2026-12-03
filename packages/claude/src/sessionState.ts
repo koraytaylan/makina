@@ -55,7 +55,7 @@ export interface RoleRuntimeBase {
   readonly protectedPaths: readonly string[]
   /** The main session's model and effort as the mod last reported them. */
   readonly mainFacts: () => MainSessionFacts | undefined
-  /** Queues one payload for the mod's bridge poll; throws when the queue refuses it. */
+  /** Queues one payload for the mod; throws when the queue refuses it. */
   readonly publish: (payload: HostRequestPayload) => void
 }
 

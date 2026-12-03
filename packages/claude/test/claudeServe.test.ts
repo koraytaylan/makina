@@ -6,15 +6,10 @@ import { createBridgeQueue } from "../src/bridgeQueue.ts"
 import { createClaudeHost } from "../src/host.ts"
 import { startClaudeServer } from "../src/lifecycle.ts"
 import { serveMcp } from "../src/mcpServe.ts"
-import {
-  BRIDGE_TEST_INSTANCE,
-  BRIDGE_TEST_TOKEN,
-  framedInput,
-  initializeRequest,
-  SESSION_ID,
-} from "./claudeMcpHarness.ts"
+import { engineConfig, serveToUnload } from "./claudeLifecycleFixtures.ts"
+import { framedInput, initializeRequest, SESSION_ID } from "./claudeMcpHarness.ts"
 
-/** Bound on the whole serve run, so a hung server fails at a named limit instead of the runner timeout. */
+/** Bound on the served connection and the unload after it, so a hung server fails at a named limit instead of the runner timeout. */
 const SERVE_RUN_TIMEOUT_MS = 10_000
 
 const scratch = scratchDirectories("claude-serve-")
@@ -41,19 +36,15 @@ test("a served MCP session lists makina_verify and answers its call through the 
     }),
   ]
   await withStateHome("claude-serve-state-", async () => {
-    const lifecycle = await startClaudeServer(
-      {
-        projectDir: root,
-        sessionId: SESSION_ID,
-        bridgeToken: BRIDGE_TEST_TOKEN,
-        bridgeInstance: BRIDGE_TEST_INSTANCE,
-      },
-      queue,
-      { createHost: createClaudeHost, serve: serveMcp },
-    )
+    const lifecycle = await startClaudeServer(engineConfig(root, SESSION_ID), queue, {
+      createHost: createClaudeHost,
+      serve: serveMcp,
+    })
     await within(
-      lifecycle.run(framedInput(input), (line) => replies.push(line), new AbortController().signal),
-      "claude server run",
+      serveToUnload(lifecycle, framedInput(input), (line) => {
+        replies.push(line)
+      }),
+      "claude server connection",
       SERVE_RUN_TIMEOUT_MS,
     )
   })

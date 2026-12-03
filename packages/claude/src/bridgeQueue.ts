@@ -1,27 +1,26 @@
 /**
- * Bridge queue of the Claude Code engine: host requests wait here until the mod
- * acks them with host_reply. Delivery is at-least-once: host_poll returns every
- * unacked item on each call, so a poll whose response was lost is answered again.
- * The main-session producer enqueues requests, wakes a held poll on each new one,
- * coalesces ui.refresh while one is unacked. The state lives in reloadSafeRegistry;
- * close() marks that shared state closed and discards its queued items.
+ * Bridge queue of the Claude Code engine: host requests wait here until the mod acks them with
+ * host_reply. The queue pushes each request to the one attached subscriber as it is queued, and
+ * delivery is at-least-once: a subscriber that attaches is first pushed every request still
+ * unacked, so a request whose push was lost with a connection is pushed again. The main-session
+ * producer enqueues requests and coalesces ui.refresh while one is unacked. The state lives in
+ * reloadSafeRegistry; close() marks that shared state closed and discards its queued items.
  */
 
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
+import { noop } from "@makina/core/noop.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
-import { pollAnswer } from "./bridgePoll.ts"
 import {
   type BridgeJson,
   type BridgeRefusal,
   bridgeRefusal,
   type HostReplyResult,
   MAX_PAYLOAD_BYTES,
-  type PollRequest,
+  MAX_UNACKED_REQUESTS,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
-import { poll } from "./bridgeQueuePoll.ts"
-import { createState, deliverQueued, detach, type QueueState } from "./bridgeQueueState.ts"
+import { createState, detach, type QueueState, type QueueSubscriber } from "./bridgeQueueState.ts"
 import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import type { BridgeQueue } from "./contract.ts"
 
@@ -77,10 +76,12 @@ function answerReply(state: QueueState, args: ReplyRequest): HostReplyResult {
   return settleReply(state, args)
 }
 
-/** Marks the state closed, resolves the held poll, refuses every waiting producer and discards the queued items. */
+/** Marks the state closed, ends the subscription, refuses every waiting producer and discards the queued items. */
 function closeState(state: QueueState): void {
   state.closed = true
-  state.held?.settle(pollAnswer([], true))
+  const { subscriber } = state
+  state.subscriber = undefined
+  subscriber?.end("closed")
   for (const waiter of state.waiters.values()) {
     waiter.reject(new Error(asRefusal(CLOSED_QUEUE_MESSAGE)))
   }
@@ -108,7 +109,23 @@ function nextRequestId(): string {
 }
 
 /**
- * Queues one request and wakes a held poll so it delivers at once. A ui.refresh repeats the one
+ * Keeps the queue within MAX_UNACKED_REQUESTS by dropping the oldest requests no producer waits on:
+ * notices, summaries and redraws that no mod took. A request a producer waits on is never dropped;
+ * its producer's own bound or cancellation takes it off the queue.
+ */
+function dropOverBound(state: QueueState): void {
+  const excess = state.unacked.size - MAX_UNACKED_REQUESTS
+  if (excess <= 0) {
+    return
+  }
+  const unwaited = [...state.unacked.keys()].filter((id) => !state.waiters.has(id))
+  for (const id of unwaited.slice(0, excess)) {
+    state.unacked.delete(id)
+  }
+}
+
+/**
+ * Queues one request and pushes it to the attached subscriber at once. A ui.refresh repeats the one
  * still unacked, so it coalesces instead of queueing again. Every refusal leaves the queue unchanged.
  */
 function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult {
@@ -130,10 +147,11 @@ function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult 
       return { ok: true, id: pending, status: "coalesced" }
     }
   }
-  const id = nextRequestId()
-  state.unacked.set(id, { id, payload })
-  state.held?.settle(pollAnswer(deliverQueued(state), false))
-  return { ok: true, id, status: "queued" }
+  const request = { id: nextRequestId(), payload }
+  state.unacked.set(request.id, request)
+  dropOverBound(state)
+  state.subscriber?.push(request)
+  return { ok: true, id: request.id, status: "queued" }
 }
 
 /** Queues `payload` and waits for the mod's reply to it; see {@link BridgeProducer.request}. */
@@ -173,10 +191,34 @@ function requestReply(
 }
 
 /**
+ * Attaches `subscriber` in place of the one attached before, which is told it was superseded, and
+ * pushes it every request still unacked, in queue order. A closed queue ends it at once.
+ *
+ * @returns The detach, which leaves a newer subscriber in place.
+ */
+function subscribe(state: QueueState, subscriber: QueueSubscriber): () => void {
+  if (state.closed) {
+    subscriber.end("closed")
+    return noop
+  }
+  const earlier = state.subscriber
+  state.subscriber = subscriber
+  earlier?.end("superseded")
+  for (const request of state.unacked.values()) {
+    subscriber.push(request)
+  }
+  return () => {
+    if (state.subscriber === subscriber) {
+      state.subscriber = undefined
+    }
+  }
+}
+
+/**
  * Creates the bridge queue over the shared registry state. A closed state belongs to an unloaded
  * predecessor, so a successor in this process starts fresh.
  *
- * @returns The queue whose poll, reply, close and producer surface share the registered state.
+ * @returns The queue whose subscribe, reply, close and producer surface share the registered state.
  */
 function createBridgeQueue(): BridgeProducer {
   const state = reloadSafeRegistry(BRIDGE_QUEUE_REGISTRY_NAME, createState)
@@ -184,7 +226,7 @@ function createBridgeQueue(): BridgeProducer {
     Object.assign(state, createState())
   }
   return {
-    poll: (args: PollRequest, cancel: AbortSignal) => poll(state, args, cancel),
+    subscribe: (subscriber) => subscribe(state, subscriber),
     reply: (args) => answerReply(state, args),
     enqueue: (payload) => enqueue(state, payload),
     request: (payload, signal) => requestReply(state, payload, signal),

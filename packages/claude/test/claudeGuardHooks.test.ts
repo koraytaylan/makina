@@ -4,7 +4,7 @@ import {
   MOD_PLUGIN_NAME,
   ROLE_COMPACTIONS_DIRECTORY,
 } from "@makina/claude-guard/hooks/guardSupport.ts"
-import { BRIDGE_TOOL_NAMES } from "../src/bridgeProtocol.ts"
+import { BRIDGE_CALL_NAMES, BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
 import { pluginMcpToolName } from "../src/modSupport.ts"
 import {
   AGENT_ID,
@@ -134,14 +134,16 @@ test("a skipped compaction, the main conversation's and another agent's leave no
   expect(outcomes.map(({ written }) => written.size)).toEqual([0, 0, 0])
 })
 
-test("every bridge tool of the mod reads as one, and no other tool does", () => {
-  const names = BRIDGE_TOOL_NAMES.map((name) => pluginMcpToolName(MOD_PLUGIN_NAME, name))
+test("the mod's bridge tool and a tool named as any bridge call read as bridge tools, and no other tool does", () => {
+  const names = [BRIDGE_HELLO_TOOL, ...BRIDGE_CALL_NAMES].map((name) =>
+    pluginMcpToolName(MOD_PLUGIN_NAME, name),
+  )
   expect(names.filter((name) => !isModBridgeTool(name))).toEqual([])
   expect(isModBridgeTool(pluginMcpToolName(MOD_PLUGIN_NAME, "verify"))).toBe(false)
 })
 
 test("the mod's own bridge call needs no person's answer, and nothing else is cleared", async () => {
-  const bridge = pluginMcpToolName(MOD_PLUGIN_NAME, BRIDGE_TOOL_NAMES[0])
+  const bridge = pluginMcpToolName(MOD_PLUGIN_NAME, BRIDGE_HELLO_TOOL)
   expect(await checked(bridge, MOD_PLUGIN_NAME)).toEqual({
     answer: { decision: "allow" },
     beneath: false,

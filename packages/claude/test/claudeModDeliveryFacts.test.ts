@@ -3,20 +3,17 @@ import { PLAN_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_COMMAND_TOOL, BRIDGE_FACTS_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_CALL, BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel } from "../src/commandCatalog.ts"
 import { FACTS_REGISTRY_NAME, postFacts, REFUSED_CAUSES } from "../src/modFacts.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
 import { captureMod, commandRunHandler } from "./claudeBridgeHarness.ts"
-import {
-  answeringHello,
-  BRIDGE_TEST_TOKEN,
-  POLL_ATTEMPTS,
-  POLL_INTERVAL_MS,
-  toolResult,
-} from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import { deliveryHarness, turnStepHandler } from "./claudeModDeliveryHarness.ts"
 import { drainStream, streamPassThrough } from "./claudeModLoopHarness.ts"
+
+/** The status of a request whose credential the engine server refused. */
+const UNAUTHORIZED_STATUS = 401
 
 // The facts registry is process-wide, and a turn step in any suite leaves its effort in it.
 beforeEach(() => {
@@ -31,20 +28,14 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
   expect(h.calls).toHaveLength(1)
   await postFacts(h.$, "low")
   expect(h.calls).toHaveLength(2)
-  expect(h.calls[0]).toEqual({
-    server: "plugin:makina:makina",
-    tool: BRIDGE_FACTS_TOOL,
-    args: { model, effort: "medium", token: BRIDGE_TEST_TOKEN },
-  })
-  const refusal = toolResult({
-    ok: false,
-    reason: "unauthorized",
-    message: UNAUTHORIZED_MESSAGE,
-  })
-  const refused = deliveryHarness({ model: () => Promise.resolve(`${model}-refused`) })
-  refused.$.mcp.call = answeringHello((server, tool, args) => {
-    refused.calls.push({ server, tool, args })
-    return Promise.resolve(refusal)
+  expect(h.calls[0]).toEqual({ tool: BRIDGE_FACTS_CALL, args: { model, effort: "medium" } })
+  expect(h.engine.calls.map((call) => call.token)).toEqual([BRIDGE_TEST_TOKEN, BRIDGE_TEST_TOKEN])
+  const refused = deliveryHarness({
+    model: () => Promise.resolve(`${model}-refused`),
+    answer: () => ({
+      httpStatus: UNAUTHORIZED_STATUS,
+      body: { ok: false, reason: "unauthorized", message: UNAUTHORIZED_MESSAGE },
+    }),
   })
   const refusedMessage = `Makina did not record the model and effort: ${REFUSED_CAUSES.unauthorized}`
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
@@ -62,7 +53,8 @@ test("posting facts tells a restarted engine under a new credential the unchange
   h.$.fs.read = () => Promise.resolve(`${restartedToken}\n`)
   await postFacts(h.$, "medium")
   expect(h.calls).toHaveLength(2)
-  expect(h.calls[1]?.args).toEqual({ model, effort: "medium", token: restartedToken })
+  expect(h.calls[1]?.args).toEqual({ model, effort: "medium" })
+  expect(h.engine.calls[1]?.token).toBe(restartedToken)
   await postFacts(h.$, "medium")
   expect(h.calls).toHaveLength(2)
 })
@@ -82,11 +74,7 @@ test("a turn step posts the session's model and effort to the engine", async () 
       intervalMs: POLL_INTERVAL_MS,
     }),
   ).toBe(true)
-  expect(h.calls[0]).toEqual({
-    server: "plugin:makina:makina",
-    tool: BRIDGE_FACTS_TOOL,
-    args: { model, effort: "high", token: BRIDGE_TEST_TOKEN },
-  })
+  expect(h.calls[0]).toEqual({ tool: BRIDGE_FACTS_CALL, args: { model, effort: "high" } })
 })
 
 test("a subagent's turn step continues without posting, so a role's effort never stands for the main session's", async () => {
@@ -180,19 +168,15 @@ test("a start command in a fresh session posts the model with its settings effor
     modelSettings: { [model]: { effortLevel: "low" }, "claude-other": { effortLevel: "max" } },
   })
   expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
-  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_FACTS_TOOL, BRIDGE_COMMAND_TOOL])
-  expect(h.calls[0]?.args).toEqual({ model, effort: "low", token: BRIDGE_TEST_TOKEN })
+  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_FACTS_CALL, BRIDGE_COMMAND_CALL])
+  expect(h.calls[0]?.args).toEqual({ model, effort: "low" })
   const topLevel = `claude-top-${crypto.randomUUID()}`
   const fallback = planHarness(() => Promise.resolve(topLevel), {
     effortLevel: "high",
     modelSettings: { [topLevel]: {}, "claude-other": { effortLevel: "max" } },
   })
   expect(await runPlan(fallback)).toEqual({ text: PLAN_STARTED })
-  expect(fallback.calls[0]?.args).toEqual({
-    model: topLevel,
-    effort: "high",
-    token: BRIDGE_TEST_TOKEN,
-  })
+  expect(fallback.calls[0]?.args).toEqual({ model: topLevel, effort: "high" })
 })
 
 test("a start command posts the latest turn step's effort over the settings", async () => {
@@ -213,32 +197,34 @@ test("a start command posts the latest turn step's effort over the settings", as
   model = switched
   expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
   expect(h.calls.map((call) => call.tool)).toEqual([
-    BRIDGE_FACTS_TOOL,
-    BRIDGE_FACTS_TOOL,
-    BRIDGE_COMMAND_TOOL,
+    BRIDGE_FACTS_CALL,
+    BRIDGE_FACTS_CALL,
+    BRIDGE_COMMAND_CALL,
   ])
-  expect(h.calls[1]?.args).toEqual({ model: switched, effort: "max", token: BRIDGE_TEST_TOKEN })
+  expect(h.calls[1]?.args).toEqual({ model: switched, effort: "max" })
 })
 
 test("a start command with no turn step and no settings effort posts nothing, and the engine answers as before", async () => {
   const model = `claude-unset-${crypto.randomUUID()}`
   const h = planHarness(() => Promise.resolve(model), { modelSettings: { [model]: {} } })
   expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
-  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_TOOL])
+  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_CALL])
   expect(h.debugLogs).toEqual([])
   expect(h.logs).toEqual([`${commandLabel(PLAN_COMMAND_NAME)} add a feature`])
 })
 
 test("a failed facts post before a start command is logged to debug and never stops the command", async () => {
   const model = `claude-down-${crypto.randomUUID()}`
-  const h = planHarness(() => Promise.resolve(model), { effortLevel: "medium" })
-  const engine = h.$.mcp.call
-  h.$.mcp.call = (server, tool, args) => {
-    if (tool === BRIDGE_FACTS_TOOL) {
-      return Promise.reject(new Error("bridge down"))
-    }
-    return engine(server, tool, args)
-  }
+  const h = deliveryHarness({
+    model: () => Promise.resolve(model),
+    settings: () => Promise.resolve({ effortLevel: "medium" }),
+    command: () => ({ ok: true, text: PLAN_STARTED }),
+    answer: (call) => {
+      if (call.name === BRIDGE_FACTS_CALL) {
+        throw new Error("bridge down")
+      }
+    },
+  })
   expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
   expect(h.requests).toEqual(["add a feature"])
   expect(h.debugLogs).toContain(
@@ -248,5 +234,5 @@ test("a failed facts post before a start command is logged to debug and never st
   const unreadable = planHarness(() => Promise.resolve(model), {})
   unreadable.$.settings.read = () => Promise.reject(new Error("settings unreadable"))
   expect(await runPlan(unreadable)).toEqual({ text: PLAN_STARTED })
-  expect(unreadable.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_TOOL])
+  expect(unreadable.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_CALL])
 })

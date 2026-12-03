@@ -1,6 +1,6 @@
 /**
- * Input end for the Claude Code stdio loop: the frames of one input until it ends or a
- * signal aborts, reporting that ending exactly once. Pure, so the lifecycle owns the unload.
+ * Input end of one MCP connection: the frames of one input until it ends or a signal aborts,
+ * reporting that ending exactly once. Pure, so the lifecycle owns what the ending means.
  */
 
 import type { FramedLine } from "./mcpMessages.ts"
@@ -9,9 +9,8 @@ import type { FramedLine } from "./mcpMessages.ts"
 const INPUT_STOPPED = Symbol("input stopped")
 
 /**
- * Frames of `input` until it ends or `signal` aborts. Either ending calls `onEnd` once, so
- * the unload starts before the stdio loop waits on in-flight requests; a held host_poll is
- * then closed by the queue rather than waiting out its slice.
+ * Frames of `input` until it ends or `signal` aborts. Either ending calls `onEnd` once, so the
+ * connection's calls are aborted before its loop waits on the ones still in flight.
  */
 function untilStopped(
   input: AsyncIterable<FramedLine>,

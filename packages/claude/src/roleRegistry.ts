@@ -9,7 +9,12 @@
 import { timingSafeEqual } from "node:crypto"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
-import { BRIDGE_TOOL_NAMES, type BridgeRefusal, bridgeRefusal } from "./bridgeProtocol.ts"
+import {
+  BEARER_SCHEME,
+  BRIDGE_HELLO_TOOL,
+  bridgeRefusal,
+  type HostFactsResult,
+} from "./bridgeProtocol.ts"
 import { assertUniqueNames, type McpToolDefinition } from "./contract.ts"
 import { newCredential } from "./credential.ts"
 import { createMcpProtocol, ENGINE_SERVER_INFO, type McpProtocol } from "./mcpProtocol.ts"
@@ -22,18 +27,17 @@ import {
 
 /** Longest model or effort text the facts bridge accepts; a longer one is refused as invalid-arguments. */
 const MAX_FACT_LENGTH = 128
-/** The exact fields of a host_facts call: the two facts and the bridge token. */
-const FACT_FIELDS = ["model", "effort", "token"] as const
-/** Refusal text of any bridge request whose bearer or bridge token is missing or wrong: the HTTP 401 body and each bridge tool's refusal. */
+/** The exact fields of a host_facts call. */
+const FACT_FIELDS = ["model", "effort"] as const
+/** Refusal text of any request whose bearer credential is missing or wrong: the body of every HTTP 401. */
 const UNAUTHORIZED_MESSAGE = "the connection key is missing or wrong"
-/** Refusal text of a host_facts call whose arguments are not the exact, bounded text fields. */
-const FACTS_INVALID_MESSAGE = `facts request must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`
+/** Refusal text of a host_facts call whose body is not the exact, bounded text fields. */
+const FACTS_INVALID_MESSAGE = `facts request must be exactly model and effort, each text of 1 to ${MAX_FACT_LENGTH} characters`
+/** Shape of the Authorization header: the Bearer scheme and one token with no spaces. */
+const BEARER_PATTERN = new RegExp(`^${BEARER_SCHEME} (\\S+)$`, "u")
 
 /** One registration as the role bridge receives it. */
 type RoleRegistration = Parameters<RoleBridge["register"]>[0]
-
-/** Result of host_facts: whether the recorded facts changed, or the refusal. */
-type HostFactsResult = { readonly ok: true; readonly changed: boolean } | BridgeRefusal
 
 /** A live role's bridge state: its token, its protocol, its abort handle and its in-flight count. */
 interface RoleEntry {
@@ -61,7 +65,7 @@ interface RoleRegistry {
 /** The main session's facts as the store holds them; `current` returns a copy. */
 interface MainSessionFactsStore {
   /** Records the facts a host_facts call carries; a refusal leaves the store unchanged. */
-  readonly record: (args: unknown, expectedToken: string) => HostFactsResult
+  readonly record: (args: unknown) => HostFactsResult
   readonly current: () => MainSessionFacts
 }
 
@@ -85,15 +89,18 @@ function tokensEqual(given: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/**
- * Whether untrusted bridge arguments are a record carrying exactly the expected token; a non-record or
- * non-string token never matches, and a match narrows the arguments to their record.
- */
-function tokenMatches(args: unknown, expected: string): args is Record<string, unknown> {
-  if (!isPlainRecord(args) || typeof args.token !== "string") {
-    return false
+/** The token an Authorization header carries under the Bearer scheme, or undefined for any other header. */
+function bearerToken(header: string | null): string | undefined {
+  if (header === null) {
+    return undefined
   }
-  return tokensEqual(args.token, expected)
+  return BEARER_PATTERN.exec(header)?.[1]
+}
+
+/** Whether an Authorization header carries exactly the expected bearer credential, compared in constant time. */
+function bearerMatches(header: string | null, expected: string): boolean {
+  const given = bearerToken(header)
+  return given !== undefined && tokensEqual(given, expected)
 }
 
 /**
@@ -115,10 +122,8 @@ function validateRegistration(
   if (typeof invoke !== "function") {
     throw new TypeError(`role session ${sessionId} has no tool invoker`)
   }
-  for (const name of tools) {
-    if ((BRIDGE_TOOL_NAMES as readonly string[]).includes(name)) {
-      throw new Error(`bridge tool ${name} cannot be offered to a role`)
-    }
+  if (tools.includes(BRIDGE_HELLO_TOOL)) {
+    throw new Error(`bridge tool ${BRIDGE_HELLO_TOOL} cannot be offered to a role`)
   }
   assertUniqueNames("role tool", new Set(), tools)
   const offered = definitions.filter((definition) => tools.includes(definition.name))
@@ -204,10 +209,13 @@ function isFactText(value: unknown): value is string {
 }
 
 /**
- * The model and effort of a host_facts call, or undefined when the arguments are not exactly the
- * three fields with bounded text for both facts.
+ * The model and effort of a host_facts call, or undefined when its body is not exactly the two
+ * fields, each a bounded text.
  */
-function factsFields(args: Record<string, unknown>): MainSessionFacts | undefined {
+function factsFields(args: unknown): MainSessionFacts | undefined {
+  if (!isPlainRecord(args)) {
+    return undefined
+  }
   const exact =
     Object.keys(args).length === FACT_FIELDS.length &&
     FACT_FIELDS.every((key) => Object.hasOwn(args, key))
@@ -225,10 +233,7 @@ function factsFields(args: Record<string, unknown>): MainSessionFacts | undefine
 function createMainSessionFacts(): MainSessionFactsStore {
   let recorded: MainSessionFacts = { model: undefined, effort: undefined }
   return {
-    record: (args, expectedToken) => {
-      if (!tokenMatches(args, expectedToken)) {
-        return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
-      }
+    record: (args) => {
       const facts = factsFields(args)
       if (facts === undefined) {
         return bridgeRefusal("invalid-arguments", FACTS_INVALID_MESSAGE)
@@ -241,13 +246,14 @@ function createMainSessionFacts(): MainSessionFactsStore {
   }
 }
 
-export type { HostFactsResult, MainSessionFactsStore, RoleCredentials, RoleEntry, RoleRegistry }
+export type { MainSessionFactsStore, RoleCredentials, RoleEntry, RoleRegistry }
 export {
+  bearerMatches,
+  bearerToken,
   createMainSessionFacts,
   createRoleCredentials,
   createRoleRegistry,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
-  tokenMatches,
   UNAUTHORIZED_MESSAGE,
 }

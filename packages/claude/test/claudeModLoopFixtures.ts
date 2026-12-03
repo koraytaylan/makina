@@ -1,5 +1,9 @@
 import { RETRY_BACKOFF_CEILING_MS } from "@makina/core/backoff.ts"
-import { BRIDGE_RETRY_BACKOFF_MS, BRIDGE_TOOL_NAMES } from "../src/bridgeProtocol.ts"
+import {
+  BRIDGE_CALL_NAMES,
+  BRIDGE_HELLO_TOOL,
+  BRIDGE_RETRY_BACKOFF_MS,
+} from "../src/bridgeProtocol.ts"
 
 const FAILURE_COUNT = 7
 export const DOUBLING = 2
@@ -16,7 +20,7 @@ export function backoffSeriesMs(count: number): number[] {
   )
 }
 
-/** The internal bridge tool names a transcript line spells, which the person never calls. */
+/** The internal names of the engine's calls and its hello tool that a transcript line spells, which the person never uses. */
 export function bridgeToolNamesIn(text: string | undefined): string[] {
-  return BRIDGE_TOOL_NAMES.filter((name) => (text ?? "").includes(name))
+  return [BRIDGE_HELLO_TOOL, ...BRIDGE_CALL_NAMES].filter((name) => (text ?? "").includes(name))
 }

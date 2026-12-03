@@ -1,15 +1,17 @@
 import { expect, test } from "bun:test"
 import { MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_POLL_TOOL, BRIDGE_REPLY_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_HELLO_TOOL, MAX_ENGINE_PATH_CHARACTERS } from "../src/bridgeProtocol.ts"
 import {
-  parseHostPollResult,
+  parseHostHelloResult,
   parseHostReplyResult,
+  parsePushedRequest,
   parseToolPayload,
 } from "../src/bridgeReplies.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/modSupport.ts"
 import { ROLE_RULES_VARIABLE } from "../src/roleEnv.ts"
-import { CLOSED, NOTICE, pollResult } from "./claudeMcpHarness.ts"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
+import { NOTICE } from "./claudeMcpHarness.ts"
 import {
   captureHooks,
   drainStream,
@@ -18,20 +20,20 @@ import {
   streamPassThrough,
 } from "./claudeModLoopHarness.ts"
 
-test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
+test("model-origin calls to host_hello are denied, while the mod's own call and other tools pass", async () => {
   const hooks = captureHooks()
   const toolCall = (tool: string, origin?: { readonly plugin: string }) => {
     const next = Object.assign((event: unknown) => Promise.resolve(event), { origin })
-    return hooks["tool.call"](hookContext([]).$, { tool }, next) as Promise<unknown>
+    return hooks["tool.call"](hookContext().$, { tool }, next) as Promise<unknown>
   }
-  const bridge = pluginMcpToolName("makina", BRIDGE_POLL_TOOL)
+  const hello = pluginMcpToolName("makina", BRIDGE_HELLO_TOOL)
   const modOrigin = { plugin: "makina" }
   const denied = { deny: BRIDGE_DENY_MESSAGE }
   const plan = pluginMcpToolName("makina", MAKINA_PERMISSIONS.plan)
   const cases: [Promise<unknown>, unknown][] = [
-    [toolCall(bridge, { plugin: "engine" }), denied],
-    [toolCall(pluginMcpToolName("makina", BRIDGE_REPLY_TOOL)), denied],
-    [toolCall(bridge, modOrigin), { tool: bridge }],
+    [toolCall(hello, { plugin: "engine" }), denied],
+    [toolCall(hello), denied],
+    [toolCall(hello, modOrigin), { tool: hello }],
     [toolCall(plan, { plugin: "engine" }), { tool: plan }],
   ]
   const results = await Promise.all(cases.map(([result]) => result))
@@ -40,28 +42,39 @@ test("model-origin calls to the bridge tools are denied, while the mod and other
   }
 })
 
-test("host_poll results are validated, refusals keep their reason, and unknown shapes throw", () => {
-  expect(parseHostPollResult(parseToolPayload(pollResult([NOTICE])))).toEqual({
-    ok: true,
-    items: [NOTICE],
-    closed: false,
-  })
-  expect(parseHostPollResult({ ok: false, reason: "unauthorized", message: "bad" })).toEqual({
-    ok: false,
-    reason: "unauthorized",
-    message: "bad",
-  })
+test("a pushed request is validated down to its id and payload, and any other line throws", () => {
+  expect(parsePushedRequest(JSON.stringify(NOTICE))).toEqual(NOTICE)
+  expect(parsePushedRequest(JSON.stringify({ ...NOTICE, extra: "dropped" }))).toEqual(NOTICE)
+  const malformed = [
+    "",
+    "text",
+    "[]",
+    JSON.stringify({ id: 7, payload: null }),
+    JSON.stringify({ id: "bad id", payload: null }),
+    JSON.stringify({ id: NOTICE.id }),
+  ]
+  for (const line of malformed) {
+    expect(() => parsePushedRequest(line)).toThrow("a request in an unexpected shape")
+  }
+})
+
+test("host_hello's answer is two absolute paths, and anything else throws before either is used", () => {
+  const hello = { ok: true as const, ...ENGINE_TEST_ENDPOINT }
+  expect(parseHostHelloResult(hello)).toEqual(hello)
   const malformed: unknown[] = [
     "text",
-    { ok: true, items: "none", closed: false },
-    { ok: true, items: [], closed: "no" },
-    { ok: true, items: [], closed: false, superseded: false },
-    { ok: false, reason: "not-a-reason", message: "x" },
-    { ok: true, items: [{ id: 7, payload: null }], closed: false },
+    { ok: true, socket: ENGINE_TEST_ENDPOINT.socket },
+    { ...hello, socket: "relative/s" },
+    { ...hello, credential: "" },
+    { ...hello, credential: 7 },
+    { ...hello, socket: `/${"x".repeat(MAX_ENGINE_PATH_CHARACTERS)}` },
   ]
   for (const value of malformed) {
-    expect(() => parseHostPollResult(value)).toThrow(TypeError)
+    expect(() => parseHostHelloResult(value)).toThrow("a result in an unexpected shape")
   }
+  expect(() =>
+    parseHostHelloResult({ ok: false, reason: "closed", message: "the engine is unloading" }),
+  ).toThrow("the engine is unloading")
 })
 
 test("host_reply results are acked or refused, and tool results carry one JSON text block", () => {
@@ -70,7 +83,15 @@ test("host_reply results are acked or refused, and tool results carry one JSON t
     id: NOTICE.id,
     status: "already-acked",
   })
+  expect(parseHostReplyResult({ ok: false, reason: "unknown-id", message: "gone" })).toEqual({
+    ok: false,
+    reason: "unknown-id",
+    message: "gone",
+  })
   expect(() => parseHostReplyResult({ ok: true, id: NOTICE.id, status: "pending" })).toThrow(
+    TypeError,
+  )
+  expect(() => parseHostReplyResult({ ok: false, reason: "not-a-reason", message: "x" })).toThrow(
     TypeError,
   )
   expect(() => parseToolPayload({ content: [{ type: "image" }] })).toThrow(TypeError)
@@ -79,13 +100,25 @@ test("host_reply results are acked or refused, and tool results carry one JSON t
   )
 })
 
-/** Bounded window in which a role process would have reached the bridge, had it wrongly started. */
+/** Bounded window in which a role process would have reached the engine server, had it wrongly tried. */
 const ROLE_WINDOW_ATTEMPTS = 20
 const ROLE_WINDOW_INTERVAL_MS = 2
 const ROLE_ENVIRONMENT = { [ROLE_RULES_VARIABLE]: "/state/rules.json" }
 
-test("a role process never starts the bridge loop, reads the main credential, or posts facts", async () => {
-  const ctx = hookContext([pollResult([NOTICE]), CLOSED], undefined, ROLE_ENVIRONMENT)
+/** Whether anything of `ctx` reached for the engine server within the window. */
+function reachedEngine(ctx: ReturnType<typeof hookContext>): Promise<boolean> {
+  return pollUntil(
+    () =>
+      ctx.calls.length > 0 ||
+      ctx.reads.length > 0 ||
+      ctx.engine.attaches.length > 0 ||
+      ctx.engine.hellos.count > 0,
+    { attempts: ROLE_WINDOW_ATTEMPTS, intervalMs: ROLE_WINDOW_INTERVAL_MS },
+  )
+}
+
+test("a role process never asks where the engine server is, attaches to it, reads its credential, or posts facts", async () => {
+  const ctx = hookContext([], undefined, ROLE_ENVIRONMENT)
   const hooks = captureHooks()
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
   await drainStream(
@@ -96,28 +129,23 @@ test("a role process never starts the bridge loop, reads the main credential, or
     >,
   )
   await hooks["session.end"](ctx.$, {}, passThrough)
-  const reached = await pollUntil(() => ctx.calls.length > 0 || ctx.reads.length > 0, {
-    attempts: ROLE_WINDOW_ATTEMPTS,
-    intervalMs: ROLE_WINDOW_INTERVAL_MS,
-  })
-  expect(reached).toBe(false)
+  expect(await reachedEngine(ctx)).toBe(false)
   expect(ctx.calls).toEqual([])
   expect(ctx.reads).toEqual([])
   expect(ctx.replies).toEqual([])
+  expect(ctx.engine.attaches).toEqual([])
+  expect(ctx.engine.hellos.count).toBe(0)
 })
 
-test("a main chat whose environment cannot be read fails closed and never starts the bridge loop", async () => {
-  const ctx = hookContext([pollResult([NOTICE]), CLOSED])
+test("a main chat whose environment cannot be read fails closed and never reaches for the engine server", async () => {
+  const ctx = hookContext()
   const unreadable = { ...ctx.$, env: { get: () => Promise.reject(new Error("env unavailable")) } }
   await captureHooks()["session.start"](
     unreadable,
     { cwd: "/work", isInteractive: false },
     passThrough,
   )
-  const reached = await pollUntil(() => ctx.calls.length > 0 || ctx.reads.length > 0, {
-    attempts: ROLE_WINDOW_ATTEMPTS,
-    intervalMs: ROLE_WINDOW_INTERVAL_MS,
-  })
-  expect(reached).toBe(false)
+  expect(await reachedEngine(ctx)).toBe(false)
   expect(ctx.reads).toEqual([])
+  expect(ctx.engine.attaches).toEqual([])
 })

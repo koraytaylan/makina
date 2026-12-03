@@ -1,8 +1,8 @@
 /**
- * Parsers of the untrusted host_poll and host_reply arguments the MCP engine receives. Each one
- * returns a refusal instead of throwing, so an invalid call is answered, never trusted. They are the
- * only validation of these fields: the queue takes the typed values they return. The credential is
- * checked by the lifecycle before any parser runs.
+ * Parsers of the untrusted bodies of the bridge calls the engine server receives. Each one returns a
+ * refusal instead of throwing, so an invalid call is answered, never trusted. They are the only
+ * validation of these fields: the queue takes the typed values they return. The credential is
+ * checked by the server before any parser runs.
  */
 
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
@@ -12,7 +12,6 @@ import {
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
-  isValidPollWaitMs,
   isWithinPayloadBound,
 } from "./bridgeGuards.ts"
 import {
@@ -20,8 +19,6 @@ import {
   bridgeRefusal,
   type CommandRequest,
   type HostRoleEventResult,
-  MAX_LOOP_ID_LENGTH,
-  type PollRequest,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
 import { commandLabel } from "./commandCatalog.ts"
@@ -50,28 +47,11 @@ function commandRejection(
   return { refusal, message: asRefusal(`${subject} ${detail}; nothing ran`) }
 }
 
-/** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
-function parseHostPollArguments(
-  input: unknown,
-): PollRequest | { readonly refusal: BridgeRefusalReason } {
-  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["waitMs", "loopId", "token"]))) {
-    return { refusal: "invalid-arguments" }
-  }
-  const { waitMs, loopId } = input
-  if (!isValidPollWaitMs(waitMs)) {
-    return { refusal: "invalid-arguments" }
-  }
-  if (!isBoundedNonEmptyString(loopId, MAX_LOOP_ID_LENGTH)) {
-    return { refusal: "invalid-arguments" }
-  }
-  return { waitMs, loopId }
-}
-
 /** Parses untrusted host_reply arguments; returns a refusal instead of throwing. */
 function parseHostReplyArguments(
   input: unknown,
 ): ReplyRequest | { readonly refusal: BridgeRefusalReason } {
-  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["id", "payload", "token"]))) {
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["id", "payload"]))) {
     return { refusal: "invalid-arguments" }
   }
   const { id, payload } = input
@@ -91,7 +71,7 @@ function parseHostReplyArguments(
 function parseHostRoleEventArguments(
   input: unknown,
 ): RoleWireEvent | Extract<HostRoleEventResult, { readonly ok: false }> {
-  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["event", "token"]))) {
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["event"]))) {
     return bridgeRefusal("invalid-arguments", asRefusal("role event arguments are invalid"))
   }
   const { event } = input
@@ -113,7 +93,7 @@ function parseHostCommandArguments(input: unknown): CommandRequest | CommandReje
     return commandRejection(undefined, "invalid-arguments", "arguments are invalid")
   }
   const { name, args } = input
-  if (!hasExactKeys(input, ["name", "args", "token"])) {
+  if (!hasExactKeys(input, ["name", "args"])) {
     return commandRejection(name, "invalid-arguments", "arguments are invalid")
   }
   if (!isBoundedNonEmptyString(name, MAX_COMMAND_NAME_LENGTH)) {
@@ -125,9 +105,4 @@ function parseHostCommandArguments(input: unknown): CommandRequest | CommandReje
   return { name, args }
 }
 
-export {
-  parseHostCommandArguments,
-  parseHostPollArguments,
-  parseHostReplyArguments,
-  parseHostRoleEventArguments,
-}
+export { parseHostCommandArguments, parseHostReplyArguments, parseHostRoleEventArguments }

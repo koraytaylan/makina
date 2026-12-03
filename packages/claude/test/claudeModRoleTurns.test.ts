@@ -6,7 +6,7 @@ import {
   OUTPUT_TOKENS_KEY,
 } from "@makina/core/externalKeys.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_ROLE_EVENT_TOOL } from "../src/bridgeProtocol.ts"
+import { BRIDGE_CALL_PATH, BRIDGE_ROLE_EVENT_CALL, ENGINE_ORIGIN } from "../src/bridgeProtocol.ts"
 import { applyRoleRequest } from "../src/modRoles.ts"
 import {
   MAX_AGENT_TRANSCRIPTS,
@@ -18,7 +18,7 @@ import {
 import type { ModMessage } from "../src/modRoleTypes.js"
 import type { ModHookContext } from "../src/modTypes.js"
 import { MAX_ROLE_REPLY_UNITS, ROLE_REPLY_PART_UNITS } from "../src/roleWireEvents.ts"
-import { toolResult } from "./claudeMcpHarness.ts"
+import { fakeEngine } from "./claudeFakeEngine.ts"
 import { LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
 import {
   ADMISSION,
@@ -46,6 +46,8 @@ const USAGE = {
 /** A parts-and-end relay of a two-part reply. */
 const TWO_PARTS_AND_END = 3
 const QUICK_REPLY = "quick"
+/** The request a role event is posted with. */
+const ROLE_EVENT_URL = `${ENGINE_ORIGIN}${BRIDGE_CALL_PATH}${BRIDGE_ROLE_EVENT_CALL}`
 
 beforeEach(clearRoleMemory)
 
@@ -205,14 +207,13 @@ test("a post the engine fails is retried, and a refused event is not", async () 
   let failures = 0
   const flaky = {
     ...$,
-    mcp: {
-      ...$.mcp,
-      call: (server: string, tool: string, args: Record<string, unknown>) => {
-        if (tool === BRIDGE_ROLE_EVENT_TOOL && failures < 1) {
+    http: {
+      fetch: (...request: Parameters<ModHookContext["http"]["fetch"]>) => {
+        if (request[0] === ROLE_EVENT_URL && failures < 1) {
           failures += 1
           return Promise.reject(new Error("the connection dropped"))
         }
-        return $.mcp.call(server, tool, args)
+        return $.http.fetch(...request)
       },
     },
   }
@@ -227,17 +228,12 @@ test("an event the engine refuses as invalid is posted once", async () => {
   let posts = 0
   const refusing = {
     ...$,
-    mcp: {
-      ...$.mcp,
-      call: (_server: string, tool: string) => {
-        if (tool === BRIDGE_ROLE_EVENT_TOOL) {
-          posts += 1
-        }
-        return Promise.resolve(
-          toolResult({ ok: false, reason: "invalid-arguments", message: "refused: gap" }),
-        )
-      },
-    },
+    http: fakeEngine(({ name }) => {
+      if (name === BRIDGE_ROLE_EVENT_CALL) {
+        posts += 1
+      }
+      return { ok: false, reason: "invalid-arguments", message: "refused: gap" }
+    }).services.http,
   }
   await completeTurn(refusing, AGENT)
   expect(await pollUntil(() => posts === 1, WAIT)).toBe(true)
@@ -251,17 +247,12 @@ test("a turn end the engine never takes is given up after its attempts, on the d
   let posts = 0
   const down = {
     ...$,
-    mcp: {
-      ...$.mcp,
-      call: (_server: string, tool: string) => {
-        if (tool === BRIDGE_ROLE_EVENT_TOOL) {
-          posts += 1
-        }
-        return Promise.resolve(
-          toolResult({ ok: false, reason: "closed", message: "the connection is closed" }),
-        )
-      },
-    },
+    http: fakeEngine(({ name }) => {
+      if (name === BRIDGE_ROLE_EVENT_CALL) {
+        posts += 1
+      }
+      return { ok: false, reason: "closed", message: "the connection is closed" }
+    }).services.http,
   }
   await completeTurn(down, AGENT)
   expect(await pollUntil(() => harness.debugLogs.length === 1, WAIT)).toBe(true)

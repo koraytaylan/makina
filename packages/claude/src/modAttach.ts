@@ -1,0 +1,197 @@
+/**
+ * The mod's end of the engine server's request stream. The server pushes each request the moment it
+ * is queued, through one attach process the mod starts for the main chat and reads for the
+ * session's life, so the mod asks for nothing and waits on no timer. Each pushed line is delivered
+ * in the order it came (modAnswers.ts), and a stream that ends is attached again a bounded number
+ * of times.
+ */
+
+import { doublingBackoffMs } from "../../core/src/backoff.ts"
+import { PRODUCT_NAME } from "../../core/src/commandText.ts"
+import { asRefusal, plainCauseText } from "../../core/src/errorMessage.ts"
+import { ignoreRejection } from "../../core/src/noop.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
+import {
+  ATTACH_SUPERSEDED_EXIT,
+  ATTACHED_LINE,
+  BRIDGE_RETRY_BACKOFF_MS,
+  MAX_PAYLOAD_BYTES,
+} from "./bridgeProtocol.ts"
+import { parsePushedRequest } from "./bridgeReplies.ts"
+import { bindDeliveryRecord, type DeliveryTarget, deliver } from "./modAnswers.ts"
+import { redrawRunViews } from "./modDelivery.ts"
+import { postFirstFacts } from "./modFacts.ts"
+import type { ModProcessResult } from "./modServiceTypes.js"
+import { engineAccess, logDebug, logTranscript, sleepFor } from "./modSupport.ts"
+import type { ModHookContext } from "./modTypes.js"
+
+/** One attach of the mod: whose requests it delivers, and whether its stream came up. */
+interface AttachSession extends DeliveryTarget {
+  attached: boolean
+}
+
+/** The attach entry, under the plugin's root. */
+const ATTACH_ENTRY = "packages/claude/src/attach.ts"
+
+/** Attaches in a row that never came up before the mod stops attaching and says so. */
+const ATTACH_ATTEMPTS = 5
+
+/** Most characters of a pushed line beside its payload: the id and the JSON around both. */
+const PUSHED_ENVELOPE_CHARACTERS = 256
+
+/** Most characters of one pushed line: a request's payload at its bound, and its envelope. */
+const MAX_PUSHED_LINE_CHARACTERS = MAX_PAYLOAD_BYTES + PUSHED_ENVELOPE_CHARACTERS
+
+/**
+ * The whole lines `piece` completes, with what came before it; the rest waits in `pending`.
+ * @throws {Error} A refusal, when a line is longer than a request can be.
+ */
+function pushedLines(pending: { text: string }, piece: string): string[] {
+  const lines = `${pending.text}${piece}`.split("\n")
+  pending.text = lines.pop() ?? ""
+  if ([pending.text, ...lines].some((line) => line.length > MAX_PUSHED_LINE_CHARACTERS)) {
+    throw new Error(
+      asRefusal(
+        `the engine server sent a line longer than ${MAX_PUSHED_LINE_CHARACTERS} characters`,
+      ),
+    )
+  }
+  return lines.filter((line) => line !== "")
+}
+
+/**
+ * Takes one line of the attach process: its first says the stream is up, which is when the main
+ * session's model and effort are posted if they never were and the run views are drawn; each later
+ * one is a request.
+ */
+async function takeLine($: ModHookContext, session: AttachSession, line: string): Promise<void> {
+  if (line === ATTACHED_LINE) {
+    session.attached = true
+    await postFirstFacts($)
+    await redrawRunViews($, session.signal)
+    return
+  }
+  await deliver($, session, parsePushedRequest(line))
+}
+
+/**
+ * Runs one attach process to its end and resolves with how it ended. The session's end leaves its
+ * stream, which ends the process; so does any failure to read or deliver, which is thrown.
+ */
+async function readAttach($: ModHookContext, session: AttachSession): Promise<ModProcessResult> {
+  const { access, signal } = session
+  const stream = $.process.spawn({
+    argv: ["bun", `${$.plugin.root}/${ATTACH_ENTRY}`, access.socket],
+    input: `${access.token}\n`,
+  })
+  const leave = (): void => ignoreRejection(stream.return({ code: null, signal: null }))
+  const pending = { text: "" }
+  signal.addEventListener("abort", leave, { once: true })
+  try {
+    return await repeatSequentially<ModProcessResult>(async () => {
+      const step = await stream.next()
+      if (step.done) {
+        return step.value
+      }
+      if (step.value.stream === "stdout") {
+        await forEachSequentially(pushedLines(pending, step.value.text), (line) =>
+          takeLine($, session, line),
+        )
+      } else {
+        logDebug($, `the attach process said: ${step.value.text}`)
+      }
+      return REPEAT
+    })
+  } catch (error) {
+    leave()
+    throw error
+  } finally {
+    signal.removeEventListener("abort", leave)
+  }
+}
+
+/**
+ * Attaches to this session's engine server once and reads its stream to the end.
+ * @returns Whether the stream came up, and whether a newer attach took its place.
+ */
+async function attachOnce(
+  $: ModHookContext,
+  signal: AbortSignal,
+): Promise<{ readonly attached: boolean; readonly superseded: boolean; readonly cause: string }> {
+  const session: AttachSession = { access: await engineAccess($), signal, attached: false }
+  bindDeliveryRecord(session.access.socket)
+  let cause = "the engine server closed the connection"
+  let superseded = false
+  try {
+    const ended = await readAttach($, session)
+    superseded = ended.code === ATTACH_SUPERSEDED_EXIT
+  } catch (error) {
+    cause = plainCauseText(error)
+  }
+  return { attached: session.attached, superseded, cause }
+}
+
+/**
+ * Keeps the mod attached while the session lives: when a stream ends, it attaches again after a
+ * delay that doubles with each attach in a row that never came up. A stream a newer attach replaced
+ * is not attached again. At the ATTACH_ATTEMPTS-th such attach it stops and says so once; the next
+ * makina command starts it again, so nothing here runs on for a server that is gone.
+ */
+async function stayAttached($: ModHookContext, signal: AbortSignal): Promise<void> {
+  let failures = 0
+  await repeatSequentially<true>(async () => {
+    const ended = await attachOnce($, signal).catch((error: unknown) => ({
+      attached: false,
+      superseded: false,
+      cause: plainCauseText(error),
+    }))
+    if (ended.superseded || signal.aborted) {
+      return true
+    }
+    failures += 1
+    if (ended.attached) {
+      failures = 0
+    }
+    if (failures === ATTACH_ATTEMPTS) {
+      logTranscript(
+        $,
+        `lost the connection to the ${PRODUCT_NAME} engine: ${ended.cause}; the next ${PRODUCT_NAME} command reconnects`,
+      )
+      return true
+    }
+    await sleepFor($, doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, Math.max(failures, 1)), signal)
+    if (signal.aborted) {
+      return true
+    }
+    return REPEAT
+  })
+}
+
+/** One mod instance's attachment: whether it is attached, or attaching, now. */
+interface Attachment {
+  running: boolean
+}
+
+/**
+ * Attaches this mod instance to its engine server unless it is attached, or attaching, already. The
+ * main chat calls it at its start and after each makina command, so an attachment that was given up
+ * comes back with the next command and never by a timer.
+ */
+function ensureAttached($: ModHookContext, attachment: Attachment, signal: AbortSignal): void {
+  if (attachment.running || signal.aborted) {
+    return
+  }
+  attachment.running = true
+  ignoreRejection(
+    stayAttached($, signal)
+      .catch((error: unknown) => {
+        logDebug($, `the attachment to the engine ended: ${plainCauseText(error)}`)
+      })
+      .finally(() => {
+        attachment.running = false
+      }),
+  )
+}
+
+export type { Attachment }
+export { ATTACH_ATTEMPTS, ensureAttached }

@@ -17,6 +17,7 @@ import {
 import { MAX_MCP_LINE_BYTES, type McpToolDefinition } from "./contract.ts"
 import type { RoleBridge } from "./roleContract.ts"
 import {
+  bearerToken,
   createRoleRegistry,
   type RoleEntry,
   type RoleRegistry,
@@ -39,8 +40,6 @@ const EVENT_STREAM_TYPE = "text/event-stream"
 const KEEP_ALIVE_COMMENT = ": working\n\n"
 /** Requests one role may have in flight at once; a further request is refused with 429 until one settles. */
 const MAX_ROLE_REQUESTS_IN_FLIGHT = 8
-/** Shape of the Authorization header: the Bearer scheme and one token with no spaces. */
-const BEARER_PATTERN = new RegExp(`^${BEARER_SCHEME} (\\S+)$`, "u")
 
 /** HTTP status codes the endpoint answers with. */
 const ROLE_HTTP_STATUS = {
@@ -77,14 +76,11 @@ function refusalResponse(
 
 /** The role entry the Authorization header's bearer token belongs to, or undefined. */
 function authenticate(registry: RoleRegistry, header: string | null): RoleEntry | undefined {
-  if (header === null) {
+  const token = bearerToken(header)
+  if (token === undefined) {
     return undefined
   }
-  const match = BEARER_PATTERN.exec(header)
-  if (match === null || match[1] === undefined) {
-    return undefined
-  }
-  return registry.byToken(match[1])
+  return registry.byToken(token)
 }
 
 /** How a reply is paced: when it becomes an event stream, and how often that stream sends a keep-alive. */
