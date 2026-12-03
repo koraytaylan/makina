@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # A person can start the checks by hand: GitHub starts no run for the push that creates a repository.
+  # A person can start the checks by hand, without a push.
   workflow_dispatch:
 
 permissions:
