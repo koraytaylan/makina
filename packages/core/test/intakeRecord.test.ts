@@ -15,6 +15,7 @@ import {
 import {
   type IntakeRecord,
   intakeRecordIssue,
+  MAX_INTAKE_PARTS,
   MAX_INTAKE_TITLE_CHARACTERS,
 } from "../src/intakeRecordShape.ts"
 import { sha256Hex } from "../src/sha256.ts"
@@ -25,6 +26,14 @@ registerPlanningBranchFixtures()
 
 const PERMISSIONS = 0o777
 const LONG_KEY_CHARACTERS = 100
+
+/** A sub-item key one character past what a record keeps. */
+const OVERLONG_PART = "A".repeat(LONG_KEY_CHARACTERS + 1)
+/** One sub-item more than a record keeps. */
+const TOO_MANY_PARTS = Array.from(
+  { length: MAX_INTAKE_PARTS + 1 },
+  (_unused, index) => `K-${index}`,
+)
 
 const RECORD: IntakeRecord = {
   source: "jira",
@@ -43,6 +52,10 @@ test("a record round-trips through a private file in a private directory", async
   await saveIntakeRecord(root, RECORD)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(RECORD)
   expect(await listIntakeRecords(root, "jira")).toEqual([RECORD])
+  const withParts = { ...RECORD, parts: TOO_MANY_PARTS.slice(1) }
+  await saveIntakeRecord(root, withParts)
+  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withParts)
+  await saveIntakeRecord(root, RECORD)
   expect(await listIntakeRecords(root, "github")).toEqual([])
   const directory = await intakeDirectory(root, "jira")
   const path = join(directory, intakeFileName("ABC-12"))
@@ -81,6 +94,11 @@ test.each([
   [{ ...RECORD, attempts: -1 }, "intake record.attempts is not a whole number of at least 0"],
   [{ ...RECORD, branch: "main" }, "intake record.branch is not a planning branch name"],
   [{ ...RECORD, plans: ["math"] }, "intake record.plans is not a list of 1 to 64 plan names"],
+  [{ ...RECORD, parts: [] }, "intake record.parts is not a list of 1 to 100 sub-item keys"],
+  [{ ...RECORD, parts: ["ABC-13", true] }, "intake record.parts is not a list of 1 to 100"],
+  [{ ...RECORD, parts: ["ABC-13", ""] }, "intake record.parts is not a list of 1 to 100"],
+  [{ ...RECORD, parts: [OVERLONG_PART] }, "intake record.parts is not a list of 1 to 100"],
+  [{ ...RECORD, parts: TOO_MANY_PARTS }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, cause: 1 }, "intake record.cause is not a non-empty string"],
   [{ ...RECORD, state: "blocked" }, "intake record is blocked but has no cause"],
   [{ ...RECORD, state: "ready", branch: undefined }, "intake record is ready but has no branch"],

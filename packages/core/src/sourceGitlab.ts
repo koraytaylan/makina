@@ -19,7 +19,7 @@ import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { type IssueFacts, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "./sourceGithub.ts"
+import { MAX_ITEM_BODY_CHARACTERS } from "./sourceGithubIssue.ts"
 import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
 

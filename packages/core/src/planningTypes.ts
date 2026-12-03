@@ -42,4 +42,10 @@ export interface PlanningRun {
   operation?: Promise<unknown>
   /** Completed discovery outcome; retries in this invocation return it without model spend. */
   discovery?: unknown
+  /**
+   * Host-written text every role started from here on reads after its own prompt: what the batch
+   * answers, such as a tracker item's framed quotation. Set once discovery has ended, so the batch's
+   * authors and reviewers read it and discovery, whose objective holds it, does not read it twice.
+   */
+  reference?: string
 }

@@ -30,12 +30,23 @@ function holdsName(names: readonly string[], name: string): boolean {
   return names.some((candidate) => candidate.toLowerCase() === wanted)
 }
 
-/** Whether `issue` meets every condition `filter` gives. */
-function issueSelected(filter: IssueFilter, issue: IssueFacts): boolean {
+/**
+ * Whether `issue` meets every condition of `filter` that only people the repository trusts can set:
+ * its labels, its assignee and its milestone. A title is none, since whoever opens an issue chooses
+ * it. This is what makes an issue's text trusted, also where the issue is no item of its own.
+ */
+function issueTrusted(filter: IssueFilter, issue: Omit<IssueFacts, "title">): boolean {
   return (
     filter.labels.every((label) => holdsName(issue.labels, label)) &&
     (filter.assignee === undefined || holdsName(issue.assignees, filter.assignee)) &&
-    (filter.milestone === undefined || issue.milestone === filter.milestone) &&
+    (filter.milestone === undefined || issue.milestone === filter.milestone)
+  )
+}
+
+/** Whether `issue` meets every condition `filter` gives. */
+function issueSelected(filter: IssueFilter, issue: IssueFacts): boolean {
+  return (
+    issueTrusted(filter, issue) &&
     (filter.title === undefined || containsText(issue.title, filter.title))
   )
 }
@@ -88,4 +99,4 @@ function planSelected(
 }
 
 export type { IssueFacts }
-export { issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }
+export { issueSelected, issueTrusted, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }

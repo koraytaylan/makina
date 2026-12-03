@@ -24,6 +24,9 @@
  *   order only) and `per_page`/`page`, with a `Link: <...>; rel="next"` header; `pageSize` caps a page
  *   so a test exercises paging.
  * - An issue carries its `assignees` and its `milestone` (null without one), as `addIssue` sets them.
+ * - An issue added with `parent` is that issue's sub-issue: `GET /issues/<n>/sub_issues` lists an
+ *   issue's sub-issues, open and closed, and every issue carries its `url`, `repository_url`,
+ *   `parent_issue_url` (null without a parent) and its `sub_issues_summary` counts.
  * - Issues and pull requests share one number space, and the issues listing includes pull requests with
  *   their `pull_request` key, as GitHub's does.
  * - A request without `Authorization: Bearer <token>` or without a `User-Agent` is answered 401; another
@@ -85,6 +88,8 @@ interface FakeGithub {
     readonly assignees?: readonly string[]
     /** The title of the issue's milestone. */
     readonly milestone?: string
+    /** The number of the issue this one is a sub-issue of. */
+    readonly parent?: number
     readonly at?: string
   }) => number
   readonly issue: (number: number) => FakeIssue

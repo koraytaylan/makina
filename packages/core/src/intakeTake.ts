@@ -1,5 +1,6 @@
 /** Taking one item: the claim saved before the tracker is told, its planning, and what the planning came to. */
 
+import { countOf } from "./countText.ts"
 import { printableStart } from "./excerpt.ts"
 import { continueReady } from "./intakeApprove.ts"
 import {
@@ -15,8 +16,10 @@ import { type IntakeRecord, MAX_INTAKE_TITLE_CHARACTERS } from "./intakeRecordSh
 import {
   type AnsweredDecision,
   intakeObjective,
+  intakeReference,
   itemDigest,
   postableText,
+  quotationRefusal,
   readyComment,
 } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
@@ -58,6 +61,7 @@ async function planItem(
     return await context.plan({
       sessionId,
       objective: intakeObjective(context.source.name, item),
+      reference: intakeReference(context.source.name, item),
       ask: recommendingAsk(answered),
       onPhase: (phase) => log(`intake planning of item ${item.key}: ${phase?.phase ?? "ended"}`),
       signal,
@@ -119,7 +123,8 @@ async function planClaimed(
 /**
  * Take `item`: save its claim before anything else, tell the tracker, then plan it. `previous` is
  * the record of an earlier attempt; its attempts count only while the item is unchanged, and the
- * tracker is told again only when that attempt was not an interrupted planning.
+ * tracker is told again only when that attempt was not an interrupted planning. An item its source
+ * refuses, or one that cannot be quoted whole, is blocked instead, with no attempt spent.
  */
 async function takeItem(
   context: IntakeContext,
@@ -127,28 +132,51 @@ async function takeItem(
   previous?: IntakeRecord,
 ): Promise<IntakeStep> {
   const digest = itemDigest(item)
-  let attempts = 1
+  let spent = 0
   if (previous?.digest === digest) {
-    attempts = previous.attempts + 1
+    spent = previous.attempts
   }
-  const record: IntakeRecord = {
+  const claim: IntakeRecord = {
     source: context.kind,
     key: item.key,
     url: item.url,
     title: printableStart(item.title, MAX_INTAKE_TITLE_CHARACTERS),
     digest,
     state: "planning",
-    attempts,
+    attempts: spent,
   }
+  const refusal = item.refusal ?? quotationRefusal(context.source.name, item)
+  if (refusal !== undefined) {
+    return await blockItem(context, claim, refusal)
+  }
+  const record = { ...claim, attempts: spent + 1, ...openPartKeys(item) }
   await saveIntakeRecord(context.root, record)
   await tell(
     context,
-    `Intake: took ${nameOf(context, item)} (${item.url}), one of the ${sourceSelection(context.config)}, and is planning it.`,
+    `Intake: took ${nameOf(context, item)} (${item.url}), ${partsClause(item)}one of the ${sourceSelection(context.config)}, and is planning it.`,
   )
   if (previous?.state !== "planning") {
     await claimOnTracker(context, item)
   }
   return await planClaimed(context, record, item)
+}
+
+/** The keys of the item's open sub-items as its record keeps them; nothing for an item without any. */
+function openPartKeys(item: WorkItem): Pick<IntakeRecord, "parts"> {
+  const keys = (item.parts ?? []).filter((part) => part.open).map((part) => part.key)
+  if (keys.length === 0) {
+    return {}
+  }
+  return { parts: keys }
+}
+
+/** How a notice counts the open sub-items an item was taken with; empty without any. */
+function partsClause(item: WorkItem): string {
+  const open = (item.parts ?? []).filter((part) => part.open).length
+  if (open === 0) {
+    return ""
+  }
+  return `with its ${countOf(open, "open sub-item")}, `
 }
 
 /** Tell the tracker the item was taken and mark it started; neither failure undoes the claim. */

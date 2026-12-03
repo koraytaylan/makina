@@ -9,7 +9,7 @@ import {
 } from "../src/externalKeys.ts"
 import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { mapSequentially } from "../src/sequential.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithub.ts"
+import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
 import { gitlabSource } from "../src/sourceGitlab.ts"
 import type { IssueFilter } from "../src/types.ts"
 import type { WorkItem } from "../src/workSource.ts"

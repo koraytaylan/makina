@@ -615,9 +615,12 @@ reviewers must check these manually:
   as `/makina-approve <branch>` would. It never approves everything pending,
   and an approval the host refuses never blocks the item.
 - Text from a tracker reaches a role only inside the framed quotation of
-  `intakeObjective` (`packages/core/src/intakeText.ts`): one JSON line
-  between markers that carry the item's digest, stated to be data. Text the
-  host posts on a tracker passes through `postableText`.
+  `intakeObjective` and `intakeReference` (`packages/core/src/intakeText.ts`):
+  one JSON line between markers that carry the item's digest, stated to be
+  data. Discovery reads it in its objective, and every author and reviewer
+  of the item's plans reads the same quotation after its own prompt
+  (`PlanningRun.reference`), never a copy a role wrote. Text the host posts
+  on a tracker passes through `postableText`.
 - Text a reviewer wrote reaches a role only inside the framed quotation of
   `quotedDataLines` (`packages/core/src/intakeText.ts`), bounded per note and
   in all (`packages/core/src/promptsFeedback.ts`) and stated to be data. A
@@ -627,6 +630,16 @@ reviewers must check these manually:
   closed, naming its file, never as an item not yet taken. The one
   exception is the close: an item is saved `done` only after the tracker
   accepted the close, so a refused close is tried again.
+- A sub-item is part of its item only when the source trusts it by its own
+  conditions: an open GitHub sub-issue must meet the source's label, assignee
+  and milestone conditions itself, lie in the item's repository and have no
+  sub-issues of its own (`packages/core/src/sourceGithubParts.ts`). An item
+  with a sub-item that does not, or one too large to quote whole
+  (`quotationRefusal`), is blocked before any claim or planning and is never
+  planned in part. A refusal names sub-items by number, never by their text.
+- The sub-items an item was planned with are those its intake record keeps.
+  They are closed before the item is commented on and marked done, and a
+  refused close stops there and is tried again.
 - With request delivery one plan is in flight: admission refuses to start or
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses

@@ -3,6 +3,7 @@
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
+import { countOf } from "./countText.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
@@ -19,6 +20,7 @@ import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
 import { retakeInterrupted, takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
+import { findSequentially } from "./sequential.ts"
 import { assessPlanCompletion } from "./statusDependencies.ts"
 import type { FactoryConfig, SourceSettings } from "./types.ts"
 import type { WorkItem } from "./workSource.ts"
@@ -47,19 +49,51 @@ async function plansComplete(root: string, record: IntakeRecord): Promise<boolea
 }
 
 /**
- * Close an item whose plans are complete: comment, mark it done, then save it done. A tracker
- * failure leaves it approved, so the close is tried again; its cause is noticed once.
+ * Close on the tracker every sub-item the item was planned with, in order, stopping at the first
+ * the tracker refuses; that refusal's cause, or undefined once all are closed. Closing one again
+ * changes nothing, so a later step repeats the whole list.
+ */
+function closeParts(
+  context: IntakeContext,
+  item: WorkItem,
+  parts: readonly string[],
+): Promise<string | undefined> {
+  return findSequentially(parts, (key) =>
+    toldTracker(context, item, `close its sub-item ${key}`, (signal) =>
+      context.source.mark({ key, title: "", body: "", url: "" }, "done", signal),
+    ),
+  )
+}
+
+/** The comment on an item whose plans are complete, counting the sub-items closed with it. */
+function completionComment(plans: readonly string[], parts: readonly string[]): string {
+  const completed = `Makina completed every plan of this item: ${plans.join(", ")}.`
+  if (parts.length === 0) {
+    return completed
+  }
+  return `${completed} Its ${countOf(parts.length, "sub-item")} ${wereClosed(parts.length)} closed with it.`
+}
+
+function wereClosed(count: number): string {
+  if (count === 1) {
+    return "was"
+  }
+  return "were"
+}
+
+/**
+ * Close an item whose plans are complete: close the sub-items it was planned with, comment, mark it
+ * done, then save it done. A tracker failure leaves it approved, so the close is tried again; its
+ * cause is noticed once.
  */
 async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
   const item = recordItem(record)
   const plans = record.plans ?? []
+  const parts = record.parts ?? []
   const cause =
+    (await closeParts(context, item, parts)) ??
     (await toldTracker(context, item, "post that its plans are complete", (signal) =>
-      context.source.comment(
-        item,
-        `Makina completed every plan of this item: ${plans.join(", ")}.`,
-        signal,
-      ),
+      context.source.comment(item, completionComment(plans, parts), signal),
     )) ??
     (await toldTracker(context, item, "mark it done", (signal) =>
       context.source.mark(item, "done", signal),

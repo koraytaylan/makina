@@ -68,7 +68,7 @@ function proposal(fields: Record<string, unknown> = {}): string {
 /** The direct planning of `objective`, recording its phases and the questions it asked. */
 function plan(
   planner: Planning,
-  options: { ask?: PlanningAsk; sessionId?: string; signal?: AbortSignal } = {},
+  options: { ask?: PlanningAsk; sessionId?: string; signal?: AbortSignal; reference?: string } = {},
 ) {
   const phases: (DirectPlanningPhase | undefined)[] = []
   const asked: (readonly PlanningQuestion[])[] = []
@@ -79,6 +79,7 @@ function plan(
   const settled = planner.planDirectly({
     sessionId: options.sessionId ?? crypto.randomUUID(),
     objective: "Build math",
+    reference: options.reference,
     ask,
     signal: options.signal ?? signal(),
     onPhase: (phase) => phases.push(phase),

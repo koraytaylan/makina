@@ -18,12 +18,15 @@ function recordItem(record: IntakeRecord): WorkItem {
   return { key: record.key, title: record.title, body: "", url: record.url }
 }
 
-/** The fields that name the item and its planning attempts, without what any one state adds. */
+/**
+ * The fields that name the item, its planning attempts and the sub-items it was planned with,
+ * without what any one state adds.
+ */
 function itemFields(
   record: IntakeRecord,
-): Pick<IntakeRecord, "source" | "key" | "url" | "title" | "digest" | "attempts"> {
-  const { source, key, url, title, digest, attempts } = record
-  return { source, key, url, title, digest, attempts }
+): Pick<IntakeRecord, "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts"> {
+  const { source, key, url, title, digest, attempts, parts } = record
+  return { source, key, url, title, digest, attempts, ...(parts !== undefined && { parts }) }
 }
 
 function nameOf(context: IntakeContext, item: Pick<WorkItem, "key" | "title">): string {
@@ -76,9 +79,13 @@ async function noticeOnce(
   return noticed
 }
 
+/** When a blocked item is planned again: once what its digest covers differs. */
+const RETAKEN_ON_CHANGE =
+  "It is taken again once its title, its description or one of its sub-items changes."
+
 /**
  * Record the item as blocked with `cause`, then say so on the item and in the conversation. It is
- * taken again only once its title or body changes.
+ * taken again only once its title, its body or its sub-items change.
  */
 async function blockItem(
   context: IntakeContext,
@@ -91,13 +98,13 @@ async function blockItem(
   await toldTracker(context, item, "post why it is blocked", (signal) =>
     context.source.comment(
       item,
-      `Makina could not plan this item: ${postable}\n\nIt is taken again once its title or description changes.`,
+      `Makina could not plan this item: ${postable}\n\n${RETAKEN_ON_CHANGE}`,
       signal,
     ),
   )
   await tell(
     context,
-    `Intake: ${nameOf(context, item)} is blocked: ${postable}. It is taken again once its title or description changes.`,
+    `Intake: ${nameOf(context, item)} is blocked: ${postable}. ${RETAKEN_ON_CHANGE}`,
   )
   return { kind: "blocked", item, cause: postable }
 }

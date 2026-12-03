@@ -319,22 +319,54 @@ For a source other than `plans`, intake turns one item into approved plans
    item. The record is the authority on what makina has already taken; the
    tracker is told, never asked.
 2. **Plan.** Start host-driven planning with the item as the objective: its
-   key, title, URL and a bounded excerpt of its body. Planning's decisions are
-   answered with the option discovery itself recommends, since no person is at
-   a dialog; the decisions and their answers are posted on the item.
+   key, title, URL and a bounded excerpt of its body, and for a GitHub issue
+   its sub-issues (below). Planning's decisions are answered with the option
+   discovery itself recommends, since no person is at a dialog; the decisions
+   and their answers are posted on the item.
 3. **Approve.** `automatic`: approve the ready planning branch through the same
    function `/makina-approve` uses. `manual`: say that the batch awaits
    approval and go on once a person has approved it.
 4. **Implement.** The approved plans are ordinary plans. Continuous mode runs
    them.
-5. **Close.** When every plan of the item is complete on the base, comment and
-   mark the item done.
+5. **Close.** When every plan of the item is complete on the base, close the
+   sub-issues it was planned with, comment and mark the item done.
 
 An item whose planning is declined or fails is recorded as blocked with the
-cause, and the cause is posted on the item. It is tried again when its title
-or description changes. An item whose run stops or fails is not blocked: its
+cause, and the cause is posted on the item. It is tried again when its title,
+its description or one of its sub-issues changes. An item whose run stops or fails is not blocked: its
 plan exists, a person resumes it as they would any run, and the item closes
 when the plan completes.
+
+### Sub-issues
+
+A GitHub issue with sub-issues is one item, and its sub-issues are its parts
+(`packages/core/src/sourceGithubParts.ts`). The source lists them with one more
+request per issue that counts any, and a selected issue whose parent is also
+selected is that parent's part, never an item beside it.
+
+- **Trust.** A sub-issue's text is planned from, so an open sub-issue must meet
+  the source's label, assignee and milestone conditions itself. The title
+  condition selects the item and is not asked of its parts. GitHub does not
+  say who may attach a sub-issue, so the parent's own conditions prove nothing
+  about its children.
+- **Whole or not at all.** An item is closed whole, so it is never planned in
+  part. An open sub-issue that is not trusted, lies in another repository or
+  has sub-issues of its own makes the source refuse the item, and so does a
+  listing cut at the page cap; intake blocks a refused item before it claims
+  or plans anything. The same holds for an item whose quotation is larger than
+  one planning is given. A refusal names the sub-issues by number, never by
+  their text, so editing an untrusted sub-issue does not take the item again.
+- **Closed sub-issues** are done. Planning is told their keys, and their titles
+  when they are trusted, so it does not plan them again.
+- **One quotation for every planning role.** Discovery reads the item, its open
+  sub-issues and the closed ones' titles in one framed quotation. The same
+  quotation follows the prompt of every plan architect, packet author and
+  reviewer of the batch (`PlanningRun.reference`), because a plan's objective
+  is only discovery's restatement and a specification does not survive one.
+- **Close.** The record keeps the keys of the open sub-issues the item was
+  planned with. They are closed in order before the item is commented on and
+  closed; a refused close stops there and is tried again. A sub-issue attached
+  after the item was taken is not in the record and stays open.
 
 ## Continuous mode
 
@@ -415,6 +447,13 @@ once, not on every poll, and so is every other unchanged answer.
   the tracker and waiting for a reply is a later step.
 - Jira descriptions are read as plain text; attachments and linked issues are
   not read.
+- Sub-issues are read for GitHub only, one level deep, in the item's own
+  repository. A GitLab issue's child items and a Jira ticket's sub-tasks are
+  not read.
+- An item's quotation is bounded: 8,000 characters of its description and
+  20,000 of each sub-issue's (a longer one is cut in the middle, with the
+  omission marked), at most 100 sub-issues and 262,144 bytes in all. An item
+  past the last two bounds is blocked, not planned from a part of it.
 
 ## Phases
 
@@ -429,6 +468,8 @@ once, not on every poll, and so is every other unchanged answer.
    both hosts with its stop and restart, and the kill switch ending auto mode.
 4. **Selection.** The issue filter of a GitHub or GitLab source, GitLab issues
    as a work source, and the plan filter of the `plans` source.
+5. **Sub-issues.** A GitHub issue's sub-issues read, planned and closed with
+   it, and the item's quotation shown to every role that plans it.
 
 ## Constitution changes
 
@@ -439,6 +480,10 @@ once, not on every poll, and so is every other unchanged answer.
   the proven move; a push never targets the base branch.
 - Safety: runs, stops and resume. The watch's stop marker in the four stop
   bullets; the `review` phase; delivery faults settle as stops.
+- Safety: host authority, for sub-issues. An open sub-issue is trusted only
+  by the source's own conditions; an item is planned whole or blocked; the
+  framed quotation is the only form in which an item's text reaches any
+  planning role; the sub-issues an item was planned with are closed before it.
 - Robust code and shared helpers. Every service request goes through the one
   HTTP client; tokens come only from the named environment variables and never
   reach a record, a log or a role.

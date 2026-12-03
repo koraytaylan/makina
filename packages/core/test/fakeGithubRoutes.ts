@@ -5,7 +5,6 @@ import {
   commentJson,
   type FakePerson,
   type FakeStore,
-  issueJson,
   listedPullJson,
   pullJson,
   reviewCommentJson,
@@ -15,6 +14,7 @@ import {
   takeNumber,
   type WebSite,
 } from "./fakeGithubState.ts"
+import { relatedIssueJson, subIssuesJson } from "./fakeGithubSubIssues.ts"
 import { CREATED, jsonReply, NOT_FOUND, OK, UNPROCESSABLE_CONTENT } from "./httpServer.ts"
 
 /** GitHub's default `per_page`. */
@@ -168,7 +168,7 @@ function openPull(store: FakeStore, draft: PullDraft): number {
   })
   store.issues.set(number, {
     ...{ number, title, body, labels: [], assignees: [], milestone: null },
-    ...{ state: "open", stateReason: null },
+    ...{ state: "open", stateReason: null, parent: null },
     ...{ createdAt, updatedAt: createdAt, pullRequest: true },
   })
   return number
@@ -244,11 +244,14 @@ const listIssues: Handler = (request, _number, context) => {
     issues.reverse()
   }
   return paged(
-    issues.map((issue) => issueJson(issue, context.site)),
+    issues.map((issue) => relatedIssueJson(context.store, issue, context.site)),
     request,
     context,
   )
 }
+
+const listSubIssues: Handler = (request, number, context) =>
+  paged(subIssuesJson(context.store, number, context.site), request, context)
 
 const updateIssue: Handler = (request, number, context) => {
   const issue = context.store.issues.get(number)
@@ -265,7 +268,7 @@ const updateIssue: Handler = (request, number, context) => {
     }
   }
   issue.updatedAt = stamp(context.store)
-  return jsonReply(issueJson(issue, context.site))
+  return jsonReply(relatedIssueJson(context.store, issue, context.site))
 }
 
 const ROUTES: readonly Route[] = [
@@ -276,6 +279,7 @@ const ROUTES: readonly Route[] = [
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)\/comments$/u, handler: listReviewComments },
   { method: "GET", pattern: /^\/issues$/u, handler: listIssues },
   { method: "PATCH", pattern: /^\/issues\/(?<number>\d+)$/u, handler: updateIssue },
+  { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/sub_issues$/u, handler: listSubIssues },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/comments$/u, handler: listComments },
   { method: "POST", pattern: /^\/issues\/(?<number>\d+)\/comments$/u, handler: createComment },
 ]

@@ -6,9 +6,10 @@ import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { intakeStatus, itemReference } from "../src/intakeStatus.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
+import type { WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
-import { withFakeGithub } from "./fakeGithub.ts"
-import { admittedIssue, intakeHarness, intakeSource, TOKEN } from "./intakeFixture.ts"
+import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
+import { admittedIssue, intakeHarness, intakeSource, LABEL, TOKEN } from "./intakeFixture.ts"
 import { registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 import { board, publishPlan } from "./statusHarness.ts"
 
@@ -93,6 +94,84 @@ test("a close the tracker refused leaves the item approved, is noticed once and 
     expect(retried.kind).toBe("closed")
     expect(github.issue(issue).state).toBe("closed")
     expect(harness.notices.some((notice) => notice.includes(TOKEN))).toBe(false)
+  })
+})
+
+/** The requests the fake received, as their method and their path inside the repository. */
+function requestsOf(github: FakeGithub): string[] {
+  return github.requests.map(
+    (request) => `${request.method} ${request.path.replace("/repos/acme/widgets", "")}`,
+  )
+}
+
+test("an item planned with sub-issues closes them first, then comments on the item and closes it", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const first = github.addIssue({ title: "Add", labels: [LABEL], parent: issue })
+    const second = github.addIssue({ title: "Subtract", labels: [LABEL], parent: issue })
+    github.closeIssue(second)
+    const harness = await intakeHarness(github)
+    const parts = [String(first), String(second)]
+    await saveIntakeRecord(harness.root, { ...approvedRecord(issue), parts })
+    await publishPlan(harness.root, PLAN, COMPLETED)
+    await board(harness.root, COMPLETE_ROW)
+    expect((await intakeStep(harness.inputs)).kind).toBe("closed")
+    expect(requestsOf(github)).toEqual([
+      `PATCH /issues/${first}`,
+      `PATCH /issues/${second}`,
+      `POST /issues/${issue}/comments`,
+      `PATCH /issues/${issue}`,
+    ])
+    expect([first, second, issue].map((number) => github.issue(number).state)).toEqual([
+      "closed",
+      "closed",
+      "closed",
+    ])
+    expect(github.issue(first).stateReason).toBe("completed")
+    expect(github.comments(issue).at(-1)?.body).toContain(
+      `completed every plan of this item: ${PLAN}. Its 2 sub-items were closed with it.`,
+    )
+    expect(github.comments(first)).toEqual([])
+    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      state: "done",
+      parts,
+    })
+  })
+})
+
+test("a sub-issue the tracker refuses to close leaves the item open and uncommented, and the close is retried", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const sub = github.addIssue({ title: "Add", labels: [LABEL], parent: issue })
+    const real = intakeSource(github)
+    const refusing: WorkSource = {
+      ...real,
+      mark: (item, mark, signal) => {
+        if (item.key === String(sub)) {
+          return Promise.reject(new Error("the tracker keeps this one open"))
+        }
+        return real.mark(item, mark, signal)
+      },
+    }
+    const harness = await intakeHarness(github, { source: refusing })
+    await saveIntakeRecord(harness.root, { ...approvedRecord(issue), parts: [String(sub)] })
+    await publishPlan(harness.root, PLAN, COMPLETED)
+    await board(harness.root, COMPLETE_ROW)
+    expect(await intakeStep(harness.inputs)).toMatchObject({
+      kind: "in-progress",
+      cause: "the tracker keeps this one open",
+    })
+    expect(requestsOf(github)).toEqual([])
+    expect(harness.notices).toEqual([
+      `Intake: could not close its sub-item ${sub} on GitHub item ${issue} "Add math": the tracker keeps this one open`,
+      `Intake: closing GitHub item ${issue} "Add math" failed: the tracker keeps this one open`,
+    ])
+    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      state: "approved",
+    })
+    expect((await intakeStep({ ...harness.inputs, source: real })).kind).toBe("closed")
+    expect([sub, issue].map((number) => github.issue(number).state)).toEqual(["closed", "closed"])
+    expect(github.comments(issue).at(-1)?.body).toContain("Its 1 sub-item was closed with it.")
   })
 })
 

@@ -16,7 +16,7 @@ interface IntakeRecord {
   key: string
   url: string
   title: string
-  /** sha256 of the title and body the item had when it was last planned; a blocked item is tried again when it differs. */
+  /** sha256 of what the item was last planned from, its title, body and sub-items; a blocked item is tried again when it differs. */
   digest: string
   state: IntakeState
   /** Planning attempts spent on this digest. */
@@ -25,6 +25,8 @@ interface IntakeRecord {
   branch?: string
   /** The plans the approved batch published, as their slugs. */
   plans?: string[]
+  /** The keys of the open sub-items the item was planned with, which are closed with it. */
+  parts?: string[]
   /** Why a blocked item is blocked, bounded. */
   cause?: string
   /** The last notice given about this item's approval, so an unchanged one is not repeated. */
@@ -42,6 +44,10 @@ const MAX_INTAKE_REFERENCE_CHARACTERS = 2048
 const MAX_INTAKE_CAUSE_CHARACTERS = 2000
 /** Most plans one item's approved batch may publish into a record. */
 const MAX_INTAKE_PLANS = 64
+/** Most sub-items a record keeps: the most one item is planned with. */
+const MAX_INTAKE_PARTS = 100
+/** Longest sub-item key a record keeps, so a full list stays well inside a record's byte bound. */
+const MAX_INTAKE_PART_KEY_CHARACTERS = 100
 
 /** The record field its issues name. */
 const RECORD = "intake record"
@@ -73,6 +79,15 @@ function isPlanList(value: unknown): boolean {
     value.length > 0 &&
     value.length <= MAX_INTAKE_PLANS &&
     value.every((slug) => typeof slug === "string" && planDirectoryPattern.test(slug))
+  )
+}
+
+function isPartList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_INTAKE_PARTS &&
+    value.every(boundedText(MAX_INTAKE_PART_KEY_CHARACTERS))
   )
 }
 
@@ -136,6 +151,12 @@ const FIELD_RULES: readonly FieldRule[] = [
     required: false,
     valid: isPlanList,
     expected: `a list of 1 to ${MAX_INTAKE_PLANS} plan names`,
+  },
+  {
+    key: "parts",
+    required: false,
+    valid: isPartList,
+    expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
   },
   {
     key: "cause",
@@ -204,4 +225,9 @@ function intakeRecordIssue(value: unknown): string | undefined {
 }
 
 export type { IntakeRecord, IntakeSourceKind, IntakeState }
-export { intakeRecordIssue, MAX_INTAKE_CAUSE_CHARACTERS, MAX_INTAKE_TITLE_CHARACTERS }
+export {
+  intakeRecordIssue,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+  MAX_INTAKE_PARTS,
+  MAX_INTAKE_TITLE_CHARACTERS,
+}

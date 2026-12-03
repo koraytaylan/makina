@@ -48,6 +48,11 @@ type DirectPlanningPhase =
 interface DirectPlanningRequest {
   readonly sessionId: string
   readonly objective: string
+  /**
+   * What the objective answers, for every author and reviewer of the batch to read after its own
+   * prompt; the caller frames any text in it that it did not write. Discovery reads the objective alone.
+   */
+  readonly reference?: string
   readonly ask: PlanningAsk
   readonly onPhase: (phase: DirectPlanningPhase | undefined) => void
   /** Stops the planning; its roles are interrupted and nothing further is authored. */
@@ -142,6 +147,7 @@ async function decideAndAuthor(
     }
   }
   onPhase({ phase: "authoring", plans: proposal.plans.length })
+  run.reference = request.reference
   await author(state, {
     sessionId,
     run,

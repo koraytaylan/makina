@@ -30,6 +30,7 @@ function issueControls(store: FakeStore): IssueControls {
         milestone: issue.milestone ?? null,
         state: "open",
         stateReason: null,
+        parent: issue.parent ?? null,
         createdAt,
         updatedAt: createdAt,
         pullRequest: false,

@@ -1537,6 +1537,46 @@ labels = ["makina"]
 assignee = "your-account"
 ```
 
+A GitHub issue's sub-issues are part of its item. makina reads them with the
+issue, gives the issue and every open sub-issue to one planning, and closes the
+open sub-issues with the issue once every plan of the item is complete. A closed
+sub-issue is done: planning is told its number and title, nothing more. The
+whole text reaches discovery and every architect, packet author and reviewer of
+the item's plans, so no requirement depends on how discovery summed it up.
+
+- An open sub-issue must itself meet `source.labels`, `source.assignee` and
+  `source.milestone`, since its text is planned from as the issue's is.
+  `source.title` applies to the issue alone. To take one parent issue whose
+  sub-issues share its label, name the label and a text only the parent's title
+  holds:
+
+  ```toml
+  [source]
+  kind = "github"
+  approve = "manual"
+  labels = ["spec:specified"]
+  title = "[PDX]"
+  ```
+
+- A sub-issue that the filter also selects is never taken as an item of its own
+  while its parent issue is selected: it is that item's part.
+- An item is planned whole or not at all. It is blocked, with the cause posted
+  on the issue and nothing planned, when an open sub-issue does not meet the
+  conditions, lies in another repository, or has sub-issues of its own (those
+  are not read); when GitHub lists more sub-issues than makina reads; and when
+  the issue and its sub-issues are more than 262,144 bytes of text or more than
+  100 sub-issues. Planning reads 8,000 characters of the issue's own description
+  and 20,000 of each sub-issue's; a longer one is cut in the middle, and the
+  text says how much was left out. A blocked
+  item is taken again once its title, its description or one of its sub-issues
+  changes; editing a sub-issue that does not meet the conditions changes
+  nothing.
+- makina comments on the issue only, never on a sub-issue. A sub-issue someone
+  adds after the item was taken is not part of its plans and is not closed
+  with it.
+
+GitLab and Jira items are read without their child items or linked issues.
+
 `source.approve = "automatic"` together with local delivery leaves no human
 review before code lands on the base branch: the plan is approved by code, the
 run is accepted by its own reviewers, and nothing waits for a person. With
@@ -2057,7 +2097,8 @@ that applies:
    waits and looks again.
 4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab or Jira:
    it closes an item whose plans are complete, continues the item in
-   progress, or takes the next admitted item and plans it. The plan is
+   progress, or takes the next admitted item and plans it. A GitHub issue is
+   taken and closed together with its open sub-issues (Factory config). The plan is
    approved by a person with `/makina-approve`, or in code when
    `approve = "automatic"`.
 
