@@ -259,11 +259,13 @@ bunx --no-install tsc --noEmit
   forge or a work source only through `packages/core/src/services.ts`, the one
   place a service's token is read.
 - Reach a remote repository only through `packages/core/src/gitRemote.ts`: by
-  URL, never by remote name, so no remote-tracking ref moves under a running
-  gate; without hooks, without a prompt and under a deadline. Never print a
-  remote's URL as it is: it can embed a credential, so a message names the
-  remote or passes the URL through `redactUrlCredentials`
-  (`packages/core/src/remoteRepository.ts`).
+  URL, never by remote name, and for a push with every configured remote's
+  URLs emptied for that one invocation (`packages/core/src/remoteUrlGuard.ts`),
+  since a newer Git matches the URL to a remote that has it, so no
+  remote-tracking ref moves under a running gate; without hooks, without a
+  prompt and under a deadline. Never print a remote's URL as it is: it can
+  embed a credential, so a message names the remote or passes the URL through
+  `redactUrlCredentials` (`packages/core/src/remoteRepository.ts`).
 - Pass every environment the host gives to a process it starts for a role or a
   gate (a role's process, a role's shell, a sealed rules file, a gate, fix,
   witness or setup command) through `withoutServiceSecrets`

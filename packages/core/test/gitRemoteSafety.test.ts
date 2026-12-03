@@ -45,6 +45,18 @@ test("a push and a fetch by URL leave shared Git state unchanged and write no re
   expect(await gitOk(fixture.root, ["for-each-ref", "refs/remotes"])).toBe("")
 })
 
+test("a push is refused while a remote's name holds =, and the remote is never contacted", async () => {
+  const fixture = await remoteFixture()
+  await gitOk(fixture.root, ["remote", "add", "a=b", fixture.remote])
+  const push = pushCommit(fixture.root, {
+    url: fixture.remote,
+    commit: fixture.base,
+    branch: "main",
+  })
+  await expect(push).rejects.toThrow('refused: the remote named a=b has "=" in its name')
+  expect(await remoteRef(fixture, MAIN)).toBe("")
+})
+
 test("a push never runs the repository's pre-push hook", async () => {
   const fixture = await remoteFixture()
   const marker = join(fixture.parent, "pre-push-ran")

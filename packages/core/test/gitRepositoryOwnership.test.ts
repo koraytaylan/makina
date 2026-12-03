@@ -27,6 +27,12 @@ import {
 
 afterEach(() => removeFixtures(gitDirectories.splice(0)))
 
+/**
+ * Git's own words for a `.git` file that names no repository, which differ by version: "not a git repository"
+ * until Git 2.54, "gitfile does not point to a valid repository" in Git 2.56.
+ */
+const NO_REPOSITORY = /not a git repository|does not point to a valid repository/u
+
 test("a separate Git directory's owner is the main working tree its core.worktree records, never the linked checkout", async () => {
   const { main, gitDir, linked } = await separateGitDirectory()
   await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
@@ -128,7 +134,7 @@ test("a checkout whose Git directory is missing reports the real --git-common-di
   expect(message).toContain(
     `git rev-parse --path-format=absolute --git-common-dir failed in ${broken}`,
   )
-  expect(message).toContain("not a git repository")
+  expect(message).toMatch(NO_REPOSITORY)
   expect(message).not.toContain("refused:")
 })
 

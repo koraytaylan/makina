@@ -194,10 +194,13 @@ committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
 `deliverCompletedPlan` replaces `landCompletedPlan`:
 
 1. Push the accepted head to the remote as the plan branch. The push names the
-   remote's URL, so no remote-tracking ref moves and no running gate sees
-   shared Git state change. It runs without hooks, without a prompt and under
-   a deadline. A push the remote rejects as not a fast-forward is refused:
-   someone else's commits are on that branch.
+   remote's URL, and Git is given no configured remote to match that URL to
+   (Git 2.56 would otherwise move the remote's tracking ref), so no
+   remote-tracking ref moves and no running gate sees shared Git state
+   change. A remote whose name holds `=` cannot be kept out that way, and the
+   push is refused until it is renamed. It runs without hooks, without a
+   prompt and under a deadline. A push the remote rejects as not a
+   fast-forward is refused: someone else's commits are on that branch.
 2. Find the open request for the branch, or open one. Its body lists the
    landed tasks, names the gates that passed, and references the tracker item
    it closes.

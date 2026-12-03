@@ -5,6 +5,7 @@ import { exitFailure, type RunResult } from "./gitProcess.ts"
 import { resolveRevision } from "./gitRepository.ts"
 import { PushRejectedError } from "./pushRejectedError.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
+import { refuseUnusableUrl, unmatchedRemotes } from "./remoteUrlGuard.ts"
 
 /** Deadline of one `git ls-remote` against a remote. */
 const LS_REMOTE_TIMEOUT_MS = 60_000
@@ -145,22 +146,13 @@ async function runRemoteOk(call: RemoteCall): Promise<string> {
   return result.stdout
 }
 
-/**
- * Refuse a URL that is empty, could be read as an option, or names a configured remote: Git would
- * then use that remote and move its remote-tracking refs, which every running gate and read-only
- * reviewer reads as a change of shared Git state.
- */
-async function refuseUnusableUrl(root: string, url: string): Promise<void> {
-  if (url === "" || url.startsWith("-")) {
-    throw new Error('refused: the remote URL is empty or starts with "-"')
-  }
+/** The names of the remotes the repository at `root` has configured. */
+async function remoteNames(root: string): Promise<string[]> {
   const remotes = await git(root, ["remote"], { timeoutMs: LOCAL_CHECK_TIMEOUT_MS })
   if (remotes.code !== 0) {
     throw exitFailure(["remote"], root, remotes)
   }
-  if (remotes.stdout.split("\n").includes(url)) {
-    throw new Error(`refused: ${url} names a configured remote, not a URL`)
-  }
+  return remotes.stdout.split("\n").filter((name) => name !== "")
 }
 
 /** The object the exact ref `ref` names in `git ls-remote` output (`ls-remote` also matches ref-name tails). */
@@ -186,7 +178,7 @@ async function fetchRemoteCommit(
   ref: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  await refuseUnusableUrl(root, url)
+  refuseUnusableUrl(url, await remoteNames(root))
   await refuseInvalidRef(root, ref)
   const config = await unattendedConfig(root)
   const call = { root, operation: `fetch of ${ref} from ${redactUrlCredentials(url)}`, signal }
@@ -256,7 +248,8 @@ function rejectedAsNonFastForward(output: string, ref: string): boolean {
 
 /**
  * Make `branch` on the repository at `url` point at `commit`, as a fast-forward only: never forced,
- * by URL so no remote-tracking ref moves, with no hook, prompt or signing.
+ * by URL and with no configured remote for Git to match the URL to, so no remote-tracking ref moves,
+ * with no hook, prompt or signing.
  * @throws {PushRejectedError} when the remote refuses it because its branch holds commits `commit` lacks.
  */
 async function pushCommit(
@@ -265,10 +258,11 @@ async function pushCommit(
   signal?: AbortSignal,
 ): Promise<void> {
   const { url, commit, branch } = target
-  await refuseUnusableUrl(root, url)
+  const remotes = await remoteNames(root)
+  refuseUnusableUrl(url, remotes)
   await refuseInvalidBranch(root, branch)
   await refuseUnknownCommit(root, commit)
-  const config = await unattendedConfig(root)
+  const config = [...(await unattendedConfig(root)), ...unmatchedRemotes(remotes)]
   const ref = `${BRANCH_REF_PREFIX}${branch}`
   const remote = redactUrlCredentials(url)
   const operation = `push of ${shortOid(commit)} to branch ${branch} on ${remote}`
