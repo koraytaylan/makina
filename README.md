@@ -1010,7 +1010,8 @@ only prints the `npm pack` and `npm publish` commands.
 
 An install copies makina into a snapshot directory
 (`~/.local/share/makina/plugin-snapshot/<version>-<digest>`), installs its
-dependencies there with `bun install --frozen-lockfile --production`, then
+dependencies there with `bun install --frozen-lockfile --production
+--ignore-scripts`, then
 points the hosts you chose at it: Claude Code through
 `env.CLAUDE_CODE_PLUGIN_DIRS` in its user settings, OpenCode through the plugin
 entries in `~/.config/opencode/plugins/makina`. The other host's settings and
@@ -1084,11 +1085,16 @@ a half-written or mixed set of modules. While you change this checkout and run
 plans at the same time, pin the entries to a commit snapshot instead:
 
 ```sh
-bun run deploy                      # snapshot HEAD and point the loader entries at it
+bun run install                     # snapshot HEAD and point the loader entries at it
 bun scripts/plugin-snapshot.ts live # point them, and the Claude Code settings, back at the working tree
 ```
 
-`bun run deploy` exports the committed `HEAD` (never uncommitted edits) into its
+`bun run install` is not `bun install`: the first deploys this checkout to the
+hosts, the second only installs its dependencies. Bun runs a package's `install`
+script at the end of every dependency install as well, and started that way the
+script changes nothing and prints one line saying so.
+
+`bun run install` exports the committed `HEAD` (never uncommitted edits) into its
 own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`. A
 snapshot holds its own `node_modules` directory: the checkout's dependencies are
 linked, never copied, and each workspace package link points at the snapshot's
@@ -1120,7 +1126,7 @@ back to that behavior.
 
 ### Claude Code plugin
 
-`bun run deploy` installs the plugin for every new Claude Code session: it names
+`bun run install` installs the plugin for every new Claude Code session: it names
 the snapshot directory and its `packages/claude-guard` folder, the companion
 `makina-guard` plugin, in `env.CLAUDE_CODE_PLUGIN_DIRS` of
 `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), in place of

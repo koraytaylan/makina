@@ -7,7 +7,7 @@
   ],
   "scripts": {
     "test": "bun run scripts/test.ts",
-    "deploy": "bun scripts/plugin-snapshot.ts refresh",
+    "install": "bun scripts/plugin-snapshot.ts refresh",
     "pack-release": "bun scripts/pack-release.ts",
     "check": "biome check .",
     "lint": "biome lint .",

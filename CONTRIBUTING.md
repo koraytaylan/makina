@@ -80,7 +80,8 @@ article below is a citable body of law.
 - A release is a commit: `bun run pack-release` refuses uncommitted or untracked
   served files, ships no tests or fixtures, and never publishes. An install from
   a release installs its dependencies only inside its own snapshot, from the
-  shipped lockfile (`--frozen-lockfile --production`), and a failed install
+  shipped lockfile (`--frozen-lockfile --production --ignore-scripts`, so no
+  script of the workspace manifest runs there), and a failed install
   leaves no snapshot and changes no entry or setting.
 
 ## Required checks

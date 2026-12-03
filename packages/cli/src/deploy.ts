@@ -1,5 +1,5 @@
 /**
- * The default install locations, and the developer deploy of a checkout (`bun run deploy`): `install` and `refresh`
+ * The default install locations, and the developer deploy of a checkout (`bun run install`): `install` and `refresh`
  * snapshot the checkout's `HEAD` for both hosts, and `live` points both back at the checkout.
  *
  * `MAKINA_SNAPSHOT_HOME`, `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the default locations that
@@ -12,6 +12,8 @@ import {
   CLAUDE_CODE_PLUGIN_DIRS_KEY,
   MAKINA_PLUGIN_ENTRY_DIR_KEY,
   MAKINA_SNAPSHOT_HOME_KEY,
+  NPM_COMMAND_KEY,
+  NPM_LIFECYCLE_EVENT_KEY,
 } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
@@ -27,6 +29,28 @@ const SERVED_PATHS = ["packages", ".claude-plugin", "hooks"] as const
 
 /** The folder this command line runs from: a checkout, or an unpacked release, both laid out as the workspace. */
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
+
+/** The script `bun run install` runs by name, which a dependency install also runs, as a lifecycle step. */
+const INSTALL_SCRIPT = "install"
+/** What Bun and npm put in `npm_command` for a script run by name, and never for a lifecycle step. */
+const RUN_SCRIPT_COMMAND = "run-script"
+
+/** What the deploy says, in place of deploying, when a dependency install started it. */
+const DEPENDENCY_INSTALL_NOTE =
+  "makina: the dependencies are installed and no host was changed; run `bun run install` to load this checkout's HEAD in OpenCode and Claude Code"
+
+/**
+ * Whether this process is the `install` lifecycle step of a dependency install. `bun install` runs a package's
+ * `install` script once it has linked the dependencies, and `bun run install` runs the same script by name; only
+ * the second may deploy, so that installing dependencies never writes a snapshot, a plugin entry or a host's
+ * settings. The two differ in `npm_command`, which only a run by name sets.
+ */
+function startedByDependencyInstall(environment: HostEnvironment = hostEnvironment()): boolean {
+  return (
+    environment[NPM_LIFECYCLE_EVENT_KEY] === INSTALL_SCRIPT &&
+    environment[NPM_COMMAND_KEY] !== RUN_SCRIPT_COMMAND
+  )
+}
 
 /** The install locations of `environment`, for the checkout or release at `repository`. */
 function defaultPaths(
@@ -95,4 +119,11 @@ async function runCommand(paths: SnapshotPaths, command: string | undefined): Pr
   return [...lines, ...warning]
 }
 
-export { defaultPaths, overriddenListWarning, PACKAGE_ROOT, runCommand }
+export {
+  DEPENDENCY_INSTALL_NOTE,
+  defaultPaths,
+  overriddenListWarning,
+  PACKAGE_ROOT,
+  runCommand,
+  startedByDependencyInstall,
+}

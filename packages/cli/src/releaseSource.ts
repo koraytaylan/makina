@@ -50,8 +50,11 @@ const MAX_RELEASE_MANIFEST_BYTES = 65_536
 const INSTALL_TIMEOUT_MS = 600_000
 /** How much of a failed install's output a refusal quotes. */
 const INSTALL_OUTPUT_EXCERPT = 4000
-/** The dependency install: the lockfile exactly as shipped, no development dependency, the workspace's own linker. */
-const INSTALL_COMMAND = "bun install --frozen-lockfile --production"
+/**
+ * The dependency install: the lockfile exactly as shipped, no development dependency, the workspace's own linker,
+ * and no lifecycle script of the workspace manifest, whose `install` script is the developer deploy of a checkout.
+ */
+const INSTALL_COMMAND = "bun install --frozen-lockfile --production --ignore-scripts"
 
 /** Installs a snapshot's dependencies inside it; Bun's install from the shipped lockfile unless a test passes its own. */
 type DependencyInstaller = (snapshot: string) => Promise<void>

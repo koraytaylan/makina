@@ -383,7 +383,7 @@ exports:
   `/makina-repair` included, is a mod command.
 
 State keeps using `makinaStateHome()`; `${CLAUDE_PLUGIN_DATA}` is not needed.
-`bun run deploy` names the committed snapshot and its `claude-guard` folder in `env.CLAUDE_CODE_PLUGIN_DIRS` of
+`bun run install` names the committed snapshot and its `claude-guard` folder in `env.CLAUDE_CODE_PLUGIN_DIRS` of
 the Claude Code user settings (`scripts/claudeSettings.ts`), and the prune keeps
 every snapshot deployed or named within two weeks (`scripts/snapshotStore.ts`), so a running
 session's snapshot outlives later deploys; role processes are given an empty list. Local development uses

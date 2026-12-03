@@ -1,7 +1,7 @@
 /**
  * The entry the launcher (`bin/makina.mjs`) runs with Bun. makina is installed from the folder this command line runs
  * from: an unpacked release is copied into a snapshot whose dependencies Bun installs, and a checkout is snapshotted
- * at its committed `HEAD`, as `bun run deploy` does.
+ * at its committed `HEAD`, as `bun run install` does.
  */
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
