@@ -6,11 +6,11 @@
  * finds the live work there and writes a stop marker, which the work's own watcher turns into an
  * aborted signal. Factory runs keep their own markers under `.makina/factory/`.
  */
-import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { parseLockOwner, pidIsLive } from "./checkpointLock.ts"
-import { errorMessage, plainFailureCause } from "./errorMessage.ts"
+import { controlLockState } from "./controlLockState.ts"
+import { plainFailureCause } from "./errorMessage.ts"
 import {
   isMissingFileError,
   PRIVATE_DIRECTORY_MODE,
@@ -19,9 +19,7 @@ import {
   unlessMissing,
 } from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./gitWorktree.ts"
-import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
-import { isPlainRecord } from "./record.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 const STOP_POLL_INTERVAL_MS = 500
@@ -73,14 +71,8 @@ interface ControlOptions {
   onCleanupFailure?: CleanupFailure
 }
 
-/** Lock owner state: running, absent from disk, or a process that no longer exists. */
-type LockState = "live" | "vanished" | "dead"
-
-/** The state of a lock, with the label it names when the lock is readable. */
-interface ControlLock {
-  state: LockState
-  label?: string
-}
+/** A point a stop request has passed: its first look at the lock, or the write of its marker. */
+type StopStep = "looked" | "marked"
 
 /**
  * Directory holding one kind's live locks and stop markers for the repository identified by
@@ -207,7 +199,7 @@ async function liveControls(kind: ControlKind, checkout: string): Promise<Contro
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ControlTarget | undefined> => {
       try {
-        const lock = await controlLockState(kind, repository, token)
+        const lock = await controlLockState(lockPath(kind, repository, token))
         // Only the owner writes its lock, so a dead owner's lock can never again be live.
         if (lock.state === "dead") {
           await releaseControl(kind, repository, token, noop)
@@ -225,38 +217,50 @@ async function liveControls(kind: ControlKind, checkout: string): Promise<Contro
 }
 
 /**
- * Write the stop marker for live work. The marker is written before the lock is checked: dispose
- * removes the lock before the marker, so a lock still present after the write guarantees the owner
- * either observes the marker or removes it, while an absent lock means the work already finished
- * and this request removes its own marker. No interleaving leaves an orphan marker behind. The work
- * may have started from any checkout of `checkout`'s repository.
- * @throws {Error} When the work's lock is gone, so finished work is never reported stopped, or with
- * the real cause when the lock's presence cannot be determined.
+ * Write the stop marker for live work. Work whose lock is provably gone is refused before anything
+ * is written. From then on a lock that goes says the work ended since that look, on this very
+ * request or on its own, and that end is no refusal: the owner can observe the marker and finish
+ * before the lock is looked at again. Once the marker is written a lock still present guarantees
+ * the owner either observes the marker or removes it, since dispose removes the lock before the
+ * marker; with the lock gone this request removes its own marker, in case the owner's dispose ran
+ * before it was written. No interleaving leaves an orphan marker behind. The work may have started
+ * from any checkout of `checkout`'s repository. `reached` is told each step as it is passed and
+ * exists only so tests can force those ends deterministically.
+ * @throws {Error} When the work's lock was gone before the request, so finished work is never
+ * reported stopped, or with the real cause when the lock's presence cannot be determined.
  */
 async function requestControlStop(
   kind: ControlKind,
   checkout: string,
   token: string,
+  reached: (step: StopStep) => Promise<void> = noopAsync,
 ): Promise<void> {
   const repository = await repositoryIdentity(checkout)
-  const finished = new Error(kind.finished)
+  const lock = lockPath(kind, repository, token)
+  // Only a provably absent lock is finished work. One whose presence cannot be told is no such
+  // proof: the marker is still written, so an owner that exists observes the stop, and the look
+  // after it reports the real cause.
+  if (!(await pathPresent(lock).catch(() => true))) {
+    await pruneControlDirectory(kind, repository)
+    throw new Error(kind.finished)
+  }
+  await reached("looked")
   const marker = controlStopPath(kind, repository, token)
   try {
     await writeFile(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
   } catch (error) {
-    // The last work's dispose removed the per-repository directory.
+    // The work's dispose removed the per-repository directory since the look: it ended on its own.
     if (isMissingFileError(error)) {
-      throw finished
+      return
     }
     throw error
   }
-  // Only a provably absent lock is finished work; other stat failures propagate.
-  if (await pathPresent(lockPath(kind, repository, token))) {
+  await reached("marked")
+  if (await pathPresent(lock)) {
     return
   }
   await rm(marker, { force: true })
   await pruneControlDirectory(kind, repository)
-  throw finished
 }
 
 /**
@@ -288,49 +292,7 @@ function pruneControlDirectory(kind: ControlKind, repository: string): Promise<v
   return rmdir(controlDir(kind, repository)).catch(noop)
 }
 
-/** The lock's label when it is a record carrying a string label, else undefined. */
-function plainLockLabel(lock: unknown): string | undefined {
-  if (!isPlainRecord(lock) || typeof lock.label !== "string") {
-    return undefined
-  }
-  const { label } = lock
-  return label
-}
-
-/**
- * Whether a lock names a running process, has vanished, or names a process that no longer exists,
- * and the label it records.
- * @throws {Error} When the lock's owner cannot be parsed or probed.
- */
-async function controlLockState(
-  kind: ControlKind,
-  repository: string,
-  token: string,
-): Promise<ControlLock> {
-  const path = lockPath(kind, repository, token)
-  const text = await unlessMissing(readFile(path, "utf8"))
-  if (text === undefined) {
-    return { state: "vanished" }
-  }
-  const owner = parseLockOwner(text)
-  if ("parseError" in owner) {
-    throw new Error(`cannot parse ${path}: ${errorMessage(owner.parseError)}`, {
-      cause: owner.parseError,
-    })
-  }
-  if (!("pid" in owner)) {
-    throw new Error(`cannot determine the owner of ${path}`)
-  }
-  // The text parsed as JSON above, so it parses again.
-  const lock = parseJsonText(text)
-  const label = plainLockLabel(lock)
-  if (pidIsLive(owner.pid)) {
-    return { state: "live", label }
-  }
-  return { state: "dead", label }
-}
-
-export type { BackgroundControl, ControlKind, ControlOptions, ControlTarget }
+export type { BackgroundControl, ControlKind, ControlOptions, ControlTarget, StopStep }
 export {
   controlDir,
   controlStopPath,
