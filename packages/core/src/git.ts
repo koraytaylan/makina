@@ -1,4 +1,3 @@
-import { unlink } from "node:fs/promises"
 import {
   exitFailure,
   type GitOptions,
@@ -28,8 +27,8 @@ const LITERAL_PATHSPECS = "--literal-pathspecs"
 
 /**
  * Run `git <args>` in `cwd`; non-zero exits are results, not exceptions.
- * Output is captured in private files rather than pipes, each removed once read, and
- * the call settles on the reaped exit, so a lost pipe end-of-file notification (observed
+ * Output is captured in unlinked private files rather than pipes and the call
+ * settles on the reaped exit, so a lost pipe end-of-file notification (observed
  * from Bun's child-process layer after Git had exited) can neither hang it nor
  * truncate its output. `options.input` is streamed to standard input, so no
  * scratch file is needed; Git exiting before reading all of it (EPIPE) is not an
@@ -42,14 +41,14 @@ const LITERAL_PATHSPECS = "--literal-pathspecs"
  */
 async function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
   const command = `git ${args.join(" ")}`
-  const files = await acquireAll([outputFile(), outputFile()], (path) => unlink(path))
+  const files = await acquireAll([outputFile(), outputFile()], (file) => file.close())
   try {
     const [stdout, stderr] = files
-    const code = await runGit({ cwd, args, command, options, stdout, stderr })
-    const [out, err] = await Promise.all(files.map((path) => readOutput(path, command, cwd)))
+    const code = await runGit({ cwd, args, command, options, stdout: stdout.fd, stderr: stderr.fd })
+    const [out, err] = await Promise.all(files.map((file) => readOutput(file, command, cwd)))
     return { code, stdout: out, stderr: err }
   } finally {
-    await Promise.allSettled(files.map((path) => unlink(path)))
+    await Promise.allSettled(files.map((file) => file.close()))
   }
 }
 
