@@ -822,10 +822,12 @@ reviewers must check these manually:
   pasteboard and every terminal device, and has no process namespace: the shell
   can neither list, inspect nor signal a process outside its sandbox. A path
   Seatbelt cannot name in a profile refuses the command; it never runs
-  unsandboxed. A Seatbelt rule names a path, not a file, so a profile also
-  pins in place each writable tree's own directory and every directory inside
-  one above a masked or read-only path: none can be renamed or removed, or a
-  move would carry the protected path out from under its rule. A kind of rule
+  unsandboxed. Both mechanisms hold in place every directory inside a writable
+  tree that lies above a masked or read-only path, so a role can never move it
+  away and build its own tree at the protected path: bubblewrap binds each onto
+  itself, after the last writable bind that holds it, and a Seatbelt profile,
+  whose rules name paths and not files, denies its rename and removal, and that
+  of each writable tree's own directory. A kind of rule
   added to a profile is added to the probe's view too
   (`packages/core/src/roleSandboxSeatbelt.ts`), so the probe fails wherever a
   role's shell would. A sandbox test that the two mechanisms answer

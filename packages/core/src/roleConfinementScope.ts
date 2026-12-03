@@ -4,6 +4,8 @@
  * hides. Bubblewrap (roleSandboxBubblewrap.ts) and Seatbelt (roleSandboxSeatbelt.ts) build their views
  * from these shapes alone.
  */
+import { dirname } from "node:path"
+import { inPathTree } from "./planPaths.ts"
 
 /** Where a role may write: its own checkout and worktree Git directory within the read-only repository. */
 interface Confinement {
@@ -76,6 +78,19 @@ function bashWritesSharedGit(confinement: Confinement): boolean {
   return confinement.gitDirectory === confinement.commonDirectory
 }
 
+/**
+ * The directories above `path` that lie inside one of `roots`, the nearest first. A role that may write
+ * such a directory could move it away and build its own tree at the old path, so each mechanism holds
+ * them in place above a path it protects (bubblewrap as mount points, Seatbelt by a rule).
+ */
+function ancestorsInside(path: string, roots: readonly string[]): string[] {
+  const parent = dirname(path)
+  if (parent === path || !roots.some((root) => inPathTree(parent, root))) {
+    return []
+  }
+  return [parent, ...ancestorsInside(parent, roots)]
+}
+
 export type {
   CheckoutOnlyShellScope,
   ConfinedShellScope,
@@ -83,4 +98,4 @@ export type {
   ConfinementMask,
   WritableScope,
 }
-export { bashWritesSharedGit, NO_WRITABLE_SCOPE }
+export { ancestorsInside, bashWritesSharedGit, NO_WRITABLE_SCOPE }

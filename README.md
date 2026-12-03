@@ -1353,8 +1353,8 @@ differ from Linux:
 - A rule names a path, not a file. So that nothing protected is carried out from
   under its rule, the directory of each writable tree, and every directory
   inside one that lies above a protected or read-only path, can be neither
-  renamed nor removed. Everything else inside a writable tree is created,
-  renamed and removed as usual.
+  renamed nor removed, as on Linux, where each is a mount point. Everything else
+  inside a writable tree is created, renamed and removed as usual.
 - A path that holds a control character (a newline) cannot be named in a
   profile: the command is then not built and does not run.
 - Seatbelt cannot be applied inside another Seatbelt sandbox. A host started
@@ -1751,7 +1751,12 @@ Two mechanisms enforce it:
   program stay read-only wherever they lie in one of those trees, so a role cannot
   overwrite a program the host runs, and Bun's install cache (`~/.bun/install`, or the
   directory `BUN_INSTALL_CACHE_DIR` names) is
-  read-only, since roles do not install dependencies. A Claude Code role does not start
+  read-only, since roles do not install dependencies. Every directory inside a writable
+  tree that lies above such a read-only path, or above a masked one, is bound onto itself
+  (`--bind <directory> <directory>`), which makes it a mount point the role can neither
+  rename nor remove: a role cannot move it away and build its own tree at the old path,
+  where the host would read the role's files. A rename or a hard link across such a
+  directory fails as across any mount. A Claude Code role does not start
   when one of those writable trees is the filesystem root, holds the home directory or
   holds Makina's protected state or plugin code, and the refusal names that tree. For a linked worktree the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it) stays read-only, and only its own

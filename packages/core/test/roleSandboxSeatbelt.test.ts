@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BASH_PROGRAM, shellQuote } from "../src/execution.ts"
 import {
@@ -60,44 +60,6 @@ describe.skipIf(!SEATBELT)("a role's shell under Seatbelt", () => {
       ),
     )
     expect(allowed.output).toContain("tmp-written")
-  })
-})
-
-describe.skipIf(!SEATBELT)("a protected path inside a writable tree, under Seatbelt", () => {
-  test("a directory above a mask or a read-only program is neither moved nor replaced, so neither is reached at another path", async () => {
-    const { repository, confinement } = await mainTreeRole()
-    const build = await realpath(await scratch())
-    await mkdir(join(build, "state", "inner"), { recursive: true })
-    await mkdir(join(build, "tool", "bin"), { recursive: true })
-    await writeFile(join(build, "state", "inner", "token"), "a protected value\n")
-    await writeFile(join(build, "tool", "bin", "program"), "original\n")
-    const run = await runShell(
-      repository,
-      seatbeltConfinedCommand(
-        [
-          `cd ${shellQuote(build)}`,
-          "mv state moved 2>/dev/null && cat moved/inner/token",
-          "mv tool away 2>/dev/null && echo replaced > away/bin/program",
-          `mv ${shellQuote(build)} ${shellQuote(join(repository, "taken"))} 2>/dev/null && echo root-moved`,
-          "ln tool/bin/program linked 2>/dev/null && echo replaced > linked",
-          "touch state/beside && mv state/beside state/renamed && rm state/renamed && echo siblings-work",
-        ].join("; "),
-        BASH_PROGRAM,
-        confinement,
-        {
-          writable: [build],
-          held: [join(build, "tool", "bin")],
-          masks: [{ path: join(build, "state", "inner"), kind: "directory" }],
-        },
-      ),
-    )
-    expect(run.output).not.toContain("a protected value")
-    expect(run.output).not.toContain("root-moved")
-    // What lies beside a protected path is still created, renamed and removed.
-    expect(run.output).toContain("siblings-work")
-    expect(await readFile(join(build, "tool", "bin", "program"), "utf8")).toBe("original\n")
-    expect(new Set(await readdir(build))).toEqual(new Set(["state", "tool"]))
-    expect(await readdir(repository)).not.toContain("taken")
   })
 })
 

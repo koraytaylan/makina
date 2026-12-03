@@ -3,9 +3,11 @@
  * checkout-only view and of their probes. Every function here is pure text, so the wording is tested on
  * any system; roleConfinement.ts chooses this mechanism or Seatbelt (roleSandboxSeatbelt.ts) by platform.
  */
+import { compareCodeUnits } from "./compare.ts"
 import { shellQuote } from "./execution.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
+  ancestorsInside,
   bashWritesSharedGit,
   type CheckoutOnlyShellScope,
   type ConfinedShellScope,
@@ -16,12 +18,63 @@ import {
 } from "./roleConfinementScope.ts"
 import { environmentFileOption, environmentFileRedirection } from "./roleShellEnvironment.ts"
 
-/** The bubblewrap words hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
-function maskBinds(mask: ConfinementMask): string[] {
+/**
+ * One mount of a view, in the order bubblewrap applies them: `writable` shows a host tree the role may
+ * write, `protected` covers a path it must not write or see, and `private` is a tmpfs of its own.
+ */
+interface ViewMount {
+  readonly path: string
+  readonly kind: "private" | "protected" | "writable"
+  readonly words: readonly string[]
+}
+
+/** A host tree bound back writable. */
+function writableMount(path: string): ViewMount {
+  return { path, kind: "writable", words: ["--bind", path, path] }
+}
+
+/** A path bound read-only again. */
+function readOnlyMount(path: string): ViewMount {
+  return { path, kind: "protected", words: ["--ro-bind", path, path] }
+}
+
+/** The mount hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
+function maskMount(mask: ConfinementMask): ViewMount {
   if (mask.kind === "directory") {
-    return ["--tmpfs", mask.path].map(shellQuote)
+    return { path: mask.path, kind: "protected", words: ["--tmpfs", mask.path] }
   }
-  return ["--ro-bind", "/dev/null", mask.path].map(shellQuote)
+  return { path: mask.path, kind: "protected", words: ["--ro-bind", "/dev/null", mask.path] }
+}
+
+/** The index of the last writable mount of `mounts` that holds `path`, or -1. */
+function lastHolder(mounts: readonly ViewMount[], path: string): number {
+  return mounts.findLastIndex((mount) => mount.kind === "writable" && inPathTree(path, mount.path))
+}
+
+/**
+ * `mounts` with every directory that lies inside a writable tree, above a protected path, bound onto
+ * itself. Such a directory is then a mount point, which the role can neither rename nor remove: without
+ * it the role could move the directory away and build its own tree at the old path, where the host would
+ * read the role's files in place of the protected ones. Each pin follows the last writable bind that holds
+ * it, since a later bind of a tree covers the mounts inside it, and so precedes the protected mount below
+ * it. Renames and hard links across a pinned directory fail as across any mount.
+ */
+function withPinnedDirectories(mounts: readonly ViewMount[]): ViewMount[] {
+  const writable = mounts.filter((mount) => mount.kind === "writable").map((mount) => mount.path)
+  const mounted = new Set(mounts.map((mount) => mount.path))
+  const guarded = mounts.filter((mount) => mount.kind === "protected")
+  const pins = [...new Set(guarded.flatMap((mount) => ancestorsInside(mount.path, writable)))]
+    .filter((path) => !mounted.has(path))
+    .sort(compareCodeUnits)
+  return mounts.flatMap((mount, index) => [
+    mount,
+    ...pins.filter((path) => lastHolder(mounts, path) === index).map(writableMount),
+  ])
+}
+
+/** The quoted bubblewrap words of `mounts`, with the directories above their protected paths pinned. */
+function mountWords(mounts: readonly ViewMount[]): string[] {
+  return withPinnedDirectories(mounts).flatMap((mount) => mount.words.map(shellQuote))
 }
 
 /** The program a sandbox probe runs inside the view it names: it exits 0 when bubblewrap can make that view. */
@@ -38,43 +91,52 @@ const BWRAP_PREFIX = "bwrap --ro-bind / / --dev /dev"
 const PROCESS_NAMESPACE_WORDS: readonly string[] = ["--unshare-pid", "--proc", "/proc"]
 
 /**
- * The binds that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
+ * The mounts that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
  * for a linked role and a linked worktree's own Git directory writable.
  */
-function roleTreeBinds(confinement: Confinement): string[] {
+function roleTreeMounts(confinement: Confinement): ViewMount[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
-  const binds = ["--bind", checkout, checkout]
+  const mounts = [writableMount(checkout)]
   // Bound after the checkout. A main working tree's role keeps the shared Git directory writable: through its
   // checkout when the directory lies inside it, else by binding the separate directory itself. A linked role
   // binds it read-only.
   if (!bashWritesSharedGit(confinement)) {
-    binds.push("--ro-bind", commonDirectory, commonDirectory)
+    mounts.push(readOnlyMount(commonDirectory))
   } else if (!inPathTree(commonDirectory, checkout)) {
-    binds.push("--bind", commonDirectory, commonDirectory)
+    mounts.push(writableMount(commonDirectory))
   }
   // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
   if (gitDirectory !== commonDirectory) {
-    binds.push("--bind", gitDirectory, gitDirectory)
+    mounts.push(writableMount(gitDirectory))
   }
-  return binds.map(shellQuote)
+  return mounts
 }
 
 /**
- * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
+ * The mounts of `masks`, split at the role's own trees: a mask holding the checkout or its Git
  * directory is applied before their binds (`before`), so the role still reaches them, and every other
  * mask after them (`after`), so it hides its path even inside a writable tree.
  */
-function confinementMaskWords(
+function confinementMaskMounts(
   confinement: Confinement,
   masks: readonly ConfinementMask[],
-): { before: string[]; after: string[] } {
+): { before: ViewMount[]; after: ViewMount[] } {
   const { checkout, gitDirectory } = confinement
   const holdsRoleTree = (mask: ConfinementMask): boolean =>
     inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
   return {
-    before: masks.filter(holdsRoleTree).flatMap(maskBinds),
-    after: masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds),
+    before: masks.filter(holdsRoleTree).map(maskMount),
+    after: masks.filter((mask) => !holdsRoleTree(mask)).map(maskMount),
   }
+}
+
+/**
+ * The mounts of a role's view in the order they must be applied: the masks that hold its own trees, those
+ * trees, the scope's writable, held and scratch parts, then every other mask.
+ */
+function roleViewMounts(confinement: Confinement, scope: ConfinedShellScope): ViewMount[] {
+  const { before, after } = confinementMaskMounts(confinement, scope.masks ?? [])
+  return [...before, ...roleTreeMounts(confinement), ...writableScopeMounts(scope), ...after]
 }
 
 /**
@@ -88,15 +150,17 @@ function sandboxedShell(view: string, shell: string, command: string, file: stri
   return `${BWRAP_PREFIX} ${view}${environmentFileOption(file)} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}${environmentFileRedirection(file)}; exit $?`
 }
 
-/** The bubblewrap words of a scope's writable, held and scratch parts, in the order they must be mounted. */
-function writableScopeWords(scope: WritableScope): string[] {
-  const writable = scope.writable.flatMap((path) => ["--bind", path, path])
-  const held = (scope.held ?? []).flatMap((path) => ["--ro-bind", path, path])
-  const scratch: string[] = []
+/** The mounts of a scope's writable, held and scratch parts, in the order they must be mounted. */
+function writableScopeMounts(scope: WritableScope): ViewMount[] {
+  const scratch: ViewMount[] = []
   if (scope.scratch !== undefined) {
-    scratch.push("--tmpfs", scope.scratch)
+    scratch.push({ path: scope.scratch, kind: "private", words: ["--tmpfs", scope.scratch] })
   }
-  return [...writable, ...held, ...scratch].map(shellQuote)
+  return [
+    ...scope.writable.map(writableMount),
+    ...(scope.held ?? []).map(readOnlyMount),
+    ...scratch,
+  ]
 }
 
 /**
@@ -108,7 +172,8 @@ function writableScopeWords(scope: WritableScope): string[] {
  * the process temporary directory a private tmpfs; everything else outside the role's trees is read-only.
  * A mask that holds the checkout or its Git directory is applied before their binds, so the role still
  * reaches its own checkout through it; every other mask is applied after the binds, so it hides its path
- * even inside a writable tree. The shell also gets its own process namespace and `/proc`
+ * even inside a writable tree, and the directories above it inside that tree are held in place
+ * (withPinnedDirectories). The shell also gets its own process namespace and `/proc`
  * (PROCESS_NAMESPACE_WORDS), so no process outside it is visible, and its memory, environment and
  * descriptors cannot be read.
  */
@@ -120,15 +185,11 @@ function bubblewrapConfinedCommand(
 ): string {
   const { repository } = confinement
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
-  const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
   const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote)
   const words = [
     ...namespace,
     ...repositoryBind,
-    ...before,
-    ...roleTreeBinds(confinement),
-    ...writableScopeWords(scope),
-    ...after,
+    ...mountWords(roleViewMounts(confinement, scope)),
   ].join(" ")
   return sandboxedShell(words, shell, command, scope.environmentFile)
 }
@@ -150,14 +211,7 @@ function bubblewrapCheckoutOnlyCommand(
     ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
     ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
   ].map(shellQuote)
-  const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
-  const all = [
-    ...words,
-    ...before,
-    ...roleTreeBinds(confinement),
-    ...writableScopeWords(scope),
-    ...after,
-  ].join(" ")
+  const all = [...words, ...mountWords(roleViewMounts(confinement, scope))].join(" ")
   return sandboxedShell(all, shell, command, scope.environmentFile)
 }
 

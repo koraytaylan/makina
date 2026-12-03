@@ -4,8 +4,7 @@
  * rule decides. A denied path is refused ("Operation not permitted"), never shown empty. Seatbelt matches
  * the real path of a file, so every path given here must be canonical (`/private/tmp`, not `/tmp`).
  */
-import { dirname } from "node:path"
-import { inPathTree } from "./planPaths.ts"
+import { ancestorsInside } from "./roleConfinementScope.ts"
 
 /** One write rule of a view: `path` and everything under it is writable, or read-only again. */
 interface SeatbeltWriteRule {
@@ -123,15 +122,6 @@ function subpaths(paths: readonly string[]): string {
 /** The filter matching each of `paths` itself, and nothing under it. */
 function literals(paths: readonly string[]): string {
   return paths.map((path) => `(literal ${profileString(path)})`).join(" ")
-}
-
-/** The directories above `path` that lie inside one of `roots`, the nearest first. */
-function ancestorsInside(path: string, roots: readonly string[]): string[] {
-  const parent = dirname(path)
-  if (parent === path || !roots.some((root) => inPathTree(parent, root))) {
-    return []
-  }
-  return [parent, ...ancestorsInside(parent, roots)]
 }
 
 /**
