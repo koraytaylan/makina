@@ -33,6 +33,15 @@ const timings = Bun.file(join(root, "coverage", "test-timings.json"))
 if (!(await timings.exists())) {
   await Bun.write(timings, EMPTY_TIMINGS)
 }
+// An older bun ignores the flags below without a word and runs every file in one process, which
+// takes many times as long, so a runner without them is refused up front.
+const help = Bun.spawnSync([process.execPath, "test", "--help"], { stderr: "pipe" })
+if (!help.stdout.toString().includes("--parallel=")) {
+  process.stderr.write(
+    `bun ${Bun.version} has no --parallel test runner; upgrade bun (bun upgrade) to run the suite.\n`,
+  )
+  process.exit(1)
+}
 const proc = Bun.spawn(
   [
     process.execPath,

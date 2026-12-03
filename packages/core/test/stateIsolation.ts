@@ -21,12 +21,14 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, join } from "node:path"
 import { taskScratchRoot } from "../src/execution.ts"
 import { TEST_ISOLATION_KEY, TEST_ISOLATION_VALUE } from "../src/hostEnvironment.ts"
+import { hostPlatform } from "../src/hostPlatform.ts"
 import { removeScratchDirectories } from "./execution.ts"
 
 const SECONDS_PER_MINUTE = 60
@@ -116,6 +118,24 @@ for (const program of REFUSED_PROGRAMS) {
   chmodSync(stub, EXECUTABLE_MODE)
 }
 Bun.env.PATH = [refusing, Bun.env.PATH ?? ""].join(delimiter)
+
+/** The Xcode launcher macOS installs as `git`, which looks up the developer directory on every run. */
+const XCRUN_GIT_LAUNCHER = "/usr/bin/git"
+/** The program that names the Git the launcher would run. It exists on macOS alone. */
+const XCRUN_PROGRAM = "/usr/bin/xcrun"
+// The suite starts Git over a hundred thousand times, and the launcher more than doubles each
+// start on macOS, so a link to the Git it would run goes first on `PATH`. On Linux `/usr/bin/git`
+// is Git itself, and there is no launcher to go around.
+if (hostPlatform() === "macos" && Bun.which("git") === XCRUN_GIT_LAUNCHER) {
+  const found = Bun.spawnSync([XCRUN_PROGRAM, "--find", "git"], { env: Bun.env, stderr: "ignore" })
+  const git = found.stdout.toString().trim()
+  if (found.success && git !== "") {
+    const direct = join(run, "git-bin")
+    mkdirSync(direct)
+    symlinkSync(git, join(direct, "git"))
+    Bun.env.PATH = [direct, Bun.env.PATH].join(delimiter)
+  }
+}
 
 Bun.env[TEST_ISOLATION_KEY] = TEST_ISOLATION_VALUE
 
