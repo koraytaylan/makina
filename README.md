@@ -2254,7 +2254,7 @@ reactive runtime instead of its server stub; the dashboard is tested
 headlessly with OpenTUI's test renderer (`packages/opencode/test/tuiDashboard.render.test.tsx`).
 
 `.github/workflows/ci.yml` runs the same checks on Ubuntu and macOS for every
-push to `main` and every pull request. The suite has also been run in
+push to `main` and every pull request, and when a person starts it by hand. The suite has also been run in
 containers of Debian 12 (Git 2.39), Debian 13 and Ubuntu 24.04. Tests that need a view only the Linux kernel
 gives are skipped on macOS.
 
