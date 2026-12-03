@@ -19,17 +19,14 @@ const PACKAGING_FILES = [
 const MOD_ENTRY = "packages/claude/src/register.ts"
 const MOD_GRAPH_FILES = [
   "packages/claude-guard/hooks/guardSupport.ts",
-  "packages/claude/src/applyFailure.ts",
   "packages/claude/src/bandModel.ts",
   "packages/claude/src/bridgeGuards.ts",
   "packages/claude/src/bridgePoll.ts",
   "packages/claude/src/bridgeProtocol.ts",
   "packages/claude/src/bridgeReplies.ts",
-  "packages/claude/src/bridgeRequests.ts",
   "packages/claude/src/commandCatalog.ts",
   "packages/claude/src/commandConfirm.ts",
   "packages/claude/src/dashboardPaneView.tsx",
-  "packages/claude/src/malformedPollReply.ts",
   "packages/claude/src/mcpToolNames.ts",
   "packages/claude/src/modCommands.ts",
   "packages/claude/src/modFacts.ts",
@@ -39,11 +36,9 @@ const MOD_GRAPH_FILES = [
   "packages/claude/src/modPaneRead.ts",
   "packages/claude/src/modPaneRender.ts",
   "packages/claude/src/modPlanActions.ts",
-  "packages/claude/src/modQuestions.ts",
   "packages/claude/src/modRoleTurns.ts",
   "packages/claude/src/modRoles.ts",
   "packages/claude/src/modSettings.ts",
-  "packages/claude/src/modSummary.ts",
   "packages/claude/src/modSupport.ts",
   "packages/claude/src/paneDetailView.tsx",
   "packages/claude/src/paneDraw.ts",
@@ -66,7 +61,6 @@ const MOD_GRAPH_FILES = [
   "packages/claude/src/sessionModel.ts",
   "packages/claude/src/settingsPane.ts",
   "packages/claude/src/settingsPaneView.tsx",
-  "packages/claude/src/unreadableReply.ts",
   "packages/core/src/approvalWording.ts",
   "packages/core/src/backoff.ts",
   "packages/core/src/commandText.ts",
@@ -78,7 +72,6 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/modelPicker.ts",
   "packages/core/src/noop.ts",
   "packages/core/src/permissions.ts",
-  "packages/core/src/planningQuestion.ts",
   "packages/core/src/record.ts",
   "packages/core/src/runTaskView.ts",
   "packages/core/src/sequential.ts",
@@ -157,7 +150,7 @@ test("no packaging JSON carries a version key at any depth", async () => {
   expect(documents.flatMap(keysDeep)).not.toContain("version")
 })
 
-test("the mod's module graph reaches only the mod, the wire contract, the permission names, the pure text helpers, the model picker constants and the planning question bounds, with no package imports", async () => {
+test("the mod's module graph reaches only the mod, the wire contract, the permission names, the pure text helpers and the model picker constants, with no package imports", async () => {
   const graph = await modGraph()
   expect(graph.external).toEqual([])
   expect(graph.files).toEqual([...MOD_GRAPH_FILES].sort(compareCodeUnits))

@@ -14,15 +14,21 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "@makina/core/commandText.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "@makina/core/errorMessage.ts"
+import { registryKey } from "@makina/core/hostRegistry.ts"
 import { INHERIT_MODEL } from "@makina/core/modelPicker.ts"
 import { REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories, sh } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { DEFAULT_BASE_BRANCH } from "@makina/core/types.ts"
-import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
+import {
+  BRIDGE_COMMAND_TOOL,
+  BRIDGE_HELLO_TOOL,
+  MAX_COMMAND_TEXT_CHARS,
+} from "../src/bridgeProtocol.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/dashboardSummary.ts"
+import { BRIDGE_INSTANCE_REGISTRY_NAME } from "../src/modSupport.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
 import {
   captureMod,
@@ -206,13 +212,16 @@ test("the mod registers every catalog command with Claude Code when the main ses
   expect(registered).toEqual(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name))
 })
 
-test("a mod command runs in the engine over the bridge and shows the engine's text", async () => {
+test("a mod command runs in the engine over the bridge and shows the engine's text, asking once which engine is its own", async () => {
   const root = await repository(scratch)
   const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
-  expect(await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })).toEqual({
-    text: NO_PLANS_TEXT,
-  })
-  expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
+  // The learned engine instance is kept for the process, so the test starts from a mod that has learned none.
+  delete (globalThis as Record<symbol, unknown>)[registryKey(BRIDGE_INSTANCE_REGISTRY_NAME)]
+  const run = commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)
+  expect(await run(ctx, { args: "" })).toEqual({ text: NO_PLANS_TEXT })
+  expect(calls).toEqual([BRIDGE_HELLO_TOOL, BRIDGE_COMMAND_TOOL])
+  expect(await run(ctx, { args: "" })).toEqual({ text: NO_PLANS_TEXT })
+  expect(calls).toEqual([BRIDGE_HELLO_TOOL, BRIDGE_COMMAND_TOOL, BRIDGE_COMMAND_TOOL])
 })
 
 test("a failure to reach Claude Code is shown as one printable line in the reply and the toast", async () => {

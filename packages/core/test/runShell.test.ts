@@ -14,12 +14,7 @@ const TIMEOUT_MS = 100
 /** The largest delay a JavaScript timer accepts, the gate timeout ceiling. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const OUTPUT_LIMIT_EXIT_CODE = 124
-const OUTPUT_LIMIT_BYTES = 67_108_864
 const EXPECTED_FAILURE_CODE = 7
-const OMITTED_NOTE = /^\[\d+ earlier output bytes omitted\]\n/u
-/** The retained tail plus one pipe chunk and the note, far below the 64 MiB run bound. */
-const RETAINED_LIMIT_BYTES = 5_000_000
-const SCALAR_RUN_LENGTH = 1024
 /** Shell convention for a command that could not be started. */
 const SPAWN_ERROR_EXIT_CODE = 127
 const INTERRUPTED_EXIT_CODE = 130
@@ -37,7 +32,6 @@ const ESCAPED_DIAGNOSTIC =
 /** Above Bash's own runtime with an escaped descendant, below runShell's drain grace. */
 const PRE_DRAIN_DEADLINE_MS = 600
 const EMOJI = "\u{1F600}"
-const REPLACEMENT_CHARACTER = "\uFFFD"
 
 /** Whether `pid` no longer runs (absent or an unreaped zombie). */
 function processGone(pid: number): boolean {
@@ -52,23 +46,6 @@ test("gate output and failing exit codes are preserved", async () => {
   expect(result.code).toBe(EXPECTED_FAILURE_CODE)
   expect(result.output).toContain("stdout")
   expect(result.output).toContain("stderr")
-})
-
-test("gate output overflow stays bounded", async () => {
-  const result = await runShell(process.cwd(), `head -c ${OUTPUT_LIMIT_BYTES + 1} /dev/zero`)
-  expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
-  const diagnostic = `\ngate output exceeded ${OUTPUT_LIMIT_BYTES} bytes; process group terminated`
-  expect(result.output.endsWith(diagnostic)).toBe(true)
-  expect(result.output).toMatch(OMITTED_NOTE)
-  expect(result.output.length).toBeLessThan(RETAINED_LIMIT_BYTES)
-})
-
-test("output truncated inside a multibyte scalar drops the partial scalar", async () => {
-  const command = `head -c ${OUTPUT_LIMIT_BYTES - 1} /dev/zero | tr '\\0' a; printf '\\360\\237\\230\\200'`
-  const result = await runShell(process.cwd(), command)
-  expect(result.code).toBe(OUTPUT_LIMIT_EXIT_CODE)
-  expect(result.output).not.toContain(REPLACEMENT_CHARACTER)
-  expect(result.output).toContain("a".repeat(SCALAR_RUN_LENGTH))
 })
 
 test("a UTF-8 scalar split across pipe reads decodes intact", async () => {

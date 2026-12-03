@@ -5,6 +5,12 @@ import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
 const EMPTY_TIMINGS = '{"version":1,"files":{}}\n'
+/**
+ * The per-test limit of the whole suite. It runs as many files at once as the machine has processors, so a
+ * test that starts real processes takes several times what it takes alone, and on a small machine more than
+ * bun's own five seconds. The limit guards against a hang and measures no speed; a file run alone keeps bun's.
+ */
+const SUITE_TEST_TIMEOUT_MS = 20_000
 
 /**
  * Copy one child stream to its parent stream as each chunk arrives, so a slow
@@ -27,12 +33,6 @@ async function tee(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream)
 // silently disable the threshold below. Workers keep their modules across files, so a file pays for
 // its tests and not for loading the whole source tree again.
 const root = fileURLToPath(new URL("..", import.meta.url))
-// The last run's file durations, in the ignored coverage directory, start the slowest files first,
-// so no slow file begins late and leaves the other workers idle.
-const timings = Bun.file(join(root, "coverage", "test-timings.json"))
-if (!(await timings.exists())) {
-  await Bun.write(timings, EMPTY_TIMINGS)
-}
 // An older bun ignores the flags below without a word and runs every file in one process, which
 // takes many times as long, so a runner without them is refused up front.
 const help = Bun.spawnSync([process.execPath, "test", "--help"], { stderr: "pipe" })
@@ -42,6 +42,12 @@ if (!help.stdout.toString().includes("--parallel=")) {
   )
   process.exit(1)
 }
+// The last run's file durations, in the ignored coverage directory, start the slowest files first,
+// so no slow file begins late and leaves the other workers idle.
+const timings = Bun.file(join(root, "coverage", "test-timings.json"))
+if (!(await timings.exists())) {
+  await Bun.write(timings, EMPTY_TIMINGS)
+}
 const proc = Bun.spawn(
   [
     process.execPath,
@@ -49,6 +55,7 @@ const proc = Bun.spawn(
     "--coverage",
     `--parallel=${availableParallelism()}`,
     "--no-isolate",
+    `--timeout=${SUITE_TEST_TIMEOUT_MS}`,
     `--timings=${timings.name}`,
     "--update-timings",
   ],

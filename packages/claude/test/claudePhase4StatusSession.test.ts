@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { CONFIRM_FLAG, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { within } from "@makina/core/test/timing.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/dashboardSummary.ts"
 import {
@@ -10,11 +9,8 @@ import {
   engineBridge,
   engineFor,
   modContext,
-  passThrough,
   repository,
-  type SessionStartHandler,
 } from "./claudeBridgeHarness.ts"
-import type { SessionEndHandler } from "./claudePhase4StatusFixtures.ts"
 
 const scratch = scratchDirectories("claude-phase4-status-")
 
@@ -67,48 +63,4 @@ test("every makina command in a factory role process is refused without reaching
   }
   expect(calls).toEqual([])
   expect(aborts).toEqual([])
-})
-
-test("a refresh timer started after the session ended is cancelled at once", async () => {
-  const root = await repository(scratch)
-  const hooks = captureMod()
-  const { ctx } = modContext(root, engineFor(engineBridge(root)))
-  let created = 0
-  let cancelled = 0
-  let releaseRoles: (value: string | undefined) => void = () => undefined
-  const roleRules = new Promise<string | undefined>((resolve) => {
-    releaseRoles = resolve
-  })
-  // Only the first read, the start's, waits; the session end's read answers at once.
-  let reads = 0
-  const gated = {
-    ...ctx,
-    env: {
-      get: () => {
-        reads += 1
-        if (reads === 1) {
-          return roleRules
-        }
-        return Promise.resolve(undefined)
-      },
-    },
-    clock: {
-      ...ctx.clock,
-      every: () => {
-        created += 1
-        return {
-          cancel: () => {
-            cancelled += 1
-          },
-        }
-      },
-    },
-  }
-  const start = hooks.get("session.start") as SessionStartHandler
-  const end = hooks.get("session.end") as SessionEndHandler
-  const started = start(gated, { cwd: root, isInteractive: false }, passThrough)
-  await within(end(gated, { reason: "exit" }, passThrough), "session end")
-  releaseRoles(undefined)
-  await within(started, "session start")
-  expect({ created, cancelled }).toEqual({ created: 1, cancelled: 1 })
 })

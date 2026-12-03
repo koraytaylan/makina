@@ -25,6 +25,12 @@ const REUSED = `Readiness proof reused for ${SLUG}`
 /** An environment variable no host sets, so setting it changes the proof's environment. */
 const CHANGED_VARIABLE = "MAKINA_READINESS_TEST"
 
+/**
+ * Longest the test of five full proofs may take. Each proof builds fresh checkouts with many Git starts, which
+ * take about two seconds together on an idle machine and several times that while the whole suite runs beside it.
+ */
+const FIVE_PROOFS_TEST_MS = 30_000
+
 /** Admit the plan and return the outcome with what the admission logged. */
 async function admit(root: string, config = CONFIG) {
   const logged: string[] = []
@@ -70,20 +76,24 @@ test("the admission after a repair's own proof reuses that proof", async () => {
   expect(resumed.outcome).toEqual({ kind: "ready", evidence: repair })
 })
 
-test("a new base commit, changed settings or a changed environment each prove readiness again", async () => {
-  const { root } = await fixture()
-  await admit(root)
-  const settings = { ...CONFIG, concurrency: CONFIG.concurrency + 1 }
-  expect(proved((await admit(root, settings)).logged)).toBe(true)
-  const environment = await withEnv({ [CHANGED_VARIABLE]: "changed" }, () => admit(root))
-  expect(proved(environment.logged)).toBe(true)
-  await writeFile(join(root, "unrelated.txt"), "new base content\n")
-  await commitAll(root, "test: move the base")
-  expect(proved((await admit(root)).logged)).toBe(true)
-  // Each of those proofs replaced the plan's remembered one, so only the last inputs are reused.
-  expect(proved((await admit(root)).logged)).toBe(false)
-  expect(proved((await admit(root, settings)).logged)).toBe(true)
-})
+test(
+  "a new base commit, changed settings or a changed environment each prove readiness again",
+  async () => {
+    const { root } = await fixture()
+    await admit(root)
+    const settings = { ...CONFIG, concurrency: CONFIG.concurrency + 1 }
+    expect(proved((await admit(root, settings)).logged)).toBe(true)
+    const environment = await withEnv({ [CHANGED_VARIABLE]: "changed" }, () => admit(root))
+    expect(proved(environment.logged)).toBe(true)
+    await writeFile(join(root, "unrelated.txt"), "new base content\n")
+    await commitAll(root, "test: move the base")
+    expect(proved((await admit(root)).logged)).toBe(true)
+    // Each of those proofs replaced the plan's remembered one, so only the last inputs are reused.
+    expect(proved((await admit(root)).logged)).toBe(false)
+    expect(proved((await admit(root, settings)).logged)).toBe(true)
+  },
+  FIVE_PROOFS_TEST_MS,
+)
 
 test("a failed readiness proof is never remembered", async () => {
   const { root } = await fixture("exit 1")

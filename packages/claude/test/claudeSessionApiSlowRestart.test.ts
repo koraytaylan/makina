@@ -9,6 +9,7 @@ import type { RoleSpec } from "../src/roleContract.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import { turn, unbindHarnessRuntime } from "./claudeSessionApiHarness.ts"
 import {
+  finishFirstTurn,
   gateStart,
   POLL,
   restartingRole,
@@ -98,9 +99,7 @@ test("a clear issued during a slow start proceeds once the start fails inside th
 
 test("a turn prompted right after an idle exit, before the restart launches, is cancelled by an interrupt and a removal without waiting out the restart", async () => {
   const { h, api, sessionId } = await windowedRole(scratch)
-  await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "first", id: "msg_1" })
-  h.processes[0]?.emit(turn("msg_1"))
-  await api.wait({ [SESSION_ID_FIELD]: sessionId })
+  await finishFirstTurn(h, api, sessionId)
   const { open } = gateStart(h)
   // The exit is signalled but not yet finished, so the supervisor has not launched its restart: the turn waits on
   // the exit, then on the restart.
@@ -125,9 +124,7 @@ test("a turn prompted right after an idle exit, before the restart launches, is 
 
 test("an interrupt after an exit finished, while the turn waits on the slow restart that followed, returns at once", async () => {
   const { h, api, sessionId } = await windowedRole(scratch)
-  await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "first", id: "msg_1" })
-  h.processes[0]?.emit(turn("msg_1"))
-  await api.wait({ [SESSION_ID_FIELD]: sessionId })
+  await finishFirstTurn(h, api, sessionId)
   const { open } = gateStart(h)
   h.processes[0]?.signalExit(1)
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "second", id: "msg_2" })

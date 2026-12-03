@@ -255,6 +255,7 @@ async function isMainChatSession($: ModHookContext): Promise<boolean> {
 
 export {
   BRIDGE_DENY_MESSAGE,
+  BRIDGE_INSTANCE_REGISTRY_NAME,
   type CommandOutcome,
   callBridgeTool,
   engineCommandOutcome,

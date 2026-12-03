@@ -10,7 +10,7 @@ import { gitOk } from "@makina/core/git.ts"
 import { PLUGIN_CODE_ROOT } from "@makina/core/roleCheckoutOnly.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
 import { bySandbox, SEATBELT } from "@makina/core/test/sandboxMechanism.ts"
-import { within } from "@makina/core/test/timing.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/roleRules.ts"
@@ -101,8 +101,38 @@ const LATE_WRITE_WINDOW_MS = 2000
 const BACKGROUND_DELAY_SECONDS = 1
 /** How long an interrupted command gets to write before the test looks, past its two-second sleep. */
 const INTERRUPTED_WRITE_WINDOW_MS = 3000
-/** When the test interrupts the shell, before the two-second sleep of its command ends. */
-const INTERRUPT_DELAY_MS = 500
+/** How long a sandboxed shell gets to reach its command; the two-second sleep starts only after that. */
+const COMMAND_START_POLL = { attempts: 400, intervalMs: 25 }
+/** Longest a signalled-shell test may take: the shell's start under load, then the whole write window. */
+const SIGNALLED_SHELL_TEST_MS = 20_000
+
+/**
+ * Runs a command that writes `name` two seconds after it starts, in the role's sandboxed shell and a process group
+ * of its own, sends that group `signal` once the command itself runs, and tells whether the command still wrote.
+ * The signal waits for the command, never for a fixed time after the shell started: under load a fixed time falls
+ * inside the shell's own startup, which forks through the moment the signal is delivered, and a process forked in
+ * that moment may not be among those the signal reaches.
+ */
+async function wroteAfterSignal(f: Fixture, name: string, signal: "SIGTERM" | "SIGKILL") {
+  const late = join(f.checkout, name)
+  const started = join(f.checkout, `started-${name}`)
+  const command = `echo started > ${started}; sleep 2; echo late > ${late}`
+  const verdict = await ask(f, "Bash", { command })
+  const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
+    cwd: f.checkout,
+    detached: true,
+    stdio: "ignore",
+  })
+  const exited = new Promise<void>((resolve) => shell.once("exit", () => resolve()))
+  if (!(await pollUntil(() => existsSync(started), COMMAND_START_POLL))) {
+    throw new Error("the sandboxed shell never reached its command")
+  }
+  // The shell's own group is its process group, which is the only group this test created.
+  process.kill(-(shell.pid ?? 0), signal)
+  await within(exited, "signalled shell exit")
+  await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
+  return existsSync(late)
+}
 
 describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 1", () => {
   test("a checkout-only role's Bash masks protected state outside the hidden roots as well", async () => {
@@ -240,39 +270,22 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 4", () => {
       await other.exited
     }
   })
-  test("interrupting the shell stops the command it started before it can write", async () => {
-    const f = await fixture(implementingArchitectRules())
-    const late = join(f.checkout, "interrupted.txt")
-    const verdict = await ask(f, "Bash", { command: `sleep 2; echo late > ${late}` })
-    const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
-      cwd: f.checkout,
-      detached: true,
-      stdio: "ignore",
-    })
-    const exited = new Promise<void>((resolve) => shell.once("exit", () => resolve()))
-    await Bun.sleep(INTERRUPT_DELAY_MS)
-    // The shell's own group is its process group, which is the only group this test created.
-    process.kill(-(shell.pid ?? 0), "SIGTERM")
-    await within(exited, "interrupted shell exit")
-    await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
-    expect(existsSync(late)).toBe(false)
-  })
-  test("a shell killed outright takes its command down with it", async () => {
-    const f = await fixture(implementingArchitectRules())
-    const late = join(f.checkout, "killed.txt")
-    const verdict = await ask(f, "Bash", { command: `sleep 2; echo late > ${late}` })
-    const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
-      cwd: f.checkout,
-      detached: true,
-      stdio: "ignore",
-    })
-    const exited = new Promise<void>((resolve) => shell.once("exit", () => resolve()))
-    await Bun.sleep(INTERRUPT_DELAY_MS)
-    process.kill(-(shell.pid ?? 0), "SIGKILL")
-    await within(exited, "killed shell exit")
-    await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
-    expect(existsSync(late)).toBe(false)
-  })
+  test(
+    "interrupting the shell stops the command it started before it can write",
+    async () => {
+      const f = await fixture(implementingArchitectRules())
+      expect(await wroteAfterSignal(f, "interrupted.txt", "SIGTERM")).toBe(false)
+    },
+    SIGNALLED_SHELL_TEST_MS,
+  )
+  test(
+    "a shell killed outright takes its command down with it",
+    async () => {
+      const f = await fixture(implementingArchitectRules())
+      expect(await wroteAfterSignal(f, "killed.txt", "SIGKILL")).toBe(false)
+    },
+    SIGNALLED_SHELL_TEST_MS,
+  )
 })
 
 describe.skipIf(!BUBBLEWRAP)("under bubblewrap, protected state is masked", () => {

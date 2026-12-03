@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { type ChildProcess, spawn } from "node:child_process"
-import { open, readFile } from "node:fs/promises"
+import { open, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import { PARENT_ID_KEY, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { hasLinuxKernel, hostPlatform } from "@makina/core/hostPlatform.ts"
@@ -65,8 +66,8 @@ const ARM64_FUTEX = 98
 /** Whether this system shows a thread's system call, which only Linux does. */
 const READS_SYSTEM_CALLS = hasLinuxKernel(hostPlatform())
 
-/** How long a fixture is given to reach its wait. */
-const WAIT_BUDGET = { attempts: 100, intervalMs: 20 }
+/** How long a fixture is given to reach its wait: four seconds, inside a test's five. */
+const WAIT_BUDGET = { attempts: 200, intervalMs: 20 }
 
 interface Fixture {
   readonly child: ChildProcess
@@ -104,6 +105,30 @@ async function waitForWait(pid: number): Promise<void> {
 function end(fixture: Fixture): Promise<void> {
   fixture.child.kill("SIGKILL")
   return fixture.exited
+}
+
+/** Whether every thread of `pid` waits for good: the state a deadlocked fixture reaches and never leaves. */
+async function everyThreadWaitsForGood(pid: number): Promise<boolean> {
+  const futex = futexSyscall(hostPlatform(), process.arch)
+  const tasks = `/proc/${pid}/task`
+  const ids = await readdir(tasks).catch(() => [])
+  const lines = await Promise.all(
+    ids.map((id) => readFile(join(tasks, id, "syscall"), "utf8").catch(() => "running")),
+  )
+  return futex !== undefined && lines.length > 0 && lines.every((line) => waitsForGood(line, futex))
+}
+
+/**
+ * A fixture that deadlocks, once every thread of it waits for good. A main thread inside some system call proves
+ * nothing: a starting interpreter on a loaded machine blocks in the calls that read its own files.
+ */
+async function stuck(code: string, variables: Record<string, string>): Promise<Fixture> {
+  const fixture = await python(code, variables)
+  if (!(await pollUntil(() => everyThreadWaitsForGood(fixture.pid), WAIT_BUDGET))) {
+    await end(fixture)
+    throw new Error("the fixture never reached its deadlock")
+  }
+  return fixture
 }
 
 /** A watch over the processes carrying `value` in {@link MARK}. */
@@ -149,7 +174,7 @@ test("a look at a unit with no deadlocked process finds none and fails nothing, 
 describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system call", () => {
   test("a process every thread of which waits for good is deadlocked at the second look, not the first", async () => {
     const value = crypto.randomUUID()
-    const fixture = await python(TWO_THREAD_DEADLOCK, { [MARK]: value })
+    const fixture = await stuck(TWO_THREAD_DEADLOCK, { [MARK]: value })
     try {
       const watch = watchOf(value)
       expect(await watch.look()).toEqual([])
@@ -165,7 +190,7 @@ describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system cal
 
   test("a deadlocked process is told why in its output and killed", async () => {
     const value = crypto.randomUUID()
-    const fixture = await python(`print("before", flush=True)\n${SELF_DEADLOCK}`, { [MARK]: value })
+    const fixture = await stuck(`print("before", flush=True)\n${SELF_DEADLOCK}`, { [MARK]: value })
     const watch = watchOf(value)
     await watch.look()
     const [found] = await watch.look()
@@ -187,7 +212,7 @@ describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system cal
     const value = crypto.randomUUID()
     const timed = await python(TIMED_WAIT, { [MARK]: value })
     const sleeping = await python(SLEEP, { [MARK]: value })
-    const elsewhere = await python(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
+    const elsewhere = await stuck(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
     try {
       const watch = watchOf(value)
       await watch.look()
@@ -250,7 +275,7 @@ describe.skipIf(!READS_SYSTEM_CALLS)(
         model: "test/model",
       })
       try {
-        const fixture = await python(SELF_DEADLOCK, { [TMPDIR_KEY]: api.variables[TMPDIR_KEY] })
+        const fixture = await stuck(SELF_DEADLOCK, { [TMPDIR_KEY]: api.variables[TMPDIR_KEY] })
         api.ended = fixture.exited
         const notices: string[] = []
         const reply = await within(
