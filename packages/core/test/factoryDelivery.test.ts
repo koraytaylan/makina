@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { pathPresent } from "../src/fsPath.ts"
 import { shortOid } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
 import { parsedLines } from "./configRefusal.ts"
@@ -77,10 +78,10 @@ test(
         rounds: 0,
       },
     })
-    // Nothing is merged: the base checkout, the integration checkout and the plan branch stay.
+    // Nothing is merged: the base checkout and the plan branch stay. The plan checkout is gone.
     expect(await revParse(fixture.root, "HEAD")).toBe(fixture.base)
     expect(await branchHead(fixture.root, DELIVERY_BRANCH)).toBe(fixture.head)
-    expect(await revParse(fixture.worktree, "HEAD")).toBe(fixture.head)
+    expect(await pathPresent(fixture.worktree)).toBe(false)
     expect(fixture.stages.map((event) => event.stage)).toEqual(["deliver", "done"])
     // The token reaches no report, checkpoint or log line.
     const written = [report, JSON.stringify(await fixture.saved()), ...fixture.logs].join("\n")

@@ -8,12 +8,13 @@ import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import {
   ANSWER_FILE,
-  checkoutStatus,
+  checkoutPresent,
   FEEDBACK_BRANCH,
   FEEDBACK_SLUG,
   feedbackHarness,
   GITLAB_REVIEWER,
   gitlabFeedbackHarness,
+  onPlanBranch,
   planSubjects,
   REVIEWER,
   remoteHead,
@@ -38,11 +39,12 @@ test(
       )
       expect(answered).not.toBe(delivered)
       expect(await remoteHead(h)).toBe(answered)
-      expect(await readFile(join(h.checkout, ANSWER_FILE), "utf8")).toBe("answer 1\n")
+      expect(await onPlanBranch(h, ANSWER_FILE)).toBe("answer 1\n")
       expect((await planSubjects(h))[0]).toBe(
         "fix: answer the review feedback of feedback round 1 of 5",
       )
-      expect(await checkoutStatus(h)).toBe("")
+      // The run rests in review again, so the checkout the round attached is gone.
+      expect(await checkoutPresent(h)).toBe(false)
       // The feedback reached the architect as quoted data; the reviewer judged the answer's diff.
       expect(h.roles.architects[0]).toContain("Rename it")
       expect(h.roles.architects[0]).toContain("BEGIN REVIEW FEEDBACK")

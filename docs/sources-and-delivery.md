@@ -206,11 +206,28 @@ committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
    it closes.
 3. Save the delivery in the checkpoint (forge, number, URL, delivered head) and
    set the phase to `review`, right after the forge confirms the request.
-4. Report `delivered`, with the URL. The run ends and releases its lock.
+4. Remove the plan checkout and its build output
+   (`packages/core/src/deliveryCheckout.ts`). The local plan branch stays.
+5. Report `delivered`, with the URL. The run ends and releases its lock.
 
 A run in `review` shows as "in review" on both dashboards. It is not live, not
 failed and not stopped: nothing repairs it and nothing waits for a person
 inside makina.
+
+**Nothing is held in review.** A request may wait for days and take several
+rounds, so a run in review holds nothing its request lacks: no checkout, no
+build output, no role session and no process. The remote branch and the
+request are the work, and the local plan branch and the delivery record are
+what a later step starts from. Each look at the request is a short read by
+the host. A feedback round, a second delivery and a landing each attach a
+fresh checkout to the kept branch (`registerIntegrationWorktree`), and a
+round's architect and reviewer are new sessions.
+
+The checkout is removed only when that can lose nothing: the run rests in
+review with no round recorded, and the checkout is on the plan branch, at the
+delivered head, with no uncommitted change. Otherwise it is kept and the log
+says why. A failed removal is logged and never changes the outcome. A stopped
+run keeps its checkout, as any stopped run does.
 
 A delivery fault (no token, a refused push, a forge error after the retries)
 is a stop with its cause, never a failure: an automatic repair cannot fix a
@@ -281,7 +298,9 @@ task runs again. The round then:
 7. Pushes that head to the request's branch, never forced, posts one comment
    that names the commit and whose notes it answers, and saves the record
    with the new head, the round counted and the cursor moved. The run rests
-   in review again.
+   in review again, and the checkout the round attached is removed
+   (`releaseCheckoutInReview`), as it is after any round that leaves the run
+   in review.
 
 `caps.review_rounds` (default 5) bounds the rounds of one request. A round
 never ends as a failure:
@@ -490,6 +509,9 @@ once, not on every poll, and so is every other unchanged answer.
   by the source's own conditions; an item is planned whole or blocked; the
   framed quotation is the only form in which an item's text reaches any
   planning role; the sub-issues an item was planned with are closed before it.
+- Safety: runs, stops and resume, for a run in review. It keeps no checkout:
+  the checkout is removed once the request holds the work, and only when that
+  loses nothing.
 - Robust code and shared helpers. Every service request goes through the one
   HTTP client; tokens come only from the named environment variables and never
   reach a record, a log or a role.

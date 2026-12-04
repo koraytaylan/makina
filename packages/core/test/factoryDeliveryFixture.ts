@@ -11,7 +11,7 @@ import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { deliverCompletedPlan } from "../src/factoryDelivery.ts"
 import type { FactoryDeps, FactoryExecutionState, TaskStageEvent } from "../src/factoryTypes.ts"
-import { unlessMissing } from "../src/fsPath.ts"
+import { pathPresent, unlessMissing } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -143,7 +143,11 @@ async function deliveryFixture(): Promise<DeliveryFixture> {
     tasks: [LANDED_TASK],
     checks: [PLAN_CHECK],
   } as unknown as Plan
-  const deliver = (config: FactoryConfig, signal?: AbortSignal): Promise<string> => {
+  const deliver = async (config: FactoryConfig, signal?: AbortSignal): Promise<string> => {
+    // A run reaches a delivery with its plan checkout attached; an earlier delivery removed it.
+    if (!(await pathPresent(worktree))) {
+      await gitOk(root, ["worktree", "add", "-q", worktree, DELIVERY_BRANCH])
+    }
     const deps = {
       api: {} as SessionApi,
       root,

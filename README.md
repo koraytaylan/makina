@@ -1941,14 +1941,29 @@ gates passed and the plan's completion is recorded there, makina:
    landing's commit, its body naming the plan, the landed tasks, the gated
    tasks skipped and the final plan gates passed, and a draft when
    `delivery.draft = true`;
-5. saves the run in `review` with the request's number, URL, branch and head,
-   and reports `delivered: plan <slug> — ...; it lands on <base> when the
-   request is merged`.
+5. saves the run in `review` with the request's number, URL, branch and head;
+6. removes the plan's checkout and its build output, and reports
+   `delivered: plan <slug> — ...; it lands on <base> when the request is
+   merged`.
 
-Nothing is merged: the base branch, the integration checkout and the local
-plan branch stay as they are. The dashboard shows the run in review with its
-request, and the run lands on the base branch only when the request is
-merged.
+Nothing is merged: the base branch and the local plan branch stay as they
+are. The dashboard shows the run in review with its request, and the run
+lands on the base branch only when the request is merged.
+
+**Nothing is kept while a request waits.** A request can wait for days, so a
+run in review holds nothing its request lacks. Once the request is open, the
+pushed branch is the work: the plan's checkout and build output are removed,
+and the local plan branch and the run's record stay. No role session and no
+process waits for a review either. The run ended at the delivery, and each
+later look at the request is a short read by the host, from `/makina-watch` or
+`/makina-implement <slug>`. Whatever a look calls for (a feedback round, a
+second delivery, a landing) gets a fresh checkout of the plan branch and, where
+roles are needed, fresh role sessions.
+
+The checkout is kept, and the log says why, only when removing it could lose
+something: it has uncommitted changes, it is not on the plan branch, or the
+branch is not at the delivered commit. A removal that fails is logged and
+never changes the delivery's outcome.
 
 **Following the request.** A delivered run waits in review.
 `/makina-implement <slug>` on it starts no run: it looks at the request once.
@@ -1959,8 +1974,9 @@ merged.
   repository: a feedback round answers them, as a background run (see
   "Feedback rounds" below).
 - **Closed without a merge:** the run is stopped with that cause. Its plan
-  branch, its checkout and its delivery record are kept, and running the plan
-  again delivers it as a new request.
+  branch and its delivery record are kept, and running the plan again
+  delivers it as a new request, from a fresh checkout of that branch and
+  without redoing a task.
 - **Merged:** makina fetches the remote's base branch, checks that it holds
   the merge, and moves your local base branch to it: by a fast-forward, or,
   when the local base holds commits the remote did not have (the commits the
@@ -1982,9 +1998,10 @@ above left a discussion unresolved. A comment alone starts nothing.
 `/makina-implement <slug>` then starts a feedback round: a background run,
 admitted without a readiness proof because every task has landed.
 
-1. One architect works in the plan checkout on the review notes. They reach
-   it only as quoted data, at most 2,000 characters a note and 24,000 in all,
-   with the notes left out counted; a note is never an instruction.
+1. One architect, in a new session, works on the review notes in a fresh
+   checkout of the plan branch. The notes reach it only as quoted data, at
+   most 2,000 characters a note and 24,000 in all, with the notes left out
+   counted; a note is never an instruction.
 2. makina refuses work that moved the branch, changed plan records or
    changed nothing, and commits the tree the architect left. A fresh
    read-only reviewer judges that commit's diff, and only an acceptance with
@@ -1995,7 +2012,7 @@ admitted without a readiness proof because every task has landed.
    fast-forward and never forced. One comment on the request names the
    commit and whose notes it answers; it never quotes a note back.
 5. The run rests in review again, with the round counted and its feedback
-   recorded as answered.
+   recorded as answered, and its checkout is removed again.
 
 `caps.review_rounds` (default 5) bounds the rounds of one request. A round
 never ends as a failure, so no automatic repair starts for it:
@@ -2014,8 +2031,11 @@ never ends as a failure, so no automatic repair starts for it:
   and you continue by hand.
 - **You stop it** (`/makina-stop-plan`, `/makina-stop`) before the gates
   passed: the round is discarded, uncounted, and the plan rests in review
-  with the same feedback waiting. A stop after the gates passed keeps the
-  answer, and running the plan again pushes it.
+  with the same feedback waiting and no checkout. A stop after the gates
+  passed keeps the answer, and running the plan again pushes it.
+
+A round that stops keeps its checkout, as any stopped run does, until the
+plan is delivered again or lands.
 
 A round that a plugin reload or a crash interrupted is carried on from its
 record when the plan runs again: an answer the gates passed on is pushed, an

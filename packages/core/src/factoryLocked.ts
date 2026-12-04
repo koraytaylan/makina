@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { releaseCheckoutInReview } from "./deliveryCheckout.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import { initializeCheckpoint } from "./factoryCheckpoint.ts"
@@ -48,7 +49,10 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   }
   // A delivered plan runs only as a feedback round: no task runs again and nothing lands locally.
   if (isFeedbackRun(saved) && saved !== undefined) {
-    return runFeedbackRound(deps, saved)
+    const report = await runFeedbackRound(deps, saved)
+    // The round attached the plan checkout; a run that rests in review again gives it up.
+    await releaseCheckoutInReview(deps)
+    return report
   }
   await announceRunStep(
     deps,

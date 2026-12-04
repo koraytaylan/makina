@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
-import { loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
+import { integrationWorktreePath, loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
+import { buildDirectory } from "@makina/core/execution.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { branchHead, revParse } from "@makina/core/gitRepository.ts"
 import { withEnv } from "@makina/core/test/env.ts"
@@ -38,6 +40,42 @@ test(
       // Nothing is merged: the base stays at the run's base.
       expect(await revParse(h.root, "HEAD")).toBe(checkpoint?.base ?? "")
       expect([report, ...h.logs].join("\n")).not.toContain(DELIVERY_TOKEN)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a delivered plan keeps no checkout, and a request closed without a merge is delivered again from its branch",
+  async () => {
+    const h = await deliveryHarness("delivery-closed")
+    try {
+      const run = () => withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
+      const checkout = integrationWorktreePath(h.root, SLUG)
+      await run()
+      const head = await branchHead(h.root, BRANCH)
+      // The request holds the work, so the run's checkout and build output are gone.
+      expect(await pathPresent(checkout)).toBe(false)
+      expect(await pathPresent(buildDirectory(checkout))).toBe(false)
+      expect(await gitOk(h.root, ["worktree", "list", "--porcelain"])).not.toContain(checkout)
+      expect(h.logs.join("\n")).toContain(`removed the plan checkout ${checkout}`)
+      h.github.close(1)
+      expect(await run()).toContain("was closed without being merged")
+      expect(await loadCheckpoint(h.root, SLUG)).toMatchObject({ phase: "stopped" })
+      // Running the plan again attaches a fresh checkout to the kept branch and redoes no task.
+      const before = h.logs.length
+      const report = await run()
+      expect(report, h.logs.join("\n")).toStartWith(`delivered: plan ${SLUG} — 2/2 task(s) landed`)
+      expect(h.logs.slice(before).join("\n")).not.toContain("developing")
+      expect(await branchHead(h.root, BRANCH)).toBe(head)
+      expect(h.github.pullRequest(2)).toMatchObject({ branch: BRANCH, head })
+      expect(await loadCheckpoint(h.root, SLUG)).toMatchObject({
+        phase: "review",
+        delivery: { number: 2, head },
+      })
+      expect(await pathPresent(checkout)).toBe(false)
     } finally {
       await h.github.stop()
     }

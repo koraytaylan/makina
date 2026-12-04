@@ -38,9 +38,10 @@ function openReport(settlement: Settlement, checkpoint: ReviewCheckpoint): strin
 }
 
 /**
- * Stop the run of a request closed without being merged, as any stop is recorded: the plan branch,
- * the integration checkout and the delivery record keep the work, and running the plan again
- * delivers it as a new request. The caller holds the run lock.
+ * Stop the run of a request closed without being merged, as any stop is recorded: the plan branch
+ * and the delivery record keep the work (the checkout was removed when the request opened, and a
+ * run attaches a fresh one), and running the plan again delivers it as a new request. The caller
+ * holds the run lock.
  */
 async function closeRequestRun(
   settlement: Settlement,

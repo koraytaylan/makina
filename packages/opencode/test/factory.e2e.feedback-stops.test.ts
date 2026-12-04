@@ -3,7 +3,6 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { saveCheckpoint, stopRequestPath } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
-import { gitOk } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { foreignCommit } from "@makina/core/test/gitRemoteFixtures.ts"
@@ -15,13 +14,15 @@ import {
   ANSWER_FILE,
   acceptingReviewer,
   answeringArchitect,
-  checkoutStatus,
+  attachCheckout,
+  checkoutPresent,
   FEEDBACK_BRANCH,
   FEEDBACK_SLUG,
   type FeedbackHarness,
   feedbackHarness,
   GITLAB_REVIEWER,
   gitlabFeedbackHarness,
+  onPlanBranch,
   REVIEWER,
   type RoundRoles,
   remoteHead,
@@ -44,7 +45,7 @@ async function changesRequested(h: FeedbackHarness): Promise<{ head: string; cur
   }
 }
 
-/** Where a discarded round leaves the run: in review, uncounted, at the delivered head. */
+/** Where a discarded round leaves the run: in review, uncounted, at the delivered head, with no checkout. */
 async function discardedState(h: FeedbackHarness) {
   const saved = await h.saved()
   return {
@@ -55,7 +56,7 @@ async function discardedState(h: FeedbackHarness) {
     round: saved?.delivery?.round,
     planBranch: await branchHead(h.root, FEEDBACK_BRANCH),
     remote: await remoteHead(h),
-    status: await checkoutStatus(h),
+    checkout: await checkoutPresent(h),
     comments: h.postedComments(),
   }
 }
@@ -70,7 +71,7 @@ function discarded(before: { head: string; cursor?: string }) {
     round: undefined,
     planBranch: before.head,
     remote: before.head,
-    status: "",
+    checkout: false,
     comments: [],
   }
 }
@@ -220,12 +221,13 @@ test(
       saved.phase = "integrating"
       saved.delivery.round = { kept: before.head, cursor: "2020-01-01T00:00:00Z" }
       await saveCheckpoint(h.root, saved)
+      await attachCheckout(h)
       await writeFile(join(h.checkout, ANSWER_FILE), "unreviewed\n")
       const report = await h.runWithToken()
       expect(report, h.logs.join("\n")).toContain("updated by feedback round 1 of 5")
       expect(h.roles.architects).toHaveLength(1)
       expect((await h.saved())?.delivery?.rounds).toBe(1)
-      expect(await gitOk(h.checkout, ["show", `HEAD:${ANSWER_FILE}`])).toBe("answer 1\n")
+      expect(await onPlanBranch(h, ANSWER_FILE)).toBe("answer 1\n")
     } finally {
       await h.github.stop()
     }
@@ -245,6 +247,7 @@ test(
     }))
     try {
       await changesRequested(h)
+      await attachCheckout(h)
       await writeFile(join(h.checkout, ANSWER_FILE), "gated answer\n")
       const gated = await commitAll(h.checkout, "fix: answer the review feedback")
       const saved = await h.saved()

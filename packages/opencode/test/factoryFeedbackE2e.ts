@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { integrationWorktreePath, loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { HOST_COMMENT_MARK } from "@makina/core/hostComment.ts"
 import { withEnv } from "@makina/core/test/env.ts"
@@ -150,4 +151,22 @@ export async function remoteHead(h: FeedbackHarness): Promise<string> {
 /** The plan checkout's porcelain status; empty when clean. */
 export async function checkoutStatus(h: FeedbackHarness): Promise<string> {
   return (await gitOk(h.checkout, ["status", "--porcelain"])).trim()
+}
+
+/** Whether the plan checkout is there; a run that rests in review has none. */
+export function checkoutPresent(h: FeedbackHarness): Promise<boolean> {
+  return pathPresent(h.checkout)
+}
+
+/**
+ * Attach the plan checkout to the plan branch, as a feedback round does when it starts, so a test
+ * can leave what a round interrupted in the middle left behind.
+ */
+export async function attachCheckout(h: FeedbackHarness): Promise<void> {
+  await gitOk(h.root, ["worktree", "add", "-q", h.checkout, FEEDBACK_BRANCH])
+}
+
+/** `file` as the plan branch holds it. */
+export function onPlanBranch(h: FeedbackHarness, file: string): Promise<string> {
+  return gitOk(h.root, ["show", `${FEEDBACK_BRANCH}:${file}`])
 }

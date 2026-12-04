@@ -1001,6 +1001,20 @@ reviewers must check these manually:
   (`followDelivery`) takes the run lock only for a settlement that changes the
   run, re-reads the checkpoint under it, and honors a stop before it changes
   anything.
+- A run in review keeps no checkout. Once the checkpoint is saved in review,
+  `releaseDeliveredCheckout` (`packages/core/src/deliveryCheckout.ts`) removes
+  the plan checkout and its build output, and only when that loses nothing:
+  the run rests in review with no round recorded, and the checkout is on the
+  plan branch, at the delivered head, with no uncommitted change. Otherwise it
+  is kept and the log says why. The plan branch is never deleted there, a
+  removal that fails is logged and never changes an outcome, and a stopped run
+  keeps its checkout. After a feedback round the same removal runs
+  (`releaseCheckoutInReview`), under the run lock, for the plan's own checkout
+  and branch only.
+- Nothing waits inside makina for a request: a run in review holds no role
+  session and no process, and every later step (a look, a feedback round, a
+  second delivery, a landing) starts from the plan branch and the delivery
+  record, with a fresh checkout and fresh role sessions.
 - A fault of a delivery step (the remote, the forge, the token) settles as a
   stop with its cause (`DeliveryFaultError`,
   `packages/core/src/deliveryFaults.ts`), never as a failure, so no automatic

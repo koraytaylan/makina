@@ -4,6 +4,7 @@
  * for it, and the run rests in `review` until the request is merged.
  */
 import { saveCheckpoint } from "./checkpoint.ts"
+import { releaseDeliveredCheckout } from "./deliveryCheckout.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
@@ -201,10 +202,11 @@ async function deliveryStopped(
 /**
  * Deliver exactly the verified completion commit (`integration.head`) as a pull or merge request
  * and save the run in `review` with its delivery record, in one checkpoint save right after the
- * forge confirmed the request. The base checkout, the integration checkout and the local plan
- * branch are left as they are: nothing is merged yet, and a feedback round works in that checkout.
- * Nothing after that save may throw: the request is open, so a later failure is never reported as
- * a failed or stopped run.
+ * forge confirmed the request. The base checkout and the local plan branch are left as they are:
+ * nothing is merged yet. The integration checkout is removed with its build output
+ * (`releaseDeliveredCheckout`), since the request may stay open for days and the branch holds the
+ * delivered commit; a feedback round attaches a fresh one. Nothing after that save may throw: the
+ * request is open, so a later failure is never reported as a failed or stopped run.
  * @throws {Error} The landing's own refusals of a moved or dirty base or a moved plan head, made
  *   before any network call, and any error that is not a delivery fault.
  */
@@ -242,6 +244,7 @@ async function deliverCompletedPlan(
   checkpoint.phase = "review"
   const report = deliveredReport(deps, state, published, head)
   await saveCheckpoint(root, checkpoint)
+  await releaseDeliveredCheckout(deps, { ...checkpoint, delivery: checkpoint.delivery })
   reportTaskStage(deps, INTEGRATION_CARD, "done", { note: "in review" })
   await publishProgress(deps, deliveryActivity(startedAt, 1), "delivered activity")
   await announceDelivery(deps, `Plan ${plan.slug} delivered: ${published.delivered.request.url}.`)
