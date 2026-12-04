@@ -2389,6 +2389,66 @@ tables differ only in what
 [Services you host yourself](#services-you-host-yourself) shows, and the
 refusal for a missing table shows those lines too.
 
+## The journal
+
+Makina keeps a full local record of what it does, so that after a failure you can
+hand one folder over for analysis. Nothing is sent anywhere. Each load of the
+plugin (an OpenCode location, or a Claude Code engine server) writes a folder of
+its own:
+
+```
+$XDG_STATE_HOME/makina/journal/<repository>-<hash>/<time>-<pid>-<id>/
+```
+
+(`~/.local/state/makina/journal/` by default). A reload opens a new folder, so a
+run resumed after one continues there. A report of a run that failed, or whose
+automatic repair stopped, ends with the folder it belongs to.
+
+`events.NNNN.jsonl` holds one JSON line per event, in order:
+
+- the process, system and Bun version, where the plugin was loaded from, the
+  checkout, its Git version and its `factory.toml`;
+- each tool call, command and started workflow with what came back, and each
+  failure with its stack trace and causes;
+- task stages, notices, saved checkpoints and role starts and ends;
+- each prompt sent to a role and the messages read back;
+- each Git command with its directory, input, exit status and output (about
+  64 thousand characters of each at most), and each shell command the host runs,
+  such as a gate, with its exit status, its output and the names of the
+  variables set for it, never their values;
+- each request to GitHub, GitLab or Jira with its method, URL, body and reply,
+  never its headers.
+
+`sessions/` holds what each host keeps of a role session, its tool calls among
+it: on OpenCode the session's own messages; on Claude Code a copy of the role
+agent's transcript, taken at the end of each turn (its last 64 MiB), or, with
+roles run as processes, every line sent to and read from each process. Your own
+conversation with the main chat is not copied; what it asks of Makina is.
+
+Secrets are removed as each entry is written: the values of the variables your
+settings name for a service's token or account, and of variables whose name
+contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY`,
+`APIKEY`, `ACCESS_KEY` or `PRIVATE_KEY` (values of 8 characters or more); GitHub,
+GitLab, Atlassian, Slack, AWS and `sk-` keys, JSON web tokens and private keys;
+`Bearer` and `Basic` credentials; and the user and password in a URL. This cannot
+recognise every secret. **A journal holds your code, prompts, command output and
+local paths, so look through it before you send it.**
+
+To hand one over, zip its folder, for example:
+
+```sh
+cd ~/.local/state/makina/journal/<repository>-<hash>
+zip -r ~/makina-journal.zip <time>-<pid>-<id>
+```
+
+If no report named the folder, take the newest one. A file holds 32 MiB, after
+which the next starts; a stream keeps its first file and its seven newest, and a
+single value over about a million characters keeps its start and end. Journals
+untouched for 30 days are removed when the plugin loads, as are the longest
+untouched once all of them pass 2 GiB (never one written within the last day).
+A journal that cannot be written never stops the work; the next entry written
+counts what was lost.
+
 ## Model
 
 On Claude Code a role's model is written `<model>#<effort>` in `[models]` and in

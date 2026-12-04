@@ -55,8 +55,9 @@ interface RoleReplyPart {
 /**
  * How a role agent's turn ended, after its reply's parts. `admissionId` is null for a turn no admission opened; the
  * engine records that turn and takes no reply from it. `units` is the reply's length, which proves the parts whole;
- * `unread` says why the mod could not read the reply at all. `transcript` names the agent's transcript on a turn an
- * API error ended, the one place that tells a provider's answer from a lost connection.
+ * `unread` says why the mod could not read the reply at all. `transcript` names the agent's transcript, which the
+ * engine copies into its journal; on a turn an API error ended it is the one place that tells a provider's answer
+ * from a lost connection.
  */
 interface RoleTurnEnd {
   readonly kind: "end"

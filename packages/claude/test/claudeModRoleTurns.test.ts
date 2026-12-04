@@ -260,19 +260,21 @@ test("a turn end the engine never takes is given up after its attempts, on the d
   expect(harness.debugLogs[0]).toContain(`the turn of role agent ${AGENT} did not reach the engine`)
 })
 
-test("a failed role turn names its agent's transcript, and an answered one does not", async () => {
-  rememberAgentTranscript(AGENT, "/home/u/.claude/projects/p/session.jsonl")
-  const { $, harness } = roleHarness()
-  const memory = roleMemory()
-  memory.admissions.set(AGENT, ADMISSION)
-  await completeTurn($, AGENT, { reason: "error" })
-  expect(await pollUntil(() => postedEvents(harness).length > 0, WAIT)).toBe(true)
-  expect(postedEvents(harness).at(-1)).toMatchObject({
-    kind: "end",
-    reason: "error",
-    transcript: `/home/u/.claude/projects/p/session/subagents/agent-${AGENT}.jsonl`,
-  })
-})
+test.each(["answer", "error"] as const)(
+  "a role turn that ends by %s names its agent's transcript",
+  async (reason) => {
+    rememberAgentTranscript(AGENT, "/home/u/.claude/projects/p/session.jsonl")
+    const { $, harness } = roleHarness()
+    roleMemory().admissions.set(AGENT, ADMISSION)
+    await completeTurn($, AGENT, { reason })
+    const ended = () => postedEvents(harness).find((event) => event.kind === "end")
+    expect(await pollUntil(() => ended() !== undefined, WAIT)).toBe(true)
+    expect(ended()).toMatchObject({
+      reason,
+      transcript: `/home/u/.claude/projects/p/session/subagents/agent-${AGENT}.jsonl`,
+    })
+  },
+)
 
 test("a session transcript of another shape names no agent transcript, and the memory stays bounded", () => {
   rememberAgentTranscript("agent-other", "/home/u/session.log")

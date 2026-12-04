@@ -32,6 +32,7 @@ import { asRefusal, errorMessage, plainCauseText } from "@makina/core/errorMessa
 import { excerpt, printableExcerpt, printableLines, printableText } from "@makina/core/excerpt.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { initializeMakina } from "@makina/core/init.ts"
+import { journalEvent, journalFailure } from "@makina/core/journal.ts"
 import { resolvePlanDir } from "@makina/core/resolvePlanDir.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
@@ -272,10 +273,12 @@ async function runHostCommand(
     }
     return bridgeRefusal("unknown-command", `no ${PRODUCT_NAME} command named ${name}`)
   }
+  journalEvent("command.call", { name, args })
   try {
     const text = await run(args, context)
     return { ok: true, text: excerpt(printableLines(text), MAX_COMMAND_TEXT_CHARS) }
   } catch (error) {
+    journalFailure(`command ${name}`, error)
     if (error instanceof CommandRefusal) {
       return bridgeRefusal(
         error.reason,

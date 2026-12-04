@@ -7,8 +7,10 @@ import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
+import { journalRoot } from "@makina/core/journalOpen.ts"
 import { assignEnv, withEnv, withStateHome } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
+import { journalOfType } from "@makina/core/test/journalFixture.ts"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -26,6 +28,9 @@ import {
   planningOwnerRegistered,
   runCommand,
 } from "./pluginImplementationScenarios.ts"
+
+/** The journal folder a failure report points at. */
+const JOURNAL_FOLDER = /A full record of this is in (?<folder>.+?)\. To have it analyzed/u
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -75,9 +80,13 @@ test("a rejected background run delivers a failure report that names its plan", 
     await mkdir(checkpoint)
   }
   expect(await executeFactory(tool)).toStartWith("Makina factory failed: ")
-  expect(await api.waitForReport()).toContain(
-    `Makina factory failed for docs/plans/${RESULT_SLUG}: `,
-  )
+  const report = await api.waitForReport()
+  expect(report).toContain(`Makina factory failed for docs/plans/${RESULT_SLUG}: `)
+  // The report names the instance's journal, which holds the failure the message only summarizes.
+  const directory = JOURNAL_FOLDER.exec(report)?.groups?.folder
+  expect(directory).toStartWith(journalRoot())
+  const failures = await journalOfType(directory ?? "", "failure")
+  expect(failures.map((failure) => failure.where)).toContain("run")
 })
 
 test("a cancelled implement or repair tool abandons a hung session lookup at once", async () => {

@@ -12,6 +12,7 @@ import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { journalFailure } from "./journal.ts"
 import { loadPlan } from "./plan.ts"
 import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
 import type { CancelCause, RunDependencies } from "./pluginContract.ts"
@@ -103,6 +104,7 @@ function admitBackgroundRun(options: {
       if (cause) {
         return { kind: "cancelled", cause }
       }
+      journalFailure("run admission", error)
       return { kind: "failed", error }
     } finally {
       lifetime.signal.removeEventListener("abort", onUnload)

@@ -5,6 +5,7 @@ import { draftRepairScope } from "./draftRepair.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { journalFailure } from "./journal.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { DirectPlanningPhase, PlanningAsk } from "./planningDirect.ts"
 import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
@@ -67,6 +68,7 @@ interface DirectWorkflows {
 
 /** A refused start, read like the implement tool's refusals. */
 function refused(subject: string, error: unknown): MakinaToolResult {
+  journalFailure(subject, error)
   return { content: `${subject} refused: ${refusalReason(errorMessage(error))}`, failed: true }
 }
 

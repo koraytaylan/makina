@@ -41,6 +41,7 @@ import { createRoleSupervisor } from "./roleProcesses.ts"
 import { killOwnedRoleGroups } from "./roleProcessRegistry.ts"
 import { rolesRunAsProcesses } from "./roleRuntimeSetting.ts"
 import { roleFlags } from "./roleSettings.ts"
+import { recordFaults } from "./serverFaults.ts"
 import { ROLE_CLOSE_GRACE_MS } from "./sessionRoleProcess.ts"
 
 /** Signals that stop the server: the first one starts the ordered stop. */
@@ -230,6 +231,7 @@ async function runServer(argv: readonly string[], root: string = engineRoot()): 
   for (const name of STOP_SIGNALS) {
     process.on(name, onStopSignal)
   }
+  recordFaults()
   try {
     const projectDir = Bun.env.CLAUDE_PROJECT_DIR
     if (claudePid === undefined) {

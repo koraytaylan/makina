@@ -33,6 +33,11 @@ function registerServiceSecrets(config: Pick<FactoryConfig, "github" | "gitlab" 
   }
 }
 
+/** The names the settings read so far give for a service's token or account. */
+function registeredServiceSecrets(): readonly string[] {
+  return [...serviceSecretNames()]
+}
+
 /** A copy of `environment`, in its own order, without any variable the settings read so far name for a service. */
 function withoutServiceSecrets(
   environment: Readonly<Record<string, string | undefined>>,
@@ -41,4 +46,9 @@ function withoutServiceSecrets(
   return Object.fromEntries(Object.entries(environment).filter(([name]) => !names.has(name)))
 }
 
-export { registerServiceSecrets, SERVICE_SECRETS_REGISTRY, withoutServiceSecrets }
+export {
+  registeredServiceSecrets,
+  registerServiceSecrets,
+  SERVICE_SECRETS_REGISTRY,
+  withoutServiceSecrets,
+}

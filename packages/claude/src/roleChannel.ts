@@ -41,7 +41,7 @@ interface RoleTurn {
   readonly text: string
   /** Why the reply was not read; its `text` is then empty. */
   readonly failure: string | undefined
-  /** The agent's transcript, on a turn an API error ended and the mod knows its path. */
+  /** The agent's transcript, when the mod knows its path. */
   readonly transcript: string | null
 }
 

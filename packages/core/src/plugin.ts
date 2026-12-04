@@ -6,6 +6,11 @@ import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { HostPlatform } from "./hostPlatform.ts"
 import { unsupportedHostRefusal } from "./hostSupport.ts"
+import { journalEvent, unregisterJournal, withJournal } from "./journal.ts"
+import { journalRoot, openJournal } from "./journalOpen.ts"
+import { pruneJournals } from "./journalRetention.ts"
+import { journaledCommands, journaledTools, journaledWorkflows } from "./journalWorkflows.ts"
+import type { Journal } from "./journalWriter.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { Planning } from "./planning.ts"
 import { autoResumeInterruptedRuns, DEFAULT_LOCK_WAIT } from "./pluginAutoResume.ts"
@@ -125,33 +130,26 @@ async function startMakina(
   setHostConcurrencyCeiling(host.concurrencyCeiling)
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
+  const journal = await openJournal(host.directory)
   const chat = chatWorkflows(host, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   const workflows = pluginWorkflows(host, chat, lifetime, log)
   let registered: Awaited<ReturnType<typeof registerWorkflows>>
   try {
-    registered = await registerWorkflows(host, workflows)
+    registered = await withJournal(journal, () => registerWorkflows(host, workflows, journal))
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
     return failAfterCleanup(
       error,
-      [() => chat.dispose(), () => sessions.dispose()],
+      [() => chat.dispose(), () => sessions.dispose(), () => closeJournal(journal)],
       PLUGIN_CLEANUP_LABEL,
     )
   }
+  holdJournalSweep(lifetime, log)
   if (host.resumesSavedRuns !== false) {
-    const { directory, currentSessionId, beforeAdoption, beforeResume } = host
-    const lockWait = autoResumeLockWait
-    holdAutoResume(
-      { ...workflows, directory, currentSessionId, lockWait, beforeAdoption, beforeResume },
-      log,
-    )
-    // After the pass started, so the resumed watch's first pass waits for the runs it adopts.
-    if (directory !== undefined) {
-      ignoreRejection(lifetime.hold(resumeWatchAtLoad(workflows, directory)))
-    }
+    withJournal(journal, () => resumeSavedWork(host, workflows, autoResumeLockWait))
   }
   return async () => {
     lifetime.end()
@@ -170,10 +168,47 @@ async function startMakina(
         () => drainBackgroundRuns(lifetime),
         () => registered.tools.dispose(),
         () => sessions.dispose(),
+        () => closeJournal(journal),
       ],
       PLUGIN_CLEANUP_LABEL,
     )
   }
+}
+
+/** Adopts the runs the host's directory saved, then resumes the watch that was on there. */
+function resumeSavedWork(
+  host: MakinaHost,
+  workflows: PluginWorkflows,
+  lockWait: AutoResumeScope["lockWait"],
+): void {
+  const { directory, currentSessionId, beforeAdoption, beforeResume } = host
+  const { lifetime, log } = workflows
+  holdAutoResume(
+    { ...workflows, directory, currentSessionId, lockWait, beforeAdoption, beforeResume },
+    log,
+  )
+  // After the pass started, so the resumed watch's first pass waits for the runs it adopts.
+  if (directory !== undefined) {
+    ignoreRejection(lifetime.hold(resumeWatchAtLoad(workflows, directory)))
+  }
+}
+
+/** Records the instance's unload and ends its journal's claim on entries outside any scope. */
+function closeJournal(journal: Journal): Promise<void> {
+  withJournal(journal, () => journalEvent("unload"))
+  unregisterJournal(journal)
+  return Promise.resolve()
+}
+
+/** Hold one sweep of the journals past their keeping; its failure is logged, never rejected. */
+function holdJournalSweep(lifetime: PluginLifetime, log: Log): void {
+  ignoreRejection(
+    lifetime.hold(
+      pruneJournals(journalRoot()).catch((error) =>
+        log(`makina could not remove old journals: ${errorMessage(error)}`),
+      ),
+    ),
+  )
 }
 
 /** Hold one startup auto-resume pass for the instance's lifetime; its failure is logged, never rejected. */
@@ -199,14 +234,17 @@ function holdAutoResume(scope: AutoResumeScope, log: Log): void {
 async function registerWorkflows(
   host: MakinaHost,
   workflows: PluginWorkflows,
+  journal: Journal,
 ): Promise<{
   tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
   unbindDirect: () => void
 }> {
-  const direct = directWorkflows(workflows, host.planningAsk)
-  const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host), direct))
+  const direct = journaledWorkflows(journal, directWorkflows(workflows, host.planningAsk))
+  const tools = await host.registerTools(
+    journaledTools(journal, makinaTools(workflows, toolCallingOf(host), direct)),
+  )
   try {
-    await host.registerCommands(makinaCommands(workflows, host))
+    await host.registerCommands(journaledCommands(journal, makinaCommands(workflows, host)))
     const unbindDirect = host.bindDirectWorkflows?.(direct) ?? noop
     return { tools, unbindDirect }
   } catch (error) {

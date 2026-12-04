@@ -58,6 +58,7 @@ import { signal } from "@makina/opencode/test/planningApiState.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import { holdingAdapter } from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { parityLifecycle } from "./parityHosts.ts"
+import { journaledSessionDifference } from "./parityJournal.ts"
 import { bareImplementNotices } from "./parityStages.ts"
 
 const { hostFor } = parityLifecycle()
@@ -382,4 +383,5 @@ describe("documented differences between the two hosts", () => {
   shellEnvironmentDifference()
   stepLimitDifference()
   roleAgentDifference()
+  journaledSessionDifference(hostFor)
 })

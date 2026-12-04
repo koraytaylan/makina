@@ -1,6 +1,7 @@
 /** The host's stage drive: the loop that advances a task or a repair to its verified outcome, and the stage reports it keeps. */
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskStageEvent } from "./factoryTypes.ts"
+import { journalEvent } from "./journal.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskDriveResult, TaskDriver } from "./taskDriveTypes.ts"
@@ -57,6 +58,7 @@ function reportTaskStage(
   stage: string,
   detail: TaskStageDetail = {},
 ): void {
+  journalEvent("stage", { plan: deps.plan.slug, task, stage, ...detail })
   try {
     const note = stageNoteOf(deps, detail.note)
     deps.onTaskStage?.({

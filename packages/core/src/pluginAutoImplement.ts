@@ -20,6 +20,7 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { journalFailure } from "./journal.ts"
 import { startAutoModeControl, watchIsLive } from "./modeControl.ts"
 import {
   autoImplementTargets,
@@ -159,6 +160,7 @@ async function runAutoMode(
         log(`${AUTO_MODE_NAME} could not ${step}: ${errorMessage(error)}`),
     })
   } catch (error) {
+    journalFailure("auto mode start", error)
     await say(
       `${AUTO_MODE_NAME} did not start: its stop control could not be registered (${errorMessage(error)}), so nothing was run. Run /${IMPLEMENT_COMMAND_NAME} again.`,
     )

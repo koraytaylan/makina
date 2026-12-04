@@ -12,6 +12,7 @@ import {
   serviceWaitMs,
 } from "./httpReply.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
+import { journalEvent } from "./journal.ts"
 import { ignoreRejection } from "./noop.ts"
 
 /** First status of the success range. */
@@ -136,6 +137,36 @@ function requestInit(request: ServiceRequest, signal: AbortSignal): RequestInit 
  * reply, or the failure. The caller's abort rejects with its signal's reason instead.
  */
 async function attemptOnce(
+  request: ServiceRequest,
+  label: RequestLabel,
+  limits: HttpLimits,
+): Promise<ServiceReply | AttemptFailure> {
+  const started = Date.now()
+  // Never the headers, which hold the credential.
+  const asked = {
+    service: request.service,
+    method: request.method,
+    url: request.url,
+    body: request.body,
+  }
+  try {
+    const outcome = await sentOnce(request, label, limits)
+    journalEvent("http", { ...asked, ms: Date.now() - started, ...journaledOutcome(outcome) })
+    return outcome
+  } catch (error) {
+    journalEvent("http", { ...asked, ms: Date.now() - started, aborted: error })
+    throw error
+  }
+}
+
+function journaledOutcome(outcome: ServiceReply | AttemptFailure): Record<string, unknown> {
+  if ("error" in outcome) {
+    return { error: outcome.error, retryable: outcome.retryable, waitMs: outcome.waitMs }
+  }
+  return { status: outcome.status, reply: outcome.body }
+}
+
+async function sentOnce(
   request: ServiceRequest,
   label: RequestLabel,
   limits: HttpLimits,

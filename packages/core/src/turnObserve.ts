@@ -3,6 +3,7 @@
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
 import { PROMPT_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { journalEvent } from "./journal.ts"
 import { noop } from "./noop.ts"
 import { stopDeadlockedRoleProcesses } from "./roleEnvironment.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
@@ -159,6 +160,7 @@ async function readTurnMessages(
       api.prompt(input, { signal: requestSignal }),
     )) as { id?: string } | undefined
     state.submitted = true
+    journalEvent("prompt", { sessionId, admissionId: state.admissionId, text })
   }
   await reportingWait(
     turnTick(context),
@@ -173,6 +175,11 @@ async function readTurnMessages(
   const messages = await turnHostRequest(context, (requestSignal) =>
     api.context({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
   )
+  journalEvent("turn", {
+    sessionId,
+    attempt,
+    messages: messages.filter((raw) => !state.previousIds.has((raw as Message).id)),
+  })
   const promptId = state.admitted?.id
   if (!promptId || messages.some((raw) => (raw as Message).id === promptId)) {
     return messages

@@ -5,7 +5,7 @@
  */
 
 import { readdir } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { ROLE_COMPACTIONS_DIRECTORY } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
@@ -17,6 +17,7 @@ import {
 } from "@makina/core/externalKeys.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
+import { journalTranscript } from "@makina/core/journal.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "@makina/core/record.ts"
 import { mapSequentially } from "@makina/core/sequential.ts"
@@ -229,6 +230,10 @@ async function settleHeardTurn(
   heard: RoleTurn,
   pin: ClaudePin,
 ): Promise<void> {
+  if (heard.transcript !== null) {
+    // A role's state directory is named by its session.
+    await journalTranscript(basename(agent.stateDir), heard.transcript)
+  }
   const compactions = await freshCompactions(agent)
   if (heard.reason === "aborted" && !agent.stopAsked) {
     loseTurn(open, "a role agent was stopped by something other than this engine")

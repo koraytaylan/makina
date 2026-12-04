@@ -5,9 +5,10 @@
 
 import { randomUUID } from "node:crypto"
 import { asRefusal, errorMessage } from "@makina/core/errorMessage.ts"
+import { journalSessionLine } from "@makina/core/journal.ts"
 import { noop } from "@makina/core/noop.ts"
 import type { JsonRecord, Session } from "./roleSession.ts"
-import { WIRE_REQUEST_ID } from "./roleSession.ts"
+import { journalNameOf, WIRE_REQUEST_ID } from "./roleSession.ts"
 import { abandonControl, failSession, stdinOpen } from "./roleSessionRecords.ts"
 
 /** A stdin write whose answer is bounded by a deadline; see {@link writeWithDeadline}. */
@@ -119,8 +120,10 @@ function writeLine(session: Session, record: JsonRecord): Promise<void> {
   if (stdin === undefined || !stdinOpen(session)) {
     return Promise.reject(new Error(asRefusal("role stdin is closed")))
   }
+  const line = JSON.stringify(record)
+  journalSessionLine(journalNameOf(session), "sent", line)
   return new Promise((resolve, reject) => {
-    stdin.write(`${JSON.stringify(record)}\n`, (error) => {
+    stdin.write(`${line}\n`, (error) => {
       if (error) {
         failSession(session, `role stdin write failed: ${errorMessage(error)}`)
         reject(error)

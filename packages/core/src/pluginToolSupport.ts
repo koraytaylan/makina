@@ -1,5 +1,6 @@
 /** The activity heartbeat and result framing every model-facing tool shares. */
 import { errorMessage } from "./errorMessage.ts"
+import { journalFailure } from "./journal.ts"
 import { toolResult } from "./permissions.ts"
 import type { ToolExecution } from "./pluginContract.ts"
 import { startActivityHeartbeat } from "./sessionActivity.ts"
@@ -33,6 +34,7 @@ async function guardedToolResult(
   try {
     return toolResult({ ok: true, [key]: await run() })
   } catch (error) {
+    journalFailure("tool", error, { key })
     return toolResult({ ok: false, error: errorMessage(error) })
   }
 }

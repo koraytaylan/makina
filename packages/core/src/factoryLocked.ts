@@ -21,6 +21,7 @@ import { isFeedbackRun } from "./feedbackAdmission.ts"
 import { runFeedbackRound } from "./feedbackRound.ts"
 import { shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
+import { journalFailure } from "./journal.ts"
 import { createLandingSweeps } from "./landingSweeps.ts"
 import { createLoadScaler } from "./loadScaling.ts"
 import { loadPlan } from "./plan.ts"
@@ -71,6 +72,7 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   try {
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
+    journalFailure("run", error, { plan: deps.plan.slug })
     // The base already holds a landed plan; a late failure must never rewrite it as failed or stopped.
     if (checkpoint.phase === "landed") {
       throw error

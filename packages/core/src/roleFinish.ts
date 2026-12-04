@@ -1,6 +1,7 @@
 /** Role child completion: confirmed interruption, environment disposal and the finished milestone. */
 
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { journalEvent } from "./journal.ts"
 import { disposeRoleEnvironment } from "./roleEnvironment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { describeHostError, isSessionLostError } from "./sessionFailure.ts"
@@ -22,6 +23,7 @@ async function finishRoleSession(
       stage: "finishing",
     },
   )
+  journalEvent("role.finish", { sessionId })
   await interruptRole(api, sessionId, timeoutMs)
   await disposeRoleEnvironment(api, sessionId)
   await roleMilestone(api, parentId, "A role finished.", {

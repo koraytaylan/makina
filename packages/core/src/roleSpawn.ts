@@ -1,6 +1,7 @@
 /** Role child spawning: model and capability refusals, creation, checkout placement and setup cleanup. */
 
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { journalEvent, journalFailure } from "./journal.ts"
 import { readableTreeRules } from "./roleCheckoutOnly.ts"
 import { disposeRoleEnvironment, isolateRoleEnvironment } from "./roleEnvironment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -44,9 +45,17 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
     stage: "setup",
   })
   const session = await createRoleSession(api, options)
+  journalEvent("role.start", {
+    sessionId: session.id,
+    title: options.title,
+    model: options.model,
+    directory: options.directory,
+    permissions: options.permissions,
+  })
   try {
     await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
+    journalFailure("role setup", error, { sessionId: session.id })
     const primary = asSessionLost(error, "a role session disappeared during setup")
     const cleanupFailures = await discardFailedRoleSession(api, session.id)
     if (cleanupFailures.length === 0) {

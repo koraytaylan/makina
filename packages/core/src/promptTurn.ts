@@ -1,6 +1,7 @@
 /** Prompt turns of role sessions: transient retries, outcome checks and compacted-report recovery. */
 
 import { appendDiagnostic } from "./diagnostics.ts"
+import { journalFailure } from "./journal.ts"
 import { interruptRole } from "./roleFinish.ts"
 import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import {
@@ -65,7 +66,10 @@ function promptAndExtract(
   text: string,
   options: PromptOptions,
 ): Promise<string> {
-  return promptAttempt(freshTurn(api, sessionId, text, options))
+  return promptAttempt(freshTurn(api, sessionId, text, options)).catch((error: unknown) => {
+    journalFailure("role turn", error, { sessionId })
+    throw error
+  })
 }
 
 /** A not yet admitted turn with its own idempotent admission key. */

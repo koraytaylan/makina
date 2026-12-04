@@ -7,6 +7,7 @@
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
+import { journalEvent } from "./journal.ts"
 import { makinaStateHome } from "./stateHome.ts"
 
 /** Bytes after which the diagnostics file rotates; one previous generation is kept. */
@@ -35,6 +36,7 @@ function rotateIfLarge(path: string): void {
  * effort: a failure to record one never reaches the run it describes.
  */
 function appendDiagnostic(message: string, now: () => Date = () => new Date()): void {
+  journalEvent("diagnostic", { message })
   try {
     const path = diagnosticsPath()
     mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })

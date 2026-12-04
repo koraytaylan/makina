@@ -6,6 +6,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { journalEvent } from "./journal.ts"
 import { loginPathVariables } from "./loginPath.ts"
 import { signalProcessGroup } from "./processGroup.ts"
 import { BoundedOutput } from "./runShellOutput.ts"
@@ -137,16 +138,36 @@ function executionPathVariables(): Promise<Record<string, string>> {
 const gitOverrideFreeEnvironment = (
   environment: HostEnvironment = hostEnvironment(),
 ): NodeJS.ProcessEnv => withoutGitOverrides(environment)
-function executeShell(
+async function executeShell(
   workdir: string,
   command: string,
-  options: {
-    variables: Record<string, string>
-    signal?: AbortSignal
-    timeoutMs: number
-    /** Each decoded chunk of stdout or stderr as it arrives, for a live view; display only. */
-    onOutput?: (text: string) => void
-  },
+  options: ShellOptions,
+): Promise<ShellResult> {
+  const started = Date.now()
+  const result = await runShellProcess(workdir, command, options)
+  // The variables' names only: their values can hold a secret under any name.
+  journalEvent("shell", {
+    workdir,
+    command,
+    variables: Object.keys(options.variables),
+    ms: Date.now() - started,
+    ...result,
+  })
+  return result
+}
+
+interface ShellOptions {
+  variables: Record<string, string>
+  signal?: AbortSignal
+  timeoutMs: number
+  /** Each decoded chunk of stdout or stderr as it arrives, for a live view; display only. */
+  onOutput?: (text: string) => void
+}
+
+function runShellProcess(
+  workdir: string,
+  command: string,
+  options: ShellOptions,
 ): Promise<ShellResult> {
   const { variables, signal, timeoutMs, onOutput } = options
   return new Promise((resolve) => {

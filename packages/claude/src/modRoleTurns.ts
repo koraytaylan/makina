@@ -81,8 +81,8 @@ function roleMemory(): RoleMemory {
 }
 
 /**
- * Remembers where a starting agent's transcript will be: beside the session's own, under its name. A failed turn
- * raises no event that says so, and only that file tells a provider's answer from a lost connection.
+ * Remembers where a starting agent's transcript will be: beside the session's own, under its name. The engine
+ * keeps a copy of it, and on a failed turn only that file tells a provider's answer from a lost connection.
  */
 function rememberAgentTranscript(agentId: string, sessionTranscript: string): void {
   if (!sessionTranscript.endsWith(TRANSCRIPT_SUFFIX)) {
@@ -175,11 +175,8 @@ function postRoleEvent(
   })
 }
 
-/** The transcript of a turn an API error ended, or null for any other turn. */
-function failedTurnTranscript(turn: HeardTurn): string | null {
-  if (turn.reason !== "error") {
-    return null
-  }
+/** The transcript of the agent that ran a turn, or null when its start was not heard. */
+function turnTranscript(turn: HeardTurn): string | null {
   return roleMemory().transcripts.get(turn.agentId) ?? null
 }
 
@@ -209,7 +206,7 @@ async function relayTurn(
     units: reply.text.length,
     usage: wireUsage(turn.usage),
     unread: reply.unread,
-    transcript: failedTurnTranscript(turn),
+    transcript: turnTranscript(turn),
   }
   await postRoleEvent($, end, signal)
 }

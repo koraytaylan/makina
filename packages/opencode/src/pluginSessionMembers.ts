@@ -18,7 +18,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "./modelGrammar.ts"
 import type { CheckoutOnlyScope, EnvironmentRegistry } from "./pluginSessionRegistry.ts"
 import { toolOutputDirectory } from "./pluginSessionRegistry.ts"
-import { sessionInfoOf, transcriptOf } from "./pluginSessionTranscript.ts"
+import { journalNativeRows, sessionInfoOf, transcriptOf } from "./pluginSessionTranscript.ts"
 
 /** OpenCode's built-in agent, which every role session runs under. */
 const OPENCODE_ROLE_AGENT = "build"
@@ -130,6 +130,7 @@ function neutralSessionMembers(native: PluginContext["session"]) {
     },
     context: async (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) => {
       const messages: unknown = await native.context(input, options)
+      journalNativeRows(input.sessionID, messages)
       return transcriptOf(messages)
     },
   }

@@ -13,6 +13,7 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { failureBlocker } from "./factoryStop.ts"
+import { journalFailure } from "./journal.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
@@ -258,6 +259,7 @@ async function resumeRepairedRun(
         return { refused: "the repaired run was cancelled before admission" }
     }
   } catch (error) {
+    journalFailure("repaired run admission", error)
     return { refused: errorMessage(error) }
   }
 }

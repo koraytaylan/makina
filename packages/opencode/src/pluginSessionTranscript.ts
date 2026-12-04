@@ -1,3 +1,4 @@
+import { journalSessionRecord } from "@makina/core/journal.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "@makina/core/sessionShapes.ts"
 import type { TokenTotals } from "@makina/core/tokenUsage.ts"
@@ -50,6 +51,21 @@ function modelReferenceOf(model: unknown): string | undefined {
     suffix = `#${variant}`
   }
   return `${providerID}/${id}${suffix}`
+}
+
+/**
+ * Records OpenCode's own rows of a role session, tool calls and results among them, which the rows core reads
+ * leave out.
+ */
+function journalNativeRows(sessionId: string, messages: unknown): void {
+  if (!Array.isArray(messages)) {
+    return
+  }
+  for (const raw of messages) {
+    if (isPlainRecord(raw) && typeof raw.id === "string") {
+      journalSessionRecord(sessionId, raw.id, raw)
+    }
+  }
 }
 
 /** The OpenCode message rows core's turn readers consume, in order; unrecognised rows are dropped. */
@@ -174,4 +190,4 @@ function counter(value: unknown): number {
   return Math.round(value)
 }
 
-export { sessionInfoOf, transcriptOf }
+export { journalNativeRows, sessionInfoOf, transcriptOf }

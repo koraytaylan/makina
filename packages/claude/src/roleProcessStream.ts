@@ -6,6 +6,7 @@ import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { asRefusal, errorMessage } from "@makina/core/errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "@makina/core/excerpt.ts"
+import { journalSessionLine } from "@makina/core/journal.ts"
 import type { TurnOutcome } from "@makina/core/sessionShapes.ts"
 import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "@makina/core/tokenUsage.ts"
 import type { TurnEvent } from "./roleContract.ts"
@@ -14,6 +15,7 @@ import { checkInit } from "./roleProcessInit.ts"
 import { untrackRoleProcess } from "./roleProcessRegistry.ts"
 import {
   type ChildProcess,
+  journalNameOf,
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
   type Session,
@@ -69,6 +71,7 @@ function handleStreamLine(session: Session, raw: string): void {
   if (line === "") {
     return
   }
+  journalSessionLine(journalNameOf(session), "received", line)
   let parsed: RoleStreamLine
   try {
     parsed = parseRoleStreamLine(line)

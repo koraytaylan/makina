@@ -19,6 +19,7 @@ import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { feedbackAdmission, isFeedbackRun } from "./feedbackAdmission.ts"
+import { journalFailure } from "./journal.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
@@ -84,6 +85,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     }
     runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
   } catch (error) {
+    journalFailure("run setup", error, { plan: deps.plan.slug })
     // Nothing owns the lock until the outcome exists; release it here so a
     // setup failure cannot leave a live-looking lock for this server's pid.
     await abandonAdmission(deps, monitor, release)

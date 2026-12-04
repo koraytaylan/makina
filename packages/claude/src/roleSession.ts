@@ -126,8 +126,14 @@ interface Session {
   stderrTail: string
 }
 
+/** The name a role process's stream is journaled under, also before it has its session. */
+function journalNameOf(session: Session): string {
+  return session.spec?.sessionId ?? "unstarted-role"
+}
+
 export type { ChildProcess, GroupSignal, JsonRecord, RoleFlagsOf, Session, Turn, TurnResult }
 export {
+  journalNameOf,
   MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_PROCESS_EVENTS,
   MAX_ROLE_PROCESS_TEXT_CHARACTERS,

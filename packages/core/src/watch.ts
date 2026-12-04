@@ -8,6 +8,7 @@ import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT } from "./commandText.ts"
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { intakeStep } from "./intake.ts"
+import { journalFailure } from "./journal.ts"
 import { removeWatchRecord, startWatchControl, writeWatchRecord } from "./modeControl.ts"
 import { personStop, planStart } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -169,6 +170,7 @@ async function runWatch(watch: WatchSession): Promise<void> {
   try {
     end = await repeatSequentially(() => watchPass(watch))
   } catch (error) {
+    journalFailure("watch", error)
     end = { kind: "failed", cause: errorMessage(error) }
     watch.log(`${WATCH_NAME} ended on an unexpected failure: ${end.cause}`)
   }

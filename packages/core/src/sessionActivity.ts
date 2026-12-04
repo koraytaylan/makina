@@ -1,6 +1,7 @@
 /** Model-silent session notices, final-report relay, role milestones, activity warnings and heartbeats. */
 
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { journalEvent } from "./journal.ts"
 import { describeHostError } from "./sessionFailure.ts"
 import {
   boundedHostRequest,
@@ -60,6 +61,7 @@ function sendSyntheticNotice(
   timeoutMs: number,
 ): Promise<unknown> {
   const { sessionId, frame, text, metadata } = notice
+  journalEvent("notice", { sessionId, frame, text, metadata })
   return boundedHostRequest(
     (signal) =>
       synthetic(
@@ -142,6 +144,7 @@ async function admitSessionPrompt(
   input: PromptInput,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
+  journalEvent("message", { input })
   await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
 }
 

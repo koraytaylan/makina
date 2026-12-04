@@ -7,6 +7,7 @@
  */
 
 import { errorMessage } from "@makina/core/errorMessage.ts"
+import { journalFailure } from "@makina/core/journal.ts"
 import { MAKINA_TOOL_NAMESPACE } from "@makina/core/permissions.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import {
@@ -271,6 +272,7 @@ async function callTool(
   try {
     return { result: await session.callTool(name, input, signal) }
   } catch (error) {
+    journalFailure(`tool ${name}`, error)
     return { result: mcpTextResult(errorMessage(error), true) }
   }
 }

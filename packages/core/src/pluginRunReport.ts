@@ -5,6 +5,7 @@ import { settledRunEnding } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "./factory.ts"
 import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryReport.ts"
+import { journalFailure, journalPointer } from "./journal.ts"
 import { ignoreRejection } from "./noop.ts"
 import { implementInvocation } from "./permissions.ts"
 import {
@@ -62,8 +63,9 @@ function deliverRunReport(
     }
     const { stopped, halted } = repairStop(settlement.repair)
     if ("error" in settlement) {
+      journalFailure("run", settlement.error, { plan: planPath })
       await notify.report(
-        `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}`,
+        `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}${journalPointer()}`,
       )
       return halted ?? "unfinished"
     }
@@ -74,7 +76,9 @@ function deliverRunReport(
       )
       return "unfinished"
     }
-    await notify.report(`Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}`)
+    await notify.report(
+      `Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}${pointerAfter(stopped)}`,
+    )
     // This final report already carries the manual-resume advice, so the next
     // instance's exhausted-budget notice would repeat it; a failed delivery
     // above keeps the marker so that notice remains the fallback.
@@ -87,6 +91,7 @@ function deliverRunReport(
     .then(settled)
     .catch(async (error: unknown): Promise<RunEnding> => {
       await releaseLocation()
+      journalFailure("report delivery", error, { plan: planPath })
       log(`makina background report delivery failed: ${errorMessage(error)}`)
       return "unfinished"
     })
@@ -108,6 +113,14 @@ function repairStop(repair: RepairEnd | undefined): { stopped: string; halted?: 
     return { stopped, halted: "halted" }
   }
   return { stopped }
+}
+
+/** Where the full record is, for a report that says the automatic repair gave the run up; empty otherwise. */
+function pointerAfter(stopped: string): string {
+  if (stopped === "") {
+    return ""
+  }
+  return journalPointer()
 }
 
 /** The notice for a failed run whose automatic repair a host unload interrupted. */

@@ -1,3 +1,5 @@
+import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import {
   exitFailure,
   type GitOptions,
@@ -6,6 +8,7 @@ import {
   readOutput,
   runGit,
 } from "./gitProcess.ts"
+import { journalEvent } from "./journal.ts"
 
 /** Abbreviated object id length used when naming commits in logs, reports and refusals. */
 const SHORT_OID_LENGTH = 10
@@ -40,6 +43,45 @@ const LITERAL_PATHSPECS = "--literal-pathspecs"
  * exit could not read its input; the original error is kept as `cause` where one exists.
  */
 async function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
+  const started = Date.now()
+  const { input } = options
+  try {
+    const result = await runCapturedGit(cwd, args, options)
+    journalGit({ cwd, args, input, ms: Date.now() - started }, result)
+    return result
+  } catch (error) {
+    journalGit({ cwd, args, input, ms: Date.now() - started }, { error: errorMessage(error) })
+    throw error
+  }
+}
+
+/** Longest part of one Git stream, and of its input, a journal keeps. */
+const MAX_JOURNALED_GIT_CHARACTERS = 65_536
+
+/** Records one Git invocation and what it answered. */
+function journalGit(
+  invocation: { cwd: string; args: string[]; input: string | undefined; ms: number },
+  answer: RunResult | { error: string },
+): void {
+  const bounded = (text: string): string => excerpt(text, MAX_JOURNALED_GIT_CHARACTERS)
+  const { input, ...rest } = invocation
+  let outcome: Readonly<Record<string, unknown>> = { ...answer }
+  if ("stdout" in answer) {
+    outcome = { code: answer.code, stdout: bounded(answer.stdout), stderr: bounded(answer.stderr) }
+  }
+  journalEvent("git", {
+    ...rest,
+    ...(input !== undefined && { input: bounded(input) }),
+    ...outcome,
+  })
+}
+
+/** Run Git with its output captured in unlinked files and settle on its reaped exit. */
+async function runCapturedGit(
+  cwd: string,
+  args: string[],
+  options: GitOptions,
+): Promise<RunResult> {
   const command = `git ${args.join(" ")}`
   const files = await acquireAll([outputFile(), outputFile()], (file) => file.close())
   try {

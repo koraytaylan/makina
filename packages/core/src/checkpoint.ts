@@ -11,6 +11,7 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { FACTORY_STATE_PATH } from "./gitStatus.ts"
+import { journalEvent } from "./journal.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { createKeyedSerializer } from "./sequential.ts"
@@ -164,6 +165,7 @@ function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
   const dir = slugDir(root, checkpoint.slug)
   checkpoint.updatedAt = Date.now()
   const text = `${JSON.stringify(checkpoint, null, 2)}\n`
+  journalEvent("checkpoint", { plan: checkpoint.slug, checkpoint })
   return checkpointWrites.run(dir, () => writeCheckpoint(dir, text))
 }
 
