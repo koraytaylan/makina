@@ -384,9 +384,10 @@ reviewers must check these manually:
   carries no mark, signature, credit, badge or link of the tool, shown or
   hidden: a hidden HTML comment counts, since it is still the tool's name in
   someone else's tracker and reads as promotion to whoever finds it. An
-  adapter sends the text it is given and adds nothing. When makina must
-  recognise something it wrote, it keeps an identifier on its own side (a
-  comment's id in the delivery record) and puts nothing in the text.
+  adapter sends the text it is given and adds nothing. The message of a commit
+  makina writes says what the commit holds and credits no tool. When makina
+  must recognise something it wrote, it keeps an identifier on its own side
+  (a comment's id in the delivery record) and puts nothing in the text.
 
 ## Tests
 

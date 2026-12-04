@@ -37,7 +37,7 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     root,
     { planBranch, head },
-    `${subject}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gateLines(gates)}`,
+    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gateLines(gates)}`,
   )
 }
 

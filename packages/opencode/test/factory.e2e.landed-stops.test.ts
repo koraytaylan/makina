@@ -18,6 +18,9 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
+/** The tool's name in any case: no landing commit is signed with it. */
+const NAMES_THE_TOOL = /makina/iu
+
 /** The log line of a task stopped beside a real role cleanup failure. */
 const TASK_STOP_WITH_FAILURE =
   /task add-negate-function: stopped at review — stop requested from the dashboard; concurrent failure: cannot confirm interruption of a role session: host session store unavailable$/u
@@ -70,6 +73,12 @@ test("a squash landing never commits force-staged local settings the plan did no
   const landed = await gitOk(h.root, ["show", "--name-only", "--format=%s", "HEAD"])
   expect(landed).toStartWith("chore: land plan 0001-add-math-module")
   expect(landed).toContain("src/mathmod.ts")
+  // The commit says what it holds and credits no tool.
+  const message = await gitOk(h.root, ["log", "-1", "--format=%B"])
+  expect(message).toContain(
+    "Plan docs/plans/0001-add-math-module is complete: 2 task(s) landed, final plan gates passed.",
+  )
+  expect(message).not.toMatch(NAMES_THE_TOOL)
   expect(landed).not.toContain(".makina/factory.toml")
   expect(await gitOk(h.root, ["ls-files", "--", ".makina/factory.toml"])).toBe("")
   expect(await Bun.file(join(h.root, ".makina/factory.toml")).text()).toBe(settings)
