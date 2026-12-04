@@ -56,6 +56,24 @@ const IDEMPOTENT_METHODS: ReadonlySet<HttpMethod> = new Set(["GET", "PUT", "DELE
 /** The transport error codes of a connection the service never accepted. */
 const REFUSED_CONNECTION_CODES: ReadonlySet<string> = new Set(["ECONNREFUSED", "ConnectionRefused"])
 
+/**
+ * The transport error codes of a server certificate that no authority this process trusts has signed:
+ * a self-signed certificate, or one signed by an authority of the server's owner, as a service a
+ * company hosts itself often has. By default the runtime trusts the authorities it ships with and
+ * does not read the operating system's, so such a server fails here even where a browser reaches it.
+ */
+const UNTRUSTED_ISSUER_CODES: ReadonlySet<string> = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_UNTRUSTED",
+])
+
+/** The variable that names a file of further certificate authorities, read when the host starts. */
+const EXTRA_AUTHORITIES_VARIABLE = "NODE_EXTRA_CA_CERTS"
+
 /** A transport error code short and plain enough to name in a failure. */
 const PRINTABLE_ERROR_CODE = /^[A-Za-z_]{1,40}$/u
 
@@ -146,9 +164,21 @@ function timeoutFailure(label: RequestLabel, limits: HttpLimits): AttemptFailure
   return failure(label, "timeout", message, label.idempotent)
 }
 
+/**
+ * The failure of a server whose certificate no trusted authority signed. It is never retried: the
+ * certificate is the same at the next attempt, and what changes it is the host's own environment.
+ */
+function certificateFailure(label: RequestLabel, code: string): AttemptFailure {
+  const message = `${label.service} did not answer ${namedRequest(label)}: its certificate is signed by no authority the host trusts (${code}). By default the host trusts the authorities it ships with, not the operating system's: for a server with a certificate authority of its own, set ${EXTRA_AUTHORITIES_VARIABLE} to that authority's certificate file in the shell that starts the host`
+  return failure(label, "certificate", message)
+}
+
 /** A thrown transport or body-read error, named by its code alone: its message and fields hold the URL. */
 function networkFailure(label: RequestLabel, error: unknown): AttemptFailure {
   const code = (error as { readonly code?: unknown } | null)?.code
+  if (typeof code === "string" && UNTRUSTED_ISSUER_CODES.has(code)) {
+    return certificateFailure(label, code)
+  }
   const refused = typeof code === "string" && REFUSED_CONNECTION_CODES.has(code)
   let cause = "the connection failed"
   if (refused) {

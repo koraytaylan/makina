@@ -585,6 +585,10 @@ reviewers must check these manually:
 - A service's base URL must be `https`, or `http` to a loopback host, and a
   redirect is refused, so a token is never sent in clear text or replayed to
   another host.
+- A server certificate that no trusted authority signed fails the request at
+  once and is never retried. Never add a setting or an option that turns
+  certificate checks off: a company's own authority is trusted through the
+  runtime's `NODE_EXTRA_CA_CERTS`, which the failure names.
 - Text that comes from a tracker or a forge (an item's title and body, a review
   comment) is untrusted: take an item only through the configured gate, take
   review feedback only from people the forge says may write to the repository,

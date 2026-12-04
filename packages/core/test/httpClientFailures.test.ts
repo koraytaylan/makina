@@ -8,6 +8,8 @@ import {
   rejectionOf,
   withService,
 } from "./httpServer.ts"
+import { within } from "./timing.ts"
+import { withUntrustedService } from "./untrustedTls.ts"
 
 /** Bytes past FAST_LIMITS.maxBytes, for an oversized reply. */
 const OVERSIZED_BYTES = 4096
@@ -15,6 +17,10 @@ const OVERSIZED_BYTES = 4096
 const INVALID_UTF8 = Buffer.from("fffefd", "hex")
 /** A deadline the held handler always passes. */
 const SHORT_TIMEOUT_MS = 20
+/** Room for a TLS handshake on a loaded machine. */
+const TLS_TIMEOUT_MS = 4000
+/** A backoff longer than any test waits, so a retry would show as a timeout. */
+const UNWAITED_BACKOFF_MS = 60_000
 /** One chunk of a streamed reply. */
 const CHUNK_BYTES = 256
 /** Chunks in a streamed reply whose total passes FAST_LIMITS.maxBytes. */
@@ -144,6 +150,22 @@ test("a connection that is refused fails with kind network and says so", async (
   expect((error as Error).message).toBe(
     "GitHub did not answer GET /gone: the connection was refused",
   )
+})
+
+test("a certificate no trusted authority signed fails once, naming what the host needs", async () => {
+  await withUntrustedService(async (url, served) => {
+    // A retry would wait out this backoff, so the bound on the whole request proves there is none.
+    const limits = { ...FAST_LIMITS, timeoutMs: TLS_TIMEOUT_MS, backoffMs: UNWAITED_BACKOFF_MS }
+    const error = await within(
+      rejectionOf(serviceRequest(get(url("/rest/api/2/search")), limits), "untrusted"),
+      "the certificate failure",
+    )
+    expect(error).toMatchObject({ kind: "certificate", status: undefined })
+    expect((error as Error).message).toBe(
+      "GitHub did not answer GET /rest/api/2/search: its certificate is signed by no authority the host trusts (DEPTH_ZERO_SELF_SIGNED_CERT). By default the host trusts the authorities it ships with, not the operating system's: for a server with a certificate authority of its own, set NODE_EXTRA_CA_CERTS to that authority's certificate file in the shell that starts the host",
+    )
+    expect(served()).toBe(0)
+  })
 })
 
 test("an insecure URL fails with kind insecure before anything is sent", async () => {

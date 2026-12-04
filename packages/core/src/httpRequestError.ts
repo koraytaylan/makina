@@ -1,6 +1,7 @@
 /** Why a service request did not produce a usable reply. */
 export type HttpFailureKind =
   | "network"
+  | "certificate"
   | "timeout"
   | "status"
   | "redirect"
