@@ -238,6 +238,7 @@ test("a host that can neither move a session nor anchor a location registers eve
     "tool plan",
     "tool config",
     "tool implement",
+    "tool watch",
     "tool repair",
     "tool repair_feedback",
     `command ${INIT_COMMAND_TEXT.name}`,

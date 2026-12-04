@@ -17,6 +17,7 @@ test("tool permission names keep their external spelling", () => {
     "makina_repair_feedback",
     "makina_validate_plan",
     "makina_verify",
+    "makina_watch",
   ])
 })
 
@@ -36,6 +37,7 @@ const BARE_TOOL_NAMES: Record<keyof typeof MAKINA_PERMISSIONS, string> = {
   implement: "implement",
   verify: "verify",
   validatePlan: "validate_plan",
+  watch: "watch",
 }
 
 test("every core tool is named by its bare name on a direct host and its permission name in Code Mode", () => {

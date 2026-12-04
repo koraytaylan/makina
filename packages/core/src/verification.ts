@@ -59,6 +59,7 @@ const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
   MAKINA_PERMISSIONS.repairFeedback,
   MAKINA_PERMISSIONS.plan,
   MAKINA_PERMISSIONS.config,
+  MAKINA_PERMISSIONS.watch,
 ]
 
 /**

@@ -3,6 +3,7 @@
  * last did and what it waits for, the plans in review with their requests, the work the settings
  * select, and the intake records.
  * Every list is capped, and each part that cannot be read says so without hiding the others.
+ * A status a model reads names each tracker item by its key alone, never by its title.
  */
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
@@ -10,12 +11,15 @@ import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { intakeStatus } from "./intakeStatus.ts"
+import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
 import { readWatchRecord, type WatchRecord, watchIsLive } from "./modeControl.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
-import { WATCH_NAME, watchActivities } from "./watchSession.ts"
+import { keyedStep, WATCH_NAME, type WatchActivity, watchActivities } from "./watchSession.ts"
+
+/** Who reads a status: a person, who is shown each tracker item's title, or a model, which is not. */
+type StatusReader = "person" | "model"
 
 /** Entries each list of the status shows; the rest are counted. */
 const MAX_STATUS_ENTRIES = 5
@@ -43,12 +47,26 @@ function since(startedAt: number): string {
   return new Date(startedAt).toISOString()
 }
 
+/** What a watch in this process last did and does now, as `reader` may read it. */
+function activitySteps(
+  activity: WatchActivity,
+  reader: StatusReader,
+): { last: string; now: string } {
+  if (reader === "person") {
+    return { last: activity.last ?? "nothing yet", now: activity.now }
+  }
+  return {
+    last: keyedStep(activity.last, activity.keyedLast) ?? "nothing yet",
+    now: keyedStep(activity.now, activity.keyedNow) ?? activity.now,
+  }
+}
+
 /** The state line: on in this process, on in another, off and resuming at the next load, or off. */
-async function stateLine(root: string, asking: string): Promise<string> {
+async function stateLine(root: string, asking: string, reader: StatusReader): Promise<string> {
   const activity = watchActivities().get(root)
   if (activity !== undefined) {
-    const last = activity.last ?? "nothing yet"
-    return `${WATCH_NAME}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${activity.now}.`
+    const { last, now } = activitySteps(activity, reader)
+    return `${WATCH_NAME}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.`
   }
   const live = await watchIsLive(root)
   let record: WatchRecord | undefined
@@ -93,15 +111,25 @@ async function reviewLine(root: string): Promise<string> {
   }
 }
 
+/** One taken item of the intake line, as `reader` may read it. */
+function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
+  if (reader === "person") {
+    return `${entry.key} "${entry.title}": ${entry.state}`
+  }
+  return `${entry.key}: ${entry.state}`
+}
+
 /** The intake records of the configured tracker, or nothing when the source is the plan records. */
-async function intakeLine(root: string, config: FactoryConfig): Promise<string | undefined> {
+async function intakeLine(
+  root: string,
+  config: FactoryConfig,
+  reader: StatusReader,
+): Promise<string | undefined> {
   if (config.source === undefined) {
     return undefined
   }
   try {
-    const entries = (await intakeStatus(root, config)).map(
-      (entry) => `${entry.key} "${entry.title}": ${entry.state}`,
-    )
+    const entries = (await intakeStatus(root, config)).map((entry) => intakeEntry(entry, reader))
     if (entries.length === 0) {
       return `Intake from ${config.source.kind}: no item taken yet.`
     }
@@ -129,7 +157,7 @@ async function selectionLine(root: string, config: FactoryConfig): Promise<strin
 }
 
 /** The lines of the settings read now: the work they select and the intake, or why they cannot be read. */
-async function settingsLines(root: string): Promise<string[]> {
+async function settingsLines(root: string, reader: StatusReader): Promise<string[]> {
   let config: FactoryConfig
   try {
     config = await loadFactoryConfig(root)
@@ -137,18 +165,26 @@ async function settingsLines(root: string): Promise<string[]> {
     return [`Settings: cannot be read: ${errorMessage(error)}.`]
   }
   const lines = [await selectionLine(root, config)]
-  const intake = await intakeLine(root, config)
+  const intake = await intakeLine(root, config, reader)
   if (intake !== undefined) {
     lines.push(intake)
   }
   return lines
 }
 
-/** The status of the watch of `root`'s repository, as the conversation `asking` reads it. */
-async function watchStatusText(root: string, asking: string): Promise<string> {
-  const lines = [await stateLine(root, asking), await reviewLine(root)]
-  lines.push(...(await settingsLines(root)))
+/**
+ * The status of the watch of `root`'s repository, as the conversation `asking` reads it. For the
+ * reader `model`, what a tool returns, every tracker item is named by its key alone.
+ */
+async function watchStatusText(
+  root: string,
+  asking: string,
+  reader: StatusReader = "person",
+): Promise<string> {
+  const lines = [await stateLine(root, asking, reader), await reviewLine(root)]
+  lines.push(...(await settingsLines(root, reader)))
   return lines.join("\n")
 }
 
+export type { StatusReader }
 export { watchStatusText }

@@ -177,6 +177,7 @@ test("the engine serves the core tools, including verify, and lists every core c
       "repair",
       "validate_plan",
       "verify",
+      "watch",
     ])
     for (const { name, permission } of declaredPermissions(parts.tools())) {
       expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${name}`)

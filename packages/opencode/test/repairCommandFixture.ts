@@ -11,10 +11,16 @@ const REVIEW_DENIED = [
   "makina_repair_feedback",
   "makina_plan",
   "makina_config",
+  "makina_watch",
 ]
 
 /** Nested lifecycle runs a repair architect is denied; makina_repair stays for locked recovery. */
-const ARCHITECT_DENIED = ["makina_implement", "makina_repair_feedback", "makina_plan"]
+const ARCHITECT_DENIED = [
+  "makina_implement",
+  "makina_repair_feedback",
+  "makina_plan",
+  "makina_watch",
+]
 
 /** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout, and all below it. */
 const TOOL_OUTPUT_GLOBS = [

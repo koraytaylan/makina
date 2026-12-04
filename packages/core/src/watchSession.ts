@@ -40,6 +40,15 @@ interface WatchHost {
   readonly ports: WatchPorts
 }
 
+/**
+ * A step that names a tracker item, as a person reads it and as a model may: the same words with
+ * the item named by its key alone, since its title is text the tracker's users wrote.
+ */
+interface KeyedStep {
+  readonly said: string
+  readonly keyed: string
+}
+
 /** What one watch in this process is doing, for `/makina-watch status`. */
 interface WatchActivity {
   readonly sessionId: string
@@ -49,6 +58,21 @@ interface WatchActivity {
   last?: string
   /** What it does or waits for now. */
   now: string
+  /** The keyed form of `last`, which counts only while its `said` is still `last`. */
+  keyedLast?: KeyedStep
+  /** The keyed form of `now`, which counts only while its `said` is still `now`. */
+  keyedNow?: KeyedStep
+}
+
+/**
+ * `text` as a model may read it: its keyed form while `step` still stands for it, else the text
+ * itself. Every step that names a tracker item by its title must record its keyed form.
+ */
+function keyedStep(text: string | undefined, step: KeyedStep | undefined): string | undefined {
+  if (step !== undefined && step.said === text) {
+    return step.keyed
+  }
+  return text
 }
 
 /** One running watch and what it remembers between its passes. */
@@ -98,11 +122,15 @@ async function sayOnce(watch: WatchSession, subject: string, text: string): Prom
   await say(watch, text)
 }
 
-/** Record that the watch did `what`: a wait after it is said again, even for the same reason. */
-function didSomething(watch: WatchSession, what: string): void {
+/**
+ * Record that the watch did `what`: a wait after it is said again, even for the same reason.
+ * `keyed` is the same step with its tracker item named by key alone, where it names one by title.
+ */
+function didSomething(watch: WatchSession, what: string, keyed = what): void {
   watch.activity.last = what
+  watch.activity.keyedLast = { said: what, keyed }
   watch.said.delete(WAIT_SUBJECT)
 }
 
-export type { WatchActivity, WatchHost, WatchPorts, WatchSession }
-export { didSomething, say, sayOnce, WAIT_SUBJECT, WATCH_NAME, watchActivities }
+export type { KeyedStep, WatchActivity, WatchHost, WatchPorts, WatchSession }
+export { didSomething, keyedStep, say, sayOnce, WAIT_SUBJECT, WATCH_NAME, watchActivities }

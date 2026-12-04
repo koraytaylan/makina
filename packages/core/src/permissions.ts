@@ -14,6 +14,7 @@ export const MAKINA_PERMISSIONS = {
   implement: "makina_implement",
   verify: "makina_verify",
   validatePlan: "makina_validate_plan",
+  watch: "makina_watch",
 } as const
 
 /** The name of one core tool permission, keyed by MAKINA_PERMISSIONS. */

@@ -262,6 +262,10 @@ bunx --no-install tsc --noEmit
 - Name the work the settings select in any notice through `sourceSelection`
   (`packages/core/src/sourceSelection.ts`), and decide whether an issue or a
   plan is selected only through `packages/core/src/sourceFilter.ts`.
+- Change the `[source]` table only through `editedSource`
+  (`packages/core/src/configSourceEdit.ts`), and name a tracker item in any
+  text a model may read through `itemKeyName`
+  (`packages/core/src/intakeText.ts`), never `itemName`.
 - Send every request to a service (GitHub, GitLab, Jira) through
   `packages/core/src/httpClient.ts`; never call `fetch` anywhere else. Build a
   forge or a work source only through `packages/core/src/services.ts`, the one
@@ -650,6 +654,21 @@ reviewers must check these manually:
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
   too.
+- The `watch` tool (`packages/core/src/pluginWatchTool.ts`) is the only way a
+  model changes which work is taken. It writes the `[source]` table and no
+  other (`editedSource`, `packages/core/src/configSourceEdit.ts`): never
+  `[jira]`, `[github]`, `[gitlab]` or `[delivery]`, which say where a token is
+  sent and how work leaves the machine. An edit is refused unless the result
+  parses and differs from the file in that table alone. Nothing is saved, and
+  no watch starts, before the tracker answered for the proposed source.
+- No result of the `watch` tool carries a tracker's text: selected items are
+  named by key and counted, and its status names each taken item by key
+  (`watchStatusText` for the reader `model`). A step of the watch that names
+  an item by its title records its keyed form beside it (`didSomething`, a
+  wait's `keyed`), which is what a model is shown.
+- Every role is denied the `watch` tool: it is in
+  `IMPLEMENTING_ARCHITECT_DENIED_ACTIONS` and
+  `READ_ONLY_ARCHITECT_DENIED_ACTIONS`, and no allow-list names it.
 - A Jira Cloud query is searched only after Jira's strict check accepted it
   (`requireAcceptedQuery`, `packages/core/src/jiraQuery.ts`), because Cloud
   answers an unknown field or project with an empty list: an empty list

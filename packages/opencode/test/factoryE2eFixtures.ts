@@ -222,6 +222,7 @@ export const READ_ONLY_ARCHITECT_RULES = [
     "makina_repair_feedback",
     "makina_plan",
     "makina_config",
+    "makina_watch",
   ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
 ]
 
@@ -251,9 +252,13 @@ export const INTEGRATION_REVIEWER_RULES = [
 /** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
 export const IMPLEMENTING_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
-  ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
-    (action) => ({ action, resource: "*", effect: "deny" as const }),
-  ),
+  ...[
+    "makina_implement",
+    "makina_repair",
+    "makina_repair_feedback",
+    "makina_plan",
+    "makina_watch",
+  ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
   ...HOST_CHECKOUT_ONLY_RULES,
 ]
 

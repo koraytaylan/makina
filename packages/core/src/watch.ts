@@ -128,12 +128,16 @@ function endNow(watch: WatchSession): WatchEnd | undefined {
   return undefined
 }
 
-/** Say why the watch waits, once while the reason does not change, then wait the poll interval or until it ends. */
-async function waitPoll(watch: WatchSession, reason: string): Promise<void> {
+/**
+ * Say why the watch waits, once while the reason does not change, then wait the poll interval or
+ * until it ends. `keyed` is the reason with its tracker item named by key alone, where it names one.
+ */
+async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Promise<void> {
   if (watch.control.signal.aborted) {
     return
   }
   watch.activity.now = reason
+  watch.activity.keyedNow = { said: reason, keyed }
   const seconds = watch.config.watchPollSeconds
   await sayOnce(watch, WAIT_SUBJECT, `${WATCH_NAME}: ${reason}; it looks again every ${seconds} s.`)
   await abortableDelay(watch.ports.pollMs(watch.config), watch.control.signal)
@@ -150,7 +154,7 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
     return step
   }
   if (step.kind === "wait") {
-    await waitPoll(watch, step.reason)
+    await waitPoll(watch, step.reason, step.keyed)
   }
   return REPEAT
 }

@@ -162,9 +162,17 @@ function postableText(root: string, text: string): string {
   return excerpt(redacted, MAX_INTAKE_CAUSE_CHARACTERS)
 }
 
+/**
+ * How a text that a model may read names the item: its source and key, without its title, which
+ * is text its tracker's users wrote.
+ */
+function itemKeyName(sourceName: WorkSource["name"], item: Pick<WorkItem, "key">): string {
+  return `${sourceName} item ${item.key}`
+}
+
 /** How a notice names the item: its source, key and a bounded, printable title. */
 function itemName(sourceName: WorkSource["name"], item: Pick<WorkItem, "key" | "title">): string {
-  return `${sourceName} item ${item.key} "${printableExcerpt(item.title, MAX_NOTICE_TITLE_CHARACTERS)}"`
+  return `${itemKeyName(sourceName, item)} "${printableExcerpt(item.title, MAX_NOTICE_TITLE_CHARACTERS)}"`
 }
 
 /** One decision and the answer intake gave it. */
@@ -214,6 +222,7 @@ export {
   intakeObjective,
   intakeReference,
   itemDigest,
+  itemKeyName,
   itemName,
   MAX_ITEM_QUOTATION_BYTES,
   MAX_OBJECTIVE_BODY_CHARACTERS,

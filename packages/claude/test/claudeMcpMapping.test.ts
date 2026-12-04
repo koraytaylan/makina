@@ -17,6 +17,7 @@ test("every permission maps to its bare name with no makina prefix", () => {
     "repair_feedback",
     "validate_plan",
     "verify",
+    "watch",
   ])
   for (const name of names) {
     expect(name.startsWith("makina")).toBe(false)
@@ -62,6 +63,7 @@ test("tools/list advertises exactly the core tool names", async () => {
     stub("repair", MAKINA_PERMISSIONS.repair),
     stub("config", MAKINA_PERMISSIONS.config),
     stub("implement", MAKINA_PERMISSIONS.implement),
+    stub("watch", MAKINA_PERMISSIONS.watch),
     stub("validate_plan", MAKINA_PERMISSIONS.validatePlan),
     verifyToolDefinition(),
   ]

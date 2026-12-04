@@ -5,17 +5,21 @@
  */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { itemName } from "./intakeText.ts"
+import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import { didSomething, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
 
-/** What one pass came to: the next pass at once, a wait first, or a provider that halted a run. */
+/**
+ * What one pass came to: the next pass at once, a wait first, or a provider that halted a run. A
+ * wait that names a tracker item by its title carries `keyed`, the same reason with the item named
+ * by key alone.
+ */
 type PassStep =
   | { readonly kind: "next" }
-  | { readonly kind: "wait"; readonly reason: string }
+  | { readonly kind: "wait"; readonly reason: string; readonly keyed?: string }
   | { readonly kind: "halted"; readonly slug: string }
 
 /** The next pass starts at once. */
@@ -26,46 +30,52 @@ function waitFor(reason: string): PassStep {
   return { kind: "wait", reason }
 }
 
-/** What one intake step that changed something did, in words. */
-function intakeDid(source: WorkSource, step: Exclude<IntakeStep, { kind: "idle" }>): string {
-  const name = itemName(source.name, step.item)
+/** A step of intake that changed something. */
+type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" }>
+
+/** A step of intake that waits: for an item's plans to complete, or for a person's approval. */
+type WaitingStep = Extract<IntakeStep, { kind: "in-progress" | "awaiting-approval" }>
+
+/** What one intake step that changed something did, in words that name its item as `name`. */
+function intakeDid(step: ChangingStep, name: string): string {
   switch (step.kind) {
     case "planned":
       return `planned ${name}`
     case "blocked":
       return `recorded ${name} as blocked`
-    case "closed":
-      return `closed ${name}`
     default:
-      return `took ${name}`
+      return `closed ${name}`
   }
+}
+
+/** Why an intake step waits, in words that name its item as `name`. */
+function intakeWait(step: WaitingStep, name: string): string {
+  if (step.kind === "awaiting-approval") {
+    return `waiting for a person to approve ${step.branch}, planned from ${name}, with /${APPROVE_COMMAND_NAME}`
+  }
+  let cause = ""
+  if (step.cause !== undefined) {
+    cause = `; closing it failed: ${step.cause}`
+  }
+  return `waiting for the plans of ${name} (${step.plans.join(", ")}) to complete${cause}`
 }
 
 /**
  * What an intake step means to the watch: idle, an item whose plans are not complete yet and an
  * approval that is awaited are waits; anything else changed something, so the next pass starts at
- * once. Intake says each of its own steps itself.
+ * once. Intake says each of its own steps itself. Each text is built twice: with the item's title
+ * for a person, and with its key alone for a status a model reads.
  */
 function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep): PassStep {
   if (step.kind === "idle") {
     return waitFor(`nothing to do: no plan is waiting and ${source.name} has no new item`)
   }
   const name = itemName(source.name, step.item)
-  if (step.kind === "in-progress") {
-    let cause = ""
-    if (step.cause !== undefined) {
-      cause = `; closing it failed: ${step.cause}`
-    }
-    return waitFor(
-      `waiting for the plans of ${name} (${step.plans.join(", ")}) to complete${cause}`,
-    )
+  const keyedName = itemKeyName(source.name, step.item)
+  if (step.kind === "in-progress" || step.kind === "awaiting-approval") {
+    return { kind: "wait", reason: intakeWait(step, name), keyed: intakeWait(step, keyedName) }
   }
-  if (step.kind === "awaiting-approval") {
-    return waitFor(
-      `waiting for a person to approve ${step.branch}, planned from ${name}, with /${APPROVE_COMMAND_NAME}`,
-    )
-  }
-  didSomething(watch, intakeDid(source, step))
+  didSomething(watch, intakeDid(step, name), intakeDid(step, keyedName))
   return NEXT_PASS
 }
 

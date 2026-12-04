@@ -57,8 +57,8 @@ Claude Code process
 │                                                                      ▼
 └─ engine server (bun server.ts), detached, one per Claude Code process
     ├─ the unchanged core (factory, planning, repair)
-    ├─ model-facing tools: plan, implement, repair, config, validate_plan,
-    │   verify
+    ├─ model-facing tools: plan, implement, repair, watch, config,
+    │   validate_plan, verify
     └─ ClaudeSessionApi: SessionApi over the role wire
 ```
 

@@ -417,6 +417,34 @@ settings and the plans again and does the first thing that applies:
 6. Nothing to do, or a step that failed: say why once, wait
    `watch.poll_seconds`, then look again.
 
+**Started by talking.** The main chat's model has a `watch` tool
+(`packages/core/src/pluginWatchTool.ts`) with four actions. `start` and
+`check` take a source as the person described it: the tool replaces the
+`[source]` table (`editedSource`, `packages/core/src/configSourceEdit.ts`),
+asks the tracker for the items the proposed settings select, and only then,
+for `start`, writes the file and starts the watch through the same entry
+`/makina-watch` uses. `stop` and `status` relay the command. The rules it
+keeps:
+
+- It writes `[source]` and nothing else. A source whose service table is
+  missing is refused with the lines a person adds; the tool never writes
+  `[jira]`, `[github]`, `[gitlab]` or `[delivery]`, which say where a token is
+  sent and how work leaves the machine.
+- The edit is refused unless the result parses and differs from the file only
+  in that table. A source written as an inline table or dotted keys is refused
+  rather than rewritten.
+- Nothing is saved before the tracker answered for the proposed source, so a
+  query the tracker refuses, a refused token and an unset variable change
+  nothing.
+- No answer carries an item's title or body: the selected items are named by
+  key, bounded, and `status` is the watch's status for the reader `model`
+  (`watchStatusText`), in which each step and each taken item names its item
+  by key. Tracker text reaches a model only through the framed quotation of
+  intake.
+- A watch that already runs is not started twice: the saved source applies
+  from its next pass.
+- Every role is denied the tool.
+
 With the defaults (`plans` source, local delivery) this is auto mode that does
 not end: plans approved while it runs are implemented as they appear. The
 watch and auto mode share the code that chooses and runs a plan
@@ -518,6 +546,9 @@ once, not on every poll, and so is every other unchanged answer.
   by the source's own conditions; an item is planned whole or blocked; the
   framed quotation is the only form in which an item's text reaches any
   planning role; the sub-issues an item was planned with are closed before it.
+- Safety: host authority, for the watch tool. It writes only `[source]`,
+  proves the source against its tracker before it saves, returns item keys
+  and never tracker text, and is denied to every role.
 - Safety: runs, stops and resume, for a run in review. It keeps no checkout:
   the checkout is removed once the request holds the work, and only when that
   loses nothing.

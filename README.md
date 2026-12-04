@@ -40,7 +40,7 @@ stage drive. Its install, commands and limits are in
 | progress band (Claude Code) | Not a command: while a run may be live, an interactive session shows a band above the prompt with the run's plan, phase and task counts, for example `0001-add-widget · running · ████░░░░░░ 2/5`. It draws nothing when no run is live, and shows `makina: run progress could not be read` when the run progress cannot be read. It redraws when the dashboard pane does: when the engine reports something new, never on a timer. |
 | run panel (OpenCode) | Not a command: the wide session panel shows the same view the Claude Code dashboard pane shows, while any run may be live: a header naming the run state (a spinner and the live state, `running`, or `repairing` for a plan whose automatic repair holds its run), then a progress bar that fills all the width its counter leaves, with the counter and percentage and a tally of every task status, then what the host itself is doing for a run that works no task, as one `◆` block per run with the plan's name: `Final plan gates 57/129` with the gate under way, the time spent and the time left (`Landing the plan` once they passed), `Automatic repair` with how long it has run and the `Blocker:` it repairs, `Readiness proof` with the gate under way, its time spent, while a start proves readiness, and `Stopping` once a stop was requested; then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, a dim line with the stage's note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or a setup step), the role's model and the time in that stage, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. Under the track, each card lists up to five of its newest log lines, each opening with a colored glyph: `›` a stage change with its note, `$` a gate's live output, `⧗` a gate queued for a free gate slot; the card grows to fit them and has no log lines before its task reports one. A press on a task (its card, `WAITING` row or `DONE` row) opens that task's detail in a tab beside the `Run` tab: its header with the id, title, stage, plan, status, note, run time, spend and cause, then every line its stage events reported, oldest first, read from its full log file (`.makina/factory/<plan>/task-logs/`, newest 1000 lines), so the log is not limited to a card's five; the tab's `×` closes it, and a tab whose task has left its plan says so. An automatic repair's block names its current pass the same way, and under the tasks `RECENT` lists the six newest stage events of the live runs, newest first, with how long ago each happened. The note, model and events come from the run's stage record (`.makina/factory/<plan>/stages.json`), which the host writes as it drives each stage. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right, and a failed task's cause dim under its row. The panel renders `No Makina run is live.` at rest and refreshes every two seconds; under it, the most recently saved run that failed, stopped or was interrupted is named (`Run failed`, `Run stopped` or `Run interrupted` with its plan), with its cause and the `/makina-implement <plan>` that resumes it, so a run whose automatic repairs were spent says so there. The view measures the width it is given and fits itself to it: a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in a narrow panel. The palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens and closes the panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size). The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
 | `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left, a plan in review among them until its request is merged. `/makina-stop` ends the mode as well as its run, with a notice that says how many plans it attempted, and a bare `/makina-implement` is refused while the watch runs, since both would start the same plans. A start an automatic repair takes over is not unfinished until that repair ends: the mode waits for the repair and the run it hands over before it moves on. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main chat acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; the host drives each ready task's stages itself, up to `concurrency`, through developer, reviewer and architect subagents titled with their role and task ID, without plan slugs; each stage and task result reaches the conversation as a milestone. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
-| `/makina-watch`, `/makina-watch stop`, `/makina-watch status` | Continuous mode, on both hosts and without a model turn: `/makina-watch` starts the watch of this repository, which implements the plans that are ready, follows every request in review to its merge and takes new work from the configured source, pass after pass, until it is stopped; `stop` ends it at once and `status` says what it is doing. It answers in the conversation that ran it, and any other argument is refused with the usage. See [Continuous mode](#continuous-mode). |
+| `/makina-watch`, `/makina-watch stop`, `/makina-watch status` | Continuous mode, on both hosts and without a model turn: `/makina-watch` starts the watch of this repository, which implements the plans that are ready, follows every request in review to its merge and takes new work from the configured source, pass after pass, until it is stopped; `stop` ends it at once and `status` says what it is doing. It answers in the conversation that ran it, and any other argument is refused with the usage. The main chat's model starts, stops and inspects the same watch through the `watch` tool, which also saves the source you describe in words ("watch project ABC, label makina") as the `[source]` table. See [Continuous mode](#continuous-mode). |
 | `/makina-stop` | **TUI only on OpenCode**: lists every relevant running session — the current conversation's sessions plus the sessions of live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also requests stops for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. It also ends auto mode and the watch of this repository, each named in the confirmation: a stopped mode starts no further plan, and the watch does not resume. Unrelated sessions and their subagents are excluded. No model turn is started. On Claude Code, a bare `/makina-stop` in an interactive session asks in a dialog first (its `Stop runs ✓` choice or Cancel; only the picked confirm choice stops, so typed text never does, and cancelling requests no stop and aborts nothing), and otherwise runs only with `--yes`. |
 | `/makina-retry-task <plan> <task>` | **Claude Code only** as a typed command, without a model turn; the dashboard pane's `retry` button on a failed task runs it. On OpenCode the dashboard's `t` key on a selected failed task does the same after its confirmation. While the plan's run is live and still claiming tasks, the failed task joins its queue again at once and retries with a fresh budget, keeping its failure history, the defect classes its review has not closed and any architect takeover (`Retrying <task> of <plan> in its live run with a fresh budget.`); with no run live, the run resumes, which retries every failed task. A task the run does not know, one that has not failed, and a run that holds its lock but can no longer take a task back (it is stopping, under automatic repair or past its task stage) are refused, retrying nothing. |
 | `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host requests the stop, interrupts active work, and preserves landed work. Pass the plan explicitly; use `/makina-stop` to stop every run and plan approval in the checkout: on OpenCode it asks for confirmation in a dialog, and on Claude Code it asks in a dialog in an interactive session and otherwise runs only with `--yes`. |
@@ -57,7 +57,7 @@ stage drive. Its install, commands and limits are in
 On Claude Code the plugin's commands `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`, `/makina-model <role> <model#effort|inherit>`, `/makina-model-reset`, `/makina-approve`, `/makina`, `/makina-implement`, `/makina-repair`, `/makina-retry-task` and `/makina-watch` run in this session and print their result as text, without a model turn; `/makina-plan` admits its restating prompt to this chat. `/makina-plan`, `/makina-implement`, `/makina-repair` and `/makina-watch` need the main chat's session id and refuse, starting nothing, when Claude Code did not report one. In an interactive session, a `/makina-plan`, `/makina-implement` or `/makina-repair` that starts also opens the dashboard pane, and its start line stays the command's only output. A final report of a run, repair or planning is shown on the transcript line by line (up to 200 lines, the rest counted on its last line), with a toast of its first line, and starts no model turn, whichever way the work was started; a final report that arrives while a Makina command runs is shown after that command's reply. A role milestone is kept only for the dashboard pane's recent events, not the transcript, and a command notice is a toast and a recent event. An interactive session's bare `/makina` opens the dashboard pane instead, titled `Makina`, as the dashboard pane row above describes; it lists every plan, reading the list in pages of one 4096-character reply each, and when the rest of the pane would not fit one such reply, rows are left out and counted, the oldest run events first, then tasks and planning. The pane redraws when the engine reports something new, as its row above says. A non-interactive session, a pane the terminal is too narrow to draw, or a `/makina [page]` prints the text summary instead, which is the `/makina` text described here: a header that says whether a run is live (`makina: idle; no run is live; N plans.` or `makina: N runs live; ...`), then one line per plan with its status, run state, progress, run time, token spend, the cause of a stopped, failed or interrupted run or the request a run `in review` awaits, and any unreadable state. A checkout with no plans prints only `No Makina plans in this checkout yet.`, with no header line. A plan title longer than 120 characters is shortened with an omission marker so every plan keeps its line. A summary too long for one 4096-character reply is paged on whole plan lines: each page repeats the header and ends with a footer naming the plans it shows and, when more follow, `run /makina N for the next page.` with N the next page number, so every plan appears on exactly one page and none is dropped. `/makina 2` shows the second page, a page the summary does not have is refused, and any other argument is refused with the usage line. A command's argument text has no length limit. Claude Code records a plugin command's name but not its arguments, so before a command does anything else, including any refusal, the plugin writes the command as you typed it on the transcript, `/name` and its whole argument text, one row per line and a line longer than 2000 characters continued on the next row, so nothing you send is lost. Control characters in a command's reply or refusal, whether they come from argument text or stored state, show as spaces, so each line stays on one line; a reply keeps its own line breaks. On Claude Code in an interactive session, a bare `/makina-stop` or `/makina-model-reset` first asks in a dialog, and cancelling it changes nothing; otherwise they act only with `--yes`, and without it they name what they would change. A confirmed `/makina-stop` that requests at least one stop also aborts the session's current turn; a stop that requests none (nothing running, or every request failed) is refused with its reason and aborts nothing. `/makina-init` scaffolds and commits, then asks you to restart Claude Code in the new folder, because a session cannot move itself. On Claude Code nothing is pinned under the prompt: Claude Code draws a plugin status as a pinned notice, so the plugin shows none and clears a line an earlier version pinned when the session starts. While a run is live, a progress band sits above the prompt with the run's plan, phase and task counts (for example `0001-add-widget · running · ████░░░░░░ 2/5`); it draws nothing when no run is live, names unreadable plan state beside its counts, and shows `makina: run progress could not be read` when it cannot be read. Each command result and notice also appears as a toast of at most 200 characters, cut at its end with `…`; each summary line on the transcript keeps up to 2000 characters, shortened with an omission marker. Routine mod failures, such as a dashboard pane or progress band that could not be refreshed, go to the debug log (`claude --debug`), not the transcript. A bare `/makina-config` or `/makina-model` in an interactive session opens the `Makina settings` panel the command table describes; a non-interactive session prints the settings or the usage text instead, and the typed forms run as before. The Claude Code plugin is tested against Claude Code 2.1.335.
 
 On Claude Code the engine serves the core tools `plan`, `implement`, `repair`,
-`verify`, `validate_plan` and `config` as MCP tools named
+`watch`, `verify`, `validate_plan` and `config` as MCP tools named
 `mcp__plugin_makina_makina__<name>` in the main session and in its role agents (with
 `MAKINA_ROLE_RUNTIME=process`, below, a role process loads the engine as the server
 `makina`, so it sees `mcp__makina__<name>`), plus one tool of the mod's own,
@@ -1270,9 +1270,9 @@ directly in this session, without a model turn:
 - Planning decisions arrive as dialogs, one question at a time.
 - A bare `/makina-config` or `/makina-model` opens the `Makina settings` panel.
 
-The main model can still start the same work through the `plan`, `implement` and
-`repair` tools, and it also has the `verify`, `validate_plan` and `config`
-tools; it calls each as `mcp__plugin_makina_makina__<name>`. The dashboard pane, progress band, settings
+The main model can still start the same work through the `plan`, `implement`,
+`repair` and `watch` tools, and it also has the `verify`, `validate_plan` and
+`config` tools; it calls each as `mcp__plugin_makina_makina__<name>`. The dashboard pane, progress band, settings
 panel and dialogs draw only in an interactive session: `claude -p` shows text
 only, and `/makina` then prints its text summary.
 
@@ -1502,6 +1502,10 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 The tables of services, sources, delivery and watching are file-only, like
 `[caps]`: `/makina-config` and the `makina_config` tool do not edit them, and
 editing the three keys they own leaves these tables byte for byte as written.
+The one exception is `[source]`, which the `watch` tool replaces whole when you
+tell the main chat which work to watch (see
+[Starting the watch by talking](#starting-the-watch-by-talking)); it writes no
+other table.
 A token is never written in the file: the settings name the environment
 variable that holds it, a value that is not a variable name is refused (the
 refusal does not repeat it), and a token is read from the environment when a
@@ -2172,6 +2176,80 @@ is in review, the watch looks at its request again on its next pass. A
 feedback round you stop this way is not started again by the watch: it says
 so once and only follows the request, until a round answers it or the
 request is merged or closed. `/makina-implement <plan>` runs the round.
+
+### Starting the watch by talking
+
+You can tell the main chat what to watch instead of editing the settings file:
+"watch the Jira project ABC, label makina, only what is not done, and ask me
+before each plan is approved". The model calls the `watch` tool
+(`makina_watch` on OpenCode, `mcp__plugin_makina_makina__watch` on Claude
+Code), which does the rest in code:
+
+1. **It writes only `[source]`.** The table is replaced whole with what you
+   described: for Jira a `jql` query and optionally the `started` and `done`
+   transitions; for GitHub or GitLab the `labels`, `assignee`, `milestone` and
+   `title`; or `plans` for the plan records. Every other line of the file is
+   kept as written. A source the settings would refuse is refused with the
+   same message and nothing is saved.
+2. **It proves the source first.** The tracker is asked for the items the
+   source selects before anything is saved. A query Jira does not accept, a
+   token the tracker refuses and a variable that is not set are refusals that
+   save nothing and start nothing. The answer names the items by key (the
+   first 25, the rest counted) and never returns an item's title or text to
+   the model.
+3. **It starts the watch**, exactly as `/makina-watch` does, in the
+   conversation that asked. When the watch already runs, the saved source
+   applies from its next pass, since every pass reads the settings again.
+
+The tool also takes `check` (prove a source and list what it selects, saving
+and starting nothing), `stop` and `status`. The status it returns is the one
+`/makina-watch status` prints, with each tracker item named by its key alone:
+an item's title is text other people wrote, and no answer of this tool hands
+such text to the model.
+
+Three things stay yours, once per repository:
+
+- **The service table.** The tool never writes `[jira]`, `[github]`,
+  `[gitlab]` or `[delivery]`: they say where a token is sent and how work
+  leaves the machine. When the table for the source is missing, the refusal
+  shows the lines to add.
+- **The token.** It lives in the environment variable the table names, in the
+  environment the host was started from.
+- **Approval.** `approve` has no default: say whether each plan waits for your
+  `/makina-approve` or is approved in code. The model is told to ask when you
+  did not say.
+
+Only the main chat may call the tool. Every role (developer, reviewer,
+architect, planning and repair roles) is denied it.
+
+For Jira, with request delivery to GitHub, the whole set-up is:
+
+```toml
+[jira]
+site = "https://your-site.atlassian.net"
+email_env = "JIRA_EMAIL"
+token_env = "JIRA_TOKEN"
+
+[github]
+token_env = "GITHUB_TOKEN"
+
+[delivery]
+kind = "pull_request"
+```
+
+Then: "watch project ABC with the label makina, manual approval". The tool
+writes:
+
+```toml
+[source]
+kind = "jira"
+approve = "manual"
+jql = "project = ABC AND labels = makina AND statusCategory != Done"
+```
+
+Every issue the query returns is planned once, so the query should leave out
+what is done. With `started` and `done` set, makina also moves the issue
+through those transitions.
 
 ## Model
 

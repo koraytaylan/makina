@@ -7,6 +7,7 @@ import type { MakinaTool, PluginWorkflows } from "./pluginContract.ts"
 import { implementToolDefinition } from "./pluginImplementTool.ts"
 import { guardedToolResult, withActivity } from "./pluginToolSupport.ts"
 import { validatePlanToolDefinition } from "./pluginValidateTool.ts"
+import { watchToolDefinition } from "./pluginWatchTool.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import type { RepairAgents } from "./repairAgent.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
@@ -24,6 +25,7 @@ function makinaTools(
     planningToolDefinition(api, planning, toolCalling, direct),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
+    watchToolDefinition({ api, log, direct }),
   ]
   tools.push(repairToolDefinition(api, repairs))
   // repair_feedback is admitted only by the /makina-repair spawn, a command the direct host does not register.

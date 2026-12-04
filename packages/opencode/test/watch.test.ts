@@ -9,6 +9,7 @@ import { commitAll } from "@makina/core/gitTree.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { pollUntil, settled } from "@makina/core/test/timing.ts"
+import { watchStatusText } from "@makina/core/watchStatus.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -27,6 +28,7 @@ import {
   startWatch,
   stopWatch,
   WATCH_POLLS,
+  WATCH_SESSION,
   watchRecord,
 } from "./watchHarness.ts"
 
@@ -128,6 +130,31 @@ test("a repeated wait is said once, and a changed reason is said again", async (
     'Makina watch: waiting for a person to approve planning/0002-widget, planned from GitHub item 7 "Add a widget", with /makina-approve; it looks again every 60 s.',
     "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
   ])
+})
+
+test("a status a model reads names a tracker item by its key, and a person's status adds its title", async () => {
+  await repository()
+  const steps: IntakeStep[] = [
+    { kind: "planned", item: ITEM, branch: "planning/0002-widget", plans: [SECOND_SLUG] },
+    { kind: "awaiting-approval", item: ITEM, branch: "planning/0002-widget" },
+  ]
+  const probe = await startWatch({
+    start: () => refusedStart("refused: not this time"),
+    source: () => Promise.resolve(fakeSource()),
+    intake: () => Promise.resolve(steps.shift() ?? { kind: "idle" }),
+  })
+  expect(
+    await pollUntil(() => probe.notices.some((text) => text.includes("to approve")), WATCH_POLLS),
+  ).toBe(true)
+  const waiting = "waiting for a person to approve planning/0002-widget, planned from GitHub item 7"
+  const person = await watchStatusText(root, WATCH_SESSION)
+  expect(person).toContain(
+    `Last: planned GitHub item 7 "Add a widget". Now: ${waiting} "Add a widget", with /makina-approve.`,
+  )
+  const model = await watchStatusText(root, WATCH_SESSION, "model")
+  expect(model).toContain(`Last: planned GitHub item 7. Now: ${waiting}, with /makina-approve.`)
+  expect(model).not.toContain(ITEM.title)
+  await stopWatch(probe)
 })
 
 test("settings that stop parsing make the watch wait, and it carries on once they are fixed", async () => {
