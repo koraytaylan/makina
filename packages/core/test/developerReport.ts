@@ -1,11 +1,15 @@
-/** Scripted implementation reports use the same explicit completion/failure contract as real workers. */
-export function completeReport(summary: string): string {
+/**
+ * Scripted implementation reports use the same explicit completion/failure contract as real workers.
+ * `update` is the worker's optional note for the people who follow the work.
+ */
+export function completeReport(summary: string, update?: string): string {
   return JSON.stringify({
     status: "COMPLETE",
     summary,
     attempted: [summary],
     reason: "",
     failed: [],
+    update,
   })
 }
 

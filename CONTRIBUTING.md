@@ -642,6 +642,18 @@ reviewers must check these manually:
   of the item's plans reads the same quotation after its own prompt
   (`PlanningRun.reference`), never a copy a role wrote. Text the host posts
   on a tracker passes through `postableText`.
+- A role's own words reach a tracker or a forge only where the host posts
+  them: an implementation report's `update`, posted on the plan's item once
+  the task has passed its gates and review and has landed
+  (`packages/core/src/taskUpdate.ts`), and a feedback round's report. They
+  pass through `postedRoleText` (`packages/core/src/intakeText.ts`), which
+  bounds them and lets no name in them notify anyone. No packet tells a role
+  which tracker its work came from or where an update is shown, and no role
+  is given a tool or a token that reaches one.
+- Telling a plan's followers never holds a run back: `planFollowers`
+  (`packages/core/src/planFollowers.ts`) never throws, a comment is tried
+  once, and a task is recorded as told before anything is posted, so a
+  comment may be lost and is never repeated.
 - No line of a text given to GitLab starts with `/`: GitLab runs such a line
   as a quick action with the token's rights. Post a note or a description
   only through `withoutQuickActions` (`packages/core/src/gitlabNotes.ts`).

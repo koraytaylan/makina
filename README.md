@@ -2238,6 +2238,41 @@ feedback round you stop this way is not started again by the watch: it says
 so once and only follows the request, until a round answers it or the
 request is merged or closed. `/makina-implement <plan>` runs the round.
 
+### Progress on the tracker item
+
+A plan that intake planned from a tracker item reports its progress on that
+item, as comments, whichever tracker it is: a Jira ticket, a GitHub issue or a
+GitLab issue. It does so for every run of the plan, started by the watch or by
+`/makina-implement`.
+
+- **A task that landed.** Once a task has passed its gates and its independent
+  review and has landed on the plan branch, the item is told: the plan, how
+  many of its tasks are done, the task's title, and the implementer's own note
+  on what the task now provides.
+- **A delivered plan.** With request delivery, the item is told the pull or
+  merge request's link once it is opened.
+
+These join the comments intake already posts: that the item is planned, why it
+is blocked, and that every plan of it is complete.
+
+The implementer's note is the agent's own. Every implementation report may
+carry an `update`: one to three plain sentences for the people who asked for
+the work. The agent is not told who reads it or where: it does not know
+whether the work came from Jira, GitHub or GitLab, or from no tracker at all,
+and it holds no token. The host keeps the latest update of a task and posts it
+only when the task is accepted, so the item never shows a claim that a gate or
+a review then refused. A report without an update is posted without a note.
+
+- The note is bounded to 600 characters and made one line. Local paths and URL
+  credentials are removed, and no `@name` or `[~name]` in it notifies anyone.
+- A comment that cannot be posted is logged and holds nothing back: the task
+  stays landed and the run goes on.
+- An item is told at most once of a task. An interruption between the landing
+  and the comment loses that comment and never repeats it.
+- A plan that came from no tracker item (`kind = "plans"`, or a plan you
+  wrote with `/makina-plan`) tells nobody; its updates stay in the run's
+  record.
+
 ### Starting the watch by talking
 
 You can tell the main chat what to watch instead of editing the settings file:

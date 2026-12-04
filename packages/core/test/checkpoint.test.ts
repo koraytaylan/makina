@@ -149,6 +149,23 @@ test("concurrent checkpoint snapshots are atomic and ordered", async () => {
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 
+test("a task's update and whether its followers were told persist, and neither is read in another shape", async () => {
+  root = await scratch()
+  const checkpoint = baseCheckpoint(root, { phase: "running" })
+  const task = taskState(checkpoint, "a")
+  task.update = "The command now has a flag."
+  task.followersTold = true
+  await saveCheckpoint(root, checkpoint)
+  expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
+  const file = join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE)
+  const broken = (fields: object) =>
+    JSON.stringify({ ...checkpoint, tasks: { a: { ...task, ...fields } } })
+  await writeFile(file, broken({ update: 1 }))
+  await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
+  await writeFile(file, broken({ followersTold: "yes" }))
+  await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
+})
+
 test("failure history and architect ownership persist, while older task checkpoints remain readable", async () => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root, { phase: "running" })

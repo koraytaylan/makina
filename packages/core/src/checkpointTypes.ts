@@ -126,6 +126,13 @@ export interface TaskCheckpoint {
    */
   toolchainAmendments?: number
   /**
+   * The implementer's latest update for the people who follow the plan's work, kept from its report,
+   * made one printable line and bounded. They are told it once the task lands, never before.
+   */
+  update?: string
+  /** Whether the plan's followers were told that this task landed, so a landing reached again tells them nothing. */
+  followersTold?: boolean
+  /**
    * Task-cumulative, resume-surviving budget of fresh-session restarts used for
    * lost or silent role sessions, reset only by an explicit
    * retry of a failed task; it never consumes the developer retry budget.

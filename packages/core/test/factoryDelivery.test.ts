@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
 import { shortOid } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
+import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
@@ -206,6 +207,27 @@ test(
     expect(pull.title).toBe(`chore: land plan ${DELIVERY_SLUG}`)
     expect(pull.body).toContain(`\n\nTracker item: 7 ${url}\n\n`)
     expect(pull.body.toLowerCase()).not.toMatch(CLOSING_KEYWORD)
+  }),
+)
+
+test(
+  "a delivery tells the item its plan came from where the request is, and tells it once",
+  withDelivery(async (fixture, github) => {
+    const issue = github.addIssue({ title: "Add a flag", labels: ["makina"] })
+    const url = `${github.url}/${REPOSITORY}/issues/${issue}`
+    await takeItem(fixture.root, { source: "github", key: String(issue), url })
+    const config = trackerDelivery(github, 'kind = "github"', 'labels = ["makina"]')
+    const report = await fixture.deliver(config)
+    const request = `${github.url}/${REPOSITORY}/pull/${issue + 1}`
+    expect(report).toContain(`pull request ${request} opened`)
+    const told = `Makina delivered plan ${DELIVERY_SLUG} as the pull request ${request}. It lands on main when that request is merged.`
+    expect(github.comments(issue).map((comment) => comment.body)).toEqual([
+      `${told}\n\n${HOST_COMMENT_MARK}`,
+    ])
+    // The request is open already, so a second delivery updates it and tells nothing again.
+    expect(await fixture.deliver(config)).toContain(`${request} updated`)
+    expect(github.comments(issue)).toHaveLength(1)
+    expect(fixture.logs.join("\n")).not.toContain("was not told")
   }),
 )
 

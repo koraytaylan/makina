@@ -388,6 +388,37 @@ For a source other than `plans`, intake turns one item into approved plans
 5. **Close.** When every plan of the item is complete on the base, close the
    sub-issues it was planned with, comment and mark the item done.
 
+**Progress.** While its plans run, the item is told of their progress
+(`packages/core/src/planFollowers.ts`):
+
+- A role does not know where its work was asked for. An implementation report
+  may carry an `update`, a short note for the people who asked for the work,
+  and the packet that asks for it names no tracker
+  (`packages/core/src/prompts.ts`). So one packet serves every tracker, and no
+  role holds a token or calls a tracker.
+- The host keeps a task's latest update in its checkpoint
+  (`packages/core/src/taskUpdate.ts`) and posts it only once the task has
+  passed its gates and its independent review and has landed. The comment
+  says so, names the plan, how many of its tasks are done and the task's
+  title, and quotes the note as the implementer's own.
+- A delivery tells the item its request's link, once, when it opens the
+  request.
+- The followers of a plan are found from the intake records and the source's
+  settings alone (`planItem`, `workSourceOf`). A plan no item published has
+  none.
+- A comment is tried once. A tracker that cannot be told is logged, and no run
+  waits for it or fails for it. The task is recorded as told before anything
+  is posted, so an interruption loses a comment and never repeats one.
+- A role's words are posted through `postedRoleText`
+  (`packages/core/src/intakeText.ts`): bounded, one line, without local paths
+  or URL credentials, and with a zero-width space after each `@` and inside
+  each `[~`, so no person, group or `@all` is notified. A feedback round's
+  comment posts its architect's report in the same form.
+- GitLab runs a line that starts with `/` as a quick action (`/merge`,
+  `/close`), also through its API and with the token's rights. Every note and
+  description given to GitLab has such a slash escaped
+  (`withoutQuickActions`, `packages/core/src/gitlabNotes.ts`).
+
 An item whose planning is declined or fails is recorded as blocked with the
 cause, and the cause is posted on the item. It is tried again when its title,
 its description or one of its sub-issues changes. An item whose run stops or fails is not blocked: its
@@ -544,9 +575,16 @@ once, not on every poll, and so is every other unchanged answer.
   remembered for the process; a refused one is asked again at every look. The
   check needs the same permission as the search. Data Center refuses such a
   search itself and gets no extra request.
-- A request names the tracker item its plan came from; the tracker is not
-  told the request's link. For Jira, the key in the title is what links
-  them.
+- A request names the tracker item its plan came from, and the item is told
+  the request's link when the request is opened. For Jira, the key in the
+  title is also what links them.
+- Only an implementation report carries an update. Planning, review and
+  repair roles return none; what the item is told of them is the host's own
+  text.
+- An item is told of a landed task once and without a retry. A landing that
+  is adopted after an interruption tells nothing.
+- The updates cannot be switched off for a source. A plan that came from no
+  tracker item tells nobody.
 - Sub-issues are read for GitHub only, one level deep, in the item's own
   repository. A GitLab issue's child items and a Jira ticket's sub-tasks are
   not read.
@@ -574,6 +612,9 @@ once, not on every poll, and so is every other unchanged answer.
    for, the failure of a certificate no trusted authority signed, and the
    settings of a GitHub Enterprise Server, a self-managed GitLab and a Jira
    Data Center.
+7. **Progress on the item.** An implementation report's update, posted on the
+   tracker item once its task has landed, and the request's link posted when
+   a plan is delivered.
 
 ## Constitution changes
 
@@ -598,6 +639,11 @@ once, not on every poll, and so is every other unchanged answer.
   trusted authority signed fails at once and nothing turns the check off; a
   listing's next page is followed only at the origin of its first request; a
   GitHub request asks for a REST API version the reply guards read.
+- Safety: host authority, for progress on a tracker item. A role's words
+  reach a tracker only as an implementation report's update, posted by the
+  host once the task has landed, through `postedRoleText`; no role is told
+  where its work was asked for; a comment that cannot be posted never holds a
+  run back; no line given to GitLab is a quick action.
 - Robust code and shared helpers. Every service request goes through the one
   HTTP client; tokens come only from the named environment variables and never
   reach a record, a log or a role.

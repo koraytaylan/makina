@@ -162,6 +162,20 @@ function postableText(root: string, text: string): string {
   return excerpt(redacted, MAX_INTAKE_CAUSE_CHARACTERS)
 }
 
+/** The start of a name a tracker would notify: `@name` on GitHub and GitLab, `[~name]` on Jira. */
+const MENTION_START = /@(?=\S)|\[(?=~)/gu
+/** A character no tracker shows and none reads as part of a name. */
+const ZERO_WIDTH_SPACE = "\u200B"
+
+/**
+ * A role's own words as the host may post them: `postableText`, and no name in them notifies
+ * anyone. A zero-width space after each `@` and inside each `[~` leaves the text reading the same,
+ * while the tracker no longer takes what follows for a person, a group or everyone.
+ */
+function postedRoleText(root: string, text: string): string {
+  return postableText(root, text).replace(MENTION_START, (start) => `${start}${ZERO_WIDTH_SPACE}`)
+}
+
 /**
  * How a text that a model may read names the item: its source and key, without its title, which
  * is text its tracker's users wrote.
@@ -229,6 +243,7 @@ export {
   MAX_OBJECTIVE_PART_BODY_CHARACTERS,
   MAX_OBJECTIVE_PARTS,
   postableText,
+  postedRoleText,
   quotationRefusal,
   quotedDataLines,
   readyComment,

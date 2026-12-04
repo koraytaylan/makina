@@ -11,7 +11,7 @@ import { DELIVERED_REPORT_PREFIX } from "./factoryDelivery.ts"
 import type { ReviewNote } from "./forge.ts"
 import { shortOid } from "./git.ts"
 import { markedComment } from "./hostComment.ts"
-import { postableText } from "./intakeText.ts"
+import { postedRoleText } from "./intakeText.ts"
 
 /** Longest author name a comment names. */
 const MAX_COMMENT_AUTHOR_CHARACTERS = 60
@@ -66,7 +66,7 @@ function answeredComment(
     [
       pushed,
       `It answers the notes of ${authorList(facts.notes)}.`,
-      `What changed:\n${postableText(root, facts.report)}`,
+      `What changed:\n${postedRoleText(root, facts.report)}`,
     ].join("\n\n"),
   )
 }
@@ -79,7 +79,7 @@ function unansweredComment(
 ): string {
   return markedComment(
     [
-      `Makina could not answer the review feedback in ${roundName(facts)}: ${postableText(root, facts.reason)}`,
+      `Makina could not answer the review feedback in ${roundName(facts)}: ${postedRoleText(root, facts.reason)}`,
       `Nothing was pushed. ${personContinues(slug)}`,
     ].join("\n\n"),
   )

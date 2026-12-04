@@ -218,6 +218,22 @@ test.each([
   expect(parsed && "blocker" in parsed).toBe(false)
 })
 
+test("an update is kept only as text the worker wrote: null and blank spell none, and anything else is no report", () => {
+  const base = JSON.parse(completeReport("Done"))
+  const update = "The command now has a flag."
+  expect(parseDeveloperReport(completeReport("Done", update))).toEqual({ ...base, update })
+  const failed = JSON.parse(failedReport("Blocked", ["Checked baseline"], ["Baseline differs"]))
+  expect(parseDeveloperReport(JSON.stringify({ ...failed, update }))).toEqual({ ...failed, update })
+  for (const absent of [null, "", "  \n"]) {
+    const parsed = parseDeveloperReport(JSON.stringify({ ...base, update: absent }))
+    expect(parsed).toEqual(base)
+    expect(parsed && "update" in parsed).toBe(false)
+  }
+  for (const other of [1, true, ["a note"], { text: "a note" }]) {
+    expect(parseDeveloperReport(JSON.stringify({ ...base, update: other }))).toBeNull()
+  }
+})
+
 test("a null-blocker allowance never admits a plan blocker on completion or an unknown blocker", () => {
   const complete = JSON.parse(completeReport("Done"))
   const failed = JSON.parse(failedReport("Blocked", ["Checked baseline"], ["Baseline differs"]))

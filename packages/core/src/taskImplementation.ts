@@ -13,6 +13,7 @@ import {
   type TaskDriveState,
   taskProgress,
 } from "./taskRunState.ts"
+import { keepTaskUpdate } from "./taskUpdate.ts"
 import {
   classifyWorkerError,
   classifyWorkerReply,
@@ -76,6 +77,7 @@ async function implementationTurn(
   if (reroute) {
     return { progress: await rerouteTask(state, reroute) }
   }
+  keepTaskUpdate(context.tstate, reply)
   return { reply }
 }
 

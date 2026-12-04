@@ -146,6 +146,8 @@ function validTaskCheckpoint(value: unknown): boolean {
     isOptionalString(record.failedWork) &&
     isOptionalString(record.reviewDispute) &&
     isOptionalString(record.disputedWork) &&
+    isOptionalString(record.update) &&
+    (record.followersTold === undefined || typeof record.followersTold === "boolean") &&
     (record.retryFailures === undefined ||
       (Array.isArray(record.retryFailures) &&
         record.retryFailures.every((fingerprint) => typeof fingerprint === "string"))) &&

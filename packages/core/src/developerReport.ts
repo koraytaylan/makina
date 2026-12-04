@@ -97,6 +97,11 @@ interface DeveloperReport {
   failed: string[]
   /** An acceptance contradiction requires plan repair, not another implementation attempt. */
   blocker?: "plan"
+  /**
+   * What the work now provides, in plain words for the people who asked for it. The worker is never
+   * told where they follow the work; the host decides whether and where the update is shown.
+   */
+  update?: string
 }
 
 function stringList(value: unknown): value is string[] {
@@ -120,6 +125,7 @@ function shapedReport(text: string): DeveloperReport | null {
     report.attempted.length === 0 ||
     typeof report.reason !== "string" ||
     !absentOrPlanBlocker(report) ||
+    !absentOrText(report.update) ||
     !stringList(report.failed)
   ) {
     return null
@@ -140,12 +146,12 @@ function parseDeveloperReport(text: string): DeveloperReport | null {
   }
   if (report.status === "FAILED") {
     if (report.reason.trim() !== "" && report.failed.length > 0) {
-      return withoutNullBlocker(report)
+      return withoutAbsentFields(report)
     }
     return null
   }
   if (!namesFailure(report)) {
-    return withoutNullBlocker(report)
+    return withoutAbsentFields(report)
   }
   return null
 }
@@ -161,7 +167,7 @@ function disprovedCompletion(text: string): DeveloperReport | null {
   if (report?.status !== "COMPLETE" || !namesFailure(report)) {
     return null
   }
-  return { ...withoutNullBlocker(report), status: "FAILED" }
+  return { ...withoutAbsentFields(report), status: "FAILED" }
 }
 
 /** JSON null spells an absent optional blocker; only a FAILED report may claim a plan blocker. */
@@ -173,13 +179,25 @@ function absentOrPlanBlocker(report: DeveloperReport): boolean {
   return blocker === "plan" && report.status === "FAILED"
 }
 
-/** Drop an explicit null blocker so the returned report carries only `"plan"` or no key. */
-function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
-  const { blocker, ...fields } = report
+/** JSON null spells an absent optional update; a present one is text, whatever it says. */
+function absentOrText(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string"
+}
+
+/**
+ * Drop an explicit null blocker and a null or blank update, so the returned report carries
+ * `"plan"` or no blocker key, and an update only when the worker wrote one.
+ */
+function withoutAbsentFields(report: DeveloperReport): DeveloperReport {
+  const { blocker, update, ...fields } = report
+  const kept: DeveloperReport = { ...fields }
   if (blocker === "plan") {
-    return { ...fields, blocker }
+    kept.blocker = blocker
   }
-  return fields
+  if (typeof update === "string" && update.trim() !== "") {
+    kept.update = update
+  }
+  return kept
 }
 
 export type { DeveloperReport }
