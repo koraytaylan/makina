@@ -38,7 +38,11 @@
  *   request and set as a push would set them, so a run that pushes there needs no `pushBranch`.
  */
 
-import { AUTHORIZATION_HEADER, USER_AGENT_HEADER } from "../src/externalKeys.ts"
+import {
+  AUTHORIZATION_HEADER,
+  USER_AGENT_HEADER,
+  X_GITHUB_API_VERSION_HEADER,
+} from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import type { GithubConnection } from "../src/githubApi.ts"
 import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
@@ -51,7 +55,7 @@ import {
   type FakeReviewState,
   fakeStore,
 } from "./fakeGithubState.ts"
-import { jsonReply, UNAUTHORIZED } from "./httpServer.ts"
+import { BAD_REQUEST, jsonReply, UNAUTHORIZED } from "./httpServer.ts"
 
 interface FakeGithubOptions {
   /** `owner/name`. */
@@ -62,6 +66,10 @@ interface FakeGithubOptions {
   readonly viewer?: FakePerson
   /** A bare repository whose branches the fake takes as pushed before it answers each request. */
   readonly bareRepository?: string
+  /** The path the API is served under, as a GitHub Enterprise Server's `/api/v3`; default none. */
+  readonly apiPath?: string
+  /** The REST API versions served; a request for another is refused as GitHub refuses it. Default: any. */
+  readonly apiVersions?: readonly string[]
 }
 
 /** One request the fake received. */
@@ -139,6 +147,13 @@ function unauthorized(): Response {
   return jsonReply({ message: "Requires authentication" }, UNAUTHORIZED)
 }
 
+/** GitHub's refusal of an API version it does not serve, in its own words. */
+function unsupportedVersion(asked: string, supported: readonly string[]): Response {
+  const versions = supported.map((version) => `"${version}"`).join(", ")
+  const message = `The version you specified in the "X-GitHub-Api-Version" request header, "${asked}", is not a supported version. The following versions are currently supported: ${versions}.`
+  return jsonReply({ message }, BAD_REQUEST)
+}
+
 async function recorded(request: Request): Promise<FakeRequest> {
   const url = new URL(request.url)
   const text = await request.text()
@@ -187,7 +202,11 @@ async function served(
   if (!authorized || (request.headers.get(USER_AGENT_HEADER) ?? "") === "") {
     return unauthorized()
   }
-  const prefix = `/repos/${options.repository}`
+  const version = request.headers.get(X_GITHUB_API_VERSION_HEADER) ?? ""
+  if (options.apiVersions !== undefined && !options.apiVersions.includes(version)) {
+    return unsupportedVersion(version, options.apiVersions)
+  }
+  const prefix = `${options.apiPath ?? ""}/repos/${options.repository}`
   if (!received.path.startsWith(`${prefix}/`)) {
     return notFound()
   }
@@ -217,7 +236,11 @@ function fakeGithub(options: FakeGithubOptions): Promise<FakeGithub> {
   }
   return Promise.resolve({
     url,
-    connection: { apiUrl: url, repository: options.repository, token: options.token },
+    connection: {
+      apiUrl: `${url}${options.apiPath ?? ""}`,
+      repository: options.repository,
+      token: options.token,
+    },
     requests,
     ...issueControls(store),
     ...pullControls(store),

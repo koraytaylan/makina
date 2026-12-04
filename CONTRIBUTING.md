@@ -584,11 +584,18 @@ reviewers must check these manually:
   host's own service requests may read the variable.
 - A service's base URL must be `https`, or `http` to a loopback host, and a
   redirect is refused, so a token is never sent in clear text or replayed to
-  another host.
+  another host. A listing's next page is followed only at the origin of its
+  first request, for the same reason.
 - A server certificate that no trusted authority signed fails the request at
   once and is never retried. Never add a setting or an option that turns
   certificate checks off: a company's own authority is trusted through the
   runtime's `NODE_EXTRA_CA_CERTS`, which the failure names.
+- A GitHub request asks for a REST API version makina's reply guards read
+  (`GITHUB_API_VERSIONS`, `packages/core/src/types.ts`): by default the newest
+  of github.com's own API and, of every other address, the one a GitHub
+  Enterprise Server serves (`defaultGithubApiVersion`,
+  `packages/core/src/githubApi.ts`). A guard must accept the replies of every
+  listed version, so nothing may depend on a field a newer version removed.
 - Text that comes from a tracker or a forge (an item's title and body, a review
   comment) is untrusted: take an item only through the configured gate, take
   review feedback only from people the forge says may write to the repository,

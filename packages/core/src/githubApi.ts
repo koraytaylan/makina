@@ -21,10 +21,13 @@ import {
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { bearerAuthorization } from "./serviceToken.ts"
+import type { GithubApiVersion } from "./types.ts"
 
 /** One GitHub repository as makina reaches it; `token` is the secret itself and is never logged. */
 interface GithubConnection {
   readonly apiUrl: string
+  /** The REST API version asked for; absent, the one `defaultGithubApiVersion` names for `apiUrl`. */
+  readonly apiVersion?: GithubApiVersion | undefined
   /** `owner/name`. */
   readonly repository: string
   readonly token: string
@@ -59,8 +62,15 @@ interface GithubApi {
 
 /** The service's name in every request and failure. */
 const GITHUB = "GitHub"
-/** The REST API version every request asks for (docs.github.com/en/rest/about-the-rest-api/api-versions). */
-const GITHUB_API_VERSION = "2026-03-10"
+/** The newest REST API version, which github.com serves (docs.github.com/en/rest/about-the-rest-api/api-versions). */
+const GITHUB_API_VERSION: GithubApiVersion = "2026-03-10"
+/**
+ * The version every GitHub Enterprise Server serves: its documentation lists no later one, and a server
+ * asked for a version it does not serve refuses the request with 400.
+ */
+const ENTERPRISE_SERVER_API_VERSION: GithubApiVersion = "2022-11-28"
+/** The host of github.com's own API. */
+const PUBLIC_API_HOST = "api.github.com"
 /** The media type GitHub recommends in `Accept`. */
 const GITHUB_MEDIA_TYPE = "application/vnd.github+json"
 /** The user agent GitHub requires; generic, with no name or contact. */
@@ -91,12 +101,25 @@ function repositoryParts(repository: string): { readonly owner: string; readonly
   return { owner: groups.owner, name: groups.name }
 }
 
+/**
+ * The REST API version asked of the server at `apiUrl` when the settings name none: the newest of
+ * github.com's own API, and of every other address the one a GitHub Enterprise Server serves. The
+ * reply guards read both: the newer version only leaves fields out.
+ */
+function defaultGithubApiVersion(apiUrl: string): GithubApiVersion {
+  if (URL.parse(apiUrl)?.hostname.toLowerCase() === PUBLIC_API_HOST) {
+    return GITHUB_API_VERSION
+  }
+  return ENTERPRISE_SERVER_API_VERSION
+}
+
 /** The headers of every request: the credential, the media type, the API version and the user agent. */
-function githubHeaders(token: string): Readonly<Record<string, string>> {
+function githubHeaders(connection: GithubConnection): Readonly<Record<string, string>> {
   return {
-    [AUTHORIZATION_HEADER]: bearerAuthorization(token),
+    [AUTHORIZATION_HEADER]: bearerAuthorization(connection.token),
     [ACCEPT_HEADER]: GITHUB_MEDIA_TYPE,
-    [X_GITHUB_API_VERSION_HEADER]: GITHUB_API_VERSION,
+    [X_GITHUB_API_VERSION_HEADER]:
+      connection.apiVersion ?? defaultGithubApiVersion(connection.apiUrl),
     [USER_AGENT_HEADER]: GITHUB_USER_AGENT,
   }
 }
@@ -117,7 +140,7 @@ function githubApi(
 ): GithubApi {
   const { owner, name } = repositoryParts(connection.repository)
   const base = `${connection.apiUrl.replace(TRAILING_SLASHES, () => "")}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
-  const headers = githubHeaders(connection.token)
+  const headers = githubHeaders(connection)
   const request = (method: HttpMethod, url: string, signal: AbortSignal | undefined) => {
     const sent: ServiceRequest = { service: GITHUB, method, url, headers }
     if (signal === undefined) {
@@ -249,6 +272,8 @@ function githubKeyNumber(key: string, noun: string): number {
 
 export type { GithubApi, GithubConnection, GithubListing }
 export {
+  defaultGithubApiVersion,
+  ENTERPRISE_SERVER_API_VERSION,
   GITHUB_API_VERSION,
   GITHUB_MEDIA_TYPE,
   GITHUB_USER_AGENT,

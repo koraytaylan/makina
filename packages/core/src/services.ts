@@ -99,7 +99,8 @@ function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url
     }
     const repository = hostedRepository(kind, settings.repository, remoteName, remote)
     const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
-    return githubForge({ apiUrl: settings.apiUrl, repository, token }, limits)
+    const { apiUrl, apiVersion } = settings
+    return githubForge({ apiUrl, apiVersion, repository, token }, limits)
   }
   const settings = config.gitlab
   if (settings === undefined) {
@@ -158,9 +159,16 @@ async function sourceRepository(
   return remote.path
 }
 
-/** Whether `host` is the service's public host or the host its configured API is served from. */
+/** The subdomain a GitHub that is not github.com may serve its API from: `api.<host>`, as github.com does. */
+const API_SUBDOMAIN = "api."
+
+/**
+ * Whether `host` is the service's public host or the host its configured API is served from: the
+ * same host, as a server a company hosts has, or its `api.` subdomain.
+ */
 function onService(kind: ForgeKind, host: string, apiUrl: string): boolean {
-  return forgeOfHost(host) === kind || URL.parse(apiUrl)?.hostname.toLowerCase() === host
+  const apiHost = URL.parse(apiUrl)?.hostname.toLowerCase()
+  return forgeOfHost(host) === kind || apiHost === host || apiHost === `${API_SUBDOMAIN}${host}`
 }
 
 function jiraWorkSource(
@@ -194,10 +202,10 @@ async function issueWorkSource(
     if (settings === undefined) {
       throw missingSourceTable(source.kind)
     }
-    const { apiUrl, repository: named } = settings
+    const { apiUrl, apiVersion, repository: named } = settings
     const repository = await sourceRepository(inputs, source.kind, { apiUrl, named })
     const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
-    return githubSource({ apiUrl, repository, token }, source, limits)
+    return githubSource({ apiUrl, apiVersion, repository, token }, source, limits)
   }
   const settings = config.gitlab
   if (settings === undefined) {

@@ -38,7 +38,7 @@ import {
   jiraError,
   PARSE_PATH,
 } from "./fakeJiraRoutes.ts"
-import { UNAUTHORIZED } from "./httpServer.ts"
+import { NOT_FOUND, UNAUTHORIZED } from "./httpServer.ts"
 
 /** An issue as a test adds it; `status` defaults to "To Do" and `created` to the time it was added. */
 interface FakeJiraIssueInput {
@@ -57,13 +57,15 @@ interface FakeJiraOptions {
   readonly token: string
   /** Most issues on one page, below the requested `maxResults` when smaller, so paging is exercised. */
   readonly pageSize?: number
+  /** The path the site is served under, as many a Jira Data Center is (`/jira`); default none. */
+  readonly contextPath?: string
 }
 
 /** A reply the test gives in the fake's place, or undefined to let the fake answer. */
 type FakeJiraOverride = (request: FakeJiraRequest) => Response | undefined
 
 interface FakeJira {
-  /** The site's address: `http://127.0.0.1:<port>`, no trailing slash. */
+  /** The site's address: `http://127.0.0.1:<port>` and its context path, no trailing slash. */
   readonly url: string
   readonly deployment: JiraDeployment
   /** The connection the Jira work source reaches this fake with, its credential included. */
@@ -98,16 +100,21 @@ function expectedAuthorization(options: FakeJiraOptions): string {
   return basicAuthorization(options.email ?? "", options.token)
 }
 
-async function receivedRequest(request: Request): Promise<FakeJiraRequest> {
+/** The request as the fake's routes read it: its path without the site's context path. */
+async function receivedRequest(request: Request, contextPath: string): Promise<FakeJiraRequest> {
   const url = new URL(request.url)
   const text = await request.text()
   let body: unknown
   if (text !== "") {
     body = JSON.parse(text)
   }
+  let path = url.pathname
+  if (path.startsWith(`${contextPath}/`)) {
+    path = path.slice(contextPath.length)
+  }
   return {
     method: request.method,
-    path: url.pathname,
+    path,
     query: url.searchParams,
     body,
     headers: new Headers(request.headers),
@@ -146,21 +153,25 @@ function fakeJira(options: FakeJiraOptions): Promise<FakeJira> {
   }
   const requests: FakeJiraRequest[] = []
   const authorization = expectedAuthorization(options)
+  const contextPath = options.contextPath ?? ""
   let override: FakeJiraOverride | undefined
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (raw) => {
       // The body is read here, before any reply, so it is recorded whole whatever the answer.
-      const request = await receivedRequest(raw)
+      const request = await receivedRequest(raw, contextPath)
       requests.push(request)
+      if (!new URL(raw.url).pathname.startsWith(`${contextPath}/`)) {
+        return jiraError(`the fake Jira serves nothing outside ${contextPath}`, NOT_FOUND)
+      }
       if (request.headers.get("authorization") !== authorization) {
         return jiraError(UNAUTHENTICATED, UNAUTHORIZED)
       }
       return override?.(request) ?? fakeJiraReply(state, request)
     },
   })
-  const url = `http://127.0.0.1:${server.port}`
+  const url = `http://127.0.0.1:${server.port}${contextPath}`
   return Promise.resolve({
     url,
     deployment: options.deployment,

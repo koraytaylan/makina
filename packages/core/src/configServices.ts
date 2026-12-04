@@ -1,6 +1,8 @@
 import { environmentName, refuseUnknownKeys, serviceUrl, tableValue } from "./configTable.ts"
 import {
   type FactoryConfig,
+  GITHUB_API_VERSIONS,
+  type GithubApiVersion,
   type GithubSettings,
   type GitlabSettings,
   JIRA_DEPLOYMENTS,
@@ -8,7 +10,7 @@ import {
 } from "./types.ts"
 
 /** The keys each service table takes, in the order the refusal lists them. */
-const GITHUB_KEYS = ["token_env", "api_url", "repository"] as const
+const GITHUB_KEYS = ["token_env", "api_url", "api_version", "repository"] as const
 const GITLAB_KEYS = ["token_env", "api_url", "project"] as const
 const JIRA_KEYS = ["site", "deployment", "email_env", "token_env"] as const
 
@@ -50,6 +52,10 @@ function parseGithub(value: unknown): GithubSettings | undefined {
     tokenEnv: environmentName(table.token_env, "github.token_env", "token"),
     apiUrl: serviceUrl(table.api_url, "github.api_url", DEFAULT_GITHUB_API_URL),
   }
+  const apiVersion = githubApiVersion(table.api_version)
+  if (apiVersion !== undefined) {
+    settings.apiVersion = apiVersion
+  }
   if (table.repository !== undefined) {
     settings.repository = shapedPath(
       table.repository,
@@ -58,6 +64,22 @@ function parseGithub(value: unknown): GithubSettings | undefined {
     )
   }
   return settings
+}
+
+/**
+ * The REST API version the file names, or undefined when it names none and the server's own default
+ * applies (`defaultGithubApiVersion`). Only a version whose replies makina reads is accepted.
+ */
+function githubApiVersion(value: unknown): GithubApiVersion | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  const version = GITHUB_API_VERSIONS.find((candidate) => candidate === value)
+  if (version === undefined) {
+    const known = GITHUB_API_VERSIONS.map((candidate) => `'${candidate}'`).join(" or ")
+    throw new Error(`factory.toml: github.api_version must be ${known}`)
+  }
+  return version
 }
 
 function parseGitlab(value: unknown): GitlabSettings | undefined {
@@ -92,7 +114,7 @@ function parseJira(value: unknown): JiraSettings | undefined {
     deployment,
     tokenEnv: environmentName(table.token_env, "jira.token_env", "token"),
   }
-  const emailEnv = jiraEmailEnv(table.email_env, deployment)
+  const emailEnv = jiraEmailEnv(table.email_env, deployment, table.deployment !== undefined)
   if (emailEnv !== undefined) {
     settings.emailEnv = emailEnv
   }
@@ -112,9 +134,14 @@ function jiraDeployment(value: unknown): JiraSettings["deployment"] {
 
 /**
  * The variable that holds the account's email: Jira Cloud signs in with it and the token, and Data
- * Center takes the token alone, so a name given there would be silently ignored and is refused.
+ * Center takes the token alone, so a name given there would be silently ignored and is refused. A
+ * table that names no deployment is Cloud's, so its refusal says what a site a company hosts takes.
  */
-function jiraEmailEnv(value: unknown, deployment: JiraSettings["deployment"]): string | undefined {
+function jiraEmailEnv(
+  value: unknown,
+  deployment: JiraSettings["deployment"],
+  named: boolean,
+): string | undefined {
   if (deployment === "datacenter") {
     if (value !== undefined) {
       throw new Error(
@@ -122,6 +149,11 @@ function jiraEmailEnv(value: unknown, deployment: JiraSettings["deployment"]): s
       )
     }
     return undefined
+  }
+  if (value === undefined && !named) {
+    throw new Error(
+      "factory.toml: jira.email_env is required when jira.deployment is 'cloud', which it is when not set; a Jira Data Center site, which you host yourself, takes jira.deployment = 'datacenter' and its personal access token alone",
+    )
   }
   if (value === undefined) {
     throw new Error("factory.toml: jira.email_env is required when jira.deployment is 'cloud'")

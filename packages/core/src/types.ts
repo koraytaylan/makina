@@ -230,10 +230,19 @@ export type ForgeKind = (typeof FORGE_KINDS)[number]
 export const JIRA_DEPLOYMENTS = Object.freeze(["cloud", "datacenter"] as const)
 export type JiraDeployment = (typeof JIRA_DEPLOYMENTS)[number]
 
+/**
+ * The GitHub REST API versions makina's reply guards read, oldest first. A GitHub Enterprise Server
+ * serves the older one alone; github.com serves both.
+ */
+export const GITHUB_API_VERSIONS = Object.freeze(["2022-11-28", "2026-03-10"] as const)
+export type GithubApiVersion = (typeof GITHUB_API_VERSIONS)[number]
+
 /** How makina reaches GitHub; the token is the value of the environment variable `tokenEnv` names. */
 export interface GithubSettings {
   tokenEnv: string
   apiUrl: string
+  /** The REST API version every request asks for; absent, the one the server at `apiUrl` is known to serve. */
+  apiVersion?: GithubApiVersion
   repository?: string
 }
 

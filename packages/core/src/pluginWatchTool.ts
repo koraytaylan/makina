@@ -13,7 +13,12 @@ import {
   readFactoryConfig,
   writeFactoryConfigText,
 } from "./config.ts"
-import { editedSource, missingServiceTable, type ServiceKind } from "./configSourceEdit.ts"
+import {
+  editedSource,
+  missingServiceTable,
+  type ServiceKind,
+  serviceTableExample,
+} from "./configSourceEdit.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { asRefusal, errorMessage, refusalOf } from "./errorMessage.ts"
 import { watchIsLive } from "./modeControl.ts"
@@ -42,18 +47,6 @@ interface WatchToolDependencies {
   readonly api: SessionApi
   readonly log: Log
   readonly direct: Pick<DirectWorkflows, "watch">
-}
-
-/** The table each service needs, as an example a person completes with their own values. */
-const SERVICE_TABLE_EXAMPLES: Readonly<Record<ServiceKind, readonly string[]>> = {
-  jira: [
-    "[jira]",
-    'site = "https://your-site.atlassian.net"',
-    'email_env = "JIRA_EMAIL"',
-    'token_env = "JIRA_TOKEN"',
-  ],
-  github: ["[github]", 'token_env = "GITHUB_TOKEN"'],
-  gitlab: ["[gitlab]", 'token_env = "GITLAB_TOKEN"'],
 }
 
 const TEXT = { type: "string" } as const
@@ -136,7 +129,7 @@ interface ProposedSettings {
 
 /** Why a source of `kind` cannot be set here, with the table a person adds. */
 function serviceTableRefusal(kind: ServiceKind): string {
-  const example = SERVICE_TABLE_EXAMPLES[kind].join("\n")
+  const example = serviceTableExample(kind)
   return refusalOf(
     `a ${kind} source needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent. A person adds it, with their own values and with the variables it names set where the host starts, for example:\n${example}`,
   )

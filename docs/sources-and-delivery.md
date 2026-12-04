@@ -84,19 +84,20 @@ in these tables are refused.
 ```toml
 [github]
 token_env = "GITHUB_TOKEN"            # required when GitHub is used
-api_url = "https://api.github.com"    # default; GitHub Enterprise: https://host/api/v3
+api_url = "https://api.github.com"    # default; GitHub Enterprise Server: https://host/api/v3
+api_version = "2026-03-10"            # default for api.github.com; "2022-11-28" for any other address
 repository = "owner/name"             # default: read from the remote's URL
 
 [gitlab]
 token_env = "GITLAB_TOKEN"
-api_url = "https://gitlab.com/api/v4" # default
+api_url = "https://gitlab.com/api/v4" # default; a GitLab you host: https://host/api/v4
 project = "group/subgroup/name"       # default: read from the remote's URL
 
 [jira]
-site = "https://example.atlassian.net"
-deployment = "cloud"                  # "cloud" or "datacenter"
+site = "https://example.atlassian.net" # Data Center: its own address, with its context path if any
+deployment = "cloud"                  # "cloud", or "datacenter" for a Jira you host
 email_env = "JIRA_EMAIL"              # cloud only
-token_env = "JIRA_API_TOKEN"
+token_env = "JIRA_API_TOKEN"          # datacenter: a personal access token
 
 [source]
 kind = "github"                       # "plans" (default), "github", "gitlab" or "jira"
@@ -111,7 +112,7 @@ done = "Done"                         # jira, optional: transition applied when 
 
 [delivery]
 kind = "pull_request"                 # "local" (default) or "pull_request"
-forge = "github"                      # "github" or "gitlab"; default: read from the remote's host
+forge = "github"                      # "github" or "gitlab"; default: read from a github.com or gitlab.com remote
 remote = "origin"                     # default
 draft = false                         # default
 
@@ -121,6 +122,34 @@ poll_seconds = 60                     # default; 15 to 3600
 
 An `api_url` or `site` must be `https`, except for a loopback host, so a token
 is never sent in clear text over a network.
+
+**Servers a company hosts.** A GitHub Enterprise Server, a self-managed GitLab
+and a Jira Data Center are reached through the same adapters, at the address
+the settings name:
+
+- A GitHub request names the REST API version it asks for, and a server asked
+  for one it does not serve refuses the request with `400`. An Enterprise
+  Server serves `2022-11-28` and lags github.com, which serves `2026-03-10`
+  too. So the default is by address (`defaultGithubApiVersion`,
+  `packages/core/src/githubApi.ts`): the newer version of
+  `https://api.github.com`, the older one of every other address.
+  `github.api_version` takes either, and no other, because the reply guards
+  are written against these two. The newer version only leaves fields out
+  (`merge_commit_sha` among them), and nothing depends on a field it removed.
+- Jira Data Center signs in with a personal access token as a bearer
+  credential and is searched by offset; a site's context path stays in every
+  request and in every item's link.
+- The forge of a remote is read from its host only for github.com and
+  gitlab.com; any other host needs `delivery.forge`. A source's repository is
+  read from the remote when the remote's host is the host of `api_url`, or
+  that host without its leading `api.`.
+- A certificate that no authority the process trusts has signed fails the
+  request at once with the kind `certificate`. It is not retried, and the
+  failure names `NODE_EXTRA_CA_CERTS`, the variable the runtime reads further
+  authorities from when the host starts: by default the runtime trusts the
+  authorities it ships with and does not read the operating system's. No
+  setting turns certificate checks off. The runtime also reads `HTTPS_PROXY`
+  and `NO_PROXY`.
 
 **Selection.** A GitHub or GitLab source takes the open issues that meet every
 condition set: each of `labels`, the `assignee`, the `milestone` and the
@@ -152,7 +181,10 @@ One bounded HTTP client serves all three services
   page cap. Each is a named constant.
 - `429`, `502`, `503` and `504` and network faults are retried a bounded number
   of times with a doubling delay; a `Retry-After` is honored up to a cap.
-- Redirects are refused, so a token is never replayed to another host.
+- Redirects are refused, so a token is never replayed to another host. For
+  the same reason a listing's next page is followed only at the origin its
+  first page was asked at; a refusal names both origins, since a server
+  reached at another address than the one it names itself answers this way.
 - A failure is an `HttpRequestError` that names the service, the method, the
   path and the status, with a bounded excerpt of the service's own message.
   It never holds a header, a query string or a token.
@@ -500,6 +532,12 @@ once, not on every poll, and so is every other unchanged answer.
   the tracker and waiting for a reply is a later step.
 - Jira descriptions are read as plain text; attachments and linked issues are
   not read.
+- Jira Data Center takes a personal access token only; a user name with a
+  password is not supported.
+- A GitHub server is asked for one of two REST API versions, `2022-11-28` and
+  `2026-03-10`. A server that serves neither is not supported.
+- Plain `http` is refused for every host but the machine itself, also inside a
+  company's own network.
 - A Jira Cloud query is checked by Jira's own strict parse before it is
   searched (`packages/core/src/jiraQuery.ts`), since Cloud's search answers an
   unknown field or project with an empty list. An accepted query is
@@ -532,6 +570,10 @@ once, not on every poll, and so is every other unchanged answer.
    as a work source, and the plan filter of the `plans` source.
 5. **Sub-issues.** A GitHub issue's sub-issues read, planned and closed with
    it, and the item's quotation shown to every role that plans it.
+6. **Servers a company hosts.** The REST API version a GitHub server is asked
+   for, the failure of a certificate no trusted authority signed, and the
+   settings of a GitHub Enterprise Server, a self-managed GitLab and a Jira
+   Data Center.
 
 ## Constitution changes
 
@@ -552,6 +594,10 @@ once, not on every poll, and so is every other unchanged answer.
 - Safety: runs, stops and resume, for a run in review. It keeps no checkout:
   the checkout is removed once the request holds the work, and only when that
   loses nothing.
+- Safety: host authority, for servers a company hosts. A certificate no
+  trusted authority signed fails at once and nothing turns the check off; a
+  listing's next page is followed only at the origin of its first request; a
+  GitHub request asks for a REST API version the reply guards read.
 - Robust code and shared helpers. Every service request goes through the one
   HTTP client; tokens come only from the named environment variables and never
   reach a record, a log or a role.

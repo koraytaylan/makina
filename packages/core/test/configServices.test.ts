@@ -25,7 +25,7 @@ test("a file with no service tables has none", () => {
   expect(config.jira).toBeUndefined()
 })
 
-test("[github] defaults its API URL and takes an optional repository", () => {
+test("[github] defaults its API URL and takes an optional API version and repository", () => {
   expect(parsedLines(...GITHUB).github).toEqual({
     tokenEnv: "GITHUB_TOKEN",
     apiUrl: "https://api.github.com",
@@ -33,19 +33,30 @@ test("[github] defaults its API URL and takes an optional repository", () => {
   const config = parsedLines(
     ...GITHUB,
     'api_url = "https://ghe.example.com/api/v3/"',
+    'api_version = "2022-11-28"',
     'repository = "acme/widgets"',
   )
   expect(config.github).toEqual({
     tokenEnv: "GITHUB_TOKEN",
     apiUrl: "https://ghe.example.com/api/v3",
+    apiVersion: "2022-11-28",
     repository: "acme/widgets",
   })
+  expect(parsedLines(...GITHUB, 'api_version = "2026-03-10"').github?.apiVersion).toBe("2026-03-10")
+})
+
+test("[github] refuses an API version whose replies makina does not read", () => {
+  for (const value of ['"2030-01-01"', '"latest"', '""', "20221128"]) {
+    expect(refusal(...GITHUB, `api_version = ${value}`)).toBe(
+      "factory.toml: github.api_version must be '2022-11-28' or '2026-03-10'",
+    )
+  }
 })
 
 test("[github] refuses a missing or misspelt key, naming the keys the table takes", () => {
   expect(refusal("[github]")).toBe("factory.toml: github.token_env is required")
   expect(refusal(...GITHUB, 'tokn_env = "X"')).toBe(
-    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, api_url, repository",
+    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, api_url, api_version, repository",
   )
   expect(refusal('github = "x"')).toBe("factory.toml: github must be a table")
 })
@@ -120,7 +131,11 @@ test("[jira] on Cloud needs the email variable and defaults to Cloud", () => {
     emailEnv: "JIRA_EMAIL",
     tokenEnv: "JIRA_API_TOKEN",
   })
-  expect(refusal("[jira]", 'site = "https://example.atlassian.net"', 'token_env = "T"')).toBe(
+  expect(refusal("[jira]", 'site = "https://jira.example.com"', 'token_env = "T"')).toBe(
+    "factory.toml: jira.email_env is required when jira.deployment is 'cloud', which it is when not set; a Jira Data Center site, which you host yourself, takes jira.deployment = 'datacenter' and its personal access token alone",
+  )
+  const named = ["[jira]", 'site = "https://example.atlassian.net"', 'deployment = "cloud"']
+  expect(refusal(...named, 'token_env = "T"')).toBe(
     "factory.toml: jira.email_env is required when jira.deployment is 'cloud'",
   )
 })

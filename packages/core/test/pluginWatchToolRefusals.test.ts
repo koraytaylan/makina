@@ -27,12 +27,27 @@ beforeEach(async () => {
 })
 
 test.each([
-  ["jira", JIRA_SOURCE, 'site = "https://your-site.atlassian.net"'],
-  ["github", { kind: "github", approve: "manual" }, 'token_env = "GITHUB_TOKEN"'],
-  ["gitlab", { kind: "gitlab", approve: "manual" }, 'token_env = "GITLAB_TOKEN"'],
+  [
+    "jira",
+    JIRA_SOURCE,
+    'site = "https://your-site.atlassian.net"',
+    'or, for a Jira Data Center site, which a company hosts itself:\n[jira]\nsite = "https://jira.your-company.example"\ndeployment = "datacenter"\ntoken_env = "JIRA_TOKEN"',
+  ],
+  [
+    "github",
+    { kind: "github", approve: "manual" },
+    'token_env = "GITHUB_TOKEN"',
+    'api_url = "https://github.your-company.example/api/v3"',
+  ],
+  [
+    "gitlab",
+    { kind: "gitlab", approve: "manual" },
+    'token_env = "GITLAB_TOKEN"',
+    'api_url = "https://gitlab.your-company.example/api/v4"',
+  ],
 ] as const)(
-  "a %s source without its service table is refused with the table a person adds, and no file is made",
-  async (kind, source, line) => {
+  "a %s source without its service table is refused with the table a person adds, hosted or their own, and no file is made",
+  async (kind, source, line, selfHosted) => {
     const { call, requests } = watchTool(root)
     const result = await call({ action: "start", source })
     expect(result.failed).toBe(true)
@@ -41,6 +56,7 @@ test.each([
     )
     expect(result.value.error).toContain(`[${kind}]\n`)
     expect(result.value.error).toContain(line)
+    expect(result.value.error).toEndWith(selfHosted)
     expect(await savedSettings(root)).toBeUndefined()
     expect(requests).toEqual([])
   },

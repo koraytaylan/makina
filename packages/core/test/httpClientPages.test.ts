@@ -123,8 +123,8 @@ test("servicePages refuses a next page at another origin, so the credential neve
         "cross-origin listing",
       )
       expect(error).toMatchObject({ kind: "insecure" })
-      expect((error as Error).message).toStartWith(
-        "refused: GitHub named a next page of GET /items",
+      expect((error as Error).message).toBe(
+        `refused: GitHub named a next page of GET /items at another address (https://elsewhere.example.test) than the one it was asked at (http://127.0.0.1:${service.port}); the credential is never sent there. When that address is the service's own, name it in the service's settings`,
       )
       expect(service.requests).toHaveLength(1)
     },

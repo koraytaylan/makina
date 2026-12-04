@@ -161,9 +161,10 @@ function checkedFollowing(
     throw new HttpRequestError(first.service, "malformed", message)
   }
   const target = URL.parse(following.url)
-  if (target !== null && target.origin !== new URL(first.url).origin) {
+  const { origin } = new URL(first.url)
+  if (target !== null && target.origin !== origin) {
     const message = asRefusal(
-      `${first.service} named a next page of ${namedRequest(label)} at another address; the credential is never sent there`,
+      `${first.service} named a next page of ${namedRequest(label)} at another address (${target.origin}) than the one it was asked at (${origin}); the credential is never sent there. When that address is the service's own, name it in the service's settings`,
     )
     throw new HttpRequestError(first.service, "insecure", message)
   }

@@ -1472,15 +1472,16 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `models.architect` | main chat's model | subagent model for task consultations, takeover and repair architects |
 | `[github]` | absent | how makina reaches GitHub; needed by a GitHub source or GitHub delivery |
 | `github.token_env` | required | the upper-case name of the environment variable that holds the token (never the token itself) |
-| `github.api_url` | `"https://api.github.com"` | the API's address; for GitHub Enterprise, `https://host/api/v3`; stored without a trailing slash |
+| `github.api_url` | `"https://api.github.com"` | the API's address; for a GitHub Enterprise Server, `https://host/api/v3`; stored without a trailing slash |
+| `github.api_version` | `"2026-03-10"` for `https://api.github.com`, `"2022-11-28"` for any other address | the REST API version every request asks for: `2022-11-28` or `2026-03-10`. A GitHub Enterprise Server serves `2022-11-28`; set this only when yours serves the newer one too (see [Services you host yourself](#services-you-host-yourself)) |
 | `github.repository` | read from the remote | `owner/name` |
 | `[gitlab]` | absent | how makina reaches GitLab; needed by GitLab delivery |
 | `gitlab.token_env` | required | the upper-case name of the environment variable that holds the token (never the token itself) |
-| `gitlab.api_url` | `"https://gitlab.com/api/v4"` | the API's address; stored without a trailing slash |
+| `gitlab.api_url` | `"https://gitlab.com/api/v4"` | the API's address; for a GitLab you host, `https://host/api/v4`; stored without a trailing slash |
 | `gitlab.project` | read from the remote | the project's path, two or more names such as `group/subgroup/name` |
 | `[jira]` | absent | how makina reaches Jira; needed by a Jira source |
-| `jira.site` | required | the site's address, such as `https://example.atlassian.net`; stored without a trailing slash |
-| `jira.deployment` | `"cloud"` | `cloud` or `datacenter` |
+| `jira.site` | required | the site's address, such as `https://example.atlassian.net`, or a Jira Data Center's with its context path if it has one, such as `https://host/jira`; stored without a trailing slash |
+| `jira.deployment` | `"cloud"` | `cloud`, or `datacenter` for a Jira Data Center, which you host yourself and which signs in with a personal access token alone |
 | `jira.email_env` | required on `cloud`, refused on `datacenter` | the upper-case name of the environment variable that holds the account's email address |
 | `jira.token_env` | required | the upper-case name of the environment variable that holds the API token (never the token itself) |
 | `[source]` | absent (the plan records themselves) | where objectives come from when not from the chat |
@@ -1494,7 +1495,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `source.started`, `source.done` | absent | `jira` only: the names of the transitions applied when work starts and when it lands; not empty |
 | `[delivery]` | absent (a local landing) | how a finished plan is delivered |
 | `delivery.kind` | required in the table | `local` (the default, spelt out) or `pull_request` |
-| `delivery.forge` | read from the remote's host | `pull_request` only: `github` or `gitlab`; the matching service table must exist, and when no forge is named at least one of `[github]` and `[gitlab]` must |
+| `delivery.forge` | read from the remote's host, for github.com and gitlab.com | `pull_request` only: `github` or `gitlab`, required when the remote is on a server you host; the matching service table must exist, and when no forge is named at least one of `[github]` and `[gitlab]` must |
 | `delivery.remote` | `"origin"` | `pull_request` only: the Git remote the request's branch goes to; not empty, no whitespace, not starting with `-` |
 | `delivery.draft` | `false` | `pull_request` only: open the request as a draft |
 | `watch.poll_seconds` | `60` | seconds continuous mode waits between looks when it has nothing to do; `15` to `3600` |
@@ -1594,6 +1595,66 @@ gates remain host work.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
 Subagents are never spawned model-less.
+
+### Services you host yourself
+
+GitHub, GitLab and Jira work the same on a server your company hosts: a GitHub
+Enterprise Server, a self-managed GitLab and a Jira Data Center. Each table
+takes the server's address, and delivery takes the forge's name, because a
+remote's host tells the forge only for github.com and gitlab.com:
+
+```toml
+[github]
+token_env = "GITHUB_TOKEN"
+api_url = "https://github.your-company.example/api/v3"
+
+[gitlab]
+token_env = "GITLAB_TOKEN"
+api_url = "https://gitlab.your-company.example/api/v4"
+
+[jira]
+site = "https://jira.your-company.example"
+deployment = "datacenter"
+token_env = "JIRA_TOKEN"
+
+[delivery]
+kind = "pull_request"
+forge = "github"
+```
+
+- **GitHub Enterprise Server.** `api_url` ends in `/api/v3`. Every request
+  names the REST API version it wants, and a server asked for one it does not
+  serve refuses the request with `400`. So makina asks `https://api.github.com`
+  for `2026-03-10` and every other address for `2022-11-28`, the version every
+  Enterprise Server serves. `github.api_version` names the other one when your
+  server serves it; the refusal's own message lists the versions it serves.
+  Sub-issues are read when the server has them.
+- **GitLab.** `api_url` ends in `/api/v4`, after the path GitLab is served
+  under when it has one. Name the address GitLab uses for itself (its external
+  URL). A listing's next page is followed only at the address its first page
+  was asked at, so the token never reaches another host; a refusal for that
+  reason names both addresses.
+- **Jira Data Center.** `deployment = "datacenter"` sends a personal access
+  token (Jira 8.14 or later) as a bearer credential, and `email_env` is
+  refused. A user name with a password is not supported. `site` keeps a
+  context path, and so does every item's link.
+- **The repository.** It is read from the remote when the remote's host is
+  the host of `api_url`, or that host without its leading `api.`. Otherwise
+  set `github.repository` or `gitlab.project`.
+- **Certificates.** An address must be `https`. By default the host trusts
+  the certificate authorities it ships with and does not read your operating
+  system's, so a server with a certificate from your company's own authority
+  is refused even when your browser reaches it. It is trusted once
+  `NODE_EXTRA_CA_CERTS` names that authority's certificate file (PEM) in the
+  shell that starts the host. Without it the request fails at once, is not
+  retried, and the failure names the variable. makina has no setting that
+  switches certificate checks off.
+- **Proxies.** `HTTPS_PROXY` and `NO_PROXY`, set where the host starts, apply
+  to these requests.
+- **Git.** The push and the fetches of request delivery are Git's own. They
+  use the remote's URL with the credentials, the certificate authorities and
+  the proxy your Git already has (a credential helper, ssh keys,
+  `http.sslCAInfo`). A token in these settings authorizes API calls only.
 
 ### Verification ownership
 
@@ -2250,6 +2311,11 @@ jql = "project = ABC AND labels = makina AND statusCategory != Done"
 Every issue the query returns is planned once, so the query should leave out
 what is done. With `started` and `done` set, makina also moves the issue
 through those transitions.
+
+For a Jira Data Center, a GitHub Enterprise Server or a GitLab you host, the
+tables differ only in what
+[Services you host yourself](#services-you-host-yourself) shows, and the
+refusal for a missing table shows those lines too.
 
 ## Model
 

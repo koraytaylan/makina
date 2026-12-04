@@ -197,6 +197,41 @@ function missingServiceTable(text: string, input: unknown): ServiceKind | undefi
   return kind
 }
 
+/**
+ * The table each service needs, as an example a person completes with their own values: the hosted
+ * service's first, then what a server a company hosts itself takes.
+ */
+const SERVICE_TABLE_EXAMPLES: Readonly<Record<ServiceKind, readonly string[]>> = {
+  jira: [
+    "[jira]",
+    'site = "https://your-site.atlassian.net"',
+    'email_env = "JIRA_EMAIL"',
+    'token_env = "JIRA_TOKEN"',
+    "or, for a Jira Data Center site, which a company hosts itself:",
+    "[jira]",
+    'site = "https://jira.your-company.example"',
+    'deployment = "datacenter"',
+    'token_env = "JIRA_TOKEN"',
+  ],
+  github: [
+    "[github]",
+    'token_env = "GITHUB_TOKEN"',
+    "and, only for a GitHub Enterprise Server, its API's address:",
+    'api_url = "https://github.your-company.example/api/v3"',
+  ],
+  gitlab: [
+    "[gitlab]",
+    'token_env = "GITLAB_TOKEN"',
+    "and, only for a GitLab a company hosts itself, its API's address:",
+    'api_url = "https://gitlab.your-company.example/api/v4"',
+  ],
+}
+
+/** The lines of the table `kind` needs, for a refusal that tells a person what to add. */
+function serviceTableExample(kind: ServiceKind): string {
+  return SERVICE_TABLE_EXAMPLES[kind].join("\n")
+}
+
 export type { ServiceKind, SourceTable }
 export {
   editedSource,
@@ -204,4 +239,5 @@ export {
   MAX_SOURCE_TEXT_CHARACTERS,
   missingServiceTable,
   SOURCE_KEYS,
+  serviceTableExample,
 }
