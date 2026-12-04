@@ -116,6 +116,19 @@ function parseNote(value: unknown, subject: string): GitlabNote | undefined {
   return { id, authorId: author.id, author: author.username, at, body, unresolved, ...place }
 }
 
+/** The id of the note GitLab answered a post with, as the feedback names that note. */
+function postedNoteId(reply: unknown, subject: string): string {
+  if (!(isPlainRecord(reply) && isPositiveSafeInteger(reply.id))) {
+    throw replyFailure(subject, "without the note's id")
+  }
+  return noteName(reply.id)
+}
+
+/** The id by which the feedback names the note GitLab numbers `id`. */
+function noteName(id: number): string {
+  return String(id)
+}
+
 /** The start of a line GitLab reads as a quick action: a slash, after spaces or tabs at most. */
 const QUICK_ACTION_START = /^(?<indent>[ \t]*)\//gmu
 
@@ -141,4 +154,4 @@ function parseDiscussions(entries: readonly unknown[], subject: string): GitlabD
 }
 
 export type { GitlabDiscussion, GitlabNote }
-export { parseDiscussions, utcTimestamp, withoutQuickActions }
+export { noteName, parseDiscussions, postedNoteId, utcTimestamp, withoutQuickActions }

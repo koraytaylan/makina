@@ -235,7 +235,7 @@ bunx --no-install tsc --noEmit
   and `packages/core/src/serviceUrl.ts`), `packages/core/src/services.ts`,
   `packages/core/src/gitRemote.ts` (with
   `packages/core/src/remoteRepository.ts`),
-  `packages/core/src/serviceSecrets.ts`, `packages/core/src/hostComment.ts`, and
+  `packages/core/src/serviceSecrets.ts`, and
   the TUI helpers in `packages/opencode/src/tuiCommand.ts`,
   `packages/core/src/dashboard.ts`, `packages/core/src/dashboardWaves.ts` (with
   `packages/core/src/dashboardWaveLabels.ts`),
@@ -284,9 +284,11 @@ bunx --no-install tsc --noEmit
   (`packages/core/src/serviceSecrets.ts`). `packages/core/src/runShell.ts`
   applies it to every spawn it makes; an environment that leaves the host any
   other way applies it too.
-- End every comment the host posts on a pull or merge request or a GitHub issue
-  with the mark of `packages/core/src/hostComment.ts`, and never read a marked
-  comment as review feedback.
+- Never read a comment the host posted on a pull or merge request as review
+  feedback, and tell it by its id alone: `Forge.comment` answers the id of the
+  note it posted, the delivery record keeps it (`rememberPosted`,
+  `packages/core/src/deliveryRecord.ts`), and every feedback read is given the
+  ids to leave out. Never tell it by anything put in its text.
 - Create scratch and build directories through `packages/core/src/execution.ts`;
   never `os.tmpdir()`.
 - Use `writeFileAtomic` with `PRIVATE_FILE_MODE`/`PRIVATE_DIRECTORY_MODE`
@@ -375,11 +377,16 @@ reviewers must check these manually:
 - A text posted on a tracker or a forge (a comment, a request's title and
   description) names the work and never makina, one of its commands or one of
   its files; what a person runs next is said in the conversation's notices.
-  A quoted cause is posted as it was stated. The hidden mark of
-  `packages/core/src/hostComment.ts` is added by a forge's or a source's
-  adapter alone, once; no text builder adds it.
+  A quoted cause is posted as it was stated.
   `packages/core/test/postedWording.test.ts` lists every such text: add a new
   one there.
+- makina never advertises itself where other people read. A posted text
+  carries no mark, signature, credit, badge or link of the tool, shown or
+  hidden: a hidden HTML comment counts, since it is still the tool's name in
+  someone else's tracker and reads as promotion to whoever finds it. An
+  adapter sends the text it is given and adds nothing. When makina must
+  recognise something it wrote, it keeps an identifier on its own side (a
+  comment's id in the delivery record) and puts nothing in the text.
 
 ## Tests
 

@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { shortOid } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
-import { HOST_COMMENT_MARK } from "@makina/core/hostComment.ts"
 import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
 import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
@@ -60,10 +59,10 @@ test(
       expect(h.postedComments()).toEqual([expect.stringContaining("feedback round 1 of 5")])
       expect(h.postedComments()[0]).toContain("@ana (1 note)")
       expect(h.postedComments()[0]).not.toContain("Rename it")
-      // The forge ends the comment with its hidden mark, once; nothing before it names the tool.
-      const [read = "", ...marks] = h.postedComments()[0]?.split(HOST_COMMENT_MARK) ?? []
-      expect(marks).toEqual([""])
-      expect(read).not.toMatch(NAMES_THE_TOOL)
+      // The comment is the text alone: nothing in it, shown or hidden, names the tool or marks it.
+      expect(h.postedComments()[0]).not.toMatch(NAMES_THE_TOOL)
+      expect(h.postedComments()[0]).not.toContain("<!--")
+      expect(saved?.delivery?.posted).toEqual([`comment:${h.github.comments(1)[0]?.id}`])
     } finally {
       await h.github.stop()
     }
@@ -91,6 +90,9 @@ test(
       expect(report, h.logs.join("\n")).toContain("updated by feedback round 2 of 5")
       expect(h.roles.architects[1]).toContain("Document it")
       expect(h.roles.architects[1]).not.toContain("Rename it")
+      // The first round's comment is by the token's account, which may write; its id keeps it out.
+      expect(h.roles.architects[1]).not.toContain("The review feedback is answered in")
+      expect((await h.saved())?.delivery?.posted).toHaveLength(2)
       expect(await remoteHead(h)).toBe(await branchHead(h.root, FEEDBACK_BRANCH))
       expect((await h.saved())?.delivery?.rounds).toBe(2)
       expect(h.postedComments()).toHaveLength(2)

@@ -2082,7 +2082,9 @@ admitted without a readiness proof because every task has landed.
 3. The final plan gates run on the answered tree.
 4. Exactly the commit they passed on is pushed to the request's branch, as a
    fast-forward and never forced. One comment on the request names the
-   commit and whose notes it answers; it never quotes a note back.
+   commit and whose notes it answers; it never quotes a note back. makina
+   keeps the id of each comment it posts on the request, so a later round
+   never takes one for a reviewer's note.
 5. The run rests in review again, with the round counted and its feedback
    recorded as answered, and its checkout is removed again.
 
@@ -2258,11 +2260,10 @@ is blocked, and that every plan of it is complete.
 No comment is worded with makina's name, one of its commands or one of its
 files: the people who follow an item follow the work. The same holds for a
 feedback round's comments on a request and for a request's title and
-description. What you run next is said in the conversation instead. Two
-things are not wording: a cause quoted from a failure is posted as the
-failure states it, and on GitHub and GitLab each comment ends with one hidden
-marker, `<!-- makina -->`, which the rendered comment does not show. It is how
-a feedback round tells these comments from a reviewer's.
+description. What you run next is said in the conversation instead. A comment
+is the text you read and nothing more: makina adds no marker, signature or
+credit to it, shown or hidden. One thing is not makina's wording: a cause
+quoted from a failure is posted as the failure states it.
 
 The implementer's note is the agent's own. Every implementation report may
 carry an `update`: one to three plain sentences for the people who asked for

@@ -6,6 +6,7 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
+import { rememberPosted } from "./deliveryRecord.ts"
 import { type ReviewCheckpoint, requestName } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { publishProgress } from "./factoryActivity.ts"
@@ -114,7 +115,11 @@ function roundScene(answer: RoundAnswer, head: string): FaultScene {
   }
 }
 
-/** Post `text` on the round's request through the delivery service the settings name. */
+/**
+ * Post `text` on the round's request through the delivery service the settings name, and save the id
+ * of the note it became in the delivery record, so no later look reads it as a reviewer's. A crash
+ * between the post and the save leaves a comment that a later round quotes among its notes.
+ */
 async function postComment(answer: RoundAnswer, text: string): Promise<void> {
   const { deps, checkpoint } = answer
   const scene = roundScene(answer, checkpoint.delivery.head)
@@ -126,9 +131,11 @@ async function postComment(answer: RoundAnswer, text: string): Promise<void> {
     urls: [service.pushUrl, service.fetchUrl],
     forge: { name: service.forge.name, noun: service.forge.requestNoun, settings: service.kind },
   }
-  await deliveryStep("comment", known, () =>
+  const posted = await deliveryStep("comment", known, () =>
     service.forge.comment(checkpoint.delivery.number, text, deps.signal),
   )
+  rememberPosted(checkpoint.delivery, posted)
+  await saveCheckpoint(deps.root, checkpoint)
 }
 
 /**

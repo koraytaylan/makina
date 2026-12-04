@@ -45,6 +45,7 @@ interface WorkSource {
   readonly name: "GitHub" | "GitLab" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
   readonly items: (signal?: AbortSignal) => Promise<readonly WorkItem[]>
+  /** Post `text` on the item with nothing added to it. */
   readonly comment: (item: WorkItem, text: string, signal?: AbortSignal) => Promise<void>
   /** Apply the mark where the tracker has one configured or built in; otherwise do nothing. */
   readonly mark: (item: WorkItem, mark: ItemMark, signal?: AbortSignal) => Promise<void>

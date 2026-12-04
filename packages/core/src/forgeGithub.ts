@@ -1,7 +1,7 @@
 /** The GitHub forge: a repository's pull requests over GitHub's REST API. */
 import { HTML_URL_KEY, MERGE_COMMIT_SHA_KEY } from "./externalKeys.ts"
 import type { ChangeRequest, Forge, RequestDraft, RequestState } from "./forge.ts"
-import { githubFeedback } from "./forgeGithubFeedback.ts"
+import { commentNoteId, githubFeedback } from "./forgeGithubFeedback.ts"
 import {
   type GithubApi,
   type GithubConnection,
@@ -13,7 +13,6 @@ import {
   replyRecord,
   replyString,
 } from "./githubApi.ts"
-import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 
@@ -147,11 +146,13 @@ function githubForge(connection: GithubConnection, limits?: HttpLimits): Forge {
       const reply = await api.send("GET", `/pulls/${valid}`, undefined, signal)
       return pullRequest(reply, `the pull request ${valid}`)
     },
-    feedback: async (number, after, signal) =>
-      await githubFeedback(api, githubNumber(number, PULL_REQUEST_NOUN), after, signal),
+    feedback: async (number, past, signal) =>
+      await githubFeedback(api, githubNumber(number, PULL_REQUEST_NOUN), past, signal),
     comment: async (number, text, signal) => {
       const valid = githubNumber(number, PULL_REQUEST_NOUN)
-      await api.send("POST", `/issues/${valid}/comments`, { body: markedComment(text) }, signal)
+      const subject = `the new comment on pull request ${valid}`
+      const reply = await api.send("POST", `/issues/${valid}/comments`, { body: text }, signal)
+      return commentNoteId(replyRecord(reply, subject, "a comment"), subject)
     },
     headRef: (number) => `refs/pull/${githubNumber(number, PULL_REQUEST_NOUN)}/head`,
   }

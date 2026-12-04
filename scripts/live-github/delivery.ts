@@ -30,8 +30,8 @@ async function planCommit(root: string): Promise<{ base: string; commit: string 
 
 /**
  * The plan's head is pushed by URL, a request is opened once and found again, a trusted comment
- * comes back as feedback while makina's own never does, the request's head ref fetches the pushed
- * commit, and its merge is followed ({@link mergedAndFollowed}).
+ * comes back as feedback while the one makina posted, named by its id, never does, the request's
+ * head ref fetches the pushed commit, and its merge is followed ({@link mergedAndFollowed}).
  */
 async function deliveryRound(live: LiveCheck): Promise<void> {
   const { api, check, root } = live
@@ -55,18 +55,18 @@ async function deliveryRound(live: LiveCheck): Promise<void> {
     found?.number === opened.number,
     "the open request is found by its branch, so none is opened twice",
   )
-  await forge.comment(opened.number, "A comment from the live check.")
+  const posted = await forge.comment(opened.number, "A comment from the live check.")
   const review = { event: "COMMENT", body: REVIEW_NOTE }
   await api.send("POST", `/pulls/${opened.number}/reviews`, review, undefined)
-  const feedback = await forge.feedback(opened.number, undefined)
+  const feedback = await forge.feedback(opened.number, { after: undefined, own: [posted] })
   const bodies = feedback.notes.map((note) => note.body)
   check(
     bodies.includes(REVIEW_NOTE),
     "a comment by an account that may write comes back as feedback",
   )
-  check(bodies.length === 1, "makina's own comment never comes back as feedback")
+  check(bodies.length === 1, "the comment makina posted is left out of the feedback by its id")
   check(!feedback.changesRequested, "a comment alone asks for no changes")
-  const later = await forge.feedback(opened.number, feedback.cursor)
+  const later = await forge.feedback(opened.number, { after: feedback.cursor, own: [posted] })
   check(later.notes.length === 0, "the cursor leaves out what was read")
   // GitHub creates the request's own ref a moment after the request, so an absent ref is read again.
   const head = await settled(

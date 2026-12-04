@@ -122,8 +122,8 @@ async function publishPlan(
 }
 
 /**
- * The record the checkpoint keeps of the delivered request; the rounds spent and the feedback
- * cursor stay with the request they belong to, so a new request starts from none.
+ * The record the checkpoint keeps of the delivered request; the rounds spent, the feedback cursor
+ * and the notes posted stay with the request they belong to, so a new request starts from none.
  */
 function deliveryRecordOf(
   published: PublishedDelivery,
@@ -145,6 +145,9 @@ function deliveryRecordOf(
   }
   if (previous.feedbackCursor !== undefined) {
     record.feedbackCursor = previous.feedbackCursor
+  }
+  if (previous.posted !== undefined) {
+    record.posted = previous.posted
   }
   record.rounds = previous.rounds
   return record

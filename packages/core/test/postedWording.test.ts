@@ -1,8 +1,7 @@
 /**
  * What a tracker item or a request is told names the work, never the tool that tells it: no text
- * posted there holds the tool's name, one of its commands or one of its files. The hidden mark a
- * forge's adapter ends a comment with is the one exception; no reader sees it, and no text here
- * carries it.
+ * posted there holds the tool's name, one of its commands or one of its files, and none carries a
+ * hidden mark. An adapter sends a text as it is given; its own tests prove that it adds nothing.
  */
 import { expect, test } from "bun:test"
 import { answeredComment, budgetSpentComment, unansweredComment } from "../src/feedbackText.ts"
@@ -18,6 +17,11 @@ import { COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
 
 /** The tool's name in any case, which also finds its commands and its settings directory. */
 const NAMES_THE_TOOL = /makina/iu
+/** The start of an HTML comment, which a tracker renders as nothing. */
+const HIDDEN_TEXT = "<!--"
+/** The texts of `posted` that name the tool or hide something from the reader. */
+const signed = (posted: readonly string[]): string[] =>
+  posted.filter((text) => NAMES_THE_TOOL.test(text) || text.includes(HIDDEN_TEXT))
 const ROOT = "/repo"
 const SLUG = "0001-add-a-flag"
 const BRANCH = "plans/add-a-flag"
@@ -28,7 +32,7 @@ const DECISION = {
 }
 const NOTE = { id: "1", author: "ada", body: "Rename it", at: "2026-01-01T00:00:00Z" }
 
-test("no comment on a tracker item names the tool, one of its commands or one of its files", () => {
+test("no comment on a tracker item names the tool, one of its commands or one of its files, or hides a mark", () => {
   const task = { slug: SLUG, title: "Add the flag", done: 1, total: 2 }
   const comments = [
     TAKEN_COMMENT,
@@ -47,10 +51,11 @@ test("no comment on a tracker item names the tool, one of its commands or one of
       baseBranch: "main",
     }),
   ]
-  expect(comments.filter((comment) => NAMES_THE_TOOL.test(comment))).toEqual([])
+  expect(signed(comments)).toEqual([])
+  expect(signed(["Planned.", "Planned by Makina.", "Planned.\n\n<!-- run 7 -->"])).toHaveLength(2)
 })
 
-test("no comment on a request names the tool, and none carries the mark its forge adds", () => {
+test("no comment on a request names the tool or hides a mark", () => {
   const head = "a".repeat(COMMIT_OID_LENGTH)
   const pushed = { ...ROUND, head, branch: `plan/${SLUG}` }
   const comments = [
@@ -59,7 +64,7 @@ test("no comment on a request names the tool, and none carries the mark its forg
     unansweredComment(ROOT, SLUG, { ...ROUND, reason: "the reviewer refused the answer" }),
     budgetSpentComment(SLUG, ROUND.budget),
   ]
-  expect(comments.filter((comment) => NAMES_THE_TOOL.test(comment))).toEqual([])
+  expect(signed(comments)).toEqual([])
 })
 
 test("a request whose rounds are spent says so for one round and for several", () => {

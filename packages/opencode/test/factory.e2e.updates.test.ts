@@ -4,7 +4,6 @@
  */
 import { expect, test } from "bun:test"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
-import { HOST_COMMENT_MARK } from "@makina/core/hostComment.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
 import { SHA256_OID_LENGTH } from "@makina/core/test/checkpointFixtures.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
@@ -57,9 +56,9 @@ test(
       const request = `${h.github.url}/${DELIVERY_REPOSITORY}/pull/${issue + 1}`
       expect(report).toContain(`pull request ${request} opened`)
       expect(h.github.comments(issue).map((comment) => comment.body)).toEqual([
-        `A task of plan ${SLUG} is done (1 of 2): Add math functions to mathmod\n\n${VERIFIED} Its implementer's note: ${UPDATE}\n\n${HOST_COMMENT_MARK}`,
-        `A task of plan ${SLUG} is done (2 of 2): Add negate() to mathops\n\n${VERIFIED}\n\n${HOST_COMMENT_MARK}`,
-        `Plan ${SLUG} is delivered as the pull request ${request}. It lands on main when that request is merged.\n\n${HOST_COMMENT_MARK}`,
+        `A task of plan ${SLUG} is done (1 of 2): Add math functions to mathmod\n\n${VERIFIED} Its implementer's note: ${UPDATE}`,
+        `A task of plan ${SLUG} is done (2 of 2): Add negate() to mathops\n\n${VERIFIED}`,
+        `Plan ${SLUG} is delivered as the pull request ${request}. It lands on main when that request is merged.`,
       ])
       const checkpoint = await loadCheckpoint(h.root, SLUG)
       const tasks = Object.values(checkpoint?.tasks ?? {})

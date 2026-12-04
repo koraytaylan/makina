@@ -2,7 +2,7 @@
 import { compareCodeUnits } from "./compare.ts"
 import { excerpt } from "./excerpt.ts"
 import { AUTHOR_ASSOCIATION_KEY, CREATED_AT_KEY, SUBMITTED_AT_KEY } from "./externalKeys.ts"
-import type { ReviewFeedback, ReviewNote } from "./forge.ts"
+import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import {
   type GithubApi,
   type GithubListing,
@@ -13,7 +13,6 @@ import {
   replyTime,
   truncatedListing,
 } from "./githubApi.ts"
-import { isHostComment } from "./hostComment.ts"
 
 /** Cap on one note's body, in UTF-16 code units. */
 const MAX_NOTE_CHARACTERS = 4000
@@ -96,9 +95,14 @@ function reviewCommentActivity(value: unknown, subject: string): Activity {
   return { ...read, note }
 }
 
+/** The id of the note a conversation comment is, which a comment the host posted is known by. */
+function commentNoteId(record: Record<string, unknown>, subject: string): string {
+  return `comment:${replyInteger(record, "id", subject, "a comment id")}`
+}
+
 function commentActivity(value: unknown, subject: string): Activity {
   const record = replyRecord(value, subject, "a comment")
-  const id = `comment:${replyInteger(record, "id", subject, "a comment id")}`
+  const id = commentNoteId(record, subject)
   const at = replyTime(record, CREATED_AT_KEY, subject, "a comment creation time")
   return activity(record, id, at, subject)
 }
@@ -125,11 +129,18 @@ function byTimeThenId(left: ReviewNote, right: ReviewNote): number {
   return compareCodeUnits(left.at, right.at) || compareCodeUnits(left.id, right.id)
 }
 
-/** The trusted notes after the cursor, oldest first, the newest MAX_NOTES of them, each body capped. */
-function trustedNotes(read: readonly Activity[], after: string | undefined): readonly ReviewNote[] {
+/**
+ * The trusted notes after the cursor that the host did not post itself, oldest first, the newest
+ * MAX_NOTES of them, each body capped.
+ */
+function trustedNotes(
+  read: readonly Activity[],
+  { after, own }: FeedbackRead,
+): readonly ReviewNote[] {
+  const posted = new Set(own)
   const notes = read
     .filter(({ note, trusted }) => trusted && isAfter(note.at, after))
-    .filter(({ note }) => note.body.trim() !== "" && !isHostComment(note.body))
+    .filter(({ note }) => note.body.trim() !== "" && !posted.has(note.id))
     .map(({ note }) => ({ ...note, body: excerpt(note.body, MAX_NOTE_CHARACTERS) }))
     .sort(byTimeThenId)
   return notes.slice(-MAX_NOTES)
@@ -154,16 +165,18 @@ function wholeListing(listing: GithubListing, subject: string): readonly unknown
 }
 
 /**
- * The trusted feedback of pull request `number` after `after`. Comments are listed with `since`, which
- * filters by update time, so each is still judged by its creation time here. The cursor moves past
- * everything read, trusted or not, so untrusted activity is not read again on the next look.
+ * The trusted feedback of pull request `number` after `past.after`, without the comments `past.own`
+ * names, which the host posted itself. Comments are listed with `since`, which filters by update
+ * time, so each is still judged by its creation time here. The cursor moves past everything read,
+ * trusted or not, so untrusted activity is not read again on the next look.
  */
 async function githubFeedback(
   api: GithubApi,
   number: number,
-  after: string | undefined,
+  past: FeedbackRead,
   signal: AbortSignal | undefined,
 ): Promise<ReviewFeedback> {
+  const { after } = past
   const subjects = {
     reviews: `the reviews of pull request ${number}`,
     lineComments: `the review comments of pull request ${number}`,
@@ -192,9 +205,9 @@ async function githubFeedback(
   ]
   return {
     changesRequested: changesRequested(reviewRead, after),
-    notes: trustedNotes(read, after),
+    notes: trustedNotes(read, past),
     cursor: nextCursor(read, after),
   }
 }
 
-export { githubFeedback, MAX_NOTE_CHARACTERS, MAX_NOTES }
+export { commentNoteId, githubFeedback, MAX_NOTE_CHARACTERS, MAX_NOTES }

@@ -5,7 +5,6 @@ import {
   MAX_FEEDBACK_NOTES,
   MAX_NOTE_CHARACTERS,
 } from "../src/gitlabFeedback.ts"
-import { markedComment } from "../src/hostComment.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { FORBIDDEN, rejectionOf } from "./httpServer.ts"
 
@@ -55,7 +54,7 @@ test("only active members with at least Developer, inherited ones included, are 
     gitlab.addDiscussion(iid, { author: MAL, body: "Reporter", at: AFTER })
     gitlab.addDiscussion(iid, { author: BOB, body: "Not a member", at: AFTER })
     gitlab.addDiscussion(iid, { author: EVE, body: "Awaiting", at: AFTER })
-    const feedback = await forge.feedback(iid, CURSOR)
+    const feedback = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(feedback.notes.map((note) => note.body)).toEqual(["Developer", "Developer again"])
     expect(memberLookups(gitlab)).toEqual(
       [ADA, MAL, BOB, EVE].map(
@@ -71,7 +70,7 @@ test("a blocked member and a removed member are untrusted", async () => {
     gitlab.addDiscussion(iid, { author: EVE, body: "Blocked", at: AFTER })
     gitlab.addDiscussion(iid, { author: ADA, body: "Removed", at: AFTER }, { resolvable: true })
     gitlab.removeMember(ADA.id)
-    expect(await forge.feedback(iid, CURSOR)).toEqual({
+    expect(await forge.feedback(iid, { after: CURSOR, own: [] })).toEqual({
       changesRequested: false,
       notes: [],
       cursor: AFTER,
@@ -88,9 +87,9 @@ test("changes are requested by an unresolved resolvable discussion, never a comm
       { resolvable: true },
     )
     gitlab.resolve(iid, resolved)
-    expect((await forge.feedback(iid, CURSOR)).changesRequested).toBe(false)
+    expect((await forge.feedback(iid, { after: CURSOR, own: [] })).changesRequested).toBe(false)
     gitlab.addDiscussion(iid, { author: ADA, body: "Rename it", at: LATER }, { resolvable: true })
-    const feedback = await forge.feedback(iid, CURSOR)
+    const feedback = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(feedback.changesRequested).toBe(true)
     expect(feedback.notes.map((note) => note.body)).toEqual(["A comment", "Fixed", "Rename it"])
   })
@@ -104,42 +103,64 @@ test("an unresolved discussion asks for changes only through a trusted note afte
       { resolvable: true },
     )
     gitlab.reply(iid, thread, { author: BOB, body: "Untrusted reply", at: AFTER })
-    expect(await forge.feedback(iid, CURSOR)).toEqual({
+    expect(await forge.feedback(iid, { after: CURSOR, own: [] })).toEqual({
       changesRequested: false,
       notes: [],
       cursor: AFTER,
     })
     gitlab.reply(iid, thread, { author: ADA, body: "Still wrong", at: LATER })
-    const feedback = await forge.feedback(iid, AFTER)
+    const feedback = await forge.feedback(iid, { after: AFTER, own: [] })
     expect(feedback.changesRequested).toBe(true)
     expect(feedback.notes.map((note) => note.body)).toEqual(["Still wrong"])
     expect(feedback.cursor).toBe(LATER)
   })
 })
 
-test("system notes and makina's own notes are never feedback, and system notes never move the cursor", async () => {
+test("system notes and the notes the host posted are never feedback, and system notes never move the cursor", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
     gitlab.addMember({ ...BOT, accessLevel: DEVELOPER })
     gitlab.addSystemNote(iid, "added 1 commit", LATER)
-    const own = { author: BOT, body: markedComment("Delivered"), at: AFTER }
-    gitlab.addDiscussion(iid, own, { resolvable: true })
-    const feedback = await forge.feedback(iid, CURSOR)
+    const thread = gitlab.addDiscussion(
+      iid,
+      { author: ADA, body: "x", at: BEFORE },
+      { resolvable: true },
+    )
+    const own = String(gitlab.reply(iid, thread, { author: BOT, body: "Delivered", at: AFTER }))
+    const feedback = await forge.feedback(iid, { after: CURSOR, own: [own] })
     expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: AFTER })
     expect(memberLookups(gitlab)).toEqual([])
+    // Unnamed, the same note is a Developer's in an unresolved thread, so it would ask for changes.
+    expect((await forge.feedback(iid, { after: CURSOR, own: [] })).changesRequested).toBe(true)
+  })
+})
+
+test("a note the host posted is left out by the id its post answered, never by its text", async () => {
+  // The token's account is a Developer, so nothing but the id tells its note from a reviewer's.
+  await withFeedback(async (gitlab, forge, iid) => {
+    gitlab.addMember({ ...BOT, accessLevel: DEVELOPER })
+    const posted = await forge.comment(iid, "Delivered.")
+    gitlab.addDiscussion(iid, { author: ADA, body: "Delivered." })
+    const authors = async (own: readonly string[]) =>
+      (await forge.feedback(iid, { after: undefined, own })).notes.map((note) => note.author)
+    expect(await authors([])).toEqual(["makina-bot", "ada"])
+    expect(await authors([posted])).toEqual(["ada"])
+    expect(await authors(["0", `${posted}0`])).toEqual(["makina-bot", "ada"])
   })
 })
 
 test("the cursor moves past untrusted activity, and stays as given when nothing newer was read", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
-    expect(await forge.feedback(iid, undefined)).toEqual({
+    expect(await forge.feedback(iid, { after: undefined, own: [] })).toEqual({
       changesRequested: false,
       notes: [],
       cursor: undefined,
     })
     gitlab.addDiscussion(iid, { author: BOB, body: "Drive-by", at: AFTER })
-    expect((await forge.feedback(iid, undefined)).cursor).toBe(AFTER)
-    expect((await forge.feedback(iid, "2026-03-01T11:00:00Z")).cursor).toBe("2026-03-01T11:00:00Z")
-    expect((await forge.feedback(iid, LATER)).cursor).toBe(LATER)
+    expect((await forge.feedback(iid, { after: undefined, own: [] })).cursor).toBe(AFTER)
+    expect((await forge.feedback(iid, { after: "2026-03-01T11:00:00Z", own: [] })).cursor).toBe(
+      "2026-03-01T11:00:00Z",
+    )
+    expect((await forge.feedback(iid, { after: LATER, own: [] })).cursor).toBe(LATER)
   })
 })
 
@@ -148,7 +169,7 @@ test("timestamps given with an offset are read in UTC, ordered and compared as s
     gitlab.addDiscussion(iid, { author: ADA, body: "Eastern", at: "2026-03-01T13:30:00+02:00" })
     gitlab.addDiscussion(iid, { author: ADA, body: "Zulu", at: "2026-03-01T11:00:00.250Z" })
     gitlab.addDiscussion(iid, { author: ADA, body: "Western", at: "2026-03-01T05:00:00-05:00" })
-    const feedback = await forge.feedback(iid, "2026-03-01T11:00:00+01:00")
+    const feedback = await forge.feedback(iid, { after: "2026-03-01T11:00:00+01:00", own: [] })
     expect(feedback.notes.map((note) => [note.body, note.at])).toEqual([
       ["Zulu", "2026-03-01T11:00:00.250Z"],
       ["Eastern", "2026-03-01T11:30:00.000Z"],
@@ -172,7 +193,7 @@ test("notes are oldest first, ties by id, with a diff note's file and new line",
       at: AFTER,
       file: "src/b.ts",
     })
-    const { notes } = await forge.feedback(iid, undefined)
+    const { notes } = await forge.feedback(iid, { after: undefined, own: [] })
     expect(notes).toEqual([
       { id: "101", author: "ada", at: AFTER, body: "On a line", file: "src/a.ts", line: NOTE_LINE },
       { id: "102", author: "ada", at: AFTER, body: "On a removed line", file: "src/b.ts" },
@@ -185,7 +206,7 @@ test("discussions are read across every page", async () => {
     gitlab.addDiscussion(iid, { author: ADA, body: "One", at: AFTER })
     gitlab.addDiscussion(iid, { author: ADA, body: "Two", at: AFTER })
     gitlab.addDiscussion(iid, { author: ADA, body: "Three", at: LATER }, { resolvable: true })
-    const feedback = await forge.feedback(iid, CURSOR)
+    const feedback = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(feedback.notes.map((note) => note.body)).toEqual(["One", "Two", "Three"])
     expect(feedback.changesRequested).toBe(true)
     const pages = gitlab.requests.filter((request) => request.path.endsWith("/discussions"))
@@ -207,7 +228,7 @@ test("authors past the lookup cap are untrusted and never looked up", async () =
         at: new Date(Date.parse(AFTER) + index).toISOString(),
       })
     }
-    const feedback = await forge.feedback(iid, CURSOR)
+    const feedback = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(feedback.notes).toHaveLength(MAX_AUTHOR_LOOKUPS)
     expect(feedback.notes.at(-1)?.author).toBe(`dev${MAX_AUTHOR_LOOKUPS - 1}`)
     expect(memberLookups(gitlab)).toHaveLength(MAX_AUTHOR_LOOKUPS)
@@ -224,7 +245,7 @@ test("at most the newest notes are kept, each body cut to its cap", async () => 
     for (const index of Array.from({ length: MAX_FEEDBACK_NOTES }, (_, value) => value)) {
       gitlab.reply(iid, thread, { author: ADA, body: `Reply ${index}`, at: LATER })
     }
-    const { notes } = await forge.feedback(iid, CURSOR)
+    const { notes } = await forge.feedback(iid, { after: CURSOR, own: [] })
     expect(notes).toHaveLength(MAX_FEEDBACK_NOTES)
     expect(notes[0]?.body).toBe("Reply 0")
     gitlab.reply(iid, thread, {
@@ -232,7 +253,7 @@ test("at most the newest notes are kept, each body cut to its cap", async () => 
       body: "x".repeat(MAX_NOTE_CHARACTERS + 1),
       at: "2026-03-02T00:00:00Z",
     })
-    const cut = (await forge.feedback(iid, LATER)).notes[0]?.body ?? ""
+    const cut = (await forge.feedback(iid, { after: LATER, own: [] })).notes[0]?.body ?? ""
     expect(cut.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
     expect(cut).toContain("characters omitted")
   })
@@ -240,7 +261,10 @@ test("at most the newest notes are kept, each body cut to its cap", async () => 
 
 test("a cursor that is no ISO 8601 time is refused before any request", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
-    const error = await rejectionOf(forge.feedback(iid, "yesterday"), "feedback")
+    const error = await rejectionOf(
+      forge.feedback(iid, { after: "yesterday", own: [] }),
+      "feedback",
+    )
     expect(String(error)).toContain("refused: the GitLab feedback cursor is not an ISO 8601 time")
     expect(gitlab.requests).toEqual([])
   })
@@ -254,7 +278,7 @@ test("a member lookup that fails other than not found fails the feedback", async
         return Response.json({ message: "403 Forbidden" }, { status: FORBIDDEN })
       }
     })
-    const error = await rejectionOf(forge.feedback(iid, CURSOR), "feedback")
+    const error = await rejectionOf(forge.feedback(iid, { after: CURSOR, own: [] }), "feedback")
     expect(String(error)).toContain("members/all/11 with 403")
   })
 })

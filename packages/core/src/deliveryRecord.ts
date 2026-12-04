@@ -19,6 +19,12 @@ interface DeliveryRecord {
   feedbackCursor?: string
   /** Feedback rounds this request has spent. */
   rounds: number
+  /**
+   * The ids of the notes makina posted on the request, as its forge answered them, oldest first.
+   * A feedback read leaves them out: a posted text carries nothing that tells it from a person's.
+   * Absent until one is posted; the newest {@link MAX_POSTED_NOTES} are kept.
+   */
+  posted?: string[]
   /** The feedback round under way, from its start until its outcome is saved. */
   round?: FeedbackRoundRecord
 }
@@ -35,6 +41,9 @@ interface FeedbackRoundRecord {
   kept: string
   gated?: true
 }
+
+/** Cap on the posted notes a record names; the oldest are dropped first. */
+const MAX_POSTED_NOTES = 64
 
 /** The checkpoint field that holds the record, as its issues name it. */
 const DELIVERY_FIELD = "delivery"
@@ -70,7 +79,7 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
   { key: "rounds", valid: isNonNegativeSafeInteger, expected: "a whole number of at least 0" },
 ]
 
-const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor", "round"]
+const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor", "round", "posted"]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
 const ROUND_KEYS: ReadonlySet<string> = new Set(["cursor", "kept", "gated"])
@@ -128,6 +137,29 @@ function roundIssue(value: unknown): string | undefined {
   return undefined
 }
 
+/** Why the ids of the posted notes are unsound, or undefined when they are sound or absent. */
+function postedIssue(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  const field = `${DELIVERY_FIELD}.posted`
+  if (!Array.isArray(value)) {
+    return `${field} is not a list`
+  }
+  if (value.length > MAX_POSTED_NOTES) {
+    return `${field} names more than ${MAX_POSTED_NOTES} notes`
+  }
+  if (!value.every(nonEmptyString)) {
+    return `${field} names a note by something other than a non-empty string`
+  }
+  return undefined
+}
+
+/** Record that makina posted the note `id` on the request, keeping the newest {@link MAX_POSTED_NOTES}. */
+function rememberPosted(delivery: DeliveryRecord, id: string): void {
+  delivery.posted = [...(delivery.posted ?? []), id].slice(-MAX_POSTED_NOTES)
+}
+
 /**
  * Why `value` is not a sound {@link DeliveryRecord}, naming the field and what is wrong with it,
  * or undefined when it is one: every required field with its type, no unknown key, and a URL that
@@ -148,8 +180,8 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   if (value.feedbackCursor !== undefined && !nonEmptyString(value.feedbackCursor)) {
     return `${DELIVERY_FIELD}.feedbackCursor is not a non-empty string`
   }
-  return roundIssue(value.round) ?? urlIssue(String(value.url))
+  return roundIssue(value.round) ?? postedIssue(value.posted) ?? urlIssue(String(value.url))
 }
 
 export type { DeliveryRecord, FeedbackRoundRecord }
-export { deliveryRecordIssue }
+export { deliveryRecordIssue, MAX_POSTED_NOTES, rememberPosted }

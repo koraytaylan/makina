@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import { PER_PAGE_KEY, STATE_REASON_KEY } from "../src/externalKeys.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
 import type { WorkItem } from "../src/workSource.ts"
@@ -79,13 +78,11 @@ test("an item's body is cut to its cap", async () => {
   })
 })
 
-test("comment posts one marked comment on the issue", async () => {
+test("comment posts the text on the issue as one comment, with nothing added", async () => {
   await withGithub(async (github) => {
     const number = github.addIssue({ title: "Add a widget", labels: [LABEL] })
     await sourceOf(github).comment(itemOf(github, number), "Planning started.")
-    expect(github.comments(number).map((comment) => comment.body)).toEqual([
-      `Planning started.\n\n${HOST_COMMENT_MARK}`,
-    ])
+    expect(github.comments(number).map((comment) => comment.body)).toEqual(["Planning started."])
   })
 })
 

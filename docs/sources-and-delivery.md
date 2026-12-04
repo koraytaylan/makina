@@ -202,8 +202,8 @@ Two ports sit on top of it.
 | `findRequest(branch)` | The open request for a head branch, so opening is idempotent |
 | `openRequest(...)` | Open a request from a pushed branch against the base |
 | `readRequest(number)` | Open, merged or closed; the head commit; the merge commit, where the service names one |
-| `feedback(number, after)` | Review feedback from trusted people after a cursor |
-| `comment(number, text)` | One comment on the request |
+| `feedback(number, { after, own })` | Review feedback from trusted people after a cursor, without the notes makina posted itself |
+| `comment(number, text)` | One comment on the request, the text alone; answers the id of the note it became |
 | `headRef(number)` | The ref the forge keeps for the request's head |
 
 `WorkSource` (`packages/core/src/workSource.ts`), implemented for GitHub issues,
@@ -313,6 +313,15 @@ A round starts when a trusted person asks for changes:
 A comment alone starts nothing. The round then carries every trusted comment
 since the cursor.
 
+The token's account is often a person's own, with write access, so a comment
+makina posts would read as a trusted note. Nothing in a comment's text marks
+it. Instead `Forge.comment` answers the id of the note it posted, a round
+saves that id in the delivery record (`posted`, the newest 64) with the
+checkpoint, and every feedback read leaves those notes out before it judges
+whether changes are requested. A crash between the post and the save leaves a
+comment that a later round quotes among its notes, as a note of the token's
+account.
+
 A round is a run of the plan, because it needs roles
 (`packages/core/src/feedbackRound.ts`). It is admitted on the checks that
 still say something about a finished tree: the repository checks, the one
@@ -420,11 +429,12 @@ For a source other than `plans`, intake turns one item into approved plans
   the work, and a person at the machine reads what to run in the
   conversation's notices. Intake's comments are worded in
   `packages/core/src/intakeComments.ts`; `packages/core/test/postedWording.test.ts`
-  holds every posted text to the rule. Two things are outside it. A cause
-  quoted from a failure is posted as the failure states it. And a comment on
-  GitHub or GitLab ends with the hidden mark of
-  `packages/core/src/hostComment.ts`, which its adapter adds once: no reader
-  sees it, and feedback needs it to skip these comments.
+  holds every posted text to the rule. One thing is outside it: a cause
+  quoted from a failure is posted as the failure states it.
+- A posted text is all that is sent. No adapter adds a mark, a signature or
+  a credit to it, shown or hidden: in another team's tracker that reads as
+  the tool advertising itself. Where makina must know its own comment again,
+  it keeps the comment's id (see "Feedback rounds").
 - GitLab runs a line that starts with `/` as a quick action (`/merge`,
   `/close`), also through its API and with the token's rights. Every note and
   description given to GitLab has such a slash escaped

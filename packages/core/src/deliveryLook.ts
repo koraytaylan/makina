@@ -14,7 +14,8 @@ type DeliveryLook =
 
 /**
  * Read the delivered request and, while it is open, its trusted feedback after
- * `delivery.feedbackCursor`. It takes no lock, starts no role and changes nothing.
+ * `delivery.feedbackCursor`, without the notes `delivery.posted` names, which makina posted itself.
+ * It takes no lock, starts no role and changes nothing.
  * @throws {Error} The forge adapter's own failure, unchanged.
  */
 async function lookAtDelivery(
@@ -29,7 +30,8 @@ async function lookAtDelivery(
   if (request.state === "closed") {
     return { kind: "closed", request }
   }
-  const feedback = await forge.feedback(delivery.number, delivery.feedbackCursor, signal)
+  const past = { after: delivery.feedbackCursor, own: delivery.posted ?? [] }
+  const feedback = await forge.feedback(delivery.number, past, signal)
   if (feedback.changesRequested) {
     return { kind: "changes", request, feedback }
   }

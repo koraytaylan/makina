@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import { githubForge } from "../src/forgeGithub.ts"
 import { MAX_NOTE_CHARACTERS, MAX_NOTES } from "../src/forgeGithubFeedback.ts"
-import { markedComment } from "../src/hostComment.ts"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import type { FakePerson } from "./fakeGithubState.ts"
@@ -40,8 +39,14 @@ function withPull<T>(
   })
 }
 
-function feedbackOf(github: FakeGithub, number: number, after: string | undefined) {
-  return githubForge(github.connection, LIMITS).feedback(number, after)
+/** The feedback after `after`, read by a host that posted the notes `own` names. */
+function feedbackOf(
+  github: FakeGithub,
+  number: number,
+  after: string | undefined,
+  own: readonly string[] = [],
+) {
+  return githubForge(github.connection, LIMITS).feedback(number, { after, own })
 }
 
 test("feedback carries trusted reviews, line comments and conversation comments, oldest first", async () => {
@@ -65,16 +70,31 @@ test("feedback carries trusted reviews, line comments and conversation comments,
   })
 })
 
-test("contributors, bots, deleted accounts and makina's own comments are never notes", async () => {
+test("contributors, bots and deleted accounts are never notes", async () => {
   await withPull(async (github, number) => {
     github.submitReview(number, { author: CONTRIBUTOR, state: "CHANGES_REQUESTED", body: "No." })
     github.submitReview(number, { author: BOT, state: "CHANGES_REQUESTED", body: "Lint failed." })
     github.addComment(number, { author: null, body: "Ghost." })
-    github.addComment(number, { author: OWNER, body: markedComment("Pushed the correction.") })
     github.submitReview(number, { author: OWNER, state: "COMMENTED", body: "" })
     const feedback = await feedbackOf(github, number, undefined)
     expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: feedback.cursor })
     expect(feedback.cursor).toBeString()
+  })
+})
+
+test("a comment the host posted is left out by the id its post answered, never by its text", async () => {
+  // The token's account is a member, so nothing but the id tells its comment from a reviewer's.
+  await withPull(async (github, number) => {
+    const posted = await githubForge(github.connection, LIMITS).comment(number, "Pushed.")
+    github.addComment(number, { author: MEMBER, body: "Pushed." })
+    const bodies = async (own: readonly string[]) =>
+      (await feedbackOf(github, number, undefined, own)).notes.map((note) => note.author)
+    expect(await bodies([])).toEqual(["makina-bot", "ben"])
+    expect(await bodies([posted])).toEqual(["ben"])
+    expect(await bodies(["comment:0", "review:1"])).toEqual(["makina-bot", "ben"])
+    // The cursor still moves past the host's own comment, so it is read once.
+    const after = await feedbackOf(github, number, undefined, [posted])
+    expect(after.cursor).toBe(github.comments(number).at(-1)?.createdAt)
   })
 })
 

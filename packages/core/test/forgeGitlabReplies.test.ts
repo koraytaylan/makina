@@ -120,7 +120,7 @@ test("a malformed discussion or note fails naming the merge request's discussion
       resolvable: true,
       resolved: false,
     }
-    const read = () => forge.feedback(1, undefined)
+    const read = () => forge.feedback(1, { after: undefined, own: [] })
     const discussion = (changed: Json) => [{ id: "d", notes: [{ ...note, ...changed }] }]
     const cases = [
       [[{ id: "d" }], read],
@@ -159,10 +159,26 @@ test("a malformed discussion or note fails naming the merge request's discussion
   })
 })
 
+test("a posted note answered without its id is a failure, since nothing else tells it from a reviewer's", async () => {
+  await withForge(async (gitlab, forge) => {
+    const post = () => forge.comment(1, "Delivered.")
+    const cases = [
+      [[], post],
+      [{ body: "Delivered." }, post],
+      [{ id: "12" }, post],
+    ] as const
+    expect(await failures(gitlab, cases, (path) => path.endsWith("/notes"))).toEqual(
+      cases.map(
+        () => "Error: GitLab answered the new note on the merge request 1 without the note's id",
+      ),
+    )
+  })
+})
+
 test("a malformed member reply fails naming the member and the field", async () => {
   await withForge(async (gitlab, forge) => {
     gitlab.addDiscussion(1, { author: ADA, body: "Rename it", at: AT })
-    const read = () => forge.feedback(1, undefined)
+    const read = () => forge.feedback(1, { after: undefined, own: [] })
     const cases = [
       [[], read],
       [{ id: 11, state: "active" }, read],
@@ -185,7 +201,7 @@ test("a listing longer than the client's page cap fails rather than answer part 
     for (const index of Array.from({ length: MAX_SERVICE_PAGES + 1 }, (_, value) => value)) {
       gitlab.addDiscussion(1, { author: ADA, body: `Note ${index}`, at: AT })
     }
-    const error = await rejectionOf(forge.feedback(1, undefined), "feedback")
+    const error = await rejectionOf(forge.feedback(1, { after: undefined, own: [] }), "feedback")
     expect(String(error)).toBe(
       `Error: GitLab listed the discussions of the merge request 1 on more than ${MAX_SERVICE_PAGES} pages`,
     )

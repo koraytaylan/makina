@@ -4,7 +4,6 @@
  */
 import { STATE_REASON_KEY } from "./externalKeys.ts"
 import { type GithubApi, type GithubConnection, githubApi, githubKeyNumber } from "./githubApi.ts"
-import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { mapSequentially } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
@@ -67,7 +66,7 @@ function githubSource(
     items: (signal) => selectedIssues(api, filter, signal),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)
-      await api.send("POST", `/issues/${number}/comments`, { body: markedComment(text) }, signal)
+      await api.send("POST", `/issues/${number}/comments`, { body: text }, signal)
     },
     mark: async (item, mark, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)

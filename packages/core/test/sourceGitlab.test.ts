@@ -7,7 +7,6 @@ import {
   STATE_EVENT_KEY,
   WEB_URL_KEY,
 } from "../src/externalKeys.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { mapSequentially } from "../src/sequential.ts"
 import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
 import { gitlabSource } from "../src/sourceGitlab.ts"
@@ -132,19 +131,17 @@ test("no line of a comment reaches GitLab as a quick action", async () => {
     const iid = gitlab.addIssue({ title: "Add a widget", ...MAKINA })
     await sourceOf(gitlab).comment(itemOf(iid), "Blocked:\n/close\n\t/label ~done\na/b")
     expect(gitlab.issue(iid).notes.map((note) => note.body)).toEqual([
-      `Blocked:\n\\/close\n\t\\/label ~done\na/b\n\n${HOST_COMMENT_MARK}`,
+      "Blocked:\n\\/close\n\t\\/label ~done\na/b",
     ])
   })
 })
 
-test("comment posts one marked note; mark started sends nothing; mark done closes the issue", async () => {
+test("comment posts the text as one note, with nothing added; mark started sends nothing; mark done closes the issue", async () => {
   await withGitlab(async (gitlab) => {
     const iid = gitlab.addIssue({ title: "Add a widget", ...MAKINA })
     const source = sourceOf(gitlab)
     await source.comment(itemOf(iid), "Planning started.")
-    expect(gitlab.issue(iid).notes.map((note) => note.body)).toEqual([
-      `Planning started.\n\n${HOST_COMMENT_MARK}`,
-    ])
+    expect(gitlab.issue(iid).notes.map((note) => note.body)).toEqual(["Planning started."])
     const sent = gitlab.requests.length
     await source.mark(itemOf(iid), "started")
     expect(gitlab.requests).toHaveLength(sent)

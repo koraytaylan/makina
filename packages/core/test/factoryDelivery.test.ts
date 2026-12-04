@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
 import { shortOid } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
@@ -225,9 +224,7 @@ test(
     const request = `${github.url}/${REPOSITORY}/pull/${issue + 1}`
     expect(report).toContain(`pull request ${request} opened`)
     const told = `Plan ${DELIVERY_SLUG} is delivered as the pull request ${request}. It lands on main when that request is merged.`
-    expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-      `${told}\n\n${HOST_COMMENT_MARK}`,
-    ])
+    expect(github.comments(issue).map((comment) => comment.body)).toEqual([told])
     // The request is open already, so a second delivery updates it and tells nothing again.
     expect(await fixture.deliver(config)).toContain(`${request} updated`)
     expect(github.comments(issue)).toHaveLength(1)

@@ -56,6 +56,17 @@ interface ReviewFeedback {
   readonly cursor: string | undefined
 }
 
+/** What one read of a request's feedback leaves out. */
+interface FeedbackRead {
+  /** The cursor of the feedback already handled; undefined reads from the request's beginning. */
+  readonly after: string | undefined
+  /**
+   * The ids of the notes the host itself posted on the request, as {@link Forge.comment} answered
+   * them. They are never feedback: a posted text carries nothing that tells it from a person's.
+   */
+  readonly own: readonly string[]
+}
+
 /** One repository's requests on one forge. Every operation honors `signal` and never returns unvalidated data. */
 interface Forge {
   /** The service's name as a person reads it. */
@@ -66,15 +77,27 @@ interface Forge {
   readonly findRequest: (branch: string, signal?: AbortSignal) => Promise<ChangeRequest | undefined>
   readonly openRequest: (draft: RequestDraft, signal?: AbortSignal) => Promise<ChangeRequest>
   readonly readRequest: (number: number, signal?: AbortSignal) => Promise<ChangeRequest>
-  /** The trusted feedback recorded after `after`; undefined reads from the request's beginning. */
+  /** The trusted feedback recorded after `read.after`, without the notes `read.own` names. */
   readonly feedback: (
     number: number,
-    after: string | undefined,
+    read: FeedbackRead,
     signal?: AbortSignal,
   ) => Promise<ReviewFeedback>
-  readonly comment: (number: number, text: string, signal?: AbortSignal) => Promise<void>
+  /**
+   * Post `text` on the request with nothing added to it, and answer the id of the note it became,
+   * as a {@link ReviewNote} of that note would name it.
+   */
+  readonly comment: (number: number, text: string, signal?: AbortSignal) => Promise<string>
   /** The ref the forge keeps for the request's head, which outlives a deleted head branch. */
   readonly headRef: (number: number) => string
 }
 
-export type { ChangeRequest, Forge, RequestDraft, RequestState, ReviewFeedback, ReviewNote }
+export type {
+  ChangeRequest,
+  FeedbackRead,
+  Forge,
+  RequestDraft,
+  RequestState,
+  ReviewFeedback,
+  ReviewNote,
+}

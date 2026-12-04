@@ -13,8 +13,7 @@ import {
   requestIid,
 } from "./gitlabApi.ts"
 import { gitlabFeedback } from "./gitlabFeedback.ts"
-import { withoutQuickActions } from "./gitlabNotes.ts"
-import { markedComment } from "./hostComment.ts"
+import { postedNoteId, withoutQuickActions } from "./gitlabNotes.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 
@@ -77,10 +76,12 @@ async function readRequest(call: GitlabCall, number: number): Promise<ChangeRequ
   return request
 }
 
-async function comment(call: GitlabCall, number: number, text: string): Promise<void> {
+/** Post `text` as a note on the merge request `number`; the id of that note, as the feedback names it. */
+async function comment(call: GitlabCall, number: number, text: string): Promise<string> {
   const iid = requestIid(number)
-  const body = withoutQuickActions(markedComment(text))
-  await gitlabPost(call, `/merge_requests/${iid}/notes`, { body })
+  const body = withoutQuickActions(text)
+  const reply = await gitlabPost(call, `/merge_requests/${iid}/notes`, { body })
+  return postedNoteId(reply, `the new note on the merge request ${iid}`)
 }
 
 /** The forge of one GitLab project; `limits` bounds every request and is left out in production. */
@@ -92,7 +93,7 @@ function gitlabForge(connection: GitlabConnection, limits?: HttpLimits): Forge {
     findRequest: (branch, signal) => findRequest(reach(signal), branch),
     openRequest: (draft, signal) => openRequest(reach(signal), draft),
     readRequest: (number, signal) => readRequest(reach(signal), number),
-    feedback: (number, after, signal) => gitlabFeedback(reach(signal), number, after),
+    feedback: (number, past, signal) => gitlabFeedback(reach(signal), number, past),
     comment: (number, text, signal) => comment(reach(signal), number, text),
     headRef: (number) => `refs/merge-requests/${requestIid(number)}/head`,
   }

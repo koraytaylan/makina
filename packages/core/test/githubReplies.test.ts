@@ -96,9 +96,25 @@ test("a listing page that is not a list names the listing", async () => {
   )
 })
 
+test("a posted comment answered without its id is a failure, since nothing else tells it from a reviewer's", async () => {
+  const comment = (service: LoopbackService) =>
+    githubForge(connection(service), FAST_LIMITS).comment(NUMBER, "Pushed.")
+  const messages = await Promise.all([
+    failureOf([], comment, "/issues/7/comments"),
+    failureOf({ body: "Pushed." }, comment, "/issues/7/comments"),
+    failureOf({ id: "12" }, comment, "/issues/7/comments"),
+  ])
+  const subject = "malformed: GitHub answered the new comment on pull request 7 without"
+  expect(messages).toEqual([
+    `${subject} a comment`,
+    `${subject} a comment id`,
+    `${subject} a comment id`,
+  ])
+})
+
 test("a malformed review or comment names the listing and the field", async () => {
   const feedback = (service: LoopbackService) =>
-    githubForge(connection(service), FAST_LIMITS).feedback(NUMBER, undefined)
+    githubForge(connection(service), FAST_LIMITS).feedback(NUMBER, { after: undefined, own: [] })
   const author = { user: PERSON, [AUTHOR_ASSOCIATION_KEY]: "OWNER", body: "" }
   const review = { id: 1, ...author, state: "APPROVED", [SUBMITTED_AT_KEY]: AT }
   const comment = { id: 2, ...author, [CREATED_AT_KEY]: AT }

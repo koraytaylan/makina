@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import type { RequestDraft } from "../src/forge.ts"
 import { githubForge } from "../src/forgeGithub.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS, rejectionOf } from "./httpServer.ts"
@@ -134,14 +133,15 @@ test("readRequest reads open, conflicted, closed and merged pull requests", asyn
   })
 })
 
-test("comment posts one marked conversation comment on the pull request", async () => {
+test("comment posts the text as one conversation comment, with nothing added, and answers its note's id", async () => {
   await withGithub(async (github) => {
     github.pushBranch(BRANCH, HEAD)
     const number = github.openPullRequest({ branch: BRANCH })
-    await forgeOf(github).comment(number, "Pushed the correction.")
-    expect(github.comments(number).map((comment) => comment.body)).toEqual([
-      `Pushed the correction.\n\n${HOST_COMMENT_MARK}`,
-    ])
+    const posted = await forgeOf(github).comment(number, "Pushed the correction.")
+    const [comment, ...others] = github.comments(number)
+    expect(others).toEqual([])
+    expect(comment?.body).toBe("Pushed the correction.")
+    expect(posted).toBe(`comment:${comment?.id}`)
     expect(github.requests[0]?.path).toBe(`/repos/${REPOSITORY}/issues/${number}/comments`)
   })
 })
@@ -158,7 +158,9 @@ test("a number that is not a positive whole number is refused and nothing is sen
       numbers.map(async (number) => [
         errorMessage(await rejectionOf(forge.readRequest(number), "read")),
         errorMessage(await rejectionOf(forge.comment(number, "x"), "comment")),
-        errorMessage(await rejectionOf(forge.feedback(number, undefined), "feedback")),
+        errorMessage(
+          await rejectionOf(forge.feedback(number, { after: undefined, own: [] }), "feedback"),
+        ),
         errorMessage(
           await rejectionOf(
             Promise.resolve().then(() => forge.headRef(number)),

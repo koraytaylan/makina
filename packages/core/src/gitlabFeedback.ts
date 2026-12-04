@@ -3,10 +3,9 @@ import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { ACCESS_LEVEL_KEY, MEMBERSHIP_STATE_KEY } from "./externalKeys.ts"
-import type { ReviewFeedback, ReviewNote } from "./forge.ts"
+import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
-import { type GitlabNote, parseDiscussions, utcTimestamp } from "./gitlabNotes.ts"
-import { isHostComment } from "./hostComment.ts"
+import { type GitlabNote, noteName, parseDiscussions, utcTimestamp } from "./gitlabNotes.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { mapSequentially } from "./sequential.ts"
@@ -78,13 +77,13 @@ async function trustedAuthors(
 function byTime(left: FreshNote, right: FreshNote): number {
   return (
     compareCodeUnits(left.note.at, right.note.at) ||
-    compareCodeUnits(String(left.note.id), String(right.note.id))
+    compareCodeUnits(noteName(left.note.id), noteName(right.note.id))
   )
 }
 
 function reviewNote(note: GitlabNote): ReviewNote {
   const quoted: ReviewNote = {
-    id: String(note.id),
+    id: noteName(note.id),
     author: note.author,
     at: note.at,
     body: excerpt(note.body, MAX_NOTE_CHARACTERS),
@@ -127,16 +126,17 @@ function nextCursor(times: readonly string[], after: string | undefined): string
 
 /**
  * The trusted feedback of the merge request `number` after `after`. A person is trusted as an active
- * project member, inherited memberships included, with at least Developer; system notes and makina's
- * own notes are never feedback. Changes are requested by a trusted note after the cursor in an
- * unresolved discussion. At most MAX_FEEDBACK_NOTES notes are answered, the newest: older ones are
- * dropped. The cursor covers every note by a person read, trusted or not.
+ * project member, inherited memberships included, with at least Developer; system notes and the notes
+ * `own` names, which the host posted itself, are never feedback. Changes are requested by a trusted
+ * note after the cursor in an unresolved discussion. At most MAX_FEEDBACK_NOTES notes are answered,
+ * the newest: older ones are dropped. The cursor covers every note by a person read, trusted or not.
  */
 async function gitlabFeedback(
   call: GitlabCall,
   number: number,
-  after: string | undefined,
+  { after, own }: FeedbackRead,
 ): Promise<ReviewFeedback> {
+  const posted = new Set(own)
   const iid = requestIid(number)
   const since = cursorTime(after)
   const subject = `the discussions of the merge request ${iid}`
@@ -146,7 +146,7 @@ async function gitlabFeedback(
   const fresh = discussions
     .flatMap(({ notes, unresolved }) => notes.map((note) => ({ note, unresolved })))
     .filter(({ note }) => since === undefined || compareCodeUnits(note.at, since) > 0)
-    .filter(({ note }) => !isHostComment(note.body))
+    .filter(({ note }) => !posted.has(noteName(note.id)))
     .sort(byTime)
   const trusted = await trustedAuthors(call, fresh)
   const kept = fresh.filter(({ note }) => trusted.has(note.authorId))

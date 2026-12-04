@@ -55,6 +55,24 @@ test("a trusted review asking for changes after the cursor is a change request w
   })
 })
 
+test("the notes the record says were posted on the request are no feedback of the look", async () => {
+  await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
+    github.pushBranch(BRANCH, HEAD)
+    const number = github.openPullRequest({ branch: BRANCH })
+    const forge = githubForge(github.connection, FAST_LIMITS)
+    // The token's account may write, so its comment reads as a reviewer's unless the record names it.
+    const posted = await forge.comment(number, "The feedback is answered.")
+    github.submitReview(number, { author: ANA, state: "CHANGES_REQUESTED", body: "Rename it" })
+    const delivery = record(number, (await forge.readRequest(number)).url, "github")
+    const notes = async (read: DeliveryRecord) => {
+      const look = await lookAtDelivery(forge, read)
+      return look.kind === "changes" && look.feedback.notes.map((note) => note.body)
+    }
+    expect(await notes(delivery)).toEqual(["The feedback is answered.", "Rename it"])
+    expect(await notes({ ...delivery, posted: [posted] })).toEqual(["Rename it"])
+  })
+})
+
 test("the delivery's feedback cursor is what the look reads after", async () => {
   await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
     github.pushBranch(BRANCH, HEAD)

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { CHECKPOINT_PHASES, type Checkpoint } from "../src/checkpointTypes.ts"
-import type { DeliveryRecord } from "../src/deliveryRecord.ts"
+import { type DeliveryRecord, MAX_POSTED_NOTES, rememberPosted } from "../src/deliveryRecord.ts"
 import { baseCheckpoint, COMMIT_OID_LENGTH, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -17,6 +17,9 @@ const DELIVERY: DeliveryRecord = {
   head: "a".repeat(COMMIT_OID_LENGTH),
   rounds: 0,
 }
+
+/** The ids of two notes posted on a request, one as each forge names its own. */
+const POSTED: string[] = ["comment:12", "340"]
 
 /** A checkpoint in review of the fixture `root`, with `delivery` replacing its delivery record. */
 function reviewCheckpoint(root: string, delivery: unknown): Record<string, unknown> {
@@ -50,6 +53,7 @@ test.each([
     { round: { kept: "c".repeat(COMMIT_OID_LENGTH), gated: true, cursor: "2026-12-01T10:00:00Z" } },
   ],
   ["a GitLab request", { forge: "gitlab", url: "https://gitlab.com/g/p/-/merge_requests/3" }],
+  ["the notes posted on its request", { posted: POSTED }],
   ["plain http to a loopback host", { url: "http://127.0.0.1:8080/owner/name/pull/7" }],
 ] as const)("a delivery record with %s is sound", async (_, change) => {
   const root = await scratch()
@@ -121,6 +125,26 @@ test.each([
     "delivery.round.gated",
   ],
   [
+    "posted notes that are not a list",
+    { ...DELIVERY, posted: "comment:1" },
+    "delivery.posted is not",
+  ],
+  [
+    "a posted note named by nothing",
+    { ...DELIVERY, posted: ["comment:1", ""] },
+    "delivery.posted names a note by something other than a non-empty string",
+  ],
+  [
+    "a posted note named by something that is no text",
+    { ...DELIVERY, posted: [true] },
+    "delivery.posted names a note by something other than a non-empty string",
+  ],
+  [
+    "more posted notes than a record keeps",
+    { ...DELIVERY, posted: Array.from({ length: MAX_POSTED_NOTES + 1 }, (_, index) => `${index}`) },
+    `delivery.posted names more than ${MAX_POSTED_NOTES} notes`,
+  ],
+  [
     "a url with a password",
     { ...DELIVERY, url: "https://a:b@github.com/o/n/pull/7" },
     "delivery.url carries a user name or password",
@@ -137,6 +161,19 @@ test.each([
     expect(await readFile(path, "utf8")).toBe(before)
   },
 )
+
+test("a posted note is remembered after the ones before it, and only the newest are kept", () => {
+  const delivery: DeliveryRecord = { ...DELIVERY }
+  rememberPosted(delivery, "comment:1")
+  rememberPosted(delivery, "comment:2")
+  expect(delivery.posted).toEqual(["comment:1", "comment:2"])
+  for (const index of Array.from({ length: MAX_POSTED_NOTES }, (_, value) => value)) {
+    rememberPosted(delivery, `later:${index}`)
+  }
+  expect(delivery.posted).toHaveLength(MAX_POSTED_NOTES)
+  expect(delivery.posted?.[0]).toBe("later:0")
+  expect(delivery.posted?.at(-1)).toBe(`later:${MAX_POSTED_NOTES - 1}`)
+})
 
 test("a delivery record on a checkpoint in another phase is still validated", async () => {
   const root = await scratch()

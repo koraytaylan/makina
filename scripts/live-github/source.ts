@@ -1,5 +1,4 @@
 /** The intake round of the live GitHub check: what the source selects, its comment and its close. */
-import { isHostComment } from "@makina/core/hostComment.ts"
 import { mapSequentially } from "@makina/core/sequential.ts"
 import { workSourceOf } from "@makina/core/services.ts"
 import type { WorkItem } from "@makina/core/workSource.ts"
@@ -28,6 +27,8 @@ const ISSUES: readonly Opened[] = [
   { title: `Second ${LIVE_TITLE.toUpperCase()}`, labelled: true, assigned: true },
 ]
 const SELECTED = [0, ISSUES.length - 1]
+/** What the source posts on an issue; the service must hold it unchanged. */
+const LIVE_COMMENT = "A comment from the live check."
 
 const keysOf = (items: readonly WorkItem[]): string => items.map((item) => item.key).join()
 
@@ -43,8 +44,8 @@ async function openIssue(live: LiveCheck, issue: Opened): Promise<number> {
 }
 
 /**
- * The source selects exactly the issues every condition admits, oldest first; its comment carries
- * makina's mark; `done` closes the issue, and a closed issue is no longer selected.
+ * The source selects exactly the issues every condition admits, oldest first; its comment is the
+ * text alone; `done` closes the issue, and a closed issue is no longer selected.
  */
 async function intakeRound(live: LiveCheck): Promise<void> {
   const { api, check } = live
@@ -70,10 +71,10 @@ async function intakeRound(live: LiveCheck): Promise<void> {
     throw new Error("no issue was selected")
   }
   check(first.body === `Body of ${ISSUES[0]?.title}.`, "a selected issue carries its body")
-  await source.comment(first, "A comment from the live check.")
+  await source.comment(first, LIVE_COMMENT)
   const comments = await api.list(`/issues/${first.key}/comments`, {}, "the comments", undefined)
   const last = record(comments.items.at(-1), "the issue's comments")
-  check(isHostComment(String(last.body)), "the comment the source posts carries makina's mark")
+  check(last.body === LIVE_COMMENT, "the comment the source posts is the text alone, nothing added")
   check(source.reference(first).includes(`#${first.key}`), "the reference names the issue")
   await source.mark(first, "done")
   const closed = record(

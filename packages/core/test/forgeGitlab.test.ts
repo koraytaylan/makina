@@ -6,7 +6,6 @@ import {
   USER_AGENT_HEADER,
 } from "../src/externalKeys.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { fakeCommit } from "./fakeGitlabState.ts"
@@ -179,14 +178,18 @@ test("readRequest names the squash commit, else the merge commit, else the head 
   })
 })
 
-test("comment posts one note marked as makina's own", async () => {
+test("comment posts the text as one note, with nothing added, and answers the note's id", async () => {
   await withForge(async (gitlab, forge) => {
     const iid = gitlab.addMergeRequest({ sourceBranch: "plan/one" })
-    await forge.comment(iid, "Delivered.")
+    const posted = await forge.comment(iid, "Delivered.")
     const [request] = gitlab.requests
     expect(request?.method).toBe("POST")
     expect(request?.path).toBe(`/api/v4/projects/${ENCODED_PROJECT}/merge_requests/${iid}/notes`)
-    expect(request?.body).toEqual({ body: `Delivered.\n\n${HOST_COMMENT_MARK}` })
+    expect(request?.body).toEqual({ body: "Delivered." })
+    // The token's account as a Developer of the project, so its note is read back as feedback.
+    gitlab.addMember({ id: 900, username: "makina-bot", accessLevel: 30 })
+    const { notes } = await forge.feedback(iid, { after: undefined, own: [] })
+    expect(notes.map((note) => note.id)).toEqual([posted])
   })
 })
 
@@ -195,7 +198,7 @@ test("no line of a note or a description reaches GitLab as a quick action", asyn
     const iid = gitlab.addMergeRequest({ sourceBranch: "plan/one" })
     await forge.comment(iid, "What changed:\n/merge\n  /close\nsee src/a and /makina-implement")
     expect(gitlab.requests.at(-1)?.body).toEqual({
-      body: `What changed:\n\\/merge\n  \\/close\nsee src/a and /makina-implement\n\n${HOST_COMMENT_MARK}`,
+      body: "What changed:\n\\/merge\n  \\/close\nsee src/a and /makina-implement",
     })
     await forge.openRequest({
       branch: "plan/two",
@@ -224,7 +227,7 @@ test("a number that is no positive safe integer is refused before any request", 
     )
     expect(() => forge.headRef(0)).toThrow("is not a positive whole number")
     await rejectionOf(forge.comment(0, "x"), "comment")
-    await rejectionOf(forge.feedback(-1, undefined), "feedback")
+    await rejectionOf(forge.feedback(-1, { after: undefined, own: [] }), "feedback")
     expect(gitlab.requests).toEqual([])
   })
 })

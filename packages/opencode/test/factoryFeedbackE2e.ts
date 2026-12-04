@@ -5,7 +5,6 @@ import { integrationWorktreePath, loadCheckpoint, planBranchName } from "@makina
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
-import { HOST_COMMENT_MARK } from "@makina/core/hostComment.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { type FakeGitlab, fakeGitlab } from "@makina/core/test/fakeGitlab.ts"
@@ -24,6 +23,9 @@ const GITLAB_PROJECT = "acme/widgets"
 
 /** GitLab's Developer access level. */
 const GITLAB_DEVELOPER = 30
+
+/** The account the fake GitHub says the delivery token belongs to, which authors what makina posts. */
+const TOKEN_ACCOUNT = "makina-bot"
 
 /** The fixture plan. */
 export const FEEDBACK_SLUG = "0001-add-math-module"
@@ -96,8 +98,8 @@ export async function feedbackHarness(
     postedComments: () =>
       h.github
         .comments(1)
-        .map((comment) => comment.body)
-        .filter((body) => body.includes(HOST_COMMENT_MARK)),
+        .filter((comment) => comment.author?.login === TOKEN_ACCOUNT)
+        .map((comment) => comment.body),
   }
 }
 
