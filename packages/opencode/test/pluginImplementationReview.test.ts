@@ -105,9 +105,7 @@ test("the implement tool on a plan in review with changes requested admits a fee
     expect(saved?.delivery?.rounds).toBe(1)
     expect(saved?.delivery?.round).toBeUndefined()
     expect(github.comments(1).map((comment) => comment.body)).toEqual([
-      expect.stringContaining(
-        "Makina could not answer the review feedback in feedback round 1 of 5",
-      ),
+      expect.stringContaining("The review feedback could not be answered in feedback round 1 of 5"),
     ])
     expect(report).not.toContain(TOKEN)
   })

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { shortOid } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
+import { HOST_COMMENT_MARK } from "@makina/core/hostComment.ts"
 import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
 import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
@@ -20,6 +21,9 @@ import {
   remoteHead,
   requestFixture,
 } from "./factoryFeedbackE2e.ts"
+
+/** The tool's name in any case: no comment a reader sees holds it. */
+const NAMES_THE_TOOL = /makina/iu
 
 registerFactoryE2eHooks()
 
@@ -56,6 +60,10 @@ test(
       expect(h.postedComments()).toEqual([expect.stringContaining("feedback round 1 of 5")])
       expect(h.postedComments()[0]).toContain("@ana (1 note)")
       expect(h.postedComments()[0]).not.toContain("Rename it")
+      // The forge ends the comment with its hidden mark, once; nothing before it names the tool.
+      const [read = "", ...marks] = h.postedComments()[0]?.split(HOST_COMMENT_MARK) ?? []
+      expect(marks).toEqual([""])
+      expect(read).not.toMatch(NAMES_THE_TOOL)
     } finally {
       await h.github.stop()
     }
@@ -118,7 +126,9 @@ test(
       expect(saved?.phase).toBe("stopped")
       expect(saved?.delivery).toMatchObject({ head: answered, rounds: 1, feedbackCursor: cursor })
       expect(h.postedComments()).toHaveLength(2)
-      expect(h.postedComments()[1]).toContain("has spent this request's 1 feedback round")
+      expect(h.postedComments()[1]).toStartWith(
+        "This request has spent its 1 feedback round, so this feedback is not answered. A person continues: answer it by hand, or raise the cap on feedback rounds and resume the plan ",
+      )
     } finally {
       await h.github.stop()
     }

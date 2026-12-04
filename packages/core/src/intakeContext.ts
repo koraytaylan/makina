@@ -1,5 +1,6 @@
 /** What every intake step shares: its context, the conversation's notices, the tracker's calls and the block. */
 import { errorMessage } from "./errorMessage.ts"
+import { blockedComment, RETAKEN_ON_CHANGE } from "./intakeComments.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
 import { itemName, postableText } from "./intakeText.ts"
@@ -79,10 +80,6 @@ async function noticeOnce(
   return noticed
 }
 
-/** When a blocked item is planned again: once what its digest covers differs. */
-const RETAKEN_ON_CHANGE =
-  "It is taken again once its title, its description or one of its sub-items changes."
-
 /**
  * Record the item as blocked with `cause`, then say so on the item and in the conversation. It is
  * taken again only once its title, its body or its sub-items change.
@@ -96,11 +93,7 @@ async function blockItem(
   await saveIntakeRecord(context.root, { ...itemFields(record), state: "blocked", cause: postable })
   const item = recordItem(record)
   await toldTracker(context, item, "post why it is blocked", (signal) =>
-    context.source.comment(
-      item,
-      `Makina could not plan this item: ${postable}\n\n${RETAKEN_ON_CHANGE}`,
-      signal,
-    ),
+    context.source.comment(item, blockedComment(postable), signal),
   )
   await tell(
     context,

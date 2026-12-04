@@ -3,6 +3,7 @@
 import { countOf } from "./countText.ts"
 import { printableStart } from "./excerpt.ts"
 import { continueReady } from "./intakeApprove.ts"
+import { type AnsweredDecision, readyComment, TAKEN_COMMENT } from "./intakeComments.ts"
 import {
   blockItem,
   type IntakeContext,
@@ -14,13 +15,11 @@ import {
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_TITLE_CHARACTERS } from "./intakeRecordShape.ts"
 import {
-  type AnsweredDecision,
   intakeObjective,
   intakeReference,
   itemDigest,
   postableText,
   quotationRefusal,
-  readyComment,
 } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import type { PlanningAsk } from "./planningDirect.ts"
@@ -182,11 +181,7 @@ function partsClause(item: WorkItem): string {
 /** Tell the tracker the item was taken and mark it started; neither failure undoes the claim. */
 async function claimOnTracker(context: IntakeContext, item: WorkItem): Promise<void> {
   await toldTracker(context, item, "post that it was taken", (signal) =>
-    context.source.comment(
-      item,
-      "Makina took this item and is planning it. Its plans are recorded in the repository; their progress is posted here.",
-      signal,
-    ),
+    context.source.comment(item, TAKEN_COMMENT, signal),
   )
   await toldTracker(context, item, "mark it started", (signal) =>
     context.source.mark(item, "started", signal),

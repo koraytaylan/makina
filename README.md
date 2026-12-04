@@ -2255,6 +2255,15 @@ GitLab issue. It does so for every run of the plan, started by the watch or by
 These join the comments intake already posts: that the item is planned, why it
 is blocked, and that every plan of it is complete.
 
+No comment is worded with makina's name, one of its commands or one of its
+files: the people who follow an item follow the work. The same holds for a
+feedback round's comments on a request and for a request's title and
+description. What you run next is said in the conversation instead. Two
+things are not wording: a cause quoted from a failure is posted as the
+failure states it, and on GitHub and GitLab each comment ends with one hidden
+marker, `<!-- makina -->`, which the rendered comment does not show. It is how
+a feedback round tells these comments from a reviewer's.
+
 The implementer's note is the agent's own. Every implementation report may
 carry an `update`: one to three plain sentences for the people who asked for
 the work. The agent is not told who reads it or where: it does not know

@@ -94,7 +94,7 @@ test(
       expect(blocked).toMatchObject({ state: "blocked", attempts: 0, cause })
       expect(blocked?.parts).toBeUndefined()
       expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-        expect.stringContaining(`Makina could not plan this item: ${cause}\n\n${RETAKEN}`),
+        expect.stringContaining(`This item could not be planned: ${cause}\n\n${RETAKEN}`),
       ])
       expect(harness.notices).toEqual([
         `Intake: GitHub item ${issue} "Add math" is blocked: ${cause}. ${RETAKEN}`,

@@ -4,6 +4,7 @@
  */
 import { startApprovalControl } from "./approvalControl.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { approvedComment } from "./intakeComments.ts"
 import {
   blockItem,
   type IntakeContext,
@@ -42,11 +43,7 @@ async function recordApproval(
   await saveIntakeRecord(context.root, { ...itemFields(record), state: "approved", branch, plans })
   const item = recordItem(record)
   await toldTracker(context, item, "post its approval", (signal) =>
-    context.source.comment(
-      item,
-      `Makina's plans for this item are approved (${branch}): ${plans.join(", ")}. They are implemented next, and this item is closed when every one of them is complete.`,
-      signal,
-    ),
+    context.source.comment(item, approvedComment(branch, plans), signal),
   )
   await tell(context, `Intake: ${nameOf(context, item)} is approved as ${plans.join(", ")}.`)
   return { kind: "planned", item, branch, plans }

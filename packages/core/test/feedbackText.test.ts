@@ -1,7 +1,6 @@
 /** The comments a feedback round posts: an architect's own words reach the request in the form a role's words are posted in. */
 import { expect, test } from "bun:test"
 import { answeredComment, unansweredComment } from "../src/feedbackText.ts"
-import { HOST_COMMENT_MARK } from "../src/hostComment.ts"
 import { COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
 
 const ZERO_WIDTH_SPACE = "​"
@@ -14,12 +13,12 @@ test("the architect's report is posted without a name the forge would notify, a 
   const text = answeredComment("/repo", {
     ...ROUND,
     head: HEAD,
-    branch: "makina/plan",
+    branch: "plan/0001-a",
     notes: [note],
     report,
   })
   expect(text).toEndWith(
-    `What changed:\nRenamed it as @${ZERO_WIDTH_SPACE}ada asked; see src/a.ts and thank @${ZERO_WIDTH_SPACE}all\n\n${HOST_COMMENT_MARK}`,
+    `What changed:\nRenamed it as @${ZERO_WIDTH_SPACE}ada asked; see src/a.ts and thank @${ZERO_WIDTH_SPACE}all`,
   )
 })
 

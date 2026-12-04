@@ -34,6 +34,8 @@ import { remoteRef } from "./gitRemoteFixtures.ts"
 const WITH_TOKEN = { [TOKEN_VARIABLE]: TOKEN }
 /** A word with which GitHub or GitLab closes an issue a request's body names. */
 const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/u
+/** The tool's name in any case: no text of a request holds it. */
+const NAMES_THE_TOOL = /makina/iu
 
 /** Run `body` against a fresh fixture and a fake GitHub that reads the fixture's remote. */
 function withDelivery(body: (fixture: DeliveryFixture, github: FakeGithub) => Promise<void>) {
@@ -74,8 +76,10 @@ test(
     )
     expect(pull.body).toContain(`\n- ${PLAN_CHECK.name}: ${PLAN_CHECK.command}\n`)
     expect(pull.body).toEndWith(
-      "\n\nThis request was opened by makina; it lands on the base branch when it is merged.",
+      "\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.",
     )
+    // Like every comment, the request's own text names the work and never the tool.
+    expect(`${pull.title}\n${pull.body}`).not.toMatch(NAMES_THE_TOOL)
     expect(await fixture.saved()).toMatchObject({
       phase: "review",
       delivery: {
@@ -220,7 +224,7 @@ test(
     const report = await fixture.deliver(config)
     const request = `${github.url}/${REPOSITORY}/pull/${issue + 1}`
     expect(report).toContain(`pull request ${request} opened`)
-    const told = `Makina delivered plan ${DELIVERY_SLUG} as the pull request ${request}. It lands on main when that request is merged.`
+    const told = `Plan ${DELIVERY_SLUG} is delivered as the pull request ${request}. It lands on main when that request is merged.`
     expect(github.comments(issue).map((comment) => comment.body)).toEqual([
       `${told}\n\n${HOST_COMMENT_MARK}`,
     ])

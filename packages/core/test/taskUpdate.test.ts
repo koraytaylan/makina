@@ -106,7 +106,7 @@ test("a landed task's followers are told once, and the task is recorded as told 
       await tellTaskLanded(context)
     })
     expect(jira.issue(KEY).comments).toEqual([
-      `Makina finished a task of plan ${context.checkpoint.slug} (1 of 2 done): Add the flag\n\nIt passed its checks and an independent review. Its implementer's note: The command now has a flag.`,
+      `A task of plan ${context.checkpoint.slug} is done (1 of 2): Add the flag\n\nIt passed its checks and an independent review. Its implementer's note: The command now has a flag.`,
     ])
     expect((await loadCheckpoint(root, context.checkpoint.slug))?.tasks.a?.followersTold).toBe(true)
     expect(logs).toEqual([])

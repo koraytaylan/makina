@@ -71,7 +71,7 @@ test(
         plans: ["0001-math-core"],
       })
       expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-        expect.stringContaining("Makina took this item"),
+        expect.stringContaining("This item is taken"),
         expect.stringContaining("- Which integer width? → 64-bit"),
         expect.stringContaining("are approved (plans/math-tools)"),
       ])

@@ -57,9 +57,9 @@ test(
       const request = `${h.github.url}/${DELIVERY_REPOSITORY}/pull/${issue + 1}`
       expect(report).toContain(`pull request ${request} opened`)
       expect(h.github.comments(issue).map((comment) => comment.body)).toEqual([
-        `Makina finished a task of plan ${SLUG} (1 of 2 done): Add math functions to mathmod\n\n${VERIFIED} Its implementer's note: ${UPDATE}\n\n${HOST_COMMENT_MARK}`,
-        `Makina finished a task of plan ${SLUG} (2 of 2 done): Add negate() to mathops\n\n${VERIFIED}\n\n${HOST_COMMENT_MARK}`,
-        `Makina delivered plan ${SLUG} as the pull request ${request}. It lands on main when that request is merged.\n\n${HOST_COMMENT_MARK}`,
+        `A task of plan ${SLUG} is done (1 of 2): Add math functions to mathmod\n\n${VERIFIED} Its implementer's note: ${UPDATE}\n\n${HOST_COMMENT_MARK}`,
+        `A task of plan ${SLUG} is done (2 of 2): Add negate() to mathops\n\n${VERIFIED}\n\n${HOST_COMMENT_MARK}`,
+        `Plan ${SLUG} is delivered as the pull request ${request}. It lands on main when that request is merged.\n\n${HOST_COMMENT_MARK}`,
       ])
       const checkpoint = await loadCheckpoint(h.root, SLUG)
       const tasks = Object.values(checkpoint?.tasks ?? {})

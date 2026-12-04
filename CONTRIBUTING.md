@@ -372,6 +372,14 @@ reviewers must check these manually:
 - An install or uninstall changes only the hosts it names: the other host's
   entries and settings stay byte for byte, and an install for OpenCode alone
   never needs Claude Code.
+- A text posted on a tracker or a forge (a comment, a request's title and
+  description) names the work and never makina, one of its commands or one of
+  its files; what a person runs next is said in the conversation's notices.
+  A quoted cause is posted as it was stated. The hidden mark of
+  `packages/core/src/hostComment.ts` is added by a forge's or a source's
+  adapter alone, once; no text builder adds it.
+  `packages/core/test/postedWording.test.ts` lists every such text: add a new
+  one there.
 
 ## Tests
 

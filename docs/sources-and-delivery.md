@@ -414,6 +414,17 @@ For a source other than `plans`, intake turns one item into approved plans
   or URL credentials, and with a zero-width space after each `@` and inside
   each `[~`, so no person, group or `@all` is notified. A feedback round's
   comment posts its architect's report in the same form.
+- A text posted on a tracker or a forge names the work and never the tool:
+  no comment, request title or request description holds makina's name, one
+  of its commands or one of its files. The people who follow an item follow
+  the work, and a person at the machine reads what to run in the
+  conversation's notices. Intake's comments are worded in
+  `packages/core/src/intakeComments.ts`; `packages/core/test/postedWording.test.ts`
+  holds every posted text to the rule. Two things are outside it. A cause
+  quoted from a failure is posted as the failure states it. And a comment on
+  GitHub or GitLab ends with the hidden mark of
+  `packages/core/src/hostComment.ts`, which its adapter adds once: no reader
+  sees it, and feedback needs it to skip these comments.
 - GitLab runs a line that starts with `/` as a quick action (`/merge`,
   `/close`), also through its API and with the token's rights. Every note and
   description given to GitLab has such a slash escaped

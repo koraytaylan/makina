@@ -65,8 +65,9 @@ test(
         expect.stringContaining("Approve it with /makina-approve plans/math-tools."),
       ])
       expect((await listPlanningRecords(harness.root))[0]?.approvedOid).toBeUndefined()
+      // The item's readers are told what happens; the command is in the conversation's notice alone.
       expect(github.comments(issue)[1]?.body).toContain(
-        "A person approves it with /makina-approve plans/math-tools",
+        "The plans are implemented once a person has approved them.",
       )
       await approvePlanningBranch(harness.root, "plans/math-tools")
       expect(await intakeStep(harness.inputs)).toMatchObject({

@@ -65,8 +65,8 @@ test(
     const root = await takenRepository(jira)
     const inputs = { root, config: settings(jira), environment: ENVIRONMENT, limits: JIRA_LIMITS }
     const followers = await planFollowers({ ...inputs, slug: SLUG, log: (line) => logs.push(line) })
-    await followers?.tell("Makina finished a task.")
-    expect(jira.issue(KEY).comments).toEqual(["Makina finished a task."])
+    await followers?.tell("A task is done.")
+    expect(jira.issue(KEY).comments).toEqual(["A task is done."])
     expect(logs).toEqual([])
   }),
 )
@@ -92,7 +92,7 @@ test(
     const log = (line: string) => logs.push(line)
     const inputs = { root, config: settings(jira), limits: JIRA_LIMITS, slug: SLUG, log }
     const refused = await planFollowers({ ...inputs, environment: { [TOKEN_VARIABLE]: "wrong" } })
-    await refused?.tell("Makina finished a task.")
+    await refused?.tell("A task is done.")
     expect(await planFollowers({ ...inputs, environment: {} })).toBeUndefined()
     const directory = await intakeDirectory(root, "jira")
     await mkdir(directory, { recursive: true })
@@ -112,12 +112,12 @@ test(
 test("a landed task is told with how far its plan is, its title, the host's proof and the implementer's note", () => {
   const landed = { slug: SLUG, title: "Add the --dry-run flag", done: 3, total: 7 }
   expect(taskLandedText("/repo", landed)).toBe(
-    `Makina finished a task of plan ${SLUG} (3 of 7 done): Add the --dry-run flag\n\nIt passed its checks and an independent review.`,
+    `A task of plan ${SLUG} is done (3 of 7): Add the --dry-run flag\n\nIt passed its checks and an independent review.`,
   )
   expect(
     taskLandedText("/repo", { ...landed, update: "The command can now show what it would do." }),
   ).toBe(
-    `Makina finished a task of plan ${SLUG} (3 of 7 done): Add the --dry-run flag\n\nIt passed its checks and an independent review. Its implementer's note: The command can now show what it would do.`,
+    `A task of plan ${SLUG} is done (3 of 7): Add the --dry-run flag\n\nIt passed its checks and an independent review. Its implementer's note: The command can now show what it would do.`,
   )
 })
 
@@ -147,6 +147,6 @@ test("a role's words are posted without a local path, a URL credential or a name
 test("a delivered plan is told with its request's link and when it lands", () => {
   const url = "https://github.example/acme/widgets/pull/4"
   expect(planDeliveredText({ slug: SLUG, noun: "pull request", url, baseBranch: "main" })).toBe(
-    `Makina delivered plan ${SLUG} as the pull request ${url}. It lands on main when that request is merged.`,
+    `Plan ${SLUG} is delivered as the pull request ${url}. It lands on main when that request is merged.`,
   )
 })

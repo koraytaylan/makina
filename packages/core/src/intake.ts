@@ -3,10 +3,10 @@
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
-import { countOf } from "./countText.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
+import { completionComment } from "./intakeComments.ts"
 import {
   type IntakeContext,
   nameOf,
@@ -63,22 +63,6 @@ function closeParts(
       context.source.mark({ key, title: "", body: "", url: "" }, "done", signal),
     ),
   )
-}
-
-/** The comment on an item whose plans are complete, counting the sub-items closed with it. */
-function completionComment(plans: readonly string[], parts: readonly string[]): string {
-  const completed = `Makina completed every plan of this item: ${plans.join(", ")}.`
-  if (parts.length === 0) {
-    return completed
-  }
-  return `${completed} Its ${countOf(parts.length, "sub-item")} ${wereClosed(parts.length)} closed with it.`
-}
-
-function wereClosed(count: number): string {
-  if (count === 1) {
-    return "was"
-  }
-  return "were"
 }
 
 /**

@@ -54,11 +54,11 @@ test(
       expect(batch?.approvedOid).toBe(await revParse(root, "refs/heads/main"))
       const comments = github.comments(issue).map((comment) => comment.body)
       expect(comments).toEqual([
-        expect.stringContaining("Makina took this item and is planning it."),
+        expect.stringContaining("This item is taken and is being planned."),
         expect.stringContaining("- Which integer width? → 64-bit"),
         expect.stringContaining("approved (plans/math-tools): 0001-math-tools"),
       ])
-      expect(comments[1]).toContain("Makina approves it now")
+      expect(comments[1]).toContain("The plans are approved now and implemented next.")
       expect(harness.notices[0]).toBe(
         `Intake: took GitHub item ${issue} "Add math" (${github.url}/acme/widgets/issues/${issue}), one of the GitHub issues of acme/widgets labelled "makina", and is planning it.`,
       )

@@ -3,14 +3,12 @@
  * invoking conversation. A comment never quotes a note back and never holds a token, a remote URL
  * or a local path outside the repository.
  */
-import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { printableExcerpt } from "./excerpt.ts"
 import { DELIVERED_REPORT_PREFIX } from "./factoryDelivery.ts"
 import type { ReviewNote } from "./forge.ts"
 import { shortOid } from "./git.ts"
-import { markedComment } from "./hostComment.ts"
 import { postedRoleText } from "./intakeText.ts"
 
 /** Longest author name a comment names. */
@@ -37,9 +35,12 @@ function authorList(notes: readonly ReviewNote[]): string {
   return `${authors.join(", ")} (${countOf(notes.length, "note")})`
 }
 
-/** How a person carries on after makina stopped answering, as a comment says it. */
+/**
+ * How a person carries on after the feedback stopped being answered, as a comment says it. A comment
+ * names neither the tool nor its commands: the run's own report tells the person at the machine.
+ */
 function personContinues(slug: string): string {
-  return `A person continues: answer the feedback by hand, or resume the plan with /${IMPLEMENT_COMMAND_NAME} ${slug}.`
+  return `A person continues: answer the feedback by hand, or resume the plan ${slug}.`
 }
 
 /**
@@ -56,19 +57,15 @@ function answeredComment(
     report: string
   },
 ): string {
-  const pushed = `Makina answered the review feedback in ${roundName(facts)}: commit ${shortOid(facts.head)} on ${facts.branch}, after an independent review and the final plan gates passed.`
+  const pushed = `The review feedback is answered in ${roundName(facts)}: commit ${shortOid(facts.head)} on ${facts.branch}, after an independent review and the final plan gates passed.`
   if (facts.notes.length === 0) {
-    return markedComment(
-      `${pushed}\n\nThe round was carried on after an interruption, so this comment does not repeat whose notes it answers or the architect's report; the commit holds the changes.`,
-    )
+    return `${pushed}\n\nThe round was carried on after an interruption, so this comment does not repeat whose notes it answers or the architect's report; the commit holds the changes.`
   }
-  return markedComment(
-    [
-      pushed,
-      `It answers the notes of ${authorList(facts.notes)}.`,
-      `What changed:\n${postedRoleText(root, facts.report)}`,
-    ].join("\n\n"),
-  )
+  return [
+    pushed,
+    `It answers the notes of ${authorList(facts.notes)}.`,
+    `What changed:\n${postedRoleText(root, facts.report)}`,
+  ].join("\n\n")
 }
 
 /** The comment of a round that could not answer: why, that nothing was pushed, and what a person does. */
@@ -77,19 +74,15 @@ function unansweredComment(
   slug: string,
   facts: RoundCount & { reason: string },
 ): string {
-  return markedComment(
-    [
-      `Makina could not answer the review feedback in ${roundName(facts)}: ${postedRoleText(root, facts.reason)}`,
-      `Nothing was pushed. ${personContinues(slug)}`,
-    ].join("\n\n"),
-  )
+  return [
+    `The review feedback could not be answered in ${roundName(facts)}: ${postedRoleText(root, facts.reason)}`,
+    `Nothing was pushed. ${personContinues(slug)}`,
+  ].join("\n\n")
 }
 
 /** The comment of a request whose rounds are spent. */
 function budgetSpentComment(slug: string, budget: number): string {
-  return markedComment(
-    `Makina has spent this request's ${countOf(budget, "feedback round")} (review_rounds under [caps] in .makina/factory.toml), so it does not answer this feedback. A person continues: answer it by hand, or raise review_rounds and resume the plan with /${IMPLEMENT_COMMAND_NAME} ${slug}.`,
-  )
+  return `This request has spent its ${countOf(budget, "feedback round")}, so this feedback is not answered. A person continues: answer it by hand, or raise the cap on feedback rounds and resume the plan ${slug}.`
 }
 
 /** The report of a round whose answer was pushed and whose request is in review again. */

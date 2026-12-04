@@ -65,7 +65,7 @@ function unanswered(before: { head: string; cursor?: string }, reason: string) {
     planBranch: before.head,
     remote: before.head,
     status: "",
-    comments: [expect.stringMatching(new RegExp(`could not answer[^]*${reason}`, "u"))],
+    comments: [expect.stringMatching(new RegExp(`could not be answered[^]*${reason}`, "u"))],
   }
 }
 
@@ -165,7 +165,7 @@ test(
       expect(saved?.phase).toBe("stopped")
       expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
       expect(saved?.delivery?.round).toEqual({ cursor: expect.any(String), kept: accepted })
-      expect(h.postedComments()).toEqual([expect.stringContaining("could not answer")])
+      expect(h.postedComments()).toEqual([expect.stringContaining("could not be answered")])
       h.config.gates.pop()
       expect(await h.runWithToken(), h.logs.join("\n")).toContain(
         "updated by feedback round 1 of 5",

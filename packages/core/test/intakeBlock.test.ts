@@ -29,7 +29,7 @@ test.each([
         cause: `planning ${kind}: ${cause}`,
       })
       expect(github.comments(issue).at(-1)?.body).toContain(
-        `Makina could not plan this item: planning ${kind}: ${cause}`,
+        `This item could not be planned: planning ${kind}: ${cause}`,
       )
     })
   },
@@ -125,7 +125,7 @@ test("a stop during planning leaves the item planning and is never recorded as a
       attempts: 1,
     })
     expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-      expect.stringContaining("Makina took this item"),
+      expect.stringContaining("This item is taken"),
     ])
   })
 })

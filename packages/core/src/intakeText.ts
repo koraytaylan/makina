@@ -1,8 +1,10 @@
-/** The text intake writes: the planning objective that quotes an item, and what it posts and notices. */
+/**
+ * The text intake writes: the planning objective that quotes an item, the form of every posted text
+ * and the notices. The comments it posts on an item are worded in `intakeComments.ts`.
+ */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { excerpt, printableExcerpt } from "./excerpt.ts"
 import { MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
-import type { PlanningQuestion } from "./planningQuestion.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { WorkItem, WorkItemPart, WorkSource } from "./workSource.ts"
@@ -189,38 +191,6 @@ function itemName(sourceName: WorkSource["name"], item: Pick<WorkItem, "key" | "
   return `${itemKeyName(sourceName, item)} "${printableExcerpt(item.title, MAX_NOTICE_TITLE_CHARACTERS)}"`
 }
 
-/** One decision and the answer intake gave it. */
-interface AnsweredDecision {
-  readonly question: PlanningQuestion
-  readonly answer: string
-}
-
-function decisionList(decisions: readonly AnsweredDecision[]): string {
-  if (decisions.length === 0) {
-    return "Planning asked no decisions."
-  }
-  const lines = decisions.map(({ question, answer }) => `- ${question.question} → ${answer}`)
-  return `Planning's decisions, each answered with the option it recommended:\n${lines.join("\n")}`
-}
-
-/** The comment on an item whose planning made a reviewed branch. */
-function readyComment(
-  branch: string,
-  plans: readonly string[],
-  decisions: readonly AnsweredDecision[],
-  automatic: boolean,
-): string {
-  let next = `A person approves it with /${APPROVE_COMMAND_NAME} ${branch}; then makina implements the plans.`
-  if (automatic) {
-    next = "Makina approves it now, then implements the plans."
-  }
-  return [
-    `Makina planned this item on branch ${branch}: ${plans.join(", ")}.`,
-    decisionList(decisions),
-    next,
-  ].join("\n\n")
-}
-
 /** The notice of an item that awaits a person's approval, with the refusal of the approval in code if any. */
 function awaitingNotice(name: string, branch: string, cause?: string): string {
   let why = ""
@@ -230,7 +200,6 @@ function awaitingNotice(name: string, branch: string, cause?: string): string {
   return `Intake: ${name} is planned on ${branch} and awaits approval.${why} Approve it with /${APPROVE_COMMAND_NAME} ${branch}.`
 }
 
-export type { AnsweredDecision }
 export {
   awaitingNotice,
   intakeObjective,
@@ -246,5 +215,4 @@ export {
   postedRoleText,
   quotationRefusal,
   quotedDataLines,
-  readyComment,
 }

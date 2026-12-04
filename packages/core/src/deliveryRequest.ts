@@ -26,9 +26,9 @@ import type { FactoryConfig, Plan } from "./types.ts"
  */
 const MAX_REQUEST_BODY_CHARACTERS = 60_000
 
-/** The last line of every request body. */
-const OPENED_BY_MAKINA =
-  "This request was opened by makina; it lands on the base branch when it is merged."
+/** The last line of every request body; like every comment, it does not name the tool. */
+const OPENED_BY_RUN =
+  "This request was opened by an automated run of the plan; it lands on the base branch when it is merged."
 
 /** The plan's title, as its own STATUS.md heading states it, or its slug when the heading names none. */
 async function planTitle(integrationWorktree: string, plan: Plan): Promise<string> {
@@ -103,7 +103,7 @@ async function requestBody(inputs: RequestInputs): Promise<string> {
   }
   const { gates } = finalSweepChecks(plan, config)
   sections.push(`Final plan gates passed:\n${gateLines(gates) || "- none declared"}`)
-  sections.push(OPENED_BY_MAKINA)
+  sections.push(OPENED_BY_RUN)
   return excerpt(sections.join("\n\n"), MAX_REQUEST_BODY_CHARACTERS)
 }
 

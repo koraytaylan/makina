@@ -82,7 +82,7 @@ interface LandedTask {
  */
 function taskLandedText(root: string, task: LandedTask): string {
   const title = postedRoleText(root, printableStart(task.title, MAX_UPDATE_TITLE_CHARACTERS))
-  const lead = `Makina finished a task of plan ${task.slug} (${task.done} of ${task.total} done): ${title}`
+  const lead = `A task of plan ${task.slug} is done (${task.done} of ${task.total}): ${title}`
   const verified = "It passed its checks and an independent review."
   if (task.update === undefined) {
     return `${lead}\n\n${verified}`
@@ -98,7 +98,7 @@ function planDeliveredText(delivered: {
   readonly url: string
   readonly baseBranch: string
 }): string {
-  return `Makina delivered plan ${delivered.slug} as the ${delivered.noun} ${delivered.url}. It lands on ${delivered.baseBranch} when that request is merged.`
+  return `Plan ${delivered.slug} is delivered as the ${delivered.noun} ${delivered.url}. It lands on ${delivered.baseBranch} when that request is merged.`
 }
 
 export type { FollowerInputs, LandedTask, PlanFollowers }

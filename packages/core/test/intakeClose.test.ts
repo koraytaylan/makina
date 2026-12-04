@@ -50,7 +50,7 @@ test("an approved item whose plans are complete in both records is commented, cl
     })
     expect(github.issue(issue).state).toBe("closed")
     expect(github.comments(issue).at(-1)?.body).toContain(
-      `completed every plan of this item: ${PLAN}`,
+      `Every plan of this item is complete: ${PLAN}.`,
     )
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
       state: "done",
@@ -129,7 +129,7 @@ test("an item planned with sub-issues closes them first, then comments on the it
     ])
     expect(github.issue(first).stateReason).toBe("completed")
     expect(github.comments(issue).at(-1)?.body).toContain(
-      `completed every plan of this item: ${PLAN}. Its 2 sub-items were closed with it.`,
+      `Every plan of this item is complete: ${PLAN}. Its 2 sub-items were closed with it.`,
     )
     expect(github.comments(first)).toEqual([])
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
