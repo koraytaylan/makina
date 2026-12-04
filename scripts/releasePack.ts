@@ -164,28 +164,49 @@ function releaseManifest(cli: Manifest): string {
   return `${JSON.stringify(manifest, null, 2)}\n`
 }
 
+/**
+ * The command line's manifest as the release in `staging` declares it: as committed, or rewritten there with
+ * `version`, so the shipped command line and the generated manifest name the same version.
+ */
+async function releaseCliManifest(staging: string, version: string | undefined): Promise<Manifest> {
+  const path = join(staging, CLI_PACKAGE, PACKAGE_MANIFEST)
+  const committed = await readManifest(path)
+  if (version === undefined) {
+    return committed
+  }
+  const stamped = { ...committed, version }
+  await writeFile(path, `${JSON.stringify(stamped, null, 2)}\n`)
+  return stamped
+}
+
 /** Writes the release's files into `staging`: the sources of `commit`, the lockfile and the generated files. */
-async function assembleRelease(checkout: string, staging: string, commit: string): Promise<void> {
+async function assembleRelease(
+  checkout: string,
+  staging: string,
+  commit: string,
+  version: string | undefined,
+): Promise<void> {
   await exportSources(checkout, staging, commit)
   await rename(join(staging, PACKAGE_MANIFEST), join(staging, RELEASE_WORKSPACE_MANIFEST))
   await copyFile(join(checkout, LOCKFILE), join(staging, LOCKFILE))
-  const cli = await readManifest(join(staging, CLI_PACKAGE, PACKAGE_MANIFEST))
+  const cli = await releaseCliManifest(staging, version)
   await writeFile(join(staging, RELEASE_TSCONFIG), await releaseTsconfig(staging, cli))
   await writeFile(join(staging, PACKAGE_MANIFEST), releaseManifest(cli))
 }
 
 /**
  * Packs the release of `checkout`'s `HEAD` into the new directory `target`, assembled under a staging name beside it
- * and renamed into place, so a refused or failed pack leaves nothing. Returns the lines that report it.
+ * and renamed into place, so a refused or failed pack leaves nothing. The release declares the commit's version unless
+ * `version` names another. Returns the lines that report it.
  */
-async function packRelease(checkout: string, target: string): Promise<string[]> {
+async function packRelease(checkout: string, target: string, version?: string): Promise<string[]> {
   await requireReleasable(checkout, target)
   const commit = await revParse(checkout, "HEAD")
   await mkdir(dirname(target), { recursive: true })
   const staging = join(dirname(target), `${STAGING_PREFIX}${randomUUID()}`)
   await mkdir(staging)
   try {
-    await assembleRelease(checkout, staging, commit)
+    await assembleRelease(checkout, staging, commit, version)
     await rename(staging, target)
   } finally {
     await rm(staging, { recursive: true, force: true })
@@ -197,4 +218,4 @@ async function packRelease(checkout: string, target: string): Promise<string[]> 
   ]
 }
 
-export { packRelease }
+export { CLI_PACKAGE, PACKAGE_MANIFEST, packRelease, readManifest }

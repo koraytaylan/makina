@@ -9,6 +9,7 @@
     "test": "bun run scripts/test.ts",
     "install": "bun scripts/plugin-snapshot.ts refresh",
     "pack-release": "bun scripts/pack-release.ts",
+    "release-assets": "bun scripts/release-assets.ts",
     "check": "biome check .",
     "lint": "biome lint .",
     "format": "biome format --write ."

@@ -8,12 +8,15 @@ on:
   pull_request:
   # A person can start the checks by hand, without a push.
   workflow_dispatch:
+  # The release workflow runs them before it publishes a push to `develop` or a version tag.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Every push to `develop` is published, so its checks are grouped by commit and none cancels another's.
+  group: ci-${{ github.ref == 'refs/heads/develop' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

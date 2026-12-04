@@ -1,0 +1,112 @@
+#!/bin/sh
+# Installs, updates or removes makina from a GitHub release:
+#
+#   curl -fsSL https://github.com/koraytaylan/makina/releases/latest/download/install.sh | sh
+#   curl -fsSL <the same> | sh -s -- install all    # or any other makina command
+#
+# It downloads the release's tarball into a temporary folder, checks it against the release's checksum, runs the
+# makina command line from it, and removes the folder. With no words it runs `makina install`.
+#
+# MAKINA_VERSION     `latest` (the default: the newest release), `develop` (the newest pre-release of the
+#                    development branch), or a version such as 0.1.0 or v0.1.0
+# MAKINA_REPOSITORY  the repository that holds the releases, for a fork or a mirror
+set -eu
+
+default_repository=https://github.com/koraytaylan/makina
+tarball=makina.tar.gz
+connect_seconds=20
+download_seconds=600
+download_retries=2
+
+say() {
+  printf 'makina: %s\n' "$1"
+}
+
+fail() {
+  printf 'makina: %s\n' "$1" >&2
+  exit 1
+}
+
+require() {
+  command -v "$1" >/dev/null 2>&1 || fail "$1 is needed and is not on PATH$2; nothing was changed."
+}
+
+# The tag of the newest pre-release of the development branch, by version order.
+newest_develop_tag() {
+  require git ""
+  tags=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs --tags --sort=-v:refname "$1" 'v*-dev.*') ||
+    fail "could not list the releases of $1; nothing was changed."
+  newest=$(printf '%s\n' "$tags" | sed -n '1s|.*refs/tags/||p')
+  [ -n "$newest" ] || fail "$1 has no pre-release of the development branch yet; nothing was changed."
+  printf '%s\n' "$newest"
+}
+
+# Where the assets of the release MAKINA_VERSION names are downloaded from.
+release_url() {
+  wanted=${MAKINA_VERSION:-latest}
+  case $wanted in
+    *[!0-9A-Za-z.+-]*) fail "MAKINA_VERSION is not latest, develop or a version; nothing was changed." ;;
+    latest) printf '%s\n' "$1/releases/latest/download" ;;
+    develop)
+      tag=$(newest_develop_tag "$1") || exit 1
+      printf '%s\n' "$1/releases/download/$tag"
+      ;;
+    v*) printf '%s\n' "$1/releases/download/$wanted" ;;
+    *) printf '%s\n' "$1/releases/download/v$wanted" ;;
+  esac
+}
+
+download() {
+  curl -fsSL --connect-timeout "$connect_seconds" --max-time "$download_seconds" \
+    --retry "$download_retries" -o "$2" "$1" || fail "could not download $1; nothing was changed."
+}
+
+# Refuses a tarball whose SHA-256 is not the one the release states.
+check_download() {
+  expected=$(cat "$2")
+  actual=$(MAKINA_DOWNLOADED=$1 bun -e 'const hash = new Bun.CryptoHasher("sha256")
+hash.update(await Bun.file(process.env.MAKINA_DOWNLOADED).arrayBuffer())
+console.log(hash.digest("hex"))') || fail "could not check the download; nothing was changed."
+  [ "$actual" = "$expected" ] ||
+    fail "the download does not match the release's checksum; nothing was changed. Run the command again."
+}
+
+main() {
+  require bun " (install it from https://bun.sh)"
+  require curl ""
+  require tar ""
+  [ $# -gt 0 ] || set -- install
+  url=$(release_url "${MAKINA_REPOSITORY:-$default_repository}") || exit 1
+
+  work=$(mktemp -d "${TMPDIR:-/tmp}/makina-install.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkdir "$work/release" "$work/run"
+  # Bun reads settings and `.env` files from the directory it starts in, so it starts in an empty one.
+  cd "$work/run"
+
+  say "downloading $url/$tarball"
+  download "$url/$tarball" "$work/$tarball"
+  download "$url/$tarball.sha256" "$work/$tarball.sha256"
+  check_download "$work/$tarball" "$work/$tarball.sha256"
+  tar -xzf "$work/$tarball" -C "$work/release" || fail "could not unpack the download; nothing was changed."
+
+  say "running makina $*"
+  launcher=$work/release/packages/cli/bin/makina.mjs
+  status=0
+  if [ -t 0 ]; then
+    bun "$launcher" "$@" || status=$?
+  elif [ -t 1 ]; then
+    # Under `curl | sh` standard input is this script, so answers come from the terminal standard output writes to.
+    # Never from `/dev/tty`, which Bun cannot watch on macOS: it would hang at the first question.
+    bun "$launcher" "$@" <&1 || status=$?
+  else
+    bun "$launcher" "$@" </dev/null || status=$?
+  fi
+  exit "$status"
+}
+
+# The only command, and last: a script cut short on its way runs nothing.
+{ main "$@"; }

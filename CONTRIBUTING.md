@@ -130,8 +130,9 @@ bunx --no-install tsc --noEmit
 - Report the actual checks run and concrete blockers; never claim completion
   from inspection alone or silently defer a failing proof.
 - `.github/workflows/ci.yml` runs these same commands on Linux and macOS for
-  every push to `main` and every pull request, and when a person starts it by
-  hand; keep its steps and this article in step.
+  every push to `main` and every pull request, when a person starts it by hand,
+  and before `.github/workflows/release.yml` publishes a push to `develop` or a
+  version tag; keep its steps and this article in step.
 
 ## Code style
 

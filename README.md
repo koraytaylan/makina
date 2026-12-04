@@ -988,25 +988,49 @@ makina runs on Linux, on Windows through WSL 2, and on macOS. It needs Bun
 OpenCode. Native Windows is refused, with a message that names WSL 2: install
 WSL 2, keep the repository on its Linux file system, and run makina there.
 
-The `makina` command installs makina for the hosts you choose:
+makina is distributed as GitHub releases, not through a package registry. One
+command installs it, and the same command later updates it:
 
 ```sh
-makina install            # asks which: claude, opencode or all
-makina install claude     # Claude Code only
-makina install opencode   # OpenCode only; Claude Code need not be installed
-makina install all        # both
-makina uninstall [claude|opencode|all]
-makina doctor
+curl -fsSL https://github.com/koraytaylan/makina/releases/latest/download/install.sh | sh
 ```
 
-The `makina` package is not on the npm registry yet. Until it is, pack it from
-a checkout: `bun run pack-release <dir>` writes the package to `<dir>` (a
-directory outside the checkout), `npm pack` in that directory makes the tarball,
-and `npm install --global <tarball>` puts `makina` on your `PATH`. Once the
-package is published, `npx makina install` does the same without a checkout.
-`pack-release` packs the committed `HEAD`, refuses uncommitted or untracked
-served files and a missing `bun.lock`, ships no tests, and never publishes: it
-only prints the `npm pack` and `npm publish` commands.
+No version has been released yet, so `latest` has nothing to download until the
+first one is; install from a checkout (below) or take a pre-release.
+
+The first time, it asks which host to install for: `claude`, `opencode` or
+`all`. Run again, it updates the hosts makina is already installed for without
+asking. A session already running keeps the makina it started with.
+
+The script runs any makina command you give it after `sh -s --`:
+
+```sh
+url=https://github.com/koraytaylan/makina/releases/latest/download/install.sh
+curl -fsSL $url | sh -s -- install claude     # Claude Code only
+curl -fsSL $url | sh -s -- install opencode   # OpenCode only; Claude Code need not be installed
+curl -fsSL $url | sh -s -- install all        # both
+curl -fsSL $url | sh -s -- uninstall          # asks which; or name claude, opencode or all
+curl -fsSL $url | sh -s -- doctor
+```
+
+It puts no `makina` program on your `PATH`: where a message says to run `makina
+<command>`, run that command through the script. It needs Bun, `curl` and `tar`.
+It downloads the release's tarball into a temporary folder, refuses one that does
+not match the release's SHA-256 (which catches a damaged download, not a
+tampered release), runs the command line from it and removes the folder. Bun
+fetches makina's dependencies from the npm registry.
+
+`MAKINA_VERSION` chooses the release: `latest` (the default), a version such as
+`0.1.0`, or `develop`, the newest pre-release of the `develop` branch, which
+also needs Git:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/koraytaylan/makina/develop/install.sh |
+  MAKINA_VERSION=develop sh
+```
+
+`MAKINA_REPOSITORY` names another repository that holds the releases, for a fork
+or a mirror.
 
 An install copies makina into a snapshot directory
 (`~/.local/share/makina/plugin-snapshot/<version>-<digest>`), installs its
@@ -2540,7 +2564,8 @@ reactive runtime instead of its server stub; the dashboard is tested
 headlessly with OpenTUI's test renderer (`packages/opencode/test/tuiDashboard.render.test.tsx`).
 
 `.github/workflows/ci.yml` runs the same checks on Ubuntu and macOS for every
-push to `main` and every pull request, and when a person starts it by hand. The suite has also been run in
+push to `main` and every pull request, when a person starts it by hand, and
+before a release is published. The suite has also been run in
 containers of Debian 12 (Git 2.39), Debian 13 and Ubuntu 24.04. Tests that need a view only the Linux kernel
 gives are skipped on macOS.
 
@@ -2550,6 +2575,27 @@ label, a branch and a pull request there, comments, merges the request and
 follows the merge. It is not part of `bun run test`. Point it only at a
 repository made for it, and delete that repository afterwards; the token is
 read from `MAKINA_LIVE_GITHUB_TOKEN` and never printed.
+
+### Releasing
+
+`.github/workflows/release.yml` publishes a GitHub release once the checks pass:
+
+- every push to `develop` becomes a pre-release of its own, tagged
+  `v<version>-dev.<run number>`;
+- a pushed tag `v<version>` becomes the release of that version, and is refused
+  unless `packages/cli/package.json` declares the same version.
+
+To release a version, set it in `packages/cli/package.json`, commit, then tag
+that commit and push the tag. Set the next version afterwards, so that later
+pre-releases are numbered past the one released. Old pre-releases stay until you
+delete them.
+
+A release carries `install.sh`, `makina.tar.gz`, its SHA-256 and nothing else.
+`bun run release-assets <dir> develop <number>` (or `tag <tag>`) builds the same
+files into a new directory outside the checkout, and `bun run pack-release <dir>`
+only the unpacked package. Both build the committed `HEAD`, refuse uncommitted or
+untracked served files and a missing `bun.lock`, ship no tests, and publish
+nothing.
 
 ## Not implemented (yet)
 

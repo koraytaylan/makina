@@ -1,6 +1,7 @@
 /**
  * The release package: packed from a commit of a fixture workspace, it ships the served sources and no tests, and an
  * install from it serves each host choice from a snapshot of its own; a pack that would not be a commit is refused.
+ * The assets of a GitHub release are that package as a tarball with its checksum and the commit's install script.
  */
 import { expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
@@ -14,7 +15,16 @@ import { pathPresent, unlessMissing } from "@makina/core/fsPath.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
-import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
+import { sha256Hex } from "@makina/core/sha256.ts"
+import { initTestRepository, scratchDirectories, sh } from "@makina/core/test/execution.ts"
+import {
+  buildReleaseAssets,
+  INSTALL_SCRIPT,
+  RELEASE_CHECKSUM,
+  RELEASE_TAG,
+  RELEASE_TARBALL,
+  type ReleaseRequest,
+} from "../scripts/releaseAssets.ts"
 import { packRelease } from "../scripts/releasePack.ts"
 
 const fixture = scratchDirectories("makina-release-pack-")
@@ -29,6 +39,7 @@ const WORKSPACE_FILES: Readonly<Record<string, string>> = {
   "tsconfig.json": `${JSON.stringify({ compilerOptions: { jsx: "react-jsx" }, include: ["packages"] })}\n`,
   ".gitignore": "bun.lock\nnode_modules/\n",
   "README.md": "not shipped\n",
+  "install.sh": "#!/bin/sh\n",
   "scripts/tool.ts": "// not shipped\n",
   ".claude-plugin/plugin.json": `${JSON.stringify({ name: "makina" })}\n`,
   "hooks/hooks.json": `${JSON.stringify({ modules: [] })}\n`,
@@ -185,4 +196,66 @@ test("a pack that would not be a commit, or that names a place it may not write,
   )
   expect(await readdir(parent)).toEqual(before)
   expect(await pathPresent(join(checkout, "release"))).toBe(false)
+})
+
+/** The version a JSON manifest at `path` declares. */
+async function declaredVersion(path: string): Promise<string> {
+  return (JSON.parse(await readFile(path, "utf8")) as { version: string }).version
+}
+
+test("a development build's assets are the tarball of a numbered pre-release, its checksum, its tag and the commit's install script", async () => {
+  const { checkout, target } = await workspace()
+  expect(await buildReleaseAssets(checkout, target, { kind: "develop", build: "7" })).toEqual({
+    tag: "v0.4.0-dev.7",
+    version: "0.4.0-dev.7",
+  })
+  expect(await filesUnder(target)).toEqual(
+    [INSTALL_SCRIPT, RELEASE_TARBALL, RELEASE_CHECKSUM, RELEASE_TAG].sort(compareCodeUnits),
+  )
+  expect(await readFile(join(target, INSTALL_SCRIPT), "utf8")).toBe("#!/bin/sh\n")
+  expect(await readFile(join(target, RELEASE_TAG), "utf8")).toBe("v0.4.0-dev.7\n")
+  const tarball = await readFile(join(target, RELEASE_TARBALL))
+  expect(await readFile(join(target, RELEASE_CHECKSUM), "utf8")).toBe(`${sha256Hex(tarball)}\n`)
+  const unpacked = await fixture()
+  expect((await sh(unpacked, `tar -xzf "${join(target, RELEASE_TARBALL)}"`)).code).toBe(0)
+  expect(await declaredVersion(join(unpacked, "package.json"))).toBe("0.4.0-dev.7")
+  expect(await declaredVersion(join(unpacked, "packages", "cli", "package.json"))).toBe(
+    "0.4.0-dev.7",
+  )
+})
+
+test("a version tag releases the version the commit declares", async () => {
+  const { checkout, target } = await workspace()
+  expect(await buildReleaseAssets(checkout, target, { kind: "tag", tag: "v0.4.0" })).toEqual({
+    tag: "v0.4.0",
+    version: "0.4.0",
+  })
+})
+
+test("assets of a misnamed release, an uncommitted or script-less commit, or over an existing directory are refused and leave nothing", async () => {
+  const { checkout, target } = await workspace()
+  const refusals: [ReleaseRequest, string][] = [
+    [{ kind: "tag", tag: "v0.5.0" }, "refused: the tag v0.5.0 does not name the version 0.4.0"],
+    [{ kind: "develop", build: "seven" }, "refused: seven is not a build number"],
+  ]
+  await forEachSequentially(refusals, async ([request, refusal]) => {
+    await expect(buildReleaseAssets(checkout, target, request)).rejects.toThrow(refusal)
+    expect(await pathPresent(target)).toBe(false)
+  })
+  const numbered: ReleaseRequest = { kind: "develop", build: "1" }
+  await writeFile(join(checkout, "packages", "core", "src", "x.ts"), "changed\n")
+  await expect(buildReleaseAssets(checkout, target, numbered)).rejects.toThrow(
+    "has uncommitted or untracked files it would serve",
+  )
+  expect(await pathPresent(target)).toBe(false)
+  await rm(join(checkout, INSTALL_SCRIPT))
+  await commitAll(checkout, "chore: drop the install script")
+  await expect(buildReleaseAssets(checkout, target, numbered)).rejects.toThrow(
+    `holds no ${INSTALL_SCRIPT}, so it cannot be released`,
+  )
+  await mkdir(target)
+  await expect(buildReleaseAssets(checkout, target, numbered)).rejects.toThrow(
+    `refused: ${target} already exists`,
+  )
+  expect(await readdir(target)).toEqual([])
 })

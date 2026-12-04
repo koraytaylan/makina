@@ -1,0 +1,60 @@
+# Publishes makina as a GitHub release, after the required checks pass: a push to `develop` becomes a pre-release
+# of its own, and a pushed tag `v<version>` the release of that version. `install.sh` installs from these assets.
+name: release
+
+on:
+  push:
+    branches: [develop]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - run: bun install
+
+      - name: Build the release assets
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bun scripts/release-assets.ts "$RUNNER_TEMP/assets" tag "$GITHUB_REF_NAME"
+          else
+            bun scripts/release-assets.ts "$RUNNER_TEMP/assets" develop "$GITHUB_RUN_NUMBER"
+          fi
+          echo "RELEASE_TAG=$(cat "$RUNNER_TEMP/assets/release-tag")" >> "$GITHUB_ENV"
+
+      # The assets are installed the way a person installs them, from a copy laid out as the release will be, into a
+      # home of their own, so a tarball that cannot be installed is never published.
+      - name: Install from the assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG" "$RUNNER_TEMP/home"
+          cp "$RUNNER_TEMP/assets/"makina.tar.gz* "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG/"
+          HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
+            sh "$RUNNER_TEMP/assets/install.sh" install opencode
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kind=()
+          case "$RELEASE_TAG" in
+            *-*) kind=(--prerelease --latest=false) ;;
+          esac
+          cd "$RUNNER_TEMP/assets"
+          gh release create "$RELEASE_TAG" install.sh makina.tar.gz makina.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" --generate-notes "${kind[@]}"
