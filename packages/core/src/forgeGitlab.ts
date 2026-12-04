@@ -13,6 +13,7 @@ import {
   requestIid,
 } from "./gitlabApi.ts"
 import { gitlabFeedback } from "./gitlabFeedback.ts"
+import { withoutQuickActions } from "./gitlabNotes.ts"
 import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
@@ -49,7 +50,7 @@ async function openRequest(call: GitlabCall, draft: RequestDraft): Promise<Chang
     [SOURCE_BRANCH_KEY]: branch,
     [TARGET_BRANCH_KEY]: base,
     title: shown,
-    description: body,
+    description: withoutQuickActions(body),
   }
   try {
     const reply = await gitlabPost(call, "/merge_requests", request)
@@ -78,7 +79,8 @@ async function readRequest(call: GitlabCall, number: number): Promise<ChangeRequ
 
 async function comment(call: GitlabCall, number: number, text: string): Promise<void> {
   const iid = requestIid(number)
-  await gitlabPost(call, `/merge_requests/${iid}/notes`, { body: markedComment(text) })
+  const body = withoutQuickActions(markedComment(text))
+  await gitlabPost(call, `/merge_requests/${iid}/notes`, { body })
 }
 
 /** The forge of one GitLab project; `limits` bounds every request and is left out in production. */

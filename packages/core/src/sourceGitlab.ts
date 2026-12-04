@@ -15,6 +15,7 @@ import {
   issueKeyIid,
   replyFailure,
 } from "./gitlabApi.ts"
+import { withoutQuickActions } from "./gitlabNotes.ts"
 import { markedComment } from "./hostComment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -151,7 +152,8 @@ function gitlabSource(
     items: (signal) => selectedIssues(reach(signal), filter),
     comment: async (item, text, signal) => {
       const iid = issueKeyIid(item.key)
-      await gitlabPost(reach(signal), `/issues/${iid}/notes`, { body: markedComment(text) })
+      const body = withoutQuickActions(markedComment(text))
+      await gitlabPost(reach(signal), `/issues/${iid}/notes`, { body })
     },
     mark: async (item, mark, signal) => {
       const iid = issueKeyIid(item.key)

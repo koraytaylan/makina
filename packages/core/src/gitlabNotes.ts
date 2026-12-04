@@ -1,4 +1,7 @@
-/** The guards of a GitLab merge request's discussions and notes, and the UTC form of GitLab's timestamps. */
+/**
+ * The guards of a GitLab merge request's discussions and notes, the UTC form of GitLab's timestamps,
+ * and the form in which a text is given to GitLab so none of its lines is a quick action.
+ */
 import { CREATED_AT_KEY, NEW_LINE_KEY, NEW_PATH_KEY } from "./externalKeys.ts"
 import { replyFailure } from "./gitlabApi.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -113,6 +116,19 @@ function parseNote(value: unknown, subject: string): GitlabNote | undefined {
   return { id, authorId: author.id, author: author.username, at, body, unresolved, ...place }
 }
 
+/** The start of a line GitLab reads as a quick action: a slash, after spaces or tabs at most. */
+const QUICK_ACTION_START = /^(?<indent>[ \t]*)\//gmu
+
+/**
+ * `text` as a note or a description may hold it. GitLab runs a line that starts with `/` as a quick
+ * action (`/merge`, `/close`, `/assign`) with the rights of the token that posted it, also through
+ * its API. Each such slash is escaped, which GitLab shows as the slash alone, so the text reads the
+ * same and no line of it, a role's words included, is ever a command.
+ */
+function withoutQuickActions(text: string): string {
+  return text.replace(QUICK_ACTION_START, (_line, indent: string) => `${indent}\\/`)
+}
+
 /** The discussions of one listing, each with its notes by people, or the failure naming the field it lacks. */
 function parseDiscussions(entries: readonly unknown[], subject: string): GitlabDiscussion[] {
   return entries.map((entry) => {
@@ -125,4 +141,4 @@ function parseDiscussions(entries: readonly unknown[], subject: string): GitlabD
 }
 
 export type { GitlabDiscussion, GitlabNote }
-export { parseDiscussions, utcTimestamp }
+export { parseDiscussions, utcTimestamp, withoutQuickActions }

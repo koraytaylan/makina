@@ -190,6 +190,26 @@ test("comment posts one note marked as makina's own", async () => {
   })
 })
 
+test("no line of a note or a description reaches GitLab as a quick action", async () => {
+  await withForge(async (gitlab, forge) => {
+    const iid = gitlab.addMergeRequest({ sourceBranch: "plan/one" })
+    await forge.comment(iid, "What changed:\n/merge\n  /close\nsee src/a and /makina-implement")
+    expect(gitlab.requests.at(-1)?.body).toEqual({
+      body: `What changed:\n\\/merge\n  \\/close\nsee src/a and /makina-implement\n\n${HOST_COMMENT_MARK}`,
+    })
+    await forge.openRequest({
+      branch: "plan/two",
+      base: "main",
+      title: "Two",
+      body: "Tasks landed:\n/assign @all",
+      draft: false,
+    })
+    expect(gitlab.requests.at(-1)?.body).toMatchObject({
+      description: "Tasks landed:\n\\/assign @all",
+    })
+  })
+})
+
 test("a number that is no positive safe integer is refused before any request", async () => {
   await withForge(async (gitlab, forge) => {
     const numbers = [0, -1, FRACTION, Number.MAX_SAFE_INTEGER + 1]

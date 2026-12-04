@@ -127,6 +127,16 @@ test("every condition combined must hold", async () => {
   })
 })
 
+test("no line of a comment reaches GitLab as a quick action", async () => {
+  await withGitlab(async (gitlab) => {
+    const iid = gitlab.addIssue({ title: "Add a widget", ...MAKINA })
+    await sourceOf(gitlab).comment(itemOf(iid), "Blocked:\n/close\n\t/label ~done\na/b")
+    expect(gitlab.issue(iid).notes.map((note) => note.body)).toEqual([
+      `Blocked:\n\\/close\n\t\\/label ~done\na/b\n\n${HOST_COMMENT_MARK}`,
+    ])
+  })
+})
+
 test("comment posts one marked note; mark started sends nothing; mark done closes the issue", async () => {
   await withGitlab(async (gitlab) => {
     const iid = gitlab.addIssue({ title: "Add a widget", ...MAKINA })

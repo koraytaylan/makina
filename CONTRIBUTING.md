@@ -642,6 +642,9 @@ reviewers must check these manually:
   of the item's plans reads the same quotation after its own prompt
   (`PlanningRun.reference`), never a copy a role wrote. Text the host posts
   on a tracker passes through `postableText`.
+- No line of a text given to GitLab starts with `/`: GitLab runs such a line
+  as a quick action with the token's rights. Post a note or a description
+  only through `withoutQuickActions` (`packages/core/src/gitlabNotes.ts`).
 - Text a reviewer wrote reaches a role only inside the framed quotation of
   `quotedDataLines` (`packages/core/src/intakeText.ts`), bounded per note and
   in all (`packages/core/src/promptsFeedback.ts`) and stated to be data. A
