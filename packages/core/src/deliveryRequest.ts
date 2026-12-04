@@ -1,13 +1,20 @@
-/** The pull or merge request a finished plan is delivered as: its title and body, and finding or opening it. */
+/**
+ * The pull or merge request a finished plan is delivered as: its title and body, the tracker item it
+ * names, and finding or opening it.
+ */
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { landedTaskLines } from "./factoryLanding.ts"
 import { gateLines, landingSubject } from "./factoryMerge.ts"
-import type { FactoryExecutionState } from "./factoryTypes.ts"
+import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
 import type { ChangeRequest, Forge, RequestDraft } from "./forge.ts"
 import { unlessMissing } from "./fsPath.ts"
+import { type PlanItem, planItem } from "./intakeStatus.ts"
+import { postableText } from "./intakeText.ts"
+import { isIssueKey } from "./jiraApi.ts"
 import { planTitlePattern } from "./patterns.ts"
 import { finalSweepChecks } from "./planChecks.ts"
 import { planStatusPath } from "./planPaths.ts"
@@ -31,23 +38,66 @@ async function planTitle(integrationWorktree: string, plan: Plan): Promise<strin
   return status?.match(planTitlePattern)?.groups?.title?.trim() || plan.slug
 }
 
+/** The tracker item a request names: where the work of its plan was asked for. */
+type RequestItem = Pick<PlanItem, "source" | "key" | "url">
+
 /**
- * The body of the request: the plan's title and slug, the tasks it landed, the gated tasks it
- * skipped, the gates that passed, and who opened it, bounded by {@link MAX_REQUEST_BODY_CHARACTERS}.
+ * The tracker item the plan of `deps` was planned from, for its request to name. A record that
+ * cannot be read is logged and the request is opened without the item: the reference is a courtesy
+ * to its readers and never a reason to hold a finished plan back.
  */
-async function requestBody(
-  plan: Plan,
-  config: FactoryConfig,
-  state: Pick<
+async function requestItem(
+  deps: Pick<FactoryDeps, "root" | "config" | "plan" | "log">,
+): Promise<RequestItem | undefined> {
+  try {
+    return await planItem(deps.root, deps.config, deps.plan.slug)
+  } catch (error) {
+    deps.log(`the request names no tracker item: ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
+/**
+ * The request's title: the local landing's subject, followed by the Jira issue key of the plan's
+ * item, which is how Jira links a pull or merge request to its issue. GitHub and GitLab link an
+ * issue from the URL in the body, so their title stays the subject.
+ */
+function requestTitle(subject: string, item: RequestItem | undefined): string {
+  if (item?.source === "jira" && isIssueKey(item.key)) {
+    return `${subject} (${item.key})`
+  }
+  return subject
+}
+
+/**
+ * What a request is written from: the finished plan, its settings and run, and the tracker item
+ * the plan was planned from, when a work source's intake took one.
+ */
+interface RequestInputs {
+  readonly root: string
+  readonly plan: Plan
+  readonly config: FactoryConfig
+  readonly state: Pick<
     FactoryExecutionState,
-    "checkpoint" | "runnable" | "statuses" | "skipped" | "integrationWorktree"
-  >,
-): Promise<string> {
+    "checkpoint" | "runnable" | "statuses" | "skipped" | "integrationWorktree" | "planBranch"
+  >
+  readonly item?: RequestItem | undefined
+}
+
+/**
+ * The body of the request: the plan's title and slug, the tracker item it came from, the tasks it
+ * landed, the gated tasks it skipped, the gates that passed, and who opened it, bounded by
+ * {@link MAX_REQUEST_BODY_CHARACTERS}. The item is named by its key and URL, never by its title,
+ * and without a closing keyword: its tracker is told when every plan of the item is complete.
+ */
+async function requestBody(inputs: RequestInputs): Promise<string> {
+  const { root, plan, config, state, item } = inputs
   const title = await planTitle(state.integrationWorktree, plan)
-  const sections = [
-    `Plan ${plan.slug}: ${title}`,
-    `Tasks landed:\n${landedTaskLines(state) || "- none"}`,
-  ]
+  const sections = [`Plan ${plan.slug}: ${title}`]
+  if (item !== undefined) {
+    sections.push(postableText(root, `Tracker item: ${item.key} ${item.url}`))
+  }
+  sections.push(`Tasks landed:\n${landedTaskLines(state) || "- none"}`)
   if (state.skipped.length > 0) {
     sections.push(`Gated tasks skipped:\n${state.skipped.map((id) => `- ${id}`).join("\n")}`)
   }
@@ -57,20 +107,14 @@ async function requestBody(
   return excerpt(sections.join("\n\n"), MAX_REQUEST_BODY_CHARACTERS)
 }
 
-/** The request a delivery opens: the local landing's subject as its title, the plan branch against the base. */
-async function requestDraft(
-  plan: Plan,
-  config: FactoryConfig,
-  state: Pick<
-    FactoryExecutionState,
-    "checkpoint" | "runnable" | "statuses" | "skipped" | "integrationWorktree" | "planBranch"
-  >,
-): Promise<RequestDraft> {
+/** The request a delivery opens: the plan branch against the base, titled and described as above. */
+async function requestDraft(inputs: RequestInputs): Promise<RequestDraft> {
+  const { plan, config, state, item } = inputs
   return {
     branch: state.planBranch,
     base: config.baseBranch,
-    title: landingSubject(config.landStrategy, plan.slug),
-    body: await requestBody(plan, config, state),
+    title: requestTitle(landingSubject(config.landStrategy, plan.slug), item),
+    body: await requestBody(inputs),
     draft: config.delivery?.draft ?? false,
   }
 }
@@ -107,4 +151,4 @@ async function findOrOpenRequest(
 }
 
 export type { DeliveredRequest }
-export { findOrOpenRequest, MAX_REQUEST_BODY_CHARACTERS, requestDraft }
+export { findOrOpenRequest, MAX_REQUEST_BODY_CHARACTERS, requestDraft, requestItem }

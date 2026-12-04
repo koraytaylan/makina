@@ -1950,6 +1950,13 @@ Nothing is merged: the base branch and the local plan branch stay as they
 are. The dashboard shows the run in review with its request, and the run
 lands on the base branch only when the request is merged.
 
+**The tracker item is named.** When the plan was planned from a tracker item
+(`[source]`), the request's body has a line `Tracker item: <key> <link>`. For
+a Jira issue the key also ends the title, as in `chore: land plan 0007-export
+(ABC-12)`, which is how Jira links a pull or merge request to its issue. The
+item's own title is never copied, and no closing keyword is written: makina
+closes the item itself once every plan planned from it is complete.
+
 **Nothing is kept while a request waits.** A request can wait for days, so a
 run in review holds nothing its request lacks. Once the request is open, the
 pushed branch is the work: the plan's checkout and build output are removed,

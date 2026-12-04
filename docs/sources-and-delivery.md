@@ -202,8 +202,14 @@ committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
    prompt and under a deadline. A push the remote rejects as not a
    fast-forward is refused: someone else's commits are on that branch.
 2. Find the open request for the branch, or open one. Its body lists the
-   landed tasks, names the gates that passed, and references the tracker item
-   it closes.
+   landed tasks, names the gates that passed, and names the tracker item the
+   plan was planned from by key and link (`planItem`,
+   `packages/core/src/intakeStatus.ts`). A Jira issue key also ends the
+   title, which is how Jira links a request to its issue. The item's title is
+   never copied and no closing keyword is written: intake closes the item
+   once every plan of it is complete. The item comes from the intake records
+   alone, with no tracker call and no token, and a record that cannot be read
+   is logged and leaves the request without the line.
 3. Save the delivery in the checkpoint (forge, number, URL, delivered head) and
    set the phase to `review`, right after the forge confirms the request.
 4. Remove the plan checkout and its build output
@@ -472,6 +478,9 @@ once, not on every poll, and so is every other unchanged answer.
   remembered for the process; a refused one is asked again at every look. The
   check needs the same permission as the search. Data Center refuses such a
   search itself and gets no extra request.
+- A request names the tracker item its plan came from; the tracker is not
+  told the request's link. For Jira, the key in the title is what links
+  them.
 - Sub-issues are read for GitHub only, one level deep, in the item's own
   repository. A GitLab issue's child items and a Jira ticket's sub-tasks are
   not read.

@@ -8,7 +8,12 @@ import { releaseDeliveredCheckout } from "./deliveryCheckout.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
-import { type DeliveredRequest, findOrOpenRequest, requestDraft } from "./deliveryRequest.ts"
+import {
+  type DeliveredRequest,
+  findOrOpenRequest,
+  requestDraft,
+  requestItem,
+} from "./deliveryRequest.ts"
 import { type ActivityInput, publishProgress } from "./factoryActivity.ts"
 import { assertAcceptedPlanHead, assertLandingBase } from "./factoryLanding.ts"
 import { stoppedReport } from "./factoryReport.ts"
@@ -108,7 +113,7 @@ async function publishPlan(
   await deliveryStep("push", known, () =>
     pushCommit(root, { url: service.pushUrl, commit: head, branch: planBranch }, signal),
   )
-  const draft = await requestDraft(plan, config, state)
+  const draft = await requestDraft({ root, plan, config, state, item: await requestItem(deps) })
   const delivered = await deliveryStep("request", known, () =>
     findOrOpenRequest(forge, checkpoint, draft, signal),
   )

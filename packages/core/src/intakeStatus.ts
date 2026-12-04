@@ -32,6 +32,32 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
   }))
 }
 
+/** The tracker item a plan was planned from, as its intake record names it. */
+type PlanItem = Pick<IntakeRecord, "source" | "key" | "url" | "title">
+
+/**
+ * The item the plan `slug` was planned from: the taken item of the configured source whose approved
+ * batch published that plan, or undefined when there is none. Only the intake records are read: no
+ * tracker is asked and no token is read.
+ * @throws {Error} Naming the first record that cannot be read or is invalid.
+ */
+async function planItem(
+  root: string,
+  config: FactoryConfig,
+  slug: string,
+): Promise<PlanItem | undefined> {
+  if (config.source === undefined) {
+    return undefined
+  }
+  const records = await listIntakeRecords(root, config.source.kind)
+  const record = records.find((candidate) => candidate.plans?.includes(slug))
+  if (record === undefined) {
+    return undefined
+  }
+  const { source, key, url, title } = record
+  return { source, key, url, title }
+}
+
 /**
  * The text a request's body carries for the item the plan `slug` was planned from, so its forge
  * links the item and closes it where it can; undefined when no taken item published that plan.
@@ -44,16 +70,12 @@ async function itemReference(
   source: WorkSource,
   slug: string,
 ): Promise<string | undefined> {
-  if (config.source === undefined) {
+  const item = await planItem(root, config, slug)
+  if (item === undefined) {
     return undefined
   }
-  const records = await listIntakeRecords(root, config.source.kind)
-  const record = records.find((candidate) => candidate.plans?.includes(slug))
-  if (record === undefined) {
-    return undefined
-  }
-  return source.reference({ key: record.key, title: record.title, body: "", url: record.url })
+  return source.reference({ key: item.key, title: item.title, body: "", url: item.url })
 }
 
-export type { IntakeStatusEntry }
-export { intakeStatus, itemReference }
+export type { IntakeStatusEntry, PlanItem }
+export { intakeStatus, itemReference, planItem }

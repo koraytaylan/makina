@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
 import { shortOid } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
+import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
+import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { withEnv } from "./env.ts"
 import {
@@ -12,6 +17,7 @@ import {
   deliveryFixture,
   deliveryLines,
   githubDelivery,
+  githubLines,
   LANDED_TASK,
   PLAN_CHECK,
   PLAN_TITLE,
@@ -25,6 +31,8 @@ import { withFakeGitlab } from "./fakeGitlab.ts"
 import { remoteRef } from "./gitRemoteFixtures.ts"
 
 const WITH_TOKEN = { [TOKEN_VARIABLE]: TOKEN }
+/** A word with which GitHub or GitLab closes an issue a request's body names. */
+const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/u
 
 /** Run `body` against a fresh fixture and a fake GitHub that reads the fixture's remote. */
 function withDelivery(body: (fixture: DeliveryFixture, github: FakeGithub) => Promise<void>) {
@@ -138,6 +146,84 @@ test(
     const saved = await fixture.saved()
     expect(saved).toMatchObject({ phase: "review", delivery: { number: 2, rounds: 0 } })
     expect(saved?.delivery).not.toHaveProperty("feedbackCursor")
+  }),
+)
+
+/** The settings of a delivery to `github` whose work comes from a tracker: the `[source]` lines given. */
+function trackerDelivery(github: FakeGithub, ...source: string[]) {
+  return parsedLines(
+    BASE_BRANCH_LINE,
+    ...githubLines(github.url),
+    "[jira]",
+    'site = "https://example.atlassian.net"',
+    'email_env = "JIRA_EMAIL"',
+    'token_env = "JIRA_TOKEN"',
+    ...deliveryLines(),
+    "[source]",
+    'approve = "manual"',
+    ...source,
+  )
+}
+
+/** Save the intake record of an item whose approved batch published the fixture's plan. */
+async function takeItem(root: string, item: Pick<IntakeRecord, "source" | "key" | "url">) {
+  await saveIntakeRecord(root, {
+    ...item,
+    title: "A TITLE ANYONE MAY HAVE WRITTEN",
+    digest: "a".repeat(SHA256_OID_LENGTH),
+    state: "approved",
+    attempts: 1,
+    branch: "plans/taken-item",
+    plans: [DELIVERY_SLUG],
+  })
+}
+
+test(
+  "a plan taken from a Jira issue names the issue: its key ends the title and its link is in the body",
+  withDelivery(async (fixture, github) => {
+    const url = "https://example.atlassian.net/browse/ABC-12"
+    await takeItem(fixture.root, { source: "jira", key: "ABC-12", url })
+    await fixture.deliver(trackerDelivery(github, 'kind = "jira"', 'jql = "project = ABC"'))
+    const pull = github.pullRequest(1)
+    expect(pull.title).toBe(`chore: land plan ${DELIVERY_SLUG} (ABC-12)`)
+    expect(pull.body).toStartWith(
+      `Plan ${DELIVERY_SLUG}: ${PLAN_TITLE}\n\nTracker item: ABC-12 ${url}\n\nTasks landed:\n`,
+    )
+    // The item is named by key and link alone: its title is text anyone may have written.
+    expect(`${pull.title}${pull.body}`).not.toContain("ANYONE MAY HAVE WRITTEN")
+  }),
+)
+
+test(
+  "a plan taken from a GitHub issue links it in the body, without a closing keyword, and keeps its title",
+  withDelivery(async (fixture, github) => {
+    const url = `https://github.example/${REPOSITORY}/issues/7`
+    await takeItem(fixture.root, { source: "github", key: "7", url })
+    // A record whose key is not a Jira key never reaches a title, whatever its source says.
+    await takeItem(fixture.root, { source: "github", key: "8", url: `${url}8` })
+    await fixture.deliver(trackerDelivery(github, 'kind = "github"', 'labels = ["makina"]'))
+    const pull = github.pullRequest(1)
+    expect(pull.title).toBe(`chore: land plan ${DELIVERY_SLUG}`)
+    expect(pull.body).toContain(`\n\nTracker item: 7 ${url}\n\n`)
+    expect(pull.body.toLowerCase()).not.toMatch(CLOSING_KEYWORD)
+  }),
+)
+
+test(
+  "a plan no tracker item published, or whose intake record cannot be read, is delivered without a reference",
+  withDelivery(async (fixture, github) => {
+    const config = trackerDelivery(github, 'kind = "jira"', 'jql = "project = ABC"')
+    await fixture.deliver(config)
+    expect(github.pullRequest(1).body).not.toContain("Tracker item")
+    github.close(1)
+    const directory = await intakeDirectory(fixture.root, "jira")
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, intakeFileName("ABC-12")), "{ not a record")
+    const report = await fixture.deliver(config)
+    expect(report).toContain("pull/2 opened")
+    expect(github.pullRequest(2).title).toBe(`chore: land plan ${DELIVERY_SLUG}`)
+    expect(github.pullRequest(2).body).not.toContain("Tracker item")
+    expect(fixture.logs.join("\n")).toContain("the request names no tracker item: ")
   }),
 )
 

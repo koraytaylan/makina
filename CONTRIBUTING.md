@@ -591,6 +591,12 @@ reviewers must check these manually:
   base checks a local landing makes (`assertLandingBase`,
   `assertAcceptedPlanHead`) and before any request is opened; it finds a
   request before it opens one, so a repeated delivery never opens a second.
+- A request names the tracker item its plan was planned from only by key and
+  link, read from the intake records alone (`planItem`,
+  `packages/core/src/intakeStatus.ts`): never the item's title, never a
+  closing keyword, and with no tracker call or token. A Jira issue key ends
+  the title only when it has the shape of one (`isIssueKey`). A record that
+  cannot be read is logged and never holds a delivery back.
 - A feedback round pushes only the head that independent review accepted and
   the final plan gates passed on, to the request's branch, as a fast-forward
   (`packages/core/src/feedbackPush.ts`). The plan branch never keeps work of
