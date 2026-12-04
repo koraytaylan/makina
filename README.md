@@ -1490,7 +1490,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `source.assignee` | absent | `github` and `gitlab`: only issues assigned to this account are taken; one account name, with or without a leading `@`, not `none` |
 | `source.milestone` | absent | `github` and `gitlab`: only issues whose milestone has exactly this title are taken |
 | `source.title` | absent | `github` and `gitlab`: only issues whose title contains this text, case ignored; it only narrows. `plans`: auto mode and `/makina-watch` start or resume only the plans whose title or slug contains this text, case ignored; `/makina-implement <plan>`, a plugin load's resume and a run already under way are not filtered |
-| `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty |
+| `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty. On Jira Cloud the query is checked by Jira itself before it is searched, so a misspelt field or a project the account cannot see is a refusal that quotes Jira's message, never an empty list (Data Center refuses such a search itself) |
 | `source.started`, `source.done` | absent | `jira` only: the names of the transitions applied when work starts and when it lands; not empty |
 | `[delivery]` | absent (a local landing) | how a finished plan is delivered |
 | `delivery.kind` | required in the table | `local` (the default, spelt out) or `pull_request` |

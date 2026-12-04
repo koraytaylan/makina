@@ -10,6 +10,8 @@ const GONE = 410
 /** Issues per page when neither the request nor the test names fewer: Jira's own default. */
 const DEFAULT_PAGE_SIZE = 50
 const API_ROOT = "/rest/api/2"
+/** Jira Cloud's parse operation, which the source asks before it searches a query. */
+const PARSE_PATH = `${API_ROOT}/jql/parse`
 const ISSUE_PATH = /^\/rest\/api\/2\/issue\/(?<key>[^/]+)(?<rest>\/transitions|\/comment)?$/u
 /** The `nextPageToken` the fake issues: this prefix, then the offset of the page it names. */
 const PAGE_TOKEN_PREFIX = "page-"
@@ -45,12 +47,21 @@ interface FakeJiraRequest {
   readonly headers: Headers
 }
 
+/** Text a query holds and what Jira Cloud's parse operation says is wrong with a query that holds it. */
+interface FakeJiraQueryFault {
+  readonly text: string
+  readonly errors: readonly string[]
+}
+
 /** What one fake holds: its deployment, its page size, its issues in the order added and the queries sent. */
 interface FakeJiraState {
   readonly deployment: JiraDeployment
   readonly pageSize: number | undefined
   readonly issues: FakeJiraIssue[]
   readonly queries: string[]
+  /** Every query the parse operation was asked about, in order. */
+  readonly parsed: string[]
+  readonly queryFaults: FakeJiraQueryFault[]
 }
 
 /** A reply in Jira's error shape. */
@@ -95,6 +106,25 @@ function datacenterSearch(state: FakeJiraState, request: FakeJiraRequest): Respo
   const startAt = Number(request.query.get("startAt") ?? "0")
   const issues = listedIssues(state, request, startAt)
   return jsonReply({ startAt, maxResults: issues.length, total: state.issues.length, issues })
+}
+
+/** Cloud's parse operation: each query with its `structure`, or with the `errors` of the fault it holds. */
+function parseQueries(state: FakeJiraState, request: FakeJiraRequest): Response {
+  const queries = (request.body as { queries?: unknown } | undefined)?.queries
+  if (!Array.isArray(queries) || request.query.get("validation") !== "strict") {
+    return jiraError("The parse operation needs queries and validation=strict.", BAD_REQUEST)
+  }
+  return jsonReply({
+    queries: queries.map((query) => {
+      const text = String(query)
+      state.parsed.push(text)
+      const fault = state.queryFaults.find((candidate) => text.includes(candidate.text))
+      if (fault === undefined) {
+        return { query: text, structure: {} }
+      }
+      return { query: text, errors: fault.errors }
+    }),
+  })
 }
 
 function performTransition(issue: FakeJiraIssue, body: unknown): Response {
@@ -157,6 +187,9 @@ function fakeJiraReply(state: FakeJiraState, request: FakeJiraRequest): Response
   if (request.method === "GET" && request.path === `${API_ROOT}/search/jql` && cloud) {
     return cloudSearch(state, request)
   }
+  if (request.method === "POST" && request.path === PARSE_PATH && cloud) {
+    return parseQueries(state, request)
+  }
   if (request.method === "GET" && request.path === `${API_ROOT}/search`) {
     if (cloud) {
       return jiraError("The requested API has been removed. Please migrate to /search/jql", GONE)
@@ -171,4 +204,4 @@ function fakeJiraReply(state: FakeJiraState, request: FakeJiraRequest): Response
 }
 
 export type { FakeJiraIssue, FakeJiraRequest, FakeJiraState, FakeJiraTransition }
-export { fakeJiraReply, jiraError }
+export { fakeJiraReply, jiraError, PARSE_PATH }

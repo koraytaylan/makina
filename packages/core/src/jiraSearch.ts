@@ -1,8 +1,10 @@
 /**
  * The issues a JQL query selects, read page by page. Jira Cloud serves only the enhanced search
  * (`GET /rest/api/2/search/jql`, paged by `nextPageToken`): the offset-paged `/rest/api/2/search` was
- * removed from Cloud in 2025. Jira Data Center serves the offset-paged `/rest/api/2/search` (`startAt`,
- * `total`) and has no enhanced search.
+ * removed from Cloud in 2025. The enhanced search does not refuse a query that names an unknown field or
+ * value, so on Cloud the query is checked first (`jiraQuery.ts`). Jira Data Center serves the
+ * offset-paged `/rest/api/2/search` (`startAt`, `total`), which refuses such a query itself, and has no
+ * enhanced search.
  */
 import { excerpt } from "./excerpt.ts"
 import { type ServiceReply, type ServiceRequest, servicePages } from "./httpClient.ts"
@@ -16,6 +18,7 @@ import {
   replyFailure,
   textOf,
 } from "./jiraApi.ts"
+import { requireAcceptedQuery } from "./jiraQuery.ts"
 import { isNonNegativeSafeInteger } from "./record.ts"
 import type { WorkItem } from "./workSource.ts"
 
@@ -128,6 +131,8 @@ function firstSearchRequest(
 /**
  * The issues `jql` selects, in the order Jira returns them, as work items. A listing past the client's
  * page cap ends there; the rest is read on a later look.
+ * @throws {Error} On Jira Cloud, when Jira does not accept the query: its search would answer that
+ *   query with no issue instead of a failure.
  */
 async function searchIssues(
   context: JiraContext,
@@ -136,6 +141,7 @@ async function searchIssues(
 ): Promise<readonly WorkItem[]> {
   let next = datacenterNextPage
   if (context.deployment === "cloud") {
+    await requireAcceptedQuery(context, orderedQuery(jql), signal)
     next = cloudNextPage
   }
   const { pages } = await servicePages(

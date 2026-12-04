@@ -644,6 +644,11 @@ reviewers must check these manually:
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
   too.
+- A Jira Cloud query is searched only after Jira's strict check accepted it
+  (`requireAcceptedQuery`, `packages/core/src/jiraQuery.ts`), because Cloud
+  answers an unknown field or project with an empty list: an empty list
+  counts as "no work" only for an accepted query. Only an acceptance is
+  remembered; a refusal, and a check that cannot be made, fail the look.
 - An issue tracker's work is selected only by conditions that people the
   repository trusts set: a GitHub or GitLab source needs a label, an assignee or
   a milestone, and a title only narrows (`issueFilter`,

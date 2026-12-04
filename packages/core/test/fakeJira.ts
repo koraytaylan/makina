@@ -16,7 +16,8 @@
  * `withFakeJira(options, async (jira) => ...)` does the same and stops the fake afterwards.
  *
  * It serves, under `/rest/api/2`, what the adapter calls for the deployment it was started as: Cloud's
- * enhanced search `GET /search/jql` paged by `nextPageToken` (its retired `GET /search` answers 410), Data
+ * enhanced search `GET /search/jql` paged by `nextPageToken` (its retired `GET /search` answers 410) and
+ * its parse operation `POST /jql/parse`, which accepts every query but those `refuseQuery` named, Data
  * Center's `GET /search` paged by `startAt` and `total`, and on both `GET /issue/{key}?fields=status`, `GET`
  * and `POST /issue/{key}/transitions` and `POST /issue/{key}/comment`. A request without the deployment's
  * credential (Cloud: basic with the email and token; Data Center: bearer token) is answered 401 and a
@@ -35,6 +36,7 @@ import {
   type FakeJiraTransition,
   fakeJiraReply,
   jiraError,
+  PARSE_PATH,
 } from "./fakeJiraRoutes.ts"
 import { UNAUTHORIZED } from "./httpServer.ts"
 
@@ -68,8 +70,14 @@ interface FakeJira {
   readonly connection: JiraConnection
   /** Every request received, in order, unauthorized ones included. */
   readonly requests: readonly FakeJiraRequest[]
+  /** The requests received other than Cloud's check of a query, in order. */
+  readonly calls: () => readonly FakeJiraRequest[]
   /** Every JQL query a search received, in order. */
   readonly queries: readonly string[]
+  /** Every JQL query Cloud's parse operation was asked about, in order. */
+  readonly parsed: readonly string[]
+  /** Have Cloud's parse operation answer `errors` for every query that holds `text`. */
+  readonly refuseQuery: (text: string, ...errors: string[]) => void
   /** The issue with `key` as it stands; throws when there is none. */
   readonly issue: (key: string) => FakeJiraIssue
   readonly addIssue: (input: FakeJiraIssueInput) => FakeJiraIssue
@@ -133,6 +141,8 @@ function fakeJira(options: FakeJiraOptions): Promise<FakeJira> {
     pageSize: options.pageSize,
     issues: [],
     queries: [],
+    parsed: [],
+    queryFaults: [],
   }
   const requests: FakeJiraRequest[] = []
   const authorization = expectedAuthorization(options)
@@ -161,7 +171,12 @@ function fakeJira(options: FakeJiraOptions): Promise<FakeJira> {
       token: options.token,
     },
     requests,
+    calls: () => requests.filter((request) => request.path !== PARSE_PATH),
     queries: state.queries,
+    parsed: state.parsed,
+    refuseQuery: (text, ...errors) => {
+      state.queryFaults.push({ text, errors })
+    },
     issue: (key) => heldIssue(state, key),
     addIssue: (input) => {
       const added = addedIssue(input)

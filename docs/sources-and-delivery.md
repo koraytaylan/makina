@@ -447,6 +447,12 @@ once, not on every poll, and so is every other unchanged answer.
   the tracker and waiting for a reply is a later step.
 - Jira descriptions are read as plain text; attachments and linked issues are
   not read.
+- A Jira Cloud query is checked by Jira's own strict parse before it is
+  searched (`packages/core/src/jiraQuery.ts`), since Cloud's search answers an
+  unknown field or project with an empty list. An accepted query is
+  remembered for the process; a refused one is asked again at every look. The
+  check needs the same permission as the search. Data Center refuses such a
+  search itself and gets no extra request.
 - Sub-issues are read for GitHub only, one level deep, in the item's own
   repository. A GitLab issue's child items and a Jira ticket's sub-tasks are
   not read.

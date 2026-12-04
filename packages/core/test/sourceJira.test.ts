@@ -26,6 +26,12 @@ const SEARCH_PATHS: Readonly<Record<JiraDeployment, string>> = {
   datacenter: "/rest/api/2/search",
 }
 
+/** The first request of a listing: Cloud checks its query before it searches. */
+const FIRST_REQUESTS: Readonly<Record<JiraDeployment, string>> = {
+  cloud: "POST /rest/api/2/jql/parse",
+  datacenter: `GET ${SEARCH_PATHS.datacenter}`,
+}
+
 function addIssues(jira: FakeJira, count: number): void {
   for (let index = 1; index <= count; index += 1) {
     jira.addIssue({ key: `ABC-${index}`, summary: `Issue ${index}`, description: `Body ${index}` })
@@ -49,8 +55,8 @@ test.each(DEPLOYMENTS)(
         body: "Body 1",
         url: `${jira.url}/browse/ABC-1`,
       })
-      expect(jira.requests).toHaveLength(Math.ceil(LISTED_ISSUES / SMALL_PAGE))
-      const [first] = jira.requests
+      expect(jira.calls()).toHaveLength(Math.ceil(LISTED_ISSUES / SMALL_PAGE))
+      const [first] = jira.calls()
       expect(first?.method).toBe("GET")
       expect(first?.path).toBe(SEARCH_PATHS[deployment])
       expect(first?.query.get("fields")).toBe("summary,description")
@@ -65,12 +71,14 @@ test("cloud: the listing pages by nextPageToken and sends the account's basic cr
   await withFakeJira(jiraOptions("cloud", SMALL_PAGE), async (jira) => {
     addIssues(jira, TWO_PAGES_OF_ISSUES)
     await listed(jira, "project = ABC")
-    expect(jira.requests.map((request) => request.query.get("nextPageToken"))).toEqual([
-      null,
-      "page-2",
-    ])
+    const searches = jira.calls()
+    expect(searches.map((request) => request.query.get("nextPageToken"))).toEqual([null, "page-2"])
     const expected = `Basic ${Buffer.from(`${EMAIL}:${TOKEN}`).toString("base64")}`
-    expect(jira.requests[0]?.headers.get("authorization")).toBe(expected)
+    expect(jira.requests.map((request) => request.headers.get("authorization"))).toEqual([
+      expected,
+      expected,
+      expected,
+    ])
   })
 })
 
@@ -88,14 +96,14 @@ test.each(DEPLOYMENTS)("%s: a listing past the page cap ends at the cap", async 
     addIssues(jira, PAST_THE_CAP)
     const items = await listed(jira, "project = ABC")
     expect(items).toHaveLength(MAX_SERVICE_PAGES)
-    expect(jira.requests).toHaveLength(MAX_SERVICE_PAGES)
+    expect(jira.calls()).toHaveLength(MAX_SERVICE_PAGES)
   })
 })
 
 test.each(DEPLOYMENTS)("%s: an empty listing is one request and no item", async (deployment) => {
   await withFakeJira(jiraOptions(deployment), async (jira) => {
     expect(await listed(jira, "project = ABC")).toEqual([])
-    expect(jira.requests).toHaveLength(1)
+    expect(jira.calls()).toHaveLength(1)
   })
 })
 
@@ -190,7 +198,7 @@ test.each(DEPLOYMENTS)(
       expect(error).toBeInstanceOf(HttpRequestError)
       expect((error as HttpRequestError).status).toBe(UNAUTHORIZED)
       expect((error as Error).message).toStartWith(
-        `Jira refused GET ${SEARCH_PATHS[deployment]} with 401`,
+        `Jira refused ${FIRST_REQUESTS[deployment]} with 401`,
       )
       expect((error as Error).message).toContain("You are not authenticated")
       expect(quotedSecrets(error, ["wrong-test-token", EMAIL])).toEqual([])
