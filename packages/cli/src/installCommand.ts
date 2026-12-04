@@ -1,11 +1,12 @@
 /**
  * `makina install` and `makina uninstall`: the host they serve, the change, and a few plain lines saying what changed
- * where and what the person does next.
+ * where and what the person does next. An install with no host named updates the hosts makina is already installed for.
  */
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { overriddenListWarning } from "./deploy.ts"
 import { chooseHost, type HostQuestionContext } from "./hostQuestion.ts"
 import { HOST_NAMES, HOST_PROGRAMS, type HostChoice, servesHost } from "./hosts.ts"
+import { installedHosts } from "./installedHosts.ts"
 import { installSnapshot } from "./snapshotInstall.ts"
 import type { SnapshotSource } from "./snapshotSource.ts"
 import type { SnapshotPaths } from "./snapshotStore.ts"
@@ -36,12 +37,43 @@ async function missingHostNotes(context: InstallContext, host: HostChoice): Prom
     )
 }
 
-/** `makina install [host]`: installs makina for the chosen host and returns the lines that report it. */
+/** Each choice's hosts as an update names them. */
+const UPDATED_HOSTS: Readonly<Record<HostChoice, string>> = {
+  claude: HOST_NAMES.claude,
+  opencode: HOST_NAMES.opencode,
+  all: `${HOST_NAMES.claude} and ${HOST_NAMES.opencode}`,
+}
+
+/** The host an install serves, and the lines that say it was chosen because makina is already installed there. */
+interface InstallTarget {
+  readonly host: HostChoice
+  readonly notes: readonly string[]
+}
+
+/** The host `words` names; with none named, the hosts makina is installed for, else the person's answer. */
+async function installTarget(
+  words: readonly string[],
+  context: InstallContext,
+): Promise<InstallTarget> {
+  if (words.length === 0) {
+    const installed = await installedHosts(context.paths)
+    if (installed !== undefined) {
+      let note = `makina was already installed for ${UPDATED_HOSTS[installed]}, so this updates it there.`
+      if (installed !== "all") {
+        note = `${note} To add the other host, run makina install all.`
+      }
+      return { host: installed, notes: [note] }
+    }
+  }
+  return { host: await chooseHost("install", words, context), notes: [] }
+}
+
+/** `makina install [host]`: installs makina for the target host and returns the lines that report it. */
 async function installCommand(
   words: readonly string[],
   context: InstallContext,
 ): Promise<string[]> {
-  const host = await chooseHost("install", words, context)
+  const { host, notes } = await installTarget(words, context)
   const { paths } = context
   const claude = servesHost(host, "claude")
   let warning: string[] = []
@@ -49,7 +81,7 @@ async function installCommand(
     warning = await overriddenListWarning(paths)
   }
   const snapshot = await installSnapshot(paths, { host, source: context.source })
-  const lines = [`Installed makina in ${snapshot}.`]
+  const lines = [...notes, `Installed makina in ${snapshot}.`]
   if (claude) {
     lines.push(
       `Claude Code: new sessions load it, because ${paths.claudeSettings} names it in ${CLAUDE_CODE_PLUGIN_DIRS_KEY}.`,

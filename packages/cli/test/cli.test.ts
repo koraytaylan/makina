@@ -1,18 +1,25 @@
 /** The command line: help, version, unknown commands, and the host an install or uninstall serves. */
 import { expect, test } from "bun:test"
-import { readFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { pathPresent, unlessMissing } from "@makina/core/fsPath.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { type CliContext, FAILURE_EXIT_CODE, runCommandLine } from "../src/cli.ts"
 import { readCliManifest } from "../src/cliManifest.ts"
 import type { DoctorProbes } from "../src/doctor.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { checkoutSource } from "../src/snapshotSource.ts"
 import type { SnapshotPaths } from "../src/snapshotStore.ts"
 import {
   checkout,
+  commitRevision,
   deployLeftovers,
   pluginDirs,
   pluginEntries,
+  SECOND_REVISION,
   writeSettings,
 } from "./pluginSnapshotFixtures.ts"
 
@@ -142,4 +149,49 @@ test("install for one host reports that host alone; uninstall reports what it re
   )
   expect(removed.stdout[1]).toContain("a running OpenCode keeps it until then.")
   expect(await readFile(paths.claudeSettings, "utf8")).toContain("/other")
+})
+
+test("install with no host updates each host makina is installed for, without asking, with or without a terminal", async () => {
+  const cases = [
+    ["claude", "Claude Code", " To add the other host, run makina install all."],
+    ["opencode", "OpenCode", " To add the other host, run makina install all."],
+    ["all", "Claude Code and OpenCode", ""],
+  ] as const
+  await forEachSequentially(cases, async ([host, named, more]) => {
+    const paths = await checkout(fixture)
+    const first = await context(paths, undefined)
+    expect((await runCommandLine(["install", host], first.context)).code).toBe(0)
+    await commitRevision(paths.repository, SECOND_REVISION)
+    await forEachSequentially([undefined, "opencode"], async (answer) => {
+      const { context: cli, asked } = await context(paths, answer)
+      const updated = await runCommandLine(["install"], cli)
+      expect(updated.code).toBe(0)
+      expect(asked).toEqual([])
+      expect(updated.stdout[0]).toBe(
+        `makina was already installed for ${named}, so this updates it there.${more}`,
+      )
+    })
+    const snapshot = join(paths.snapshotHome, await revParse(paths.repository, "HEAD"))
+    expect(await pathPresent(join(paths.entryDir, "index.ts"))).toBe(host !== "claude")
+    const pointer = await unlessMissing(readFile(pointerPath(paths), "utf8"), "")
+    expect(pointer.trim().endsWith(snapshot)).toBe(host !== "claude")
+    const listed = await unlessMissing(pluginDirs(paths.claudeSettings), [])
+    expect(listed).toEqual(pluginEntries(snapshot).filter(() => host !== "opencode"))
+  })
+})
+
+test("install with no host where the Claude Code settings cannot be read is refused and changes nothing; a named host still installs", async () => {
+  const paths = await checkout(fixture)
+  await mkdir(dirname(paths.claudeSettings), { recursive: true })
+  await writeFile(paths.claudeSettings, "not json")
+  const { context: cli, asked } = await context(paths, "opencode")
+  const outcome = await runCommandLine(["install"], cli)
+  expect(outcome.code).toBe(FAILURE_EXIT_CODE)
+  expect(outcome.stderr[0]).toContain(
+    "makina cannot tell which hosts it is installed for, so nothing changed",
+  )
+  expect(asked).toEqual([])
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe("not json")
+  expect(await deployLeftovers(paths)).toEqual([])
+  expect((await runCommandLine(["install", "opencode"], cli)).code).toBe(0)
 })

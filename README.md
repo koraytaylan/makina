@@ -1019,8 +1019,11 @@ entries are left exactly as they are. An install for Claude Code first checks
 with `claude plugin validate` that Claude Code would load the snapshot, and is
 refused, changing nothing, when no `claude` program is on `PATH`. A failed
 install changes no entry and no setting. Then start a new Claude Code session
-or restart OpenCode, and run `/makina-init` in a repository. Without a terminal
-(a script, CI), `makina install` and `makina uninstall` need the host named.
+or restart OpenCode, and run `/makina-init` in a repository. With no host named,
+`makina install` updates the hosts makina is installed for, and asks only where
+it is installed for none; it is refused, changing nothing, when the Claude Code
+settings cannot be read to tell. Without a terminal (a script, CI), a first
+install and every `makina uninstall` need the host named.
 
 `makina uninstall` removes makina's folders from `CLAUDE_CODE_PLUGIN_DIRS` (and
 the list itself when nothing else is in it) and the OpenCode entries; every

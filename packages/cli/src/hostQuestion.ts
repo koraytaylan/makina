@@ -1,6 +1,6 @@
 /**
  * Which host an install or uninstall serves: the one the command names, or, with none named, the person's answer to
- * one question that shows which host programs are on `PATH`. Without a terminal there is no one to ask, so the
+ * one question that shows which host programs are on `PATH` (an install asks it only where makina is not yet installed). Without a terminal there is no one to ask, so the
  * command is refused with its three forms.
  */
 import { refusalOf } from "@makina/core/errorMessage.ts"

@@ -36,7 +36,8 @@ function helpLines(manifest: CliManifest): string[] {
     "  makina version                          print makina's version",
     "  makina help                             print this help",
     "",
-    "With no host named, install and uninstall ask which one.",
+    "With no host named, install updates the hosts makina is installed for and asks on a first install;",
+    "uninstall asks.",
   ]
 }
 

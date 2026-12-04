@@ -5,10 +5,10 @@
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import type { HostPlatform } from "@makina/core/hostPlatform.ts"
-import { readPluginDirs } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
+import { ownPluginDirs } from "./installedHosts.ts"
 import { installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
-import { makinaEntryJudge, type SnapshotPaths } from "./snapshotStore.ts"
+import type { SnapshotPaths } from "./snapshotStore.ts"
 
 /** One finding: `ok`, `note` (worth knowing, blocks nothing) or `fix` (blocks a run), and what it says. */
 interface DoctorLine {
@@ -68,10 +68,7 @@ function programWhere(program: string, path: string | undefined): string {
 /** What makina installed for Claude Code: its folders in the settings, or why they could not be read. */
 async function claudeInstall(paths: SnapshotPaths): Promise<string[] | string> {
   try {
-    const read = await readPluginDirs(paths.claudeSettings)
-    const judge = await makinaEntryJudge(paths)
-    const judged = await Promise.all(read.entries.map(judge))
-    return read.entries.filter((_, index) => judged[index]?.ours)
+    return await ownPluginDirs(paths)
   } catch (error) {
     return errorMessage(error)
   }
