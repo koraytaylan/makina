@@ -1452,8 +1452,9 @@ skips that migration so it never moves the saved base (landing performs it
 afterward). Unknown keys — obsolete keys left by an older schema — are ignored
 so existing files survive schema changes; zero caps (`caps.plan_gate_seconds` takes `0`), empty gate arrays, and
 empty gate names/commands fail closed, exactly as in Makina. The exception is
-the newer tables of services, sources, delivery and watching (`[github]`,
-`[gitlab]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`): an unknown key in
+the newer tables of services, sources, delivery, watching and the journal
+(`[github]`, `[gitlab]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`,
+`[journal]`): an unknown key in
 one of them is refused, naming the keys the table takes, so a misspelt key never
 leaves a setting silently unset.
 
@@ -1475,6 +1476,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
 | `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" below) |
 | `gate_slots` | `2` | gate executions allowed to run at the same time in the whole process; the gates of parallel tasks and integrations queue for the free slots instead of all running at once |
+| `journal.max_megabytes` | `2048` | megabytes the repository's [journals](#the-journal) may take together before the longest untouched are removed |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
@@ -2440,10 +2442,20 @@ zip -r ~/makina-journal.zip <time>-<pid>-<id>
 
 If no report named the folder, take the newest one. A file holds 32 MiB, after
 which the next starts; a stream keeps its first file and its seven newest, and a
-single value over about a million characters keeps its start and end. Journals
-untouched for 30 days are removed when the plugin loads, as are the longest
-untouched once all of them pass 2 GiB (never one written within the last day).
-A journal that cannot be written never stops the work; the next entry written
+single value over about a million characters keeps its start and end.
+
+A repository's journals may take 2048 MB together, which `factory.toml` changes:
+
+```toml
+[journal]
+max_megabytes = 8192
+```
+
+Past it, the longest untouched are removed when the plugin loads for that
+repository, never one written within the last day. Nothing else removes a
+journal. A checkout without settings of its own, such as a linked worktree, goes
+by its main checkout's, and settings that cannot be read remove nothing. A
+journal that cannot be written never stops the work; the next entry written
 counts what was lost.
 
 ## Model

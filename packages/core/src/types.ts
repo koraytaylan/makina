@@ -207,6 +207,7 @@ export interface FactoryConfig {
   reviewRounds: number
   /** Seconds continuous mode waits between looks when it has nothing to do. */
   watchPollSeconds: number
+  journalMaxMegabytes: number
   gates: Gate[]
   models: FactoryModels
   github?: GithubSettings

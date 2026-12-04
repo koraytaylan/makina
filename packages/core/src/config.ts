@@ -5,6 +5,7 @@ import { applyBasicSettings } from "./configBasic.ts"
 import { applyCaps } from "./configCaps.ts"
 import { applyDelivery, applyWatch } from "./configDelivery.ts"
 import { applyGates } from "./configGates.ts"
+import { applyJournal, DEFAULT_JOURNAL_MEGABYTES } from "./configJournal.ts"
 import { applyModels } from "./configModels.ts"
 import { applyServices } from "./configServices.ts"
 import { applySource } from "./configSource.ts"
@@ -13,6 +14,7 @@ import { unlessMissing, writeFileKeepingMode } from "./fsPath.ts"
 import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { registerServiceSecrets } from "./serviceSecrets.ts"
+import { repositoryIdentity } from "./stateHome.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
 /**
@@ -41,6 +43,28 @@ async function readFactoryConfigText(root: string): Promise<string> {
  */
 async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
   return parseFactoryConfig(await readFactoryConfigText(root))
+}
+
+/** Bytes of one megabyte of `journal.max_megabytes`. */
+const BYTES_PER_MEGABYTE = 1_048_576
+
+/**
+ * The bytes the settings of `root` let its repository's journals take, from the main checkout's settings when `root`
+ * has none, as a linked worktree has not. Only `[journal]` is read, so asking changes none of the process-wide bounds
+ * that parsing the whole file sets. With no `root` the default applies.
+ * @throws {Error} A read failure other than a missing file, or invalid TOML or `[journal]`.
+ */
+async function loadJournalByteLimit(root: string | undefined): Promise<number> {
+  const config = { journalMaxMegabytes: DEFAULT_JOURNAL_MEGABYTES }
+  if (root !== undefined) {
+    const own = await readFactoryConfig(root)
+    let { text } = own
+    if (!own.exists) {
+      text = await readFactoryConfigText(await repositoryIdentity(root))
+    }
+    applyJournal(parseToml(text).journal, config)
+  }
+  return config.journalMaxMegabytes * BYTES_PER_MEGABYTE
 }
 
 /** The local factory settings file every reader and editor uses. */
@@ -95,6 +119,7 @@ function parseFactoryConfig(text: string): FactoryConfig {
   applySource(raw, config)
   applyDelivery(raw, config)
   applyWatch(raw, config)
+  applyJournal(raw.journal, config)
   return config
 }
 
@@ -116,6 +141,7 @@ function initialConfig(): FactoryConfig {
     integrationReviewIterations: 3,
     reviewRounds: 5,
     watchPollSeconds: 60,
+    journalMaxMegabytes: DEFAULT_JOURNAL_MEGABYTES,
     gates: [{ name: "true", command: "true" }],
     models: {},
   }
@@ -134,6 +160,7 @@ function parseToml(text: string): Record<string, unknown> {
 export {
   factoryConfigPath,
   loadFactoryConfig,
+  loadJournalByteLimit,
   parseFactoryConfig,
   readFactoryConfig,
   readFactoryConfigText,

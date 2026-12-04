@@ -1,7 +1,7 @@
 /**
- * Bounds what journals take on disk: one untouched for {@link JOURNAL_KEPT_DAYS} days is removed, and past
- * {@link MAX_JOURNALS_BYTES} in all the longest untouched go first. A journal written within the last day is
- * never removed, since a running process may still be writing it.
+ * Bounds what a repository's journals take on disk: past the bytes its settings allow, the longest untouched are
+ * removed first. A journal written within the last day is never removed, since a running process may still be
+ * writing it, so the bound can be passed for that long.
  */
 import type { Dirent } from "node:fs"
 import { lstat, readdir, rm } from "node:fs/promises"
@@ -11,10 +11,6 @@ import { forEachSequentially, mapSequentially } from "./sequential.ts"
 
 /** Milliseconds in one day. */
 const DAY_MS = 86_400_000
-/** Days a journal is kept after its last write. */
-const JOURNAL_KEPT_DAYS = 30
-/** Bytes all journals together may take before the longest untouched are removed. */
-const MAX_JOURNALS_BYTES = 2_147_483_648
 
 /** One journal folder, as a sweep sees it. */
 interface StoredJournal {
@@ -24,12 +20,8 @@ interface StoredJournal {
   readonly writtenAt: number
 }
 
-async function entriesOf(directory: string): Promise<Dirent[]> {
-  return await unlessMissing(readdir(directory, { withFileTypes: true }), [] as Dirent[])
-}
-
 async function directoriesOf(directory: string): Promise<string[]> {
-  const entries = await entriesOf(directory)
+  const entries = await unlessMissing(readdir(directory, { withFileTypes: true }), [] as Dirent[])
   return entries.filter((entry) => entry.isDirectory()).map((entry) => join(directory, entry.name))
 }
 
@@ -51,38 +43,33 @@ async function storedJournal(path: string): Promise<StoredJournal> {
   }
 }
 
-/** The journals under `root`, which holds one directory per repository and one journal per directory below it. */
-async function storedJournals(root: string): Promise<StoredJournal[]> {
-  const repositories = await directoriesOf(root)
-  const journals = await mapSequentially(repositories, directoriesOf)
-  return mapSequentially(journals.flat(), storedJournal)
-}
-
-/** Which of `journals` a sweep at `now` removes. */
-function expiredJournals(journals: readonly StoredJournal[], now: number): StoredJournal[] {
+/** Which of `journals` a sweep at `now` removes to bring them within `maxBytes`. */
+function journalsPast(
+  journals: readonly StoredJournal[],
+  maxBytes: number,
+  now: number,
+): StoredJournal[] {
   const oldestFirst = journals.toSorted((left, right) => left.writtenAt - right.writtenAt)
   let total = journals.reduce((sum, journal) => sum + journal.bytes, 0)
   return oldestFirst.filter((journal) => {
-    const idle = now - journal.writtenAt
-    const expired =
-      idle > JOURNAL_KEPT_DAYS * DAY_MS || (total > MAX_JOURNALS_BYTES && idle > DAY_MS)
-    if (expired) {
+    const removed = total > maxBytes && now - journal.writtenAt > DAY_MS
+    if (removed) {
       total -= journal.bytes
     }
-    return expired
+    return removed
   })
 }
 
 /**
- * Removes the journals under `root` that are past their keeping.
+ * Removes journals of the repository folder `folder` until they take no more than `maxBytes`.
  * @throws {Error} When a journal cannot be read or removed.
  */
-async function pruneJournals(root: string, now = Date.now()): Promise<void> {
-  const expired = expiredJournals(await storedJournals(root), now)
-  await forEachSequentially(expired, (journal) =>
+async function pruneJournals(folder: string, maxBytes: number, now = Date.now()): Promise<void> {
+  const journals = await mapSequentially(await directoriesOf(folder), storedJournal)
+  await forEachSequentially(journalsPast(journals, maxBytes, now), (journal) =>
     rm(journal.path, { recursive: true, force: true }),
   )
 }
 
 export type { StoredJournal }
-export { DAY_MS, expiredJournals, JOURNAL_KEPT_DAYS, MAX_JOURNALS_BYTES, pruneJournals }
+export { DAY_MS, journalsPast, pruneJournals }

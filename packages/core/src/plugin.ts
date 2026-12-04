@@ -7,8 +7,8 @@ import { errorMessage } from "./errorMessage.ts"
 import type { HostPlatform } from "./hostPlatform.ts"
 import { unsupportedHostRefusal } from "./hostSupport.ts"
 import { journalEvent, unregisterJournal, withJournal } from "./journal.ts"
-import { journalRoot, openJournal } from "./journalOpen.ts"
-import { pruneJournals } from "./journalRetention.ts"
+import { openJournal } from "./journalOpen.ts"
+import { sweepJournals } from "./journalSweep.ts"
 import { journaledCommands, journaledTools, journaledWorkflows } from "./journalWorkflows.ts"
 import type { Journal } from "./journalWriter.ts"
 import { ignoreRejection, noop } from "./noop.ts"
@@ -147,7 +147,7 @@ async function startMakina(
       PLUGIN_CLEANUP_LABEL,
     )
   }
-  holdJournalSweep(lifetime, log)
+  holdJournalSweep(workflows, journal, host.directory)
   if (host.resumesSavedRuns !== false) {
     withJournal(journal, () => resumeSavedWork(host, workflows, autoResumeLockWait))
   }
@@ -200,11 +200,15 @@ function closeJournal(journal: Journal): Promise<void> {
   return Promise.resolve()
 }
 
-/** Hold one sweep of the journals past their keeping; its failure is logged, never rejected. */
-function holdJournalSweep(lifetime: PluginLifetime, log: Log): void {
+/** Hold one sweep of the repository's journals past their size; its failure is logged, never rejected. */
+function holdJournalSweep(
+  { lifetime, log }: PluginWorkflows,
+  journal: Journal,
+  directory: string | undefined,
+): void {
   ignoreRejection(
     lifetime.hold(
-      pruneJournals(journalRoot()).catch((error) =>
+      sweepJournals(journal, directory).catch((error) =>
         log(`makina could not remove old journals: ${errorMessage(error)}`),
       ),
     ),
