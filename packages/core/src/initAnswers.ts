@@ -22,6 +22,7 @@ const INIT_ANSWER_KEYS = [
   "api-url",
   "repository",
   "project",
+  "reviewers",
   "delivery",
   "forge",
   "forge-token-env",
@@ -62,6 +63,11 @@ const ESCAPED_CHARACTER = /\\(?<escaped>.)/gu
 const QUOTED_VALUE_SPECIALS = /["\\]/gu
 
 const FLAG_PREFIX = "--"
+
+/** The flag that states an answer. */
+function answerFlag(key: InitAnswerKey): string {
+  return `${FLAG_PREFIX}${key}`
+}
 
 function isAnswerKey(name: string): name is InitAnswerKey {
   return (INIT_ANSWER_KEYS as readonly string[]).includes(name)
@@ -154,4 +160,4 @@ function initFlags(answers: InitAnswers): string {
 }
 
 export type { InitAnswerKey, InitAnswers, InitArguments }
-export { INIT_ANSWER_KEYS, initFlags, parseInitArguments, SETUP_FLAG }
+export { answerFlag, INIT_ANSWER_KEYS, initFlags, parseInitArguments, SETUP_FLAG }

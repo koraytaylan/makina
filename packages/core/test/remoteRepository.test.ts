@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { forgeOfHost, parseRemoteUrl, redactUrlCredentials } from "../src/remoteRepository.ts"
+import {
+  azureLocation,
+  forgeOfHost,
+  parseRemoteUrl,
+  redactUrlCredentials,
+} from "../src/remoteRepository.ts"
 import { URL_CREDENTIALS } from "./gitRemoteFixtures.ts"
 
 test.each([
@@ -40,11 +45,60 @@ test.each([
   expect(parseRemoteUrl(url)).toBeUndefined()
 })
 
-test("only github.com and gitlab.com are known forges, in any case", () => {
+test("only github.com, gitlab.com and Azure DevOps' hosts are known forges, in any case", () => {
   expect(forgeOfHost("github.com")).toBe("github")
   expect(forgeOfHost("GitLab.com")).toBe("gitlab")
+  expect(forgeOfHost("Dev.Azure.com")).toBe("azure")
+  expect(forgeOfHost("ssh.dev.azure.com")).toBe("azure")
+  expect(forgeOfHost("contoso.visualstudio.com")).toBe("azure")
+  expect(forgeOfHost("vs-ssh.visualstudio.com")).toBe("azure")
   expect(forgeOfHost("git.example.com")).toBeUndefined()
   expect(forgeOfHost("github.com.example.com")).toBeUndefined()
+  expect(forgeOfHost("dev.azure.com.example.com")).toBeUndefined()
+  expect(forgeOfHost("visualstudio.com")).toBeUndefined()
+  expect(forgeOfHost("notvisualstudio.com")).toBeUndefined()
+})
+
+const CONTOSO = "https://dev.azure.com/contoso"
+
+/** The Azure DevOps location a remote URL names, or undefined when it names none. */
+function locationOf(url: string): ReturnType<typeof azureLocation> {
+  const remote = parseRemoteUrl(url)
+  if (remote === undefined) {
+    return undefined
+  }
+  return azureLocation(remote)
+}
+
+test.each([
+  ["https://dev.azure.com/contoso/Web/_git/site", CONTOSO, "Web", "site"],
+  ["https://contoso@dev.azure.com/contoso/Web/_git/site", CONTOSO, "Web", "site"],
+  ["https://dev.azure.com/contoso/My%20Project/_git/the%20site", CONTOSO, "My Project", "the site"],
+  ["git@ssh.dev.azure.com:v3/contoso/Web/site", CONTOSO, "Web", "site"],
+  ["ssh://git@ssh.dev.azure.com/v3/contoso/Web/site", CONTOSO, "Web", "site"],
+  ["git@vs-ssh.visualstudio.com:v3/contoso/Web/site", CONTOSO, "Web", "site"],
+  [
+    "https://contoso.visualstudio.com/Web/_git/site",
+    "https://contoso.visualstudio.com",
+    "Web",
+    "site",
+  ],
+])("%p is the Azure DevOps repository %p / %p / %p", (url, apiUrl, project, repository) => {
+  expect(locationOf(url)).toEqual({ apiUrl, project, repository })
+})
+
+test.each([
+  ["https://dev.azure.com/contoso/Web/site"],
+  ["https://dev.azure.com/contoso/_git/site"],
+  ["https://dev.azure.com/contoso/Web/_git/site/extra"],
+  ["https://dev.azure.com/contoso/Web/_git/%E0%A4%A"],
+  ["git@ssh.dev.azure.com:v2/contoso/Web/site"],
+  ["git@ssh.dev.azure.com:v3/contoso/Web"],
+  ["https://contoso.visualstudio.com/DefaultCollection/Web/_git/site"],
+  ["https://tfs.example.com/tfs/Collection/Web/_git/site"],
+  ["https://github.com/owner/name"],
+])("%p names no Azure DevOps Services location", (url) => {
+  expect(locationOf(url)).toBeUndefined()
 })
 
 test("a URL's user, password, query and fragment are redacted from text", () => {

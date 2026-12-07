@@ -51,11 +51,18 @@ test("the tool is the watch permission's, takes four actions and tells the model
     additionalProperties: false,
     properties: {
       action: { enum: ["start", "stop", "status", "check"] },
-      source: { required: ["kind"], additionalProperties: false },
+      source: {
+        required: ["kind"],
+        additionalProperties: false,
+        properties: { kind: { enum: ["jira", "github", "gitlab", "azure", "plans"] } },
+      },
     },
   })
   expect(definition.description).toContain("approve has no default")
-  expect(definition.description).toContain("never writes [jira], [github], [gitlab] or [delivery]")
+  expect(definition.description).toContain(
+    "never writes [jira], [github], [gitlab], [azure] or [delivery]",
+  )
+  expect(definition.description).toContain("An Azure DevOps source takes the same")
 })
 
 test.each(["cloud", "datacenter"] as const)(

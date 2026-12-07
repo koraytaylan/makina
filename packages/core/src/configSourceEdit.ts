@@ -98,7 +98,9 @@ function validatedSourceTable(input: unknown): SourceTable {
     )
   }
   if (input.kind === undefined) {
-    throw new ConfigEditError("source.kind is required: 'plans', 'github', 'gitlab' or 'jira'")
+    throw new ConfigEditError(
+      "source.kind is required: 'plans', 'github', 'gitlab', 'azure' or 'jira'",
+    )
   }
   const table: Record<string, string | readonly string[]> = {}
   for (const key of SOURCE_KEYS) {
@@ -177,7 +179,15 @@ function editedSource(text: string, input: unknown): { text: string; config: Fac
 }
 
 /** The kinds of source that read a service, each of which needs that service's table in the file. */
-const SERVICE_KINDS = ["github", "gitlab", "jira"] as const
+const SERVICE_KINDS = ["github", "gitlab", "azure", "jira"] as const
+
+/** A source as a sentence names it: "a github source", "an azure source". */
+function sourceNamed(kind: string): string {
+  if (kind === "azure") {
+    return "an azure source"
+  }
+  return `a ${kind} source`
+}
 
 /** A kind of source that reads a service. */
 type ServiceKind = (typeof SERVICE_KINDS)[number]
@@ -225,6 +235,16 @@ const SERVICE_TABLE_EXAMPLES: Readonly<Record<ServiceKind, readonly string[]>> =
     "and, only for a GitLab a company hosts itself, its API's address:",
     'api_url = "https://gitlab.your-company.example/api/v4"',
   ],
+  azure: [
+    "[azure]",
+    'token_env = "AZURE_DEVOPS_TOKEN"',
+    "and, unless the delivery remote is on dev.azure.com, the collection, project and repository:",
+    'api_url = "https://dev.azure.com/your-organization"',
+    'project = "your-project"',
+    'repository = "your-repository"',
+    "or, for an Azure DevOps Server a company hosts itself, its collection's address:",
+    'api_url = "https://azure.your-company.example/tfs/your-collection"',
+  ],
 }
 
 /** The lines of the table `kind` needs, for a refusal that tells a person what to add. */
@@ -240,4 +260,5 @@ export {
   missingServiceTable,
   SOURCE_KEYS,
   serviceTableExample,
+  sourceNamed,
 }

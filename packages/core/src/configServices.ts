@@ -1,5 +1,12 @@
-import { environmentName, refuseUnknownKeys, serviceUrl, tableValue } from "./configTable.ts"
 import {
+  environmentName,
+  nonBlankText,
+  refuseUnknownKeys,
+  serviceUrl,
+  tableValue,
+} from "./configTable.ts"
+import {
+  type AzureSettings,
   type FactoryConfig,
   GITHUB_API_VERSIONS,
   type GithubApiVersion,
@@ -12,6 +19,7 @@ import {
 /** The keys each service table takes, in the order the refusal lists them. */
 const GITHUB_KEYS = ["token_env", "api_url", "api_version", "repository"] as const
 const GITLAB_KEYS = ["token_env", "api_url", "project"] as const
+const AZURE_KEYS = ["token_env", "api_url", "project", "repository", "reviewers"] as const
 const JIRA_KEYS = ["site", "deployment", "email_env", "token_env"] as const
 
 /** Where GitHub's API is when the file names no other, as GitHub Enterprise would. */
@@ -20,13 +28,16 @@ const DEFAULT_GITHUB_API_URL = "https://api.github.com"
 /** Where GitLab's API is when the file names no other, as a self-managed GitLab would. */
 const DEFAULT_GITLAB_API_URL = "https://gitlab.com/api/v4"
 
+/** Most people `azure.reviewers` names, so a settings file cannot grow a feedback read without bound. */
+const MAX_AZURE_REVIEWERS = 50
+
 /** A GitHub repository: an owner and a name, with no whitespace. */
 const GITHUB_REPOSITORY = /^[^/\s]+\/[^/\s]+$/u
 
 /** A GitLab project: a path of a group, any subgroups and a name, with no whitespace. */
 const GITLAB_PROJECT = /^[^/\s]+(?:\/[^/\s]+)+$/u
 
-/** Read `[github]`, `[gitlab]` and `[jira]` into `config`, each when the file has it. */
+/** Read `[github]`, `[gitlab]`, `[azure]` and `[jira]` into `config`, each when the file has it. */
 function applyServices(raw: Record<string, unknown>, config: FactoryConfig): void {
   const github = parseGithub(raw.github)
   if (github !== undefined) {
@@ -35,6 +46,10 @@ function applyServices(raw: Record<string, unknown>, config: FactoryConfig): voi
   const gitlab = parseGitlab(raw.gitlab)
   if (gitlab !== undefined) {
     config.gitlab = gitlab
+  }
+  const azure = parseAzure(raw.azure)
+  if (azure !== undefined) {
+    config.azure = azure
   }
   const jira = parseJira(raw.jira)
   if (jira !== undefined) {
@@ -100,6 +115,53 @@ function parseGitlab(value: unknown): GitlabSettings | undefined {
     )
   }
   return settings
+}
+
+function parseAzure(value: unknown): AzureSettings | undefined {
+  const table = tableValue(value, "azure")
+  if (table === undefined) {
+    return undefined
+  }
+  refuseUnknownKeys(table, "azure", AZURE_KEYS)
+  const settings: AzureSettings = {
+    tokenEnv: environmentName(table.token_env, "azure.token_env", "token"),
+    reviewers: azureReviewers(table.reviewers),
+  }
+  if (table.api_url !== undefined) {
+    settings.apiUrl = serviceUrl(table.api_url, "azure.api_url")
+  }
+  if (table.project !== undefined) {
+    settings.project = azureName(table.project, "azure.project")
+  }
+  if (table.repository !== undefined) {
+    settings.repository = azureName(table.repository, "azure.repository")
+  }
+  return settings
+}
+
+/** A project or repository name: one non-blank name, which is a single path segment and so holds no slash. */
+function azureName(value: unknown, setting: string): string {
+  const name = nonBlankText(value, setting)
+  if (name.includes("/") || name.trim() !== name) {
+    throw new Error(
+      `factory.toml: ${setting} must be one name, without a slash or surrounding spaces`,
+    )
+  }
+  return name
+}
+
+/** The sign-in names whose comments are feedback: a list of non-blank texts, none repeated and none empty. */
+function azureReviewers(value: unknown): string[] {
+  if (value === undefined) {
+    return []
+  }
+  if (!Array.isArray(value) || value.length > MAX_AZURE_REVIEWERS) {
+    throw new Error(
+      `factory.toml: azure.reviewers must be a list of at most ${MAX_AZURE_REVIEWERS} sign-in names`,
+    )
+  }
+  const names = value.map((entry: unknown) => nonBlankText(entry, "azure.reviewers").trim())
+  return [...new Set(names)]
 }
 
 function parseJira(value: unknown): JiraSettings | undefined {

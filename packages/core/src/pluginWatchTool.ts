@@ -18,6 +18,7 @@ import {
   missingServiceTable,
   type ServiceKind,
   serviceTableExample,
+  sourceNamed,
 } from "./configSourceEdit.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { asRefusal, errorMessage, refusalOf } from "./errorMessage.ts"
@@ -51,7 +52,7 @@ interface WatchToolDependencies {
 
 const TEXT = { type: "string" } as const
 
-const WATCH_TOOL_DESCRIPTION = `Continuous mode for this session's repository, the same as /${WATCH_COMMAND_TEXT.name}. action=start starts the watch: it takes the work items the settings select one after another, plans each, implements the approved plans and delivers or lands them, until it is stopped; it keeps running in the background and reports to this conversation. action=stop ends it and the run it started. action=status describes it. With source, action=start first replaces the [source] table of .makina/factory.toml, which says what work the watch takes, and only after that source was listed once: when it cannot be listed nothing is written and nothing starts. action=check does only that proof, writes and starts nothing, and answers how many items the source selects now, with their keys. A Jira source takes jql, which must select only open issues that are ready to be worked, since every issue it returns is planned once (for example: project = ABC AND labels = makina AND statusCategory != Done), the optional workflow transition names started and done, and approve. A GitHub or GitLab source takes labels (left out, the one label makina), an optional assignee, milestone and title, and approve; its labels may be empty only beside an assignee or a milestone, because a title alone never selects work. kind = plans takes the approved plan records, with an optional title. approve has no default: manual waits for a person to approve each plan with /makina-approve, automatic approves each plan in code once it passed its review; ask the person which they want unless they said. This tool never writes [jira], [github], [gitlab] or [delivery], which say where a token is sent and how finished work is delivered: a refusal names what a person adds to the file.`
+const WATCH_TOOL_DESCRIPTION = `Continuous mode for this session's repository, the same as /${WATCH_COMMAND_TEXT.name}. action=start starts the watch: it takes the work items the settings select one after another, plans each, implements the approved plans and delivers or lands them, until it is stopped; it keeps running in the background and reports to this conversation. action=stop ends it and the run it started. action=status describes it. With source, action=start first replaces the [source] table of .makina/factory.toml, which says what work the watch takes, and only after that source was listed once: when it cannot be listed nothing is written and nothing starts. action=check does only that proof, writes and starts nothing, and answers how many items the source selects now, with their keys. A Jira source takes jql, which must select only open issues that are ready to be worked, since every issue it returns is planned once (for example: project = ABC AND labels = makina AND statusCategory != Done), the optional workflow transition names started and done, and approve. A GitHub or GitLab source takes labels (left out, the one label makina), an optional assignee, milestone and title, and approve; its labels may be empty only beside an assignee or a milestone, because a title alone never selects work. An Azure DevOps source takes the same, read as an Azure Boards work item's tags (labels), the account's sign-in name (assignee) and the exact iteration path (milestone), and the optional Boards state names started and done, which differ by process, so none is set unless named. kind = plans takes the approved plan records, with an optional title. approve has no default: manual waits for a person to approve each plan with /makina-approve, automatic approves each plan in code once it passed its review; ask the person which they want unless they said. This tool never writes [jira], [github], [gitlab], [azure] or [delivery], which say where a token is sent and how finished work is delivered: a refusal names what a person adds to the file.`
 
 function watchToolDefinition(dependencies: WatchToolDependencies): MakinaTool {
   return {
@@ -65,7 +66,7 @@ function watchToolDefinition(dependencies: WatchToolDependencies): MakinaTool {
           type: "object",
           description: "The work the watch takes; only with action=start or action=check",
           properties: {
-            kind: { type: "string", enum: ["jira", "github", "gitlab", "plans"] },
+            kind: { type: "string", enum: ["jira", "github", "gitlab", "azure", "plans"] },
             approve: { type: "string", enum: ["manual", "automatic"] },
             jql: TEXT,
             started: TEXT,
@@ -131,7 +132,7 @@ interface ProposedSettings {
 function serviceTableRefusal(kind: ServiceKind): string {
   const example = serviceTableExample(kind)
   return refusalOf(
-    `a ${kind} source needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent. A person adds it, with their own values and with the variables it names set where the host starts, for example:\n${example}`,
+    `${sourceNamed(kind)} needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent. A person adds it, with their own values and with the variables it names set where the host starts, for example:\n${example}`,
   )
 }
 

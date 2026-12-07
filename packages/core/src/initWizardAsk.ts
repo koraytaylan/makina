@@ -8,6 +8,7 @@ import { errorMessage } from "./errorMessage.ts"
 import type { InitAnswers } from "./initAnswers.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
+import type { ForgeKind } from "./types.ts"
 
 /** The port a host's dialogs answer through: one text per question, or undefined once dismissed. */
 type InitAsk = (
@@ -18,7 +19,7 @@ type InitAsk = (
 /** What the wizard knows of the repository and the host before it asks. */
 interface InitWizardContext {
   /** The forge the repository's remote is on, when its host names one. */
-  readonly remoteForge?: "github" | "gitlab" | undefined
+  readonly remoteForge?: ForgeKind | undefined
   /** The model names this host offers, for the role model questions; none, and they are not asked. */
   readonly roleModels?: readonly string[] | undefined
 }

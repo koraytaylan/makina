@@ -49,3 +49,29 @@ test("flags written from answers read back as the same answers", () => {
   expect(initFlags({})).toBe("")
   expect(INIT_ANSWER_KEYS).toContain("forge-token-env")
 })
+
+test("the Azure DevOps flags are answers, and flags written from them read back the same", () => {
+  const answers = {
+    source: "azure",
+    approve: "manual",
+    labels: "makina, ready",
+    milestone: "Project\\Sprint 1",
+    started: "Active",
+    done: "Closed",
+    "token-env": "AZURE_DEVOPS_TOKEN",
+    "api-url": "https://dev.azure.com/org",
+    project: "Project",
+    repository: "Repo",
+    reviewers: "ada@example.com, grace@example.com",
+    forge: "azure",
+  }
+  expect(parseInitArguments(initFlags(answers)).answers).toEqual(answers)
+  expect(INIT_ANSWER_KEYS).toContain("reviewers")
+  expect(() => parseInitArguments("--reviewers a@b.c --reviewers d@e.f")).toThrow(
+    "--reviewers is given twice",
+  )
+  expect(() => parseInitArguments("--reviewers")).toThrow("--reviewers needs a value")
+  expect(() => parseInitArguments("--reviewer a@b.c")).toThrow(
+    "unknown flag --reviewer; the init command takes",
+  )
+})

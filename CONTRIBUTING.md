@@ -267,7 +267,7 @@ bunx --no-install tsc --noEmit
   (`packages/core/src/configSourceEdit.ts`), and name a tracker item in any
   text a model may read through `itemKeyName`
   (`packages/core/src/intakeText.ts`), never `itemName`.
-- Send every request to a service (GitHub, GitLab, Jira) through
+- Send every request to a service (GitHub, GitLab, Azure DevOps, Jira) through
   `packages/core/src/httpClient.ts`; never call `fetch` anywhere else. Build a
   forge or a work source only through `packages/core/src/services.ts`, the one
   place a service's token is read.
@@ -671,6 +671,12 @@ reviewers must check these manually:
   (`packages/core/src/planFollowers.ts`) never throws, a comment is tried
   once, and a task is recorded as told before anything is posted, so a
   comment may be lost and is never repeated.
+- Azure DevOps cannot say who may write to a repository, so a pull request
+  comment is review feedback only from a person `azure.reviewers` names
+  (`packages/core/src/azureFeedback.ts`), by sign-in name; with none named, no
+  comment is feedback. A note the host posts there is a resolved thread, never
+  an active one, so it cannot block a branch policy that requires comments to
+  be resolved.
 - No line of a text given to GitLab starts with `/`: GitLab runs such a line
   as a quick action with the token's rights. Post a note or a description
   only through `withoutQuickActions` (`packages/core/src/gitlabNotes.ts`).

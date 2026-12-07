@@ -124,7 +124,7 @@ test("a GitLab a company hosts is delivered to at its own address once the forge
       "a delivery without its forge",
     )
     expect((unnamed as Error).message).toBe(
-      "refused: the remote origin is not on github.com or gitlab.com, so factory.toml must set delivery.forge to 'github' or 'gitlab'",
+      "refused: the remote origin is not on github.com, gitlab.com or Azure DevOps, so factory.toml must set delivery.forge to 'github', 'gitlab' or 'azure'",
     )
     const config = parsedLines(...gitlab, ...delivery, 'forge = "gitlab"')
     const service = await deliveryService({ ...inputs, config })

@@ -13,6 +13,7 @@ afterEach(removeScratchDirectories)
 const scratch = scratchDirectories("service-secrets-")
 
 const GITHUB_SECRET = "MAKINA_SECRETS_TEST_GITHUB_TOKEN"
+const AZURE_SECRET = "MAKINA_SECRETS_TEST_AZURE_TOKEN"
 const GITLAB_SECRET = "MAKINA_SECRETS_TEST_GITLAB_TOKEN"
 const JIRA_SECRET = "MAKINA_SECRETS_TEST_JIRA_TOKEN"
 const JIRA_EMAIL = "MAKINA_SECRETS_TEST_JIRA_EMAIL"
@@ -28,6 +29,9 @@ token_env = "${GITHUB_SECRET}"
 
 [gitlab]
 token_env = "${GITLAB_SECRET}"
+
+[azure]
+token_env = "${AZURE_SECRET}"
 
 [jira]
 site = "https://jira.example.test"
@@ -59,6 +63,7 @@ test("every variable the service tables name is removed and every other variable
     [GITHUB_SECRET, FAKE_TOKEN],
     [UNRELATED, KEPT],
     [GITLAB_SECRET, FAKE_TOKEN],
+    [AZURE_SECRET, FAKE_TOKEN],
     [JIRA_SECRET, FAKE_TOKEN],
     [JIRA_EMAIL, "someone@example.test"],
     ["HOME", "/home/someone"],

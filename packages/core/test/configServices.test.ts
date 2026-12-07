@@ -3,6 +3,7 @@ import { parsedLines, refusal } from "./configRefusal.ts"
 
 const GITHUB = ["[github]", 'token_env = "GITHUB_TOKEN"']
 const GITLAB = ["[gitlab]", 'token_env = "GITLAB_TOKEN"']
+const AZURE = ["[azure]", 'token_env = "AZURE_DEVOPS_TOKEN"']
 const JIRA_CLOUD = [
   "[jira]",
   'site = "https://example.atlassian.net"',
@@ -22,6 +23,7 @@ test("a file with no service tables has none", () => {
   const config = parsedLines()
   expect(config.github).toBeUndefined()
   expect(config.gitlab).toBeUndefined()
+  expect(config.azure).toBeUndefined()
   expect(config.jira).toBeUndefined()
 })
 
@@ -182,5 +184,77 @@ test("[jira] refuses a site over plain HTTP and a variable that is not a name", 
     ),
   ).toBe(
     "factory.toml: jira.email_env must be the upper-case name of an environment variable, not the address itself",
+  )
+})
+
+test("[azure] needs only its token variable and trusts nobody until reviewers are named", () => {
+  expect(parsedLines(...AZURE).azure).toEqual({ tokenEnv: "AZURE_DEVOPS_TOKEN", reviewers: [] })
+})
+
+test("[azure] takes a collection address, a project, a repository and reviewers", () => {
+  const config = parsedLines(
+    ...AZURE,
+    'api_url = "https://tfs.example.com/tfs/DefaultCollection/"',
+    'project = "Web Shop"',
+    'repository = "site"',
+    'reviewers = ["ada@example.com", "grace@example.com", "ada@example.com"]',
+  )
+  expect(config.azure).toEqual({
+    tokenEnv: "AZURE_DEVOPS_TOKEN",
+    apiUrl: "https://tfs.example.com/tfs/DefaultCollection",
+    project: "Web Shop",
+    repository: "site",
+    reviewers: ["ada@example.com", "grace@example.com"],
+  })
+})
+
+test("[azure] refuses a missing or misspelt key, naming the keys the table takes", () => {
+  expect(refusal("[azure]")).toBe("factory.toml: azure.token_env is required")
+  expect(refusal(...AZURE, 'organization = "contoso"')).toBe(
+    "factory.toml: azure.organization is not a setting; [azure] takes token_env, api_url, project, repository, reviewers",
+  )
+  expect(refusal('azure = "x"')).toBe("factory.toml: azure must be a table")
+})
+
+test("[azure] refuses a token pasted in place of its variable's name, without repeating it", () => {
+  const message = refusal("[azure]", 'token_env = "pat-secret"')
+  expect(message).toBe(`factory.toml: azure.token_env ${NOT_A_VARIABLE}`)
+  expect(message).not.toContain("pat-secret")
+})
+
+test("[azure] refuses an address that would carry the token in clear text or with credentials", () => {
+  expect(refusal(...AZURE, 'api_url = "http://tfs.example.com/tfs/c"')).toContain("azure.api_url")
+  expect(refusal(...AZURE, 'api_url = "https://user:pw@dev.azure.com/contoso"')).toContain(
+    "azure.api_url",
+  )
+})
+
+test("[azure] refuses a project or repository that is not one name", () => {
+  for (const key of ["project", "repository"]) {
+    const message = `factory.toml: azure.${key} must be one name, without a slash or surrounding spaces`
+    expect(refusal(...AZURE, `${key} = "a/b"`)).toBe(message)
+    expect(refusal(...AZURE, `${key} = " a"`)).toBe(message)
+    expect(refusal(...AZURE, `${key} = ""`)).toBe(
+      `factory.toml: azure.${key} must be non-empty text`,
+    )
+    expect(refusal(...AZURE, `${key} = 4`)).toBe(
+      `factory.toml: azure.${key} must be non-empty text`,
+    )
+  }
+})
+
+test("[azure] refuses reviewers that are not a short list of names", () => {
+  expect(refusal(...AZURE, 'reviewers = "ada@example.com"')).toBe(
+    "factory.toml: azure.reviewers must be a list of at most 50 sign-in names",
+  )
+  const tooMany = Array.from({ length: 51 }, (_, index) => `"user${index}@example.com"`).join(", ")
+  expect(refusal(...AZURE, `reviewers = [${tooMany}]`)).toBe(
+    "factory.toml: azure.reviewers must be a list of at most 50 sign-in names",
+  )
+  expect(refusal(...AZURE, 'reviewers = [""]')).toBe(
+    "factory.toml: azure.reviewers must be non-empty text",
+  )
+  expect(refusal(...AZURE, "reviewers = [4]")).toBe(
+    "factory.toml: azure.reviewers must be non-empty text",
   )
 })

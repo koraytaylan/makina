@@ -7,7 +7,7 @@ import { DEFAULT_REMOTE } from "./services.ts"
 import type { FactoryConfig, IssueFilter, PlanFilter } from "./types.ts"
 
 /** What each issue tracker is called. */
-const SERVICE_NAMES = { github: "GitHub", gitlab: "GitLab" } as const
+const SERVICE_NAMES = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" } as const
 
 /** `text` in double quotes, its own quotes and backslashes escaped. */
 function quoted(text: string): string {
@@ -24,16 +24,22 @@ function listed(parts: readonly string[]): string {
 }
 
 /** The conditions an issue filter gives, each as a phrase. */
-function issueConditions(filter: IssueFilter): string[] {
+function issueConditions(filter: IssueFilter, azure: boolean): string[] {
   const conditions: string[] = []
+  let labelWord = "labelled"
+  let milestoneWord = "milestone"
+  if (azure) {
+    labelWord = "tagged"
+    milestoneWord = "iteration"
+  }
   if (filter.labels.length > 0) {
-    conditions.push(`labelled ${listed(filter.labels.map(quoted))}`)
+    conditions.push(`${labelWord} ${listed(filter.labels.map(quoted))}`)
   }
   if (filter.assignee !== undefined) {
     conditions.push(`assigned to ${filter.assignee}`)
   }
   if (filter.milestone !== undefined) {
-    conditions.push(`in the milestone ${quoted(filter.milestone)}`)
+    conditions.push(`in the ${milestoneWord} ${quoted(filter.milestone)}`)
   }
   if (filter.title !== undefined) {
     conditions.push(`whose title contains ${quoted(filter.title)}`)
@@ -41,11 +47,14 @@ function issueConditions(filter: IssueFilter): string[] {
   return conditions
 }
 
-/** The repository a GitHub or GitLab source reads, as its settings name it or as the remote does. */
+/** The repository or project a GitHub, GitLab or Azure DevOps source reads, as its settings name it or as the remote does. */
 function sourcePlace(config: FactoryConfig, kind: keyof typeof SERVICE_NAMES): string {
   let named = config.gitlab?.project
   if (kind === "github") {
     named = config.github?.repository
+  }
+  if (kind === "azure") {
+    named = config.azure?.project
   }
   return named ?? `the repository of the remote ${config.delivery?.remote ?? DEFAULT_REMOTE}`
 }
@@ -70,8 +79,12 @@ function sourceSelection(config: FactoryConfig): string {
   if (source.kind === "jira") {
     return `Jira items the filter ${quoted(source.jql)} admits`
   }
-  const issues = `${SERVICE_NAMES[source.kind]} issues of ${sourcePlace(config, source.kind)}`
-  return `${issues} ${listed(issueConditions(source))}`
+  let noun = "issues"
+  if (source.kind === "azure") {
+    noun = "work items"
+  }
+  const issues = `${SERVICE_NAMES[source.kind]} ${noun} of ${sourcePlace(config, source.kind)}`
+  return `${issues} ${listed(issueConditions(source, source.kind === "azure"))}`
 }
 
 /** The clause naming how many unfinished plans the plan filter leaves out, or undefined when none. */

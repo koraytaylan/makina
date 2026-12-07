@@ -123,3 +123,27 @@ test("a dismissed wizard changes nothing, and a set-up folder is not asked again
   })
   expect(forced.asked).toContain("Source")
 })
+
+test("a delivery to the Azure DevOps a remote names writes the reviewers beside the token, and refuses them on a remote elsewhere", async () => {
+  const root = await fixture()
+  await gitOk(root, ["init", "-q"])
+  await gitOk(root, ["remote", "add", "origin", "https://dev.azure.com/org/Project/_git/Repo"])
+  const answers: InitAnswers = {
+    delivery: "pull_request",
+    "forge-token-env": "AZURE_DEVOPS_TOKEN",
+    reviewers: "ada@example.com, grace@example.com",
+  }
+  const { report } = await initializeMakina(root, "", "code-mode", { answers })
+  expect(report).toContain("delivery pull_request")
+  const config = await loadFactoryConfig(root)
+  expect(config.delivery).toMatchObject({ kind: "pull_request", forge: "azure" })
+  expect(config.azure?.reviewers).toEqual(["ada@example.com", "grace@example.com"])
+
+  const elsewhere = await fixture()
+  await gitOk(elsewhere, ["init", "-q"])
+  await gitOk(elsewhere, ["remote", "add", "origin", "https://github.com/acme/widgets.git"])
+  await expect(
+    initializeMakina(elsewhere, "", "code-mode", { answers: { reviewers: "ada@example.com" } }),
+  ).rejects.toThrow("--reviewers does not apply to a plans source")
+  expect(await exists(join(elsewhere, ".makina"))).toBe(false)
+})

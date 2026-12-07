@@ -44,6 +44,29 @@ test("a GitLab source names its project, and a source without one names the remo
   ).toBe('GitHub issues of the repository of the remote origin labelled "makina"')
 })
 
+test("an Azure DevOps source names its project, tags and iteration", () => {
+  const azure = ["[azure]", 'token_env = "AZURE_DEVOPS_TOKEN"', 'project = "Web"']
+  const source = ["[source]", 'kind = "azure"', 'approve = "manual"']
+  expect(sourceSelection(parsedLines(...azure, ...source))).toBe(
+    'Azure DevOps work items of Web tagged "makina"',
+  )
+  const every = ['assignee = "ada@example.com"', "milestone = 'Web\\Sprint 1'"]
+  expect(sourceSelection(parsedLines(...azure, ...source, 'labels = ["a", "b"]', ...every))).toBe(
+    'Azure DevOps work items of Web tagged "a" and "b", assigned to ada@example.com and in the iteration "Web\\\\Sprint 1"',
+  )
+  expect(
+    sourceSelection(
+      parsedLines(
+        "[azure]",
+        'token_env = "AZURE_DEVOPS_TOKEN"',
+        ...source,
+        "labels = []",
+        'milestone = "M"',
+      ),
+    ),
+  ).toBe('Azure DevOps work items of the repository of the remote origin in the iteration "M"')
+})
+
 test("a Jira source names its filter", () => {
   const jira = [
     "[jira]",

@@ -83,7 +83,10 @@ test.each([
   [null, "intake record is not an object"],
   [{ ...RECORD, digest: undefined }, "intake record.digest is missing"],
   [{ ...RECORD, extra: 1 }, 'intake record has the unknown key "extra"'],
-  [{ ...RECORD, source: "linear" }, "intake record.source is not one of github, gitlab, jira"],
+  [
+    { ...RECORD, source: "linear" },
+    "intake record.source is not one of github, gitlab, azure, jira",
+  ],
   [{ ...RECORD, key: "" }, "intake record.key is not a non-empty string"],
   [
     { ...RECORD, title: "x".repeat(MAX_INTAKE_TITLE_CHARACTERS + 1) },

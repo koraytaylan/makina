@@ -70,7 +70,7 @@ interface FeedbackRead {
 /** One repository's requests on one forge. Every operation honors `signal` and never returns unvalidated data. */
 interface Forge {
   /** The service's name as a person reads it. */
-  readonly name: "GitHub" | "GitLab"
+  readonly name: "GitHub" | "GitLab" | "Azure DevOps"
   /** What this forge calls a request, in a sentence: "pull request" or "merge request". */
   readonly requestNoun: string
   /** The open request whose head is `branch` on this repository, or undefined when there is none. */

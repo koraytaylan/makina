@@ -18,10 +18,12 @@ const SESSION = "main-session"
 const JIRA_EMAIL_VARIABLE = "JIRA_EMAIL"
 const JIRA_TOKEN_VARIABLE = "JIRA_TOKEN"
 const GITHUB_TOKEN_VARIABLE = "GITHUB_TOKEN"
+const AZURE_TOKEN_VARIABLE = "AZURE_DEVOPS_TOKEN"
 const VARIABLES = {
   [JIRA_EMAIL_VARIABLE]: EMAIL,
   [JIRA_TOKEN_VARIABLE]: TOKEN,
   [GITHUB_TOKEN_VARIABLE]: TOKEN,
+  [AZURE_TOKEN_VARIABLE]: TOKEN,
 }
 const JQL = "project = ABC AND labels = makina AND statusCategory != Done"
 const JIRA_SOURCE = { kind: "jira", approve: "manual", jql: JQL }
@@ -77,6 +79,7 @@ function savedSettings(root: string): Promise<string | undefined> {
 }
 
 export {
+  AZURE_TOKEN_VARIABLE,
   execution,
   GITHUB_TOKEN_VARIABLE,
   JIRA_EMAIL_VARIABLE,

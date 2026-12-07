@@ -2,49 +2,17 @@ import { expect, test } from "bun:test"
 import { editedInitSettings } from "../src/configInitEdit.ts"
 import { runInitWizard } from "../src/initWizard.ts"
 import type { InitAsk } from "../src/initWizardAsk.ts"
-import type { PlanningQuestion } from "../src/planningQuestion.ts"
+import { dialogViolations, type Script, SIGNAL, scripted } from "./initWizardFixture.ts"
 
-/** What a person answers: each question's chip with the option or text that answers it, in the order asked. */
-type Script = readonly (readonly [header: string, answer: string])[]
-
-/** Most options a dialog question holds, and the fewest. */
-const MOST_OPTIONS = 4
-const FEWEST_OPTIONS = 2
-/** The longest chip and question a dialog shows. */
-const LONGEST_CHIP = 12
-const LONGEST_QUESTION = 400
 /** How often a refused typed answer is asked again before the wizard gives up. */
 const ATTEMPTS = 3
 /** Concurrency the person picks. */
 const TWO_TASKS = 2
 
-const SIGNAL = new AbortController().signal
-
 const JIRA_QUERY = 'project = ABC AND labels = "makina"'
 
 /** The answers of the common tail every wizard ends with. */
 const TAIL: Script = [["Concurrency", "1"]]
-
-/** A port that answers from a script, in order per chip, and records every question put to it. */
-function scripted(script: Script): { ask: InitAsk; asked: PlanningQuestion[] } {
-  const asked: PlanningQuestion[] = []
-  const queues = new Map<string, string[]>()
-  for (const [header, answer] of script) {
-    queues.set(header, [...(queues.get(header) ?? []), answer])
-  }
-  const ask: InitAsk = (questions) => {
-    const answers = questions.map((question) => {
-      asked.push(question)
-      const answer = queues.get(question.header)?.shift()
-      if (answer === undefined) {
-        throw new Error(`no answer scripted for ${question.header}`)
-      }
-      return answer
-    })
-    return Promise.resolve(answers)
-  }
-  return { ask, asked }
-}
 
 const PLANS: Script = [
   ["Source", "Plans written in this repository"],
@@ -55,7 +23,8 @@ const PLANS: Script = [
 
 test("a Jira source delivered as a GitHub request is asked as valid dialog questions and writes valid settings", async () => {
   const { ask, asked } = scripted([
-    ["Source", "Jira issues"],
+    ["Source", "Jira issues or Azure Boards work items"],
+    ["Tracker", "Jira issues"],
     ["Jira", "Jira Cloud"],
     ["Site", "https://example.atlassian.net"],
     ["Email", "JIRA_EMAIL"],
@@ -85,12 +54,7 @@ test("a Jira source delivered as a GitHub request is asked as valid dialog quest
       ["concurrency", String(TWO_TASKS)],
     ]),
   )
-  for (const question of asked) {
-    expect(question.options.length).toBeGreaterThanOrEqual(FEWEST_OPTIONS)
-    expect(question.options.length).toBeLessThanOrEqual(MOST_OPTIONS)
-    expect([...question.header].length).toBeLessThanOrEqual(LONGEST_CHIP)
-    expect([...question.question].length).toBeLessThanOrEqual(LONGEST_QUESTION)
-  }
+  expect(dialogViolations(asked)).toEqual([])
   // The answers are exactly what the settings writer takes.
   const { config } = editedInitSettings("", answers ?? {})
   expect(config.jira?.site).toBe("https://example.atlassian.net")

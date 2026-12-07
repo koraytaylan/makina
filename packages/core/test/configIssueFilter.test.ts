@@ -4,6 +4,8 @@ import { parsedLines, refusal } from "./configRefusal.ts"
 
 const GITHUB = ["[github]", 'token_env = "GITHUB_TOKEN"']
 const GITLAB = ["[gitlab]", 'token_env = "GITLAB_TOKEN"']
+const AZURE = ["[azure]", 'token_env = "AZURE_DEVOPS_TOKEN"']
+const AZURE_SOURCE = ["[source]", 'kind = "azure"', 'approve = "manual"']
 const SOURCE = ["[source]", 'kind = "github"', 'approve = "manual"']
 const GITLAB_SOURCE = ["[source]", 'kind = "gitlab"', 'approve = "automatic"']
 const TOO_LONG = "x".repeat(MAX_FILTER_TEXT_CHARACTERS + 1)
@@ -120,4 +122,35 @@ test("a milestone and a title must be non-blank text within their cap", () => {
       `factory.toml: source.${key} must be at most ${MAX_FILTER_TEXT_CHARACTERS} characters`,
     )
   }
+})
+
+function azure(...lines: string[]) {
+  return parsedLines(...AZURE, ...AZURE_SOURCE, ...lines).source
+}
+
+function azureRefusal(...lines: string[]): string {
+  return refusal(...AZURE, ...AZURE_SOURCE, ...lines)
+}
+
+test("an Azure DevOps assignee is a sign-in name, kept whole, with its @ and its domain", () => {
+  expect(azure('assignee = "ada@example.com"')).toMatchObject({ assignee: "ada@example.com" })
+  expect(azure('assignee = "CONTOSO\\\\ada"')).toMatchObject({ assignee: "CONTOSO\\ada" })
+})
+
+test("an Azure DevOps assignee that would break a query or name nobody is refused", () => {
+  const refused =
+    "factory.toml: source.assignee must be one account's sign-in name, such as ada@example.com, without spaces, quotes or commas"
+  for (const value of ["Ada Lovelace", "ada'x@example.com", 'ada\\"x', "a,b", "a;b"]) {
+    expect(azureRefusal(`assignee = "${value}"`)).toBe(refused)
+  }
+  expect(azureRefusal('assignee = ""')).toBe("factory.toml: source.assignee must be non-empty text")
+})
+
+test("an Azure DevOps tag holds no semicolon, which separates tags, and the trust rule still holds", () => {
+  expect(azureRefusal('labels = ["a;b"]')).toBe(
+    "factory.toml: source.labels must not hold a ';', which Azure Boards reads as a separator between tags",
+  )
+  expect(github('labels = ["a;b"]')).toMatchObject({ labels: ["a;b"] })
+  expect(azureRefusal("labels = []")).toBe(TRUST_REFUSAL)
+  expect(azure("labels = []", 'milestone = "Web\\\\Sprint 1"')).toMatchObject({ labels: [] })
 })

@@ -18,10 +18,13 @@ function serviceSecretNames(): Set<string> {
 }
 
 /** Adds every variable `config` names for a service's token or account to the names removed from now on. */
-function registerServiceSecrets(config: Pick<FactoryConfig, "github" | "gitlab" | "jira">): void {
+function registerServiceSecrets(
+  config: Pick<FactoryConfig, "github" | "gitlab" | "azure" | "jira">,
+): void {
   const named = [
     config.github?.tokenEnv,
     config.gitlab?.tokenEnv,
+    config.azure?.tokenEnv,
     config.jira?.tokenEnv,
     config.jira?.emailEnv,
   ]

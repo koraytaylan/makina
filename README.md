@@ -83,7 +83,7 @@ is wrong and what to do).
 ```
 
 `/makina-init` asks where your work comes from (plans kept in the repository,
-or the issues of GitHub, GitLab or Jira), how a finished plan is delivered, the
+or the issues of GitHub or GitLab, Azure Boards work items or Jira), how a finished plan is delivered, the
 land strategy and how many tasks run at once, then writes `.makina/factory.toml`.
 It works on whatever branch you are on and saves that branch as the base branch,
 so any branch name works. Only plans kept in the repository add a commit (the
@@ -100,7 +100,7 @@ hosts makina is already installed for. **Remove:** run the script with
 
 | command | what it does |
 | --- | --- |
-| `/makina-init [path] [--setup] [--flag value ...]` | Sets up the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. **The wizard.** A first setup, where there is a dialog to ask in (the OpenCode TUI, or Claude Code's main chat), asks one question at a time, each with options or a typed answer: where work comes from (plans written in this repository, GitHub, GitLab or Jira issues, with the server, the name of the environment variable that holds the token and never the token itself, and the label, query or approval each needs), how a finished plan is delivered (landed locally, or as a pull or merge request), the land strategy, how many tasks run at once, whether to add the plan guide, and a last confirmation. A typed answer that cannot be a setting (a token written where its variable's name belongs, an address that is not https) is asked again with the reason. Dismissing any dialog changes nothing. The wizard does not ask for role models: set them with `/makina-model`. A folder that already has settings is not asked again unless the command is given `--setup`. **Flags.** Where no dialog exists (a script, headless use) or the answers are already known, state them as flags: `--source plans\|github\|gitlab\|jira`, `--approve manual\|automatic`, `--labels`, `--assignee`, `--milestone`, `--jql`, `--started`, `--done`, `--site`, `--deployment`, `--email-env`, `--token-env`, `--api-url`, `--repository`, `--project`, `--delivery local\|pull_request`, `--forge`, `--forge-token-env`, `--remote`, `--draft`, `--land-strategy`, `--concurrency`, `--architect-model`, `--developer-model`, `--reviewer-model`, `--guide yes\|no`; any flag skips the wizard, and what no flag states keeps its default (plans kept in the repository). A flag that belongs to another source, a repeated or unknown flag, or a value that is not a valid setting is refused before anything is created. **What it writes.** The settings go to the local `.makina/factory.toml`, which Git ignores; every other setting and comment in the file is kept. The first run commits the ignore rules, as it always did. **What it commits.** Only plans kept in the repository, with the guide not declined, add a commit: `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore`, as `chore(makina): initialize plan scaffold` on the branch you are on; existing scaffold files are never overwritten, and a rerun with no new files creates no commit. A tracker source commits nothing: no guide, no scaffold. If the commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. makina names no branch of yours. A new or unborn repository keeps the branch Git gives it (`init.defaultBranch`) and gets an empty `chore: initial commit` on it; an existing repository is initialized on the branch it is on, so a detached HEAD is refused. That branch becomes the base branch: unless it is `develop` (the default), init saves it as `base_branch` and says so. When `factory.toml` already sets `base_branch`, the checkout must be on that branch, or init refuses and names it. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. |
+| `/makina-init [path] [--setup] [--flag value ...]` | Sets up the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. **The wizard.** A first setup, where there is a dialog to ask in (the OpenCode TUI, or Claude Code's main chat), asks one question at a time, each with options or a typed answer: where work comes from (plans written in this repository, GitHub or GitLab issues, Jira issues or Azure Boards work items, the last two behind one "Jira or Azure" option and a second question, with the server, the name of the environment variable that holds the token and never the token itself, and the label, query or approval each needs), how a finished plan is delivered (landed locally, or as a pull or merge request, on Azure DevOps too; for Azure DevOps it asks whether you use the hosted service or a server your company hosts, the collection and project when the remote does not name them, the repository for a delivery, the token's variable (`AZURE_DEVOPS_TOKEN` or `MAKINA_AZURE_DEVOPS_TOKEN`), the tag work items carry, and the people whose pull request comments count as feedback), the land strategy, how many tasks run at once, whether to add the plan guide, and a last confirmation. A typed answer that cannot be a setting (a token written where its variable's name belongs, an address that is not https) is asked again with the reason. Dismissing any dialog changes nothing. The wizard does not ask for role models: set them with `/makina-model`. A folder that already has settings is not asked again unless the command is given `--setup`. **Flags.** Where no dialog exists (a script, headless use) or the answers are already known, state them as flags: `--source plans\|github\|gitlab\|azure\|jira`, `--approve manual\|automatic`, `--labels`, `--assignee`, `--milestone`, `--jql`, `--started`, `--done`, `--site`, `--deployment`, `--email-env`, `--token-env`, `--api-url`, `--repository`, `--project`, `--delivery local\|pull_request`, `--forge github\|gitlab\|azure`, `--forge-token-env`, `--reviewers` (Azure DevOps: comma-separated sign-in names whose pull request comments are feedback), `--remote`, `--draft`, `--land-strategy`, `--concurrency`, `--architect-model`, `--developer-model`, `--reviewer-model`, `--guide yes\|no`; any flag skips the wizard, and what no flag states keeps its default (plans kept in the repository). For Azure DevOps, `--labels` are Boards tags, `--assignee` a sign-in name, `--milestone` the exact iteration path, `--started` and `--done` Boards states, `--api-url` the collection's address, and `--project` and `--repository` its names; with a plans or Jira source that delivers to Azure DevOps they fill `[azure]` and `--forge-token-env` names its token. A flag that belongs to another source, a repeated or unknown flag, or a value that is not a valid setting is refused before anything is created. **What it writes.** The settings go to the local `.makina/factory.toml`, which Git ignores; every other setting and comment in the file is kept. The first run commits the ignore rules, as it always did. **What it commits.** Only plans kept in the repository, with the guide not declined, add a commit: `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore`, as `chore(makina): initialize plan scaffold` on the branch you are on; existing scaffold files are never overwritten, and a rerun with no new files creates no commit. A tracker source commits nothing: no guide, no scaffold. If the commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. makina names no branch of yours. A new or unborn repository keeps the branch Git gives it (`init.defaultBranch`) and gets an empty `chore: initial commit` on it; an existing repository is initialized on the branch it is on, so a detached HEAD is refused. That branch becomes the base branch: unless it is `develop` (the default), init saves it as `base_branch` and says so. When `factory.toml` already sets `base_branch`, the checkout must be on that branch, or init refuses and names it. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. |
 | `/makina-plan <objective>` | **On Claude Code** it admits one prompt to this chat that restates the goal, resolving every reference such as "option 2" or "that" from the conversation, and prints one start line; the chat's `plan` call with `action=direct` and the restated goal then starts a structured discovery, which proposes the plans, its open decisions are asked one by one in dialogs, each with its header chip and the recommended option listed first and marked `(Recommended)`, nothing is authored until they are answered, and a dismissed dialog (or a non-interactive session, where no dialog can be asked) ends the planning with a summary listing the unanswered decisions, never a guessed answer; a malformed proposal or revision gets exactly one format correction in its own session, and a reply still malformed fails the planning with the parse error; the ready planning branch is reported as a summary. A planning that fails or stops after its branch exists keeps the unreviewed batch, as on OpenCode, and its summary names the branch, checkout, record and reserved plans, then the `/makina-repair planning:<branch-slug>/<NNNN-slug>` that continues it and the Git commands that discard it; a later `/makina-plan` is told such a batch covers no goal, so the same objective is planned beside it under the next free numbers and a suffixed branch. The main chat can still call the `plan` tool (`mcp__plugin_makina_makina__plan`). **On OpenCode** it records the request and planning role in this chat, returning after admission; the main chat acknowledges, resolves every reference in the goal from this conversation, performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-approve <branch or N>` | On Claude Code it runs in this session without a model turn: a bare or targeted `/makina-approve` in an interactive session asks in a dialog first (its `Approve it ✓` choice or Cancel; only the picked confirm choice approves, so typed text never does, and cancelling admits nothing), and otherwise it only names the batch it would land and approves with `--yes`. Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, approves every pending (unapproved) planning batch, one after another in dependency order (a batch whose plan depends on another pending batch lands after it), since approved branches stay listed after approval; each batch is validated exactly as an explicit approval. The run stops at the first batch that is refused after an earlier one landed, reporting that batch and leaving it and every later batch unapproved; a refusal of the first batch fails the command as an explicit approval would. When none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The approval runs as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when it settles, and `/makina-stop` or a plugin unload cancels it before anything lands. |
 | `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval; a planning batch without an independent review yet shows a `· unreviewed` suffix, and no approval command, until a repair reviews it (`/makina-repair planning:<branch-slug>/<plan>`); a plan whose `depends_on` dependencies are not yet complete shows a `· blocked` suffix, a `Blocked:` line on its detail page, and is refused on `i` with each blocker named, exactly as a run's admission judges it. A plan delivered as a pull or merge request shows `in review` with `Awaiting the merge of <url>` until the request is merged: its run is not live, failed or complete, so nothing repairs, resumes or stops it, its dependents stay blocked, and `i` only says `in review: awaiting the merge of <url>`. In the dashboard, `i` runs or resumes the selected plan, `s` stops its live run after a confirmation, and `t` retries the selected failed task after a `Retry it ✓` confirmation: a live run takes the task back at once, and with no run live the run resumes through `/makina-implement`, which retries every failed task. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs, pressing a running task's card opens its role's agent in the main view, a plan row's `start`, `resume` or `stop` button runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` after a confirmation dialog, a `blocked` button says which dependencies keep its plan from starting, and a failed task's `retry` button runs `/makina-retry-task <plan> <task>` after its `Retry it ✓` dialog; where no pane is drawn, it prints the text summary below. |
@@ -1522,7 +1522,7 @@ afterward). Unknown keys — obsolete keys left by an older schema — are ignor
 so existing files survive schema changes; zero caps (`caps.plan_gate_seconds` takes `0`), empty gate arrays, and
 empty gate names/commands fail closed, exactly as in Makina. The exception is
 the newer tables of services, sources, delivery, watching and the journal
-(`[github]`, `[gitlab]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`,
+(`[github]`, `[gitlab]`, `[azure]`, `[jira]`, `[source]`, `[delivery]`, `[watch]`,
 `[journal]`): an unknown key in
 one of them is refused, naming the keys the table takes, so a misspelt key never
 leaves a setting silently unset.
@@ -1579,23 +1579,29 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `gitlab.token_env` | required | the upper-case name of the environment variable that holds the token (never the token itself) |
 | `gitlab.api_url` | `"https://gitlab.com/api/v4"` | the API's address; for a GitLab you host, `https://host/api/v4`; stored without a trailing slash |
 | `gitlab.project` | read from the remote | the project's path, two or more names such as `group/subgroup/name` |
+| `[azure]` | absent | how makina reaches Azure DevOps with a personal access token; needed by Azure Repos delivery or an Azure Boards source |
+| `azure.token_env` | required | the upper-case name of the environment variable that holds the personal access token (never the token itself) |
+| `azure.api_url` | read from a remote on dev.azure.com or `<organization>.visualstudio.com` | the collection's address: `https://dev.azure.com/<organization>`, or for an Azure DevOps Server you host `https://host/tfs/<collection>`, which must be set; stored without a trailing slash |
+| `azure.project` | read from the remote | the project's name, one name without a slash |
+| `azure.repository` | read from the remote | the Git repository's name in the project, one name without a slash; delivery only |
+| `azure.reviewers` | `[]` | the sign-in names (`ada@example.com`) of the people whose pull request comments are read as review feedback; at most 50. Azure DevOps cannot say who may write to a repository, so with none named no comment is feedback and a delivered request only waits for its merge |
 | `[jira]` | absent | how makina reaches Jira; needed by a Jira source |
 | `jira.site` | required | the site's address, such as `https://example.atlassian.net`, or a Jira Data Center's with its context path if it has one, such as `https://host/jira`; stored without a trailing slash |
 | `jira.deployment` | `"cloud"` | `cloud`, or `datacenter` for a Jira Data Center, which you host yourself and which signs in with a personal access token alone |
 | `jira.email_env` | required on `cloud`, refused on `datacenter` | the upper-case name of the environment variable that holds the account's email address |
 | `jira.token_env` | required | the upper-case name of the environment variable that holds the API token (never the token itself) |
 | `[source]` | absent (the plan records themselves) | where objectives come from when not from the chat |
-| `source.kind` | required in the table | `plans` (the default, spelt out), `github`, `gitlab` or `jira`; `github`, `gitlab` and `jira` need their service table |
-| `source.approve` | required for `github`, `gitlab` and `jira`, no default | `manual`: each planned item waits until a person runs `/makina-approve`; `automatic`: the reviewed planning branch is approved in code |
-| `source.labels` | `["makina"]` | `github` and `gitlab`: open issues that carry every label listed are taken; 0 to 10 labels, each non-empty, without a comma, no label twice; empty only beside `source.assignee` or `source.milestone`. The former `source.label` is refused with a message that names `labels` |
-| `source.assignee` | absent | `github` and `gitlab`: only issues assigned to this account are taken; one account name, with or without a leading `@`, not `none` or `*` |
-| `source.milestone` | absent | `github` and `gitlab`: only issues whose milestone has exactly this title are taken |
-| `source.title` | absent | `github` and `gitlab`: only issues whose title contains this text, case ignored; it only narrows. `plans`: auto mode and `/makina-watch` start or resume only the plans whose title or slug contains this text, case ignored; `/makina-implement <plan>`, a plugin load's resume and a run already under way are not filtered |
+| `source.kind` | required in the table | `plans` (the default, spelt out), `github`, `gitlab`, `azure` or `jira`; `github`, `gitlab`, `azure` and `jira` need their service table |
+| `source.approve` | required for `github`, `gitlab`, `azure` and `jira`, no default | `manual`: each planned item waits until a person runs `/makina-approve`; `automatic`: the reviewed planning branch is approved in code |
+| `source.labels` | `["makina"]` | `github` and `gitlab`: open issues that carry every label listed are taken; `azure`: open work items that carry every tag listed (a tag holds no `;`); 0 to 10 labels, each non-empty, without a comma, no label twice; empty only beside `source.assignee` or `source.milestone`. The former `source.label` is refused with a message that names `labels` |
+| `source.assignee` | absent | `github` and `gitlab`: only issues assigned to this account are taken; one account name, with or without a leading `@`, not `none` or `*`. `azure`: the account's sign-in name, such as `ada@example.com`, kept whole, without spaces, quotes or commas |
+| `source.milestone` | absent | `github` and `gitlab`: only issues whose milestone has exactly this title are taken; `azure`: only work items whose iteration path is exactly this, such as `Web\Sprint 1`, which TOML takes as `'Web\Sprint 1'` (a literal string) or with the backslash doubled |
+| `source.title` | absent | `github`, `gitlab` and `azure`: only items whose title contains this text, case ignored; it only narrows. `plans`: auto mode and `/makina-watch` start or resume only the plans whose title or slug contains this text, case ignored; `/makina-implement <plan>`, a plugin load's resume and a run already under way are not filtered |
 | `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty. On Jira Cloud the query is checked by Jira itself before it is searched, so a misspelt field or a project the account cannot see is a refusal that quotes Jira's message, never an empty list (Data Center refuses such a search itself) |
-| `source.started`, `source.done` | absent | `jira` only: the names of the transitions applied when work starts and when it lands; not empty |
+| `source.started`, `source.done` | absent | `jira`: the names of the transitions applied when work starts and when it lands; `azure`: the names of the Boards states a work item is moved to then, such as `Active` and `Closed`, which differ by process, so none is moved unless named; not empty |
 | `[delivery]` | absent (a local landing) | how a finished plan is delivered |
 | `delivery.kind` | required in the table | `local` (the default, spelt out) or `pull_request` |
-| `delivery.forge` | read from the remote's host, for github.com and gitlab.com | `pull_request` only: `github` or `gitlab`, required when the remote is on a server you host; the matching service table must exist, and when no forge is named at least one of `[github]` and `[gitlab]` must |
+| `delivery.forge` | read from the remote's host, for github.com, gitlab.com, dev.azure.com and `<organization>.visualstudio.com` | `pull_request` only: `github`, `gitlab` or `azure`, required when the remote is on a server you host; the matching service table must exist, and when no forge is named at least one of `[github]`, `[gitlab]` and `[azure]` must |
 | `delivery.remote` | `"origin"` | `pull_request` only: the Git remote the request's branch goes to; not empty, no whitespace, not starting with `-` |
 | `delivery.draft` | `false` | `pull_request` only: open the request as a draft |
 | `watch.poll_seconds` | `60` | seconds continuous mode waits between looks when it has nothing to do; `15` to `3600` |
@@ -1618,7 +1624,7 @@ network in clear text. `source.kind =
 "plans"` and `delivery.kind = "local"` are the defaults spelt out and change
 nothing.
 
-Every condition of a GitHub or GitLab source must hold, and makina checks each
+Every condition of a GitHub, GitLab or Azure Boards source must hold, and makina checks each
 again on every issue the service returns. A label, an assignee and a milestone
 can be set only by people the repository trusts with that, while anyone who may
 open an issue chooses its title. So `source.labels = []` is accepted only
@@ -1679,7 +1685,70 @@ the item's plans, so no requirement depends on how discovery summed it up.
   adds after the item was taken is not part of its plans and is not closed
   with it.
 
-GitLab and Jira items are read without their child items or linked issues.
+GitLab, Azure DevOps and Jira items are read without their child items or linked issues.
+
+### Azure DevOps
+
+Azure DevOps works as a forge (Azure Repos pull requests) and as a source
+(Azure Boards work items), signed in with a personal access token. Create one
+for the organization, with the scopes **Code: Read & write** for delivery and
+**Work Items: Read, write & manage** for a source, and export it in the shell
+that starts the host:
+
+```toml
+[azure]
+token_env = "AZURE_DEVOPS_TOKEN"
+reviewers = ["ada@example.com"]       # whose pull request comments are feedback
+
+[delivery]
+kind = "pull_request"
+
+[source]
+kind = "azure"
+approve = "manual"
+labels = ["makina"]                   # work item tags
+```
+
+- **Where things are.** A remote on `dev.azure.com`
+  (`https://dev.azure.com/<organization>/<project>/_git/<repository>` or
+  `git@ssh.dev.azure.com:v3/<organization>/<project>/<repository>`) or on
+  `<organization>.visualstudio.com` names the collection, the project and the
+  repository itself. An Azure DevOps Server you host does not: set
+  `azure.api_url` to the collection (`https://host/tfs/<collection>`),
+  `azure.project` and `azure.repository`, and name the forge with
+  `delivery.forge = "azure"`. A setting always wins over the remote, and the
+  remote's collection is used only when `azure.api_url` is that collection or
+  absent. Requests ask for REST API version 7.0, which Azure DevOps Services
+  and Azure DevOps Server 2022 serve.
+- **Delivery.** The branch is pushed with your own Git credentials, as for
+  the other forges; the token authorizes API calls only. The request is a pull
+  request, opened with its title and description (Azure DevOps keeps at most
+  4,000 characters of a description, so a longer one is cut), a draft when
+  `delivery.draft` says so, and found again, never opened twice, by its source
+  branch. A comment makina posts is a resolved thread, so a branch policy that
+  requires comments to be resolved is never blocked by it.
+- **Review feedback.** Azure DevOps cannot say who may write to a repository,
+  so a comment is feedback only when its author's sign-in name is in
+  `azure.reviewers`. Such a comment in a thread that is still active asks for
+  changes; a comment in a resolved thread, a system entry, and anyone else's
+  comment never do, and an unnamed author's text is never read. With no
+  reviewers named, a delivered pull request waits for its merge and no
+  feedback round starts.
+- **Work items.** A source takes the open work items of the project that
+  carry every tag in `source.labels` and meet `source.assignee` and
+  `source.milestone` (an iteration path), each checked again on every item the
+  service returns, since Azure's tag match is a substring match. Open means
+  not in the state `Done`, `Closed`, `Removed` or `Resolved`, nor in
+  `source.done`. A work item's description, repro steps and acceptance
+  criteria, which are HTML, are read as plain text. makina comments by adding
+  to the item's discussion, and moves the item to `source.started` and
+  `source.done` when you name them; an item already in that state is left
+  alone, and a state Azure refuses is a failure that quotes its message.
+  A pull request's description names the item by its id and web address, as
+  it does for the other trackers.
+- **Limits.** A merged request whose head commit this repository no longer
+  holds cannot be fetched back, because Azure DevOps keeps no ref for a pull
+  request's head; makina then says so and the plan stays in review.
 
 `source.approve = "automatic"` together with local delivery leaves no human
 review before code lands on the base branch: the plan is approved by code, the
@@ -1697,8 +1766,8 @@ Subagents are never spawned model-less.
 
 ### Services you host yourself
 
-GitHub, GitLab and Jira work the same on a server your company hosts: a GitHub
-Enterprise Server, a self-managed GitLab and a Jira Data Center. Each table
+GitHub, GitLab, Azure DevOps and Jira work the same on a server your company hosts: a GitHub
+Enterprise Server, a self-managed GitLab, an Azure DevOps Server and a Jira Data Center. Each table
 takes the server's address, and delivery takes the forge's name, because a
 remote's host tells the forge only for github.com and gitlab.com:
 
@@ -1710,6 +1779,12 @@ api_url = "https://github.your-company.example/api/v3"
 [gitlab]
 token_env = "GITLAB_TOKEN"
 api_url = "https://gitlab.your-company.example/api/v4"
+
+[azure]
+token_env = "AZURE_DEVOPS_TOKEN"
+api_url = "https://tfs.your-company.example/tfs/DefaultCollection"
+project = "Web"
+repository = "site"
 
 [jira]
 site = "https://jira.your-company.example"
@@ -1733,13 +1808,19 @@ forge = "github"
   URL). A listing's next page is followed only at the address its first page
   was asked at, so the token never reaches another host; a refusal for that
   reason names both addresses.
+- **Azure DevOps Server.** `api_url` is the collection, with the path the
+  server is served under (`/tfs/<collection>`), and `project` and `repository`
+  are set, because the remote's address does not tell the collection. It needs
+  version 2022 or later, which serves the REST API version 7.0 makina asks for.
 - **Jira Data Center.** `deployment = "datacenter"` sends a personal access
   token (Jira 8.14 or later) as a bearer credential, and `email_env` is
   refused. A user name with a password is not supported. `site` keeps a
   context path, and so does every item's link.
 - **The repository.** For a source, it is read from the remote when the remote is on github.com or gitlab.com, or on
   the host of `api_url`, or that host without its leading `api.`. Delivery reads it from the remote
-  whatever its host. Otherwise set `github.repository` or `gitlab.project`.
+  whatever its host. Otherwise set `github.repository` or `gitlab.project`. Azure DevOps
+  is read from the remote only when it is on dev.azure.com or `<organization>.visualstudio.com`;
+  otherwise set `azure.api_url`, `azure.project` and, for delivery, `azure.repository`.
 - **Certificates.** An address must be `https`. By default the host trusts
   the certificate authorities it ships with and does not read your operating
   system's, so a server with a certificate from your company's own authority

@@ -57,7 +57,7 @@ const MOD_REQUEST_COMMAND_NAME = "makina-mod-request"
 const CLAUDE_COMMAND_CATALOG = [
   {
     ...INIT_COMMAND_TEXT,
-    argumentHint: "[folder] [--setup] [--source plans|github|gitlab|jira ...]",
+    argumentHint: "[folder] [--setup] [--source plans|github|gitlab|azure|jira ...]",
   },
   {
     name: STOP_COMMAND_NAME,

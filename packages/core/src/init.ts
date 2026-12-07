@@ -18,7 +18,7 @@ import {
 } from "./initSettings.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
-import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
+import { DEFAULT_BASE_BRANCH, type ForgeKind, type ToolCalling } from "./types.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
@@ -52,7 +52,7 @@ async function initializeMakina(
     existing = await baseBranchOf(root)
   }
   // A folder that is not yet a repository root has no remote of its own: an enclosing one is not read.
-  let remoteForge: "github" | "gitlab" | undefined
+  let remoteForge: ForgeKind | undefined
   if (isRoot) {
     remoteForge = await remoteForgeOf(root)
   }

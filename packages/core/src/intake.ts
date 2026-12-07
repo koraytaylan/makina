@@ -35,7 +35,7 @@ function trackerSource(config: FactoryConfig): Extract<SourceSettings, { kind: I
   const { source } = config
   if (source === undefined) {
     throw new Error(
-      asRefusal('intake needs factory.toml [source] kind = "github", "gitlab" or "jira"'),
+      asRefusal('intake needs factory.toml [source] kind = "github", "gitlab", "azure" or "jira"'),
     )
   }
   return source

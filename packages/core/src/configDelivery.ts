@@ -67,16 +67,16 @@ function pullRequestDelivery(
  */
 function deliveryForge(value: unknown, config: FactoryConfig): ForgeKind | undefined {
   if (value === undefined) {
-    if (config.github === undefined && config.gitlab === undefined) {
+    if (config.github === undefined && config.gitlab === undefined && config.azure === undefined) {
       throw new Error(
-        "factory.toml: delivery.kind 'pull_request' without delivery.forge needs a [github] or [gitlab] table, because the forge is then read from the remote's host",
+        "factory.toml: delivery.kind 'pull_request' without delivery.forge needs a [github], [gitlab] or [azure] table, because the forge is then read from the remote's host",
       )
     }
     return undefined
   }
   const forge = FORGE_KINDS.find((candidate) => candidate === value)
   if (forge === undefined) {
-    throw new Error("factory.toml: delivery.forge must be 'github' or 'gitlab'")
+    throw new Error("factory.toml: delivery.forge must be 'github', 'gitlab' or 'azure'")
   }
   if (config[forge] === undefined) {
     throw new Error(`factory.toml: delivery.forge '${forge}' needs a [${forge}] table`)

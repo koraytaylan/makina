@@ -1,3 +1,5 @@
+import type { ForgeKind } from "./types.ts"
+
 /** The host and repository path a Git remote URL names. */
 interface RemoteRepository {
   /** Lower-case, without a port or user. */
@@ -20,10 +22,30 @@ const MIN_REPOSITORY_SEGMENTS = 2
 const RELATIVE_SEGMENTS = new Set([".", ".."])
 
 /** Hosts known to be one forge, by their lower-case name. */
-const FORGE_HOSTS: ReadonlyMap<string, "github" | "gitlab"> = new Map([
+const FORGE_HOSTS: ReadonlyMap<string, ForgeKind> = new Map([
   ["github.com", "github"],
   ["gitlab.com", "gitlab"],
+  ["dev.azure.com", "azure"],
+  ["ssh.dev.azure.com", "azure"],
 ])
+/** The domain Azure DevOps' older organization addresses (`<organization>.visualstudio.com`) live under. */
+const VISUAL_STUDIO_SUFFIX = ".visualstudio.com"
+/** The host Azure DevOps Services' API is served from. */
+const AZURE_API_HOST = "dev.azure.com"
+/** The host Azure DevOps' older SSH remotes (`vs-ssh.visualstudio.com`) are served from. */
+const VISUAL_STUDIO_SSH_HOST = "vs-ssh.visualstudio.com"
+/** The first path segment of an Azure DevOps SSH remote: `v3/<organization>/<project>/<repository>`. */
+const AZURE_SSH_VERSION = "v3"
+/** The path segment that precedes the repository's name in an Azure DevOps address. */
+const AZURE_GIT_SEGMENT = "_git"
+/** The segments of an SSH remote, and of an https remote under `dev.azure.com`. */
+const AZURE_SSH_SEGMENTS = 4
+const AZURE_HTTPS_SEGMENTS = 4
+/** The segments of an https remote under `<organization>.visualstudio.com`. */
+const AZURE_LEGACY_SEGMENTS = 3
+/** Where, in a remote's path segments, the `_git` marker stands, per address form. */
+const AZURE_HTTPS_GIT_INDEX = 2
+const AZURE_LEGACY_GIT_INDEX = 1
 
 /** The repository path of a URL's path part, or undefined when it names fewer than two plain segments. */
 function repositoryPath(raw: string): string | undefined {
@@ -76,9 +98,114 @@ function parseRemoteUrl(url: string): RemoteRepository | undefined {
   return repositoryAt(scpLike.host ?? "", scpLike.path ?? "")
 }
 
-/** The forge a host is known to be, or undefined: github.com is "github", gitlab.com is "gitlab". */
-function forgeOfHost(host: string): "github" | "gitlab" | undefined {
-  return FORGE_HOSTS.get(host.toLowerCase())
+/**
+ * The forge a host is known to be, or undefined: github.com is "github", gitlab.com is "gitlab", and
+ * dev.azure.com, ssh.dev.azure.com and every `<organization>.visualstudio.com` are "azure".
+ */
+function forgeOfHost(host: string): ForgeKind | undefined {
+  const name = host.toLowerCase()
+  if (name.endsWith(VISUAL_STUDIO_SUFFIX) && name.length > VISUAL_STUDIO_SUFFIX.length) {
+    return "azure"
+  }
+  return FORGE_HOSTS.get(name)
+}
+
+/** Where an Azure DevOps remote's repository is: its collection's API address, project and repository. */
+interface AzureLocation {
+  /** `https://dev.azure.com/<organization>`, or `https://<organization>.visualstudio.com`. */
+  readonly apiUrl: string
+  readonly project: string
+  readonly repository: string
+}
+
+/** `segments` URL-decoded, or undefined when one is malformed or empty once decoded. */
+function decodedSegments(segments: readonly string[]): string[] | undefined {
+  try {
+    const decoded = segments.map((segment) => decodeURIComponent(segment))
+    if (decoded.some((segment) => segment.trim() === "")) {
+      return undefined
+    }
+    return decoded
+  } catch {
+    return undefined
+  }
+}
+
+/** The location of an SSH remote's `v3/<organization>/<project>/<repository>`, or undefined. */
+function sshLocation(segments: readonly string[]): AzureLocation | undefined {
+  const [version, organization, project, repository] = segments
+  if (
+    segments.length !== AZURE_SSH_SEGMENTS ||
+    version !== AZURE_SSH_VERSION ||
+    organization === undefined ||
+    project === undefined ||
+    repository === undefined
+  ) {
+    return undefined
+  }
+  return {
+    apiUrl: `https://${AZURE_API_HOST}/${encodeURIComponent(organization)}`,
+    project,
+    repository,
+  }
+}
+
+/** The location of an https remote's `<organization>/<project>/_git/<repository>` on dev.azure.com, or undefined. */
+function httpsLocation(segments: readonly string[]): AzureLocation | undefined {
+  const [organization, project, marker, repository] = segments
+  if (
+    segments.length !== AZURE_HTTPS_SEGMENTS ||
+    segments[AZURE_HTTPS_GIT_INDEX] !== AZURE_GIT_SEGMENT ||
+    organization === undefined ||
+    project === undefined ||
+    marker === undefined ||
+    repository === undefined
+  ) {
+    return undefined
+  }
+  return {
+    apiUrl: `https://${AZURE_API_HOST}/${encodeURIComponent(organization)}`,
+    project,
+    repository,
+  }
+}
+
+/** The location of a `<project>/_git/<repository>` path under `<organization>.visualstudio.com`, or undefined. */
+function legacyLocation(host: string, segments: readonly string[]): AzureLocation | undefined {
+  const [project, marker, repository] = segments
+  if (
+    segments.length !== AZURE_LEGACY_SEGMENTS ||
+    segments[AZURE_LEGACY_GIT_INDEX] !== AZURE_GIT_SEGMENT ||
+    project === undefined ||
+    marker === undefined ||
+    repository === undefined
+  ) {
+    return undefined
+  }
+  return { apiUrl: `https://${host}`, project, repository }
+}
+
+/**
+ * Where an Azure DevOps Services remote's repository is, from the address forms it has: https under
+ * dev.azure.com or `<organization>.visualstudio.com`, and SSH under ssh.dev.azure.com or
+ * vs-ssh.visualstudio.com. A server a company hosts, whose collection path cannot be told from its
+ * address alone, is undefined: its settings name the location.
+ */
+function azureLocation(remote: RemoteRepository): AzureLocation | undefined {
+  const segments = decodedSegments(remote.path.split("/"))
+  if (segments === undefined) {
+    return undefined
+  }
+  if (remote.host === "ssh.dev.azure.com" || remote.host === VISUAL_STUDIO_SSH_HOST) {
+    return sshLocation(segments)
+  }
+  if (remote.host === AZURE_API_HOST) {
+    return httpsLocation(segments)
+  }
+  if (remote.host.endsWith(VISUAL_STUDIO_SUFFIX)) {
+    return legacyLocation(remote.host, segments)
+  }
+  return undefined
 }
 
 /** A scheme URL inside free text, up to the first space or quote. */
@@ -111,5 +238,5 @@ function redactUrlCredentials(text: string): string {
   return text.replace(URL_IN_TEXT, (url) => redactedUrl(url))
 }
 
-export type { RemoteRepository }
-export { forgeOfHost, parseRemoteUrl, redactUrlCredentials }
+export type { AzureLocation, RemoteRepository }
+export { azureLocation, forgeOfHost, parseRemoteUrl, redactUrlCredentials }

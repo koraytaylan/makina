@@ -17,6 +17,7 @@ import { runInitWizard } from "./initWizard.ts"
 import type { InitAsk } from "./initWizardAsk.ts"
 import { plansDirPath } from "./planPaths.ts"
 import { forgeOfHost, parseRemoteUrl } from "./remoteRepository.ts"
+import type { ForgeKind } from "./types.ts"
 
 /** The file the plan guide is scaffolded as, inside the plan records directory. */
 const PLAN_GUIDE_FILE = "README.md"
@@ -50,7 +51,7 @@ async function isFirstSetup(root: string): Promise<boolean> {
 }
 
 /** The forge the repository's `origin` remote is on, when its host names one. */
-async function remoteForgeOf(root: string): Promise<"github" | "gitlab" | undefined> {
+async function remoteForgeOf(root: string): Promise<ForgeKind | undefined> {
   const result = await git(root, ["remote", "get-url", "origin"])
   if (result.code !== 0) {
     return undefined
@@ -69,7 +70,7 @@ async function remoteForgeOf(root: string): Promise<"github" | "gitlab" | undefi
  */
 async function answersFor(
   root: string,
-  remoteForge: "github" | "gitlab" | undefined,
+  remoteForge: ForgeKind | undefined,
   options: InitOptions,
 ): Promise<InitAnswers> {
   const stated = options.answers ?? {}
@@ -98,7 +99,7 @@ async function saveSettings(
   root: string,
   base: { branch: string; saveBranch: boolean },
   answers: InitAnswers,
-  remoteForge: "github" | "gitlab" | undefined,
+  remoteForge: ForgeKind | undefined,
 ): Promise<string> {
   const original = await readFactoryConfigText(root)
   let text = original

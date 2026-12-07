@@ -10,6 +10,7 @@ import { remoteFetchUrl, remotePushUrl } from "./gitRemote.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { forgeOfHost, parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
+import { azureDeliveryForge, azureWorkSource } from "./servicesAzure.ts"
 import { serviceToken } from "./serviceToken.ts"
 import { githubSource } from "./sourceGithub.ts"
 import { gitlabSource } from "./sourceGitlab.ts"
@@ -17,16 +18,21 @@ import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
 import type { FactoryConfig, ForgeKind, JiraSettings, SourceSettings } from "./types.ts"
 import type { WorkSource } from "./workSource.ts"
 
-/** The remote a GitHub or GitLab source reads its repository from when delivery names none. */
+/** The remote a GitHub, GitLab or Azure DevOps source reads its repository from when delivery names none. */
 const DEFAULT_REMOTE = "origin"
 
 /** What each forge is called in a refusal. */
-const FORGE_NAMES: Readonly<Record<ForgeKind, string>> = { github: "GitHub", gitlab: "GitLab" }
+const FORGE_NAMES: Readonly<Record<ForgeKind, string>> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  azure: "Azure DevOps",
+}
 
 /** What each forge's settings call the repository it hosts. */
 const REPOSITORY_SETTINGS: Readonly<Record<ForgeKind, string>> = {
   github: "github.repository",
   gitlab: "gitlab.project",
+  azure: "azure.repository",
 }
 
 /** The forge a finished plan is delivered to, and the remote its branch travels over. */
@@ -64,7 +70,7 @@ function forgeKind(
   if (known === undefined) {
     throw new Error(
       asRefusal(
-        `the remote ${remoteName} is not on github.com or gitlab.com, so factory.toml must set delivery.forge to 'github' or 'gitlab'`,
+        `the remote ${remoteName} is not on github.com, gitlab.com or Azure DevOps, so factory.toml must set delivery.forge to 'github', 'gitlab' or 'azure'`,
       ),
     )
   }
@@ -101,6 +107,9 @@ function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url
     const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
     const { apiUrl, apiVersion } = settings
     return githubForge({ apiUrl, apiVersion, repository, token }, limits)
+  }
+  if (kind === "azure") {
+    return azureDeliveryForge(inputs, remoteName, remote)
   }
   const settings = config.gitlab
   if (settings === undefined) {
@@ -191,12 +200,15 @@ function missingSourceTable(kind: string): Error {
   return new Error(asRefusal(`factory.toml: source.kind '${kind}' needs a [${kind}] table`))
 }
 
-/** The GitHub or GitLab source of `source`, its repository read from the settings or the remote. */
+/** The GitHub, GitLab or Azure DevOps source of `source`, its repository read from the settings or the remote. */
 async function issueWorkSource(
   inputs: ServiceInputs,
   source: Extract<SourceSettings, { kind: ForgeKind }>,
 ): Promise<WorkSource> {
   const { config, environment = hostEnvironment(), limits } = inputs
+  if (source.kind === "azure") {
+    return await azureWorkSource(inputs, source, config.delivery?.remote ?? DEFAULT_REMOTE)
+  }
   if (source.kind === "github") {
     const settings = config.github
     if (settings === undefined) {

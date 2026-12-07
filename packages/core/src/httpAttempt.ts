@@ -125,7 +125,7 @@ function requestInit(request: ServiceRequest, signal: AbortSignal): RequestInit 
   }
   return {
     method: request.method,
-    headers: { ...request.headers, [CONTENT_TYPE_HEADER]: JSON_MEDIA_TYPE },
+    headers: { ...request.headers, [CONTENT_TYPE_HEADER]: request.contentType ?? JSON_MEDIA_TYPE },
     body: JSON.stringify(request.body),
     redirect: "manual",
     signal,

@@ -1,5 +1,5 @@
 /**
- * The selection of the work makina takes: which issues a GitHub or GitLab source admits, and which
+ * The selection of the work makina takes: which issues a GitHub or GitLab source, or work items an Azure Boards source, admits, and which
  * plan records the modes choose on their own. One rule serves both services, so a server that
  * filters less than it was asked never widens what makina takes.
  */

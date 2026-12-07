@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import type { InitSettingsContext } from "../src/configInitDelivery.ts"
 import { editedInitSettings } from "../src/configInitEdit.ts"
 
 /** A settings file that already holds the GitHub service table. */
@@ -21,9 +22,13 @@ const TWO_TASKS = 2
 const OWN_RETRIES = 4
 
 /** What editing refused with, or undefined when it was accepted. */
-function refusal(answers: Record<string, string>, text = ""): string | undefined {
+function refusal(
+  answers: Record<string, string>,
+  text = "",
+  context: InitSettingsContext = {},
+): string | undefined {
   try {
-    editedInitSettings(text, answers)
+    editedInitSettings(text, answers, context)
   } catch (error) {
     return (error as Error).message
   }

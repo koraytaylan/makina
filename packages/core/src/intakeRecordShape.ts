@@ -34,7 +34,7 @@ interface IntakeRecord {
 }
 
 const INTAKE_STATES: readonly IntakeState[] = ["planning", "ready", "approved", "done", "blocked"]
-const INTAKE_SOURCES: readonly IntakeSourceKind[] = ["github", "gitlab", "jira"]
+const INTAKE_SOURCES: readonly IntakeSourceKind[] = ["github", "gitlab", "azure", "jira"]
 
 /** Longest title a record keeps, in UTF-16 code units. */
 const MAX_INTAKE_TITLE_CHARACTERS = 200

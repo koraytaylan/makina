@@ -20,6 +20,7 @@ type ReviewCheckpoint = Checkpoint & { delivery: DeliveryRecord }
 const REQUEST_NOUNS: Readonly<Record<ForgeKind, string>> = {
   github: "pull request",
   gitlab: "merge request",
+  azure: "pull request",
 }
 
 /** One settlement of a request the look found merged or closed. */

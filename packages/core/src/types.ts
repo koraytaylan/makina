@@ -212,6 +212,7 @@ export interface FactoryConfig {
   models: FactoryModels
   github?: GithubSettings
   gitlab?: GitlabSettings
+  azure?: AzureSettings
   jira?: JiraSettings
   source?: SourceSettings
   /** The plans auto mode and the watch choose on their own; absent, every plan. */
@@ -224,7 +225,7 @@ export const APPROVAL_MODES = Object.freeze(["manual", "automatic"] as const)
 export type ApprovalMode = (typeof APPROVAL_MODES)[number]
 
 /** The forges a request can be delivered to. */
-export const FORGE_KINDS = Object.freeze(["github", "gitlab"] as const)
+export const FORGE_KINDS = Object.freeze(["github", "gitlab", "azure"] as const)
 export type ForgeKind = (typeof FORGE_KINDS)[number]
 
 /** The Jira products makina can reach; they differ in how a request is authenticated. */
@@ -254,6 +255,24 @@ export interface GitlabSettings {
   project?: string
 }
 
+/**
+ * How makina reaches Azure DevOps with a personal access token: the value of the environment variable
+ * `tokenEnv` names. Every location is optional here, because a remote on dev.azure.com names them.
+ */
+export interface AzureSettings {
+  tokenEnv: string
+  /** The collection's address: `https://dev.azure.com/<organization>`, or a server's `https://<host>/<path>/<collection>`. */
+  apiUrl?: string
+  project?: string
+  /** The Git repository's name within the project. */
+  repository?: string
+  /**
+   * The sign-in names (`uniqueName`) of the people whose pull request comments are read as review
+   * feedback. Azure DevOps cannot say who may write to a repository, so nobody is trusted unless named.
+   */
+  reviewers: string[]
+}
+
 /** How makina reaches Jira; the token is the value of the environment variable `tokenEnv` names. */
 export interface JiraSettings {
   site: string
@@ -262,7 +281,7 @@ export interface JiraSettings {
   tokenEnv: string
 }
 
-/** The issues a GitHub or GitLab source takes: every condition given must hold. */
+/** The issues a GitHub, GitLab or Azure Boards source takes: every condition given must hold. */
 export interface IssueFilter {
   /** Labels the issue carries, every one; empty only beside an assignee or a milestone. */
   labels: string[]
@@ -282,6 +301,7 @@ export interface PlanFilter {
 /** Where objectives come from when not from the chat; absent means the plan records themselves. */
 export type SourceSettings =
   | ({ kind: "github" | "gitlab"; approve: ApprovalMode } & IssueFilter)
+  | ({ kind: "azure"; approve: ApprovalMode; started?: string; done?: string } & IssueFilter)
   | { kind: "jira"; approve: ApprovalMode; jql: string; started?: string; done?: string }
 
 /** Delivery of a finished plan as a request; absent means a local landing. */

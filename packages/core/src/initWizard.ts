@@ -17,8 +17,10 @@ import {
   type Session,
   wholeNumber,
 } from "./initWizardAsk.ts"
+import { askAzureDelivery } from "./initWizardAzure.ts"
 import { askSource, SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardSource.ts"
 import { findSequentially } from "./sequential.ts"
+import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
 /** The most role models offered beside inheriting: a dialog holds four options. */
 const MAX_ROLE_MODEL_OPTIONS = 3
@@ -27,11 +29,8 @@ const MAX_ROLE_MODEL_OPTIONS = 3
 const ROLES = ["architect", "developer", "reviewer"] as const
 
 /** The forge a request is opened on, from the answer's value. */
-function forgeOf(value: string): "github" | "gitlab" | undefined {
-  if (value === "github" || value === "gitlab") {
-    return value
-  }
-  return undefined
+function forgeOf(value: string): ForgeKind | undefined {
+  return FORGE_KINDS.find((forge) => forge === value)
 }
 
 /** Whether the request is opened as a draft; false when the question is dismissed. */
@@ -60,6 +59,7 @@ async function askDelivery(session: Session): Promise<boolean> {
       { label: "Land it on the base branch here", value: "local" },
       { label: "Open a pull request on GitHub", value: "github" },
       { label: "Open a merge request on GitLab", value: "gitlab" },
+      { label: "Open a pull request on Azure DevOps", value: "azure" },
     ],
   })
   if (delivery === undefined) {
@@ -83,6 +83,9 @@ async function askDelivery(session: Session): Promise<boolean> {
       return false
     }
     session.draft["forge-token-env"] = token
+  }
+  if (forge === "azure" && !(await askAzureDelivery(session))) {
+    return false
   }
   return askDraft(session)
 }
@@ -175,7 +178,7 @@ function summary(session: Session): string {
     `work from ${SERVICE_NAMES[draft.source as keyof typeof SERVICE_NAMES] ?? "plans in the repository"}`,
   ]
   if (draft.delivery === "pull_request") {
-    parts.push(`delivered as a request on ${SERVICE_NAMES[draft.forge as "github" | "gitlab"]}`)
+    parts.push(`delivered as a request on ${SERVICE_NAMES[draft.forge as ForgeKind]}`)
   } else {
     parts.push("landed locally")
   }

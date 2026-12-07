@@ -164,7 +164,7 @@ function postableText(root: string, text: string): string {
   return excerpt(redacted, MAX_INTAKE_CAUSE_CHARACTERS)
 }
 
-/** The start of a name a tracker would notify: `@name` on GitHub and GitLab, `[~name]` on Jira. */
+/** The start of a name a tracker would notify: `@name` on GitHub and GitLab, `@<id>` on Azure DevOps, `[~name]` on Jira. */
 const MENTION_START = /@(?=\S)|\[(?=~)/gu
 /** A character no tracker shows and none reads as part of a name. */
 const ZERO_WIDTH_SPACE = "\u200B"

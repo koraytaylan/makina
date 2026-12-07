@@ -1,8 +1,9 @@
 /**
  * The questions of the `/makina-init` wizard about where work comes from: plans kept in the
- * repository, or the issues of GitHub, GitLab or Jira with the service they are read from, and who
- * approves what an issue was planned into.
+ * repository, or the issues of GitHub and GitLab, the work items of Azure DevOps or the issues of Jira
+ * with the service they are read from, and who approves what an item was planned into.
  */
+
 import {
   address,
   askText,
@@ -13,11 +14,13 @@ import {
   plain,
   type Session,
 } from "./initWizardAsk.ts"
+import { askAzureLocation } from "./initWizardAzure.ts"
 
 /** Conventional names for a service's token variable, one a person is likely to have. */
 const TOKEN_SUGGESTIONS = {
   github: ["GITHUB_TOKEN", "MAKINA_GITHUB_TOKEN"],
   gitlab: ["GITLAB_TOKEN", "MAKINA_GITLAB_TOKEN"],
+  azure: ["AZURE_DEVOPS_TOKEN", "MAKINA_AZURE_DEVOPS_TOKEN"],
   jira: ["JIRA_API_TOKEN", "JIRA_TOKEN"],
 } as const
 
@@ -25,7 +28,12 @@ const TOKEN_SUGGESTIONS = {
 const API_PATHS = { github: "api/v3", gitlab: "api/v4" } as const
 
 /** A service's name as a person says it. */
-const SERVICE_NAMES = { github: "GitHub", gitlab: "GitLab", jira: "Jira" } as const
+const SERVICE_NAMES = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  azure: "Azure DevOps",
+  jira: "Jira",
+} as const
 
 /** The question that asks for a token variable's name, which never asks for the token. */
 function tokenQuestion(service: keyof typeof SERVICE_NAMES): string {
@@ -156,6 +164,33 @@ async function askJira(session: Session): Promise<boolean> {
   return true
 }
 
+/** The questions of an Azure Boards source: where the project is, the token and the tag that marks work items. */
+async function askAzureSource(session: Session): Promise<boolean> {
+  if (!(await askAzureLocation(session, false))) {
+    return false
+  }
+  const token = await askVariable(session, "Token", tokenQuestion("azure"), TOKEN_SUGGESTIONS.azure)
+  if (token === undefined) {
+    return false
+  }
+  session.draft["token-env"] = token
+  const tags = await pickValid(
+    session,
+    {
+      header: "Work items",
+      question:
+        "Which tag marks the Azure Boards work items makina takes? Several, comma-separated, go under Other.",
+      choices: [plain("makina"), plain("ready-for-makina")],
+    },
+    notBlank,
+  )
+  if (tags === undefined) {
+    return false
+  }
+  session.draft.labels = tags
+  return true
+}
+
 /** Who approves what an issue was planned into. */
 async function askApproval(session: Session): Promise<boolean> {
   const approve = await pick(session, {
@@ -173,26 +208,52 @@ async function askApproval(session: Session): Promise<boolean> {
   return true
 }
 
+/** The answer of the first question that leads to the second, which names the tracker. */
+const OTHER_TRACKERS = "other"
+
+/** Which of the trackers that a first question has no room for the work comes from; undefined when dismissed. */
+async function askOtherTracker(session: Session): Promise<string | undefined> {
+  const tracker = await pick(session, {
+    header: "Tracker",
+    question: "Which tracker does makina take its work from?",
+    choices: [
+      { label: "Jira issues", value: "jira" },
+      { label: "Azure Boards work items", value: "azure" },
+    ],
+  })
+  return tracker?.value
+}
+
 /** Where the work comes from, and the service it is read from. */
 async function askSource(session: Session): Promise<boolean> {
-  const source = await pick(session, {
+  const first = await pick(session, {
     header: "Source",
     question: "Where does makina take its work from?",
     choices: [
       { label: "Plans written in this repository", value: "plans" },
       { label: "GitHub issues", value: "github" },
       { label: "GitLab issues", value: "gitlab" },
-      { label: "Jira issues", value: "jira" },
+      { label: "Jira issues or Azure Boards work items", value: OTHER_TRACKERS },
     ],
   })
+  if (first === undefined) {
+    return false
+  }
+  let source: string | undefined = first.value
+  if (first.value === OTHER_TRACKERS) {
+    source = await askOtherTracker(session)
+  }
   if (source === undefined) {
     return false
   }
-  session.draft.source = source.value
-  if (source.value === "github" || source.value === "gitlab") {
-    return (await askIssueSource(session, source.value)) && (await askApproval(session))
+  session.draft.source = source
+  if (source === "github" || source === "gitlab") {
+    return (await askIssueSource(session, source)) && (await askApproval(session))
   }
-  if (source.value === "jira") {
+  if (source === "azure") {
+    return (await askAzureSource(session)) && (await askApproval(session))
+  }
+  if (source === "jira") {
     return (await askJira(session)) && (await askApproval(session))
   }
   return true

@@ -8,15 +8,25 @@ import {
 } from "./types.ts"
 
 /** The sources an objective can come from; `plans` is the plan records themselves. */
-const SOURCE_KINDS = ["plans", "github", "gitlab", "jira"] as const
+const SOURCE_KINDS = ["plans", "github", "gitlab", "azure", "jira"] as const
 
 /** The keys `[source]` takes for each kind, in the order a refusal lists them. */
 const PLANS_KEYS = ["kind", "title"] as const
 const ISSUE_SOURCE_KEYS = ["kind", "approve", "labels", "assignee", "milestone", "title"] as const
+const AZURE_SOURCE_KEYS = [
+  "kind",
+  "approve",
+  "labels",
+  "assignee",
+  "milestone",
+  "title",
+  "started",
+  "done",
+] as const
 const JIRA_SOURCE_KEYS = ["kind", "approve", "jql", "started", "done"] as const
 
 /** The issue trackers `[source]` reads with an issue filter, and the service table each needs. */
-const ISSUE_KINDS = ["github", "gitlab"] as const
+const ISSUE_KINDS = ["github", "gitlab", "azure"] as const
 
 /** The key an earlier `[source]` took, which `labels` replaced. */
 const FORMER_LABEL_KEY = "label"
@@ -73,7 +83,11 @@ function approvalMode(value: unknown): ApprovalMode {
   return mode
 }
 
-/** The source of a GitHub or GitLab project's issues; the single `label` of before is refused by name. */
+/**
+ * The source of a GitHub or GitLab project's issues or an Azure DevOps project's work items; the single
+ * `label` of before is refused by name. Azure Boards states differ by process, so `started` and `done`
+ * name the states it moves an item to, as Jira's name transitions, and the source sets none unless named.
+ */
 function issueSource(
   table: Record<string, unknown>,
   kind: (typeof ISSUE_KINDS)[number],
@@ -84,10 +98,29 @@ function issueSource(
       `factory.toml: source.label is replaced by source.labels, a list of the labels every issue must carry, such as labels = ["makina"]`,
     )
   }
-  refuseUnknownKeys(table, "source", ISSUE_SOURCE_KEYS, `[source] with kind = "${kind}"`)
+  let keys: readonly string[] = ISSUE_SOURCE_KEYS
+  if (kind === "azure") {
+    keys = AZURE_SOURCE_KEYS
+  }
+  refuseUnknownKeys(table, "source", keys, `[source] with kind = "${kind}"`)
   requireService(config[kind], kind)
   const approve = approvalMode(table.approve)
+  if (kind === "azure") {
+    return { kind, approve, ...azureStates(table), ...issueFilter(table, kind) }
+  }
   return { kind, approve, ...issueFilter(table) }
+}
+
+/** The states an Azure Boards source moves an item to, each when the file names it. */
+function azureStates(table: Record<string, unknown>): { started?: string; done?: string } {
+  const states: { started?: string; done?: string } = {}
+  if (table.started !== undefined) {
+    states.started = nonBlankText(table.started, "source.started")
+  }
+  if (table.done !== undefined) {
+    states.done = nonBlankText(table.done, "source.done")
+  }
+  return states
 }
 
 function jiraSource(table: Record<string, unknown>): SourceSettings {

@@ -11,6 +11,8 @@ const JIRA = [
 ]
 const GITLAB = ["[gitlab]", 'token_env = "GITLAB_TOKEN"']
 const GITHUB_SOURCE = ["[source]", 'kind = "github"', 'approve = "manual"']
+const AZURE = ["[azure]", 'token_env = "AZURE_DEVOPS_TOKEN"']
+const AZURE_SOURCE = ["[source]", 'kind = "azure"', 'approve = "manual"']
 const GITLAB_SOURCE = ["[source]", 'kind = "gitlab"', 'approve = "manual"']
 const JIRA_SOURCE = ["[source]", 'kind = "jira"', 'approve = "automatic"', 'jql = "project = ABC"']
 const APPROVE_REFUSAL =
@@ -42,7 +44,8 @@ test("[source] kind plans refuses a blank, malformed or overlong title", () => {
 })
 
 test("[source] needs a kind it knows", () => {
-  const kindRefusal = "factory.toml: source.kind must be 'plans', 'github', 'gitlab', 'jira'"
+  const kindRefusal =
+    "factory.toml: source.kind must be 'plans', 'github', 'gitlab', 'azure', 'jira'"
   expect(refusal("[source]")).toBe(kindRefusal)
   expect(refusal("[source]", 'kind = "linear"')).toBe(kindRefusal)
   expect(refusal("[source]", "kind = 4")).toBe(kindRefusal)
@@ -124,5 +127,54 @@ test("[source] jira refuses a missing service table, approve and filter, and bla
 test("[source] jira refuses a key of the github kind as unknown", () => {
   expect(refusal(...JIRA, ...JIRA_SOURCE, 'label = "makina"')).toBe(
     'factory.toml: source.label is not a setting; [source] with kind = "jira" takes kind, approve, jql, started, done',
+  )
+})
+
+test("[source] azure takes tags, an account, an iteration, a title and the states it moves items to", () => {
+  expect(parsedLines(...AZURE, ...AZURE_SOURCE).source).toEqual({
+    kind: "azure",
+    approve: "manual",
+    labels: ["makina"],
+  })
+  expect(
+    parsedLines(
+      ...AZURE,
+      ...AZURE_SOURCE,
+      'labels = ["bot work"]',
+      'assignee = "ada@example.com"',
+      'milestone = "Web\\\\Sprint 1"',
+      'title = "billing"',
+      'started = "Active"',
+      'done = "Closed"',
+    ).source,
+  ).toEqual({
+    kind: "azure",
+    approve: "manual",
+    labels: ["bot work"],
+    assignee: "ada@example.com",
+    milestone: "Web\\Sprint 1",
+    title: "billing",
+    started: "Active",
+    done: "Closed",
+  })
+})
+
+test("[source] azure refuses a missing service table, an unset approve and blank states", () => {
+  expect(refusal(...AZURE_SOURCE)).toBe("factory.toml: source.kind 'azure' needs a [azure] table")
+  expect(refusal(...AZURE, "[source]", 'kind = "azure"')).toBe(APPROVE_REFUSAL)
+  expect(refusal(...AZURE, ...AZURE_SOURCE, 'started = ""')).toBe(
+    "factory.toml: source.started must be non-empty text",
+  )
+  expect(refusal(...AZURE, ...AZURE_SOURCE, 'done = ""')).toBe(
+    "factory.toml: source.done must be non-empty text",
+  )
+})
+
+test("[source] azure refuses the jira kind's key and github's states as unknown, listing its own", () => {
+  expect(refusal(...AZURE, ...AZURE_SOURCE, 'jql = "x"')).toBe(
+    'factory.toml: source.jql is not a setting; [source] with kind = "azure" takes kind, approve, labels, assignee, milestone, title, started, done',
+  )
+  expect(refusal(...GITHUB, ...GITHUB_SOURCE, 'done = "Closed"')).toBe(
+    'factory.toml: source.done is not a setting; [source] with kind = "github" takes kind, approve, labels, assignee, milestone, title',
   )
 })

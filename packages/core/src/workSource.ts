@@ -42,7 +42,7 @@ type ItemMark = "started" | "done"
 /** One tracker's admitted items. Every operation honors `signal` and never returns unvalidated data. */
 interface WorkSource {
   /** The service's name as a person reads it. */
-  readonly name: "GitHub" | "GitLab" | "Jira"
+  readonly name: "GitHub" | "GitLab" | "Azure DevOps" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
   readonly items: (signal?: AbortSignal) => Promise<readonly WorkItem[]>
   /** Post `text` on the item with nothing added to it. */

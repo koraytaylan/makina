@@ -151,7 +151,7 @@ test.each([
   [
     "no kind",
     { approve: "manual" },
-    "source.kind is required: 'plans', 'github', 'gitlab' or 'jira'",
+    "source.kind is required: 'plans', 'github', 'gitlab', 'azure' or 'jira'",
   ],
   [
     "a setting no source takes",

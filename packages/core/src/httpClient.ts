@@ -1,5 +1,5 @@
 /**
- * The one bounded HTTP client every service adapter (GitHub, GitLab, Jira) uses: a deadline per attempt,
+ * The one bounded HTTP client every service adapter (GitHub, GitLab, Azure DevOps, Jira) uses: a deadline per attempt,
  * a byte cap per reply, bounded retries, a page cap per listing, no redirect and no clear-text credential.
  */
 import { doublingBackoffMs } from "./backoff.ts"
@@ -15,7 +15,7 @@ type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE"
 
 /** One request to a service. */
 interface ServiceRequest {
-  /** The service's name as a person reads it in a failure: "GitHub", "GitLab" or "Jira". */
+  /** The service's name as a person reads it in a failure: "GitHub", "GitLab", "Azure DevOps" or "Jira". */
   readonly service: string
   readonly method: HttpMethod
   /** Absolute URL: https, or http only to a loopback host. */
@@ -24,6 +24,8 @@ interface ServiceRequest {
   readonly headers: Readonly<Record<string, string>>
   /** Sent as JSON when present. */
   readonly body?: unknown
+  /** The media type the body is sent as, when the service wants a JSON dialect such as JSON Patch. */
+  readonly contentType?: string
   readonly signal?: AbortSignal
 }
 

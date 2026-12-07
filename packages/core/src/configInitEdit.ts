@@ -11,24 +11,42 @@ import { parse } from "smol-toml"
 import { parseFactoryConfig } from "./config.ts"
 import { applyConfigValues } from "./configEdit.ts"
 import { ConfigEditError } from "./configEditValues.ts"
+import {
+  azureDeliveryAnswers,
+  azureEntries,
+  commaList,
+  deliversToAzure,
+  type InitSettingsContext,
+  withDelivery,
+} from "./configInitDelivery.ts"
 import { editedRoleModel } from "./configModelEdit.ts"
 import { MODEL_ROLES } from "./configModels.ts"
-import { editedSource } from "./configSourceEdit.ts"
+import { editedSource, sourceNamed } from "./configSourceEdit.ts"
 import { replacedTable, type TableEntries } from "./configTableEdit.ts"
-import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
+import { answerFlag, type InitAnswerKey, type InitAnswers } from "./initAnswers.ts"
 import type { FactoryConfig } from "./types.ts"
 
-/** A forge makina delivers a request to, and a tracker it reads work from, spelt as its table. */
-type Forge = "github" | "gitlab"
-
 /** The kinds of work source that read a tracker. */
-const TRACKERS = ["github", "gitlab", "jira"] as const
+const TRACKERS = ["github", "gitlab", "azure", "jira"] as const
 
 /** What each work source takes besides the answers every one of them takes. */
 const SOURCE_ANSWERS: Readonly<Record<string, readonly InitAnswerKey[]>> = {
   plans: [],
   github: ["approve", "labels", "assignee", "milestone", "token-env", "api-url", "repository"],
   gitlab: ["approve", "labels", "assignee", "milestone", "token-env", "api-url", "project"],
+  azure: [
+    "approve",
+    "labels",
+    "assignee",
+    "milestone",
+    "started",
+    "done",
+    "token-env",
+    "api-url",
+    "project",
+    "repository",
+    "reviewers",
+  ],
   jira: ["approve", "jql", "started", "done", "site", "deployment", "email-env", "token-env"],
 }
 
@@ -43,62 +61,48 @@ const OWNED_SETTINGS = [
   "source",
   "github",
   "gitlab",
+  "azure",
   "jira",
   "delivery",
 ] as const
-
-const DELIVERY_KINDS = ["local", "pull_request"] as const
-
-/** What the settings were read from, which only the caller can know. */
-interface InitSettingsContext {
-  /** The forge the repository's remote is on, when its host names one. */
-  readonly remoteForge?: Forge | undefined
-}
-
-function flag(key: InitAnswerKey): string {
-  return `--${key}`
-}
 
 /** The answer's text, or a refusal that names its flag and what needs it. */
 function required(answers: InitAnswers, key: InitAnswerKey, needing: string): string {
   const value = answers[key]
   if (value === undefined) {
-    throw new ConfigEditError(`${flag(key)} is needed for ${needing}`)
+    throw new ConfigEditError(`${answerFlag(key)} is needed for ${needing}`)
   }
   return value
 }
 
-/** Labels given as one comma-separated text. */
-function labelList(value: string): string[] {
-  return value
-    .split(",")
-    .map((label) => label.trim())
-    .filter((label) => label !== "")
-}
-
 /**
  * The answers about the work source, refused when one belongs to another source: an answer left
- * unread would leave a setting silently unset.
+ * unread would leave a setting silently unset. The `[azure]` table's answers also belong to a
+ * delivery to Azure DevOps.
  */
-function checkSourceAnswers(answers: InitAnswers): void {
+function checkSourceAnswers(answers: InitAnswers, context: InitSettingsContext): void {
   const source = answers.source ?? "plans"
-  const taken = SOURCE_ANSWERS[source]
-  if (taken === undefined) {
+  const sourceAnswers = SOURCE_ANSWERS[source]
+  if (sourceAnswers === undefined) {
     throw new ConfigEditError(
-      `${flag("source")} must be plans, github, gitlab or jira, not "${source}"`,
+      `${answerFlag("source")} must be plans, github, gitlab, azure or jira, not "${source}"`,
     )
+  }
+  let taken = sourceAnswers
+  if (deliversToAzure(answers, context)) {
+    taken = [...sourceAnswers, ...azureDeliveryAnswers(source)]
   }
   const misplaced = ALL_SOURCE_ANSWERS.find(
     (key) => answers[key] !== undefined && !taken.includes(key),
   )
   if (misplaced !== undefined) {
-    throw new ConfigEditError(`${flag(misplaced)} does not apply to a ${source} source`)
+    throw new ConfigEditError(`${answerFlag(misplaced)} does not apply to ${sourceNamed(source)}`)
   }
 }
 
 /** The settings of the service table a tracker source reads. */
 function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers): TableEntries {
-  const needing = `a ${source} source`
+  const needing = sourceNamed(source)
   const tokenEnv = required(answers, "token-env", needing)
   if (source === "github") {
     return [
@@ -114,6 +118,9 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
       ["project", answers.project],
     ]
   }
+  if (source === "azure") {
+    return azureEntries(answers, tokenEnv)
+  }
   return [
     ["site", required(answers, "site", needing)],
     ["deployment", answers.deployment],
@@ -126,7 +133,7 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
 function sourceTable(source: string, answers: InitAnswers): Record<string, string | string[]> {
   const table: Record<string, string | string[]> = {
     kind: source,
-    approve: required(answers, "approve", `a ${source} source (manual or automatic)`),
+    approve: required(answers, "approve", `${sourceNamed(source)} (manual or automatic)`),
   }
   for (const key of ["jql", "assignee", "milestone", "started", "done"] as const) {
     const value = answers[key]
@@ -135,78 +142,9 @@ function sourceTable(source: string, answers: InitAnswers): Record<string, strin
     }
   }
   if (answers.labels !== undefined) {
-    table.labels = labelList(answers.labels)
+    table.labels = commaList(answers.labels)
   }
   return table
-}
-
-/** The forge a pull or merge request goes to: the one named, the source's own, else the remote's host's. */
-function deliveryForge(answers: InitAnswers, context: InitSettingsContext): Forge {
-  const { forge: named, source } = answers
-  if (named !== undefined) {
-    if (named !== "github" && named !== "gitlab") {
-      throw new ConfigEditError(`${flag("forge")} must be github or gitlab, not "${named}"`)
-    }
-    return named
-  }
-  if (source === "github" || source === "gitlab") {
-    return source
-  }
-  if (context.remoteForge !== undefined) {
-    return context.remoteForge
-  }
-  throw new ConfigEditError(
-    `${flag("forge")} (github or gitlab) is needed to deliver a request: the remote's host names neither`,
-  )
-}
-
-/** The draft setting an answer states, or undefined when none was given. */
-function draftSetting({ draft }: InitAnswers): boolean | undefined {
-  if (draft === undefined) {
-    return undefined
-  }
-  if (draft !== "true" && draft !== "false") {
-    throw new ConfigEditError(`${flag("draft")} must be true or false, not "${draft}"`)
-  }
-  return draft === "true"
-}
-
-/** `text` with the delivery table and the forge's service table that the answers call for. */
-function withDelivery(text: string, answers: InitAnswers, context: InitSettingsContext): string {
-  const kind = answers.delivery
-  if (kind === undefined) {
-    return text
-  }
-  if (!(DELIVERY_KINDS as readonly string[]).includes(kind)) {
-    throw new ConfigEditError(`${flag("delivery")} must be local or pull_request, not "${kind}"`)
-  }
-  const hasTable = (parse(text) as Record<string, unknown>).delivery !== undefined
-  if (kind === "local") {
-    if (!hasTable) {
-      return text
-    }
-    return replacedTable(text, "delivery", [["kind", "local"]])
-  }
-  const forge = deliveryForge(answers, context)
-  let next = text
-  const forgeToken = answers["forge-token-env"]
-  if (answers.source === forge) {
-    if (forgeToken !== undefined) {
-      throw new ConfigEditError(
-        `${flag("forge-token-env")} does not apply: the ${forge} source's token is used`,
-      )
-    }
-  } else if (forgeToken !== undefined) {
-    next = replacedTable(next, forge, [["token_env", forgeToken]])
-  } else if ((parse(next) as Record<string, unknown>)[forge] === undefined) {
-    throw new ConfigEditError(`${flag("forge-token-env")} is needed to deliver to ${forge}`)
-  }
-  return replacedTable(next, "delivery", [
-    ["kind", "pull_request"],
-    ["forge", forge],
-    ["remote", answers.remote],
-    ["draft", draftSetting(answers)],
-  ])
 }
 
 /** The parsed settings without what the answers own. */
@@ -230,7 +168,7 @@ function topLevelValues(answers: InitAnswers): Record<string, string | number> {
     const count = Number(concurrency)
     if (!Number.isInteger(count)) {
       throw new ConfigEditError(
-        `${flag("concurrency")} must be a whole number, not "${concurrency}"`,
+        `${answerFlag("concurrency")} must be a whole number, not "${concurrency}"`,
       )
     }
     values.concurrency = count
@@ -263,12 +201,13 @@ function editedInitSettings(
   answers: InitAnswers,
   context: InitSettingsContext = {},
 ): { text: string; config: FactoryConfig } {
-  checkSourceAnswers(answers)
+  checkSourceAnswers(answers, context)
   const source = answers.source ?? "plans"
   const before = unownedSettings(text)
   let next = text
-  if (source === "github" || source === "gitlab" || source === "jira") {
-    next = replacedTable(next, source, serviceEntries(source, answers))
+  const tracker = TRACKERS.find((candidate) => candidate === source)
+  if (tracker !== undefined) {
+    next = replacedTable(next, tracker, serviceEntries(tracker, answers))
   }
   next = withDelivery(next, answers, context)
   if (source !== "plans") {
@@ -290,5 +229,4 @@ function editedInitSettings(
   return { text: next, config }
 }
 
-export type { InitSettingsContext }
 export { editedInitSettings }

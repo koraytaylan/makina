@@ -9,6 +9,7 @@ import {
   MAX_OBJECTIVE_PART_BODY_CHARACTERS,
   MAX_OBJECTIVE_PARTS,
   postableText,
+  postedRoleText,
   quotationRefusal,
 } from "../src/intakeText.ts"
 import { sha256Hex } from "../src/sha256.ts"
@@ -204,4 +205,12 @@ test("posted text keeps URLs and commands but drops a URL's credential", () => {
   expect(posted).not.toContain("secret")
   expect(posted).toContain("example.test/acme/widgets.git")
   expect(posted).toContain("run /makina-approve plans/x")
+})
+
+test("a role's words name no one on any tracker: the mention forms of GitHub, GitLab, Azure DevOps and Jira are broken", () => {
+  const zeroWidth = "\u200B"
+  const text = "Thanks @ada, @<8a1b2c3d-0000-4000-8000-000000000000> and [~grace]"
+  expect(postedRoleText(ROOT, text)).toBe(
+    `Thanks @${zeroWidth}ada, @${zeroWidth}<8a1b2c3d-0000-4000-8000-000000000000> and [${zeroWidth}~grace]`,
+  )
 })

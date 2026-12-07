@@ -3,6 +3,7 @@ import { parsedLines, refusal } from "./configRefusal.ts"
 
 const GITHUB = ["[github]", 'token_env = "GITHUB_TOKEN"']
 const GITLAB = ["[gitlab]", 'token_env = "GITLAB_TOKEN"']
+const AZURE = ["[azure]", 'token_env = "AZURE_DEVOPS_TOKEN"']
 const PULL_REQUEST = ["[delivery]", 'kind = "pull_request"']
 const MIN_POLL_SECONDS = 15
 const MAX_POLL_SECONDS = 3600
@@ -30,7 +31,7 @@ test("[delivery] needs a kind it knows", () => {
 })
 
 test("a pull request reads its forge from the remote when a forge table exists", () => {
-  for (const table of [GITHUB, GITLAB]) {
+  for (const table of [GITHUB, GITLAB, AZURE]) {
     expect(parsedLines(...table, ...PULL_REQUEST).delivery).toEqual({
       kind: "pull_request",
       remote: "origin",
@@ -57,7 +58,7 @@ test("a pull request takes a forge, a remote and a draft flag", () => {
 
 test("a pull request refuses a missing forge table", () => {
   expect(refusal(...PULL_REQUEST)).toBe(
-    "factory.toml: delivery.kind 'pull_request' without delivery.forge needs a [github] or [gitlab] table, because the forge is then read from the remote's host",
+    "factory.toml: delivery.kind 'pull_request' without delivery.forge needs a [github], [gitlab] or [azure] table, because the forge is then read from the remote's host",
   )
   expect(refusal(...GITLAB, ...PULL_REQUEST, 'forge = "github"')).toBe(
     "factory.toml: delivery.forge 'github' needs a [github] table",
@@ -65,12 +66,15 @@ test("a pull request refuses a missing forge table", () => {
   expect(refusal(...GITHUB, ...PULL_REQUEST, 'forge = "gitlab"')).toBe(
     "factory.toml: delivery.forge 'gitlab' needs a [gitlab] table",
   )
+  expect(refusal(...GITHUB, ...PULL_REQUEST, 'forge = "azure"')).toBe(
+    "factory.toml: delivery.forge 'azure' needs a [azure] table",
+  )
 })
 
 test("a pull request refuses a bad forge, remote or draft, and unknown keys", () => {
   const head = [...GITHUB, ...PULL_REQUEST]
   expect(refusal(...head, 'forge = "bitbucket"')).toBe(
-    "factory.toml: delivery.forge must be 'github' or 'gitlab'",
+    "factory.toml: delivery.forge must be 'github', 'gitlab' or 'azure'",
   )
   const remoteRefusal =
     "factory.toml: delivery.remote must be a Git remote name without whitespace that does not start with '-'"

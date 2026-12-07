@@ -69,7 +69,7 @@ function configKeyList(lastSeparator: string): string {
 const INIT_COMMAND_TEXT = {
   name: "makina-init",
   description:
-    "Set up this folder or a relative/absolute path: where work comes from (plans in the repository, GitHub, GitLab or Jira), how it is delivered and its limits and models, asked as a wizard or given as flags. Only plans kept in the repository add a commit, on the branch it is on.",
+    "Set up this folder or a relative/absolute path: where work comes from (plans in the repository, GitHub, GitLab, Azure DevOps or Jira), how it is delivered and its limits and models, asked as a wizard or given as flags. Only plans kept in the repository add a commit, on the branch it is on.",
 } as const
 
 /** The flag a destructive command needs before it acts when no dialog confirms it (a session with no dialog). */

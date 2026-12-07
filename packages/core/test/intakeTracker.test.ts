@@ -113,7 +113,7 @@ test("intake is refused without a tracker source, and while a step already runs 
     const { inputs } = harness
     const unsourced = intakeStep({ ...inputs, config: parsedLines('base_branch = "main"') })
     expect(errorMessage(await rejectionOf(unsourced, "no source"))).toBe(
-      'refused: intake needs factory.toml [source] kind = "github", "gitlab" or "jira"',
+      'refused: intake needs factory.toml [source] kind = "github", "gitlab", "azure" or "jira"',
     )
     const controller = new AbortController()
     const running = intakeStep({ ...inputs, signal: controller.signal })

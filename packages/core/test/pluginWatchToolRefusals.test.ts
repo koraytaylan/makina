@@ -28,31 +28,38 @@ beforeEach(async () => {
 
 test.each([
   [
-    "jira",
+    "a jira",
     JIRA_SOURCE,
     'site = "https://your-site.atlassian.net"',
     'or, for a Jira Data Center site, which a company hosts itself:\n[jira]\nsite = "https://jira.your-company.example"\ndeployment = "datacenter"\ntoken_env = "JIRA_TOKEN"',
   ],
   [
-    "github",
+    "a github",
     { kind: "github", approve: "manual" },
     'token_env = "GITHUB_TOKEN"',
     'api_url = "https://github.your-company.example/api/v3"',
   ],
   [
-    "gitlab",
+    "a gitlab",
     { kind: "gitlab", approve: "manual" },
     'token_env = "GITLAB_TOKEN"',
     'api_url = "https://gitlab.your-company.example/api/v4"',
   ],
+  [
+    "an azure",
+    { kind: "azure", approve: "manual" },
+    'token_env = "AZURE_DEVOPS_TOKEN"',
+    'or, for an Azure DevOps Server a company hosts itself, its collection\'s address:\napi_url = "https://azure.your-company.example/tfs/your-collection"',
+  ],
 ] as const)(
-  "a %s source without its service table is refused with the table a person adds, hosted or their own, and no file is made",
-  async (kind, source, line, selfHosted) => {
+  "%s source without its service table is refused with the table a person adds, hosted or their own, and no file is made",
+  async (article, source, line, selfHosted) => {
+    const { kind } = source
     const { call, requests } = watchTool(root)
     const result = await call({ action: "start", source })
     expect(result.failed).toBe(true)
     expect(result.value.error).toStartWith(
-      `refused: a ${kind} source needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent.`,
+      `refused: ${article} source needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent.`,
     )
     expect(result.value.error).toContain(`[${kind}]\n`)
     expect(result.value.error).toContain(line)

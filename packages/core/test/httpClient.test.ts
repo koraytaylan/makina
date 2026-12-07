@@ -164,3 +164,24 @@ test("the quoted service message is made printable and bounded", async () => {
     },
   )
 })
+
+test("a request body is sent as JSON unless the request names its own media type", async () => {
+  await withService(
+    () => jsonReply({ ok: true }),
+    async (service) => {
+      const operations = [{ op: "add", path: "/fields/System.State", value: "Done" }]
+      const post = get(service.url("/json"), { method: "POST", body: operations })
+      await serviceRequest(post, FAST_LIMITS)
+      const patch = get(service.url("/patch"), {
+        method: "PATCH",
+        body: operations,
+        contentType: "application/json-patch+json",
+      })
+      await serviceRequest(patch, FAST_LIMITS)
+      const [json, jsonPatch] = service.requests
+      expect(json?.headers.get("content-type")).toBe("application/json")
+      expect(jsonPatch?.headers.get("content-type")).toBe("application/json-patch+json")
+      expect(JSON.parse(jsonPatch?.body ?? "")).toEqual(operations)
+    },
+  )
+})

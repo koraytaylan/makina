@@ -107,7 +107,7 @@ test("delivery is refused when it is local, its remote is missing or its forge c
     `refused: the repository at ${root} has no remote named origin`,
   )
   expect(await deliveryRefusal(hosted, viaGithub)).toBe(
-    "refused: the remote origin is not on github.com or gitlab.com, so factory.toml must set delivery.forge to 'github' or 'gitlab'",
+    "refused: the remote origin is not on github.com, gitlab.com or Azure DevOps, so factory.toml must set delivery.forge to 'github', 'gitlab' or 'azure'",
   )
   expect(await deliveryRefusal(onGitlab, viaGithub)).toBe(
     "refused: the remote origin is on GitLab, but factory.toml has no [gitlab] table to reach it with",

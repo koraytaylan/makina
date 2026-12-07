@@ -9,17 +9,18 @@ Today a person writes an objective in the chat, makina plans it into plan
 records, the person approves them, a run implements them, and the run lands
 the plan on the local base branch. Three things are added:
 
-1. **Work sources.** The objectives can come from GitHub issues or Jira tickets
-   instead of the chat.
+1. **Work sources.** The objectives can come from GitHub issues, GitLab issues,
+   Azure Boards work items or Jira tickets instead of the chat.
 2. **Request delivery.** A finished plan can be delivered as a GitHub pull
-   request or a GitLab merge request (a *request* below) instead of a local
+   request, a GitLab merge request or an Azure Repos pull request (a *request*
+   below) instead of a local
    landing. Makina opens the request, answers its review, and lands the plan
    when the request merges.
 3. **Continuous mode.** `/makina-watch` keeps working until it is stopped: it
    implements the plans that exist, takes new work from the source as it
    appears, and follows every open request to its merge.
 
-Makina talks to GitHub, GitLab and Jira itself, over their REST APIs. It needs
+Makina talks to GitHub, GitLab, Azure DevOps and Jira itself, over their REST APIs. It needs
 no MCP server, no `gh` or `glab`, and no extra process.
 
 ## The decisions that shape everything else
@@ -93,6 +94,13 @@ token_env = "GITLAB_TOKEN"
 api_url = "https://gitlab.com/api/v4" # default; a GitLab you host: https://host/api/v4
 project = "group/subgroup/name"       # default: read from the remote's URL
 
+[azure]
+token_env = "AZURE_DEVOPS_TOKEN"      # a personal access token; required when Azure DevOps is used
+api_url = "https://dev.azure.com/contoso"  # default: read from a dev.azure.com or visualstudio.com remote; a server: https://host/tfs/collection
+project = "Web"                       # default: read from the remote's URL
+repository = "site"                   # default: read from the remote's URL
+reviewers = ["ada@example.com"]       # default: none; whose pull request comments are review feedback
+
 [jira]
 site = "https://example.atlassian.net" # Data Center: its own address, with its context path if any
 deployment = "cloud"                  # "cloud", or "datacenter" for a Jira you host
@@ -100,19 +108,19 @@ email_env = "JIRA_EMAIL"              # cloud only
 token_env = "JIRA_API_TOKEN"          # datacenter: a personal access token
 
 [source]
-kind = "github"                       # "plans" (default), "github", "gitlab" or "jira"
+kind = "github"                       # "plans" (default), "github", "gitlab", "azure" or "jira"
 approve = "manual"                    # required unless kind is "plans": "manual" or "automatic"
-labels = ["makina"]                   # github, gitlab: open issues that carry every label are taken (the default)
-assignee = "octocat"                  # github, gitlab, optional: only issues assigned to this account
-milestone = "1.0"                     # github, gitlab, optional: only issues whose milestone has this title
-title = "billing"                     # github, gitlab, optional: only issues whose title contains this; plans: a plan filter
+labels = ["makina"]                   # github, gitlab, azure (tags): open items that carry every label are taken (the default)
+assignee = "octocat"                  # github, gitlab, azure (a sign-in name), optional: only items assigned to this account
+milestone = "1.0"                     # github, gitlab, azure (an iteration path), optional: only items in this milestone
+title = "billing"                     # github, gitlab, azure, optional: only items whose title contains this; plans: a plan filter
 jql = "project = ABC AND labels = makina AND statusCategory = \"To Do\""   # jira
-started = "In Progress"               # jira, optional: transition applied when work starts
-done = "Done"                         # jira, optional: transition applied when the work is merged or landed
+started = "In Progress"               # jira (a transition), azure (a state), optional: applied when work starts
+done = "Done"                         # jira (a transition), azure (a state), optional: applied when the work is merged or landed
 
 [delivery]
 kind = "pull_request"                 # "local" (default) or "pull_request"
-forge = "github"                      # "github" or "gitlab"; default: read from a github.com or gitlab.com remote
+forge = "github"                      # "github", "gitlab" or "azure"; default: read from a github.com, gitlab.com, dev.azure.com or visualstudio.com remote
 remote = "origin"                     # default
 draft = false                         # default
 
@@ -139,8 +147,10 @@ the settings name:
 - Jira Data Center signs in with a personal access token as a bearer
   credential and is searched by offset; a site's context path stays in every
   request and in every item's link.
-- The forge of a remote is read from its host only for github.com and
-  gitlab.com; any other host needs `delivery.forge`. A source's repository is
+- The forge of a remote is read from its host only for github.com, gitlab.com,
+  dev.azure.com and `<organization>.visualstudio.com`; any other host needs
+  `delivery.forge`. An Azure DevOps Server's collection cannot be told from its
+  remote, so `azure.api_url`, `azure.project` and `azure.repository` are set. A source's repository is
   read from the remote when the remote's host is the host of `api_url`, or
   that host without its leading `api.`.
 - A certificate that no authority the process trusts has signed fails the
@@ -195,7 +205,7 @@ One bounded HTTP client serves all three services
 
 Two ports sit on top of it.
 
-`Forge` (`packages/core/src/forge.ts`), implemented for GitHub and GitLab:
+`Forge` (`packages/core/src/forge.ts`), implemented for GitHub, GitLab and Azure DevOps:
 
 | Operation | Use |
 | --- | --- |
@@ -204,10 +214,10 @@ Two ports sit on top of it.
 | `readRequest(number)` | Open, merged or closed; the head commit; the merge commit, where the service names one |
 | `feedback(number, { after, own })` | Review feedback from trusted people after a cursor, without the notes makina posted itself |
 | `comment(number, text)` | One comment on the request, the text alone; answers the id of the note it became |
-| `headRef(number)` | The ref the forge keeps for the request's head |
+| `headRef(number)` | The ref the forge keeps for the request's head (Azure DevOps keeps none, so it refuses) |
 
 `WorkSource` (`packages/core/src/workSource.ts`), implemented for GitHub issues,
-GitLab issues and Jira:
+GitLab issues, Azure Boards work items and Jira:
 
 | Operation | Use |
 | --- | --- |
@@ -309,6 +319,10 @@ A round starts when a trusted person asks for changes:
   collaborator, submitted after the cursor.
 - GitLab: an unresolved discussion started by a project member with at least
   the Developer role, after the cursor.
+- Azure DevOps: a comment in a thread that is still active (or pending), after
+  the cursor, by a person named in `azure.reviewers`. Azure DevOps has no
+  lookup of who may write to a repository, so nobody is trusted unless the
+  settings name them; a comment in a resolved thread never starts a round.
 
 A comment alone starts nothing. The round then carries every trusted comment
 since the cursor.
@@ -636,6 +650,11 @@ once, not on every poll, and so is every other unchanged answer.
 7. **Progress on the item.** An implementation report's update, posted on the
    tracker item once its task has landed, and the request's link posted when
    a plan is delivered.
+8. **Azure DevOps.** Azure Repos pull requests as a forge and Azure Boards work
+   items as a source, signed in with a personal access token: the `[azure]`
+   table, the Azure forms of a remote's address, the Azure issue filter (tags,
+   an account's sign-in name, an iteration path) and the states a work item is
+   moved to.
 
 ## Constitution changes
 
@@ -665,6 +684,12 @@ once, not on every poll, and so is every other unchanged answer.
   host once the task has landed, through `postedRoleText`; no role is told
   where its work was asked for; a comment that cannot be posted never holds a
   run back; no line given to GitLab is a quick action.
+- Safety: host authority, for Azure DevOps. It cannot say who may write to a
+  repository, so a pull request comment is review feedback only from a person
+  `azure.reviewers` names; a note makina posts is a resolved thread, so it never
+  blocks a branch policy that requires resolved comments; its token is a
+  personal access token read from the variable the settings name, like every
+  other service's.
 - Robust code and shared helpers. Every service request goes through the one
   HTTP client; tokens come only from the named environment variables and never
   reach a record, a log or a role.

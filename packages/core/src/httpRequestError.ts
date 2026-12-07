@@ -15,7 +15,7 @@ export type HttpFailureKind =
  * own error carries the full URL.
  */
 export class HttpRequestError extends Error {
-  /** The service's name as a person reads it: "GitHub", "GitLab" or "Jira". */
+  /** The service's name as a person reads it: "GitHub", "GitLab", "Azure DevOps" or "Jira". */
   readonly service: string
   readonly kind: HttpFailureKind
   /** The HTTP status, for a "status" or "redirect" failure. */
