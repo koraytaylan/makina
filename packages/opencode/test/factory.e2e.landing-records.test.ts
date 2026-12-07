@@ -128,16 +128,21 @@ test("plan landing persists the landed phase before its logged best-effort clean
 
 test("a task verdict recovered by the verdict retry is still reported in the main chat", async () => {
   let malformed = false
-  const h = await harness("verdict-retry-milestone", "true", {
-    develop: DEVELOP,
-    review: () => {
-      if (malformed) {
-        return verdictReply("ACCEPT")
-      }
-      malformed = true
-      return "Looks fine to me."
+  const h = await harness(
+    "verdict-retry-milestone",
+    "true",
+    {
+      develop: DEVELOP,
+      review: () => {
+        if (malformed) {
+          return verdictReply("ACCEPT")
+        }
+        malformed = true
+        return "Looks fine to me."
+      },
     },
-  })
+    { secondTask: true },
+  )
   // Every milestone the run publishes, recorded as it is sent.
   const activityModule = await import("@makina/core/sessionActivity.ts")
   const original = activityModule.roleMilestone

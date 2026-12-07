@@ -23,7 +23,7 @@ test(
       "models",
       "bun run checks/verify-mathmod.ts",
       { develop: DEVELOP, review: ACCEPT },
-      { configText: MODELS_ALL },
+      { secondTask: true, configText: MODELS_ALL },
     )
     const report = await h.run()
 
@@ -83,7 +83,7 @@ test(
       "partial-models",
       "bun run checks/verify-mathmod.ts",
       { develop: DEVELOP, review: ACCEPT },
-      { configText: MODELS_REVIEWER_ONLY },
+      { secondTask: true, configText: MODELS_REVIEWER_ONLY },
     )
     const report = await h.run()
 

@@ -63,21 +63,26 @@ test("retrying a failed task whose branch packet is already in progress claims i
 
 test("safe stops preserve landed tasks and resume the remaining work", async () => {
   const control = { stopsLeft: 1, root: "" }
-  const h = await harness("stop-resume", "true", {
-    develop: async ({ prompt }) => {
-      const reply = await devWork(prompt)
-      // The stop comes during the dependent task, once the first has landed, after its work is
-      // written, as an interrupted role writes nothing more; the developer then stays until the
-      // stop poll has surely seen it, so the dependent task is interrupted.
-      if (control.stopsLeft > 0 && prompt.includes(DEPENDENT_TASK_HEADING)) {
-        control.stopsLeft -= 1
-        await requestStop(control.root, "0001-add-math-module", "dashboard")
-        await Bun.sleep(2 * STOP_POLL_INTERVAL_MS)
-      }
-      return reply
+  const h = await harness(
+    "stop-resume",
+    "true",
+    {
+      develop: async ({ prompt }) => {
+        const reply = await devWork(prompt)
+        // The stop comes during the dependent task, once the first has landed, after its work is
+        // written, as an interrupted role writes nothing more; the developer then stays until the
+        // stop poll has surely seen it, so the dependent task is interrupted.
+        if (control.stopsLeft > 0 && prompt.includes(DEPENDENT_TASK_HEADING)) {
+          control.stopsLeft -= 1
+          await requestStop(control.root, "0001-add-math-module", "dashboard")
+          await Bun.sleep(2 * STOP_POLL_INTERVAL_MS)
+        }
+        return reply
+      },
+      review: ACCEPT,
     },
-    review: ACCEPT,
-  })
+    { secondTask: true },
+  )
   control.root = h.root
   expect(await h.run()).toStartWith("stopped safely:")
   expect(await h.run()).toStartWith("completed:")

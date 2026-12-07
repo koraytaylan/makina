@@ -33,6 +33,30 @@ const IDLE_MACHINE: HostLoad = {
   swapUsed: 0,
 }
 
+/** The architecture row of the invariant only the second task proves. */
+const SECOND_TASK_INVARIANT = /\| INV-2 [^\n]*\n/u
+
+/**
+ * The task ids the fixture plan's execution check names and its architecture: the first task alone, or with the
+ * second task and the invariant it proves, and with a fan-out's third task.
+ */
+function plannedTasks(options: { fanout?: boolean; single?: boolean }): {
+  ids: string[]
+  architecture: string
+} {
+  if (options.single) {
+    return {
+      ids: ["add-math-functions"],
+      architecture: PLAN_ARCHITECTURE.replace(SECOND_TASK_INVARIANT, ""),
+    }
+  }
+  const ids = ["add-math-functions", "add-negate-function"]
+  if (options.fanout) {
+    ids.push("other")
+  }
+  return { ids, architecture: PLAN_ARCHITECTURE }
+}
+
 /** The third task of a fan-out repository, a copy of the second with its own verifier. */
 export async function writeFanoutTask(root: string, planDir: string): Promise<void> {
   await writeFile(
@@ -48,7 +72,13 @@ export async function writeFanoutTask(root: string, planDir: string): Promise<vo
 export async function buildRepo(
   name: string,
   gateCommand: string,
-  options: { independent?: boolean; fanout?: boolean; packetProofs?: boolean } = {},
+  options: {
+    independent?: boolean
+    fanout?: boolean
+    packetProofs?: boolean
+    /** Plan only the first task, for a scenario that never reaches a second one. */
+    single?: boolean
+  } = {},
 ): Promise<string> {
   const root = join(fixtureScratchRoot(), `makina-e2e-${name}-${crypto.randomUUID()}`)
   roots.push(root)
@@ -68,22 +98,16 @@ export async function buildRepo(
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
+  const { ids, architecture } = plannedTasks(options)
   await writeFile(
     join(root, "docs", "plans", "STATUS.md"),
-    "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n",
+    `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/${Math.min(ids.length, 2)} | outcome | [status](0001-add-math-module/STATUS.md) |\n`,
   )
-  let choice2: string[]
-  if (options.fanout) {
-    choice2 = ["other"]
-  } else {
-    choice2 = []
-  }
-  const ids = ["add-math-functions", "add-negate-function", ...choice2]
   await writeFile(
     join(planDir, "PLAN.md"),
     `---\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
   )
-  await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
+  await writeFile(join(planDir, "ARCHITECTURE.md"), architecture)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
   const proofs = (packet: string) => {
     if (options.packetProofs === false) {
@@ -92,10 +116,12 @@ export async function buildRepo(
     return packet
   }
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), proofs(TASK_0101))
-  await writeFile(
-    join(planDir, "tasks", "0102-add-negate-function.md"),
-    proofs((options.independent && TASK_0102_INDEPENDENT) || TASK_0102),
-  )
+  if (!options.single) {
+    await writeFile(
+      join(planDir, "tasks", "0102-add-negate-function.md"),
+      proofs((options.independent && TASK_0102_INDEPENDENT) || TASK_0102),
+    )
+  }
   if (options.fanout) {
     await writeFanoutTask(root, planDir)
   }
@@ -120,6 +146,11 @@ export async function harness(
   script: Script,
   options: {
     configText?: string
+    /**
+     * Plan a second task that depends on the first. A scenario plans only the first task unless it reaches a
+     * second one, since each planned task adds every stage's Git work to the run.
+     */
+    secondTask?: boolean
     independent?: boolean
     fanout?: boolean
     packetProofs?: boolean
@@ -136,6 +167,7 @@ export async function harness(
     independent: options.independent,
     fanout: options.fanout,
     packetProofs: options.packetProofs,
+    single: !(options.secondTask || options.independent || options.fanout),
   })
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)

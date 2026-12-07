@@ -12,10 +12,15 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 registerFactoryE2eHooks()
 
 test("repairs committed plan drift before the final gates and verifies again without replaying tasks", async () => {
-  const h = await harness("record-repair", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+  const h = await harness(
+    "record-repair",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+    },
+    { secondTask: true },
+  )
   // Drift is committed on the plan branch between the last landing and the final gates.
   const record = h.logs.push.bind(h.logs)
   h.logs.push = (...lines: string[]): number => {

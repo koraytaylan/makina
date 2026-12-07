@@ -27,16 +27,20 @@ test(
   "a run of a plan taken from an issue tells the issue of every landed task and of its request, and no role learns where",
   async () => {
     const prompts: string[] = []
-    const h = await deliveryHarness("updates", {
-      develop: async ({ prompt }) => {
-        prompts.push(prompt)
-        const summary = await devWork(prompt)
-        if (prompt.includes("# Task 0101-add-math-functions")) {
-          return completeReport(summary, UPDATE)
-        }
-        return summary
+    const h = await deliveryHarness(
+      "updates",
+      {
+        develop: async ({ prompt }) => {
+          prompts.push(prompt)
+          const summary = await devWork(prompt)
+          if (prompt.includes("# Task 0101-add-math-functions")) {
+            return completeReport(summary, UPDATE)
+          }
+          return summary
+        },
       },
-    })
+      { secondTask: true },
+    )
     try {
       const issue = h.github.addIssue({ title: "A math module", labels: ["makina"] })
       const url = `${h.github.url}/${DELIVERY_REPOSITORY}/issues/${issue}`

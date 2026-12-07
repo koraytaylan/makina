@@ -26,10 +26,15 @@ const TASK_STOP_WITH_FAILURE =
   /task add-negate-function: stopped at review — stop requested from the dashboard; concurrent failure: cannot confirm interruption of a role session: host session store unavailable$/u
 
 test("a role session interrupted by a dashboard stop after a landing reports only the stop cause", async () => {
-  const h = await harness("landed-role-stop", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+  const h = await harness(
+    "landed-role-stop",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+    },
+    { secondTask: true },
+  )
   const failed = failRoleInterruptAfterLanding(
     h,
     () => new DOMException("role interruption aborted by the stop", "AbortError"),
@@ -45,10 +50,15 @@ test("a role session interrupted by a dashboard stop after a landing reports onl
 })
 
 test("a real role cleanup failure beside a dashboard stop is still named as a concurrent failure of its task", async () => {
-  const h = await harness("landed-role-failure", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+  const h = await harness(
+    "landed-role-failure",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+    },
+    { secondTask: true },
+  )
   const failed = failRoleInterruptAfterLanding(h, () => new Error("host session store unavailable"))
   const report = await h.run()
   expect(failed()).toBe(true)
@@ -61,10 +71,15 @@ test("a real role cleanup failure beside a dashboard stop is still named as a co
 })
 
 test("a squash landing never commits force-staged local settings the plan did not change", async () => {
-  const h = await harness("settings-squash", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+  const h = await harness(
+    "settings-squash",
+    "true",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+    },
+    { secondTask: true },
+  )
   const settings =
     'base_branch = "main"\nconcurrency = 2\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "git diff --check"\n'
   await writeFile(join(h.root, ".makina", "factory.toml"), settings)
@@ -85,10 +100,15 @@ test("a squash landing never commits force-staged local settings the plan did no
 })
 
 test("a merge landing records the plan branch history in a merge commit", async () => {
-  const h = await harness("merge-landing", "bun run checks/verify-mathmod.ts", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+  const h = await harness(
+    "merge-landing",
+    "bun run checks/verify-mathmod.ts",
+    {
+      develop: DEVELOP,
+      review: ACCEPT,
+    },
+    { secondTask: true },
+  )
   h.config.landStrategy = "merge"
   const base = await gitOk(h.root, ["rev-parse", "HEAD"])
   const report = await h.run()

@@ -15,41 +15,51 @@ import { ACCEPT, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
+/** An amendment architect's work: the task's Done when gains `amended`, and the amendment is recorded. */
+async function amendCriterion(prompt: string, amended: string): Promise<string> {
+  const criterion = criterionFileOf(prompt)
+  await writeFile(
+    criterion,
+    (await readFile(criterion, "utf8")).replace(
+      "- **Done when:**",
+      `- **Done when:** ${amended}, and`,
+    ),
+  )
+  await recordAmendmentAuthorization(prompt)
+  return "Amended the contradictory criterion and recorded why."
+}
+
 test("an architect's plan blocker is unblocked by one recorded plan amendment and the task lands under it", async () => {
   const amendedCriterion = "the architect-amended mathmod criterion holds"
   let amendments = 0
-  const h = await harness("task-plan-amendment", "git diff --check", {
-    develop: blockTask0101(() =>
-      planBlockerReport("The criterion contradicts its source", ["Read the source"], ["bound"]),
-    ),
-    takeover: ({ prompt, ordinal }) => {
-      if (ordinal === 1) {
-        return planBlockerReport(
-          "The approved bound is below what the source permits",
-          ["Measured the source bound"],
-          ["bound 5 < measured 7"],
-        )
-      }
-      // The architect resumes under the amended contract, merged into its task branch.
-      expect(prompt).toContain(amendedCriterion)
-      return devWork(prompt)
+  const h = await harness(
+    "task-plan-amendment",
+    "git diff --check",
+    {
+      develop: blockTask0101(() =>
+        planBlockerReport("The criterion contradicts its source", ["Read the source"], ["bound"]),
+      ),
+      takeover: ({ prompt, ordinal }) => {
+        if (ordinal === 1) {
+          return planBlockerReport(
+            "The approved bound is below what the source permits",
+            ["Measured the source bound"],
+            ["bound 5 < measured 7"],
+          )
+        }
+        // The architect resumes under the amended contract, merged into its task branch.
+        expect(prompt).toContain(amendedCriterion)
+        return devWork(prompt)
+      },
+      amendment: ({ prompt }) => {
+        amendments += 1
+        expect(prompt).toContain("bound 5 < measured 7")
+        return amendCriterion(prompt, amendedCriterion)
+      },
+      review: ACCEPT,
     },
-    amendment: async ({ prompt }) => {
-      amendments += 1
-      expect(prompt).toContain("bound 5 < measured 7")
-      const criterion = criterionFileOf(prompt)
-      await writeFile(
-        criterion,
-        (await readFile(criterion, "utf8")).replace(
-          "- **Done when:**",
-          `- **Done when:** ${amendedCriterion}, and`,
-        ),
-      )
-      await recordAmendmentAuthorization(prompt)
-      return "Amended the contradictory criterion and recorded why."
-    },
-    review: ACCEPT,
-  })
+    { secondTask: true },
+  )
   const report = await h.run()
   expect(report).toStartWith("completed:")
   expect(amendments).toBe(1)

@@ -27,14 +27,20 @@ export interface DeliveryHarness extends Harness {
 /**
  * The fixture run of `name`, its base pushed to a fresh bare remote named `origin` and its settings
  * delivering to the fake GitHub, which reads the remote's branches; stop `github` afterwards.
- * `script` adds role handlers, such as a feedback round's architect and reviewer.
+ * `script` adds role handlers, such as a feedback round's architect and reviewer, and `plan` asks for a
+ * second task.
  */
-export async function deliveryHarness(name: string, script: Script = {}): Promise<DeliveryHarness> {
-  const h = await harness(name, "bun run checks/verify-mathmod.ts", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    ...script,
-  })
+export async function deliveryHarness(
+  name: string,
+  script: Script = {},
+  plan: { secondTask?: boolean } = {},
+): Promise<DeliveryHarness> {
+  const h = await harness(
+    name,
+    "bun run checks/verify-mathmod.ts",
+    { develop: DEVELOP, review: ACCEPT, ...script },
+    plan,
+  )
   const remote = join(await remoteDirectories(), "remote.git")
   await gitOk(h.root, ["init", "-q", "--bare", remote])
   await gitOk(h.root, ["remote", "add", "origin", remote])

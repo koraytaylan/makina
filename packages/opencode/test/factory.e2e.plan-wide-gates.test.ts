@@ -33,10 +33,15 @@ const REVIEW_ONCE = ({ ordinal }: { ordinal: number }) =>
 test(
   "a repo-wide gate judges the plan branch once at the end, never a task's worktree",
   async () => {
-    const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      review: REVIEW_ONCE,
-    })
+    const h = await harness(
+      "integration-only-gates",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: REVIEW_ONCE,
+      },
+      { secondTask: true },
+    )
     h.config.gates.push({
       name: "heavy",
       command: "bun run checks/verify-mathops.ts",
@@ -116,10 +121,15 @@ test(
 test(
   "a task review's evidence names the plan's repo-wide gates as the plan tier's, never a finding against the task",
   async () => {
-    const h = await harness("plan-tier-named-in-evidence", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const h = await harness(
+      "plan-tier-named-in-evidence",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
     h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathops.ts" })
     expect(await h.run()).toStartWith("completed:")
     const reviews = h.api.prompts.filter((text) => text.includes("# Host task gate evidence"))
@@ -170,28 +180,33 @@ test(
 test(
   "hours-long reviewer and architect turns survive observation retries and still require acceptance before landing",
   async () => {
-    const h = await harness("hours-long-reviews", "bun run checks/verify-mathmod.ts", {
-      // The first task's developer fails, so an architect takes the task over and turns too.
-      develop: ({ task, prompt }) => {
-        if (task === "0101-add-math-functions") {
-          return failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
-        }
-        return devWork(prompt)
+    const h = await harness(
+      "hours-long-reviews",
+      "bun run checks/verify-mathmod.ts",
+      {
+        // The first task's developer fails, so an architect takes the task over and turns too.
+        develop: ({ task, prompt }) => {
+          if (task === "0101-add-math-functions") {
+            return failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
+          }
+          return devWork(prompt)
+        },
+        takeover: ({ prompt }) => devWork(prompt),
+        review: ({ ordinal }) => {
+          if (ordinal === 1) {
+            return "Invalid verdict"
+          }
+          return verdictReply("ACCEPT")
+        },
+        integration: ({ ordinal }) => {
+          if (ordinal === 1) {
+            return "Invalid verdict"
+          }
+          return verdictReply("ACCEPT")
+        },
       },
-      takeover: ({ prompt }) => devWork(prompt),
-      review: ({ ordinal }) => {
-        if (ordinal === 1) {
-          return "Invalid verdict"
-        }
-        return verdictReply("ACCEPT")
-      },
-      integration: ({ ordinal }) => {
-        if (ordinal === 1) {
-          return "Invalid verdict"
-        }
-        return verdictReply("ACCEPT")
-      },
-    })
+      { secondTask: true },
+    )
     h.config.developerRetries = 0
     let now = Date.now()
     const clock = spyOn(Date, "now").mockImplementation(() => now)

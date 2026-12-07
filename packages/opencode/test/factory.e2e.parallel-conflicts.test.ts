@@ -82,7 +82,7 @@ test("parallel conflicts are replayed and staged by the host without losing task
         return "Resolved without git writes."
       },
     },
-    { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+    { secondTask: true, independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
   )
   h.config.gates.push(WHITESPACE_CHECK)
   expect(await h.run()).toStartWith("completed:")
@@ -128,7 +128,11 @@ test(
           return "Resolved without git writes."
         },
       },
-      { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+      {
+        secondTask: true,
+        independent: true,
+        configText: 'base_branch = "main"\nconcurrency = 2\n',
+      },
     )
     h.config.gates.push(WHITESPACE_CHECK)
     expect(await h.run()).toStartWith("completed:")
@@ -178,7 +182,11 @@ test.each(["report", "markers"])(
           return "Resolved both headings; proof passes."
         },
       },
-      { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+      {
+        secondTask: true,
+        independent: true,
+        configText: 'base_branch = "main"\nconcurrency = 2\n',
+      },
     )
     h.config.gates.push(WHITESPACE_CHECK)
     h.config.developerRetries = 1

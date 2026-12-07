@@ -128,10 +128,15 @@ test(
 test(
   "landing removes every landed task and integration checkout's build output",
   async () => {
-    const h = await harness("landed-build-output", "true", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const h = await harness(
+      "landed-build-output",
+      "true",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
     const slug = "0001-add-math-module"
     const checkouts = ["add-math-functions", "add-negate-function", INTEGRATION_CHECKOUT_NAME].map(
       (name) => join(slugDir(h.root, slug), "wt", name),

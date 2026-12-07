@@ -24,7 +24,7 @@ async function completionCommits(root: string, tip = BRANCH): Promise<string[]> 
 test(
   "a plan with request delivery runs to review: its branch is on the remote and one pull request is open",
   async () => {
-    const h = await deliveryHarness("delivery-review")
+    const h = await deliveryHarness("delivery-review", {}, { secondTask: true })
     try {
       const base = await revParse(h.root, "HEAD")
       const report = await withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
@@ -50,7 +50,7 @@ test(
 test(
   "a delivered plan keeps no checkout, and a request closed without a merge is delivered again from its branch",
   async () => {
-    const h = await deliveryHarness("delivery-closed")
+    const h = await deliveryHarness("delivery-closed", {}, { secondTask: true })
     try {
       const run = () => withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
       const checkout = integrationWorktreePath(h.root, SLUG)
@@ -86,7 +86,7 @@ test(
 test(
   "a delivery refused by the forge stops the run, and running the plan again delivers the same completion commit",
   async () => {
-    const h = await deliveryHarness("delivery-resume")
+    const h = await deliveryHarness("delivery-resume", {}, { secondTask: true })
     try {
       const stopped = await withEnv({ [DELIVERY_TOKEN_VARIABLE]: WRONG_TOKEN }, () => h.run())
       expect(stopped).toStartWith("stopped safely while delivering the plan; reason: ")
@@ -115,7 +115,7 @@ test(
 test(
   "a plan branch already ending in its completion commit lands locally without recording completion again",
   async () => {
-    const h = await deliveryHarness("delivery-then-local")
+    const h = await deliveryHarness("delivery-then-local", {}, { secondTask: true })
     try {
       await withEnv({ [DELIVERY_TOKEN_VARIABLE]: WRONG_TOKEN }, () => h.run())
       const completion = await branchHead(h.root, BRANCH)

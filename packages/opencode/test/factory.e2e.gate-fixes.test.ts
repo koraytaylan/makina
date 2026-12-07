@@ -48,7 +48,12 @@ test(
 test(
   "a final plan gate's approved fix is committed on the plan branch and the fixed tree is judged again and landed",
   async () => {
-    const h = await harness("plan-gate-fix", "true", { develop: DEVELOP, review: ACCEPT })
+    const h = await harness(
+      "plan-gate-fix",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
     h.config.gates.push({ name: "plan-style", ...styleGate("src/mathops.ts") })
     expect(await h.run()).toStartWith("completed:")
     const sweep = h.logs.slice(h.logs.findIndex((line) => line.includes("final plan gates")))
@@ -65,7 +70,12 @@ test(
 test(
   "a final plan gate's fix that changes plan records fails the plan closed and leaves the plan checkout as it was",
   async () => {
-    const h = await harness("plan-gate-fix-records", "true", { develop: DEVELOP, review: ACCEPT })
+    const h = await harness(
+      "plan-gate-fix-records",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
     const style = styleGate("src/mathops.ts")
     h.config.gates.push({
       name: "plan-style",

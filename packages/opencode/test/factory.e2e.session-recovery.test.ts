@@ -11,16 +11,21 @@ registerFactoryE2eHooks()
 
 test("a vanished reviewer session restarts review without spending a review or developer retry", async () => {
   let reviews = 0
-  const h = await harness("lost-reviewer-session", "true", {
-    develop: DEVELOP,
-    review: () => {
-      reviews += 1
-      if (reviews === 1) {
-        throw new Error("Session.NotFoundError: reviewer deleted")
-      }
-      return verdictReply("ACCEPT")
+  const h = await harness(
+    "lost-reviewer-session",
+    "true",
+    {
+      develop: DEVELOP,
+      review: () => {
+        reviews += 1
+        if (reviews === 1) {
+          throw new Error("Session.NotFoundError: reviewer deleted")
+        }
+        return verdictReply("ACCEPT")
+      },
     },
-  })
+    { secondTask: true },
+  )
   const report = await h.run()
   expect(report).toStartWith("completed:")
   // The first task review is lost and retried once; the second task reviews once.

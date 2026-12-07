@@ -184,7 +184,10 @@ test(
   "a resume reports its queued tasks afresh and finishes a landing it adopts",
   async () => {
     const log = stageLog()
-    const h = await harness("cards-adopted", "true", ACCEPTING, log.listener)
+    const h = await harness("cards-adopted", "true", ACCEPTING, {
+      ...log.listener,
+      secondTask: true,
+    })
     const crash = crashOnLandingSave(FIRST_TASK)
     try {
       await h.run().catch((error: unknown) => String(error))

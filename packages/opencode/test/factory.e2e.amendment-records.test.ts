@@ -170,7 +170,7 @@ test("an amendment the task branch cannot merge outside the plan record adopts t
       },
       review: ACCEPT,
     },
-    { independent: true, configText: `base_branch = "main"\nconcurrency = 2\n` },
+    { secondTask: true, independent: true, configText: `base_branch = "main"\nconcurrency = 2\n` },
   )
   const report = await h.run()
   expect(report).not.toContain("could not adopt")

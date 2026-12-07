@@ -7,11 +7,9 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { sh } from "@makina/core/test/execution.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
 import {
   HOOK_TARGETS,
   INTEGRATION_WORKTREE_PATH,
-  INTERRUPT_WAIT,
   MAX_MERGE_ATTEMPTS,
   MERGES_BEFORE_INTERRUPTION,
   PLAN_SLUG,
@@ -54,9 +52,9 @@ test(
         if (count !== MERGES_BEFORE_INTERRUPTION) {
           return
         }
-        const interrupted = h.api.interrupted.length
+        // No role session is live during a landing, so the stop has nothing to interrupt; the marker it
+        // leaves is what the run reads when this landing fails.
         await requestStop(h.root, PLAN_SLUG, "dashboard")
-        await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
         throw new Error("simulated interruption during landing")
       },
     })

@@ -11,23 +11,28 @@ import { ACCEPT, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
 registerFactoryE2eHooks()
 
 test("a missing developer operation is resolved by architect takeover with gates and independent review", async () => {
-  const h = await harness("copy-authority", "git diff --check", {
-    develop: ({ prompt }) => {
-      if (prompt.includes("# Task 0101-")) {
-        return planBlockerReport(
-          "Exact-copy operation requires shell authority",
-          ["Read frozen artifacts"],
-          ["No authorized copy tool"],
-        )
-      }
-      return devWork(prompt)
+  const h = await harness(
+    "copy-authority",
+    "git diff --check",
+    {
+      develop: ({ prompt }) => {
+        if (prompt.includes("# Task 0101-")) {
+          return planBlockerReport(
+            "Exact-copy operation requires shell authority",
+            ["Read frozen artifacts"],
+            ["No authorized copy tool"],
+          )
+        }
+        return devWork(prompt)
+      },
+      takeover: ({ prompt }) => {
+        expect(prompt).toContain("No authorized copy tool")
+        return devWork(prompt)
+      },
+      review: ACCEPT,
     },
-    takeover: ({ prompt }) => {
-      expect(prompt).toContain("No authorized copy tool")
-      return devWork(prompt)
-    },
-    review: ACCEPT,
-  })
+    { secondTask: true },
+  )
   expect(await h.run()).toStartWith("completed:")
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),

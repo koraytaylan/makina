@@ -39,16 +39,24 @@ test(
   "a landing that breaks the plan tier is corrected while the run's other tasks still run, and the final gates then pass uncorrected",
   async () => {
     let corrections = 0
-    const h: Harness = await harness("landing-sweep-corrects", "true", {
-      develop: DEVELOP,
-      review: ACCEPT,
-      integrationFix: async () => {
-        corrections += 1
-        await writeFile(join(integrationWorktreePath(h.root, PLAN_SLUG), REQUIRED_FILE), "notice\n")
-        return "Added the notice the gate requires."
+    const h: Harness = await harness(
+      "landing-sweep-corrects",
+      "true",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+        integrationFix: async () => {
+          corrections += 1
+          await writeFile(
+            join(integrationWorktreePath(h.root, PLAN_SLUG), REQUIRED_FILE),
+            "notice\n",
+          )
+          return "Added the notice the gate requires."
+        },
+        integration: () => verdictReply("ACCEPT"),
       },
-      integration: () => verdictReply("ACCEPT"),
-    })
+      { secondTask: true },
+    )
     h.config.gates.push(NOTICE_GATE)
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     expect(corrections).toBe(1)
@@ -68,7 +76,12 @@ test(
 test(
   "a landing sweep applies a failed gate's approved fix and commits it on the plan branch during the run",
   async () => {
-    const h = await harness("landing-sweep-fix", "true", { develop: DEVELOP, review: ACCEPT })
+    const h = await harness(
+      "landing-sweep-fix",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
     h.config.gates.push({ ...NOTICE_GATE, fix: `echo notice > ${REQUIRED_FILE}` })
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     const fixed = logged(h.logs, "committed the approved fix of gate 'notice' on the plan branch")
@@ -84,11 +97,16 @@ test(
 test(
   "a failure a landing sweep cannot correct does not fail the run early: the other tasks land and the final gates fail the plan",
   async () => {
-    const h = await harness("landing-sweep-uncorrected", "true", {
-      develop: DEVELOP,
-      review: ACCEPT,
-      integrationFix: () => "The gate cannot pass without changing the approved records.",
-    })
+    const h = await harness(
+      "landing-sweep-uncorrected",
+      "true",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+        integrationFix: () => "The gate cannot pass without changing the approved records.",
+      },
+      { secondTask: true },
+    )
     h.config.gates.push(NOTICE_GATE)
     const report = await h.run()
     expect(report).toStartWith("failed: final plan gates did not pass")

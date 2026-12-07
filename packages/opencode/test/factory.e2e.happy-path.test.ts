@@ -35,10 +35,15 @@ function spentByStages(stages: TokenStages | undefined): number {
 test(
   "happy path: tasks pass gates and land with valid statuses",
   async () => {
-    const h = await harness("happy-artifacts", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const h = await harness(
+      "happy-artifacts",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
     const report = await h.run()
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("final plan gates passed")
@@ -77,10 +82,15 @@ test(
 test(
   "records each task's time and token spend and the integration roles' spend",
   async () => {
-    const h = await harness("metrics", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const h = await harness(
+      "metrics",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
     const before = Date.now()
     await h.run()
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
@@ -106,10 +116,15 @@ test(
 test(
   "default roles inherit the selected model and are parented on the main chat, which is never prompted",
   async () => {
-    const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const h = await harness(
+      "happy-conversation",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
     await h.run()
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
     expect(
