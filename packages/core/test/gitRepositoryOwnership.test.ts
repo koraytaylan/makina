@@ -6,10 +6,13 @@ import { gitOk } from "../src/git.ts"
 import {
   branchHead,
   commonDirectoryAndOwner,
+  currentBranch,
   gitCommonDir,
+  headAndBranch,
   isAncestor,
   owningCheckoutRoot,
   repositoryRoot,
+  revParse,
   tryRepositoryRoot,
 } from "../src/gitRepository.ts"
 import { LOCAL_FACTORY_SETTINGS, statusClean } from "../src/gitStatus.ts"
@@ -283,4 +286,14 @@ test("inherited repository-locating variables cannot redirect host Git operation
     expect(await gitOk(other, ["diff", "--cached", "--name-only"])).toBe("")
   })
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("b.txt\n")
+})
+
+test("one read of HEAD and its branch answers as the two reads do, and defers to them where it cannot", async () => {
+  const { root } = await repository()
+  const onBranch = { head: await revParse(root, "HEAD"), branch: await currentBranch(root) }
+  expect(await headAndBranch(root)).toEqual(onBranch)
+  await gitOk(root, ["checkout", "-q", "--detach"])
+  expect(await headAndBranch(root)).toEqual({ head: onBranch.head, branch: "" })
+  await gitOk(root, ["checkout", "-q", "--orphan", "unborn"])
+  expect(await headAndBranch(root)).toBeUndefined()
 })

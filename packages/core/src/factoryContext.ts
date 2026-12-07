@@ -4,7 +4,7 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
-import { currentBranch, isAncestor, revParse } from "./gitRepository.ts"
+import { currentBranch, headAndBranch, isAncestor, revParse } from "./gitRepository.ts"
 import { withFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import { repairRunPlanRecord } from "./repair.ts"
@@ -39,13 +39,14 @@ async function assertOwnedBranchCheckout(options: {
   since?: string
 }): Promise<string> {
   const { worktree, branch, subject, action, since } = options
-  const actual = await currentBranch(worktree)
+  const read = await headAndBranch(worktree)
+  const actual = read?.branch ?? (await currentBranch(worktree))
   if (actual !== branch) {
     throw new Error(
       `refused: ${subject} ${worktree} is on ${branchLabel(actual)}, not its owned branch ${branch}; refusing to ${action}; stopped-run recovery is required before the run can continue`,
     )
   }
-  const head = await revParse(worktree, "HEAD")
+  const head = read?.head ?? (await revParse(worktree, "HEAD"))
   if (since !== undefined && !(await isAncestor(worktree, since, head))) {
     throw new Error(
       `refused: ${subject} ${worktree} rewrote ${branch}: HEAD ${shortOid(head)} no longer descends from ${shortOid(since)}; refusing to ${action}; stopped-run recovery is required before the run can continue`,

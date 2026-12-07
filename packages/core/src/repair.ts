@@ -46,7 +46,10 @@ async function inspectRunPlanRecord(
   if (files.size === 0) {
     throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
   }
-  const currentFiles = await planRecordEntries(worktree, head, plan.relPath)
+  let currentFiles = files
+  if (head !== approved) {
+    currentFiles = await planRecordEntries(worktree, head, plan.relPath)
+  }
   const documents: RepairDocument[] = []
   const done = new Set(
     Object.entries(checkpoint.tasks)

@@ -19,6 +19,30 @@ async function gitCommonDir(cwd: string): Promise<string> {
 const revParse = (cwd: string, ref: string) =>
   gitOk(cwd, ["rev-parse", ref]).then((out) => out.trim())
 
+/** The prefix of a branch's full reference name. */
+const BRANCH_REF_PREFIX = "refs/heads/"
+
+/**
+ * The HEAD commit and checked-out branch of `cwd` in one Git invocation, the branch empty when HEAD is
+ * detached, as {@link revParse} and {@link currentBranch} would read them. Undefined when Git cannot
+ * answer both, such as on an unborn branch, or HEAD names something other than a branch, so the caller
+ * reads them apart and reports exactly what they find.
+ */
+async function headAndBranch(cwd: string): Promise<{ head: string; branch: string } | undefined> {
+  const result = await git(cwd, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"])
+  const [head = "", name = "", ...rest] = result.stdout.trim().split("\n")
+  if (result.code !== 0 || rest.length > 0 || !OBJECT_ID_PATTERN.test(head)) {
+    return undefined
+  }
+  if (name === "HEAD") {
+    return { head, branch: "" }
+  }
+  if (!name.startsWith(BRANCH_REF_PREFIX)) {
+    return undefined
+  }
+  return { head, branch: name.slice(BRANCH_REF_PREFIX.length) }
+}
+
 /** Read the checked-out branch name; detached HEAD yields an empty string. */
 const currentBranch = (cwd: string) =>
   gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
@@ -254,6 +278,7 @@ export {
   currentBranch,
   GIT_CONFIG_UNSET_EXIT_CODE,
   gitCommonDir,
+  headAndBranch,
   isAncestor,
   OBJECT_ID_PATTERN,
   owningCheckoutRoot,

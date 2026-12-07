@@ -112,10 +112,13 @@ async function planRecordChanges(
   approvedRef: string,
   currentRef: string,
 ): Promise<PlanRecordChange[]> {
-  const [approved, current] = await Promise.all([
-    planRecordEntries(repo, approvedRef, planRelPath),
-    planRecordEntries(repo, currentRef, planRelPath),
-  ])
+  // The same revision lists the same record, so it is read once.
+  const approvedRead = planRecordEntries(repo, approvedRef, planRelPath)
+  let currentRead = approvedRead
+  if (currentRef !== approvedRef) {
+    currentRead = planRecordEntries(repo, currentRef, planRelPath)
+  }
+  const [approved, current] = await Promise.all([approvedRead, currentRead])
   const issues: PlanRecordChange[] = []
   for (const path of approved.keys()) {
     if (!current.has(path)) {
