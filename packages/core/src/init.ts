@@ -1,10 +1,13 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
+import { configuredBaseBranch, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
+import { editedConfig } from "./configEdit.ts"
+import { BASE_BRANCH_KEY } from "./externalKeys.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { git, gitOk } from "./git.ts"
 import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitRepository.ts"
-import { MAKINA_DIR } from "./gitStatus.ts"
+import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
 import { hostRefusal } from "./hostSupport.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
@@ -39,17 +42,11 @@ async function initializeMakina(
   const { root, isRoot } = await initializationDirectory(directory, folder ?? "")
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) {
-    await gitOk(root, ["init", "-q", "-b", "main"])
+    await gitOk(root, ["init", "-q"])
   }
+  const { branch, savedSettings } = await baseBranchOf(root)
   if ((await resolveRevision(root, "HEAD")) === undefined) {
-    await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
-    await gitOk(root, ["switch", "-c", DEFAULT_BASE_BRANCH])
-  }
-  if ((await currentBranch(root)) !== DEFAULT_BASE_BRANCH) {
-    throw new Error(
-      `refused: switch to ${DEFAULT_BASE_BRANCH} before initializing an existing repository`,
-    )
   }
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
@@ -76,16 +73,48 @@ async function initializeMakina(
   }
   const paths = [...choice, ...choice2]
   await commitScaffold(root, paths)
+  let saved = ""
+  if (savedSettings !== undefined) {
+    await writeFactoryConfigText(root, savedSettings)
+    saved = ` Base branch ${branch} saved as base_branch in ${LOCAL_FACTORY_SETTINGS}.`
+  }
   let committed: string
   if (paths.length > 0) {
-    committed = `committed ${paths.join(" and ")} on ${DEFAULT_BASE_BRANCH} as "${SCAFFOLD_COMMIT_SUBJECT}"`
+    committed = `committed ${paths.join(" and ")} on ${branch} as "${SCAFFOLD_COMMIT_SUBJECT}"`
   } else {
     committed = "nothing new to commit"
   }
   return {
     directory: root,
-    report: `Makina initialized in ${root}; ${guidePath} ${guide}, ${ignorePath} ${ignore}; ${committed}.`,
+    report: `Makina initialized in ${root}; ${guidePath} ${guide}, ${ignorePath} ${ignore}; ${committed}.${saved}`,
   }
+}
+
+/**
+ * The branch the scaffold is committed on, which is the repository's base branch: the one its settings name, else the
+ * one it is on, whatever that is called. A branch other than the default is returned with the settings text that
+ * names it, to be saved once the scaffold is committed, so every later command works on the same branch.
+ * @throws {Error} When HEAD is detached, or the settings name another branch than the checked-out one.
+ */
+async function baseBranchOf(root: string): Promise<{ branch: string; savedSettings?: string }> {
+  const current = await currentBranch(root)
+  if (current === "") {
+    throw new Error("refused: check out the branch to initialize on; HEAD is detached")
+  }
+  const configured = await configuredBaseBranch(root)
+  if (configured !== undefined) {
+    if (configured !== current) {
+      throw new Error(
+        `refused: switch to ${configured}, the base_branch in ${LOCAL_FACTORY_SETTINGS}, before initializing an existing repository`,
+      )
+    }
+    return { branch: current }
+  }
+  if (current === DEFAULT_BASE_BRANCH) {
+    return { branch: current }
+  }
+  const edited = editedConfig(await readFactoryConfigText(root), { [BASE_BRANCH_KEY]: current })
+  return { branch: current, savedSettings: edited.text }
 }
 
 /**

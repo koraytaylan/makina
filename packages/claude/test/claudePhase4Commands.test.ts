@@ -190,13 +190,14 @@ test(`/${SUMMARY_COMMAND_NAME} names a page number too large for a number as the
   })
 })
 
-test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on ${DEFAULT_BASE_BRANCH} and says where to restart`, async () => {
+test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on the branch Git gives it and says where to restart`, async () => {
   const root = await scratch()
+  const given = await sh(root, "git init -q probe && git -C probe branch --show-current")
   const text = textOf(await command(root, INIT_COMMAND_TEXT.name, "fresh"))
   expect(text).toContain("Claude Code cannot move this session; restart it in ")
   expect(text).toContain("fresh")
   const branch = await sh(`${root}/fresh`, "git rev-parse --abbrev-ref HEAD")
-  expect(branch.output.trim()).toBe(DEFAULT_BASE_BRANCH)
+  expect(branch.output.trim()).toBe(given.output.trim())
 })
 
 test(`/${INIT_COMMAND_TEXT.name} in the session's own folder names no restart`, async () => {

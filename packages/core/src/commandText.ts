@@ -8,8 +8,6 @@
  * types module, so the mod's host loader can load them.
  */
 
-import { DEFAULT_BASE_BRANCH } from "./types.ts"
-
 /** `/makina-stop`, the kill switch: confirmed by a dialog where the host offers one, `--yes` otherwise. */
 const STOP_COMMAND_NAME = "makina-stop"
 
@@ -70,7 +68,8 @@ function configKeyList(lastSeparator: string): string {
 /** `/makina-init`, which the core registers and the mod catalog lists. */
 const INIT_COMMAND_TEXT = {
   name: "makina-init",
-  description: `Initialize this folder or a relative/absolute path, commit the scaffold on ${DEFAULT_BASE_BRANCH}, and say where to open the session.`,
+  description:
+    "Initialize this folder or a relative/absolute path, commit the scaffold on the branch it is on (the base branch), and say where to open the session.",
 } as const
 
 /** The flag a destructive command needs before it acts when no dialog confirms it (a session with no dialog). */

@@ -1,7 +1,7 @@
 import { mkdir, readFile, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
-import { applyBasicSettings } from "./configBasic.ts"
+import { applyBasicSettings, baseBranchProblem } from "./configBasic.ts"
 import { applyCaps } from "./configCaps.ts"
 import { applyDelivery, applyWatch } from "./configDelivery.ts"
 import { applyGates } from "./configGates.ts"
@@ -43,6 +43,23 @@ async function readFactoryConfigText(root: string): Promise<string> {
  */
 async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
   return parseFactoryConfig(await readFactoryConfigText(root))
+}
+
+/**
+ * The base branch the local settings name, or `undefined` when they do not, so a caller can tell a chosen branch from
+ * the default one.
+ * @throws {Error} A read failure other than a missing file, invalid TOML, or a base branch no ref can have.
+ */
+async function configuredBaseBranch(root: string): Promise<string | undefined> {
+  const value = parseToml(await readFactoryConfigText(root)).base_branch
+  if (value === undefined) {
+    return undefined
+  }
+  const problem = baseBranchProblem(value)
+  if (problem !== undefined) {
+    throw new Error(`factory.toml: ${problem}`)
+  }
+  return value as string
 }
 
 /** Bytes of one megabyte of `journal.max_megabytes`. */
@@ -158,6 +175,7 @@ function parseToml(text: string): Record<string, unknown> {
 }
 
 export {
+  configuredBaseBranch,
   factoryConfigPath,
   loadFactoryConfig,
   loadJournalByteLimit,

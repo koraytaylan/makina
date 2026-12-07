@@ -123,9 +123,10 @@ static baseline-source readiness report, before approval.
 
 ## Commence implementation
 
-Initialization commits its newly created scaffold files on ${DEFAULT_BASE_BRANCH}; commit any
-intended project changes first, ensure Git identity is configured, and use the
-configured base branch (${DEFAULT_BASE_BRANCH} by default).
+Initialization commits its newly created scaffold files on the branch it ran on, which is
+the base branch (saved as base_branch in the local settings unless that is
+${DEFAULT_BASE_BRANCH}); commit any intended project changes first, ensure Git identity
+is configured, and use the configured base branch.
 Author checks as [{name: focused-proof, command: "exact proof command"}] in task
 frontmatter and group/full checks in PLAN.md frontmatter; approval authorizes the
 exact commands, and their document assigns task/integration scope automatically.

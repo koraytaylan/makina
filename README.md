@@ -76,14 +76,15 @@ is wrong and what to do).
 **4. Use it in a repository.** Open your host in a Git repository and run:
 
 ```text
-/makina-init                       # once per repository: plan scaffold, committed on `develop`
+/makina-init                       # once per repository: plan scaffold, committed on the branch you are on
 /makina-plan <what you want built> # plan it; you answer only the choices that matter
 /makina-approve <branch or N>     # approve the reviewed plans (a bare /makina-approve works on Claude Code)
 /makina-implement                  # build them, task by task, each one reviewed
 ```
 
-`/makina-init` needs a configured Git identity, and an existing repository
-must already be on `develop`. [Commands](#commands) lists every command.
+`/makina-init` needs a configured Git identity. It works on whatever branch
+you are on and saves that branch as the base branch, so any branch name works.
+[Commands](#commands) lists every command.
 
 **Update:** run the step 1 command again; with no host named it updates the
 hosts makina is already installed for. **Remove:** run the script with
@@ -94,7 +95,7 @@ hosts makina is already installed for. **Remove:** run the script with
 
 | command | what it does |
 | --- | --- |
-| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold` and reports the committed paths; reruns with no new files create no commit and report `nothing new to commit`. If that commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. Requires a configured Git identity. |
+| `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. makina names no branch of yours. A new or unborn repository keeps the branch Git gives it (`init.defaultBranch`) and gets an empty `chore: initial commit` on it; an existing repository is initialized on the branch it is on, so a detached HEAD is refused. Existing history and unrelated staged files are preserved. That branch becomes the base branch: unless it is `develop` (the default), `/makina-init` saves it as `base_branch` in `.makina/factory.toml` and says so. When `factory.toml` already sets `base_branch`, the checkout must be on that branch, or init refuses and names it. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold` and reports the committed paths; reruns with no new files create no commit and report `nothing new to commit`. If that commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. Requires a configured Git identity. |
 | `/makina-plan <objective>` | **On Claude Code** it admits one prompt to this chat that restates the goal, resolving every reference such as "option 2" or "that" from the conversation, and prints one start line; the chat's `plan` call with `action=direct` and the restated goal then starts a structured discovery, which proposes the plans, its open decisions are asked one by one in dialogs, each with its header chip and the recommended option listed first and marked `(Recommended)`, nothing is authored until they are answered, and a dismissed dialog (or a non-interactive session, where no dialog can be asked) ends the planning with a summary listing the unanswered decisions, never a guessed answer; a malformed proposal or revision gets exactly one format correction in its own session, and a reply still malformed fails the planning with the parse error; the ready planning branch is reported as a summary. A planning that fails or stops after its branch exists keeps the unreviewed batch, as on OpenCode, and its summary names the branch, checkout, record and reserved plans, then the `/makina-repair planning:<branch-slug>/<NNNN-slug>` that continues it and the Git commands that discard it; a later `/makina-plan` is told such a batch covers no goal, so the same objective is planned beside it under the next free numbers and a suffixed branch. The main chat can still call the `plan` tool (`mcp__plugin_makina_makina__plan`). **On OpenCode** it records the request and planning role in this chat, returning after admission; the main chat acknowledges, resolves every reference in the goal from this conversation, performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-approve <branch or N>` | On Claude Code it runs in this session without a model turn: a bare or targeted `/makina-approve` in an interactive session asks in a dialog first (its `Approve it ✓` choice or Cancel; only the picked confirm choice approves, so typed text never does, and cancelling admits nothing), and otherwise it only names the batch it would land and approves with `--yes`. Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, approves every pending (unapproved) planning batch, one after another in dependency order (a batch whose plan depends on another pending batch lands after it), since approved branches stay listed after approval; each batch is validated exactly as an explicit approval. The run stops at the first batch that is refused after an earlier one landed, reporting that batch and leaving it and every later batch unapproved; a refusal of the first batch fails the command as an explicit approval would. When none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The approval runs as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when it settles, and `/makina-stop` or a plugin unload cancels it before anything lands. |
 | `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval; a planning batch without an independent review yet shows a `· unreviewed` suffix, and no approval command, until a repair reviews it (`/makina-repair planning:<branch-slug>/<plan>`); a plan whose `depends_on` dependencies are not yet complete shows a `· blocked` suffix, a `Blocked:` line on its detail page, and is refused on `i` with each blocker named, exactly as a run's admission judges it. A plan delivered as a pull or merge request shows `in review` with `Awaiting the merge of <url>` until the request is merged: its run is not live, failed or complete, so nothing repairs, resumes or stops it, its dependents stay blocked, and `i` only says `in review: awaiting the merge of <url>`. In the dashboard, `i` runs or resumes the selected plan, `s` stops its live run after a confirmation, and `t` retries the selected failed task after a `Retry it ✓` confirmation: a live run takes the task back at once, and with no run live the run resumes through `/makina-implement`, which retries every failed task. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs, pressing a running task's card opens its role's agent in the main view, a plan row's `start`, `resume` or `stop` button runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` after a confirmation dialog, a `blocked` button says which dependencies keep its plan from starting, and a failed task's `retry` button runs `/makina-retry-task <plan> <task>` after its `Retry it ✓` dialog; where no pane is drawn, it prints the text summary below. |
@@ -1142,7 +1143,7 @@ other settings):
 
 ```jsonc
 {
-  "plugins": ["/home/you/Workspace/makina/opencode-makina/packages/opencode"]
+  "plugins": ["/home/you/Workspace/makina/packages/opencode"]
 }
 ```
 
@@ -1152,11 +1153,11 @@ Alternatively, add a loader directory under `~/.config/opencode/plugins/`:
 mkdir -p ~/.config/opencode/plugins/makina
 cat > ~/.config/opencode/plugins/makina/index.ts <<'EOF'
 // Server entry: factory + tools + commands.
-export { default } from "file:///home/you/Workspace/makina/opencode-makina/packages/opencode/index.ts"
+export { default } from "file:///home/you/Workspace/makina/packages/opencode/index.ts"
 EOF
 cat > ~/.config/opencode/plugins/makina/tui.ts <<'EOF'
 // TUI entry: /makina-config, the /makina dashboard, /makina-stop, role model pickers and progress footer.
-export { default } from "file:///home/you/Workspace/makina/opencode-makina/packages/opencode/tui.ts"
+export { default } from "file:///home/you/Workspace/makina/packages/opencode/tui.ts"
 EOF
 ```
 
@@ -1240,8 +1241,8 @@ any other plugin folders you keep in the list yourself):
 
 ```sh
 claude --settings '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' \
-  --plugin-dir /home/you/Workspace/makina/opencode-makina \
-  --plugin-dir /home/you/Workspace/makina/opencode-makina/packages/claude-guard
+  --plugin-dir /home/you/Workspace/makina \
+  --plugin-dir /home/you/Workspace/makina/packages/claude-guard
 ```
 
 The plugin's folder is the checkout root: its `.claude-plugin/plugin.json` names
@@ -1535,7 +1536,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 
 | key | default | notes |
 | --- | --- | --- |
-| `base_branch` | `"develop"` | fork source and land target |
+| `base_branch` | `"develop"` | fork source and land target; `/makina-init` saves the branch it ran on here when that is not `develop` |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
 | `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" below) |
 | `gate_slots` | `2` | gate executions allowed to run at the same time in the whole process; the gates of parallel tasks and integrations queue for the free slots instead of all running at once |
@@ -1952,7 +1953,7 @@ and Git's shared objects and refs. A repair architect in your main working tree
 is the one exception to the Git rule: its shell may commit and update refs, which
 it needs to land a repair, while its file tools never write Git's own directory.
 This keeps a role from, for example, copying
-amended plan records into your `develop` checkout, which would make the next
+amended plan records into your base-branch checkout, which would make the next
 `/makina-implement` refuse a dirty tree. The main chat and your own shells are
 never confined.
 
