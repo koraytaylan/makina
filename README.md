@@ -1,7 +1,8 @@
-# opencode-makina
+# makina
 
-A plugin for [OpenCode](https://opencode.ai/v2/) that implements Makina's
-plan pipeline in the host, not the prompt: `/makina-plan` makes the invoking
+A plugin for [Claude Code](https://claude.com/claude-code) and
+[OpenCode](https://opencode.ai/v2/) that implements Makina's plan pipeline in
+the host, not the prompt: `/makina-plan` makes the invoking
 chat the planning orchestrator, which performs preflight itself and commissions
 a discovery architect to propose one or more plans; meaningful choices return
 to the user, otherwise authoring proceeds automatically.
@@ -27,6 +28,67 @@ model, never its work turns). No model coordinates the stages.
 The same core also runs as a Claude Code plugin, the second host, with the same
 stage drive. Its install, commands and limits are in
 [Claude Code plugin](#claude-code-plugin).
+
+## Quick start
+
+**Before you install**, have these:
+
+- macOS, Linux, or Windows through WSL 2 (native Windows is refused).
+- [Bun](https://bun.sh) 1.4.5 or later, Git 2.39 or later, `curl` and `tar`.
+- Claude Code, OpenCode, or both. Installing for Claude Code also needs the
+  `claude` program on your `PATH`.
+
+**1. Install.** makina is installed by a script that downloads a GitHub
+release; there is no npm package. No stable release exists yet, only
+pre-releases of the `develop` branch, so ask for the newest of those:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/koraytaylan/makina/develop/install.sh |
+  MAKINA_VERSION=develop sh
+```
+
+It asks which host to install for: `claude`, `opencode` or `all`. To skip the
+question, or when there is no terminal (a script, CI), name the host:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/koraytaylan/makina/develop/install.sh |
+  MAKINA_VERSION=develop sh -s -- install claude    # or opencode, or all
+```
+
+Only the hosts you name change; the other host's settings stay as they are.
+Once a stable release is published, drop `MAKINA_VERSION=develop` and use
+`https://github.com/koraytaylan/makina/releases/latest/download/install.sh`
+instead.
+
+**2. Restart your host.** Start a new Claude Code session or restart OpenCode.
+A session that was already running keeps the makina it started with.
+
+**3. Check it.** Run the same script with `doctor`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/koraytaylan/makina/develop/install.sh |
+  MAKINA_VERSION=develop sh -s -- doctor
+```
+
+Each line is marked `ok`, `note` or `fix`; fix every `fix` line (it says what
+is wrong and what to do).
+
+**4. Use it in a repository.** Open your host in a Git repository and run:
+
+```text
+/makina-init                       # once per repository: plan scaffold, committed on `develop`
+/makina-plan <what you want built> # plan it; you answer only the choices that matter
+/makina-approve <branch or N>     # approve the reviewed plans (a bare /makina-approve works on Claude Code)
+/makina-implement                  # build them, task by task, each one reviewed
+```
+
+`/makina-init` needs a configured Git identity, and an existing repository
+must already be on `develop`. [Commands](#commands) lists every command.
+
+**Update:** run the step 1 command again; with no host named it updates the
+hosts makina is already installed for. **Remove:** run the script with
+`sh -s -- uninstall`. Everything the installer does is described under
+[Install](#install).
 
 ## Commands
 
@@ -994,8 +1056,9 @@ command installs it, and the same command later updates it:
 curl -fsSL https://github.com/koraytaylan/makina/releases/latest/download/install.sh | sh
 ```
 
-No version has been released yet, so `latest` has nothing to download until the
-first one is; install from a checkout (below) or take a pre-release.
+Only pre-releases exist so far, and `latest` never names a pre-release, so it
+has nothing to download until the first stable release: use
+`MAKINA_VERSION=develop` (below), or install from a checkout (also below).
 
 The first time, it asks which host to install for: `claude`, `opencode` or
 `all`. Run again, it updates the hosts makina is already installed for without
