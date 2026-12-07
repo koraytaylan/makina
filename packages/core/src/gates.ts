@@ -173,10 +173,7 @@ async function preparedGate(
   if (setupFailure) {
     return { ...setupFailure, preparation: true }
   }
-  let resultProof: typeof proof | (typeof proof & { precomputedDigest: string }) = proof
-  if (!(preparationRan || lookup.digest === undefined)) {
-    resultProof = { ...proof, precomputedDigest: lookup.digest }
-  }
+  const resultProof = keyedProof(proof, lookup, preparationRan)
   // A preparation command ran after the sweep announced the gate, so the gate is announced again.
   if (preparationRan) {
     await reporter.announce("gate", gate.name, gate.command)
@@ -185,9 +182,9 @@ async function preparedGate(
   const result = await verifiedGate(
     gate,
     worktree,
-    () => {
+    (checkout) => {
       if (rejectCheckoutChanges) {
-        return checkedGate(gate, worktree, log, gateOptions)
+        return checkedGate(gate, worktree, log, { ...gateOptions, proof: checkout })
       }
       return runGate(gate, worktree, log, gateOptions)
     },
@@ -197,6 +194,21 @@ async function preparedGate(
     return { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
   }
   return result
+}
+
+/**
+ * The proof options of a gate's verified run: the lookup's digest and checkout snapshot when no
+ * preparation ran since it, so nothing changed the checkout they were read from.
+ */
+function keyedProof<Proof extends object>(
+  proof: Proof,
+  lookup: { digest?: string; snapshot?: string },
+  preparationRan: boolean,
+): Proof & { precomputedDigest?: string; precomputedSnapshot?: string } {
+  if (preparationRan || lookup.digest === undefined) {
+    return proof
+  }
+  return { ...proof, precomputedDigest: lookup.digest, precomputedSnapshot: lookup.snapshot }
 }
 
 /** The progress reporter of one gate position, as {@link sweepReporter} builds it. */

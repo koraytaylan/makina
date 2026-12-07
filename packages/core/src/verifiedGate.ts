@@ -3,7 +3,13 @@ import { errorMessage } from "./errorMessage.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import type { GateResult } from "./gateResult.ts"
 import { acceptableKeys, cachedProof, proofKey, reusedProof, storeProof } from "./proofCache.ts"
-import { proofDigest } from "./proofDigest.ts"
+import {
+  type CheckoutProofRead,
+  checkoutProofRead,
+  type ProofRead,
+  proofDigest,
+  proofRead,
+} from "./proofDigest.ts"
 import type { Gate } from "./types.ts"
 import { verificationRegistry } from "./verificationRegistry.ts"
 
@@ -20,11 +26,32 @@ interface ProofOptions {
 /**
  * Options for {@link verifiedGate}. `precomputedDigest` is the input digest a
  * caller computed with {@link reusableProof} when nothing has executed in the
- * checkout since; it replaces only the first cache lookup, while every later
- * lookup and the post-execution change check recompute the digest.
+ * checkout since, and `precomputedSnapshot` the checkout snapshot of that read; they
+ * replace only the first cache lookup and the snapshot that execution is first given,
+ * while every later lookup and the post-execution change check read the checkout again.
  */
 interface VerifiedGateOptions extends ProofOptions {
   precomputedDigest?: string
+  precomputedSnapshot?: string
+}
+
+/**
+ * What a gate's execution is given of its checkout: the snapshot (checkoutSnapshot.ts) of
+ * the read its proof key was just taken from, when the gate keys on its checkout and nothing
+ * ran since, and a reader that keys the checkout exactly as this proof does.
+ */
+interface ProofCheckout {
+  readonly before?: string
+  readonly read: () => Promise<CheckoutProofRead>
+}
+
+/**
+ * A gate's execution, with the read of its checkout that {@link ProofCheckout.read} took
+ * after its command ended, if it took one: the post-execution change check of a gate
+ * without declared inputs then keys that read rather than reading the checkout again.
+ */
+interface VerifiedExecution extends GateExecution {
+  readonly after?: CheckoutProofRead
 }
 
 /** Why a proof cannot accept a checkout whose declared inputs changed while its gate ran. */
@@ -34,8 +61,10 @@ const INPUTS_CHANGED_MESSAGE =
 /** A {@link reusableProof} lookup: the reusable proof, if any, and the digest it was keyed by. */
 interface ProofLookup {
   proof?: GateResult
-  /** Absent when the gate declares no inputs or its inputs could not be keyed yet. */
+  /** Absent when the inputs could not be keyed yet. */
   digest?: string
+  /** The checkout snapshot of the read the digest was taken from, when the gate keys on its checkout. */
+  snapshot?: string
 }
 
 /**
@@ -55,18 +84,19 @@ async function reusableProof(
 ): Promise<ProofLookup> {
   const { signal, checked = false } = options
   signal?.throwIfAborted()
-  let digest: string
+  let read: ProofRead
   try {
-    digest = await proofDigest(gate, directory, signal)
+    read = await proofRead(gate, directory, signal)
   } catch {
     signal?.throwIfAborted()
     return {}
   }
+  const { digest, snapshot } = read
   const cached = await cachedProof(acceptableKeys(digest, checked))
   if (cached) {
     return { proof: reusedProof(cached), digest }
   }
-  return { digest }
+  return { digest, snapshot }
 }
 
 /**
@@ -89,15 +119,19 @@ async function reusableProof(
 async function verifiedGate(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateExecution>,
+  execute: (checkout: ProofCheckout) => Promise<VerifiedExecution>,
   options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
-  const { precomputedDigest, ...proof } = options
+  const { precomputedDigest, precomputedSnapshot, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
-  let digest: string
+  const read = () => checkoutProofRead(gate, directory)
+  let keyed: ProofRead
   try {
-    digest = precomputedDigest ?? (await proofDigest(gate, directory, signal))
+    keyed = await proofReadOnce(gate, directory, signal, {
+      digest: precomputedDigest,
+      snapshot: precomputedSnapshot,
+    })
   } catch (error) {
     if (signal?.aborted) {
       throw error
@@ -106,8 +140,9 @@ async function verifiedGate(
       return unkeyableInputs(error)
     }
     // Undeclared inputs key on the checkout itself; one it cannot snapshot simply executes.
-    return (await execute()).result
+    return (await execute({ read })).result
   }
+  const { digest, snapshot: before } = keyed
   signal?.throwIfAborted()
   const cached = await cachedProof(acceptableKeys(digest, checked))
   if (cached) {
@@ -129,7 +164,12 @@ async function verifiedGate(
     await settledProof(otherMode, signal)
     return verifiedGate(gate, directory, execute, proof)
   }
-  const running = executeVerified(gate, directory, execute, { digest, key, signal })
+  // Nothing waited since the digest's read, so execution may take its snapshot as the checkout before it.
+  const running = executeVerified(gate, directory, () => execute({ before, read }), {
+    digest,
+    key,
+    signal,
+  })
   state.pending.set(key, running)
   try {
     return await running
@@ -139,6 +179,19 @@ async function verifiedGate(
       state.pending.delete(key)
     }
   }
+}
+
+/** The caller's precomputed read when it has one, else a fresh {@link proofRead}. */
+async function proofReadOnce(
+  gate: Gate,
+  directory: string,
+  signal: AbortSignal | undefined,
+  precomputed: { digest?: string; snapshot?: string },
+): Promise<ProofRead> {
+  if (precomputed.digest === undefined) {
+    return await proofRead(gate, directory, signal)
+  }
+  return { digest: precomputed.digest, snapshot: precomputed.snapshot }
 }
 
 /**
@@ -163,7 +216,7 @@ function unkeyableInputs(error: unknown): GateResult {
 async function executeVerified(
   gate: Gate,
   directory: string,
-  execute: () => Promise<GateExecution>,
+  execute: () => Promise<VerifiedExecution>,
   options: { digest: string; key: string; signal?: AbortSignal },
 ): Promise<GateResult> {
   const { digest, key, signal } = options
@@ -171,7 +224,7 @@ async function executeVerified(
   signal?.throwIfAborted()
   let change: string | undefined
   try {
-    if ((await proofDigest(gate, directory, signal)) !== digest) {
+    if ((await digestAfter(gate, directory, execution, signal)) !== digest) {
       change = INPUTS_CHANGED_MESSAGE
     }
   } catch (error) {
@@ -191,6 +244,22 @@ async function executeVerified(
     await storeProof(key, execution.result)
   }
   return execution.result
+}
+
+/**
+ * The proof digest of a checkout after its gate ran: the read the execution took after its
+ * command ended when the gate keys on its checkout, else a fresh digest.
+ */
+function digestAfter(
+  gate: Gate,
+  directory: string,
+  execution: VerifiedExecution,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!gate.inputs && execution.after !== undefined) {
+    return Promise.resolve(execution.after.digest)
+  }
+  return proofDigest(gate, directory, signal)
 }
 
 /**
@@ -260,4 +329,5 @@ async function waitForProof(
   }
 }
 
+export type { ProofCheckout, VerifiedExecution }
 export { reusableProof, verifiedGate }

@@ -1,7 +1,8 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
-import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
+import { failedExecution } from "./gateFingerprint.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
+import type { CheckoutProofRead } from "./proofDigest.ts"
 import {
   realOrListedPath,
   SHARED_CONTROL_CHANGE,
@@ -12,19 +13,36 @@ import {
   sharedHostScratchRoot,
 } from "./sharedGitState.ts"
 import type { Gate } from "./types.ts"
+import type { ProofCheckout, VerifiedExecution } from "./verifiedGate.ts"
 
-/** What a checked gate must leave untouched: its checkout and the shared Git control files. */
+/**
+ * What a checked gate must leave untouched: its checkout and the shared Git control files, and
+ * the proof's read of the checkout the snapshot came from, when the proof's reader took it.
+ */
 interface GateGuardState {
   checkout: string
   control: string
+  read?: CheckoutProofRead
 }
 
-async function gateGuardState(worktree: string): Promise<GateGuardState> {
-  const [checkout, control] = await Promise.all([
-    checkoutSnapshot(worktree),
-    sharedControlDigest(worktree),
-  ])
-  return { checkout, control }
+/** One snapshot of a checkout, through its proof's reader when there is one, so the proof can key the same read. */
+async function guardRead(
+  worktree: string,
+  proof: ProofCheckout | undefined,
+): Promise<{ snapshot: string; read?: CheckoutProofRead }> {
+  if (proof === undefined) {
+    return { snapshot: await checkoutSnapshot(worktree) }
+  }
+  const read = await proof.read()
+  return { snapshot: read.snapshot, read }
+}
+
+async function gateGuardState(
+  worktree: string,
+  snapshot: () => Promise<{ snapshot: string; read?: CheckoutProofRead }>,
+): Promise<GateGuardState> {
+  const [checkout, control] = await Promise.all([snapshot(), sharedControlDigest(worktree)])
+  return { checkout: checkout.snapshot, control, read: checkout.read }
 }
 
 /**
@@ -39,16 +57,28 @@ async function gateGuardState(worktree: string): Promise<GateGuardState> {
  * was clean before its gates ran.
  * Shared refs are deliberately not compared, because concurrent host work and the
  * user's own fetches or stashes legitimately move them while a gate runs.
+ *
+ * `options.proof`, the checkout its verified proof gives it (verifiedGate.ts), must read `worktree`
+ * itself: its snapshot of the moment the proof was keyed stands for the checkout before the
+ * command, and the read after the command goes back to the proof, which keys it rather than
+ * reading the checkout once more.
  */
 async function checkedGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  options: GateCommandOptions = {},
-): Promise<GateExecution> {
-  const before = await gateGuardState(worktree)
-  const run = await runGate(gate, worktree, log, options)
-  const after = await gateGuardState(worktree)
+  options: GateCommandOptions & { proof?: ProofCheckout } = {},
+): Promise<VerifiedExecution> {
+  const { proof, ...commandOptions } = options
+  const fresh = () => guardRead(worktree, proof)
+  const known = proof?.before
+  let first = fresh
+  if (known !== undefined) {
+    first = () => Promise.resolve({ snapshot: known })
+  }
+  const before = await gateGuardState(worktree, first)
+  const run = await runGate(gate, worktree, log, commandOptions)
+  const after = await gateGuardState(worktree, fresh)
   let choice: string[]
   if (after.checkout === before.checkout) {
     choice = []
@@ -65,10 +95,10 @@ async function checkedGate(
   }
   const violations = [...choice, ...choice2]
   if (violations.length === 0) {
-    return run
+    return { ...run, after: after.read }
   }
   log(`gate '${gate.name}': changed project files or Git state`)
-  return failedExecution(run, ...violations)
+  return { ...failedExecution(run, ...violations), after: after.read }
 }
 
 /** Describe a checkout change by gate name with a locale-independent status listing. */

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
-import { frameRepository } from "./checkoutSnapshot.ts"
+import { frameRepositorySnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -15,20 +15,43 @@ import type { Gate } from "./types.ts"
  * one, otherwise the checkout's complete content (HEAD plus every staged,
  * unstaged and untracked byte; ignored build output excluded).
  */
-function proofDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
-  if (gate.inputs) {
-    return inputDigest(gate, directory, signal)
-  }
-  return checkoutDigest(gate, directory)
+async function proofDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
+  return (await proofRead(gate, directory, signal)).digest
 }
 
-/** Digest the gate, its directory, the host environment and the checkout's complete content. */
-async function checkoutDigest(gate: Gate, directory: string): Promise<string> {
+/**
+ * A proof key's digest and, when the gate keys on its checkout, the checkout snapshot
+ * (checkoutSnapshot.ts) of that same read, which a checked gate's guard can take as its own.
+ */
+interface ProofRead {
+  readonly digest: string
+  readonly snapshot?: string
+}
+
+/** One read of a checkout, as the proof key of a gate without declared inputs and as its guard's snapshot. */
+interface CheckoutProofRead extends ProofRead {
+  readonly snapshot: string
+}
+
+/** The {@link proofDigest} of a gate, with the checkout snapshot of the same read when it keys on its checkout. */
+async function proofRead(gate: Gate, directory: string, signal?: AbortSignal): Promise<ProofRead> {
+  if (gate.inputs) {
+    return { digest: await inputDigest(gate, directory, signal) }
+  }
+  return await checkoutProofRead(gate, directory)
+}
+
+/**
+ * Digest the gate, its directory, the host environment and the checkout's complete content, and
+ * snapshot the checkout from the same read. The digest is the proof key of a gate without declared
+ * inputs, whatever inputs `gate` declares, so a caller keys only such a gate by it.
+ */
+async function checkoutProofRead(gate: Gate, directory: string): Promise<CheckoutProofRead> {
   const hash = createHash("sha256").update(
     JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
   )
-  await frameRepository(hash, directory)
-  return hash.digest("hex")
+  const snapshot = await frameRepositorySnapshot(hash, directory)
+  return { digest: hash.digest("hex"), snapshot }
 }
 
 /** The host environment in code-unit order, independent of the host locale. */
@@ -165,4 +188,5 @@ async function fileHash(
   }
 }
 
-export { proofDigest, sortedProcessEnvironment }
+export type { CheckoutProofRead, ProofRead }
+export { checkoutProofRead, proofDigest, proofRead, sortedProcessEnvironment }

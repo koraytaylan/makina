@@ -17,8 +17,11 @@ interface SnapshotEntry {
   digest?: string
 }
 
+/** What a record is fed into: a running hash, or several fed the same bytes at once. */
+type HashSink = Pick<Hash, "update">
+
 /** Feed one length-prefixed record so adjacent streams or files can never alias one another. */
-function frameRecord(hash: Hash, value: string | Uint8Array): void {
+function frameRecord(hash: HashSink, value: string | Uint8Array): void {
   let bytes: Uint8Array<ArrayBufferLike> | Buffer<ArrayBuffer>
   if (typeof value === "string") {
     bytes = Buffer.from(value)
@@ -129,5 +132,5 @@ async function hashRegularFile(
   }
 }
 
-export type { SnapshotEntry }
+export type { HashSink, SnapshotEntry }
 export { frameRecord, hashRegularFile, RegularFileMismatchError, snapshotEntry }

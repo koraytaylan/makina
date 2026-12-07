@@ -6,7 +6,7 @@ import { tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
-import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
+import { frameRecord, type HashSink, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
 
 /**
  * Porcelain diff invocation for snapshots: binary output with no colour,
@@ -76,11 +76,30 @@ async function checkoutSnapshot(directory: string): Promise<string> {
  * record and from each entry's kind.
  * @throws When the checkout has no HEAD commit or a nested repository is refused.
  */
-function frameRepository(hash: Hash, directory: string): Promise<void> {
+function frameRepository(hash: HashSink, directory: string): Promise<void> {
   return snapshotRepository(hash, directory, 0)
 }
 
-async function snapshotRepository(hash: Hash, directory: string, depth: number): Promise<void> {
+/**
+ * Feed `hash` exactly as {@link frameRepository} does and answer the {@link checkoutSnapshot} of that same read, so
+ * a proof key and a gate's checkout guard taken at one moment cost one read of the checkout.
+ * @throws As {@link frameRepository}.
+ */
+async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<string> {
+  const snapshot = createHash("sha256")
+  await frameRepository(
+    {
+      update: (data: string | NodeJS.ArrayBufferView) => {
+        snapshot.update(data)
+        return hash.update(data)
+      },
+    },
+    directory,
+  )
+  return snapshot.digest("hex")
+}
+
+async function snapshotRepository(hash: HashSink, directory: string, depth: number): Promise<void> {
   await frameSummarized(hash, directory, depth, await summaryRecords(directory))
 }
 
@@ -91,7 +110,7 @@ async function summaryRecords(directory: string): Promise<string[]> {
 
 /** Frame a repository from its status summary, reading only what the summary shows is there. */
 async function frameSummarized(
-  hash: Hash,
+  hash: HashSink,
   directory: string,
   depth: number,
   records: readonly string[],
@@ -135,7 +154,7 @@ function isStagedChange(record: string): boolean {
 }
 
 /** The records of a nested repository without commits: it still has an index and a tree to protect. */
-async function snapshotUnborn(hash: Hash, directory: string, depth: number): Promise<void> {
+async function snapshotUnborn(hash: HashSink, directory: string, depth: number): Promise<void> {
   const streams = await Promise.all(UNBORN_STREAMS.map((args) => gitOk(directory, args)))
   for (const output of ["unborn", ...streams]) {
     frameRecord(hash, output)
@@ -144,7 +163,7 @@ async function snapshotUnborn(hash: Hash, directory: string, depth: number): Pro
 }
 
 /** Frame a repository's untracked entries, a nested repository's records following its own entry's. */
-function frameRepositoryUntracked(hash: Hash, directory: string, depth: number): Promise<void> {
+function frameRepositoryUntracked(hash: HashSink, directory: string, depth: number): Promise<void> {
   return frameUntrackedEntries(hash, directory, async (path, entry) => {
     if (entry.kind === "directory") {
       await snapshotNested(hash, join(directory, path), depth + 1)
@@ -191,7 +210,7 @@ type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<voi
  * refuse it, which aborts the fingerprint.
  */
 async function frameUntrackedEntries(
-  hash: Hash,
+  hash: HashSink,
   directory: string,
   visit: UntrackedEntryVisitor,
 ): Promise<void> {
@@ -210,7 +229,7 @@ async function frameUntrackedEntries(
 }
 
 /** Git lists an untracked nested repository as `dir/`; fold in its full state, not just its name. */
-async function snapshotNested(hash: Hash, directory: string, depth: number): Promise<void> {
+async function snapshotNested(hash: HashSink, directory: string, depth: number): Promise<void> {
   if (depth > MAX_NESTED_REPOSITORY_DEPTH) {
     throw new Error(`untracked repositories nest deeper than ${MAX_NESTED_REPOSITORY_DEPTH} levels`)
   }
@@ -242,10 +261,12 @@ async function checkoutState(worktree: string): Promise<CheckoutState> {
   const records = await summaryRecords(worktree)
   const hash = createHash("sha256")
   await frameSummarized(hash, worktree, 0, records)
+  // A summary with no change at all is clean by every rule statusClean applies, which only ever leaves changes out.
+  const changed = records.some((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
   return {
     head: summaryHeader(records, SUMMARY_HEAD_PREFIX),
     branch: summaryHeader(records, SUMMARY_BRANCH_PREFIX).replace(SUMMARY_DETACHED, ""),
-    clean: await statusClean(worktree),
+    clean: !changed || (await statusClean(worktree)),
     snapshot: hash.digest("hex"),
   }
 }
@@ -314,6 +335,7 @@ export {
   DIRTY_STREAMS,
   forceRestore,
   frameRepository,
+  frameRepositorySnapshot,
   frameUntrackedEntries,
   restoreCheckout,
   SNAPSHOT_DIFF,

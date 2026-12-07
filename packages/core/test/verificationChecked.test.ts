@@ -1,10 +1,18 @@
 import { expect, test } from "bun:test"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
+import { withJournal } from "../src/journal.ts"
 import { noop } from "../src/noop.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
-import { execution, fixture, gitFixture, SHORT_PROOF_TIMEOUT_MS } from "./verificationFixtures.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
+import {
+  checkoutFixture,
+  execution,
+  fixture,
+  gitFixture,
+  SHORT_PROOF_TIMEOUT_MS,
+} from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
 
@@ -17,6 +25,23 @@ test("an unchecked proof never satisfies a checked sweep of the same inputs", as
   expect(strict?.reused).toBeUndefined()
   expect(strict?.passed).toBe(false)
   expect(strict?.output).toContain("gate 'rewrite' changed project files or Git state")
+})
+
+test("a checked gate keyed on its checkout reads the checkout once before its command and once after", async () => {
+  const h = await checkoutFixture(scratch)
+  const journal = await testJournal()
+  try {
+    const [result] = await withJournal(journal, () =>
+      runGates([h.gate], h.root, noop, { rejectCheckoutChanges: true }),
+    )
+    expect(result).toMatchObject({ passed: true })
+    const commands = await journalOfType(journal.directory, "git")
+    const summaries = commands.filter((entry) => String(entry.args).includes("--porcelain=v2"))
+    // The proof key and the guard share each read: the key before the command, the change check after it.
+    expect(summaries).toHaveLength(2)
+  } finally {
+    await h.cleanup()
+  }
 })
 
 test("a checked proof satisfies later checked and unchecked requests", async () => {
