@@ -27,50 +27,6 @@ const NAMES_THE_TOOL = /makina/iu
 registerFactoryE2eHooks()
 
 test(
-  "an accepted feedback round pushes its reviewed and gated answer, comments once, and rests in review",
-  async () => {
-    const h = await feedbackHarness("feedback-accepted")
-    try {
-      await h.runWithToken()
-      const delivered = await branchHead(h.root, FEEDBACK_BRANCH)
-      h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
-      const report = await h.runWithToken()
-      const answered = await branchHead(h.root, FEEDBACK_BRANCH)
-      const saved = await h.saved()
-      expect(report, h.logs.join("\n")).toBe(
-        `delivered: plan ${FEEDBACK_SLUG} — pull request ${saved?.delivery?.url} updated by feedback round 1 of 5: ${shortOid(answered)} pushed to ${FEEDBACK_BRANCH} after an independent review and the final plan gates passed; it lands on main when the request is merged`,
-      )
-      expect(answered).not.toBe(delivered)
-      expect(await remoteHead(h)).toBe(answered)
-      expect(await onPlanBranch(h, ANSWER_FILE)).toBe("answer 1\n")
-      expect((await planSubjects(h))[0]).toBe(
-        "fix: answer the review feedback of feedback round 1 of 5",
-      )
-      // The run rests in review again, so the checkout the round attached is gone.
-      expect(await checkoutPresent(h)).toBe(false)
-      // The feedback reached the architect as quoted data; the reviewer judged the answer's diff.
-      expect(h.roles.architects[0]).toContain("Rename it")
-      expect(h.roles.architects[0]).toContain("BEGIN REVIEW FEEDBACK")
-      expect(h.roles.reviewers[0]).toContain(`+++ b/${ANSWER_FILE}`)
-      expect(saved?.phase).toBe("review")
-      expect(saved?.delivery).toMatchObject({ head: answered, rounds: 1 })
-      expect(saved?.delivery?.feedbackCursor).toBeString()
-      expect(saved?.delivery?.round).toBeUndefined()
-      expect(h.postedComments()).toEqual([expect.stringContaining("feedback round 1 of 5")])
-      expect(h.postedComments()[0]).toContain("@ana (1 note)")
-      expect(h.postedComments()[0]).not.toContain("Rename it")
-      // The comment is the text alone: nothing in it, shown or hidden, names the tool or marks it.
-      expect(h.postedComments()[0]).not.toMatch(NAMES_THE_TOOL)
-      expect(h.postedComments()[0]).not.toContain("<!--")
-      expect(saved?.delivery?.posted).toEqual([`comment:${h.github.comments(1)[0]?.id}`])
-    } finally {
-      await h.github.stop()
-    }
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
   "answered feedback is not answered again, a later review starts the next round, and no token or remote URL is written anywhere",
   async () => {
     const h = await feedbackHarness("feedback-second-round")
@@ -175,14 +131,42 @@ test(
 )
 
 test(
-  "the whole pipeline: implement, deliver, changes requested, a round, the request merged, the plan landed",
+  "the whole pipeline: implement, deliver, changes requested, a round, the request merged, the plan landed; the accepted round pushes its reviewed and gated answer, comments once, and rests in review",
   async () => {
     const h = await feedbackHarness("feedback-pipeline")
     try {
       await h.runWithToken()
+      const delivered = await branchHead(h.root, FEEDBACK_BRANCH)
       h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
-      await h.runWithToken()
+      const roundReport = await h.runWithToken()
       const answered = await branchHead(h.root, FEEDBACK_BRANCH)
+      const saved = await h.saved()
+      expect(roundReport, h.logs.join("\n")).toBe(
+        `delivered: plan ${FEEDBACK_SLUG} — pull request ${saved?.delivery?.url} updated by feedback round 1 of 5: ${shortOid(answered)} pushed to ${FEEDBACK_BRANCH} after an independent review and the final plan gates passed; it lands on main when the request is merged`,
+      )
+      expect(answered).not.toBe(delivered)
+      expect(await remoteHead(h)).toBe(answered)
+      expect(await onPlanBranch(h, ANSWER_FILE)).toBe("answer 1\n")
+      expect((await planSubjects(h))[0]).toBe(
+        "fix: answer the review feedback of feedback round 1 of 5",
+      )
+      // The run rests in review again, so the checkout the round attached is gone.
+      expect(await checkoutPresent(h)).toBe(false)
+      // The feedback reached the architect as quoted data; the reviewer judged the answer's diff.
+      expect(h.roles.architects[0]).toContain("Rename it")
+      expect(h.roles.architects[0]).toContain("BEGIN REVIEW FEEDBACK")
+      expect(h.roles.reviewers[0]).toContain(`+++ b/${ANSWER_FILE}`)
+      expect(saved?.phase).toBe("review")
+      expect(saved?.delivery).toMatchObject({ head: answered, rounds: 1 })
+      expect(saved?.delivery?.feedbackCursor).toBeString()
+      expect(saved?.delivery?.round).toBeUndefined()
+      expect(h.postedComments()).toEqual([expect.stringContaining("feedback round 1 of 5")])
+      expect(h.postedComments()[0]).toContain("@ana (1 note)")
+      expect(h.postedComments()[0]).not.toContain("Rename it")
+      // The comment is the text alone: nothing in it, shown or hidden, names the tool or marks it.
+      expect(h.postedComments()[0]).not.toMatch(NAMES_THE_TOOL)
+      expect(h.postedComments()[0]).not.toContain("<!--")
+      expect(saved?.delivery?.posted).toEqual([`comment:${h.github.comments(1)[0]?.id}`])
       h.github.submitReview(1, { author: REVIEWER, state: "APPROVED", body: "Thanks" })
       expect(await h.runWithToken()).toStartWith("nothing to run:")
       const merged = await mergeOnForge(await requestFixture(h, answered), "merge")

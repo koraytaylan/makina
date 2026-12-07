@@ -8,6 +8,7 @@ import {
   INVALID_REPORT,
   planBlockerReport,
 } from "@makina/core/test/developerReport.ts"
+import { consultations } from "./factoryE2eConsultation.ts"
 import type { Script } from "./factoryE2eFakeSession.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
@@ -26,13 +27,39 @@ const INVOKING_CHAT = "fake-parent"
 const RETIRED_MODEL = "test/orchestrator-model"
 /** The stages no role works, which the stage tests here leave out; the card tests pin them. */
 const SCRIPTED_STAGES: ReadonlySet<string> = new Set(["queued", "setup", "teardown"])
+const SETUP_STEPS = [
+  "ownership",
+  "checkpoint",
+  "worktree",
+  "baseline",
+  "dependencies",
+  "claim",
+  "contract",
+  "instructions",
+]
+/** A plain accepting task's reports other than its gate commands' notes: `[stage, note]`, in order. */
+const CARD_ORDER = [
+  ["queued", undefined],
+  ...SETUP_STEPS.map((step) => ["setup", step]),
+  ["develop", undefined],
+  ["gate", undefined],
+  ["review", "round 1"],
+  ["land", undefined],
+  ["teardown", undefined],
+  ["done", undefined],
+]
 
-/** A harness run that collects its stage reports. */
-async function hostDriven(name: string, script: Script, configText?: string) {
+/** A harness run that collects its stage reports; a `throwing` listener throws after recording each. */
+async function hostDriven(name: string, script: Script, configText?: string, throwing = false) {
   const events: TaskStageEvent[] = []
   const h = await harness(name, "true", script, {
     configText,
-    onTaskStage: (event) => events.push(event),
+    onTaskStage: (event) => {
+      events.push(event)
+      if (throwing) {
+        throw new Error("board unavailable")
+      }
+    },
   })
   const stagesOf = (task: string) =>
     events
@@ -43,13 +70,32 @@ async function hostDriven(name: string, script: Script, configText?: string) {
   return { h, events, stagesOf, taskState, milestones }
 }
 
+/** One task's reports as its card reads them: gate command notes, the rest in order, and the stages that name a model. */
+function cardReports(events: readonly TaskStageEvent[], task: string) {
+  const ofTask = events.filter((event) => event.task === task)
+  const isGateNote = (event: TaskStageEvent) => event.stage === "gate" && event.note !== undefined
+  return {
+    gateNotes: ofTask.filter(isGateNote).map((event) => event.note),
+    entries: ofTask.filter((event) => !isGateNote(event)).map((event) => [event.stage, event.note]),
+    modelStages: ofTask.filter((event) => event.model !== undefined).map((event) => event.stage),
+  }
+}
+
 test(
-  "a run lands every task through the host's stages, every role parented on the invoking chat",
+  "a run lands every task through the host's stages, every role parented on the invoking chat; a task reports queued, each setup step, its stages, teardown and its outcome, in order; a developer that completes its packet is never consulted; and a stage listener that throws is logged and never changes the task",
   async () => {
-    const run = await hostDriven("host-stages", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
+    const run = await hostDriven(
+      "host-stages",
+      {
+        develop: DEVELOP,
+        architect: () => {
+          throw new Error("no failure, no consultation")
+        },
+        review: ACCEPT,
+      },
+      undefined,
+      true,
+    )
     const { h } = run
     expect(await h.run()).toStartWith("completed:")
     const titles = h.api.created.map((entry) => String(entry.title))
@@ -74,6 +120,19 @@ test(
     const [models] = milestones.filter((text) => text.startsWith("Models: "))
     expect(models).toStartWith("Models: developer ")
     expect(models).not.toContain(RETIRED_MODEL)
+    const cards = cardReports(run.events, FIRST_TASK)
+    // Gate commands add their own notes under the gate stage.
+    expect(cards.gateNotes).toEqual(
+      expect.arrayContaining(["unit: git diff --check", "whitespace: git diff --check"]),
+    )
+    expect(cards.entries).toEqual(CARD_ORDER)
+    expect(cards.modelStages).toEqual(["develop", "review"])
+    expect(consultations(h)).toHaveLength(0)
+    expect(
+      h.logs.some((line) =>
+        line.endsWith(`task ${FIRST_TASK}: the develop stage report failed: board unavailable`),
+      ),
+    ).toBe(true)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -228,29 +287,6 @@ test(
     expect(await run.h.run()).toStartWith("completed:")
     expect(run.stagesOf(FIRST_TASK).slice(0, 2)).toEqual(["develop", "architect"])
     expect((await run.taskState())?.architectTakenOver).toBe(true)
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a stage listener that throws is logged and never changes the task",
-  async () => {
-    const h = await harness(
-      "host-stages-listener",
-      "true",
-      { develop: DEVELOP, review: ACCEPT },
-      {
-        onTaskStage: () => {
-          throw new Error("board unavailable")
-        },
-      },
-    )
-    expect(await h.run()).toStartWith("completed:")
-    expect(
-      h.logs.some((line) =>
-        line.endsWith(`task ${FIRST_TASK}: the develop stage report failed: board unavailable`),
-      ),
-    ).toBe(true)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

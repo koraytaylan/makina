@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
@@ -15,53 +15,11 @@ import {
   ACCEPT,
   architectCatalogLine,
   checkoutOf,
-  DEVELOP,
   devWork,
   verdictReply,
 } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
-
-test("parallel task workers serialize shared Git worktree registration", async () => {
-  const h = await harness(
-    "serialized-worktrees",
-    "true",
-    { develop: DEVELOP, review: ACCEPT },
-    { independent: true },
-  )
-  h.config.concurrency = 2
-  const gitModule = await import("@makina/core/git.ts")
-  const original = gitModule.gitOk
-  let active = 0
-  let peak = 0
-  let registrations = 0
-  // Forward every argument: commits stream their message through the options' stdin input.
-  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
-    if (
-      cwd !== h.root ||
-      args[0] !== "worktree" ||
-      args[1] !== "add" ||
-      !args.some((arg) => arg.startsWith("makina/"))
-    ) {
-      return original(cwd, args, options)
-    }
-    registrations += 1
-    active += 1
-    peak = Math.max(peak, active)
-    try {
-      return await original(cwd, args, options)
-    } finally {
-      active -= 1
-    }
-  })
-  try {
-    expect(await h.run()).toStartWith("completed:")
-    expect(registrations).toBe(2)
-    expect(peak).toBe(1)
-  } finally {
-    stub.mockRestore()
-  }
-})
 
 test("parallel conflicts are replayed and staged by the host without losing task records", async () => {
   const h = await harness(

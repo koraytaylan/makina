@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { failedReport, planBlockerReport } from "@makina/core/test/developerReport.ts"
 import {
   BLOCKED,
@@ -10,6 +11,7 @@ import {
   DIRECTION,
   savedTask,
   sessionsTitled,
+  TASK,
   TASK_FILE,
   VIABLE,
 } from "./factoryE2eConsultation.ts"
@@ -20,27 +22,43 @@ import { ACCEPT, checkoutOf, devWork } from "./factoryE2eScripts.ts"
 registerFactoryE2eHooks()
 
 test(
-  "a developer's FAILED report is put to one architect consultation, and a viable path returns the task to a fresh developer with its direction",
+  "a developer's FAILED report is put to one architect consultation, and a viable path returns the task to a fresh developer with its direction, under the host's stage drive",
   async () => {
-    const h = await harness("consult-viable", "true", {
-      develop: ({ task: file, ordinal, prompt }) => {
-        if (file !== TASK_FILE) {
+    const events: TaskStageEvent[] = []
+    const h = await harness(
+      "consult-viable",
+      "true",
+      {
+        develop: ({ task: file, ordinal, prompt }) => {
+          if (file !== TASK_FILE) {
+            return devWork(prompt)
+          }
+          if (ordinal === 1) {
+            return failedReport(
+              "The accumulator cannot hold the input",
+              ["Wrote one"],
+              ["overflow"],
+            )
+          }
+          expect(prompt).toContain("Architect consultation:")
+          expect(prompt).toContain(`Viable developer path: ${DIRECTION}`)
           return devWork(prompt)
-        }
-        if (ordinal === 1) {
-          return failedReport("The accumulator cannot hold the input", ["Wrote one"], ["overflow"])
-        }
-        expect(prompt).toContain("Architect consultation:")
-        expect(prompt).toContain(`Viable developer path: ${DIRECTION}`)
-        return devWork(prompt)
+        },
+        architect: () => VIABLE,
+        takeover: () => {
+          throw new Error("a viable consultation must not reach the architect takeover")
+        },
+        review: ACCEPT,
       },
-      architect: () => VIABLE,
-      takeover: () => {
-        throw new Error("a viable consultation must not reach the architect takeover")
-      },
-      review: ACCEPT,
-    })
+      { onTaskStage: (event) => events.push(event) },
+    )
     expect(await h.run()).toStartWith("completed:")
+    const stages = events.filter((event) => event.task === TASK).map((event) => event.stage)
+    expect(stages).not.toContain("architect")
+    expect(stages.filter((stage) => stage === "develop").length).toBeGreaterThan(1)
+    expect(h.api.prompts.some((text) => text.includes(`Viable developer path: ${DIRECTION}`))).toBe(
+      true,
+    )
     expect(consultations(h)).toHaveLength(1)
     expect(consultations(h)[0]).toContain("# The developer's task packet")
     expect(consultations(h)[0]).toContain("The accumulator cannot hold the input")

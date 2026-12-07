@@ -1,19 +1,16 @@
 import { expect, test } from "bun:test"
-import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { MAX_CONSULTATIONS } from "@makina/core/taskFailureConsult.ts"
 import { failedReport } from "@makina/core/test/developerReport.ts"
 import {
   consultations,
-  DIRECTION,
   savedTask,
   sessionsTitled,
-  TASK,
   TASK_FILE,
   VIABLE,
 } from "./factoryE2eConsultation.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, devWork } from "./factoryE2eScripts.ts"
+import { ACCEPT, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -67,22 +64,6 @@ test(
 )
 
 test(
-  "a developer that completes its packet is never consulted",
-  async () => {
-    const h = await harness("consult-not-asked", "true", {
-      develop: DEVELOP,
-      architect: () => {
-        throw new Error("no failure, no consultation")
-      },
-      review: ACCEPT,
-    })
-    expect(await h.run()).toStartWith("completed:")
-    expect(consultations(h)).toHaveLength(0)
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
   "an explicit retry of the failed task refreshes its consultations, and its architect keeps the task",
   async () => {
     const state = { broken: true }
@@ -112,40 +93,6 @@ test(
     const task = await savedTask(h)
     expect(task?.consultations).toBe(0)
     expect(task?.architectTakenOver).toBe(true)
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a run whose host drives its stages consults the architect on a developer's failure and returns to a fresh developer",
-  async () => {
-    const events: TaskStageEvent[] = []
-    const h = await harness(
-      "consult-host-stages",
-      "true",
-      {
-        develop: ({ task: file, ordinal, prompt }) => {
-          if (file === TASK_FILE && ordinal === 1) {
-            return failedReport("Stuck", ["Tried"], ["failed"])
-          }
-          return devWork(prompt)
-        },
-        architect: () => VIABLE,
-        takeover: () => {
-          throw new Error("a viable consultation must not reach the architect takeover")
-        },
-        review: ACCEPT,
-      },
-      { onTaskStage: (event) => events.push(event) },
-    )
-    expect(await h.run()).toStartWith("completed:")
-    const stages = events.filter((event) => event.task === TASK).map((event) => event.stage)
-    expect(stages).not.toContain("architect")
-    expect(stages.filter((stage) => stage === "develop").length).toBeGreaterThan(1)
-    expect(h.api.prompts.some((text) => text.includes(`Viable developer path: ${DIRECTION}`))).toBe(
-      true,
-    )
-    expect((await savedTask(h))?.consultations).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

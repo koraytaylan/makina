@@ -151,27 +151,6 @@ test(
 )
 
 test(
-  "a final plan gate that only timed out is never handed to a correction",
-  async () => {
-    let architects = 0
-    const h = await harness("plan-gate-timeout-uncorrected", "true", {
-      develop: DEVELOP,
-      review: ACCEPT,
-      integrationFix: () => {
-        architects += 1
-        return "Nothing to do."
-      },
-    })
-    h.config.gates.push({ name: "slow", command: "sleep 5", timeoutMs: 50 })
-    h.config.planGateSeconds = 0
-    expect(await h.run()).toStartWith("failed: final plan gates did not pass")
-    expect(architects).toBe(0)
-    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planGateCorrections).toBeUndefined()
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
   "a stop during a correction stops the run and leaves no correction edit in the plan checkout",
   async () => {
     const h: Harness = await failingPlanTier("plan-gate-stop", {

@@ -135,15 +135,3 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
-
-test(
-  "plan_gate_seconds = 0 sweeps no landing: the plan tier runs once, after the last task",
-  async () => {
-    const h = await harness("landing-sweep-off", "true", { develop: DEVELOP, review: ACCEPT })
-    h.config.planGateSeconds = 0
-    expect(await h.run()).toStartWith("completed:")
-    expect(landingSweeps(h)).toBe(0)
-    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)

@@ -1,14 +1,16 @@
-import { expect, test } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { compareCodeUnits } from "@makina/core/compare.ts"
+import { noop } from "@makina/core/noop.ts"
 import { REVIEWER_SLOTS } from "@makina/core/taskReviewRound.ts"
 import { CROSS_CUTTING_SCOPE_ID, MAX_SCOPE_CHANGED_LINES } from "@makina/core/taskReviewScopes.ts"
+import { removeFixtures } from "@makina/core/test/execution.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
-import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks, roots } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { checkoutOf, verdictReply } from "./factoryE2eScripts.ts"
 
@@ -76,10 +78,7 @@ interface Seen {
   rounds: number
 }
 
-/**
- * The implementer's turn: it writes the module, and after a rejection it changes it. Every turn
- * after the first is a fix, so the fixes recorded in `seen` tell the reviewers which round this is.
- */
+/** The implementer's turn: it writes the module, then each fix, which `seen` records so reviewers know the round. */
 function implementModule(
   seen: Seen,
   lines = CHANGED_LINES,
@@ -103,12 +102,20 @@ function implementModule(
   }
 }
 
+/** The shared run: its report, what its implementer saw and each scope's packet in the first and the later round. */
+interface ScopedRun extends Awaited<ReturnType<typeof harness>> {
+  report: string
+  seen: Seen
+  packets: { first: Map<string, string>; later: Map<string, string> }
+}
+
 /**
- * A run whose task changes more content than one reviewer judges at once: every scope is judged
- * by its own reviewer and every scope's defect class reaches the fixer in the same round.
+ * A run whose task changes more than one reviewer judges at once, so each scope has its own reviewer. The first round
+ * rejects every range scope, so each defect class reaches the fixer in one round; the round after the fix accepts.
  */
-async function runScopedReview(): Promise<{ h: Awaited<ReturnType<typeof harness>>; seen: Seen }> {
+async function runScopedReview(): Promise<ScopedRun> {
   const seen: Seen = { fixes: [], scopes: [], rounds: 0 }
+  const packets: ScopedRun["packets"] = { first: new Map(), later: new Map() }
   const h = await harness("review-scopes", "true", {
     develop: implementModule(seen),
     takeover: implementModule(seen),
@@ -118,28 +125,44 @@ async function runScopedReview(): Promise<{ h: Awaited<ReturnType<typeof harness
       }
       const scope = scopeIdOf(prompt)
       seen.scopes.push(scope)
-      // The first round rejects every scope; the round after the fix accepts.
-      if (seen.fixes.length > 0 || scope === CROSS_CUTTING_SCOPE_ID) {
+      if (seen.fixes.length > 0) {
+        packets.later.set(scope, prompt)
+        return verdictReply("ACCEPT", [], undefined, scope)
+      }
+      packets.first.set(scope, prompt)
+      if (scope === CROSS_CUTTING_SCOPE_ID) {
         return verdictReply("ACCEPT", [], undefined, scope)
       }
       return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
     },
   })
-  return { h, seen }
+  scopedRoots = roots.splice(0)
+  const report = await h.run()
+  return Object.assign(h, { report, seen, packets })
 }
+
+/** The one run both scoped-review tests read; its fixture outlives the per-test cleanup until both have read it. */
+let scopedRun: Promise<ScopedRun>
+let scopedRoots: string[] = []
+
+beforeAll(() => {
+  scopedRun = runScopedReview()
+})
+
+afterAll(() => scopedRun.catch(noop).then(() => removeFixtures(scopedRoots)))
 
 test(
   "a large change is judged in bounded scopes, and every scope's defect class reaches the fixer in one round",
   async () => {
-    const { h, seen } = await runScopedReview()
-    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    const h = await scopedRun
+    expect(h.report, h.logs.join("\n")).toStartWith("completed:")
     // The change was judged in more than one scope, each by its own reviewer.
-    expect(seen.scopes.length).toBeGreaterThan(2)
-    expect(seen.scopes).toContain(CROSS_CUTTING_SCOPE_ID)
+    expect(h.seen.scopes.length).toBeGreaterThan(2)
+    expect(h.seen.scopes).toContain(CROSS_CUTTING_SCOPE_ID)
     // Every scope's defect class reached the fixer together, not one scope per round.
-    const checklist = seen.fixes.find((prompt) => prompt.includes("scope S1 has a defect"))
+    const checklist = h.seen.fixes.find((prompt) => prompt.includes("scope S1 has a defect"))
     expect(checklist).toBeDefined()
-    for (const scope of seen.scopes.filter((id) => id !== CROSS_CUTTING_SCOPE_ID)) {
+    for (const scope of h.seen.scopes.filter((id) => id !== CROSS_CUTTING_SCOPE_ID)) {
       expect(checklist).toContain(`scope ${scope} has a defect`)
     }
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)
@@ -218,29 +241,9 @@ function occurrences(packet: string, text: string): number {
 test(
   "a later round shows each scope the changes it holds, and the cross-cutting scope the changes once",
   async () => {
-    const seen: Seen = { fixes: [], scopes: [], rounds: 0 }
-    const later = new Map<string, string>()
-    const first = new Map<string, string>()
-    const h = await harness("review-scopes-later", "true", {
-      develop: implementModule(seen),
-      takeover: implementModule(seen),
-      review: ({ task, prompt }) => {
-        if (task !== TASK_PACKET) {
-          return verdictReply("ACCEPT")
-        }
-        const scope = scopeIdOf(prompt)
-        if (seen.fixes.length > 0) {
-          later.set(scope, prompt)
-          return verdictReply("ACCEPT", [], undefined, scope)
-        }
-        first.set(scope, prompt)
-        if (scope === CROSS_CUTTING_SCOPE_ID) {
-          return verdictReply("ACCEPT", [], undefined, scope)
-        }
-        return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
-      },
-    })
-    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    const h = await scopedRun
+    const { first, later } = h.packets
+    expect(h.report, h.logs.join("\n")).toStartWith("completed:")
     // A scope's rows name their file once, not on every row.
     expect(first.get("S1")).toContain("==> src/mathmod.ts <==\n1: export const v0 = 0\n2: export")
     expect(occurrences(first.get("S1") ?? "", "src/mathmod.ts:1:")).toBe(0)

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
@@ -124,8 +124,50 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+/** Task worktree registrations observed during a run, and the restore of the real Git runner. */
+interface RegistrationWatch {
+  /** Registrations of a `makina/` branch checkout seen so far. */
+  registrations: () => number
+  /** The most registrations ever in flight at once. */
+  peak: () => number
+  restore: () => void
+}
+
+/** Count the `makina/` branch worktree registrations in `root` and how many ever overlapped. */
+async function watchRegistrations(root: string): Promise<RegistrationWatch> {
+  const gitModule = await import("@makina/core/git.ts")
+  const original = gitModule.gitOk
+  let active = 0
+  let peak = 0
+  let registrations = 0
+  // Forward every argument: commits stream their message through the options' stdin input.
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+    if (
+      cwd !== root ||
+      args[0] !== "worktree" ||
+      args[1] !== "add" ||
+      !args.some((arg) => arg.startsWith("makina/"))
+    ) {
+      return original(cwd, args, options)
+    }
+    registrations += 1
+    active += 1
+    peak = Math.max(peak, active)
+    try {
+      return await original(cwd, args, options)
+    } finally {
+      active -= 1
+    }
+  })
+  return {
+    registrations: () => registrations,
+    peak: () => peak,
+    restore: () => stub.mockRestore(),
+  }
+}
+
 test(
-  "role subagents work in parallel; no conversation overlaps",
+  "role subagents work in parallel; no conversation overlaps, and parallel task workers serialize shared Git worktree registration",
   async () => {
     const h = await harness(
       "parallel-models",
@@ -143,9 +185,17 @@ test(
       },
     )
     h.config.gates.push(WHITESPACE_CHECK)
-    const report = await h.run()
+    const watch = await watchRegistrations(h.root)
+    let report: string
+    try {
+      report = await h.run()
+    } finally {
+      watch.restore()
+    }
 
     expect(report).toStartWith("completed:")
+    expect(watch.registrations()).toBe(2)
+    expect(watch.peak()).toBe(1)
     // Two subagents were in flight at the same time...
     expect(h.api.maxConcurrentSessions).toBeGreaterThanOrEqual(2)
     // ...but no single conversation ever answered two prompts at once.

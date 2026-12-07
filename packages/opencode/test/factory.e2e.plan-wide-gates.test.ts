@@ -12,7 +12,7 @@ import {
   IMPLEMENTING_ARCHITECT_RULES,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
-import { harness } from "./factoryE2eHarness.ts"
+import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
@@ -30,24 +30,30 @@ const REVIEW_ONCE = ({ ordinal }: { ordinal: number }) =>
     ? verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
     : verdictReply("ACCEPT")
 
+/** A two-task run whose repo-wide gate `heavy` is the plan tier's, with one rejected review. */
+async function repoWideGateRun(): Promise<{ h: Harness; report: string }> {
+  const h = await harness(
+    "integration-only-gates",
+    "bun run checks/verify-mathmod.ts",
+    {
+      develop: DEVELOP,
+      review: REVIEW_ONCE,
+    },
+    { secondTask: true },
+  )
+  h.config.gates.push({
+    name: "heavy",
+    command: "bun run checks/verify-mathops.ts",
+    inputs: ["src/**", "checks/**"],
+  })
+  return { h, report: await h.run() }
+}
+
 test(
-  "a repo-wide gate judges the plan branch once at the end, never a task's worktree",
+  "a repo-wide gate judges the plan branch once at the end, never a task's worktree, and a task review's evidence names it as the plan tier's, never a finding against the task",
   async () => {
-    const h = await harness(
-      "integration-only-gates",
-      "bun run checks/verify-mathmod.ts",
-      {
-        develop: DEVELOP,
-        review: REVIEW_ONCE,
-      },
-      { secondTask: true },
-    )
-    h.config.gates.push({
-      name: "heavy",
-      command: "bun run checks/verify-mathops.ts",
-      inputs: ["src/**", "checks/**"],
-    })
-    expect(await h.run()).toStartWith("completed:")
+    const { h, report } = await repoWideGateRun()
+    expect(report).toStartWith("completed:")
     // The repo-wide gate judges the plan branch, so it never runs in a task's worktree.
     const worktrees = gateWorktrees(h.logs, "heavy")
     expect(worktrees.length).toBeGreaterThan(0)
@@ -81,6 +87,12 @@ test(
       expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
+    const reviews = h.api.prompts.filter((text) => text.includes("# Host task gate evidence"))
+    expect(reviews.length).toBeGreaterThan(0)
+    for (const prompt of reviews) {
+      expect(prompt).toContain("The plan's repo-wide gates ('heavy'")
+      expect(prompt).toContain("is never a finding against this task")
+    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -114,30 +126,6 @@ test(
       "2 final plan gates failed: first-red, second-red\nFailing gate output:\n",
     )
     expect(blocker).toContain("second-red-diagnostic")
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a task review's evidence names the plan's repo-wide gates as the plan tier's, never a finding against the task",
-  async () => {
-    const h = await harness(
-      "plan-tier-named-in-evidence",
-      "bun run checks/verify-mathmod.ts",
-      {
-        develop: DEVELOP,
-        review: ACCEPT,
-      },
-      { secondTask: true },
-    )
-    h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathops.ts" })
-    expect(await h.run()).toStartWith("completed:")
-    const reviews = h.api.prompts.filter((text) => text.includes("# Host task gate evidence"))
-    expect(reviews.length).toBeGreaterThan(0)
-    for (const prompt of reviews) {
-      expect(prompt).toContain("The plan's repo-wide gates ('heavy'")
-      expect(prompt).toContain("is never a finding against this task")
-    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

@@ -21,27 +21,8 @@ import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
-test("repeated landing conflicts exhaust the persisted merge budget and fail closed", async () => {
-  const h = await harness("merge-budget", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
-  const landing = await simulateLandingConflicts(h.root)
-  try {
-    expect(await h.run()).toContain("landing exhausted its merge budget")
-  } finally {
-    landing.restore()
-  }
-  expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS)
-  const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
-  expect(task?.stage).toBe("failed")
-  expect(task?.mergeAttempts).toBe(MAX_MERGE_ATTEMPTS)
-  expect(task?.failureReason).toBe("landing exhausted its merge budget")
-  expect(h.logs.some((line) => line.includes("refilled"))).toBe(false)
-})
-
 test(
-  "a resumed landing spends only the merge budget left before its interruption",
+  "repeated landing conflicts exhaust the persisted merge budget and fail closed, and a resumed landing spends only the budget left before its interruption",
   async () => {
     const h = await harness("merge-budget-resume", "true", {
       develop: DEVELOP,
@@ -69,7 +50,10 @@ test(
     }
     expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS)
     const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
+    expect(task?.stage).toBe("failed")
     expect(task?.mergeAttempts).toBe(MAX_MERGE_ATTEMPTS)
+    expect(task?.failureReason).toBe("landing exhausted its merge budget")
+    expect(h.logs.some((line) => line.includes("refilled"))).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

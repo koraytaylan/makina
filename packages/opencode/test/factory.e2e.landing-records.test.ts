@@ -45,37 +45,60 @@ test("a landing commit whose tree differs from the verified head is never record
   expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).not.toBe("landed")
 })
 
-test("a failed landed-checkout cleanup cannot split the landing record from the checkpoint", async () => {
-  const h = await harness("landing-cleanup-failure", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+/** Checkout removals refused during a run, and the restore of the real Git runner. */
+interface RemovalFaults {
+  /** Task checkout removals refused: only the first is. */
+  refused: () => number
+  /** The checkpoint phase each refused integration checkout removal saw. */
+  phases: Array<string | undefined>
+  restore: () => void
+}
+
+/**
+ * Refuse the first landed task checkout's removal and every integration checkout removal, recording the phase
+ * the checkpoint held when the latter was asked. The two targets are disjoint checkouts.
+ */
+async function failCheckoutRemovals(root: string): Promise<RemovalFaults> {
   const gitModule = await import("@makina/core/git.ts")
   const original = gitModule.gitOk
-  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
-  const taskCheckouts = join(h.root, `.makina/factory/${PLAN_SLUG}/wt/`)
+  const integration = join(root, INTEGRATION_WORKTREE_PATH)
+  const taskCheckouts = join(root, `.makina/factory/${PLAN_SLUG}/wt/`)
   let refused = 0
-  const stub = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
+  const phases: Array<string | undefined> = []
+  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
     const [command, action, force, path] = args
+    if (cwd === root && args.join(" ") === `worktree remove --force ${integration}`) {
+      phases.push((await loadCheckpoint(root, PLAN_SLUG))?.phase)
+      throw new Error("simulated integration checkout removal failure")
+    }
     if (
-      cwd === h.root &&
+      cwd === root &&
       `${command} ${action} ${force}` === "worktree remove --force" &&
       path?.startsWith(taskCheckouts) &&
       path !== integration &&
       refused === 0
     ) {
       refused += 1
-      return Promise.reject(new Error("simulated worktree removal failure"))
+      throw new Error("simulated worktree removal failure")
     }
     return original(cwd, args, options)
   })
+  return { refused: () => refused, phases, restore: () => stub.mockRestore() }
+}
+
+test("a failed landed-checkout cleanup cannot split the landing record from the checkpoint, and plan landing persists the landed phase before its logged best-effort cleanup", async () => {
+  const h = await harness("landing-cleanup-failures", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+  })
+  const faults = await failCheckoutRemovals(h.root)
   let report: string
   try {
     report = await h.run()
   } finally {
-    stub.mockRestore()
+    faults.restore()
   }
-  expect(refused).toBe(1)
+  expect(faults.refused()).toBe(1)
   expect(report).toStartWith("completed:")
   expect(
     h.logs.some((line) =>
@@ -88,33 +111,8 @@ test("a failed landed-checkout cleanup cannot split the landing record from the 
   expect(tasks.every((task) => task.stage === "done" && task.landingOid !== undefined)).toBe(true)
   const plan = await loadPlan(join(h.root, PLAN_RECORD_PATH))
   expect(plan.tasks.every((task) => task.status === "done" && task.mergedAs !== "")).toBe(true)
-})
-
-test("plan landing persists the landed phase before its logged best-effort cleanup", async () => {
-  const h = await harness("plan-landing-cleanup-failure", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
-  const gitModule = await import("@makina/core/git.ts")
-  const original = gitModule.gitOk
-  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
-  const phases: Array<string | undefined> = []
-  const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
-    if (cwd === h.root && args.join(" ") === `worktree remove --force ${integration}`) {
-      phases.push((await loadCheckpoint(h.root, PLAN_SLUG))?.phase)
-      throw new Error("simulated integration checkout removal failure")
-    }
-    return original(cwd, args, options)
-  })
-  let report: string
-  try {
-    report = await h.run()
-  } finally {
-    stub.mockRestore()
-  }
-  expect(report).toStartWith("completed:")
-  // The cleanup ran only after the landed phase was durable.
-  expect(phases).toEqual(["landed"])
+  // The integration cleanup ran only after the landed phase was durable.
+  expect(faults.phases).toEqual(["landed"])
   expect(h.logs).toContainEqual(
     `Factory ${PLAN_SLUG}: integration checkout removal failed: simulated integration checkout removal failure`,
   )

@@ -102,34 +102,45 @@ test("an assigned architect that keeps failing exhausts its retry budget and fai
   expect(report).toContain("Assigned architect retry budget exhausted")
 })
 
-test(
-  "literal and binary plan fixtures survive startup, task reviews, integration and landing",
-  async () => {
-    const h = await harness("literal-records", "true", {
-      develop: DEVELOP,
-      review: ACCEPT,
-    })
-    const name = `${PLAN_RECORD_PATH}/NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig`
-    const binary = `${PLAN_RECORD_PATH}/binary fixture `
-    const bytes = Buffer.from("00ff80fe0a", "hex")
-    await writeFile(join(h.root, name), "literal fixture\n")
-    await writeFile(join(h.root, binary), bytes)
-    await gitOk(h.root, ["add", "--", PLAN_RECORD_PATH])
-    await gitOk(h.root, ["commit", "-qm", "test: adversarial plan fixture names"])
-    expect(await h.run()).toStartWith("completed:")
-    expect(await readFile(join(h.root, name), "utf8")).toBe("literal fixture\n")
-    expect(await readFile(join(h.root, binary))).toEqual(bytes)
-    expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
-    expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
+/** Adversarial plan record fixtures, committed before the run: a literal name with controls and binary bytes. */
+interface LiteralFixtures {
+  name: string
+  binary: string
+  bytes: Buffer<ArrayBuffer>
+}
+
+/** Commit a literally named and a binary file into the plan record of `root`. */
+async function seedLiteralFixtures(root: string): Promise<LiteralFixtures> {
+  const name = `${PLAN_RECORD_PATH}/NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig`
+  const binary = `${PLAN_RECORD_PATH}/binary fixture `
+  const bytes = Buffer.from("00ff80fe0a", "hex")
+  await writeFile(join(root, name), "literal fixture\n")
+  await writeFile(join(root, binary), bytes)
+  await gitOk(root, ["add", "--", PLAN_RECORD_PATH])
+  await gitOk(root, ["commit", "-qm", "test: adversarial plan fixture names"])
+  return { name, binary, bytes }
+}
+
+/** The task and integration checkouts of plan `slug` in `root`, with build output seeded in each. */
+async function seedBuildOutput(root: string, slug: string): Promise<string[]> {
+  const checkouts = ["add-math-functions", "add-negate-function", INTEGRATION_CHECKOUT_NAME].map(
+    (name) => join(slugDir(root, slug), "wt", name),
+  )
+  // Seed output the gates would leave, so the cleanup is observed rather than assumed.
+  await Promise.all(
+    checkouts.map(async (checkout) => {
+      await mkdir(join(buildDirectory(checkout), "target"), { recursive: true })
+      await writeFile(join(buildDirectory(checkout), "target", "artifact"), "build output\n")
+    }),
+  )
+  return checkouts
+}
 
 test(
-  "landing removes every landed task and integration checkout's build output",
+  "literal and binary plan fixtures survive startup, task reviews, integration and landing, and landing removes every landed task and integration checkout's build output",
   async () => {
     const h = await harness(
-      "landed-build-output",
+      "landed-literal-build-output",
       "true",
       {
         develop: DEVELOP,
@@ -138,18 +149,13 @@ test(
       { secondTask: true },
     )
     const slug = "0001-add-math-module"
-    const checkouts = ["add-math-functions", "add-negate-function", INTEGRATION_CHECKOUT_NAME].map(
-      (name) => join(slugDir(h.root, slug), "wt", name),
-    )
-    // Seed output the gates would leave, so the cleanup is observed rather than assumed.
-    await Promise.all(
-      checkouts.map(async (checkout) => {
-        await mkdir(join(buildDirectory(checkout), "target"), { recursive: true })
-        await writeFile(join(buildDirectory(checkout), "target", "artifact"), "build output\n")
-      }),
-    )
+    const literal = await seedLiteralFixtures(h.root)
+    const checkouts = await seedBuildOutput(h.root, slug)
     try {
       expect(await h.run()).toStartWith("completed:")
+      expect(await readFile(join(h.root, literal.name), "utf8")).toBe("literal fixture\n")
+      expect(await readFile(join(h.root, literal.binary))).toEqual(literal.bytes)
+      expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
       const checkpoint = await loadCheckpoint(h.root, slug)
       if (!checkpoint) {
         throw new Error("the landed run left no checkpoint")

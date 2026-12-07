@@ -11,41 +11,26 @@ import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
-test("a failed activity update after the landed checkpoint never rewrites the landed run", async () => {
-  const h = await harness("landed-activity-failure", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
-  const progress = await import("@makina/core/progress.ts")
-  const original = progress.writeFactoryActivity
-  const write = spyOn(progress, "writeFactoryActivity").mockImplementation(
-    (root, slug, activity) => {
-      if (activity.stage === "landing" && activity.completed === 1) {
-        return Promise.reject(new Error("activity disk full"))
-      }
-      return original(root, slug, activity)
-    },
-  )
-  try {
-    expect(await h.run()).toStartWith(`completed: plan ${PLAN_SLUG}`)
-  } finally {
-    write.mockRestore()
-  }
-  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
-  expect(h.logs.some((line) => line.includes("landed activity update failed"))).toBe(true)
-  expect(await lastBaseSubject(h.root)).toStartWith("chore: land plan")
-})
+/** Activity writes that reject, and the restore of the real writer. */
+interface ActivityFaults {
+  rejected: string[]
+  restore: () => void
+}
 
-test("failed pre-landing activity updates are logged and never fail an accepted run", async () => {
-  const h = await harness("pre-landing-activity-failure", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-  })
+/**
+ * Reject the awaited pre-landing activity updates (gates and landing, before any task completed) and the landing
+ * update after the landed checkpoint, recording each pre-landing stage refused. The two faults hit disjoint
+ * snapshots, so each still observes its own failure.
+ */
+async function failActivityUpdates(): Promise<ActivityFaults> {
   const progress = await import("@makina/core/progress.ts")
   const original = progress.writeFactoryActivity
   const rejected: string[] = []
   const write = spyOn(progress, "writeFactoryActivity").mockImplementation(
     (root, slug, activity) => {
+      if (activity.stage === "landing" && activity.completed === 1) {
+        return Promise.reject(new Error("activity disk full"))
+      }
       // Detached reporter snapshots share these stages; they swallow their own
       // failures silently, so only the awaited host snapshots are counted below.
       if (
@@ -58,13 +43,23 @@ test("failed pre-landing activity updates are logged and never fail an accepted 
       return original(root, slug, activity)
     },
   )
+  return { rejected, restore: () => write.mockRestore() }
+}
+
+test("failed pre-landing activity updates are logged and never fail an accepted run, and a failed activity update after the landed checkpoint never rewrites the landed run", async () => {
+  const h = await harness("activity-failures", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+  })
+  const faults = await failActivityUpdates()
   try {
     expect(await h.run()).toStartWith(`completed: plan ${PLAN_SLUG}`)
   } finally {
-    write.mockRestore()
+    faults.restore()
   }
-  expect(rejected).toEqual(expect.arrayContaining(["gates", "landing"]))
+  expect(faults.rejected).toEqual(expect.arrayContaining(["gates", "landing"]))
   expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
+  expect(h.logs.some((line) => line.includes("landed activity update failed"))).toBe(true)
   const logged = h.logs.filter((line) =>
     line.includes(`Factory ${PLAN_SLUG}: activity update failed: activity disk full`),
   )

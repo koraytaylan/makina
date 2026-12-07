@@ -7,7 +7,7 @@ import { finalSweepChecks } from "@makina/core/planChecks.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks, roots } from "./factoryE2eFixtures.ts"
-import { harness } from "./factoryE2eHarness.ts"
+import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
@@ -17,6 +17,15 @@ const PLAN_CHECKS_LINE = /^checks: .*\n/mu
 
 /** A deadline a sleeping gate cannot meet. */
 const SHORT_TIMEOUT_MS = 50
+
+/** How a landing sweep announces itself. */
+const LANDING_SWEEP_START = "Plan gates after a landing: running"
+
+/** How many landing sweeps the run announced. */
+function landingSweeps(h: Harness): number {
+  return h.api.activity.filter((entry) => JSON.stringify(entry).includes(LANDING_SWEEP_START))
+    .length
+}
 
 /** The log lines of the final plan gates, from their start. */
 function finalSweep(logs: readonly string[]): string[] {
@@ -92,19 +101,29 @@ test(
 )
 
 test(
-  "a final plan gate that timed out is not run again",
+  "a final plan gate that timed out is not run again and is never handed to a correction",
   async () => {
-    const h = await harness("final-gate-timeout", "true", { develop: DEVELOP, review: ACCEPT })
+    let architects = 0
+    const h = await harness("final-gate-timeout", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integrationFix: () => {
+        architects += 1
+        return "Nothing to do."
+      },
+    })
     h.config.planGateSeconds = 0
     h.config.gates.push({ name: "slow", command: "sleep 5", timeoutMs: SHORT_TIMEOUT_MS })
     expect(await h.run()).toStartWith("failed: final plan gates did not pass")
     expect(runs(h.logs, "slow")).toBe(1)
+    expect(architects).toBe(0)
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planGateCorrections).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
 
 test(
-  "the final sweep runs only the plan tier: no task's own checks or task-scoped gates run again after the task landed",
+  "plan_gate_seconds = 0 sweeps no landing, and the final sweep after the last task runs only the plan tier: no task's own checks or task-scoped gates run again after the task landed",
   async () => {
     const h = await harness("final-gate-plan-tier-only", "true", {
       develop: DEVELOP,
@@ -121,6 +140,8 @@ test(
       expect(runs(h.logs, name)).toBe(0)
     }
     expect(finalSweep(h.logs).join("\n")).not.toContain("/whitespace")
+    expect(landingSweeps(h)).toBe(0)
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("landed")
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

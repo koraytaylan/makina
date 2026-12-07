@@ -22,15 +22,17 @@ async function completionCommits(root: string, tip = BRANCH): Promise<string[]> 
 }
 
 test(
-  "a plan with request delivery runs to review: its branch is on the remote and one pull request is open",
+  "a plan with request delivery runs to review with its branch on the remote and one pull request open, keeps no checkout, and a request closed without a merge is delivered again from its branch",
   async () => {
-    const h = await deliveryHarness("delivery-review", {}, { secondTask: true })
+    const h = await deliveryHarness("delivery-closed", {}, { secondTask: true })
     try {
+      const run = () => withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
+      const checkout = integrationWorktreePath(h.root, SLUG)
       const base = await revParse(h.root, "HEAD")
-      const report = await withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
+      const delivered = await run()
       const head = await branchHead(h.root, BRANCH)
-      expect(report).toStartWith(`delivered: plan ${SLUG} — 2/2 task(s) landed`)
-      expect(report).toEndWith("; it lands on main when the request is merged")
+      expect(delivered).toStartWith(`delivered: plan ${SLUG} — 2/2 task(s) landed`)
+      expect(delivered).toEndWith("; it lands on main when the request is merged")
       const fixture = { parent: "", root: h.root, remote: h.remote, base }
       expect(await remoteRef(fixture, `refs/heads/${BRANCH}`)).toBe(head)
       expect(h.github.pullRequest(1)).toMatchObject({ branch: BRANCH, base: "main", head })
@@ -39,23 +41,7 @@ test(
       expect(checkpoint?.delivery).toMatchObject({ number: 1, branch: BRANCH, head })
       // Nothing is merged: the base stays at the run's base.
       expect(await revParse(h.root, "HEAD")).toBe(checkpoint?.base ?? "")
-      expect([report, ...h.logs].join("\n")).not.toContain(DELIVERY_TOKEN)
-    } finally {
-      await h.github.stop()
-    }
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a delivered plan keeps no checkout, and a request closed without a merge is delivered again from its branch",
-  async () => {
-    const h = await deliveryHarness("delivery-closed", {}, { secondTask: true })
-    try {
-      const run = () => withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () => h.run())
-      const checkout = integrationWorktreePath(h.root, SLUG)
-      await run()
-      const head = await branchHead(h.root, BRANCH)
+      expect([delivered, ...h.logs].join("\n")).not.toContain(DELIVERY_TOKEN)
       // The request holds the work, so the run's checkout and build output are gone.
       expect(await pathPresent(checkout)).toBe(false)
       expect(await pathPresent(buildDirectory(checkout))).toBe(false)

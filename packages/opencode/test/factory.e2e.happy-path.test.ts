@@ -1,7 +1,9 @@
-import { expect, test } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { noop } from "@makina/core/noop.ts"
 import { runTokens } from "@makina/core/runTokens.ts"
+import { removeFixtures } from "@makina/core/test/execution.ts"
 import {
   emptyTokens,
   sumTokens,
@@ -16,11 +18,48 @@ import {
   GATE_COUNT_ANNOUNCEMENT,
   RUN_LOG,
   registerFactoryE2eHooks,
+  roots,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
+
+/** One plain two-task run, its report and when it started: every test below reads the same run. */
+interface HappyRun extends Awaited<ReturnType<typeof harness>> {
+  report: string
+  before: number
+}
+
+/**
+ * The run the tests below share, since each full factory run is seconds of real Git work and these tests only read
+ * it. Its fixture is kept from the per-test cleanup until every test of the file has read it.
+ */
+let happyRun: Promise<HappyRun>
+let happyRoots: string[] = []
+
+beforeAll(() => {
+  happyRun = (async () => {
+    const h = await harness(
+      "happy-path",
+      "bun run checks/verify-mathmod.ts",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+      },
+      { secondTask: true },
+    )
+    happyRoots = roots.splice(0)
+    const before = Date.now()
+    const report = await h.run()
+    return Object.assign(h, { report, before })
+  })()
+})
+
+afterAll(async () => {
+  await happyRun.catch(noop)
+  await removeFixtures(happyRoots)
+})
 
 /** Tokens a tally reports, zero while absent. */
 function spent(tokens: TokenTotals | undefined): number {
@@ -35,16 +74,8 @@ function spentByStages(stages: TokenStages | undefined): number {
 test(
   "happy path: tasks pass gates and land with valid statuses",
   async () => {
-    const h = await harness(
-      "happy-artifacts",
-      "bun run checks/verify-mathmod.ts",
-      {
-        develop: DEVELOP,
-        review: ACCEPT,
-      },
-      { secondTask: true },
-    )
-    const report = await h.run()
+    const h = await happyRun
+    const { report } = h
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("final plan gates passed")
     const taskOne = await Bun.file(
@@ -82,17 +113,8 @@ test(
 test(
   "records each task's time and token spend and the integration roles' spend",
   async () => {
-    const h = await harness(
-      "metrics",
-      "bun run checks/verify-mathmod.ts",
-      {
-        develop: DEVELOP,
-        review: ACCEPT,
-      },
-      { secondTask: true },
-    )
-    const before = Date.now()
-    await h.run()
+    const h = await happyRun
+    const { before } = h
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     const tasks = Object.values(checkpoint?.tasks ?? {})
     expect(tasks).toHaveLength(2)
@@ -116,16 +138,7 @@ test(
 test(
   "default roles inherit the selected model and are parented on the main chat, which is never prompted",
   async () => {
-    const h = await harness(
-      "happy-conversation",
-      "bun run checks/verify-mathmod.ts",
-      {
-        develop: DEVELOP,
-        review: ACCEPT,
-      },
-      { secondTask: true },
-    )
-    await h.run()
+    const h = await happyRun
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
     expect(
       h.api.created
