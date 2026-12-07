@@ -2,20 +2,29 @@
  * The headless /makina summary (D4): the dashboard's plan data as text, for a session with no pane.
  * It reads only the host-neutral dashboard data, so the summary shows the same plans and runs the
  * TUI dashboard shows, one line per plan under a header that says whether a run is live. A summary
- * too long for one command reply is paged in whole plan lines, so no plan is dropped.
+ * too long for one command reply is paged in whole plan lines, so no plan is dropped. When the
+ * settings name a tracker, its work follows the plans, one line per item.
  */
 
 import { SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { countOf } from "@makina/core/countText.ts"
+import {
+  dependencyViews,
+  needsText,
+  type PlanDependencyView,
+  unblocksText,
+} from "@makina/core/dashboardDependencies.ts"
 import { executionMayBeLive, REASON_RUN_STATES, runReason } from "@makina/core/dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
 import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { refusalReason } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt } from "@makina/core/excerpt.ts"
 import { formatDuration } from "@makina/core/progress.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { PANE_TITLE } from "./paneModel.ts"
+import { workHeading, workRows } from "./paneWork.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
 const NO_PLANS_TEXT = `No ${PANE_TITLE} plans in this checkout yet.`
@@ -45,8 +54,8 @@ const PAGE_FOOTER_RESERVE_CHARACTERS = 120
  * once known, the cause of an ended run, and any unreadable state it carries. Its control characters
  * are made printable, so the line stays one line whatever the title or the run's error text holds.
  */
-function planLine(plan: DashboardPlan): string {
-  return printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
+function planLine(plan: DashboardPlan, view?: PlanDependencyView): string {
+  return printableExcerpt(planParts(plan, view).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
 }
 
 /** A plan's run parts: its run state and progress, then its run time and spend once known. */
@@ -95,9 +104,24 @@ function planCauses(plan: DashboardPlan): string[] {
   return causes
 }
 
+/** What a plan needs and what still waits on it, as the parts of its summary line. */
+function dependencyParts(view?: PlanDependencyView): string[] {
+  if (view === undefined) {
+    return []
+  }
+  const parts: string[] = []
+  if (view.needs.length > 0) {
+    parts.push(`needs ${needsText(view.needs)}`)
+  }
+  if (view.unblocks.length > 0) {
+    parts.push(`unblocks ${unblocksText(view.unblocks)}`)
+  }
+  return parts
+}
+
 /** The separated parts of one plan's summary line, before the line is bounded. */
-function planParts(plan: DashboardPlan): string[] {
-  return [planHead(plan), ...runParts(plan), ...planCauses(plan)]
+function planParts(plan: DashboardPlan, view?: PlanDependencyView): string[] {
+  return [planHead(plan), ...runParts(plan), ...dependencyParts(view), ...planCauses(plan)]
 }
 
 /**
@@ -116,14 +140,15 @@ function summaryHeader(plans: readonly DashboardPlan[], planning = false): strin
   return `${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }
 
-/** The footer of one page: the plans it shows, and the page that shows the next ones when there is one. */
+/** The footer of one page: the lines of `noun` it shows, and the page that shows the next ones when there is one. */
 function pageFooter(
-  [first, last]: readonly [number, number],
-  total: number,
-  page: number,
-  pages: number,
+  noun: string,
+  range: readonly [number, number],
+  count: { total: number; page: number; pages: number },
 ): string {
-  const shown = `Plans ${first}-${last} of ${total} shown`
+  const [first, last] = range
+  const { total, page, pages } = count
+  const shown = `${noun} ${first}-${last} of ${total} shown`
   if (page === pages) {
     return `${shown}.`
   }
@@ -131,20 +156,10 @@ function pageFooter(
 }
 
 /**
- * The summary pages of a checkout's plans, each within the command reply bound. A checkout that fits
- * one reply is a single page with no footer; otherwise each page holds a header, whole plan lines and a
- * footer, and every plan line appears on exactly one page.
+ * The ranges of `lines`, as start (inclusive) and end (exclusive) indexes, that each fit a page under
+ * `header`. Every range holds at least one line, so paging always advances.
  */
-function dashboardSummaryPages(plans: readonly DashboardPlan[]): string[] {
-  if (plans.length === 0) {
-    return [NO_PLANS_TEXT]
-  }
-  const header = summaryHeader(plans)
-  const lines = plans.map(planLine)
-  const whole = [header, ...lines].join("\n")
-  if (whole.length <= MAX_COMMAND_TEXT_CHARS) {
-    return [whole]
-  }
+function pageRanges(header: string, lines: readonly string[]): Array<readonly [number, number]> {
   const pageLimit = MAX_COMMAND_TEXT_CHARS - PAGE_FOOTER_RESERVE_CHARACTERS
   const ranges: Array<readonly [number, number]> = []
   let start = 0
@@ -158,13 +173,63 @@ function dashboardSummaryPages(plans: readonly DashboardPlan[]): string[] {
     ranges.push([start, end])
     start = end
   }
-  return ranges.map(([first, end], index) =>
-    [
-      header,
-      ...lines.slice(first, end),
-      pageFooter([first + 1, end], plans.length, index + 1, ranges.length),
-    ].join("\n"),
-  )
+  return ranges
+}
+
+/** The heading over the tracker's work lines, naming the tracker and what its settings select. */
+function workHeader(work: DashboardWork): string {
+  return `Work from ${workHeading(work)}`
+}
+
+/**
+ * The summary pages of a checkout's plans, and of the tracker's work when the settings name one, each
+ * within the command reply bound. What fits one reply is a single page with no footer; otherwise each
+ * page holds a header, whole lines and a footer, every plan line appears on exactly one page, and the
+ * work lines follow the plans on pages of their own under their heading.
+ */
+function dashboardSummaryPages(plans: readonly DashboardPlan[], work?: DashboardWork): string[] {
+  const workBlock = workRows(work)
+  if (plans.length === 0 && workBlock.length === 0) {
+    return [NO_PLANS_TEXT]
+  }
+  const header = summaryHeader(plans)
+  const views = dependencyViews(plans)
+  const lines = plans.map((plan, index) => planLine(plan, views[index]))
+  const workLines = workBlock.map((row) => printableExcerpt(row, MAX_PLAN_LINE_CHARACTERS))
+  let workTitle = ""
+  if (work !== undefined) {
+    workTitle = workHeader(work)
+  }
+  const whole = [header, ...lines]
+  if (workLines.length > 0) {
+    whole.push(workTitle, ...workLines)
+  }
+  if (whole.join("\n").length <= MAX_COMMAND_TEXT_CHARS) {
+    return [whole.join("\n")]
+  }
+  const planRanges = pageRanges(header, lines)
+  const workRanges = pageRanges(workTitle, workLines)
+  const pages = planRanges.length + workRanges.length
+  return [
+    ...planRanges.map(([first, end], index) =>
+      [
+        header,
+        ...lines.slice(first, end),
+        pageFooter("Plans", [first + 1, end], { total: plans.length, page: index + 1, pages }),
+      ].join("\n"),
+    ),
+    ...workRanges.map(([first, end], index) =>
+      [
+        workTitle,
+        ...workLines.slice(first, end),
+        pageFooter("Work", [first + 1, end], {
+          total: workLines.length,
+          page: planRanges.length + index + 1,
+          pages,
+        }),
+      ].join("\n"),
+    ),
+  ]
 }
 
 export {

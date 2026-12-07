@@ -2,6 +2,7 @@ import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { dashboardLabelLimit } from "@makina/core/dashboardLayout.ts"
 import { relocateTreeSelection, treeSelectionKey } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
+import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
@@ -56,11 +57,16 @@ function dashboardReloader(options: {
     const generation = issued
     inFlight += 1
     try {
-      const plans = await loadDashboardPlans(props.root)
+      // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
+      const [plans, work] = await Promise.all([
+        loadDashboardPlans(props.root),
+        loadDashboardWork(props.root),
+      ])
       if (!current(generation)) {
         return
       }
       published = generation
+      state.setWork(work)
       publishDashboardPlans({ ...options, plans })
       state.setError("")
     } catch (cause) {
@@ -160,7 +166,12 @@ function renderDashboardLayout(options: {
         focusedPane: state.focusedPane,
         setSelected: state.setSelected,
         sidebarLabelLimit: () => dashboardLabelLimit(props.panelWidth),
+        work: state.work,
+        showWork: state.showWork,
         detail: createDashboardDetail({
+          plans: state.plans,
+          work: state.work,
+          showWork: state.showWork,
           current: selection.current,
           currentFile: selection.currentFile,
           activeItem: selection.activeItem,

@@ -12,6 +12,7 @@ import { countOf } from "@makina/core/countText.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
+import { type DashboardWork, loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import type { DirectPlanningPhase } from "@makina/core/planningDirect.ts"
 import { readFactoryActivity } from "@makina/core/progress.ts"
 import { type RunPhase, runPhase } from "@makina/core/runPhase.ts"
@@ -27,7 +28,7 @@ import {
   type PaneRunState,
   type PaneTask,
 } from "./paneModel.ts"
-import { panePlanDigest, planRow, rememberPanePlans } from "./panePlans.ts"
+import { panePlanDigest, planRows, rememberPanePlans } from "./panePlans.ts"
 import {
   finishedTasks,
   liveTasks,
@@ -36,6 +37,8 @@ import {
   runCardRows,
   tallyOf,
 } from "./paneTasks.ts"
+import { workHeading, workRows } from "./paneWork.ts"
+import { MAX_PANE_WORK_ROWS } from "./paneWorkModel.ts"
 import { type RunBoardView, runBoardView } from "./runBoard.ts"
 import { recentRunEvents } from "./runEvents.ts"
 
@@ -52,6 +55,8 @@ interface PaneExtras {
   readonly board?: RunBoardView
   /** Each live run's host phase, for the run it works no task in. */
   readonly phases?: readonly RunPhase[]
+  /** The work the settings' tracker lists, none when the plans are the source. */
+  readonly work?: DashboardWork
 }
 
 /** A section before it is fitted: the rows still shown and how many were left out. */
@@ -66,13 +71,16 @@ interface PaneDrafts {
   readonly tasks: SectionDraft<PaneTask>
   readonly planning: SectionDraft<string>
   readonly phases: SectionDraft<string>
+  readonly work: SectionDraft<string>
 }
 
 /** What the fitting never changes; the plan index stands for its rows, which travel in pages. */
-type FixedFields = Pick<PaneModel, "header" | "state" | "tally" | "plans">
+type FixedFields = Pick<PaneModel, "header" | "state" | "tally" | "plans"> & {
+  readonly workHeading: string
+}
 
 /** The order rows are dropped in when the encoded model is over the reply bound. */
-const DROP_ORDER = ["events", "tasks", "planning", "phases"] as const
+const DROP_ORDER = ["events", "work", "tasks", "planning", "phases"] as const
 
 /** One line per host phase: its headline, its plan, and what it is on and for how long. */
 function phaseRows(phases: readonly RunPhase[]): string[] {
@@ -201,8 +209,10 @@ function paneRunState(
 
 /** The model of every draft, with the fields the fitting never changes. */
 function assemble(fixed: FixedFields, drafts: PaneDrafts): PaneModel {
+  const { workHeading: title, ...rest } = fixed
   return {
-    ...fixed,
+    ...rest,
+    work: { title, ...section(drafts.work) },
     planning: section(drafts.planning),
     phases: section(drafts.phases),
     tasks: section(drafts.tasks),
@@ -242,13 +252,14 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   const runCards = runCardRows(plans, extras.board)
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
   const state = paneRunState(plans, live, extras.planning, runCards.length > 0)
-  const rows = plans.map(planRow)
+  const rows = planRows(plans)
   const fixed = {
     header: paneText(
       headerText(plans, state, planningActive(extras.planning), runCards.length > 0),
     ),
     state,
     tally: tallyOf(tasks),
+    workHeading: workHeading(extras.work),
     plans: {
       total: rows.length,
       digest: panePlanDigest(rows),
@@ -259,6 +270,7 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   return fittedModel(fixed, {
     planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS),
     phases: draft(phaseRows(extras.phases ?? []), MAX_PANE_ROWS),
+    work: draft(workRows(extras.work), MAX_PANE_WORK_ROWS),
     tasks: draft([...runCards, ...rankedRows(tasks)], MAX_PANE_TASK_ROWS),
     events: draft(events, MAX_PANE_ROWS),
   })
@@ -269,8 +281,10 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
  * here as the latest snapshot, for the page requests the reply's digest names.
  */
 async function dashboardPaneReply(context: CommandContext): Promise<string> {
-  const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
+  const root = await checkoutRoot(context.projectDir)
+  const [plans, work] = await Promise.all([loadDashboardPlans(root), loadDashboardWork(root)])
   const extras = {
+    work,
     planning: boundPlanningPhase(context.sessionId),
     events: recentRunEvents(),
     board: runBoardView(plans, Date.now()),

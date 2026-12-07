@@ -1,24 +1,35 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
-import { configuredBaseBranch, readFactoryConfigText } from "./config.ts"
+import { INIT_COMMAND_TEXT } from "./commandText.ts"
+import { configuredBaseBranch, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
 import { editedInitSettings } from "./configInitEdit.ts"
+import { refusalOf } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { git, gitOk } from "./git.ts"
 import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitRepository.ts"
 import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
 import { hostRefusal } from "./hostSupport.ts"
 import type { InitAnswers } from "./initAnswers.ts"
+import { SKIP_CHECK_FLAG } from "./initAnswers.ts"
 import {
   answersFor,
+  type InitAnswered,
   type InitOptions,
   PLAN_GUIDE_FILE,
   remoteForgeOf,
   saveSettings,
 } from "./initSettings.ts"
+import { checkInitSettings } from "./initVerify.ts"
+import type { InitCheck } from "./initWizardAsk.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
-import { DEFAULT_BASE_BRANCH, type ForgeKind, type ToolCalling } from "./types.ts"
+import {
+  DEFAULT_BASE_BRANCH,
+  type FactoryConfig,
+  type ForgeKind,
+  type ToolCalling,
+} from "./types.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
@@ -56,9 +67,16 @@ async function initializeMakina(
   if (isRoot) {
     remoteForge = await remoteForgeOf(root)
   }
-  const answers = await answersFor(root, remoteForge, options)
-  // The answers are proven against the settings the folder has before anything is created.
-  editedInitSettings(await readFactoryConfigText(root), answers, { remoteForge })
+  const answered = await answersFor(root, remoteForge, options)
+  const { answers } = answered
+  // The answers are proven against the settings the folder has, and the services they name are
+  // reached once, before anything is created.
+  const settingsText = await readFactoryConfigText(root)
+  let { config } = editedInitSettings(settingsText, answers, { remoteForge })
+  if (Object.keys(answers).length === 0) {
+    config = parseFactoryConfig(settingsText)
+  }
+  const check = await checkedSettings({ root, config, answered, skipCheck: options.skipCheck })
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) {
     await gitOk(root, ["init", "-q"])
@@ -72,8 +90,44 @@ async function initializeMakina(
   const settings = await saveSettings(root, { branch, saveBranch }, answers, remoteForge)
   return {
     directory: root,
-    report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${settings}`,
+    report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${settings}${checkReport(check)}`,
   }
+}
+
+/** The check a run reports: the wizard's own when it made one, else the services the settings name, reached now. */
+async function checkedSettings(input: {
+  root: string
+  config: FactoryConfig
+  answered: InitAnswered
+  skipCheck: boolean | undefined
+}): Promise<InitCheck | undefined> {
+  const { root, config, answered, skipCheck } = input
+  if (skipCheck === true) {
+    return undefined
+  }
+  const check = answered.check ?? (await checkInitSettings({ root, config }))
+  if (!check.ok && answered.stated) {
+    throw new Error(
+      refusalOf(
+        `${check.lines.join(" ")} Nothing was changed; fix that and run /${INIT_COMMAND_TEXT.name} again, or add --${SKIP_CHECK_FLAG} to save the settings as they are.`,
+      ),
+    )
+  }
+  return check
+}
+
+/** What the check says in the report: that it passed, or that the settings were saved without it passing. */
+function checkReport(check: InitCheck | undefined): string {
+  if (check === undefined) {
+    return ` Check skipped: the services were not reached (--${SKIP_CHECK_FLAG}).`
+  }
+  if (check.lines.length === 0) {
+    return ""
+  }
+  if (check.ok) {
+    return ` Check passed: ${check.lines.join(" ")}`
+  }
+  return ` Check failed: ${check.lines.join(" ")} The settings were kept as given; fix that and run /${INIT_COMMAND_TEXT.name} again.`
 }
 
 /**

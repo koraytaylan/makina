@@ -8,6 +8,7 @@ import {
   address,
   askText,
   askVariable,
+  currentFor,
   notBlank,
   pick,
   pickValid,
@@ -15,29 +16,22 @@ import {
   type Session,
 } from "./initWizardAsk.ts"
 import { askAzureLocation } from "./initWizardAzure.ts"
-
-/** Conventional names for a service's token variable, one a person is likely to have. */
-const TOKEN_SUGGESTIONS = {
-  github: ["GITHUB_TOKEN", "MAKINA_GITHUB_TOKEN"],
-  gitlab: ["GITLAB_TOKEN", "MAKINA_GITLAB_TOKEN"],
-  azure: ["AZURE_DEVOPS_TOKEN", "MAKINA_AZURE_DEVOPS_TOKEN"],
-  jira: ["JIRA_API_TOKEN", "JIRA_TOKEN"],
-} as const
+import { askJira } from "./initWizardJira.ts"
+import { SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
 
 /** Where a server a company hosts serves its API. */
 const API_PATHS = { github: "api/v3", gitlab: "api/v4" } as const
 
-/** A service's name as a person says it. */
-const SERVICE_NAMES = {
-  github: "GitHub",
-  gitlab: "GitLab",
-  azure: "Azure DevOps",
-  jira: "Jira",
-} as const
-
-/** The question that asks for a token variable's name, which never asks for the token. */
-function tokenQuestion(service: keyof typeof SERVICE_NAMES): string {
-  return `Which environment variable holds your ${SERVICE_NAMES[service]} token? Only its name is saved, never the token.`
+/** Which server the settings reach: the hosted one unless an address is set; undefined when the source is not the one set. */
+function currentServer(session: Session): string | undefined {
+  const { current } = session.context
+  if (current === undefined || current.source !== session.draft.source) {
+    return undefined
+  }
+  if (current["api-url"] === undefined) {
+    return "hosted"
+  }
+  return "own"
 }
 
 /** Whether the service is the hosted one or a server the person's company runs, and then its API's address. */
@@ -50,6 +44,7 @@ async function askServer(session: Session, service: "github" | "gitlab"): Promis
       { label: `${service}.com (the hosted service)`, value: "hosted" },
       { label: `A ${name} server my company hosts`, value: "own" },
     ],
+    current: currentServer(session),
   })
   if (server === undefined) {
     return false
@@ -63,6 +58,7 @@ async function askServer(session: Session, service: "github" | "gitlab"): Promis
       header: "API address",
       question: "What is the address of its API?",
       example: `https://${service}.example.com/${API_PATHS[service]}`,
+      current: currentFor(session, "api-url"),
     },
     address,
   )
@@ -80,8 +76,11 @@ async function askIssueSource(session: Session, service: "github" | "gitlab"): P
   }
   const token = await askVariable(
     session,
-    "Token",
-    tokenQuestion(service),
+    {
+      header: "Token",
+      question: tokenQuestion(service),
+      current: currentFor(session, "token-env"),
+    },
     TOKEN_SUGGESTIONS[service],
   )
   if (token === undefined) {
@@ -94,6 +93,7 @@ async function askIssueSource(session: Session, service: "github" | "gitlab"): P
       header: "Issues",
       question: `Which label marks the ${SERVICE_NAMES[service]} issues makina takes? Several, comma-separated, go under Other.`,
       choices: [plain("makina"), plain("ready-for-makina")],
+      current: currentFor(session, "labels"),
     },
     notBlank,
   )
@@ -104,72 +104,20 @@ async function askIssueSource(session: Session, service: "github" | "gitlab"): P
   return true
 }
 
-/** The questions of a Jira source. */
-async function askJira(session: Session): Promise<boolean> {
-  const deployment = await pick(session, {
-    header: "Jira",
-    question: "Which Jira do you use?",
-    choices: [
-      { label: "Jira Cloud", value: "cloud" },
-      { label: "Jira Data Center, which my company hosts", value: "datacenter" },
-    ],
-  })
-  if (deployment === undefined) {
-    return false
-  }
-  session.draft.deployment = deployment.value
-  const site = await askText(
-    session,
-    {
-      header: "Site",
-      question: "What is your Jira site's address?",
-      example: "https://your-site.atlassian.net",
-    },
-    address,
-  )
-  if (site === undefined) {
-    return false
-  }
-  session.draft.site = site
-  if (deployment.value === "cloud") {
-    const email = await askVariable(
-      session,
-      "Email",
-      "Which environment variable holds your Jira account's email address?",
-      ["JIRA_EMAIL", "ATLASSIAN_EMAIL"],
-    )
-    if (email === undefined) {
-      return false
-    }
-    session.draft["email-env"] = email
-  }
-  const token = await askVariable(session, "Token", tokenQuestion("jira"), TOKEN_SUGGESTIONS.jira)
-  if (token === undefined) {
-    return false
-  }
-  session.draft["token-env"] = token
-  const query = await askText(
-    session,
-    {
-      header: "Issues",
-      question: "Which Jira query selects the issues makina takes?",
-      example: 'project = ABC AND labels = "makina"',
-    },
-    notBlank,
-  )
-  if (query === undefined) {
-    return false
-  }
-  session.draft.jql = query
-  return true
-}
-
 /** The questions of an Azure Boards source: where the project is, the token and the tag that marks work items. */
 async function askAzureSource(session: Session): Promise<boolean> {
   if (!(await askAzureLocation(session, false))) {
     return false
   }
-  const token = await askVariable(session, "Token", tokenQuestion("azure"), TOKEN_SUGGESTIONS.azure)
+  const token = await askVariable(
+    session,
+    {
+      header: "Token",
+      question: tokenQuestion("azure"),
+      current: currentFor(session, "token-env"),
+    },
+    TOKEN_SUGGESTIONS.azure,
+  )
   if (token === undefined) {
     return false
   }
@@ -181,6 +129,7 @@ async function askAzureSource(session: Session): Promise<boolean> {
       question:
         "Which tag marks the Azure Boards work items makina takes? Several, comma-separated, go under Other.",
       choices: [plain("makina"), plain("ready-for-makina")],
+      current: currentFor(session, "labels"),
     },
     notBlank,
   )
@@ -200,12 +149,22 @@ async function askApproval(session: Session): Promise<boolean> {
       { label: "A person, with /makina-approve", value: "manual" },
       { label: "Makina, once independent review passes", value: "automatic" },
     ],
+    current: currentFor(session, "approve"),
   })
   if (approve === undefined) {
     return false
   }
   session.draft.approve = approve.value
   return true
+}
+
+/** The first question's answer for the source the settings name: the two trackers it has no room for share one. */
+function currentSourceChoice(session: Session): string | undefined {
+  const source = session.context.current?.source
+  if (source === "jira" || source === "azure") {
+    return OTHER_TRACKERS
+  }
+  return source
 }
 
 /** The answer of the first question that leads to the second, which names the tracker. */
@@ -220,6 +179,7 @@ async function askOtherTracker(session: Session): Promise<string | undefined> {
       { label: "Jira issues", value: "jira" },
       { label: "Azure Boards work items", value: "azure" },
     ],
+    current: session.context.current?.source,
   })
   return tracker?.value
 }
@@ -235,6 +195,7 @@ async function askSource(session: Session): Promise<boolean> {
       { label: "GitLab issues", value: "gitlab" },
       { label: "Jira issues or Azure Boards work items", value: OTHER_TRACKERS },
     ],
+    current: currentSourceChoice(session),
   })
   if (first === undefined) {
     return false
@@ -259,4 +220,4 @@ async function askSource(session: Session): Promise<boolean> {
   return true
 }
 
-export { askSource, SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion }
+export { askSource }

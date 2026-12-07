@@ -2,11 +2,17 @@ import { expect, test } from "bun:test"
 import { INIT_ANSWER_KEYS, initFlags, parseInitArguments } from "../src/initAnswers.ts"
 
 test("an argument with no flags is the folder, spaces kept", () => {
-  expect(parseInitArguments("")).toEqual({ folder: "", answers: {}, setup: false })
+  expect(parseInitArguments("")).toEqual({
+    folder: "",
+    answers: {},
+    setup: false,
+    skipCheck: false,
+  })
   expect(parseInitArguments("  my new project ")).toEqual({
     folder: "my new project",
     answers: {},
     setup: false,
+    skipCheck: false,
   })
 })
 

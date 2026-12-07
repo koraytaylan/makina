@@ -1,8 +1,19 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
+import { join } from "node:path"
 import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { initTestRepository, scratchDirectories } from "../../core/test/execution.ts"
 import { runInit } from "../src/tuiInit.ts"
+
+const fixture = scratchDirectories("makina-tui-init-")
+
+/** A folder that is no repository, which a TUI is invoked from unless a test says otherwise. */
+let plainFolder = ""
+
+beforeEach(async () => {
+  plainFolder = await fixture()
+})
 
 /** The dialogs a person answers: each select takes the option whose title starts the line, in order. */
 interface Person {
@@ -13,11 +24,16 @@ interface Person {
 }
 
 /** A TUI context over scripted dialogs that records what it was sent and told. */
-function tui(person: Person, route: unknown = { type: "session", [SESSION_ID_FIELD]: "s1" }) {
+function tui(
+  person: Person,
+  route: unknown = { type: "session", [SESSION_ID_FIELD]: "s1" },
+  directory = plainFolder,
+) {
   const sent: unknown[] = []
   const toasts: unknown[] = []
   const titles: string[] = []
   const context = {
+    location: { directory },
     client: {
       session: {
         command: (input: unknown) => {
@@ -104,4 +120,40 @@ test("a dismissed dialog sends nothing, and no open session is refused", async (
   await runInit(noSession.context, "")
   expect(noSession.sent).toEqual([])
   expect(noSession.toasts[0]).toMatchObject({ title: "Makina init refused", variant: "error" })
+})
+
+test("a repository that is already set up is asked what to change, and answers kept after a failed check go with --skip-check", async () => {
+  const root = await fixture()
+  await initTestRepository(root)
+  const settings = [
+    "[jira]",
+    'site = "https://example.atlassian.net"',
+    'email_env = "MAKINA_TUI_INIT_UNSET_EMAIL"',
+    'token_env = "MAKINA_TUI_INIT_UNSET_TOKEN"',
+    "",
+    "[source]",
+    'kind = "jira"',
+    'approve = "manual"',
+    'jql = "project = ABC"',
+    "",
+  ].join("\n")
+  await Bun.write(join(root, ".makina/factory.toml"), settings)
+  const { context, sent, titles } = tui(
+    {
+      picks: {
+        "Setup:": "Nothing, just check them",
+        "Check:": "Save them anyway, I will fix it",
+      },
+      typed: [],
+    },
+    undefined,
+    root,
+  )
+  await runInit(context, "")
+  expect(titles[0]).toStartWith("Setup: The settings now: work from Jira")
+  expect(titles[1]).toStartWith("Check: The check did not pass")
+  const { text } = sent[0] as { text: string }
+  expect(text).toContain('--source "jira"')
+  expect(text).toContain('--jql "project = ABC"')
+  expect(text).toEndWith("--skip-check")
 })

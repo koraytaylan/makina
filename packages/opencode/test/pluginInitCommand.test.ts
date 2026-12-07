@@ -161,6 +161,7 @@ test("init command takes the answers the TUI wizard sends as flags and commits n
       '--email-env "JIRA_EMAIL"',
       '--token-env "JIRA_TOKEN"',
       '--jql "project = ABC"',
+      "--skip-check",
     ].join(" ")
     await command.execute({
       [SESSION_ID_FIELD]: "test",

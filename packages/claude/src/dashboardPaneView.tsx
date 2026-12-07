@@ -321,6 +321,14 @@ function textSection(elements: ModElements, title: string, section: PaneSection)
   return [sectionBox(elements, title, section.rows.length, rows)]
 }
 
+/** The tracker's work under a heading naming the tracker and its selection, when the settings name one. */
+function trackerWork(elements: ModElements, model: PaneModel): ModNode[] {
+  if (model.work.title === "") {
+    return []
+  }
+  return textSection(elements, `WORK · ${model.work.title}`.toUpperCase(), model.work)
+}
+
 /** The sections of the work under way, in the pane's order. */
 function workSections(elements: ModElements, model: PaneModel, view: PaneView): ModNode[] {
   const nodes: ModNode[] = []
@@ -331,6 +339,7 @@ function workSections(elements: ModElements, model: PaneModel, view: PaneView): 
     ...textSection(elements, "PHASE", model.phases),
     ...taskSections(elements, model, view),
     ...textSection(elements, "PLANNING", model.planning),
+    ...trackerWork(elements, model),
     ...textSection(elements, "RECENT", model.events),
   )
   return nodes

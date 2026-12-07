@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test"
 import { SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
-import { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS } from "../src/dashboardSummary.ts"
+import {
+  dashboardSummaryPages,
+  MAX_PLAN_TITLE_CHARACTERS,
+  NO_PLANS_TEXT,
+} from "../src/dashboardSummary.ts"
 
 /** Plans in the paged checkout: enough that their summary lines need more than one reply. */
 const PAGED_PLAN_COUNT = 60
@@ -15,6 +20,14 @@ const LAST_PAGE_FOOTER = new RegExp(
   `Plans \\d+-${PAGED_PLAN_COUNT} of ${PAGED_PLAN_COUNT} shown\\.$`,
   "u",
 )
+
+/** Work items in the paged tracker listing, each with a title wide enough that they need more than one reply. */
+const WORK_ITEMS = 40
+/** The lines a small tracker listing adds: its heading and two items. */
+const WORK_LINES = 3
+const WORK_TITLE_WIDTH = 110
+/** The footer of the last work page. */
+const WORK_FOOTER = new RegExp(`Work \\d+-${WORK_ITEMS} of ${WORK_ITEMS} shown\\.$`, "u")
 
 /** A plan record with the given title and extra fields, every other field idle. */
 function plan(slug: string, title: string, extra: Partial<DashboardPlan> = {}): DashboardPlan {
@@ -110,4 +123,43 @@ test("an unreadable checkpoint's error is shown translated and bounded, never as
   expect(line).toContain("unreadable state: invalid factory checkpoint at /repo/")
   expect(line).not.toContain("refused:")
   expect(line.length).toBeLessThan(cause.length)
+})
+
+/** The work a Jira tracker lists, for the summary's work lines. */
+function jiraWork(count: number, titleWidth = 1): DashboardWork {
+  return {
+    service: "Jira",
+    selection: "Jira items the filter admits",
+    items: Array.from({ length: count }, (_, index) => ({
+      key: `ABC-${index + 1}`,
+      title: "w".repeat(titleWidth),
+      url: "https://x.test",
+      state: "available" as const,
+    })),
+    more: 0,
+  }
+}
+
+test("the tracker's work follows the plans on the same page when both fit, one line per item", () => {
+  const pages = dashboardSummaryPages([plan("0001-a", "A")], jiraWork(2))
+  expect(pages).toHaveLength(1)
+  expect(pages[0]?.split("\n").slice(-WORK_LINES)).toEqual([
+    "Work from Jira: Jira items the filter admits",
+    "ABC-1 · available · w",
+    "ABC-2 · available · w",
+  ])
+  expect(dashboardSummaryPages([], jiraWork(1))[0]).toStartWith(
+    "idle; no run is live; 0 plans.\nWork from Jira",
+  )
+  expect(dashboardSummaryPages([])).toEqual([NO_PLANS_TEXT])
+})
+
+test("a tracker's work too long for one reply is paged under its own heading after the plans, and every page fits", () => {
+  const pages = dashboardSummaryPages([plan("0001-a", "A")], jiraWork(WORK_ITEMS, WORK_TITLE_WIDTH))
+  expect(pages.length).toBeGreaterThan(1)
+  expect(pagesFit(pages)).toBe(true)
+  const last = pages.at(-1) ?? ""
+  expect(last).toStartWith("Work from Jira")
+  expect(last).toMatch(WORK_FOOTER)
+  expect(linesOfPages(pages).filter((line) => line.startsWith("ABC-"))).toHaveLength(WORK_ITEMS)
 })

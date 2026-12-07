@@ -1,0 +1,32 @@
+/**
+ * What the questions of the `/makina-init` wizard share about the services work comes from and is
+ * delivered to: how each is named, the variables a token is conventionally in, and the question that
+ * asks for a token variable's name.
+ */
+
+/** Conventional names for a service's token variable, one a person is likely to have. */
+const TOKEN_SUGGESTIONS = {
+  github: ["GITHUB_TOKEN", "MAKINA_GITHUB_TOKEN"],
+  gitlab: ["GITLAB_TOKEN", "MAKINA_GITLAB_TOKEN"],
+  azure: ["AZURE_DEVOPS_TOKEN", "MAKINA_AZURE_DEVOPS_TOKEN"],
+  jira: ["JIRA_API_TOKEN", "JIRA_TOKEN"],
+} as const
+
+/** A service's name as a person says it. */
+const SERVICE_NAMES = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  azure: "Azure DevOps",
+  jira: "Jira",
+} as const
+
+/**
+ * The question that asks for the name of the variable a service's personal access token is in. The
+ * token itself is never asked for or saved: it is read from that variable, which the shell that starts
+ * the host exports, and the check at the end of the setup says whether it is set and accepted.
+ */
+function tokenQuestion(service: keyof typeof SERVICE_NAMES): string {
+  return `Which environment variable holds your ${SERVICE_NAMES[service]} personal access token (PAT)? Only the variable's name is saved, never the token: export the token under that name where the host starts.`
+}
+
+export { SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion }

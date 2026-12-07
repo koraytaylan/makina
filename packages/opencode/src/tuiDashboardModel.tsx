@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util"
 import { sameDashboardPlans } from "@makina/core/dashboard.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import type { TimelineView, WaveRow } from "@makina/core/dashboardWaveTypes.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
@@ -46,6 +48,11 @@ type DashboardReload = (options?: { poll?: boolean }) => Promise<void>
 function createDashboardSignals() {
   // Polls usually return an unchanged snapshot; keep the old array so views are not rebuilt.
   const [plans, setPlans] = createSignal<DashboardPlan[]>([], { equals: sameDashboardPlans })
+  // The tracker's work, none when the plans are the source; equal looks keep the old value.
+  const [work, setWork] = createSignal<DashboardWork | undefined>(undefined, {
+    equals: isDeepStrictEqual,
+  })
+  const [showWork, setShowWork] = createSignal(false)
   const [selected, setSelected] = createSignal(0)
   const [expanded, setExpanded] = createSignal<string[]>([])
   const [branches, setBranches] = createSignal<string[]>([])
@@ -58,6 +65,10 @@ function createDashboardSignals() {
   return {
     plans,
     setPlans,
+    work,
+    setWork,
+    showWork,
+    setShowWork,
     selected,
     setSelected,
     expanded,

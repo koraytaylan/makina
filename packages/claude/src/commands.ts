@@ -27,6 +27,7 @@ import {
 } from "@makina/core/commandText.ts"
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "@makina/core/excerpt.ts"
@@ -184,7 +185,8 @@ async function runSummary(args: string, context: CommandContext): Promise<string
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
   const root = await checkoutRoot(context.projectDir)
-  const pages = dashboardSummaryPages(await loadDashboardPlans(root))
+  const [plans, work] = await Promise.all([loadDashboardPlans(root), loadDashboardWork(root)])
+  const pages = dashboardSummaryPages(plans, work)
   if (raw === "") {
     return pages[0]
   }

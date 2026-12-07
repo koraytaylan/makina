@@ -5,7 +5,7 @@
  */
 import { parse } from "smol-toml"
 import { ConfigEditError } from "./configEditValues.ts"
-import { replacedTable, type TableEntries } from "./configTableEdit.ts"
+import { replacedTableKeeping, type TableEntries } from "./configTableEdit.ts"
 import { answerFlag, type InitAnswerKey, type InitAnswers } from "./initAnswers.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
@@ -16,6 +16,21 @@ const AZURE_LOCATION_ANSWERS = ["api-url", "project", "repository", "reviewers"]
 const SOURCES_SHARING_LOCATION = ["github", "gitlab"]
 
 const DELIVERY_KINDS = ["local", "pull_request"] as const
+
+/** What a source's service table holds that no answer states, and a rerun must not lose: the REST API version a GitHub request asks for. */
+const KEPT_SERVICE_SETTINGS: Readonly<Record<ForgeKind | "jira", readonly string[]>> = {
+  github: ["api_version"],
+  gitlab: [],
+  azure: [],
+  jira: [],
+}
+
+/** What the table of a delivery's forge holds that the delivery's answers do not state: its address, version and repository. */
+const KEPT_FORGE_SETTINGS: Readonly<Record<ForgeKind, readonly string[]>> = {
+  github: ["api_url", "api_version", "repository"],
+  gitlab: ["api_url", "project"],
+  azure: [],
+}
 
 /** What the settings were read from, which only the caller can know. */
 interface InitSettingsContext {
@@ -141,7 +156,7 @@ function withDelivery(text: string, answers: InitAnswers, context: InitSettingsC
     if (!hasTable) {
       return text
     }
-    return replacedTable(text, "delivery", [["kind", "local"]])
+    return replacedTableKeeping(text, "delivery", [["kind", "local"]], [])
   }
   const forge = deliveryForge(answers, context)
   let next = text
@@ -153,7 +168,12 @@ function withDelivery(text: string, answers: InitAnswers, context: InitSettingsC
       )
     }
   } else if (forgeToken !== undefined) {
-    next = replacedTable(next, forge, forgeEntries(forge, forgeToken, answers))
+    next = replacedTableKeeping(
+      next,
+      forge,
+      forgeEntries(forge, forgeToken, answers),
+      KEPT_FORGE_SETTINGS[forge],
+    )
   } else if (forge === "azure" && fillsAzureTable(answers)) {
     throw new ConfigEditError(
       `${answerFlag("forge-token-env")} is needed to deliver to azure, whose table the answers about its location and reviewers fill`,
@@ -161,13 +181,25 @@ function withDelivery(text: string, answers: InitAnswers, context: InitSettingsC
   } else if ((parse(next) as Record<string, unknown>)[forge] === undefined) {
     throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
   }
-  return replacedTable(next, "delivery", [
-    ["kind", "pull_request"],
-    ["forge", forge],
-    ["remote", answers.remote],
-    ["draft", draftSetting(answers)],
-  ])
+  return replacedTableKeeping(
+    next,
+    "delivery",
+    [
+      ["kind", "pull_request"],
+      ["forge", forge],
+      ["remote", answers.remote],
+      ["draft", draftSetting(answers)],
+    ],
+    [],
+  )
 }
 
 export type { InitSettingsContext }
-export { azureDeliveryAnswers, azureEntries, commaList, deliversToAzure, withDelivery }
+export {
+  azureDeliveryAnswers,
+  azureEntries,
+  commaList,
+  deliversToAzure,
+  KEPT_SERVICE_SETTINGS,
+  withDelivery,
+}

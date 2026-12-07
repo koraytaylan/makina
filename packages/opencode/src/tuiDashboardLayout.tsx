@@ -1,4 +1,10 @@
 import {
+  dependencyViews,
+  needsText,
+  type PlanDependencyView,
+  unblocksText,
+} from "@makina/core/dashboardDependencies.ts"
+import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
   DASHBOARD_TIMELINE_SELECTED_ID,
@@ -14,6 +20,7 @@ import {
 } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { truncateLabel, truncateReason } from "@makina/core/dashboardWaveLabels.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createEffect, onCleanup, Show } from "solid-js"
@@ -22,12 +29,14 @@ import type { DashboardTheme } from "./tuiDashboardTheme.tsx"
 import {
   DASHBOARD_FOOTER_HINT,
   DASHBOARD_TITLE,
+  DASHBOARD_WORK_HINT,
   executionLabel,
   planCount,
   planEntrySuffix,
 } from "./tuiDashboardTheme.tsx"
 import type { DashboardLayoutOptions } from "./tuiDashboardTimeline.tsx"
 import { DashboardTimeline } from "./tuiDashboardTimelineView.tsx"
+import { workHeaderNote } from "./tuiDashboardWork.ts"
 
 function DashboardLayout(layoutProps: { options: DashboardLayoutOptions }) {
   const { theme } = layoutProps.options
@@ -38,7 +47,7 @@ function DashboardLayout(layoutProps: { options: DashboardLayoutOptions }) {
         <DashboardPlanTree options={layoutProps.options} />
         <DashboardDetailPane options={layoutProps.options} />
       </box>
-      <DashboardFooter theme={theme} />
+      <DashboardFooter theme={theme} hasWork={layoutProps.options.work() !== undefined} />
     </box>
   )
 }
@@ -49,7 +58,7 @@ function DashboardLayout(layoutProps: { options: DashboardLayoutOptions }) {
  * selected the detail pane already shows the failure instead.
  */
 function DashboardHeader(layoutProps: { options: DashboardLayoutOptions }) {
-  const { props, theme, plans } = layoutProps.options
+  const { props, theme, plans, work } = layoutProps.options
   const refreshError = () => {
     if (layoutProps.options.current()) {
       return layoutProps.options.error()
@@ -60,7 +69,7 @@ function DashboardHeader(layoutProps: { options: DashboardLayoutOptions }) {
     <box flexDirection="row" paddingX={1} height={1}>
       <text fg={theme.accent}>{DASHBOARD_TITLE}</text>
       <text fg={theme.muted} truncate={true}>
-        {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}`}
+        {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}${workNote(work())}`}
       </text>
       <Show when={refreshError()}>
         {(error) => (
@@ -71,6 +80,15 @@ function DashboardHeader(layoutProps: { options: DashboardLayoutOptions }) {
       </Show>
     </box>
   )
+}
+
+/** The header's note on the tracker's work, with its separator, or nothing when the plans are the source. */
+function workNote(work?: DashboardWork): string {
+  const note = workHeaderNote(work)
+  if (note === "") {
+    return ""
+  }
+  return `  ·  ${note}`
 }
 
 function DashboardPlanTree(layoutProps: { options: DashboardLayoutOptions }) {
@@ -124,6 +142,7 @@ function dashboardTreeOptions(options: {
   labelLimit: () => number
 }): DashboardTreeOption[] {
   const { items, plans, expanded, labelLimit } = options
+  const dependencies = dependencyViews(plans)
   return items.map((item) => {
     const limit = labelLimit()
     const plan = plans[item.planIndex]
@@ -133,21 +152,42 @@ function dashboardTreeOptions(options: {
     const view = options.views[item.planIndex]
     return (
       planChildTreeOption({ item, plan, view, branches: options.branches, limit }) ??
-      planTreeOption(plan, expanded.includes(planIdentity(plan)), limit)
+      planTreeOption(
+        plan,
+        expanded.includes(planIdentity(plan)),
+        limit,
+        dependencies[item.planIndex],
+      )
     )
   })
+}
+
+/** The row's note on its dependencies: what it needs and what waits on it, empty for a plan with neither. */
+function dependencyChip(view?: PlanDependencyView): string {
+  if (view === undefined) {
+    return ""
+  }
+  const parts: string[] = []
+  if (view.needs.length > 0) {
+    parts.push(`needs ${needsText(view.needs)}`)
+  }
+  if (view.unblocks.length > 0) {
+    parts.push(`unblocks ${unblocksText(view.unblocks)}`)
+  }
+  return parts.map((part) => ` · ${part}`).join("")
 }
 
 function planTreeOption(
   plan: DashboardPlan,
   expanded: boolean,
   labelLimit: number,
+  view?: PlanDependencyView,
 ): DashboardTreeOption {
   const marker = treeMarker(expanded)
   return {
     name: truncateLabel(`${marker} ${plan.slug}${planEntrySuffix(plan)}`, labelLimit),
     description: truncateLabel(
-      `${plan.status} · ${plan.planningBranch ?? executionLabel(plan)}`,
+      `${plan.status} · ${plan.planningBranch ?? executionLabel(plan)}${dependencyChip(view)}`,
       labelLimit,
     ),
   }
@@ -249,10 +289,16 @@ function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
   }
 }
 
-function DashboardFooter(footerProps: { theme: DashboardTheme }) {
+function DashboardFooter(footerProps: { theme: DashboardTheme; hasWork: boolean }) {
+  const hint = () => {
+    if (footerProps.hasWork) {
+      return `${DASHBOARD_FOOTER_HINT} · ${DASHBOARD_WORK_HINT}`
+    }
+    return DASHBOARD_FOOTER_HINT
+  }
   return (
     <box height={1} paddingX={1}>
-      <text fg={footerProps.theme.muted}>{DASHBOARD_FOOTER_HINT}</text>
+      <text fg={footerProps.theme.muted}>{hint()}</text>
     </box>
   )
 }

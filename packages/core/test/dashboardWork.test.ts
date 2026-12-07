@@ -1,0 +1,174 @@
+/**
+ * The work the dashboard lists from the tracker the settings name: its open items beside the intake
+ * records of what makina took, a look reused while it is fresh, and a tracker that cannot be read said
+ * without losing the records.
+ */
+import { afterEach, beforeEach, expect, test } from "bun:test"
+import {
+  loadDashboardWork,
+  MAX_WORK_ITEMS,
+  WORK_FAILED_FRESH_MS,
+  WORK_FRESH_MS,
+} from "../src/dashboardWork.ts"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
+import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { captureEnv, withEnv } from "./env.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { withFakeJira } from "./fakeJira.ts"
+import { jiraOptions, TOKEN } from "./sourceJiraFixture.ts"
+import {
+  JIRA_EMAIL_VARIABLE,
+  JIRA_SOURCE,
+  JIRA_TOKEN_VARIABLE,
+  jiraTable,
+  writeSettings,
+} from "./watchToolFixture.ts"
+
+const scratch = scratchDirectories("makina-dashboard-work-")
+const restoreEnv = captureEnv(["XDG_STATE_HOME"])
+const VARIABLES = { [JIRA_EMAIL_VARIABLE]: "dev@example.test", [JIRA_TOKEN_VARIABLE]: TOKEN }
+const DIGEST_LENGTH = 64
+const DIGEST = "0".repeat(DIGEST_LENGTH)
+const START = 1_000_000
+const TITLE_LENGTH = 300
+const LONG_TITLE = "x".repeat(TITLE_LENGTH)
+
+let root = ""
+
+beforeEach(async () => {
+  root = await scratch()
+  await initTestRepository(root)
+})
+
+afterEach(() => {
+  restoreEnv()
+})
+
+/** The settings of a Jira source reaching `lines`' site. */
+function settingsFor(lines: readonly string[]): string[] {
+  const source = Object.entries(JIRA_SOURCE).map(
+    ([key, value]) => `${key} = ${JSON.stringify(value)}`,
+  )
+  return [...lines, "", "[source]", ...source]
+}
+
+/** A record of the Jira item `key` in `state`. */
+function record(
+  key: string,
+  state: IntakeRecord["state"],
+  more: Partial<IntakeRecord> = {},
+): IntakeRecord {
+  return {
+    source: "jira",
+    key,
+    url: `https://example.atlassian.net/browse/${key}`,
+    title: `Taken ${key}`,
+    digest: DIGEST,
+    branch: "plans/one",
+    state,
+    attempts: 1,
+    ...more,
+  }
+}
+
+test("the tracker's items are listed with where makina has them, what wants a person first and closed items last", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: "Waiting" })
+    jira.addIssue({ key: "ABC-2", summary: "Planned" })
+    jira.addIssue({ key: "ABC-3", summary: "Stuck" })
+    await saveIntakeRecord(root, record("ABC-2", "ready", { branch: "plans/two" }))
+    await saveIntakeRecord(root, record("ABC-3", "blocked", { cause: "a\nbad sub-issue" }))
+    await saveIntakeRecord(root, record("ABC-9", "done", { plans: ["0001-nine"] }))
+    const work = await withEnv(VARIABLES, () => loadDashboardWork(root, { now: START }))
+    expect(work).toMatchObject({
+      service: "Jira",
+      selection: expect.stringContaining("project = ABC"),
+      more: 0,
+    })
+    expect(work?.error).toBeUndefined()
+    expect(work?.items.map((item) => [item.key, item.state])).toEqual([
+      ["ABC-2", "ready"],
+      ["ABC-3", "blocked"],
+      ["ABC-1", "available"],
+      ["ABC-9", "done"],
+    ])
+    expect(work?.items[1]?.cause).toBe("a bad sub-issue")
+    expect(work?.items[3]).toMatchObject({ title: "Taken ABC-9", plans: ["0001-nine"] })
+  })
+})
+
+test("a look at the tracker is reused while it is fresh and made again after, and a failed one sooner", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: "First" })
+    const look = (now: number) => withEnv(VARIABLES, () => loadDashboardWork(root, { now }))
+    await look(START)
+    const asked = jira.calls().length
+    expect(asked).toBeGreaterThan(0)
+    await look(START + WORK_FRESH_MS - 1)
+    expect(jira.calls()).toHaveLength(asked)
+    jira.addIssue({ key: "ABC-2", summary: "Second" })
+    const later = await look(START + WORK_FRESH_MS)
+    expect(later?.items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
+    expect(jira.calls().length).toBeGreaterThan(asked)
+  })
+  // A tracker that cannot be reached is asked again after a shorter wait.
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    const other = await scratch()
+    await initTestRepository(other)
+    await writeSettings(other, ...settingsFor(jiraTable(jira)))
+    const unset = await loadDashboardWork(other, { now: START })
+    expect(unset?.error).toContain(JIRA_TOKEN_VARIABLE)
+    const restored = await withEnv(VARIABLES, () =>
+      loadDashboardWork(other, { now: START + WORK_FAILED_FRESH_MS - 1 }),
+    )
+    expect(restored?.error).toContain(JIRA_TOKEN_VARIABLE)
+    const again = await withEnv(VARIABLES, () =>
+      loadDashboardWork(other, { now: START + WORK_FAILED_FRESH_MS }),
+    )
+    expect(again?.error).toBeUndefined()
+  })
+})
+
+test("a tracker that cannot be read says so and the items makina took are still listed, never a token", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    await saveIntakeRecord(root, record("ABC-4", "planning"))
+    const wrong = await withEnv({ ...VARIABLES, [JIRA_TOKEN_VARIABLE]: "wrong-test-token" }, () =>
+      loadDashboardWork(root, { now: START }),
+    )
+    expect(wrong?.error).toContain("401")
+    expect(JSON.stringify(wrong)).not.toContain("wrong-test-token")
+    expect(wrong?.items.map((item) => [item.key, item.state])).toEqual([["ABC-4", "planning"]])
+  })
+})
+
+test("settings that name no tracker have no work to list, and settings that do not parse are said", async () => {
+  await writeSettings(root, 'base_branch = "main"')
+  expect(await loadDashboardWork(root, { now: START })).toBeUndefined()
+  await writeSettings(root, "[source]", 'kind = "nowhere"')
+  const broken = await loadDashboardWork(root, { now: START })
+  expect(broken).toMatchObject({ service: "Work source", items: [], more: 0 })
+  expect(broken?.error).toContain("source.kind")
+})
+
+test("titles are cut to one printable line and a long list is capped and counted", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: `${LONG_TITLE}\nsecond line` })
+    const closed = MAX_WORK_ITEMS + 2
+    const leftOut = closed + 1 - MAX_WORK_ITEMS
+    await Promise.all(
+      Array.from({ length: closed }, (_item, index) =>
+        saveIntakeRecord(root, record(`OLD-${index}`, "done", { plans: ["0001-old"] })),
+      ),
+    )
+    const work = await withEnv(VARIABLES, () => loadDashboardWork(root, { now: START }))
+    expect(work?.items).toHaveLength(MAX_WORK_ITEMS)
+    expect(work?.more).toBe(leftOut)
+    const first = work?.items.find((item) => item.key === "ABC-1")
+    expect(first?.title).not.toContain("\n")
+    expect(first?.title.length).toBeLessThan(LONG_TITLE.length)
+  })
+})

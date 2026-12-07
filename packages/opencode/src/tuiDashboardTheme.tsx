@@ -17,6 +17,8 @@ const PLAN_ENTRY_BLOCKED_SUFFIX = " · blocked"
 const DASHBOARD_TITLE = "Makina"
 const NO_TASK_PACKETS_LABEL = "No task packets found."
 const UNRESOLVED_LABEL = "Unresolved"
+/** What the footer adds when the settings name a tracker, whose work the `w` key shows. */
+const DASHBOARD_WORK_HINT = "w tracker work"
 const DASHBOARD_FOOTER_HINT =
   "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · t retry failed task · r refresh · esc/q close"
 
@@ -197,6 +199,7 @@ export {
   DASHBOARD_FOOTER_HINT,
   DASHBOARD_REFRESH_INTERVAL_MS,
   DASHBOARD_TITLE,
+  DASHBOARD_WORK_HINT,
   dashboardSyntax,
   dashboardTheme,
   executionLabel,

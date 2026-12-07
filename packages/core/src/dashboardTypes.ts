@@ -1,5 +1,6 @@
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { WaveTask } from "./dashboardWaveTypes.ts"
+import type { PlanDependencyState } from "./statusDependencies.ts"
 import type { TokenStages, TokenTotals } from "./tokenUsage.ts"
 
 /**
@@ -111,6 +112,11 @@ interface DashboardPlan {
    * as admission refuses it; present only on a published plan with such a dependency.
    */
   dependencyBlockers?: string[]
+  /**
+   * Where each plan the published plan's `depends_on` names stands, in the order it names them;
+   * present exactly when the plan has dependencies. Each state but `complete` carries its line.
+   */
+  dependencies?: PlanDependencyState[]
   /** Runtime label inferred from locks and checkpoints, independent of document status text. */
   execution: RunStateLabel
 }

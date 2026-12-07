@@ -1,6 +1,6 @@
 /**
  * The dashboard pane's model as the Claude Code mod draws it: a header, the run state, the
- * task tally of the live runs, then the planning, task and event sections, each with its rows and a
+ * task tally of the live runs, then the planning, task, work and event sections, each with its rows and a
  * line naming the rows left out, and the index of every plan. The engine builds the model from the
  * dashboard data (dashboardPane.ts) and sends it as JSON through the host_command bridge tool; this
  * module only encodes, parses and bounds it, so the mod can load it inside Claude's loader. A plan
@@ -21,6 +21,7 @@ import {
 } from "./paneFields.ts"
 import { type PaneLogLine, parseLog } from "./paneLog.ts"
 import { type PanePlanIndex, parsePlanIndex } from "./panePlanModel.ts"
+import { type PaneWorkSection, parseWorkSection } from "./paneWorkModel.ts"
 import { isAgentId } from "./roleWire.ts"
 
 /** The id the pane opens under; the pane is the dashboard the /makina command opens. */
@@ -110,6 +111,7 @@ interface PaneModel {
   readonly phases: PaneSection
   readonly tasks: PaneTaskSection
   readonly plans: PanePlanIndex
+  readonly work: PaneWorkSection
   readonly events: PaneSection
 }
 
@@ -121,6 +123,7 @@ const MODEL_KEYS = [
   "phases",
   "tasks",
   "plans",
+  "work",
   "events",
 ] as const satisfies readonly (keyof PaneModel)[]
 const SECTION_KEYS: ReadonlySet<string> = new Set(["rows", "overflow"])
@@ -279,6 +282,7 @@ function parsePaneModel(text: string): PaneModel | undefined {
   const planning = parseSection(parsed.value.planning)
   const phases = parseSection(parsed.value.phases)
   const plans = parsePlanIndex(parsed.value.plans)
+  const work = parseWorkSection(parsed.value.work)
   const events = parseSection(parsed.value.events)
   if (
     !(isPaneText(header) && isPaneRunState(state)) ||
@@ -287,11 +291,12 @@ function parsePaneModel(text: string): PaneModel | undefined {
     planning === undefined ||
     phases === undefined ||
     plans === undefined ||
+    work === undefined ||
     events === undefined
   ) {
     return undefined
   }
-  return { header, state, tally, tasks, planning, phases, plans, events }
+  return { header, state, tally, tasks, planning, phases, plans, work, events }
 }
 
 export type {

@@ -6,6 +6,7 @@
 import {
   address,
   askText,
+  currentFor,
   notBlank,
   pick,
   pickValid,
@@ -24,6 +25,9 @@ const COLLECTION_EXAMPLES = {
   hosted: "https://dev.azure.com/your-organization",
   own: "https://azure.your-company.example/tfs/your-collection",
 } as const
+
+/** The host the hosted service keeps a collection on. */
+const HOSTED_COLLECTION_HOST = "dev.azure.com"
 
 /** The chip of each name's question. */
 const AZURE_NAME_HEADERS = { project: "Project", repository: "Repository" } as const
@@ -52,9 +56,23 @@ function askAzureName(
       header: AZURE_NAME_HEADERS[setting],
       question: `What is the name of your Azure DevOps ${setting}?`,
       example,
+      current: currentFor(session, setting),
     },
     oneName,
   )
+}
+
+/** Which Azure DevOps the settings reach: the hosted service unless the collection is another address. */
+function currentAzureServer(session: Session): string | undefined {
+  const { current } = session.context
+  if (current === undefined || (current.source !== "azure" && current.forge !== "azure")) {
+    return undefined
+  }
+  const collection = current["api-url"]
+  if (collection === undefined || URL.parse(collection)?.hostname === HOSTED_COLLECTION_HOST) {
+    return "hosted"
+  }
+  return "own"
 }
 
 /**
@@ -71,6 +89,7 @@ async function askAzureLocation(session: Session, repository: boolean): Promise<
       { label: "dev.azure.com (the hosted service)", value: "hosted" },
       { label: "An Azure DevOps Server my company hosts", value: "own" },
     ],
+    current: currentAzureServer(session),
   })
   if (server === undefined) {
     return false
@@ -88,6 +107,7 @@ async function askAzureLocation(session: Session, repository: boolean): Promise<
       header: "Collection",
       question: "What is the address of your collection?",
       example: COLLECTION_EXAMPLES[kind],
+      current: currentFor(session, "api-url"),
     },
     address,
   )
@@ -122,6 +142,7 @@ async function askReviewers(session: Session): Promise<boolean> {
     session,
     {
       header: "Reviewers",
+      current: currentFor(session, "reviewers"),
       question:
         "Azure DevOps cannot say who may review, so name the sign-in names whose pull request comments makina reads as feedback. Several, comma-separated, go under Other.",
       choices: [

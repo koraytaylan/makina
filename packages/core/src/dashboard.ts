@@ -36,7 +36,7 @@ import {
   plansDirPath,
 } from "./planPaths.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
-import { planDependencyBlockers } from "./statusDependencies.ts"
+import { blockersOf, type PlanDependencyState, planDependencyStates } from "./statusDependencies.ts"
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 async function checkoutRoot(directory: string): Promise<string> {
@@ -101,18 +101,18 @@ function planProgress(
 }
 
 /**
- * What keeps a published plan from starting under its `PLAN.md` `depends_on`, as admission judges
- * it; a proposal is judged at its own run, after approval.
+ * Where each plan a published plan's `PLAN.md` `depends_on` names stands, as admission judges it; a
+ * proposal is judged at its own run, after approval, so it has none.
  */
-async function dependencyBlockersOf(
+async function dependencyStatesOf(
   root: string,
   staged: boolean,
   scope: string,
-): Promise<string[]> {
+): Promise<PlanDependencyState[]> {
   if (staged) {
     return []
   }
-  return await planDependencyBlockers(root, parsePlanText(scope, false).dependsOn)
+  return await planDependencyStates(root, parsePlanText(scope, false).dependsOn)
 }
 
 /**
@@ -144,10 +144,11 @@ async function readPlan(
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
-  const [observed, dependencyBlockers] = await Promise.all([
+  const [observed, dependencies] = await Promise.all([
     observedRunOf(root, slug, staged, checkpoint),
-    dependencyBlockersOf(root, staged, scope),
+    dependencyStatesOf(root, staged, scope),
   ])
+  const dependencyBlockers = blockersOf(dependencies)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, { checkpoint, end, poolRunning: executionRunsTasks(execution) })
@@ -168,6 +169,7 @@ async function readPlan(
     ...(checkpointError && { checkpointError }),
     ...(observed?.lockError && { lockError: observed.lockError }),
     ...(readError && { readError }),
+    ...(dependencies.length > 0 && { dependencies }),
     ...(dependencyBlockers.length > 0 && { dependencyBlockers }),
     execution,
   }

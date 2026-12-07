@@ -59,6 +59,10 @@ interface PanePlan {
   readonly note?: string
   readonly action?: PanePlanAction
   readonly blocked?: string
+  /** What the plan needs, each as its plan number and a mark of where it stands: `0001 ✓ · 0003 ○`. */
+  readonly needs?: string
+  /** The plans still waiting on this one, by plan number: `0005, 0006`. */
+  readonly frees?: string
 }
 
 /**
@@ -97,6 +101,8 @@ const PLAN_KEYS: ReadonlySet<string> = new Set([
   "note",
   "action",
   "blocked",
+  "needs",
+  "frees",
 ])
 
 function isPanePlanState(value: unknown): value is PanePlanState {
@@ -156,6 +162,7 @@ function parsePlan(value: unknown): PanePlan | undefined {
     return undefined
   }
   const { state, slug, title, status, progress, elapsed, tokens, note, action, blocked } = value
+  const { needs, frees } = value
   if (
     !(
       isPanePlanState(state) &&
@@ -164,6 +171,8 @@ function parsePlan(value: unknown): PanePlan | undefined {
       isOptionalField(status) &&
       isOptionalText(title) &&
       isOptionalText(note) &&
+      isOptionalText(needs) &&
+      isOptionalText(frees) &&
       isOptionalField(progress) &&
       isOptionalField(elapsed) &&
       isOptionalField(tokens) &&
@@ -173,7 +182,20 @@ function parsePlan(value: unknown): PanePlan | undefined {
   ) {
     return undefined
   }
-  return { state, slug, title, status, progress, elapsed, tokens, note, action, blocked }
+  return {
+    state,
+    slug,
+    title,
+    status,
+    progress,
+    elapsed,
+    tokens,
+    note,
+    action,
+    blocked,
+    needs,
+    frees,
+  }
 }
 
 /** Parses the plan index of a model's reply, or refuses it: that reply never carries a row. */

@@ -1,4 +1,5 @@
 import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { dependencyViews, type PlanDependencyView } from "@makina/core/dashboardDependencies.ts"
 import { dashboardTaskStatus, taskTitleLabel } from "@makina/core/dashboardTaskStatus.ts"
 import {
   flattenTree,
@@ -8,12 +9,14 @@ import {
   treeParentIndex,
 } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { formatTokenBreakdown, formatTokenStages } from "@makina/core/tokenUsage.ts"
 import { createMemo } from "solid-js"
 import type { DashboardSignals, PlanTimeline } from "./tuiDashboardModel.tsx"
 
 import { fileMarkdown } from "./tuiDashboardModel.tsx"
 import { executionLabel } from "./tuiDashboardTheme.tsx"
+import { plainMarkdown, workMarkdown } from "./tuiDashboardWork.ts"
 
 /** Tree-derived selection accessors over the dashboard state. */
 type DashboardSelection = ReturnType<typeof dashboardSelection>
@@ -130,6 +133,8 @@ function collapseDashboardSelection(options: {
 
 function dashboardDetail(options: {
   plan: DashboardPlan | undefined
+  /** Every plan, which says what waits on the selected one. */
+  plans: readonly DashboardPlan[]
   file: DashboardPlan["files"][number] | undefined
   loading: boolean
   error: string
@@ -152,11 +157,13 @@ function dashboardDetail(options: {
   if (options.item?.kind === "tasks" || options.item?.kind === "workstream") {
     return taskBranchDetail(options.item, options.view)
   }
-  return planDetailLines(plan).join("\n")
+  return planDetailLines(plan, dependencyViews(options.plans)[options.plans.indexOf(plan)]).join(
+    "\n",
+  )
 }
 
 /** The summary lines of a plan's detail page; an optional field's line appears only when the field is set. */
-function planDetailLines(plan: DashboardPlan): string[] {
+function planDetailLines(plan: DashboardPlan, view?: PlanDependencyView): string[] {
   return [
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
@@ -170,12 +177,40 @@ function planDetailLines(plan: DashboardPlan): string[] {
     ...(plan.dependencyBlockers === undefined
       ? []
       : [`**Blocked:** ${plan.dependencyBlockers.join("; ")}`]),
+    ...dependencyLines(view),
     `**Progress:** ${plan.progress}`,
     (plan.tokens && `**Tokens:** ${formatTokenBreakdown(plan.tokens)}`) || "",
     (plan.tokenStages && `**Token stages:** ${formatTokenStages(plan.tokenStages)}`) || "",
     (plan.outcome !== "—" && `**Outcome:** ${plan.outcome}`) || "",
     (plan.readError && `**Unreadable:** ${plan.readError}`) || "",
   ].filter(Boolean)
+}
+
+/**
+ * What a plan needs and what waits on it, as markdown: one line per need with its mark and, for one
+ * that is not complete, why, then the plans still waiting on this one. Plan text is shown as plain words.
+ */
+function dependencyLines(view?: PlanDependencyView): string[] {
+  if (view === undefined || (view.needs.length === 0 && view.unblocks.length === 0)) {
+    return []
+  }
+  const lines: string[] = []
+  if (view.needs.length > 0) {
+    lines.push(
+      "**Needs:**",
+      ...view.needs.map((need) => {
+        let line = `- ${need.mark} ${plainMarkdown(need.slug)}`
+        if (need.detail !== undefined) {
+          line += ` — ${plainMarkdown(need.detail)}`
+        }
+        return line
+      }),
+    )
+  }
+  if (view.unblocks.length > 0) {
+    lines.push(`**Unblocks:** ${view.unblocks.map(plainMarkdown).join(", ")}`)
+  }
+  return lines
 }
 
 function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
@@ -196,6 +231,9 @@ function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
 }
 
 function createDashboardDetail(options: {
+  plans: () => DashboardPlan[]
+  work: () => DashboardWork | undefined
+  showWork: () => boolean
   current: () => DashboardPlan | undefined
   currentFile: () => DashboardPlan["files"][number] | undefined
   activeItem: () => TreeItem | undefined
@@ -203,15 +241,22 @@ function createDashboardDetail(options: {
   error: () => string
   views: () => PlanTimeline[]
 }): () => string {
-  return () =>
-    dashboardDetail({
+  return () => {
+    const plansEmpty =
+      options.current() === undefined && !options.loading() && options.error() === ""
+    if (options.showWork() || (plansEmpty && options.work() !== undefined)) {
+      return workMarkdown(options.work())
+    }
+    return dashboardDetail({
       plan: options.current(),
+      plans: options.plans(),
       file: options.currentFile(),
       item: options.activeItem(),
       loading: options.loading(),
       error: options.error(),
       view: options.views()[options.activeItem()?.planIndex ?? -1],
     })
+  }
 }
 
 export type { DashboardSelection }

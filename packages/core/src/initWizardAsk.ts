@@ -5,7 +5,8 @@
  */
 import { environmentName, serviceUrl } from "./configTable.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { InitAnswers } from "./initAnswers.ts"
+import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
+import { sectionOf } from "./initCurrent.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { ForgeKind } from "./types.ts"
@@ -16,8 +17,20 @@ type InitAsk = (
   signal: AbortSignal,
 ) => Promise<readonly string[] | undefined>
 
+/** What a check of the settings found: whether every service answered, and what it said, a line each. */
+interface InitCheck {
+  readonly ok: boolean
+  readonly lines: readonly string[]
+}
+
 /** What the wizard knows of the repository and the host before it asks. */
 interface InitWizardContext {
+  /** What the settings already state, offered as the default of every question; absent for a folder with no settings. */
+  readonly current?: InitAnswers | undefined
+  /** Whether the plan guide is already in the repository, so it is not offered again. */
+  readonly guideExists?: boolean | undefined
+  /** Proves answers against the services they name; absent, nothing is checked. */
+  readonly check?: ((answers: InitAnswers) => Promise<InitCheck>) | undefined
   /** The forge the repository's remote is on, when its host names one. */
   readonly remoteForge?: ForgeKind | undefined
   /** The model names this host offers, for the role model questions; none, and they are not asked. */
@@ -46,6 +59,8 @@ interface Prompt {
   readonly header: string
   readonly question: string
   readonly choices: readonly Choice[]
+  /** The answer the settings already state: it is offered first, and kept when chosen. */
+  readonly current?: string | undefined
 }
 
 /** What a question came to: an option's value or typed text. */
@@ -66,6 +81,9 @@ const SETTINGS_PREFIX = "factory.toml: "
 /** The option the dialog recommends is the first. */
 const RECOMMENDED_INDEX = 0
 
+/** The most options a dialog holds. */
+const MAX_CHOICES = 4
+
 /** The label of the option that ends the setup, offered beside an example of a typed answer. */
 const CANCEL_LABEL = "Cancel setup"
 
@@ -77,12 +95,13 @@ const POSITIVE_INTEGER = /^[1-9]\d*$/u
  * dismissed or the answer was blank.
  */
 async function pick(session: Session, prompt: Prompt): Promise<Picked | undefined> {
+  const choices = withCurrent(prompt.choices, prompt.current)
   const answers = await session.ask(
     [
       {
         question: prompt.question,
         header: prompt.header,
-        options: prompt.choices.map((choice) => choice.label),
+        options: choices.map((choice) => choice.label),
         recommended: RECOMMENDED_INDEX,
       },
     ],
@@ -92,11 +111,56 @@ async function pick(session: Session, prompt: Prompt): Promise<Picked | undefine
   if (answer === undefined || answer === "") {
     return undefined
   }
-  const chosen = prompt.choices.find((choice) => choice.label === answer)
+  const chosen = choices.find((choice) => choice.label === answer)
   if (chosen === undefined) {
     return { value: answer, typed: true }
   }
   return { value: chosen.value, typed: false }
+}
+
+/**
+ * The options with the current answer first, marked as current when it is one of them and added as an
+ * option to keep otherwise, so a rerun's default is one choice away; a dialog's room is never exceeded.
+ */
+function withCurrent(choices: readonly Choice[], current: string | undefined): readonly Choice[] {
+  if (current === undefined) {
+    return choices
+  }
+  const index = choices.findIndex((choice) => choice.value === current)
+  const found = choices[index]
+  if (found !== undefined) {
+    const others = choices.filter((_choice, position) => position !== index)
+    return [{ label: `${found.label} (current)`, value: found.value }, ...others].slice(
+      0,
+      MAX_CHOICES,
+    )
+  }
+  return [{ label: `Keep ${current}`, value: current }, ...choices].slice(0, MAX_CHOICES)
+}
+
+/**
+ * The answer the settings state for `key`, when it still applies to the answers given so far: a
+ * source's own setting only to the same source, and a delivery's only to the same forge.
+ */
+function currentFor(session: Session, key: InitAnswerKey): string | undefined {
+  const { current } = session.context
+  if (current === undefined) {
+    return undefined
+  }
+  const { draft } = session
+  const section = sectionOf(key, draft.source ?? "plans")
+  if (section === "source" && draft.source !== current.source) {
+    return undefined
+  }
+  if (
+    section === "delivery" &&
+    key !== "delivery" &&
+    key !== "forge" &&
+    draft.forge !== current.forge
+  ) {
+    return undefined
+  }
+  return current[key]
 }
 
 /** An option whose answer is its own text. */
@@ -144,12 +208,14 @@ function pickValid(
 /** A question whose answer is an environment variable's name. */
 function askVariable(
   session: Session,
-  header: string,
-  question: string,
+  prompt: { header: string; question: string; current?: string | undefined },
   suggestions: readonly string[],
 ): Promise<string | undefined> {
-  return pickValid(session, { header, question, choices: suggestions.map(plain) }, (value) =>
-    refusalOfSetting(() => environmentName(value, "the variable", "token")),
+  const { header, question, current } = prompt
+  return pickValid(
+    session,
+    { header, question, choices: suggestions.map(plain), current },
+    (value) => refusalOfSetting(() => environmentName(value, "the variable", "token")),
   )
 }
 
@@ -158,6 +224,7 @@ interface TextPrompt {
   readonly header: string
   readonly question: string
   readonly example: string
+  readonly current?: string | undefined
 }
 
 /** A question whose answer is typed text: `example` is offered, and the person types their own. */
@@ -168,7 +235,8 @@ function askText(
 ): Promise<string | undefined> {
   const question = `${prompt.question} Type yours under Other.`
   const choices = [plain(prompt.example), plain(CANCEL_LABEL)]
-  return pickValid(session, { header: prompt.header, question, choices }, (value) => {
+  const { header, current } = prompt
+  return pickValid(session, { header, question, choices, current }, (value) => {
     if (value === CANCEL_LABEL) {
       return "Setup was cancelled"
     }
@@ -194,5 +262,5 @@ function wholeNumber(value: string): string | undefined {
   return "A whole number of at least 1 is needed"
 }
 
-export type { Choice, InitAsk, InitWizardContext, Session }
-export { address, askText, askVariable, notBlank, pick, pickValid, plain, wholeNumber }
+export type { Choice, InitAsk, InitCheck, InitWizardContext, Session }
+export { address, askText, askVariable, currentFor, notBlank, pick, pickValid, plain, wholeNumber }

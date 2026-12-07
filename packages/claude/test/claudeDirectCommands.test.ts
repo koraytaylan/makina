@@ -18,7 +18,7 @@ import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { commandUsage } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
 import { bindDirectWorkflows } from "../src/directBinding.ts"
-import { planRow } from "../src/panePlans.ts"
+import { planRows } from "../src/panePlans.ts"
 import { repository } from "./claudeBridgeHarness.ts"
 import { PLAN_SLUG, planRepository } from "./parityFixtures.ts"
 
@@ -173,7 +173,7 @@ test("the pane's start and resume buttons offer exactly the plans auto mode woul
   await planRepository(root, true)
   await addPlan(root, SECOND_SLUG, "todo")
   await addPlan(root, COMPLETED_SLUG, "completed")
-  const rows = (await loadDashboardPlans(root)).map(planRow)
+  const rows = planRows(await loadDashboardPlans(root))
   const offered = rows
     .filter((row) => row.action === "start" || row.action === "resume")
     .map((row) => row.slug)

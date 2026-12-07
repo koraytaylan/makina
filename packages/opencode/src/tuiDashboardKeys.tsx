@@ -15,6 +15,9 @@ interface DashboardKeyOptions {
   currentTask: () => DashboardTask | undefined
   treeItems: () => TreeItem[]
   reload: DashboardReload
+  /** Whether the settings name a tracker whose work the detail pane can show. */
+  hasWork: () => boolean
+  toggleWork: () => void
   startOrResume: (plan: DashboardPlan) => Promise<void>
   stop: (plan: DashboardPlan) => Promise<void>
   retryTask: (plan: DashboardPlan, task: DashboardTask) => Promise<void>
@@ -39,6 +42,13 @@ function registerDashboardKeys(options: DashboardKeyOptions): void {
 function dashboardRunCommands(options: DashboardKeyOptions) {
   const { current, currentTask, reload, startOrResume, stop, retryTask } = options
   return [
+    {
+      id: "makina.dashboard.work",
+      title: "Show the tracker's work or the selected row",
+      bind: "w",
+      enabled: () => options.hasWork(),
+      run: () => options.toggleWork(),
+    },
     {
       id: "makina.dashboard.refresh",
       title: "Refresh Makina dashboard",

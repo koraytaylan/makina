@@ -55,7 +55,10 @@ function answering(chosen: Map<string, string>): { ask: InitAsk; asked: string[]
 
 test("a tracker source writes the settings and commits nothing: no guide, no scaffold, no ignore file", async () => {
   const root = await fixture()
-  const { report } = await initializeMakina(root, "", "code-mode", { answers: JIRA })
+  const { report } = await initializeMakina(root, "", "code-mode", {
+    answers: JIRA,
+    skipCheck: true,
+  })
   expect(report).toContain("no plan guide added; nothing committed")
   expect(report).toContain("work from jira")
   expect(await gitOk(root, ["rev-list", "--count", "HEAD"])).toBe("1\n")
@@ -101,7 +104,7 @@ test("the wizard answers a first setup, and its answers are written like flags",
   expect((await loadFactoryConfig(root)).landStrategy).toBe("squash")
 })
 
-test("a dismissed wizard changes nothing, and a set-up folder is not asked again without --setup", async () => {
+test("a dismissed wizard changes nothing, and a set-up folder is asked again with its settings as the defaults", async () => {
   const root = await fixture()
   const dismissed: InitAsk = () => Promise.resolve(undefined)
   await expect(
@@ -111,17 +114,12 @@ test("a dismissed wizard changes nothing, and a set-up folder is not asked again
   await writeFile(join(root, "placeholder"), "")
   const first = answering(new Map([["Guide", NO_GUIDE]]))
   await initializeMakina(root, "", "code-mode", { wizard: { ask: first.ask, signal: SIGNAL } })
-  const again = answering(new Map())
   const settings = await readFile(join(root, ".makina/factory.toml"), "utf8")
+  // The first option of every question of a rerun is the setting it already has.
+  const again = answering(new Map([["Guide", NO_GUIDE]]))
   await initializeMakina(root, "", "code-mode", { wizard: { ask: again.ask, signal: SIGNAL } })
-  expect(again.asked).toEqual([])
+  expect(again.asked).toContain("Source")
   expect(await readFile(join(root, ".makina/factory.toml"), "utf8")).toBe(settings)
-  const forced = answering(new Map([["Guide", NO_GUIDE]]))
-  await initializeMakina(root, "", "code-mode", {
-    setup: true,
-    wizard: { ask: forced.ask, signal: SIGNAL },
-  })
-  expect(forced.asked).toContain("Source")
 })
 
 test("a delivery to the Azure DevOps a remote names writes the reviewers beside the token, and refuses them on a remote elsewhere", async () => {
@@ -133,7 +131,7 @@ test("a delivery to the Azure DevOps a remote names writes the reviewers beside 
     "forge-token-env": "AZURE_DEVOPS_TOKEN",
     reviewers: "ada@example.com, grace@example.com",
   }
-  const { report } = await initializeMakina(root, "", "code-mode", { answers })
+  const { report } = await initializeMakina(root, "", "code-mode", { answers, skipCheck: true })
   expect(report).toContain("delivery pull_request")
   const config = await loadFactoryConfig(root)
   expect(config.delivery).toMatchObject({ kind: "pull_request", forge: "azure" })

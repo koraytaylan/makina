@@ -4,6 +4,12 @@
  * served from that list with no disk read, so the mod's pages of one read all show the same plans.
  */
 
+import {
+  dependencyViews,
+  needsText,
+  type PlanDependencyView,
+  unblocksText,
+} from "@makina/core/dashboardDependencies.ts"
 import { canRequestStop, offeredForImplementation } from "@makina/core/dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
@@ -156,8 +162,17 @@ function field(text: string): string {
   return paneText(text, PANE_FIELD_CHARACTERS)
 }
 
+/** A plan's dependency fields: what it needs and what still waits on it, each present only when it has any. */
+function dependencyFields(view?: PlanDependencyView): Pick<PanePlan, "needs" | "frees"> {
+  return {
+    ...(view !== undefined && view.needs.length > 0 && { needs: paneText(needsText(view.needs)) }),
+    ...(view !== undefined &&
+      view.unblocks.length > 0 && { frees: paneText(unblocksText(view.unblocks)) }),
+  }
+}
+
 /** One plan's row: its state, name and status, then what else the dashboard knows of it. */
-function planRow(plan: DashboardPlan): PanePlan {
+function planRow(plan: DashboardPlan, view?: PlanDependencyView): PanePlan {
   const causes = planCauses(plan)
   const slug = paneText(plan.slug)
   return {
@@ -170,7 +185,14 @@ function planRow(plan: DashboardPlan): PanePlan {
     ...(plan.tokens !== undefined && { tokens: field(formatTokenTotal(plan.tokens)) }),
     ...(causes.length > 0 && { note: paneText(causes.join(SUMMARY_SEPARATOR)) }),
     ...actionFields(plan, slug),
+    ...dependencyFields(view),
   }
+}
+
+/** The rows of every plan, in the order the plans came, each with what it needs and what waits on it. */
+function planRows(plans: readonly DashboardPlan[]): PanePlan[] {
+  const views = dependencyViews(plans)
+  return plans.map((plan, index) => planRow(plan, views[index]))
 }
 
 /** The digest that names exactly these rows in this order. */
@@ -237,4 +259,4 @@ function panePlansReply(args: string): string | undefined {
   })
 }
 
-export { panePlanDigest, panePlansReply, planRow, rememberPanePlans }
+export { panePlanDigest, panePlansReply, planRow, planRows, rememberPanePlans }

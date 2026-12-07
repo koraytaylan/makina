@@ -4,6 +4,7 @@
  * line, comment and line ending is kept. A table the file spells another way (an inline table,
  * dotted keys) is refused rather than rewritten.
  */
+import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
 import { ConfigEditError } from "./configEditValues.ts"
 import {
@@ -13,6 +14,7 @@ import {
   splitTomlLines,
   tableBoundary,
 } from "./configTomlLines.ts"
+import { isPlainRecord } from "./record.ts"
 
 /** One setting of a written table. */
 type TableValue = string | boolean | number | readonly string[]
@@ -72,5 +74,49 @@ function replacedTable(text: string, name: string, entries: TableEntries): strin
   return joinTomlLines(split)
 }
 
+/** A setting a table already holds, as `replacedTable` writes it, or undefined when it is not text, a flag, a number or a list of texts. */
+function writableValue(value: unknown): TableValue | undefined {
+  if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
+    return value
+  }
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+    return value
+  }
+  return undefined
+}
+
+/**
+ * `text` with its `[name]` table holding `entries`, and the settings of `keep` the table already
+ * has and `entries` does not state, so a setting the answers know nothing of is not lost on a
+ * rerun. A table that already holds exactly that is left as written, comments and all.
+ * @throws {ConfigEditError} When the table is written as an inline table or dotted keys.
+ */
+function replacedTableKeeping(
+  text: string,
+  name: string,
+  entries: TableEntries,
+  keep: readonly string[],
+): string {
+  const wanted = new Map<string, TableValue>()
+  for (const [key, value] of entries) {
+    if (value !== undefined) {
+      wanted.set(key, value)
+    }
+  }
+  const existing = (parse(text) as Record<string, unknown>)[name]
+  if (isPlainRecord(existing)) {
+    for (const key of keep) {
+      const value = writableValue(existing[key])
+      if (value !== undefined && !wanted.has(key)) {
+        wanted.set(key, value)
+      }
+    }
+    if (isDeepStrictEqual({ ...existing }, Object.fromEntries(wanted))) {
+      return text
+    }
+  }
+  return replacedTable(text, name, [...wanted])
+}
+
 export type { TableEntries, TableValue }
-export { replacedTable }
+export { replacedTable, replacedTableKeeping }

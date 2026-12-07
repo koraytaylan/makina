@@ -56,6 +56,7 @@ const MOD_GRAPH_FILES = [
   "packages/claude/src/paneRetryView.tsx",
   "packages/claude/src/paneSectionView.tsx",
   "packages/claude/src/paneTaskLogModel.ts",
+  "packages/claude/src/paneWorkModel.ts",
   "packages/claude/src/progressBandHook.ts",
   "packages/claude/src/progressBandView.tsx",
   "packages/claude/src/register.ts",

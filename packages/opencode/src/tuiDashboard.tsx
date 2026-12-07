@@ -41,6 +41,8 @@ function MakinaDashboard(props: MakinaDashboardProps) {
     activeItem: selection.activeItem,
     currentTask: selection.currentTask,
     treeItems: selection.treeItems,
+    hasWork: () => state.work() !== undefined,
+    toggleWork: () => state.setShowWork((shown) => !shown),
     focusedPane: state.focusedPane,
     setFocusedPane: state.setFocusedPane,
     setSelected: state.setSelected,

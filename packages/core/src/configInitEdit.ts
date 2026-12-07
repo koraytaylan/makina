@@ -17,13 +17,15 @@ import {
   commaList,
   deliversToAzure,
   type InitSettingsContext,
+  KEPT_SERVICE_SETTINGS,
   withDelivery,
 } from "./configInitDelivery.ts"
 import { editedRoleModel } from "./configModelEdit.ts"
 import { MODEL_ROLES } from "./configModels.ts"
 import { editedSource, sourceNamed } from "./configSourceEdit.ts"
-import { replacedTable, type TableEntries } from "./configTableEdit.ts"
+import { replacedTableKeeping, type TableEntries } from "./configTableEdit.ts"
 import { answerFlag, type InitAnswerKey, type InitAnswers } from "./initAnswers.ts"
+import { isPlainRecord } from "./record.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** The kinds of work source that read a tracker. */
@@ -129,8 +131,12 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
   ]
 }
 
-/** The `[source]` table of a tracker. */
-function sourceTable(source: string, answers: InitAnswers): Record<string, string | string[]> {
+/** The `[source]` table of a tracker; a title condition the file already has for this kind of source is kept, since no answer states it. */
+function sourceTable(
+  source: string,
+  answers: InitAnswers,
+  existing: unknown,
+): Record<string, string | string[]> {
   const table: Record<string, string | string[]> = {
     kind: source,
     approve: required(answers, "approve", `${sourceNamed(source)} (manual or automatic)`),
@@ -144,7 +150,19 @@ function sourceTable(source: string, answers: InitAnswers): Record<string, strin
   if (answers.labels !== undefined) {
     table.labels = commaList(answers.labels)
   }
+  if (isPlainRecord(existing) && existing.kind === source && typeof existing.title === "string") {
+    table.title = existing.title
+  }
   return table
+}
+
+/** `text` with its `[source]` table holding `table`, left as written when it already does. */
+function withSourceTable(text: string, table: Record<string, string | string[]>): string {
+  const written = (parse(text) as Record<string, unknown>).source
+  if (isPlainRecord(written) && isDeepStrictEqual({ ...written }, table)) {
+    return text
+  }
+  return editedSource(text, table).text
 }
 
 /** The parsed settings without what the answers own. */
@@ -207,11 +225,19 @@ function editedInitSettings(
   let next = text
   const tracker = TRACKERS.find((candidate) => candidate === source)
   if (tracker !== undefined) {
-    next = replacedTable(next, tracker, serviceEntries(tracker, answers))
+    next = replacedTableKeeping(
+      next,
+      tracker,
+      serviceEntries(tracker, answers),
+      KEPT_SERVICE_SETTINGS[tracker],
+    )
   }
   next = withDelivery(next, answers, context)
   if (source !== "plans") {
-    next = editedSource(next, sourceTable(source, answers)).text
+    next = withSourceTable(
+      next,
+      sourceTable(source, answers, (parse(next) as Record<string, unknown>).source),
+    )
   } else if ((parse(next) as Record<string, unknown>).source !== undefined) {
     next = editedSource(next, { kind: "plans" }).text
   }

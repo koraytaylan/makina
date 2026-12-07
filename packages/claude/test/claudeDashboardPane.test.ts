@@ -60,6 +60,7 @@ test("an empty checkout's model names the missing plans and has no other row", (
       rows: [],
       empty: "No Makina plans in this checkout yet.",
     },
+    work: { title: "", rows: [] },
     events: { rows: [] },
   })
 })

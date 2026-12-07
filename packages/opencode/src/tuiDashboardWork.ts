@@ -1,0 +1,62 @@
+/**
+ * What the OpenCode dashboard shows of the tracker's work: a count for the header and a markdown page
+ * for the detail pane. Pure over the loaded work, whose text is the tracker's own and so is escaped
+ * before it is read as markdown.
+ */
+
+import { countOf } from "@makina/core/countText.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
+
+/** The characters markdown reads as syntax, which a tracker's text must not carry into the page. */
+const MARKDOWN_SYNTAX = /[\\`*_{}[\]()#+\-.!|<>~&]/gu
+
+/** `text` with every markdown syntax character escaped, so it reads as the plain words it is. */
+function plainMarkdown(text: string): string {
+  return text.replace(MARKDOWN_SYNTAX, "\\$&")
+}
+
+/** The header's note on the tracker's work: the tracker and how many items are listed, empty when the plans are the source. */
+function workHeaderNote(work?: DashboardWork): string {
+  if (work === undefined) {
+    return ""
+  }
+  if (work.error !== undefined && work.items.length === 0) {
+    return `${work.service}: unreadable`
+  }
+  return `${work.service}: ${countOf(work.items.length + work.more, "item")}`
+}
+
+/** One item's bullet: its key and where makina has it, its title, and the cause of a blocked one. */
+function itemLine(item: DashboardWork["items"][number]): string {
+  let line = `- **${plainMarkdown(item.key)}** · ${item.state} · ${plainMarkdown(item.title)}`
+  if (item.state === "blocked" && item.cause !== undefined) {
+    line += ` — ${plainMarkdown(item.cause)}`
+  }
+  if (item.plans !== undefined) {
+    line += ` → ${item.plans.map(plainMarkdown).join(", ")}`
+  }
+  return line
+}
+
+/** The detail page of the tracker's work, or the line saying the plans are the source. */
+function workMarkdown(work?: DashboardWork): string {
+  if (work === undefined) {
+    return "# Work\n\nThe settings take work from the approved plans, so there is no tracker to list."
+  }
+  const lines = [`# Work from ${plainMarkdown(work.service)}`, plainMarkdown(work.selection)]
+  if (work.error !== undefined) {
+    lines.push(
+      `**Cannot read ${plainMarkdown(work.service)} in full:** ${plainMarkdown(work.error)}`,
+    )
+  }
+  if (work.items.length === 0 && work.error === undefined) {
+    lines.push("No open items match the settings.")
+  }
+  lines.push(...work.items.map(itemLine))
+  if (work.more > 0) {
+    lines.push(`+${work.more} more in ${plainMarkdown(work.service)}`)
+  }
+  return lines.join("\n\n")
+}
+
+export { plainMarkdown, workHeaderNote, workMarkdown }

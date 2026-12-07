@@ -62,6 +62,21 @@ function actionButton(
   ]
 }
 
+/** The line under a plan that has dependencies: what it needs and what still waits on it. */
+function dependencyNote(plan: PanePlan): string | undefined {
+  const parts: string[] = []
+  if (plan.needs !== undefined) {
+    parts.push(`needs ${plan.needs}`)
+  }
+  if (plan.frees !== undefined) {
+    parts.push(`unblocks ${plan.frees}`)
+  }
+  if (parts.length === 0) {
+    return undefined
+  }
+  return parts.join("  ·  ")
+}
+
 /**
  * One plan's table row: its mark, bold slug and dim title, cut to the room the columns leave so they
  * stay whole, then its status in its state's color, the other columns and any button, with its note
@@ -100,6 +115,10 @@ function planRow(elements: ModElements, plan: PanePlan, table: PlanTable): ModNo
   ]
   if (plan.note !== undefined) {
     rows.push(noteLine(elements, color, plan.note))
+  }
+  const links = dependencyNote(plan)
+  if (links !== undefined) {
+    rows.push(noteLine(elements, color, links))
   }
   return <Box flexDirection="column">{rows}</Box>
 }

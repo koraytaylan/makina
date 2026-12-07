@@ -43,6 +43,8 @@ const HEAVIEST_ROW: PanePlan = {
   elapsed: '"'.repeat(PANE_FIELD_CHARACTERS),
   tokens: '"'.repeat(PANE_FIELD_CHARACTERS),
   note: '"'.repeat(PANE_TEXT_CHARACTERS),
+  needs: '"'.repeat(PANE_TEXT_CHARACTERS),
+  frees: '"'.repeat(PANE_TEXT_CHARACTERS),
 }
 
 /** Keeps `rows` as the engine's latest list and returns the digest that names them. */

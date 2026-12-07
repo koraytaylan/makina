@@ -1,6 +1,7 @@
 import { planIdentity, type TreeItem } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import type { WaveRow } from "@makina/core/dashboardWaveTypes.ts"
+import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import type { SyntaxStyle } from "@opentui/core"
 import { createMemo } from "solid-js"
 import type {
@@ -196,6 +197,10 @@ interface DashboardLayoutOptions {
   setSelected: (value: number | ((previous: number) => number)) => unknown
   sidebarLabelLimit: () => number
   detail: () => string
+  /** The tracker's work, none when the plans are the source. */
+  work: () => DashboardWork | undefined
+  /** Whether the detail pane shows the tracker's work in place of the selected row. */
+  showWork: () => boolean
   /** The latest reload failure, cleared by the next successful reload. */
   error: () => string
   current: () => DashboardPlan | undefined

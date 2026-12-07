@@ -3,12 +3,17 @@
  * reached, how a finished plan is delivered, the land strategy, the concurrency, the plan guide and
  * the role models. A host passes the port its dialogs answer through (the one planning decisions use),
  * so the same flow runs wherever a dialog can ask. Each question is asked alone, an option or a typed
- * answer comes back, and a typed answer that cannot be a setting is asked again with the reason. The
- * answers are returned for the settings writer; nothing is written here.
+ * answer comes back, and a typed answer that cannot be a setting is asked again with the reason. A
+ * folder whose settings are already made offers them as the default of every question and first asks
+ * which part to change, so a rerun keeps what is not changed. When the answers are in, they are
+ * checked against the services they name. The answers are returned for the settings writer; nothing
+ * is written here.
  */
 import type { InitAnswers } from "./initAnswers.ts"
+import { isConfigured } from "./initCurrent.ts"
 import {
   askVariable,
+  currentFor,
   type InitAsk,
   type InitWizardContext,
   pick,
@@ -18,12 +23,25 @@ import {
   wholeNumber,
 } from "./initWizardAsk.ts"
 import { askAzureDelivery } from "./initWizardAzure.ts"
-import { askSource, SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardSource.ts"
+import {
+  askAfterFailedCheck,
+  askWhatToChange,
+  CHANGE_CHOICES,
+  describe,
+  keepSettings,
+  keptAfterAsking,
+  keptBeforeAsking,
+} from "./initWizardRerun.ts"
+import { TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
+import { askSource } from "./initWizardSource.ts"
 import { findSequentially } from "./sequential.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
 /** The most role models offered beside inheriting: a dialog holds four options. */
 const MAX_ROLE_MODEL_OPTIONS = 3
+
+/** How often a failed check lets a person change the answers before the wizard stops offering it. */
+const MAX_CHECK_ROUNDS = 3
 
 /** The roles whose model a person may set. */
 const ROLES = ["architect", "developer", "reviewer"] as const
@@ -42,12 +60,25 @@ async function askDraft(session: Session): Promise<boolean> {
       { label: "Ready for review", value: "false" },
       { label: "As a draft", value: "true" },
     ],
+    current: currentFor(session, "draft"),
   })
   if (draft === undefined) {
     return false
   }
   session.draft.draft = draft.value
   return true
+}
+
+/** The delivery choice the settings state: the forge of a request, or a local landing; undefined for a folder with no settings. */
+function currentDelivery(session: Session): string | undefined {
+  const { current } = session.context
+  if (current === undefined) {
+    return undefined
+  }
+  if (current.delivery === "pull_request") {
+    return current.forge
+  }
+  return "local"
 }
 
 /** How a finished plan leaves the machine. */
@@ -61,6 +92,7 @@ async function askDelivery(session: Session): Promise<boolean> {
       { label: "Open a merge request on GitLab", value: "gitlab" },
       { label: "Open a pull request on Azure DevOps", value: "azure" },
     ],
+    current: currentDelivery(session),
   })
   if (delivery === undefined) {
     return false
@@ -75,8 +107,11 @@ async function askDelivery(session: Session): Promise<boolean> {
   if (session.draft.source !== forge) {
     const token = await askVariable(
       session,
-      "Token",
-      tokenQuestion(forge),
+      {
+        header: "Token",
+        question: tokenQuestion(forge),
+        current: currentFor(session, "forge-token-env"),
+      },
       TOKEN_SUGGESTIONS[forge],
     )
     if (token === undefined) {
@@ -102,6 +137,7 @@ async function askLandStrategy(session: Session): Promise<boolean> {
       { label: "As one squashed commit", value: "squash" },
       { label: "As a merge commit", value: "merge" },
     ],
+    current: currentFor(session, "land-strategy"),
   })
   if (land === undefined) {
     return false
@@ -118,6 +154,7 @@ async function askConcurrency(session: Session): Promise<boolean> {
       header: "Concurrency",
       question: "How many tasks may run at once? Another number goes under Other.",
       choices: [plain("1"), plain("2"), plain("4")],
+      current: currentFor(session, "concurrency"),
     },
     wholeNumber,
   )
@@ -130,7 +167,7 @@ async function askConcurrency(session: Session): Promise<boolean> {
 
 /** Whether to add the plan authoring guide, asked only for plans kept in the repository. */
 async function askGuide(session: Session): Promise<boolean> {
-  if (session.draft.source !== "plans") {
+  if (session.draft.source !== "plans" || session.context.guideExists === true) {
     return true
   }
   const guide = await pick(session, {
@@ -160,6 +197,7 @@ async function askRoleModels(session: Session): Promise<boolean> {
       header: role,
       question: `Which model should the ${role} role use? Any other model goes under Other.`,
       choices: [{ label: "The main chat's model", value: "inherit" }, ...offered],
+      current: currentFor(session, `${role}-model`),
     })
     if (model === undefined) {
       return true
@@ -171,37 +209,41 @@ async function askRoleModels(session: Session): Promise<boolean> {
   return stopped === undefined
 }
 
-/** A short statement of what will be written, for the last question. */
-function summary(session: Session): string {
-  const { draft } = session
-  const parts = [
-    `work from ${SERVICE_NAMES[draft.source as keyof typeof SERVICE_NAMES] ?? "plans in the repository"}`,
-  ]
-  if (draft.delivery === "pull_request") {
-    parts.push(`delivered as a request on ${SERVICE_NAMES[draft.forge as ForgeKind]}`)
-  } else {
-    parts.push("landed locally")
+/** The questions that make up each change a rerun can ask for. */
+const CHANGE_STEPS: Readonly<Record<string, readonly ((session: Session) => Promise<boolean>)[]>> =
+  {
+    all: [askSource, askDelivery, askLandStrategy, askConcurrency, askGuide, askRoleModels],
+    [CHANGE_CHOICES.none]: [],
+    [CHANGE_CHOICES.source]: [askSource],
+    [CHANGE_CHOICES.delivery]: [askDelivery, askLandStrategy],
+    [CHANGE_CHOICES.other]: [askLandStrategy, askConcurrency, askRoleModels],
   }
-  parts.push(`${draft.concurrency ?? "1"} task(s) at once`)
-  if (draft.source === "plans" && draft.guide === "no") {
-    parts.push("nothing committed")
-  }
-  return `Write these settings to .makina/factory.toml? ${parts.join("; ")}.`
-}
 
 /**
  * Asks the questions of `/makina-init`, in order, and returns the answers for the settings writer;
- * undefined when any question is dismissed or a typed answer cannot be accepted, in which case
- * nothing was written.
+ * undefined when any question is dismissed or a typed answer cannot be
+ * accepted, in which case nothing was written. A folder with settings is first asked which part to
+ * change, and keeps the rest. A failed check lets a person change the answers, which are then the
+ * defaults, save them anyway, or cancel.
  */
 async function runInitWizard(
   ask: InitAsk,
   signal: AbortSignal,
   context: InitWizardContext = {},
+  round = 0,
 ): Promise<InitAnswers | undefined> {
+  const { current } = context
   const session: Session = { ask, signal, context, draft: {} }
-  const steps = [askSource, askDelivery, askLandStrategy, askConcurrency, askGuide, askRoleModels]
-  const stopped = await findSequentially(steps, async (step) => {
+  let change = "all"
+  if (current !== undefined && isConfigured(current)) {
+    const asked = await askWhatToChange(session, current)
+    if (asked === undefined) {
+      return undefined
+    }
+    change = asked
+    keepSettings(session, keptBeforeAsking(current, change))
+  }
+  const stopped = await findSequentially(CHANGE_STEPS[change] ?? [], async (step) => {
     if (await step(session)) {
       return
     }
@@ -210,18 +252,43 @@ async function runInitWizard(
   if (stopped !== undefined) {
     return undefined
   }
-  const confirmed = await pick(session, {
-    header: "Confirm",
-    question: summary(session),
-    choices: [
-      { label: "Write them", value: "yes" },
-      { label: "Cancel, change nothing", value: "no" },
-    ],
-  })
-  if (confirmed?.value !== "yes") {
-    return undefined
+  if (current !== undefined && change !== "all") {
+    keepSettings(session, keptAfterAsking(session, current, change))
   }
-  return session.draft
+  if (change !== CHANGE_CHOICES.none) {
+    const confirmed = await pick(session, {
+      header: "Confirm",
+      question: `Write these settings to .makina/factory.toml? ${describe(session.draft)}.`,
+      choices: [
+        { label: "Write them", value: "yes" },
+        { label: "Cancel, change nothing", value: "no" },
+      ],
+    })
+    if (confirmed?.value !== "yes") {
+      return undefined
+    }
+  }
+  return checkedAnswers(session, round)
+}
+
+/** The draft, checked when the host can: a failed check is put to the person, who may change the answers and be asked again. */
+async function checkedAnswers(session: Session, round: number): Promise<InitAnswers | undefined> {
+  const { draft, context } = session
+  if (context.check === undefined) {
+    return draft
+  }
+  const check = await context.check(draft)
+  if (check.ok || round >= MAX_CHECK_ROUNDS) {
+    return draft
+  }
+  const decision = await askAfterFailedCheck(session, check)
+  if (decision === "save") {
+    return draft
+  }
+  if (decision === "change") {
+    return runInitWizard(session.ask, session.signal, { ...context, current: draft }, round + 1)
+  }
+  return undefined
 }
 
 export { runInitWizard }

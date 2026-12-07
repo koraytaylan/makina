@@ -8,11 +8,13 @@
 import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
-import { initFlags, parseInitArguments } from "@makina/core/initAnswers.ts"
+import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
+import { initFlags, parseInitArguments, SKIP_CHECK_FLAG } from "@makina/core/initAnswers.ts"
+import { remoteForgeOf, wizardContext } from "@makina/core/initSettings.ts"
 import { runInitWizard } from "@makina/core/initWizard.ts"
-import type { InitAsk } from "@makina/core/initWizardAsk.ts"
+import type { InitAsk, InitCheck, InitWizardContext } from "@makina/core/initWizardAsk.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { showCancelledToast } from "./tuiCommand.ts"
+import { invokingLocation, showCancelledToast } from "./tuiCommand.ts"
 
 /** The option that opens a prompt for an answer the list does not hold. */
 const OTHER_OPTION = "Type another answer…"
@@ -71,9 +73,23 @@ function dialogAsk(context: TuiContext): InitAsk {
   }
 }
 
+/** What the wizard is told of the repository the session is in: its settings as defaults, and the check of the answers. */
+async function repositoryContext(
+  context: TuiContext,
+  checked: { last?: InitCheck },
+): Promise<InitWizardContext> {
+  const root = await tryRepositoryRoot(invokingLocation(context).directory)
+  if (root === undefined) {
+    return {}
+  }
+  return wizardContext(root, await remoteForgeOf(root), undefined, checked)
+}
+
 /**
  * Runs `/makina-init` from the TUI: flags the person already typed go to the server command as they
- * are, a bare command asks the wizard's questions first. Dismissing any dialog changes nothing.
+ * are, a bare command asks the wizard's questions first, with the settings the repository already has
+ * as the defaults and the answers checked against their services. Answers saved after a failed check
+ * go with the flag that says so. Dismissing any dialog changes nothing.
  */
 async function runInit(context: TuiContext, input: string | undefined): Promise<void> {
   const typed = (input ?? "").trim()
@@ -89,12 +105,21 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
   }
   let text = typed
   if (Object.keys(parsed.answers).length === 0) {
-    const answers = await runInitWizard(dialogAsk(context), new AbortController().signal)
+    const checked: { last?: InitCheck } = {}
+    let wizard: InitWizardContext = {}
+    if (parsed.folder === "") {
+      wizard = await repositoryContext(context, checked)
+    }
+    const answers = await runInitWizard(dialogAsk(context), new AbortController().signal, wizard)
     if (answers === undefined) {
       showCancelledToast(context)
       return
     }
-    text = [parsed.folder, initFlags(answers)].filter((part) => part !== "").join(" ")
+    let skipCheck = ""
+    if (checked.last?.ok === false) {
+      skipCheck = `--${SKIP_CHECK_FLAG}`
+    }
+    text = [parsed.folder, initFlags(answers), skipCheck].filter((part) => part !== "").join(" ")
   }
   try {
     await context.client.session.command({

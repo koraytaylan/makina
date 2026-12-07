@@ -13,7 +13,7 @@ test(`/${INIT_COMMAND_TEXT.name} takes its answers as flags: a tracker source wr
   const root = await scratch()
   await sh(root, `git init -q -b ${DEFAULT_BASE_BRANCH}`)
   const flags =
-    '--source jira --approve manual --site "https://example.atlassian.net" --email-env JIRA_EMAIL --token-env JIRA_TOKEN --jql "project = ABC"'
+    '--source jira --approve manual --site "https://example.atlassian.net" --email-env JIRA_EMAIL --token-env JIRA_TOKEN --jql "project = ABC" --skip-check'
   const text = textOf(await command(root, INIT_COMMAND_TEXT.name, flags))
   expect(text).toContain("nothing committed")
   expect(text).toContain("work from jira")

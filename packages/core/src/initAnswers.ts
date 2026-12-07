@@ -42,8 +42,14 @@ type InitAnswerKey = (typeof INIT_ANSWER_KEYS)[number]
 /** What `/makina-init` was told, each answer a text; a key left out was not answered. */
 type InitAnswers = Readonly<Partial<Record<InitAnswerKey, string>>>
 
-/** The flag that starts the wizard again for a repository that already has settings; it takes no value. */
+/** The flag the wizard once needed to ask again for a repository that already has settings; it is still accepted, takes no value and does nothing, since the wizard is asked on every run. */
 const SETUP_FLAG = "setup"
+
+/** The flag that saves answers whose check failed, or that was not made; it takes no value. */
+const SKIP_CHECK_FLAG = "skip-check"
+
+/** The flags that take no value. */
+const VALUELESS_FLAGS = [SETUP_FLAG, SKIP_CHECK_FLAG] as const
 
 /** What the command's argument said: a folder, answers, and whether the wizard was asked for. */
 interface InitArguments {
@@ -51,6 +57,7 @@ interface InitArguments {
   readonly folder: string
   readonly answers: InitAnswers
   readonly setup: boolean
+  readonly skipCheck: boolean
 }
 
 /** Where the flags begin: a `--` that starts the text or follows a space, then a lower-case letter. */
@@ -94,7 +101,7 @@ function flagValue(
   answers: Partial<Record<InitAnswerKey, string>>,
 ): [InitAnswerKey, string] {
   if (!isAnswerKey(name)) {
-    const known = [...INIT_ANSWER_KEYS, SETUP_FLAG].map((key) => `--${key}`).join(", ")
+    const known = [...INIT_ANSWER_KEYS, ...VALUELESS_FLAGS].map((key) => `--${key}`).join(", ")
     throw new Error(refusalOf(`unknown flag --${name}; the init command takes ${known}`))
   }
   if (value === undefined || value.startsWith(FLAG_PREFIX)) {
@@ -110,9 +117,14 @@ function flagValue(
  * Reads the flags words into answers.
  * @throws {Error} A refusal naming an unknown flag, a flag without a value, a repeated flag or a stray word.
  */
-function parseFlagWords(words: readonly string[]): { answers: InitAnswers; setup: boolean } {
+function parseFlagWords(words: readonly string[]): {
+  answers: InitAnswers
+  setup: boolean
+  skipCheck: boolean
+} {
   const answers: Partial<Record<InitAnswerKey, string>> = {}
   let setup = false
+  let skipCheck = false
   let index = 0
   while (index < words.length) {
     const word = words[index] as string
@@ -123,13 +135,15 @@ function parseFlagWords(words: readonly string[]): { answers: InitAnswers; setup
     index += 1
     if (name === SETUP_FLAG) {
       setup = true
+    } else if (name === SKIP_CHECK_FLAG) {
+      skipCheck = true
     } else {
       const [key, value] = flagValue(name, words[index], answers)
       answers[key] = value
       index += 1
     }
   }
-  return { answers, setup }
+  return { answers, setup, skipCheck }
 }
 
 /**
@@ -140,7 +154,7 @@ function parseFlagWords(words: readonly string[]): { answers: InitAnswers; setup
 function parseInitArguments(text: string): InitArguments {
   const start = text.search(FLAGS_START)
   if (start === -1) {
-    return { folder: text.trim(), answers: {}, setup: false }
+    return { folder: text.trim(), answers: {}, setup: false, skipCheck: false }
   }
   return {
     folder: text.slice(0, start).trim(),
@@ -160,4 +174,4 @@ function initFlags(answers: InitAnswers): string {
 }
 
 export type { InitAnswerKey, InitAnswers, InitArguments }
-export { answerFlag, INIT_ANSWER_KEYS, initFlags, parseInitArguments, SETUP_FLAG }
+export { answerFlag, INIT_ANSWER_KEYS, initFlags, parseInitArguments, SETUP_FLAG, SKIP_CHECK_FLAG }
