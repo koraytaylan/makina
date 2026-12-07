@@ -8,7 +8,7 @@
 
 import { doublingBackoffMs } from "../../core/src/backoff.ts"
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
-import { asRefusal, plainCauseText } from "../../core/src/errorMessage.ts"
+import { asRefusal, shownCause } from "../../core/src/errorMessage.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
 import {
@@ -126,7 +126,7 @@ async function attachOnce(
     const ended = await readAttach($, session)
     superseded = ended.code === ATTACH_SUPERSEDED_EXIT
   } catch (error) {
-    cause = plainCauseText(error)
+    cause = shownCause(error)
   }
   return { attached: session.attached, superseded, cause }
 }
@@ -143,7 +143,7 @@ async function stayAttached($: ModHookContext, signal: AbortSignal): Promise<voi
     const ended = await attachOnce($, signal).catch((error: unknown) => ({
       attached: false,
       superseded: false,
-      cause: plainCauseText(error),
+      cause: shownCause(error),
     }))
     if (ended.superseded || signal.aborted) {
       return true
@@ -185,7 +185,7 @@ function ensureAttached($: ModHookContext, attachment: Attachment, signal: Abort
   ignoreRejection(
     stayAttached($, signal)
       .catch((error: unknown) => {
-        logDebug($, `the attachment to the engine ended: ${plainCauseText(error)}`)
+        logDebug($, `the attachment to the engine ended: ${shownCause(error)}`)
       })
       .finally(() => {
         attachment.running = false

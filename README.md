@@ -2465,7 +2465,10 @@ $XDG_STATE_HOME/makina/journal/<repository>-<hash>/<time>-<pid>-<id>/
 
 (`~/.local/state/makina/journal/` by default). A reload opens a new folder, so a
 run resumed after one continues there. A report of a run that failed, or whose
-automatic repair stopped, ends with the folder it belongs to.
+automatic repair stopped, ends with the folder it belongs to. A command that
+fails unexpectedly says so with the error's own message (secrets removed, cut at
+400 characters), and on Claude Code ends with the folder too; the same line is
+also appended to `~/.local/state/makina/diagnostics.log`.
 
 `events.NNNN.jsonl` holds one JSON line per event, in order:
 

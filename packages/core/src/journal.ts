@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { shownCause } from "./errorMessage.ts"
 import { readStateFileTail } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -188,6 +189,14 @@ function journalPointer(): string {
   return `\n\nA full record of this is in ${journal.directory}. To have it analyzed, zip that folder and send it; look through it first, since it holds code, prompts and command output.`
 }
 
+/**
+ * A failure's cause as {@link shownCause} words it, with this process's secrets removed too, for a reply that
+ * must say what went wrong; the stack and the causes stay in the journal ({@link journalFailure}).
+ */
+function reportedFailure(error: unknown): string {
+  return cleanText(shownCause(error))
+}
+
 export {
   createJournal,
   currentJournal,
@@ -198,6 +207,7 @@ export {
   journalSessionRecord,
   journalTranscript,
   registerJournal,
+  reportedFailure,
   unregisterJournal,
   withJournal,
 }

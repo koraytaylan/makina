@@ -74,6 +74,7 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/excerpt.ts",
   "packages/core/src/externalKeys.ts",
   "packages/core/src/hostRegistry.ts",
+  "packages/core/src/journalRedaction.ts",
   "packages/core/src/jsonSpans.ts",
   "packages/core/src/modelPicker.ts",
   "packages/core/src/noop.ts",

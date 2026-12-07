@@ -234,7 +234,7 @@ test("a failure to reach Claude Code is shown as one printable line in the reply
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toBe(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}: engine is gone`,
   )
   expect(toasts).toEqual([failed.text])
 })
@@ -250,7 +250,7 @@ test("a reply the mod cannot read is shown as a failure to reach Claude Code, wi
   expect(toasts).toEqual([failed.text])
 })
 
-test("a long failure to reach Claude Code is never shown raw, and stays within the command text limit", async () => {
+test("a long failure to reach Claude Code is shown cut, and stays within the command text limit", async () => {
   const root = await repository(scratch)
   const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error(longError)))
@@ -259,7 +259,7 @@ test("a long failure to reach Claude Code is never shown raw, and stays within t
   expect(failed.text).toContain(
     `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
   )
-  expect(failed.text).not.toContain("eeee")
+  expect(failed.text).toContain("eeee")
   expect(toasts).toHaveLength(1)
 })
 

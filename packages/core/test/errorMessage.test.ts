@@ -9,6 +9,7 @@ import {
   plainFailureCause,
   refusalOf,
   refusalReason,
+  shownCause,
 } from "../src/errorMessage.ts"
 
 test("errorMessage reads an Error's message and stringifies any other thrown value", () => {
@@ -64,4 +65,44 @@ test("plainFailureCause names an errno code in words and never returns the raw m
     "an unexpected error occurred",
   )
   expect(plainFailureCause("thrown text")).toBe("an unexpected error occurred")
+})
+
+/** A message far past what a reply shows. */
+const OVERLONG_MESSAGE = 5000
+/** More than the message bound plus the plain words before it. */
+const SHOWN_CAUSE_LIMIT = 500
+/** Characters a GitHub token has after its prefix, enough to be recognised by shape. */
+const TOKEN_BODY_CHARACTERS = 30
+
+test("shownCause gives the plain words and the failure's own message on one bounded line", () => {
+  expect(shownCause(new Error("EISDIR: illegal operation on a directory, read"))).toBe(
+    "an unexpected error occurred: EISDIR: illegal operation on a directory, read",
+  )
+  const denied = Object.assign(new Error("EACCES: permission denied, open '/x/a.toml'"), {
+    code: "EACCES",
+  })
+  expect(shownCause(denied)).toBe(
+    "permission was denied: EACCES: permission denied, open '/x/a.toml'",
+  )
+  expect(shownCause(new Error("first\nsecond\u0000  third"))).toBe(
+    "an unexpected error occurred: first second third",
+  )
+  expect(shownCause(new Error("e".repeat(OVERLONG_MESSAGE))).length).toBeLessThan(SHOWN_CAUSE_LIMIT)
+})
+
+test("shownCause gives a refusal's own reason alone, and no message when there is none", () => {
+  expect(shownCause(new Error("refused: switch to trunk first"))).toBe("switch to trunk first")
+  expect(shownCause("")).toBe("an unexpected error occurred")
+})
+
+test("shownCause removes credentials and the secret values it is given", () => {
+  const token = `ghp_${"a".repeat(TOKEN_BODY_CHARACTERS)}`
+  const shown = shownCause(
+    new Error(`push to https://user:pw@host/r failed with ${token} and hunter2hunter2`),
+    ["hunter2hunter2"],
+  )
+  expect(shown).not.toContain(token)
+  expect(shown).not.toContain("hunter2hunter2")
+  expect(shown).not.toContain("user:pw")
+  expect(shown).toContain("[secret removed]")
 })

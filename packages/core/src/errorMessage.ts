@@ -1,3 +1,6 @@
+import { excerpt, printableText } from "./excerpt.ts"
+import { withoutSecrets } from "./journalRedaction.ts"
+
 /** Convert an arbitrary thrown value to a useful message without unsafe assumptions. */
 const errorMessage = (value: unknown): string => {
   if (value instanceof Error) {
@@ -72,6 +75,28 @@ const plainCauseText = (error: unknown): string => {
   return plainFailureCause(error)
 }
 
+/** The longest failure message a person is shown; the journal keeps the whole of it. */
+const MAX_SHOWN_FAILURE_CHARACTERS = 400
+
+/**
+ * A failure's cause for a person who has to see what went wrong: a refusal's own reason, else the plain words
+ * of plainFailureCause followed by the failure's own message as one printable, bounded line. Credentials of a
+ * known shape and the `secrets` values are removed from the message, which can still hold a path or an
+ * identifier; it is the person's own machine's text, so it is shown rather than hidden behind a generic cause.
+ */
+const shownCause = (error: unknown, secrets: readonly string[] = []): string => {
+  const cause = plainCauseText(error)
+  const message = errorMessage(error)
+  if (isRefusal(message)) {
+    return cause
+  }
+  const line = withoutSecrets(printableText(message).replace(/\s+/gu, " ").trim(), secrets)
+  if (line === "") {
+    return cause
+  }
+  return `${cause}: ${excerpt(line, MAX_SHOWN_FAILURE_CHARACTERS)}`
+}
+
 export {
   asRefusal,
   errorCode,
@@ -81,5 +106,6 @@ export {
   plainFailureCause,
   refusalOf,
   refusalReason,
+  shownCause,
   UNEXPECTED_FAILURE_CAUSE,
 }

@@ -6,7 +6,7 @@
  */
 
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
-import { asRefusal, plainCauseText } from "../../core/src/errorMessage.ts"
+import { asRefusal, shownCause } from "../../core/src/errorMessage.ts"
 import { printableExcerpt, printableStart } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { parseJsonText } from "../../core/src/jsonSpans.ts"
@@ -104,7 +104,7 @@ async function runCommandInEngine(
     return {
       ok: false,
       text: printableExcerpt(
-        `${commandLabel(name)} did not reach Claude Code: ${plainCauseText(error)}`,
+        `${commandLabel(name)} did not reach Claude Code: ${shownCause(error)}`,
         MAX_COMMAND_TEXT_CHARS,
       ),
     }

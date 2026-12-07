@@ -7,7 +7,7 @@
  */
 
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../../core/src/commandText.ts"
-import { plainCauseText } from "../../core/src/errorMessage.ts"
+import { shownCause } from "../../core/src/errorMessage.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { closeTaskDetail, openTaskDetail, selectPaneTab } from "./modPaneLog.ts"
 import {
@@ -55,7 +55,7 @@ async function openDashboardPane($: ModHookContext): Promise<boolean> {
       return false
     }
   } catch (error) {
-    logDebug($, `dashboard pane did not open: ${plainCauseText(error)}`)
+    logDebug($, `dashboard pane did not open: ${shownCause(error)}`)
     return false
   }
   await refreshDashboardPane($)
@@ -108,7 +108,7 @@ function openTaskAgent($: ModHookContext, task: PaneTask): void {
           refused(deny)
         }
       },
-      (error: unknown) => refused(plainCauseText(error)),
+      (error: unknown) => refused(shownCause(error)),
     ),
   )
 }

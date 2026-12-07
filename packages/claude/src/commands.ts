@@ -28,11 +28,16 @@ import {
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
-import { asRefusal, errorMessage, plainCauseText } from "@makina/core/errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "@makina/core/excerpt.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { initializeMakina } from "@makina/core/init.ts"
-import { journalEvent, journalFailure } from "@makina/core/journal.ts"
+import {
+  journalEvent,
+  journalFailure,
+  journalPointer,
+  reportedFailure,
+} from "@makina/core/journal.ts"
 import { resolvePlanDir } from "@makina/core/resolvePlanDir.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
@@ -299,14 +304,20 @@ async function runHostCommand(
 }
 
 /**
- * A failed command's cause for a person: a config edit's validation message is authored text, and any
- * other failure is named in plain words.
+ * A failed command's cause for a person: a config edit's validation message is authored text, a refusal
+ * gives its own reason, and any other failure is named in plain words followed by its own message and
+ * the journal that holds the rest.
  */
 function commandFailureCause(error: unknown): string {
   if (error instanceof ConfigEditError) {
     return error.message
   }
-  return plainCauseText(error)
+  const cause = reportedFailure(error)
+  if (isRefusal(errorMessage(error))) {
+    return cause
+  }
+  // A failure the person cannot act on shows its own message and where the full record is.
+  return `${cause}${journalPointer()}`
 }
 
 export { NOTHING_LIVE_TEXT, runHostCommand }
