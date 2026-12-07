@@ -58,7 +58,7 @@ test("[github] refuses an API version whose replies makina does not read", () =>
 test("[github] refuses a missing or misspelt key, naming the keys the table takes", () => {
   expect(refusal("[github]")).toBe("factory.toml: github.token_env is required")
   expect(refusal(...GITHUB, 'tokn_env = "X"')).toBe(
-    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, api_url, api_version, repository",
+    "factory.toml: github.tokn_env is not a setting; [github] takes token_env, token_source, api_url, api_version, repository",
   )
   expect(refusal('github = "x"')).toBe("factory.toml: github must be a table")
 })
@@ -111,7 +111,7 @@ test("[gitlab] defaults its API URL and takes a project of two or more segments"
 test("[gitlab] refuses what [github] refuses, with its own keys and project shape", () => {
   expect(refusal("[gitlab]")).toBe("factory.toml: gitlab.token_env is required")
   expect(refusal(...GITLAB, 'repository = "a/b"')).toBe(
-    "factory.toml: gitlab.repository is not a setting; [gitlab] takes token_env, api_url, project",
+    "factory.toml: gitlab.repository is not a setting; [gitlab] takes token_env, token_source, api_url, project",
   )
   expect(refusal("[gitlab]", 'token_env = "glpat-x"')).toBe(
     `factory.toml: gitlab.token_env ${NOT_A_VARIABLE}`,
@@ -164,7 +164,7 @@ test("[jira] refuses a missing site or token, a bad deployment and unknown keys"
     "factory.toml: jira.deployment must be 'cloud' or 'datacenter'",
   )
   expect(refusal(...JIRA_CLOUD, 'project = "ABC"')).toBe(
-    "factory.toml: jira.project is not a setting; [jira] takes site, deployment, email_env, token_env",
+    "factory.toml: jira.project is not a setting; [jira] takes site, deployment, email_env, token_env, token_source",
   )
 })
 
@@ -211,7 +211,7 @@ test("[azure] takes a collection address, a project, a repository and reviewers"
 test("[azure] refuses a missing or misspelt key, naming the keys the table takes", () => {
   expect(refusal("[azure]")).toBe("factory.toml: azure.token_env is required")
   expect(refusal(...AZURE, 'organization = "contoso"')).toBe(
-    "factory.toml: azure.organization is not a setting; [azure] takes token_env, api_url, project, repository, reviewers",
+    "factory.toml: azure.organization is not a setting; [azure] takes token_env, token_source, api_url, project, repository, reviewers",
   )
   expect(refusal('azure = "x"')).toBe("factory.toml: azure must be a table")
 })

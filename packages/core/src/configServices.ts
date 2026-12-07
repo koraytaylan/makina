@@ -17,10 +17,17 @@ import {
 } from "./types.ts"
 
 /** The keys each service table takes, in the order the refusal lists them. */
-const GITHUB_KEYS = ["token_env", "api_url", "api_version", "repository"] as const
-const GITLAB_KEYS = ["token_env", "api_url", "project"] as const
-const AZURE_KEYS = ["token_env", "api_url", "project", "repository", "reviewers"] as const
-const JIRA_KEYS = ["site", "deployment", "email_env", "token_env"] as const
+const GITHUB_KEYS = ["token_env", "token_source", "api_url", "api_version", "repository"] as const
+const GITLAB_KEYS = ["token_env", "token_source", "api_url", "project"] as const
+const AZURE_KEYS = [
+  "token_env",
+  "token_source",
+  "api_url",
+  "project",
+  "repository",
+  "reviewers",
+] as const
+const JIRA_KEYS = ["site", "deployment", "email_env", "token_env", "token_source"] as const
 
 /** Where GitHub's API is when the file names no other, as GitHub Enterprise would. */
 const DEFAULT_GITHUB_API_URL = "https://api.github.com"
@@ -64,7 +71,7 @@ function parseGithub(value: unknown): GithubSettings | undefined {
   }
   refuseUnknownKeys(table, "github", GITHUB_KEYS)
   const settings: GithubSettings = {
-    tokenEnv: environmentName(table.token_env, "github.token_env", "token"),
+    ...tokenOf(table, "github", ["gh", "keychain"]),
     apiUrl: serviceUrl(table.api_url, "github.api_url", DEFAULT_GITHUB_API_URL),
   }
   const apiVersion = githubApiVersion(table.api_version)
@@ -79,6 +86,34 @@ function parseGithub(value: unknown): GithubSettings | undefined {
     )
   }
   return settings
+}
+
+/**
+ * Where a service's token comes from: `token_source` names the keychain (or for GitHub the `gh` login), else
+ * `token_env` names the environment variable that holds it. The two never appear together, so a
+ * setting left unread cannot make a person think a token comes from where it does not.
+ */
+function tokenOf<Source extends "gh" | "keychain">(
+  table: Record<string, unknown>,
+  service: string,
+  sources: readonly Source[],
+): { tokenEnv: string } | { tokenSource: Source } {
+  if (table.token_source === undefined) {
+    return { tokenEnv: environmentName(table.token_env, `${service}.token_env`, "token") }
+  }
+  const tokenSource = sources.find((candidate) => candidate === table.token_source)
+  if (tokenSource === undefined) {
+    const named = sources.map((candidate) => `'${candidate}'`).join(" or ")
+    throw new Error(
+      `factory.toml: ${service}.token_source must be ${named}, or left out to use token_env`,
+    )
+  }
+  if (table.token_env !== undefined) {
+    throw new Error(
+      `factory.toml: ${service}.token_source and ${service}.token_env are two ways to give the token; set only one`,
+    )
+  }
+  return { tokenSource }
 }
 
 /**
@@ -104,7 +139,7 @@ function parseGitlab(value: unknown): GitlabSettings | undefined {
   }
   refuseUnknownKeys(table, "gitlab", GITLAB_KEYS)
   const settings: GitlabSettings = {
-    tokenEnv: environmentName(table.token_env, "gitlab.token_env", "token"),
+    ...tokenOf(table, "gitlab", ["keychain"]),
     apiUrl: serviceUrl(table.api_url, "gitlab.api_url", DEFAULT_GITLAB_API_URL),
   }
   if (table.project !== undefined) {
@@ -124,7 +159,7 @@ function parseAzure(value: unknown): AzureSettings | undefined {
   }
   refuseUnknownKeys(table, "azure", AZURE_KEYS)
   const settings: AzureSettings = {
-    tokenEnv: environmentName(table.token_env, "azure.token_env", "token"),
+    ...tokenOf(table, "azure", ["keychain"]),
     reviewers: azureReviewers(table.reviewers),
   }
   if (table.api_url !== undefined) {
@@ -174,7 +209,7 @@ function parseJira(value: unknown): JiraSettings | undefined {
   const settings: JiraSettings = {
     site: serviceUrl(table.site, "jira.site"),
     deployment,
-    tokenEnv: environmentName(table.token_env, "jira.token_env", "token"),
+    ...tokenOf(table, "jira", ["keychain"]),
   }
   const emailEnv = jiraEmailEnv(table.email_env, deployment, table.deployment !== undefined)
   if (emailEnv !== undefined) {

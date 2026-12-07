@@ -7,7 +7,9 @@
 import { countOf } from "./countText.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
+import type { CredentialSetup } from "./initCredentials.ts"
 import type { InitCheck } from "./initWizardAsk.ts"
+import { MissingKeychainTokenError } from "./keychainMissingError.ts"
 import { deliveryService, type ServiceInputs, workSourceOf } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 
@@ -25,18 +27,61 @@ function reasonOf(error: unknown): string {
   return refusalReason(errorMessage(error))
 }
 
+/** What the check does when a token is missing from the keychain: how it is provided, and what it said of providing it. */
+interface TokenProvision {
+  readonly credentials: CredentialSetup | undefined
+  readonly notes: string[]
+}
+
+/** How many times a build of a service is tried again after a token it lacked was stored. */
+const MAX_PROVISIONS = 2
+
+/** The deadline of one service's reach: the caller's signal, else a fresh one, begun once any prompt is answered. */
+function reachSignal(signal: AbortSignal | undefined): AbortSignal {
+  return signal ?? AbortSignal.timeout(INIT_CHECK_TIMEOUT_MS)
+}
+
+/**
+ * The result of `work`, after providing a keychain token it lacked and trying again, when the check
+ * can provide one; otherwise, or when nothing was stored, the refusal as `work` gave it.
+ */
+async function provisioned<T>(
+  work: () => Promise<T>,
+  provision: TokenProvision,
+  left = MAX_PROVISIONS,
+): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    if (
+      left === 0 ||
+      provision.credentials === undefined ||
+      !(error instanceof MissingKeychainTokenError)
+    ) {
+      throw error
+    }
+    const note = await provision.credentials.provide(error)
+    if (note === undefined) {
+      throw error
+    }
+    provision.notes.push(note)
+    return await provisioned(work, provision, left - 1)
+  }
+}
+
 /** The line of the work source: what it selects now, or why it could not be read. */
 async function sourceLine(
   inputs: ServiceInputs,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
+  provision: TokenProvision,
 ): Promise<{ ok: boolean; line: string } | undefined> {
   const { source } = inputs.config
   if (source === undefined) {
     return undefined
   }
   try {
-    const tracker = await workSourceOf(inputs)
-    const items = (await tracker?.items(signal)) ?? []
+    const tracker = await provisioned(() => workSourceOf(inputs), provision)
+    const items = (await tracker?.items(reachSignal(signal))) ?? []
     const keys = items.slice(0, MAX_CHECKED_KEYS).map((item) => item.key)
     const more = items.length - keys.length
     let named = ""
@@ -58,15 +103,16 @@ async function sourceLine(
 /** The line of the delivery: whether the forge answers for the repository with the token. */
 async function deliveryLine(
   inputs: ServiceInputs,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
+  provision: TokenProvision,
 ): Promise<{ ok: boolean; line: string } | undefined> {
   const { delivery } = inputs.config
   if (delivery === undefined) {
     return undefined
   }
   try {
-    const { forge } = await deliveryService(inputs)
-    await forge.findRequest(CHECK_BRANCH, signal)
+    const { forge } = await provisioned(() => deliveryService(inputs), provision)
+    await forge.findRequest(CHECK_BRANCH, reachSignal(signal))
     return {
       ok: true,
       line: `${forge.name} answered: its ${forge.requestNoun}s of the repository on the remote ${delivery.remote} can be read with the token.`,
@@ -79,16 +125,23 @@ async function deliveryLine(
 
 /**
  * Reach every service the settings in `inputs` name, once. The check passes when each answered; the
- * lines say what each did, in words that never quote a token.
+ * lines say what each did, in words that never quote a token. Given `credentials`, a keychain token a
+ * service lacks is asked for and stored first, and the line says so.
  */
 async function checkInitSettings(
   inputs: ServiceInputs,
-  signal: AbortSignal = AbortSignal.timeout(INIT_CHECK_TIMEOUT_MS),
+  signal?: AbortSignal,
+  credentials?: CredentialSetup,
 ): Promise<InitCheck> {
-  const results = [await sourceLine(inputs, signal), await deliveryLine(inputs, signal)].filter(
-    (result) => result !== undefined,
-  )
-  return { ok: results.every((result) => result.ok), lines: results.map((result) => result.line) }
+  const provision: TokenProvision = { credentials, notes: [] }
+  const results = [
+    await sourceLine(inputs, signal, provision),
+    await deliveryLine(inputs, signal, provision),
+  ].filter((result) => result !== undefined)
+  return {
+    ok: results.every((result) => result.ok),
+    lines: [...provision.notes, ...results.map((result) => result.line)],
+  }
 }
 
 export { checkInitSettings, INIT_CHECK_TIMEOUT_MS }

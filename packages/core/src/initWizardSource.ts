@@ -14,6 +14,7 @@ import {
   pickValid,
   plain,
   type Session,
+  tokenSourceChoices,
 } from "./initWizardAsk.ts"
 import { askAzureLocation } from "./initWizardAzure.ts"
 import { askJira } from "./initWizardJira.ts"
@@ -82,6 +83,7 @@ async function askIssueSource(session: Session, service: "github" | "gitlab"): P
       current: currentFor(session, "token-env"),
     },
     TOKEN_SUGGESTIONS[service],
+    tokenSourceChoices(service),
   )
   if (token === undefined) {
     return false
@@ -117,6 +119,7 @@ async function askAzureSource(session: Session): Promise<boolean> {
       current: currentFor(session, "token-env"),
     },
     TOKEN_SUGGESTIONS.azure,
+    tokenSourceChoices("azure"),
   )
   if (token === undefined) {
     return false

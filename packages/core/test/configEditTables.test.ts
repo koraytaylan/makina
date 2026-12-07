@@ -94,6 +94,6 @@ test("an edit of a file whose Azure DevOps table is missing or invalid is refuse
   )
   const unknownKey = WITH_AZURE.replace("project =", "organisation =")
   expect(() => editedConfig(unknownKey, { concurrency: 2 })).toThrow(
-    "azure.organisation is not a setting; [azure] takes token_env, api_url, project, repository, reviewers",
+    "azure.organisation is not a setting; [azure] takes token_env, token_source, api_url, project, repository, reviewers",
   )
 })

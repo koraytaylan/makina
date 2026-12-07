@@ -232,8 +232,11 @@ bunx --no-install tsc --noEmit
   `packages/core/src/verificationRegistry.ts`,
   `packages/core/src/gateFingerprint.ts`, `packages/core/src/verifiedGate.ts`,
   `packages/core/src/proofCache.ts` and `packages/core/src/proofDigest.ts`),
-  `packages/core/src/httpClient.ts` (with `packages/core/src/serviceToken.ts`
-  and `packages/core/src/serviceUrl.ts`), `packages/core/src/services.ts`,
+  `packages/core/src/httpClient.ts` (with `packages/core/src/serviceToken.ts`,
+  `packages/core/src/serviceCredential.ts`, `packages/core/src/githubCliToken.ts`,
+  `packages/core/src/keychainToken.ts`, `packages/core/src/securePrompt.ts`, `packages/core/src/hostProgram.ts` and
+  `packages/core/src/serviceUrl.ts`),
+  `packages/core/src/services.ts`,
   `packages/core/src/gitRemote.ts` (with
   `packages/core/src/remoteRepository.ts`),
   `packages/core/src/serviceSecrets.ts`, and
@@ -257,7 +260,10 @@ bunx --no-install tsc --noEmit
 - Run any Git process through `packages/core/src/git.ts` only.
 - Spawn every non-Git subprocess through `packages/core/src/runShell.ts`; add no
   other spawn site. The one exception is a system program the host runs to read
-  the machine's state (`ps`, `lsof`, `sysctl`): it runs through `runProgram`
+  the machine's state (`ps`, `lsof`, `sysctl`) or a person's own credential
+  store (`gh auth token`, the macOS `security` program, `secret-tool`) or asks the person for a secret
+  (`osascript`, `zenity`, `kdialog`): it runs
+  through `runProgram`
   (`packages/core/src/runProgram.ts`), by absolute path, without a shell, with a
   deadline, a byte bound and only the environment it states.
 - Name the work the settings select in any notice through `sourceSelection`
@@ -594,11 +600,23 @@ reviewers must check these manually:
 - A record is `done` only when the checkpoint shows completion and `merged_as`
   equals the exact recorded landing OID; an ancestor or uncheckpointed progress
   is not evidence.
-- A service's token lives only in the environment variable the settings name.
-  The settings hold that variable's upper-case name, never the token, and the
-  token is read when a request is sent. It must never reach a checkpoint, a
-  record, a log, an error, a report, a prompt or a tool result, and only the
-  host's own service requests may read the variable.
+- A service's token lives only where the settings name it: an environment
+  variable, or, when the service's `token_source` says so, the system keychain
+  (all services) or, for GitHub alone, the login of the `gh` command line. The
+  settings hold that variable's upper-case name or the word `keychain` or `gh`,
+  never the token, and the token is read when the service is built:
+  `packages/core/src/serviceCredential.ts` asks `gh auth token` for the host
+  the API is served from (`packages/core/src/githubCliToken.ts`) or the
+  keychain, under the service and host (`packages/core/src/keychainToken.ts`:
+  `security` on macOS, `secret-tool` on Linux), keeps the answer in memory only
+  and stores it nowhere else. Only `makina auth login`, run by a person in a
+  terminal, and the `/makina-init` wizard's check, which asks the person in the
+  system's own hidden-input prompt (`packages/core/src/securePrompt.ts`, never
+  a host dialog or the chat), write a token, and only into the keychain, giving
+  it to the keychain program on its standard input, never as an argument, and
+  reading it back to prove it was kept. It must never reach a checkpoint, a record, a log,
+  an error, a report, a prompt or a tool result, and only the host's own
+  service requests may read the variable or ask `gh` or the keychain.
 - A service's base URL must be `https`, or `http` to a loopback host, and a
   redirect is refused, so a token is never sent in clear text or replayed to
   another host. A listing's next page is followed only at the origin of its

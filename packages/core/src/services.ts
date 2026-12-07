@@ -1,6 +1,7 @@
 /**
  * Builds the forge and the work source the factory settings name: the one place a service's token
- * is read from the environment and a repository is read from a Git remote.
+ * is read, from the environment or for GitHub from the `gh` login, and a repository is read from a
+ * Git remote.
  */
 import { asRefusal } from "./errorMessage.ts"
 import type { Forge } from "./forge.ts"
@@ -9,7 +10,9 @@ import { gitlabForge } from "./forgeGitlab.ts"
 import { remoteFetchUrl, remotePushUrl } from "./gitRemote.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import type { HttpLimits } from "./httpClient.ts"
+import type { KeychainPorts } from "./keychainToken.ts"
 import { forgeOfHost, parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
+import { configuredToken, tokenAccess } from "./serviceCredential.ts"
 import { azureDeliveryForge, azureWorkSource } from "./servicesAzure.ts"
 import { serviceToken } from "./serviceToken.ts"
 import { githubSource } from "./sourceGithub.ts"
@@ -51,6 +54,8 @@ interface ServiceInputs {
   readonly config: FactoryConfig
   readonly environment?: HostEnvironment
   readonly limits?: HttpLimits
+  /** The programs a token is asked of (`gh`, the keychain); absent, the system's. */
+  readonly ports?: KeychainPorts
 }
 
 /** The forge the delivery settings or the remote's host name. */
@@ -95,8 +100,13 @@ function hostedRepository(
   return repository
 }
 
-function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url: string): Forge {
-  const { config, environment = hostEnvironment(), limits } = inputs
+async function forgeOf(
+  kind: ForgeKind,
+  inputs: ServiceInputs,
+  remoteName: string,
+  url: string,
+): Promise<Forge> {
+  const { config, limits } = inputs
   const remote = parseRemoteUrl(url)
   if (kind === "github") {
     const settings = config.github
@@ -104,8 +114,8 @@ function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url
       throw new Error(missingTable(kind, remoteName))
     }
     const repository = hostedRepository(kind, settings.repository, remoteName, remote)
-    const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
     const { apiUrl, apiVersion } = settings
+    const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
     return githubForge({ apiUrl, apiVersion, repository, token }, limits)
   }
   if (kind === "azure") {
@@ -116,7 +126,7 @@ function forgeOf(kind: ForgeKind, inputs: ServiceInputs, remoteName: string, url
     throw new Error(missingTable(kind, remoteName))
   }
   const project = hostedRepository(kind, settings.project, remoteName, remote)
-  const token = serviceToken(settings.tokenEnv, "gitlab.token_env", environment)
+  const token = await configuredToken("gitlab", settings, settings.apiUrl, tokenAccess(inputs))
   return gitlabForge({ apiUrl: settings.apiUrl, project, token }, limits)
 }
 
@@ -140,7 +150,7 @@ async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> 
   const pushUrl = await remotePushUrl(root, delivery.remote)
   const fetchUrl = await remoteFetchUrl(root, delivery.remote)
   const kind = forgeKind(config, delivery.remote, parseRemoteUrl(pushUrl))
-  return { kind, forge: forgeOf(kind, inputs, delivery.remote, pushUrl), pushUrl, fetchUrl }
+  return { kind, forge: await forgeOf(kind, inputs, delivery.remote, pushUrl), pushUrl, fetchUrl }
 }
 
 /**
@@ -180,14 +190,14 @@ function onService(kind: ForgeKind, host: string, apiUrl: string): boolean {
   return forgeOfHost(host) === kind || apiHost === host || apiHost === `${API_SUBDOMAIN}${host}`
 }
 
-function jiraWorkSource(
+async function jiraWorkSource(
   inputs: ServiceInputs,
   settings: JiraSettings,
   source: JiraSourceSettings,
-): WorkSource {
+): Promise<WorkSource> {
   const { environment = hostEnvironment(), limits } = inputs
-  const token = serviceToken(settings.tokenEnv, "jira.token_env", environment)
   const { site, deployment } = settings
+  const token = await configuredToken("jira", settings, site, tokenAccess(inputs))
   if (settings.emailEnv === undefined) {
     return jiraSource({ site, deployment, token }, source, limits)
   }
@@ -205,7 +215,7 @@ async function issueWorkSource(
   inputs: ServiceInputs,
   source: Extract<SourceSettings, { kind: ForgeKind }>,
 ): Promise<WorkSource> {
-  const { config, environment = hostEnvironment(), limits } = inputs
+  const { config, limits } = inputs
   if (source.kind === "azure") {
     return await azureWorkSource(inputs, source, config.delivery?.remote ?? DEFAULT_REMOTE)
   }
@@ -216,7 +226,7 @@ async function issueWorkSource(
     }
     const { apiUrl, apiVersion, repository: named } = settings
     const repository = await sourceRepository(inputs, source.kind, { apiUrl, named })
-    const token = serviceToken(settings.tokenEnv, "github.token_env", environment)
+    const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
     return githubSource({ apiUrl, apiVersion, repository, token }, source, limits)
   }
   const settings = config.gitlab
@@ -225,7 +235,7 @@ async function issueWorkSource(
   }
   const { apiUrl, project: named } = settings
   const project = await sourceRepository(inputs, source.kind, { apiUrl, named })
-  const token = serviceToken(settings.tokenEnv, "gitlab.token_env", environment)
+  const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
   return gitlabSource({ apiUrl, project, token }, source, limits)
 }
 
@@ -243,7 +253,7 @@ async function workSourceOf(inputs: ServiceInputs): Promise<WorkSource | undefin
     if (inputs.config.jira === undefined) {
       throw missingSourceTable(source.kind)
     }
-    return jiraWorkSource(inputs, inputs.config.jira, source)
+    return await jiraWorkSource(inputs, inputs.config.jira, source)
   }
   return await issueWorkSource(inputs, source)
 }

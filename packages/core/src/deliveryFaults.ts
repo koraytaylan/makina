@@ -76,7 +76,7 @@ function requestAdvice(error: unknown, scene: FaultScene): string {
     return "run the plan again once the forge answers"
   }
   if (error instanceof HttpRequestError && TOKEN_REFUSED_STATUSES.has(error.status ?? 0)) {
-    return `check that the token the ${forge.settings}.token_env setting names is valid and may open ${forge.noun}s on the repository, then run the plan again`
+    return `check that the token the [${forge.settings}] table gives is valid and may open ${forge.noun}s on the repository, then run the plan again`
   }
   return `run the plan again once ${forge.name} answers`
 }

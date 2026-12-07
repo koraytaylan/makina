@@ -1,17 +1,19 @@
 /**
- * makina's command line: `install`, `uninstall`, `doctor`, `version` and `help`. Each command answers with the lines
+ * makina's command line: `install`, `uninstall`, `auth`, `doctor`, `version` and `help`. Each command answers with the lines
  * it prints and its exit status; a refusal or failure is printed on standard error with status 1, and an unknown
  * command is refused with the help.
  */
 import { errorMessage, refusalOf } from "@makina/core/errorMessage.ts"
+import { type AuthContext, authCommand } from "./authCommand.ts"
 import type { CliManifest } from "./cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "./doctor.ts"
 import { type InstallContext, installCommand, uninstallCommand } from "./installCommand.ts"
 
-/** Everything a command needs: the install context, the doctor's probes and the command line's own manifest. */
+/** Everything a command needs: the install context, the doctor's probes, the command line's own manifest and the keychain login. */
 interface CliContext extends InstallContext {
   readonly manifest: CliManifest
   readonly probes: DoctorProbes
+  readonly auth: AuthContext
 }
 
 /** What a command printed and how it ended. */
@@ -32,6 +34,8 @@ function helpLines(manifest: CliManifest): string[] {
     "Usage:",
     "  makina install [claude|opencode|all]    install makina for Claude Code, OpenCode or both",
     "  makina uninstall [claude|opencode|all]  remove makina from Claude Code, OpenCode or both",
+    "  makina auth login|logout <service>      store or remove a service's token in the keychain",
+    "                                          (github, gitlab, azure or jira; --host <host> for another server)",
     "  makina doctor                           check whether this machine can run makina",
     "  makina version                          print makina's version",
     "  makina help                             print this help",
@@ -67,6 +71,8 @@ async function dispatch(
       return succeeded(await installCommand(words, context))
     case "uninstall":
       return succeeded(await uninstallCommand(words, context))
+    case "auth":
+      return succeeded(await authCommand(words, context.auth))
     case "doctor": {
       const report = await runDoctor(context.paths, context.manifest.minimumBun, context.probes)
       if (!report.ok) {

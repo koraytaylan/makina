@@ -7,15 +7,14 @@ import { asRefusal } from "./errorMessage.ts"
 import type { Forge } from "./forge.ts"
 import { azureForge } from "./forgeAzure.ts"
 import { remoteFetchUrl } from "./gitRemote.ts"
-import { hostEnvironment } from "./hostEnvironment.ts"
 import {
   type AzureLocation,
   azureLocation,
   parseRemoteUrl,
   type RemoteRepository,
 } from "./remoteRepository.ts"
+import { configuredToken, tokenAccess } from "./serviceCredential.ts"
 import type { ServiceInputs } from "./services.ts"
-import { serviceToken } from "./serviceToken.ts"
 import { azureSource } from "./sourceAzure.ts"
 import type { AzureSettings, SourceSettings } from "./types.ts"
 import type { WorkSource } from "./workSource.ts"
@@ -66,12 +65,12 @@ function missingAzureSettings(remoteName: string, missing: readonly string[]): E
  * The forge of the Azure DevOps repository the settings or the remote name, with the token read now.
  * @throws {Error} A refusal when there is no `[azure]` table, a location is unnamed or the variable is unset.
  */
-function azureDeliveryForge(
+async function azureDeliveryForge(
   inputs: ServiceInputs,
   remoteName: string,
   remote: RemoteRepository | undefined,
-): Forge {
-  const { config, environment = hostEnvironment(), limits } = inputs
+): Promise<Forge> {
+  const { config, limits } = inputs
   const settings = config.azure
   if (settings === undefined) {
     throw new Error(
@@ -89,7 +88,7 @@ function azureDeliveryForge(
     ] as const
     throw missingAzureSettings(remoteName, absentSettings(needed))
   }
-  const token = serviceToken(settings.tokenEnv, "azure.token_env", environment)
+  const token = await configuredToken("azure", settings, apiUrl, tokenAccess(inputs))
   return azureForge({ apiUrl, project, repository, token }, settings.reviewers, limits)
 }
 
@@ -128,13 +127,13 @@ async function azureWorkSource(
   source: Extract<SourceSettings, { kind: "azure" }>,
   remoteName: string,
 ): Promise<WorkSource> {
-  const { config, environment = hostEnvironment(), limits } = inputs
+  const { config, limits } = inputs
   const settings = config.azure
   if (settings === undefined) {
     throw new Error(asRefusal("factory.toml: source.kind 'azure' needs a [azure] table"))
   }
   const location = await azureSourceLocation(inputs, settings, remoteName)
-  const token = serviceToken(settings.tokenEnv, "azure.token_env", environment)
+  const token = await configuredToken("azure", settings, location.apiUrl, tokenAccess(inputs))
   return azureSource({ ...location, token }, source, limits)
 }
 

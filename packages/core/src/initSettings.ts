@@ -14,6 +14,7 @@ import { pathPresent } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import type { InitAnswers } from "./initAnswers.ts"
+import { type CredentialSetup, keychainSetup } from "./initCredentials.ts"
 import { carriedAnswers, currentAnswers, otherCurrentAnswers } from "./initCurrent.ts"
 import { checkInitSettings } from "./initVerify.ts"
 import { runInitWizard } from "./initWizard.ts"
@@ -31,6 +32,16 @@ interface InitWizardPort {
   readonly signal: AbortSignal
   /** The model names this host offers for the role questions. */
   readonly roleModels?: readonly string[] | undefined
+  /** How a keychain token the check finds missing is provided; absent, the system's prompt and keychain. */
+  readonly credentials?: CredentialSetup | undefined
+}
+
+/** What a wizard's check leaves behind and how it provides a missing token. */
+interface WizardChecks {
+  /** The check made last, which a host reads to learn whether the answers were saved after a failure. */
+  last?: InitCheck
+  /** How a keychain token the check finds missing is provided; absent, the system's prompt and keychain. */
+  readonly credentials?: CredentialSetup | undefined
 }
 
 /** What the command was told beyond its folder. */
@@ -96,14 +107,14 @@ function overCurrent(current: InitAnswers, stated: InitAnswers): InitAnswers {
 
 /** The check of answers laid over the settings text: a combination no settings can hold fails it with the reason. */
 async function checkAnswers(
-  root: string,
-  text: string,
+  settings: { root: string; text: string; remoteForge: ForgeKind | undefined },
   answers: InitAnswers,
-  remoteForge: ForgeKind | undefined,
+  credentials: CredentialSetup,
 ): Promise<InitCheck> {
+  const { root, text, remoteForge } = settings
   try {
     const { config } = editedInitSettings(text, answers, { remoteForge })
-    return await checkInitSettings({ root, config })
+    return await checkInitSettings({ root, config }, undefined, credentials)
   } catch (error) {
     return { ok: false, lines: [`${SETTINGS_PROOF_REFUSAL}: ${errorMessage(error)}`] }
   }
@@ -114,7 +125,7 @@ async function wizardContext(
   root: string,
   remoteForge: ForgeKind | undefined,
   roleModels: readonly string[] | undefined,
-  checked?: { last?: InitCheck },
+  checked?: WizardChecks,
 ): Promise<InitWizardContext> {
   const text = await readFactoryConfigText(root)
   let current: InitAnswers | undefined
@@ -127,7 +138,11 @@ async function wizardContext(
     current,
     guideExists: await guidePresent(root),
     check: async (answers) => {
-      const check = await checkAnswers(root, text, answers, remoteForge)
+      const check = await checkAnswers(
+        { root, text, remoteForge },
+        answers,
+        checked?.credentials ?? keychainSetup(),
+      )
       if (checked !== undefined) {
         checked.last = check
       }
@@ -155,7 +170,7 @@ async function answersFor(
   if (wizard === undefined) {
     return { answers: {}, stated: false }
   }
-  const checked: { last?: InitCheck } = {}
+  const checked: WizardChecks = { credentials: wizard.credentials }
   const answers = await runInitWizard(
     wizard.ask,
     wizard.signal,
@@ -196,5 +211,5 @@ async function saveSettings(
   return report
 }
 
-export type { InitAnswered, InitOptions, InitWizardPort }
+export type { InitAnswered, InitOptions, InitWizardPort, WizardChecks }
 export { answersFor, PLAN_GUIDE_FILE, remoteForgeOf, saveSettings, wizardContext }

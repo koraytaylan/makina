@@ -5,7 +5,12 @@
  * and the part about how a plan is delivered, which a rerun may change one at a time.
  */
 import { parse } from "smol-toml"
-import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
+import {
+  GH_LOGIN_ANSWER,
+  type InitAnswerKey,
+  type InitAnswers,
+  KEYCHAIN_ANSWER,
+} from "./initAnswers.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** The part of the settings a rerun may change on its own. */
@@ -96,6 +101,23 @@ function textOf(value: unknown): string | undefined {
   return undefined
 }
 
+/** The token answer of a table that takes its token from the `gh` login or the keychain, in place of a variable. */
+const TOKEN_SOURCE_ANSWERS: Readonly<Record<string, string>> = {
+  gh: GH_LOGIN_ANSWER,
+  keychain: KEYCHAIN_ANSWER,
+}
+
+/** What a service table that takes its token from a login or the keychain gives as its token answer. */
+function tokenSourceAnswers(table: unknown): Partial<Record<InitAnswerKey, string>> {
+  if (isPlainRecord(table) && typeof table.token_source === "string") {
+    const answer = TOKEN_SOURCE_ANSWERS[table.token_source]
+    if (answer !== undefined) {
+      return { "token-env": answer }
+    }
+  }
+  return {}
+}
+
 /** Each of `settings` the table holds, as the answer that names it. */
 function answersOfTable(
   table: unknown,
@@ -132,7 +154,12 @@ function sourceAnswers(raw: Record<string, unknown>): Partial<Record<InitAnswerK
     started: "started",
     done: "done",
   })
-  return { ...answers, ...answersOfTable(raw[kind], SERVICE_SETTINGS[kind] ?? {}), source: kind }
+  return {
+    ...answers,
+    ...answersOfTable(raw[kind], SERVICE_SETTINGS[kind] ?? {}),
+    ...tokenSourceAnswers(raw[kind]),
+    source: kind,
+  }
 }
 
 /**
@@ -173,7 +200,10 @@ function forgeTableAnswers(
   forge: string,
   source: string,
 ): Partial<Record<InitAnswerKey, string>> {
-  const own = answersOfTable(raw[forge], SERVICE_SETTINGS[forge] ?? {})
+  const own = {
+    ...answersOfTable(raw[forge], SERVICE_SETTINGS[forge] ?? {}),
+    ...tokenSourceAnswers(raw[forge]),
+  }
   const answers: Partial<Record<InitAnswerKey, string>> = {}
   if (own["token-env"] !== undefined) {
     answers["forge-token-env"] = own["token-env"]

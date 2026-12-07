@@ -72,10 +72,14 @@ to the repository. The text reaches roles framed as data. The existing
 defenses still apply after that: the sandbox, the independent reviewer, the
 gates, and the person who merges.
 
-**Tokens never touch disk or a model.** Settings name the environment variable
-that holds a token, never the token. The value is read when a request is
-sent, is never written to a checkpoint, record, log or error text, and the
-named variables are removed from every role's and gate's environment.
+**Tokens never touch disk or a model.** Settings name where a token is kept,
+never the token: an environment variable (`token_env`), the system keychain
+(`token_source = "keychain"`, stored with `makina auth login` or by the
+`/makina-init` check, which asks for it in the operating system's own
+hidden-input prompt and never in a host dialog or the chat), or, for GitHub, the
+login of the `gh` command line (`token_source = "gh"`). The value is read when a
+request is sent, is never written to a checkpoint, record, log or error text,
+and the named variables are removed from every role's and gate's environment.
 
 ## Settings
 
@@ -84,18 +88,19 @@ in these tables are refused.
 
 ```toml
 [github]
-token_env = "GITHUB_TOKEN"            # required when GitHub is used
+token_env = "GITHUB_TOKEN"            # required when GitHub is used, unless token_source is set
+# token_source = "gh"                 # instead of token_env: the gh login; or "keychain" (see makina auth login)
 api_url = "https://api.github.com"    # default; GitHub Enterprise Server: https://host/api/v3
 api_version = "2026-03-10"            # default for api.github.com; "2022-11-28" for any other address
 repository = "owner/name"             # default: read from the remote's URL
 
 [gitlab]
-token_env = "GITLAB_TOKEN"
+token_env = "GITLAB_TOKEN"            # or token_source = "keychain" instead
 api_url = "https://gitlab.com/api/v4" # default; a GitLab you host: https://host/api/v4
 project = "group/subgroup/name"       # default: read from the remote's URL
 
 [azure]
-token_env = "AZURE_DEVOPS_TOKEN"      # a personal access token; required when Azure DevOps is used
+token_env = "AZURE_DEVOPS_TOKEN"      # a personal access token; required when Azure DevOps is used, or token_source = "keychain" instead
 api_url = "https://dev.azure.com/contoso"  # default: read from a dev.azure.com or visualstudio.com remote; a server: https://host/tfs/collection
 project = "Web"                       # default: read from the remote's URL
 repository = "site"                   # default: read from the remote's URL
@@ -105,7 +110,7 @@ reviewers = ["ada@example.com"]       # default: none; whose pull request commen
 site = "https://example.atlassian.net" # Data Center: its own address, with its context path if any
 deployment = "cloud"                  # "cloud", or "datacenter" for a Jira you host
 email_env = "JIRA_EMAIL"              # cloud only
-token_env = "JIRA_API_TOKEN"          # datacenter: a personal access token
+token_env = "JIRA_API_TOKEN"          # datacenter: a personal access token; or token_source = "keychain" instead
 
 [source]
 kind = "github"                       # "plans" (default), "github", "gitlab", "azure" or "jira"
@@ -688,8 +693,8 @@ once, not on every poll, and so is every other unchanged answer.
   repository, so a pull request comment is review feedback only from a person
   `azure.reviewers` names; a note makina posts is a resolved thread, so it never
   blocks a branch policy that requires resolved comments; its token is a
-  personal access token read from the variable the settings name, like every
-  other service's.
+  personal access token read from the variable (or keychain item) the settings
+  name, like every other service's.
 - Robust code and shared helpers. Every service request goes through the one
-  HTTP client; tokens come only from the named environment variables and never
-  reach a record, a log or a role.
+  HTTP client; tokens come only from the named environment variable, `gh` login or keychain
+  item and never reach a record, a log or a role.

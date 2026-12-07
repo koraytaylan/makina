@@ -104,7 +104,7 @@ for (const [name, tree] of [
 }
 
 /** Programs that would reach a live host, model or forge; tests use their own stubs instead. */
-const REFUSED_PROGRAMS = ["claude", "opencode", "gh"]
+const REFUSED_PROGRAMS = ["claude", "opencode", "gh", "zenity", "kdialog", "secret-tool"]
 /** A stub's mode: executable by everyone, writable by its owner. */
 const EXECUTABLE_MODE = 0o755
 const refusing = join(run, "refused-bin")

@@ -23,10 +23,18 @@ const SERVICE_NAMES = {
 /**
  * The question that asks for the name of the variable a service's personal access token is in. The
  * token itself is never asked for or saved: it is read from that variable, which the shell that starts
- * the host exports, and the check at the end of the setup says whether it is set and accepted.
+ * the host exports, and the check at the end of the setup says whether it is set and accepted. GitHub's
+ * question also offers the login of the `gh` command line, and every question the system keychain, which
+ * need no variable.
  */
 function tokenQuestion(service: keyof typeof SERVICE_NAMES): string {
-  return `Which environment variable holds your ${SERVICE_NAMES[service]} personal access token (PAT)? Only the variable's name is saved, never the token: export the token under that name where the host starts.`
+  const question = `Which environment variable holds your ${SERVICE_NAMES[service]} personal access token (PAT)? Only the variable's name is saved, never the token: export the token under that name where the host starts.`
+  const keychain =
+    "Or choose the system keychain: setup asks for the token in a secure prompt of your system, never in this chat."
+  if (service === "github") {
+    return `${question} Or choose the gh command line, whose login is read each time. ${keychain}`
+  }
+  return `${question} ${keychain}`
 }
 
 export { SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion }

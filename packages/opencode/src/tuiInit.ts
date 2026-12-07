@@ -10,9 +10,9 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
 import { initFlags, parseInitArguments, SKIP_CHECK_FLAG } from "@makina/core/initAnswers.ts"
-import { remoteForgeOf, wizardContext } from "@makina/core/initSettings.ts"
+import { remoteForgeOf, type WizardChecks, wizardContext } from "@makina/core/initSettings.ts"
 import { runInitWizard } from "@makina/core/initWizard.ts"
-import type { InitAsk, InitCheck, InitWizardContext } from "@makina/core/initWizardAsk.ts"
+import type { InitAsk, InitWizardContext } from "@makina/core/initWizardAsk.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { invokingLocation, showCancelledToast } from "./tuiCommand.ts"
 
@@ -76,7 +76,7 @@ function dialogAsk(context: TuiContext): InitAsk {
 /** What the wizard is told of the repository the session is in: its settings as defaults, and the check of the answers. */
 async function repositoryContext(
   context: TuiContext,
-  checked: { last?: InitCheck },
+  checked: WizardChecks,
 ): Promise<InitWizardContext> {
   const root = await tryRepositoryRoot(invokingLocation(context).directory)
   if (root === undefined) {
@@ -105,7 +105,7 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
   }
   let text = typed
   if (Object.keys(parsed.answers).length === 0) {
-    const checked: { last?: InitCheck } = {}
+    const checked: WizardChecks = {}
     let wizard: InitWizardContext = {}
     if (parsed.folder === "") {
       wizard = await repositoryContext(context, checked)

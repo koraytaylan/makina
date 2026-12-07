@@ -77,7 +77,7 @@ test(
     const cause = causeOf(report)
     expect(report).toBe(stoppedReportOf(cause))
     expect(cause).toBe(
-      `the pull request for ${DELIVERY_BRANCH} could not be opened on GitHub: GitHub refused GET /repos/${REPOSITORY}/pulls with 401: Requires authentication; check that the token the github.token_env setting names is valid and may open pull requests on the repository, then run the plan again`,
+      `the pull request for ${DELIVERY_BRANCH} could not be opened on GitHub: GitHub refused GET /repos/${REPOSITORY}/pulls with 401: Requires authentication; check that the token the [github] table gives is valid and may open pull requests on the repository, then run the plan again`,
     )
     expect(await stopState(fixture)).toEqual(stoppedWith(cause))
     expect(github.requests.filter((request) => request.method === "POST")).toEqual([])

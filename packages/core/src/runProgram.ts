@@ -7,8 +7,9 @@
  */
 
 import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process"
-import type { Readable } from "node:stream"
+import type { Readable, Writable } from "node:stream"
 import { errorMessage } from "./errorMessage.ts"
+import { noop } from "./noop.ts"
 import { signalProcessGroup } from "./processGroup.ts"
 
 /** What a program came to: its exit status and output, or why it gave no usable answer. */
@@ -28,6 +29,8 @@ interface ProgramOptions {
   readonly timeoutMs: number
   /** Bound on stdout and stderr together; a program that writes more is killed and fails. */
   readonly maxBytes: number
+  /** What the program reads on its standard input, which is closed after it; none, and the input is empty. */
+  readonly input?: string
 }
 
 /** The directory every program runs in, which always exists. */
@@ -53,14 +56,18 @@ function startProgram(
   executable: string,
   args: readonly string[],
   options: ProgramOptions,
-): ChildProcessByStdio<null, Readable, Readable> | ProgramRun {
+): ChildProcessByStdio<Writable, Readable, Readable> | ProgramRun {
   try {
-    return spawn(executable, [...args], {
+    const child = spawn(executable, [...args], {
       cwd: PROGRAM_DIRECTORY,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       env: { ...options.variables },
     })
+    // A program that ends before it reads its input leaves a broken pipe, which its exit status already tells.
+    child.stdin.on("error", noop)
+    child.stdin.end(options.input ?? "")
+    return child
   } catch (error) {
     return failed(`${executable} could not start: ${errorMessage(error)}`)
   }
@@ -88,7 +95,7 @@ function boundedOutput(maxBytes: number): {
 
 /** Settles `resolve` with what the started program comes to: its exit, its deadline or its overflow. */
 function settleProgram(
-  child: ChildProcessByStdio<null, Readable, Readable>,
+  child: ChildProcessByStdio<Writable, Readable, Readable>,
   executable: string,
   options: ProgramOptions,
   resolve: (run: ProgramRun) => void,

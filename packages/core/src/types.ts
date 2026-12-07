@@ -239,28 +239,34 @@ export type JiraDeployment = (typeof JIRA_DEPLOYMENTS)[number]
 export const GITHUB_API_VERSIONS = Object.freeze(["2022-11-28", "2026-03-10"] as const)
 export type GithubApiVersion = (typeof GITHUB_API_VERSIONS)[number]
 
-/** How makina reaches GitHub; the token is the value of the environment variable `tokenEnv` names. */
-export interface GithubSettings {
-  tokenEnv: string
+/**
+ * Where a service's token comes from: the value of the environment variable `tokenEnv` names, or the
+ * `tokenSource` the table says (the system keychain, and for GitHub the login of the `gh` command
+ * line); a table sets exactly one.
+ */
+export type ServiceToken<Source extends string = "keychain"> =
+  | { tokenEnv: string; tokenSource?: undefined }
+  | { tokenEnv?: undefined; tokenSource: Source }
+
+/** How makina reaches GitHub. */
+export type GithubSettings = ServiceToken<"gh" | "keychain"> & {
   apiUrl: string
   /** The REST API version every request asks for; absent, the one the server at `apiUrl` is known to serve. */
   apiVersion?: GithubApiVersion
   repository?: string
 }
 
-/** How makina reaches GitLab; the token is the value of the environment variable `tokenEnv` names. */
-export interface GitlabSettings {
-  tokenEnv: string
+/** How makina reaches GitLab. */
+export type GitlabSettings = ServiceToken & {
   apiUrl: string
   project?: string
 }
 
 /**
- * How makina reaches Azure DevOps with a personal access token: the value of the environment variable
- * `tokenEnv` names. Every location is optional here, because a remote on dev.azure.com names them.
+ * How makina reaches Azure DevOps with a personal access token. Every location is optional here,
+ * because a remote on dev.azure.com names them.
  */
-export interface AzureSettings {
-  tokenEnv: string
+export type AzureSettings = ServiceToken & {
   /** The collection's address: `https://dev.azure.com/<organization>`, or a server's `https://<host>/<path>/<collection>`. */
   apiUrl?: string
   project?: string
@@ -273,12 +279,11 @@ export interface AzureSettings {
   reviewers: string[]
 }
 
-/** How makina reaches Jira; the token is the value of the environment variable `tokenEnv` names. */
-export interface JiraSettings {
+/** How makina reaches Jira. */
+export type JiraSettings = ServiceToken & {
   site: string
   deployment: JiraDeployment
   emailEnv?: string
-  tokenEnv: string
 }
 
 /** The issues a GitHub, GitLab or Azure Boards source takes: every condition given must hold. */

@@ -71,6 +71,8 @@ const GITHUB_API_VERSION: GithubApiVersion = "2026-03-10"
 const ENTERPRISE_SERVER_API_VERSION: GithubApiVersion = "2022-11-28"
 /** The host of github.com's own API. */
 const PUBLIC_API_HOST = "api.github.com"
+/** The host a person signs in to for github.com, which is not the host its API is served from. */
+const PUBLIC_HOST = "github.com"
 /** The media type GitHub recommends in `Accept`. */
 const GITHUB_MEDIA_TYPE = "application/vnd.github+json"
 /** The user agent GitHub requires; generic, with no name or contact. */
@@ -282,6 +284,8 @@ export {
   githubNumber,
   malformedReply,
   optionalReplyString,
+  PUBLIC_API_HOST,
+  PUBLIC_HOST,
   replyInteger,
   replyRecord,
   replyString,

@@ -6,6 +6,11 @@ import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 /** A control character, a line break among them, which would corrupt a request header. */
 const CONTROL_CHARACTER = /\p{Cc}/u
 
+/** Whether `token` holds a control character, a line break among them, which a token never does. */
+export function holdsControlCharacter(token: string): boolean {
+  return CONTROL_CHARACTER.test(token)
+}
+
 /**
  * The value of the environment variable `variable`, which the setting `setting` names, trimmed of
  * surrounding whitespace. Refused when it is unset or empty, or holds a line break or other control
@@ -23,7 +28,7 @@ export function serviceToken(
       asRefusal(`${named} is not set; export it in the shell that starts the host, then try again`),
     )
   }
-  if (CONTROL_CHARACTER.test(token)) {
+  if (holdsControlCharacter(token)) {
     throw new Error(
       asRefusal(
         `${named} holds a line break or another control character; set it to the token alone, then try again`,

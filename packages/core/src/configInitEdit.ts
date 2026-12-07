@@ -18,6 +18,7 @@ import {
   deliversToAzure,
   type InitSettingsContext,
   KEPT_SERVICE_SETTINGS,
+  tokenEntry,
   withDelivery,
 } from "./configInitDelivery.ts"
 import { editedRoleModel } from "./configModelEdit.ts"
@@ -108,14 +109,14 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
   const tokenEnv = required(answers, "token-env", needing)
   if (source === "github") {
     return [
-      ["token_env", tokenEnv],
+      tokenEntry("github", tokenEnv),
       ["api_url", answers["api-url"]],
       ["repository", answers.repository],
     ]
   }
   if (source === "gitlab") {
     return [
-      ["token_env", tokenEnv],
+      tokenEntry("gitlab", tokenEnv),
       ["api_url", answers["api-url"]],
       ["project", answers.project],
     ]
@@ -127,7 +128,7 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
     ["site", required(answers, "site", needing)],
     ["deployment", answers.deployment],
     ["email_env", answers["email-env"]],
-    ["token_env", tokenEnv],
+    tokenEntry("jira", tokenEnv),
   ]
 }
 

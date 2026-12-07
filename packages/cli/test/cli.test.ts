@@ -56,6 +56,7 @@ async function context(
       find: (program) => Promise.resolve(FOUND_PROGRAMS[program]),
       manifest: await readCliManifest(),
       probes: UNUSED_PROBES,
+      auth: { secret: () => Promise.reject(new Error("no secret is asked here")), environment: {} },
     },
   }
 }

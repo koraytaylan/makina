@@ -20,6 +20,7 @@ import {
   pickValid,
   plain,
   type Session,
+  tokenSourceChoices,
   wholeNumber,
 } from "./initWizardAsk.ts"
 import { askAzureDelivery } from "./initWizardAzure.ts"
@@ -113,6 +114,7 @@ async function askDelivery(session: Session): Promise<boolean> {
         current: currentFor(session, "forge-token-env"),
       },
       TOKEN_SUGGESTIONS[forge],
+      tokenSourceChoices(forge),
     )
     if (token === undefined) {
       return false

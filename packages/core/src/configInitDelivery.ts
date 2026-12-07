@@ -6,7 +6,13 @@
 import { parse } from "smol-toml"
 import { ConfigEditError } from "./configEditValues.ts"
 import { replacedTableKeeping, type TableEntries } from "./configTableEdit.ts"
-import { answerFlag, type InitAnswerKey, type InitAnswers } from "./initAnswers.ts"
+import {
+  answerFlag,
+  GH_LOGIN_ANSWER,
+  type InitAnswerKey,
+  type InitAnswers,
+  KEYCHAIN_ANSWER,
+} from "./initAnswers.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
 /** The answers that fill the `[azure]` table beside its token: the collection, the project, the repository and who reviews. */
@@ -78,7 +84,7 @@ function azureEntries(answers: InitAnswers, tokenEnv: string): TableEntries {
     names = commaList(reviewers)
   }
   return [
-    ["token_env", tokenEnv],
+    tokenEntry("azure", tokenEnv),
     ["api_url", answers["api-url"]],
     ["project", answers.project],
     ["repository", answers.repository],
@@ -111,10 +117,18 @@ function draftSetting({ draft }: InitAnswers): boolean | undefined {
   return draft === "true"
 }
 
+/** The setting that gives a service's token: the keychain, or for GitHub the `gh` login, when the answer says so, else the variable it names. */
+function tokenEntry(service: ForgeKind | "jira", answer: string): [string, string] {
+  if (answer === KEYCHAIN_ANSWER || (service === "github" && answer === GH_LOGIN_ANSWER)) {
+    return ["token_source", answer]
+  }
+  return ["token_env", answer]
+}
+
 /** The settings of the table of the forge a request is delivered to, whose token the answers name. */
 function forgeEntries(forge: ForgeKind, tokenEnv: string, answers: InitAnswers): TableEntries {
   if (forge !== "azure") {
-    return [["token_env", tokenEnv]]
+    return [tokenEntry(forge, tokenEnv)]
   }
   const own: Partial<Record<InitAnswerKey, string>> = {}
   for (const key of azureDeliveryAnswers(answers.source ?? "plans")) {
@@ -201,5 +215,6 @@ export {
   commaList,
   deliversToAzure,
   KEPT_SERVICE_SETTINGS,
+  tokenEntry,
   withDelivery,
 }

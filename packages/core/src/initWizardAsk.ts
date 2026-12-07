@@ -5,7 +5,12 @@
  */
 import { environmentName, serviceUrl } from "./configTable.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
+import {
+  GH_LOGIN_ANSWER,
+  type InitAnswerKey,
+  type InitAnswers,
+  KEYCHAIN_ANSWER,
+} from "./initAnswers.ts"
 import { sectionOf } from "./initCurrent.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -205,18 +210,44 @@ function pickValid(
   })
 }
 
-/** A question whose answer is an environment variable's name. */
+/** The option that signs in with the `gh` login in place of a token variable. */
+const GH_LOGIN_CHOICE: Choice = {
+  label: "Sign in with the gh command line (no token variable)",
+  value: GH_LOGIN_ANSWER,
+}
+
+/** The option that keeps the token in the system keychain, asked for in the system's own hidden-input prompt at the check. */
+const KEYCHAIN_CHOICE: Choice = {
+  label: "Use the system keychain (asked for in a secure prompt)",
+  value: KEYCHAIN_ANSWER,
+}
+
+/** The options beside a variable's name for a service's token: GitHub also signs in with `gh`; each has the keychain. */
+function tokenSourceChoices(service: string): readonly Choice[] {
+  if (service === "github") {
+    return [GH_LOGIN_CHOICE, KEYCHAIN_CHOICE]
+  }
+  return [KEYCHAIN_CHOICE]
+}
+
+/**
+ * A question whose answer is an environment variable's name or, among `sources`, a place the token
+ * is read from instead; those options come last, so a variable stays the recommended answer.
+ */
 function askVariable(
   session: Session,
   prompt: { header: string; question: string; current?: string | undefined },
   suggestions: readonly string[],
+  sources: readonly Choice[] = [],
 ): Promise<string | undefined> {
   const { header, question, current } = prompt
-  return pickValid(
-    session,
-    { header, question, choices: suggestions.map(plain), current },
-    (value) => refusalOfSetting(() => environmentName(value, "the variable", "token")),
-  )
+  const choices = [...suggestions.map(plain), ...sources]
+  return pickValid(session, { header, question, choices, current }, (value) => {
+    if (sources.some((source) => source.value === value)) {
+      return
+    }
+    return refusalOfSetting(() => environmentName(value, "the variable", "token"))
+  })
 }
 
 /** The question of a typed text, with an example the person replaces under Other. */
@@ -263,4 +294,15 @@ function wholeNumber(value: string): string | undefined {
 }
 
 export type { Choice, InitAsk, InitCheck, InitWizardContext, Session }
-export { address, askText, askVariable, currentFor, notBlank, pick, pickValid, plain, wholeNumber }
+export {
+  address,
+  askText,
+  askVariable,
+  currentFor,
+  notBlank,
+  pick,
+  pickValid,
+  plain,
+  tokenSourceChoices,
+  wholeNumber,
+}

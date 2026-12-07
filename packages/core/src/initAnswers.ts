@@ -36,6 +36,15 @@ const INIT_ANSWER_KEYS = [
   "guide",
 ] as const
 
+/**
+ * What `--token-env` and `--forge-token-env` take for GitHub in place of a variable's name: the login of
+ * the `gh` command line is the token's source. It is no variable name, since those are upper case.
+ */
+const GH_LOGIN_ANSWER = "gh"
+
+/** What `--token-env` and `--forge-token-env` take, for any service, in place of a variable's name: the token is in the system keychain, stored with `makina auth login`. */
+const KEYCHAIN_ANSWER = "keychain"
+
 /** One setting `/makina-init` is told. */
 type InitAnswerKey = (typeof INIT_ANSWER_KEYS)[number]
 
@@ -174,4 +183,13 @@ function initFlags(answers: InitAnswers): string {
 }
 
 export type { InitAnswerKey, InitAnswers, InitArguments }
-export { answerFlag, INIT_ANSWER_KEYS, initFlags, parseInitArguments, SETUP_FLAG, SKIP_CHECK_FLAG }
+export {
+  answerFlag,
+  GH_LOGIN_ANSWER,
+  INIT_ANSWER_KEYS,
+  initFlags,
+  KEYCHAIN_ANSWER,
+  parseInitArguments,
+  SETUP_FLAG,
+  SKIP_CHECK_FLAG,
+}

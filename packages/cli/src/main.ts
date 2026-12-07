@@ -6,12 +6,14 @@
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
 import { errorMessage } from "@makina/core/errorMessage.ts"
+import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { type CliContext, type CliOutcome, FAILURE_EXIT_CODE, runCommandLine } from "./cli.ts"
 import { readCliManifest } from "./cliManifest.ts"
 import { defaultPaths, PACKAGE_ROOT } from "./deploy.ts"
 import { machineProbes } from "./doctor.ts"
 import { findProgram } from "./hosts.ts"
 import { isRelease, releaseSource } from "./releaseSource.ts"
+import { readSecret } from "./secretInput.ts"
 import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
 
 /** Asks `question` on the terminal and resolves to the line typed in answer. */
@@ -42,6 +44,10 @@ async function machineContext(): Promise<CliContext> {
     find: findProgram,
     manifest: await readCliManifest(),
     probes: machineProbes(),
+    auth: {
+      secret: (prompt) => readSecret(prompt, process.stdin, process.stderr),
+      environment: hostEnvironment(),
+    },
   }
 }
 

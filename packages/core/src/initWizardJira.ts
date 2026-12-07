@@ -8,6 +8,7 @@ import {
   notBlank,
   pick,
   type Session,
+  tokenSourceChoices,
 } from "./initWizardAsk.ts"
 import { TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
 
@@ -18,6 +19,21 @@ function currentDeployment(session: Session): string | undefined {
     return undefined
   }
   return current.deployment ?? "cloud"
+}
+
+/** The question of the Jira token's variable, or the keychain; false once dismissed. */
+async function askJiraToken(session: Session): Promise<boolean> {
+  const token = await askVariable(
+    session,
+    { header: "Token", question: tokenQuestion("jira"), current: currentFor(session, "token-env") },
+    TOKEN_SUGGESTIONS.jira,
+    tokenSourceChoices("jira"),
+  )
+  if (token === undefined) {
+    return false
+  }
+  session.draft["token-env"] = token
+  return true
 }
 
 /** The questions of a Jira source. */
@@ -64,15 +80,9 @@ async function askJira(session: Session): Promise<boolean> {
     }
     session.draft["email-env"] = email
   }
-  const token = await askVariable(
-    session,
-    { header: "Token", question: tokenQuestion("jira"), current: currentFor(session, "token-env") },
-    TOKEN_SUGGESTIONS.jira,
-  )
-  if (token === undefined) {
+  if (!(await askJiraToken(session))) {
     return false
   }
-  session.draft["token-env"] = token
   const query = await askText(
     session,
     {
