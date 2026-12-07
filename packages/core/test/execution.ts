@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { appendFile, chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
 import process from "node:process"
 import { buildDirectory, fixtureScratchRoot, removeBuildDirectory } from "../src/execution.ts"
@@ -15,6 +15,18 @@ const scratchLists: string[][] = []
 
 /** A path component naming Git metadata, which no gate ever runs inside. */
 const GIT_METADATA = ".git"
+/**
+ * The local settings of a fixture repository: a test identity and commit signing off, in Git's
+ * own configuration syntax, so the suite's thousands of fixtures start no `git config` each.
+ */
+const TEST_REPOSITORY_CONFIG = [
+  "[user]",
+  "\temail = test@example.invalid",
+  "\tname = test",
+  "[commit]",
+  "\tgpgsign = false",
+  "",
+].join("\n")
 /** Radix of file mode notation. */
 const OCTAL = 8
 /** Owner read and execute only: the directory's entries cannot be deleted. */
@@ -116,9 +128,7 @@ export async function unlockScratch(root: string): Promise<void> {
  */
 export async function initTestRepository(root: string, branch = "main"): Promise<void> {
   await gitOk(root, ["init", "-q", "-b", branch])
-  await gitOk(root, ["config", "user.email", "test@example.invalid"])
-  await gitOk(root, ["config", "user.name", "test"])
-  await gitOk(root, ["config", "commit.gpgsign", "false"])
+  await appendFile(join(root, GIT_METADATA, "config"), TEST_REPOSITORY_CONFIG)
 }
 
 /**

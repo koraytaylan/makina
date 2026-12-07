@@ -6,6 +6,8 @@ import {
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
   persistedProofDirectory,
+  proofKey,
+  storeProof,
 } from "../src/proofCache.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate } from "../src/types.ts"
@@ -16,52 +18,47 @@ import { checkoutFixture, execution, fixture } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
 
-/** The test fills the proof cache twice over real checkouts; bun's 5 s default fails it on a loaded host. */
-const PERSISTED_PROOF_TEST_TIMEOUT_MS = 30_000
-
 /** Filling the persisted bound writes over a thousand proofs. */
-const PERSISTED_BOUND_TEST_TIMEOUT_MS = 120_000
-test(
-  "a persisted proof survives losing the in-memory cache and a corrupt record is discarded",
-  () =>
-    withStateHome("makina-proof-state-", async () => {
-      const h = await checkoutFixture(scratch)
-      try {
-        await h.run()
-        const [record] = await readdir(persistedProofDirectory())
-        expect(record).toBeDefined()
-        const path = join(persistedProofDirectory(), String(record))
-        expect(JSON.parse(await readFile(path, "utf8")).result.passed).toBe(true)
-        // Overflowing the in-memory bound forgets this proof; the state home still holds it.
-        await forEachSequentially(
-          Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index),
-          (index) =>
-            verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
-              Promise.resolve(execution({ passed: true, output: "filler" })),
-            ),
-        )
-        expect((await h.run())[0]?.reused).toBe(true)
-        await writeFile(path, JSON.stringify({ key: "another key", result: { passed: true } }))
-        await forEachSequentially(await readdir(persistedProofDirectory()), async (proof) => {
-          if (proof !== record) {
-            await rm(join(persistedProofDirectory(), proof))
-          }
-        })
-        await forEachSequentially(
-          Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index + MAX_CACHED_PROOFS),
-          (index) =>
-            verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
-              Promise.resolve(execution({ passed: true, output: "filler" })),
-            ),
-        )
-        expect((await h.run())[0]?.reused).toBeUndefined()
-        expect(await h.count()).toBe(2)
-      } finally {
-        await h.cleanup()
-      }
-    }),
-  PERSISTED_PROOF_TEST_TIMEOUT_MS,
-)
+const PERSISTED_BOUND_TEST_TIMEOUT_MS = 30_000
+/** The gates the bound test proves through a real checkout, before fillers take the rest of the bound. */
+const PROVEN_GATES = 2
+
+/**
+ * Store `count` passing filler proofs under keys numbered from `first`, through the store every proven gate goes
+ * through, so they take their turn in the in-memory and persisted bounds without a checkout digest each.
+ */
+function storeFillers(first: number, count: number): Promise<void> {
+  return forEachSequentially(
+    Array.from({ length: count }, (_, index) => first + index),
+    (index) => storeProof(proofKey(`filler-${index}`, true), { passed: true, output: "filler" }),
+  )
+}
+
+test("a persisted proof survives losing the in-memory cache and a corrupt record is discarded", () =>
+  withStateHome("makina-proof-state-", async () => {
+    const h = await checkoutFixture(scratch)
+    try {
+      await h.run()
+      const [record] = await readdir(persistedProofDirectory())
+      expect(record).toBeDefined()
+      const path = join(persistedProofDirectory(), String(record))
+      expect(JSON.parse(await readFile(path, "utf8")).result.passed).toBe(true)
+      // Overflowing the in-memory bound forgets this proof; the state home still holds it.
+      await storeFillers(0, MAX_CACHED_PROOFS)
+      expect((await h.run())[0]?.reused).toBe(true)
+      await writeFile(path, JSON.stringify({ key: "another key", result: { passed: true } }))
+      await forEachSequentially(await readdir(persistedProofDirectory()), async (proof) => {
+        if (proof !== record) {
+          await rm(join(persistedProofDirectory(), proof))
+        }
+      })
+      await storeFillers(MAX_CACHED_PROOFS, MAX_CACHED_PROOFS)
+      expect((await h.run())[0]?.reused).toBeUndefined()
+      expect(await h.count()).toBe(2)
+    } finally {
+      await h.cleanup()
+    }
+  }))
 
 test(
   "persisted proofs are bounded, oldest first",
@@ -71,12 +68,13 @@ test(
       try {
         const gateFor = (index: number): Gate => ({ name: `bounded-${index}`, command: "true" })
         await forEachSequentially(
-          Array.from({ length: MAX_PERSISTED_PROOFS + 1 }, (_, index) => index),
+          Array.from({ length: PROVEN_GATES }, (_, index) => index),
           (index) =>
             verifiedGate(gateFor(index), h.root, () =>
               Promise.resolve(execution({ passed: true, output: `proof ${index}` })),
             ),
         )
+        await storeFillers(0, MAX_PERSISTED_PROOFS + 1 - PROVEN_GATES)
         expect((await readdir(persistedProofDirectory())).length).toBe(MAX_PERSISTED_PROOFS)
         // Neither is in the in-memory cache any more: only the oldest left the state home.
         expect((await reusableProof(gateFor(0), h.root)).proof).toBeUndefined()
