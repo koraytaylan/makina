@@ -84,12 +84,8 @@ async function repositoryRoot(cwd: string): Promise<string> {
  * naming the shared directory when no main working tree owns it.
  */
 async function owningCheckoutRoot(cwd: string): Promise<string> {
-  const result = await git(cwd, COMMON_DIR_QUERY)
-  if (result.code !== 0) {
-    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
-  }
-  const common = result.stdout.trim()
-  const owner = await mainWorktreeOf(cwd, common)
+  const { common, sharing } = await commonDirectoryRead(cwd)
+  const owner = await mainWorktreeOf(cwd, common, sharing)
   if (owner !== undefined) {
     return owner
   }
@@ -107,12 +103,8 @@ async function owningCheckoutRoot(cwd: string): Promise<string> {
 async function commonDirectoryAndOwner(
   cwd: string,
 ): Promise<{ readonly common: string; readonly owner: string }> {
-  const result = await git(cwd, COMMON_DIR_QUERY)
-  if (result.code !== 0) {
-    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
-  }
-  const common = result.stdout.trim()
-  const owner = await mainWorktreeOf(cwd, common)
+  const { common, sharing } = await commonDirectoryRead(cwd)
+  const owner = await mainWorktreeOf(cwd, common, sharing)
   if (owner === undefined) {
     throw unownedCommonDirectory(cwd, common)
   }
@@ -121,13 +113,16 @@ async function commonDirectoryAndOwner(
 
 /**
  * The main working tree that owns the shared Git directory `common`, resolved from `cwd` in order: `cwd` itself when
- * it is that tree; else the tree `core.worktree` records, whatever the Git directory is named (a separate Git
+ * it is that tree, as `shared` (from {@link commonDirectoryRead}) already names it; else the tree `core.worktree` records, whatever the Git directory is named (a separate Git
  * directory); else the parent of a common directory named `.git`, accepted only when that parent is a work tree
  * whose own Git directory is `common`. Undefined when no source names an owner; callers refuse.
  * @throws {Error} When `core.worktree` is recorded but names no work tree of `common`.
  */
-async function mainWorktreeOf(cwd: string, common: string): Promise<string | undefined> {
-  const shared = await mainWorkTreeSharing(cwd, common)
+async function mainWorktreeOf(
+  cwd: string,
+  common: string,
+  shared: string | undefined,
+): Promise<string | undefined> {
   if (shared !== undefined) {
     return shared
   }
@@ -163,6 +158,51 @@ async function mainWorkTreeSharing(cwd: string, common: string): Promise<string 
     return tryRepositoryRoot(cwd)
   }
   return undefined
+}
+
+/**
+ * The queries of {@link COMMON_DIR_QUERY} and {@link mainWorkTreeSharing} in one Git invocation: the shared Git
+ * directory, whether `cwd` is in a work tree, its own Git directory and its work tree, one per line.
+ */
+const CHECKOUT_IDENTITY_QUERY = [
+  "rev-parse",
+  "--path-format=absolute",
+  "--git-common-dir",
+  "--is-inside-work-tree",
+  "--absolute-git-dir",
+  "--show-toplevel",
+]
+
+/**
+ * The shared Git directory of the repository containing `cwd`, and the work tree `cwd` is when it is the main working
+ * tree sharing it, as {@link mainWorkTreeSharing} answers. One Git invocation answers both inside a work tree; anywhere
+ * else, where that invocation fails, the reads run apart, so a failure reports exactly what it did before.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics.
+ */
+async function commonDirectoryRead(
+  cwd: string,
+): Promise<{ common: string; sharing: string | undefined }> {
+  const identity = await git(cwd, CHECKOUT_IDENTITY_QUERY)
+  const [common = "", inside, gitDir, root = "", ...rest] = identity.stdout.trim().split("\n")
+  if (
+    identity.code === 0 &&
+    inside === "true" &&
+    rest.length === 0 &&
+    common !== "" &&
+    root !== ""
+  ) {
+    let sharing: string | undefined
+    if (gitDir === common) {
+      sharing = root
+    }
+    return { common, sharing }
+  }
+  const result = await git(cwd, COMMON_DIR_QUERY)
+  if (result.code !== 0) {
+    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  }
+  const shared = result.stdout.trim()
+  return { common: shared, sharing: await mainWorkTreeSharing(cwd, shared) }
 }
 
 /** The key Git reads for a separate Git directory's main working tree. */
