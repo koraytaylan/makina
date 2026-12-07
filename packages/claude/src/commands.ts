@@ -30,8 +30,6 @@ import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "@makina/core/excerpt.ts"
-import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
-import { initializeMakina } from "@makina/core/init.ts"
 import {
   journalEvent,
   journalFailure,
@@ -63,40 +61,14 @@ import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { runImplement, runPlan, runRepair, runWatch } from "./directCommands.ts"
+import { runInit } from "./initCommand.ts"
 import { runModRequest } from "./modRequests.ts"
 import { PANE_TITLE } from "./paneModel.ts"
 import { runRetryTask } from "./retryTaskCommand.ts"
-import { recordRunEvent } from "./runEvents.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
 type CommandRun = (args: string, context: CommandContext) => Promise<string>
-
-/** The folder argument as initializeMakina takes it: undefined when the person named none. */
-function folderOrUndefined(folder: string): string | undefined {
-  if (folder === "") {
-    return undefined
-  }
-  return folder
-}
-
-/**
- * Initializes this folder or the given path, and tells the person where to restart Claude Code when
- * the initialized folder is not the one this session already runs in.
- */
-async function runInit(args: string, context: CommandContext): Promise<string> {
-  const folder = args.trim()
-  recordRunEvent("Initializing makina: creating the plan scaffold and its initial commit.")
-  const { directory, report } = await initializeMakina(
-    context.projectDir,
-    folderOrUndefined(folder),
-    "direct",
-  )
-  if (directory === (await canonicalPath(context.projectDir))) {
-    return report
-  }
-  return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
-}
 
 /** The refusal text of /makina-stop when no run or plan approval is live to stop. */
 const NOTHING_LIVE_TEXT = `Nothing relevant is running; no ${PANE_TITLE} runs or plan approvals were stopped.`

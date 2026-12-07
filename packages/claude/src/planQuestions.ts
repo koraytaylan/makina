@@ -125,7 +125,7 @@ function planQuestionReply(args: string): string | undefined {
   const [, request, id, rest] = match
   if (request === PLAN_CANCEL_REQUEST && rest === undefined) {
     pendingQuestions(id).settle(undefined)
-    return "The planning questions were dismissed; no planning branch is created."
+    return "The questions were dismissed; nothing was started or changed."
   }
   if (request !== PLAN_ANSWER_REQUEST || rest === undefined) {
     return undefined

@@ -1,14 +1,21 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
-import { configuredBaseBranch, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
-import { editedConfig } from "./configEdit.ts"
-import { BASE_BRANCH_KEY } from "./externalKeys.ts"
+import { configuredBaseBranch, readFactoryConfigText } from "./config.ts"
+import { editedInitSettings } from "./configInitEdit.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { git, gitOk } from "./git.ts"
 import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitRepository.ts"
 import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
 import { hostRefusal } from "./hostSupport.ts"
+import type { InitAnswers } from "./initAnswers.ts"
+import {
+  answersFor,
+  type InitOptions,
+  PLAN_GUIDE_FILE,
+  remoteForgeOf,
+  saveSettings,
+} from "./initSettings.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
@@ -16,8 +23,6 @@ import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
 const SCAFFOLD_COMMIT_SUBJECT = "chore(makina): initialize plan scaffold"
-/** Authoring guide scaffolded inside the plan records directory. */
-const PLAN_GUIDE_FILE = "README.md"
 
 /** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
 function expandInitializationPath(path: string): string {
@@ -38,19 +43,53 @@ async function initializeMakina(
   directory: string,
   folder: string | undefined,
   toolCalling: ToolCalling,
+  options: InitOptions = {},
 ): Promise<{ directory: string; report: string }> {
   const { root, isRoot } = await initializationDirectory(directory, folder ?? "")
+  // Refusals that need no answer come before the first question.
+  let existing: Awaited<ReturnType<typeof baseBranchOf>> | undefined
+  if (isRoot) {
+    existing = await baseBranchOf(root)
+  }
+  // A folder that is not yet a repository root has no remote of its own: an enclosing one is not read.
+  let remoteForge: "github" | "gitlab" | undefined
+  if (isRoot) {
+    remoteForge = await remoteForgeOf(root)
+  }
+  const answers = await answersFor(root, remoteForge, options)
+  // The answers are proven against the settings the folder has before anything is created.
+  editedInitSettings(await readFactoryConfigText(root), answers, { remoteForge })
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) {
     await gitOk(root, ["init", "-q"])
   }
-  const { branch, savedSettings } = await baseBranchOf(root)
+  const { branch, saveBranch } = existing ?? (await baseBranchOf(root))
   if ((await resolveRevision(root, "HEAD")) === undefined) {
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
   }
+  await ensureDirectory(join(root, MAKINA_DIR))
+  const scaffold = await commitPlanScaffold(root, toolCalling, answers)
+  const settings = await saveSettings(root, { branch, saveBranch }, answers, remoteForge)
+  return {
+    directory: root,
+    report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${settings}`,
+  }
+}
+
+/**
+ * Creates and commits the plan guide and the ignore rules, or nothing when the work does not come
+ * from plans in the repository or the person declined the guide: then the settings are all there is.
+ */
+async function commitPlanScaffold(
+  root: string,
+  toolCalling: ToolCalling,
+  answers: InitAnswers,
+): Promise<{ created: string; committed: (branch: string) => string }> {
+  if ((answers.source ?? "plans") !== "plans" || answers.guide === "no") {
+    return { created: "no plan guide added", committed: () => "; nothing committed" }
+  }
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
-  await ensureDirectory(join(root, MAKINA_DIR))
   // The guide names the tool-calling form of the host that ran /makina-init.
   const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), planGuide(toolCalling))
   const ignore = await createFile(
@@ -59,44 +98,27 @@ async function initializeMakina(
   )
   const guidePath = `${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`
   const ignorePath = `${MAKINA_DIR}/.gitignore`
-  let choice: string[]
-  if (guide === "created") {
-    choice = [guidePath]
-  } else {
-    choice = []
-  }
-  let choice2: string[]
-  if (ignore === "created") {
-    choice2 = [ignorePath]
-  } else {
-    choice2 = []
-  }
-  const paths = [...choice, ...choice2]
+  const states = [guide, ignore]
+  const paths = [guidePath, ignorePath].filter((_path, index) => states[index] === "created")
   await commitScaffold(root, paths)
-  let saved = ""
-  if (savedSettings !== undefined) {
-    await writeFactoryConfigText(root, savedSettings)
-    saved = ` Base branch ${branch} saved as base_branch in ${LOCAL_FACTORY_SETTINGS}.`
-  }
-  let committed: string
-  if (paths.length > 0) {
-    committed = `committed ${paths.join(" and ")} on ${branch} as "${SCAFFOLD_COMMIT_SUBJECT}"`
-  } else {
-    committed = "nothing new to commit"
-  }
   return {
-    directory: root,
-    report: `Makina initialized in ${root}; ${guidePath} ${guide}, ${ignorePath} ${ignore}; ${committed}.${saved}`,
+    created: `${guidePath} ${guide}, ${ignorePath} ${ignore}`,
+    committed: (branch) => {
+      if (paths.length === 0) {
+        return "; nothing new to commit"
+      }
+      return `; committed ${paths.join(" and ")} on ${branch} as "${SCAFFOLD_COMMIT_SUBJECT}"`
+    },
   }
 }
 
 /**
  * The branch the scaffold is committed on, which is the repository's base branch: the one its settings name, else the
- * one it is on, whatever that is called. A branch other than the default is returned with the settings text that
- * names it, to be saved once the scaffold is committed, so every later command works on the same branch.
+ * one it is on, whatever that is called. Whether it must be saved as the settings' base branch is returned too, so
+ * every later command works on the same branch.
  * @throws {Error} When HEAD is detached, or the settings name another branch than the checked-out one.
  */
-async function baseBranchOf(root: string): Promise<{ branch: string; savedSettings?: string }> {
+async function baseBranchOf(root: string): Promise<{ branch: string; saveBranch: boolean }> {
   const current = await currentBranch(root)
   if (current === "") {
     throw new Error("refused: check out the branch to initialize on; HEAD is detached")
@@ -108,13 +130,9 @@ async function baseBranchOf(root: string): Promise<{ branch: string; savedSettin
         `refused: switch to ${configured}, the base_branch in ${LOCAL_FACTORY_SETTINGS}, before initializing an existing repository`,
       )
     }
-    return { branch: current }
+    return { branch: current, saveBranch: false }
   }
-  if (current === DEFAULT_BASE_BRANCH) {
-    return { branch: current }
-  }
-  const edited = editedConfig(await readFactoryConfigText(root), { [BASE_BRANCH_KEY]: current })
-  return { branch: current, savedSettings: edited.text }
+  return { branch: current, saveBranch: current !== DEFAULT_BASE_BRANCH }
 }
 
 /**

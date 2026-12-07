@@ -150,3 +150,34 @@ test("an unreadable existing config is refused as tool content, never read as de
   }
   expect(await readFile(join(root, ".makina/factory.toml/keep"), "utf8")).toBe("user data")
 })
+
+test("init command takes the answers the TUI wizard sends as flags and commits nothing for a tracker", async () => {
+  const { command, notices, dispose } = await initCommandFixture()
+  try {
+    const flags = [
+      "--source jira",
+      "--approve manual",
+      '--site "https://example.atlassian.net"',
+      '--email-env "JIRA_EMAIL"',
+      '--token-env "JIRA_TOKEN"',
+      '--jql "project = ABC"',
+    ].join(" ")
+    await command.execute({
+      [SESSION_ID_FIELD]: "test",
+      prompt: { text: `/${INIT_COMMAND_TEXT.name} tracker project ${flags}` },
+      delivery: "steer",
+    } as never)
+    expect(described(notices).join("\n")).toContain("nothing committed")
+    expect(await readFile(join(root, "tracker project/.makina/factory.toml"), "utf8")).toContain(
+      "example.atlassian.net",
+    )
+    await command.execute({
+      [SESSION_ID_FIELD]: "test",
+      prompt: { text: `/${INIT_COMMAND_TEXT.name} --sauce jira` },
+      delivery: "steer",
+    } as never)
+    expect(described(notices).at(-1)).toContain("unknown flag --sauce")
+  } finally {
+    await dispose()
+  }
+})

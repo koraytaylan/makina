@@ -15,10 +15,12 @@ export interface MakinaCommandSpec {
   title: string
   /** Slash-completion name, without the leading slash. */
   slash: string
+  /** Whether the slash command keeps what is typed after its name and passes it to `run`. */
+  arguments?: boolean
   /** Toast title shown when `run` rejects. */
   failureTitle: string
   /** The command body; its rejection is reported, never left unhandled. */
-  run: (context: TuiContext) => Promise<void>
+  run: (context: TuiContext, input?: string) => Promise<void>
 }
 
 /**
@@ -32,10 +34,10 @@ export function makinaCommand(context: TuiContext, spec: MakinaCommandSpec): Key
     title: spec.title,
     group: "Makina",
     palette: true,
-    slash: { name: spec.slash },
-    run: () => {
+    slash: { name: spec.slash, ...(spec.arguments && { arguments: true as const }) },
+    run: (input) => {
       ignoreRejection(
-        spec.run(context).catch((error: unknown) => {
+        spec.run(context, input).catch((error: unknown) => {
           context.ui.toast.show({
             title: spec.failureTitle,
             message: errorMessage(error),

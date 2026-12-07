@@ -7,6 +7,7 @@ import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
   LAND_STRATEGY_CONFIG_KEY,
 } from "@makina/core/commandText.ts"
 import {
@@ -29,6 +30,7 @@ import {
 } from "./tuiCommand.ts"
 import { registerMakinaDashboard } from "./tuiDashboardRegister.tsx"
 import { registerHostNotices } from "./tuiHostNotice.ts"
+import { runInit } from "./tuiInit.ts"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerRunSidebar } from "./tuiSidebarRun.tsx"
@@ -238,6 +240,14 @@ export function setupTui(context: TuiContext): () => void {
   const unregisterSidebar = registerRunSidebar(context)
   const unregisterNotices = registerHostNotices(context)
   registerMakinaCommands(context, [
+    {
+      id: "makina.init",
+      title: "Set up makina in this repository",
+      slash: INIT_COMMAND_TEXT.name,
+      arguments: true,
+      failureTitle: "Makina init failed",
+      run: runInit,
+    },
     {
       id: "makina.config",
       title: "Makina factory settings",

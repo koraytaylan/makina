@@ -14,6 +14,7 @@ import {
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { initializeMakina } from "./init.ts"
+import { parseInitArguments } from "./initAnswers.ts"
 import {
   commandArgument,
   implementCommandPrefixPattern,
@@ -69,18 +70,23 @@ function initCommandDefinition(
   return {
     ...INIT_COMMAND_TEXT,
     execute: async (input) => {
-      const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
       let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
         if (!moveSession) {
           throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
         }
-        await notify.notice("Makina initialization: creating the plan scaffold and committing it.")
+        const { folder, answers, setup } = parseInitArguments(
+          commandArgument(input.prompt.text, initCommandPrefixPattern),
+        )
+        await notify.notice("Makina initialization: setting up this folder.")
+        // This host asks its questions in the TUI, which sends their answers as these flags: with none,
+        // the defaults apply, and nothing here ever waits for a dialog.
         initialized = await initializeMakina(
           await sessionLocation(api, input.sessionID),
-          folder,
+          folder || undefined,
           toolCalling,
+          { answers, setup },
         )
       } catch (error) {
         await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)
