@@ -496,6 +496,38 @@ selected is that parent's part, never an item beside it.
   closed; a refused close stops there and is tried again. A sub-issue attached
   after the item was taken is not in the record and stays open.
 
+### One item, end to end
+
+When the settings name a tracker, `/makina-implement <item>` is the end-to-end
+run of that tracker item (`packages/core/src/itemImplement.ts`): a number, a
+`#number` or a ticket key such as `ABC-123` is an item, and a plan path or slug
+is still a plan. A tracker source makes a number an item and never a plan
+number; with `source.kind = "plans"` nothing changes. The run is the watch
+scoped to one item (`IntakeInputs.only`, `WatchSession.item`, the record's
+`item`), so everything above holds for it: the item is taken, planned with its
+open sub-issues, approved as `source.approve` says, its plans run in dependency
+order and delivered as `[delivery]` says, and the item and its sub-issues are
+closed when its plans are complete.
+
+- **Start.** The start is refused, starting nothing, when the item is not an
+  open item the source selects and no earlier run took it (the refusal names the
+  selection in force), when an earlier run already closed it, and while a watch
+  or auto mode runs for the repository, since both would start the same plans.
+- **Scope.** The run takes, continues and closes only its item, and starts only
+  the plans its intake record names; another item's plans, and plans written
+  by hand, are left alone.
+- **End.** It ends, as one notice, when the item is closed, blocked (with its
+  cause), planned and waiting for `/makina-approve` (run the command again once
+  approved), or left with plans none of which can start (a failed plan, a
+  dependency that is not complete); it never polls for a tracker's new items.
+  While a request is in review or a run is under way it waits like the watch.
+- **Stop and reload.** `/makina-stop` or `/makina-watch stop` ends it, and a
+  plugin reload resumes it scoped, from its watch record's `item`. It shares the
+  watch's lock, so `/makina-watch status` names it as `Makina implementation of
+  #<item>`.
+- **Run it again** to carry on from wherever it ended: the intake record and the
+  plans' own checkpoints hold the state.
+
 ## Continuous mode
 
 `/makina-watch` starts it, `/makina-watch stop` ends it, and

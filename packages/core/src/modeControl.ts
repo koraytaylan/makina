@@ -71,9 +71,12 @@ interface WatchRecord {
   sessionId: string
   /** When it was started, in milliseconds since the epoch. */
   startedAt: number
+  /** The key of the one tracker item this watch implements end to end, then ends; absent for the watch of every item. */
+  item?: string
 }
 
 const WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = ["root", "sessionId", "startedAt"]
+const SCOPED_WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = [...WATCH_RECORD_KEYS, "item"]
 
 type ModeOptions = Pick<ControlOptions, "pollIntervalMs" | "onCleanupFailure">
 
@@ -169,8 +172,16 @@ function watchRecordIssue(value: unknown): string | undefined {
   if (value === undefined) {
     return "it is not JSON"
   }
-  if (!(isPlainRecord(value) && hasExactKeys(value, WATCH_RECORD_KEYS))) {
-    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}`
+  if (
+    !(
+      isPlainRecord(value) &&
+      (hasExactKeys(value, WATCH_RECORD_KEYS) || hasExactKeys(value, SCOPED_WATCH_RECORD_KEYS))
+    )
+  ) {
+    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}, and may hold item`
+  }
+  if (Object.hasOwn(value, "item") && (typeof value.item !== "string" || value.item === "")) {
+    return "item must be a non-empty string"
   }
   if (typeof value.root !== "string" || value.root === "") {
     return "root must be a non-empty string"

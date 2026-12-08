@@ -3,7 +3,7 @@
  * is nothing to do. Intake gets the watch's control signal, so a stop interrupts the planning of an
  * item at once and leaves the item for the next watch.
  */
-import { APPROVE_COMMAND_NAME } from "./commandText.ts"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
@@ -19,6 +19,8 @@ import type { WorkSource } from "./workSource.ts"
  */
 type PassStep =
   | { readonly kind: "next" }
+  | { readonly kind: "ended"; readonly notice: string }
+  | { readonly kind: "ended"; readonly notice: string }
   | { readonly kind: "wait"; readonly reason: string; readonly keyed?: string }
   | { readonly kind: "halted"; readonly slug: string }
 
@@ -35,6 +37,47 @@ type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed"
 
 /** A step of intake that waits: for an item's plans to complete, or for a person's approval. */
 type WaitingStep = Extract<IntakeStep, { kind: "in-progress" | "awaiting-approval" }>
+
+/** The cause an approval in code was refused for, as a sentence ending a notice; nothing when there was none. */
+function refusalSuffix(cause: string | undefined): string {
+  if (cause === undefined) {
+    return ""
+  }
+  return ` Approval in code was refused: ${cause}.`
+}
+
+/** How a run scoped to one item ends, from the step that found nothing more for it to do; undefined while it goes on. */
+function itemEnding(step: IntakeStep, name: string, key: string): PassStep | undefined {
+  switch (step.kind) {
+    case "idle":
+      return {
+        kind: "ended",
+        notice: `${name} found nothing to do: item ${key} is not an open item the settings select, or it is blocked until its text changes.`,
+      }
+    case "closed":
+      return {
+        kind: "ended",
+        notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.`,
+      }
+    case "blocked":
+      return { kind: "ended", notice: `${name} stopped: it is blocked: ${step.cause}.` }
+    case "awaiting-approval":
+      return {
+        kind: "ended",
+        notice: `${name} planned it and waits for a person: approve ${step.branch} with /${APPROVE_COMMAND_NAME}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
+      }
+    case "in-progress":
+      if (step.cause !== undefined) {
+        return undefined
+      }
+      return {
+        kind: "ended",
+        notice: `${name} ended with work left: its plans (${step.plans.join(", ")}) are not all complete, and none can start now. Repair or resume what failed, then run /${IMPLEMENT_COMMAND_NAME} ${key} again.`,
+      }
+    default:
+      return undefined
+  }
+}
 
 /** What one intake step that changed something did, in words that name its item as `name`. */
 function intakeDid(step: ChangingStep, name: string): string {
@@ -67,6 +110,12 @@ function intakeWait(step: WaitingStep, name: string): string {
  * for a person, and with its key alone for a status a model reads.
  */
 function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep): PassStep {
+  if (watch.item !== undefined) {
+    const ended = itemEnding(step, watch.name, watch.item)
+    if (ended !== undefined) {
+      return ended
+    }
+  }
   if (step.kind === "idle") {
     return waitFor(`nothing to do: no plan is waiting and ${source.name} has no new item`)
   }
@@ -123,6 +172,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
       log,
       notice: (text) => say(watch, text),
       signal: control.signal,
+      ...(watch.item !== undefined && { only: watch.item }),
     })
     return intakeOutcome(watch, source, step)
   } catch (error) {

@@ -1,0 +1,122 @@
+/** `/makina-implement <item>` with a tracker as the source: which arguments name an item, and what refuses its start. */
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
+import { itemDigest } from "../src/intakeText.ts"
+import { itemKeyOf, startItemIfNamed } from "../src/itemImplement.ts"
+import { PluginLifetime } from "../src/pluginLifetime.ts"
+import type { WatchWorkflows } from "../src/watch.ts"
+import { withEnv } from "./env.ts"
+import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
+import { admittedIssue, intakeConfig, intakeHarness, LABEL, TOKEN } from "./intakeFixture.ts"
+import { registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
+
+registerPlanningBranchFixtures()
+
+const GITHUB = { repository: "acme/widgets", token: TOKEN }
+/** The variable the settings of `intakeConfig` name for the token. */
+const TOKEN_VARIABLE = "INTAKE_TOKEN"
+
+const trackerConfig = (github: FakeGithub) => intakeConfig(github, "automatic")
+
+/** The pieces of a plugin instance a refused start reads: its lifetime. */
+function workflows(): WatchWorkflows {
+  return { lifetime: new PluginLifetime(), log: () => undefined } as unknown as WatchWorkflows
+}
+
+/** Write the tracker settings into the harness checkout. */
+async function writeSettings(root: string, github: FakeGithub, extra: string[] = []) {
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(
+    join(root, ".makina/factory.toml"),
+    [
+      'base_branch = "main"',
+      "[github]",
+      `token_env = "${TOKEN_VARIABLE}"`,
+      `api_url = "${github.url}"`,
+      'repository = "acme/widgets"',
+      "[source]",
+      'kind = "github"',
+      'approve = "automatic"',
+      `labels = ["${LABEL}"]`,
+      ...extra,
+      "",
+    ].join("\n"),
+  )
+}
+
+test("with a tracker as the source a number, a #number and a ticket key name an item, and a slug or path names a plan", () =>
+  withFakeGithub(GITHUB, (github) => {
+    const config = trackerConfig(github)
+    expect(itemKeyOf(config, "335")).toBe("335")
+    expect(itemKeyOf(config, " #335 ")).toBe("335")
+    expect(itemKeyOf(config, "ABC-123")).toBe("ABC-123")
+    expect(itemKeyOf(config, "0001-add-math")).toBeUndefined()
+    expect(itemKeyOf(config, "docs/plans/0001-add-math")).toBeUndefined()
+    expect(itemKeyOf(config, "")).toBeUndefined()
+    return Promise.resolve()
+  }))
+
+test("with the plan records as the source every argument names a plan", async () => {
+  const { parseFactoryConfig } = await import("../src/config.ts")
+  const config = parseFactoryConfig("")
+  expect(itemKeyOf(config, "335")).toBeUndefined()
+})
+
+test("an argument that names a plan is left to the plan start", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const harness = await intakeHarness(github)
+    await writeSettings(harness.root, github)
+    expect(
+      await startItemIfNamed(workflows(), {
+        sessionId: "s",
+        root: harness.root,
+        argument: "0001-add-math",
+      }),
+    ).toBeUndefined()
+  }))
+
+test("an item the settings do not select is refused with the selection in force and starts nothing", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const unlabelled = github.addIssue({ title: "Unlabelled", body: "x", labels: [] })
+    const harness = await intakeHarness(github)
+    await writeSettings(harness.root, github)
+    const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+      startItemIfNamed(workflows(), {
+        sessionId: "s",
+        root: harness.root,
+        argument: String(unlabelled),
+      }),
+    )
+    expect(result).toMatchObject({ failed: true })
+    expect(result?.content).toContain(`${unlabelled} is not an open item of GitHub`)
+    expect(result?.content).toContain(LABEL)
+  }))
+
+test("an item that an earlier run closed is refused as complete", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Done already")
+    const harness = await intakeHarness(github)
+    await writeSettings(harness.root, github)
+    await saveIntakeRecord(harness.root, {
+      source: "github",
+      key: String(issue),
+      url: `${github.url}/acme/widgets/issues/${issue}`,
+      title: "Done already",
+      digest: itemDigest({ title: "Done already", body: "Add it." }),
+      state: "done",
+      attempts: 1,
+      branch: "plans/done",
+      plans: ["0001-done"],
+    })
+    const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+      startItemIfNamed(workflows(), {
+        sessionId: "s",
+        root: harness.root,
+        argument: String(issue),
+      }),
+    )
+    expect(result).toMatchObject({ failed: true })
+    expect(result?.content).toContain("already complete and closed")
+  }))

@@ -52,12 +52,16 @@ function journaledCommands(journal: Journal, commands: readonly MakinaCommand[])
 /** The direct workflows, each start recorded; the planning phase is only read, many times over, and is not. */
 function journaledWorkflows(journal: Journal, direct: DirectWorkflows): DirectWorkflows {
   const recorded =
-    <Request>(name: string, start: (request: Request) => Promise<MakinaToolResult>) =>
+    <Request, Result = MakinaToolResult>(
+      name: string,
+      start: (request: Request) => Promise<Result>,
+    ) =>
     (request: Request) =>
       journaledCall(journal, { kind: "workflow", name, request }, () => start(request))
   return {
     startImplementation: recorded("implementation", direct.startImplementation),
     startAutoImplementation: recorded("auto implementation", direct.startAutoImplementation),
+    startItemImplementation: recorded("item implementation", direct.startItemImplementation),
     startRepair: recorded("repair", direct.startRepair),
     requestRestatement: recorded("restatement", direct.requestRestatement),
     startRestatedPlanning: recorded("planning", direct.startRestatedPlanning),

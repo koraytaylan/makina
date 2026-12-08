@@ -38,7 +38,10 @@ afterEach(() => {
 })
 
 /** Binds recording direct workflows that answer every start with `result`; returns the starts they saw. */
-function bindRecording(result: MakinaToolResult = { content: "started" }): unknown[] {
+function bindRecording(
+  result: MakinaToolResult = { content: "started" },
+  item?: MakinaToolResult,
+): unknown[] {
   const starts: unknown[] = []
   const record = (kind: string) => (start: object) => {
     starts.push({ kind, ...start })
@@ -49,6 +52,12 @@ function bindRecording(result: MakinaToolResult = { content: "started" }): unkno
     startRestatedPlanning: record("plan"),
     startImplementation: record("implement"),
     startAutoImplementation: record("auto"),
+    startItemImplementation: (start) => {
+      if (item !== undefined) {
+        starts.push({ kind: "item", ...start })
+      }
+      return Promise.resolve(item)
+    },
     startRepair: record("repair"),
     watch: record("watch"),
     planningStatus: () => undefined,
@@ -100,6 +109,31 @@ test("an admitted implementation or repair answers one short line instead of the
   expect(await run(root, REPAIR_COMMAND_NAME, "")).toEqual({
     ok: true,
     text: "Repairing every plan with an unfinished run; its verified outcome arrives as a summary.",
+  })
+})
+
+test("an argument the tracker source names as an item starts that item's run, and no plan is looked up", async () => {
+  const root = await scratch()
+  const starts = bindRecording(
+    { content: "plan start" },
+    { content: "Makina implementation of #335 started: ...", started: true },
+  )
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, " 335 ")).toEqual({
+    ok: true,
+    text: "Makina implementation of #335 started: ...",
+  })
+  expect(starts).toEqual([{ kind: "item", sessionId: SESSION, root, argument: "335" }])
+})
+
+test("a refused item start keeps its refusal as the command's refusal", async () => {
+  const root = await scratch()
+  const refusal =
+    "Makina implementation refused: 335 is not an open item of GitHub that [source] selects"
+  bindRecording({ content: "plan start" }, { content: refusal, failed: true })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "335")).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: refusal,
   })
 })
 

@@ -87,6 +87,7 @@ test("the pane reply carries the asking session's planning phase and the newest 
       startRestatedPlanning: () => Promise.reject(new Error("unused")),
       startImplementation: () => Promise.reject(new Error("unused")),
       startAutoImplementation: () => Promise.reject(new Error("unused")),
+      startItemImplementation: () => Promise.resolve(undefined),
       startRepair: () => Promise.reject(new Error("unused")),
       watch: () => Promise.reject(new Error("unused")),
       planningStatus: (sessionId) => {

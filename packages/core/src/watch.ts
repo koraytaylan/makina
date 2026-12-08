@@ -20,6 +20,7 @@ import type { FactoryConfig } from "./types.ts"
 import type { PassStep } from "./watchIntake.ts"
 import { watchStep } from "./watchPass.ts"
 import {
+  runName,
   sayOnce,
   WAIT_SUBJECT,
   WATCH_NAME,
@@ -37,6 +38,8 @@ interface WatchStart {
   readonly sessionId: string
   readonly root: string
   readonly startedAt: number
+  /** The key of the one tracker item to implement end to end, then end; absent for the watch of every item. */
+  readonly item?: string
 }
 
 /**
@@ -45,6 +48,7 @@ interface WatchStart {
  */
 type WatchEnd =
   | { readonly kind: "stopped" }
+  | { readonly kind: "ended"; readonly notice: string }
   | { readonly kind: "unloaded" }
   | { readonly kind: "halted"; readonly slug: string }
   | { readonly kind: "failed"; readonly cause: string }
@@ -78,30 +82,38 @@ async function beginWatch(
   config: FactoryConfig,
 ): Promise<void> {
   const { log, lifetime } = host
+  const name = runName(start.item)
   const control = await startWatchControl(start.root, lifetime.signal, {
     pollIntervalMs: host.ports.controlPollMs,
-    onCleanupFailure: (step, error) =>
-      log(`${WATCH_NAME} could not ${step}: ${errorMessage(error)}`),
+    onCleanupFailure: (step, error) => log(`${name} could not ${step}: ${errorMessage(error)}`),
   })
   try {
     await writeWatchRecord(start.root, {
       root: start.root,
       sessionId: start.sessionId,
       startedAt: start.startedAt,
+      ...(start.item !== undefined && { item: start.item }),
     })
   } catch (error) {
     await control.dispose()
     throw error
   }
-  const activity = { sessionId: start.sessionId, startedAt: start.startedAt, now: "starting" }
+  const activity = {
+    sessionId: start.sessionId,
+    startedAt: start.startedAt,
+    now: "starting",
+    ...(start.item !== undefined && { item: start.item }),
+  }
   watchActivities().set(start.root, activity)
   const watch: WatchSession = {
     ...host,
     sessionId: start.sessionId,
     root: start.root,
+    name,
+    ...(start.item !== undefined && { item: start.item }),
     control,
     mode: {
-      name: WATCH_NAME,
+      name,
       root: start.root,
       log,
       notify: host.notify,
@@ -140,7 +152,7 @@ async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Pr
   watch.activity.now = reason
   watch.activity.keyedNow = { said: reason, keyed }
   const seconds = watch.config.watchPollSeconds
-  await sayOnce(watch, WAIT_SUBJECT, `${WATCH_NAME}: ${reason}; it looks again every ${seconds} s.`)
+  await sayOnce(watch, WAIT_SUBJECT, `${watch.name}: ${reason}; it looks again every ${seconds} s.`)
   await abortableDelay(watch.ports.pollMs(watch.config), watch.control.signal)
 }
 
@@ -151,7 +163,7 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
     return ended
   }
   const step: PassStep = await watchStep(watch)
-  if (step.kind === "halted") {
+  if (step.kind === "halted" || step.kind === "ended") {
     return step
   }
   if (step.kind === "wait") {
@@ -172,7 +184,7 @@ async function runWatch(watch: WatchSession): Promise<void> {
   } catch (error) {
     journalFailure("watch", error)
     end = { kind: "failed", cause: errorMessage(error) }
-    watch.log(`${WATCH_NAME} ended on an unexpected failure: ${end.cause}`)
+    watch.log(`${watch.name} ended on an unexpected failure: ${end.cause}`)
   }
   await finishWatch(watch, end)
 }
@@ -190,31 +202,43 @@ async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
   }
   if (end.kind !== "unloaded") {
     await removeWatchRecord(root).catch((error: unknown) =>
-      log(`${WATCH_NAME} could not remove its record: ${errorMessage(error)}`),
+      log(`${watch.name} could not remove its record: ${errorMessage(error)}`),
     )
   }
   await watch.control.dispose()
   await watch.notify
     .outcome(endNotice(watch, end))
     .catch((error: unknown) =>
-      log(`${WATCH_NAME} could not report its end: ${errorMessage(error)}`),
+      log(`${watch.name} could not report its end: ${errorMessage(error)}`),
     )
+}
+
+/** The command that starts a run again: `/makina-watch`, or `/makina-implement <item>` for a run scoped to one item. */
+function restartCommand(watch: WatchSession): string {
+  if (watch.item !== undefined) {
+    return `/${IMPLEMENT_COMMAND_NAME} ${watch.item}`
+  }
+  return `/${WATCH_COMMAND_TEXT.name}`
 }
 
 /** The one notice a watch ends with, naming what it was doing. */
 function endNotice(watch: WatchSession, end: WatchEnd): string {
   const doing = watch.activity.now
   const attempted = countOf(watch.attempted.size, "plan")
+  const { name } = watch
+  if (end.kind === "ended") {
+    return end.notice
+  }
   if (end.kind === "stopped") {
-    return `${WATCH_NAME} stopped after ${attempted} attempted; it will not resume. When stopped: ${doing}. /${WATCH_COMMAND_TEXT.name} starts it again.`
+    return `${name} stopped after ${attempted} attempted; it will not resume. When stopped: ${doing}. ${restartCommand(watch)} starts it again.`
   }
   if (end.kind === "unloaded") {
-    return `${WATCH_NAME} was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: ${doing}.`
+    return `${name} was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: ${doing}.`
   }
   if (end.kind === "failed") {
-    return `${WATCH_NAME} ended on an unexpected failure: ${end.cause}. It is off; /${WATCH_COMMAND_TEXT.name} starts it again. When it failed: ${doing}.`
+    return `${name} ended on an unexpected failure: ${end.cause}. It is off; ${restartCommand(watch)} starts it again. When it failed: ${doing}.`
   }
-  return `${WATCH_NAME} ended: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. Resolve the provider problem, then run /${WATCH_COMMAND_TEXT.name} or /${IMPLEMENT_COMMAND_NAME} again.`
+  return `${name} ended: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. Resolve the provider problem, then run ${restartCommand(watch)} or /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
 export type { WatchStart, WatchWorkflows }

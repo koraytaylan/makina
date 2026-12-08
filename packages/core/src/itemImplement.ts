@@ -1,0 +1,197 @@
+/**
+ * `/makina-implement <item>` when the settings name a tracker as the source of work: the number (or
+ * key) is a tracker item, not a plan, and the item is implemented end to end. makina plans it with
+ * its sub-items, approves the plans as the settings say, implements every plan in dependency order,
+ * delivers each as the settings say, and closes the item with its sub-items. It is the watch scoped to
+ * that one item, so it shares the watch's exclusivity, stop control and restart after a plugin
+ * reload, and ends once the item is complete, blocked, waiting for a person, or left with work no
+ * plan can start; running the command again carries on from there.
+ */
+
+import { IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
+import { loadFactoryConfig } from "./config.ts"
+import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { listIntakeRecords } from "./intakeRecord.ts"
+import { liveModes } from "./modeControl.ts"
+import { decimalArgumentPattern } from "./patterns.ts"
+import type { MakinaToolResult } from "./pluginContract.ts"
+import { workSourceOf } from "./services.ts"
+import { notifier } from "./sessionActivity.ts"
+import { sourceSelection } from "./sourceSelection.ts"
+import type { FactoryConfig } from "./types.ts"
+import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
+import { itemRunName } from "./watchSession.ts"
+
+/** A ticket key such as `ABC-123`. */
+const TICKET_KEY = /^[A-Z][A-Z0-9_]*-\d+$/u
+/** An issue number written with the `#` a tracker shows it with. */
+const HASHED_NUMBER = /^#(?<number>\d+)$/u
+
+/** One `/makina-implement <item>`: the conversation, its checkout and the key or number it was given. */
+interface ItemRequest {
+  readonly sessionId: string
+  readonly root: string
+  readonly item: string
+}
+
+/**
+ * The tracker item key `argument` names, or undefined when it names a plan. With no tracker in the
+ * settings (the plan records are the source of work) every argument is a plan; with one, a number, a
+ * `#number` or a ticket key is an item, and a path or a slug is still a plan.
+ */
+function itemKeyOf(config: FactoryConfig, argument: string): string | undefined {
+  if (config.source === undefined) {
+    return undefined
+  }
+  const word = argument.trim()
+  const hashed = HASHED_NUMBER.exec(word)?.groups?.number
+  if (hashed !== undefined) {
+    return hashed
+  }
+  if (decimalArgumentPattern.test(word) || TICKET_KEY.test(word)) {
+    return word
+  }
+  return undefined
+}
+
+/**
+ * The tracker item key `argument` names in `root`'s settings, or undefined when it names a plan or
+ * the settings cannot be read, in which case the plan path refuses with the settings' own cause.
+ */
+async function itemKeyAt(root: string, argument: string): Promise<string | undefined> {
+  try {
+    return itemKeyOf(await loadFactoryConfig(root), argument)
+  } catch {
+    return undefined
+  }
+}
+
+function refused(reason: string): MakinaToolResult {
+  return { content: `Makina implementation refused: ${reason}`, failed: true }
+}
+
+/** Why the item cannot be started, or undefined when it can: it is selected open, or an earlier run took it. */
+async function unstartable(
+  workflows: WatchWorkflows,
+  request: ItemRequest,
+  config: FactoryConfig,
+): Promise<string | undefined> {
+  const { root, item } = request
+  const { source } = config
+  if (source === undefined) {
+    return "factory.toml sets no tracker as the source of work"
+  }
+  const record = (await listIntakeRecords(root, source.kind)).find(
+    (candidate) => candidate.key === item,
+  )
+  if (record?.state === "done") {
+    return `item ${item} is already complete and closed`
+  }
+  if (record !== undefined) {
+    return undefined
+  }
+  const tracker = await workSourceOf({ root, config })
+  const items = (await tracker?.items(workflows.lifetime.signal)) ?? []
+  if (items.some((candidate) => candidate.key === item)) {
+    return undefined
+  }
+  return `${item} is not an open item of ${tracker?.name ?? source.kind} that [source] selects (${sourceSelection(config)}); it must be open and meet those conditions, so that what its author wrote can be trusted as work`
+}
+
+/** A live mode as a refusal names it. */
+function modeDescription(kind: "auto" | "watch"): string {
+  if (kind === "watch") {
+    return "a watch"
+  }
+  return "auto mode"
+}
+
+/** The refusal of a start while another mode of the repository runs, or undefined when none does. */
+async function modeRefusal(root: string): Promise<string | undefined> {
+  const live = await liveModes(root)
+  if (live.length === 0) {
+    return undefined
+  }
+  const kinds = live.map((mode) => modeDescription(mode.kind))
+  return `${kinds.join(" and ")} already runs for this repository and would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run the command again`
+}
+
+/** How the plans of an item are approved, as the start line says it. */
+function approvalText(config: FactoryConfig): string {
+  if (config.source?.approve === "automatic") {
+    return "approves the plans in code"
+  }
+  return "waits for your /makina-approve of the plans"
+}
+
+/** How each finished plan leaves the machine, as the start line says it. */
+function deliveryText(config: FactoryConfig): string {
+  if (config.delivery === undefined) {
+    return `lands each finished plan on ${config.baseBranch}`
+  }
+  return `delivers each finished plan as a request on "${config.delivery.remote}" and follows it to its merge`
+}
+
+/** The line a started item run answers with. */
+function startedText(config: FactoryConfig, request: ItemRequest): string {
+  const approval = approvalText(config)
+  const delivery = deliveryText(config)
+  return `${itemRunName(request.item)} started: it plans the item with its sub-items, ${approval}, implements its plans in dependency order, ${delivery}, and closes the item when its plans are complete. /${STOP_COMMAND_NAME} ends it; /${IMPLEMENT_COMMAND_NAME} ${request.item} again carries on.`
+}
+
+/**
+ * Start the end-to-end implementation of one tracker item, detached for the plugin's lifetime.
+ * @returns The line it started with, or the refusal: no tracker, an item the settings do not select,
+ * a mode that already runs, or settings that cannot be read.
+ */
+async function startItemImplement(
+  workflows: WatchWorkflows,
+  request: ItemRequest,
+): Promise<MakinaToolResult> {
+  const { sessionId, root, item } = request
+  let config: FactoryConfig
+  try {
+    config = await loadFactoryConfig(root)
+  } catch (error) {
+    return refused(`the factory settings cannot be read: ${refusalReason(errorMessage(error))}`)
+  }
+  try {
+    const cannot = (await unstartable(workflows, request, config)) ?? (await modeRefusal(root))
+    if (cannot !== undefined) {
+      return refused(cannot)
+    }
+    await beginWatch(
+      {
+        log: workflows.log,
+        lifetime: workflows.lifetime,
+        notify: notifier(workflows.api, sessionId),
+        ports: watchPorts(workflows, { sessionId, root }),
+      },
+      { sessionId, root, startedAt: Date.now(), item },
+      config,
+    )
+  } catch (error) {
+    return refused(refusalReason(errorMessage(error)))
+  }
+  return { content: startedText(config, request), started: true }
+}
+
+/**
+ * Start the end-to-end run of the tracker item `argument` names, or answer undefined when it names a
+ * plan, so the caller goes on with the plan it names: the one question both hosts' commands ask
+ * before they resolve a plan.
+ */
+async function startItemIfNamed(
+  workflows: WatchWorkflows,
+  request: Omit<ItemRequest, "item"> & { readonly argument: string },
+): Promise<MakinaToolResult | undefined> {
+  const { sessionId, root, argument } = request
+  const item = await itemKeyAt(root, argument)
+  if (item === undefined) {
+    return undefined
+  }
+  return await startItemImplement(workflows, { sessionId, root, item })
+}
+
+export type { ItemRequest }
+export { itemKeyAt, itemKeyOf, startItemIfNamed, startItemImplement }

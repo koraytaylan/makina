@@ -81,14 +81,19 @@ async function autoImplementTargets(root: string, filter?: PlanFilter): Promise<
   }))
 }
 
-/** The first plan of {@link autoImplementTargets} the mode has not attempted, read fresh. */
+/**
+ * The first plan of {@link autoImplementTargets} the mode has not attempted, read fresh; with
+ * `only`, among the plans it names alone.
+ */
 async function nextTarget(
   root: string,
   attempted: ReadonlySet<string>,
   filter?: PlanFilter,
+  only?: ReadonlySet<string>,
 ): Promise<AutoTarget | undefined> {
   return (await autoImplementTargets(root, filter)).find(
-    (candidate) => !attempted.has(candidate.slug),
+    (candidate) =>
+      !attempted.has(candidate.slug) && (only === undefined || only.has(candidate.slug)),
   )
 }
 

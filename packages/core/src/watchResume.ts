@@ -14,7 +14,7 @@ import { notifier } from "./sessionActivity.ts"
 import { sessionLocation } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
-import { say, WATCH_NAME } from "./watchSession.ts"
+import { runName, say, WATCH_NAME } from "./watchSession.ts"
 
 /** The record of the watch this instance resumes, or undefined when it resumes none. */
 async function watchToResume(
@@ -69,7 +69,7 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
     if (record === undefined) {
       return
     }
-    const { root, sessionId, startedAt } = record
+    const { root, sessionId, startedAt, item } = record
     const notify = notifier(workflows.api, sessionId)
     await beginWatch(
       {
@@ -78,12 +78,12 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
         notify,
         ports: watchPorts(workflows, { sessionId, root }),
       },
-      { sessionId, root, startedAt },
+      { sessionId, root, startedAt, ...(item !== undefined && { item }) },
       await startingSettings(root, log),
     )
     await say(
       { log, notify },
-      `${WATCH_NAME} resumed after a host plugin reload; it first waits for the runs this load resumes.`,
+      `${runName(item)} resumed after a host plugin reload; it first waits for the runs this load resumes.`,
     )
   } catch (error) {
     log(`${WATCH_NAME} was not resumed: ${errorMessage(error)}`)

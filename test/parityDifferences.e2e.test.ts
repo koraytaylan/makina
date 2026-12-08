@@ -212,6 +212,7 @@ function bareImplementDifference(): void {
         startRestatedPlanning: () => Promise.reject(new Error("no planning in this test")),
         startRepair: () => Promise.reject(new Error("no repair in this test")),
         watch: () => Promise.reject(new Error("no watch in this test")),
+        startItemImplementation: () => Promise.resolve(undefined),
         startImplementation: (start) => {
           starts.push(start)
           return Promise.resolve({ content: "started", started: true as const })

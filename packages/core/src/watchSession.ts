@@ -17,6 +17,25 @@ import type { WorkSource } from "./workSource.ts"
 /** The watch's name at the start of its notices. */
 const WATCH_NAME = "Makina watch"
 
+/** An item key that is an issue number. */
+const NUMBER_KEY = /^\d+$/u
+
+/** The name a run scoped to one tracker item begins its notices with: `Makina implementation of #335`, or of its key. */
+function itemRunName(key: string): string {
+  if (NUMBER_KEY.test(key)) {
+    return `Makina implementation of #${key}`
+  }
+  return `Makina implementation of ${key}`
+}
+
+/** What a watch is called in its notices and status: the watch, or the item it is scoped to. */
+function runName(item: string | undefined): string {
+  if (item === undefined) {
+    return WATCH_NAME
+  }
+  return itemRunName(item)
+}
+
 /** What the watch reaches outside itself; the command binds the real ones (see `watchPorts`). */
 interface WatchPorts {
   /** Starts one plan through the entry `/makina-implement <plan>` uses. */
@@ -54,6 +73,8 @@ interface WatchActivity {
   readonly sessionId: string
   /** When the watch was first started, in milliseconds since the epoch; kept across a reload. */
   readonly startedAt: number
+  /** The one tracker item it implements, for a run scoped to an item. */
+  readonly item?: string
   /** The last thing it did, once it did something. */
   last?: string
   /** What it does or waits for now. */
@@ -79,6 +100,10 @@ function keyedStep(text: string | undefined, step: KeyedStep | undefined): strin
 interface WatchSession extends WatchHost {
   readonly sessionId: string
   readonly root: string
+  /** How its notices begin: the watch's name, or the name of the one item it implements. */
+  readonly name: string
+  /** The key of the one tracker item it implements, then ends; absent for the watch of every item. */
+  readonly item?: string
   readonly control: BackgroundControl
   /** The plans it runs, under its name, stopped by a person's stop only. */
   readonly mode: ModeRun
@@ -133,4 +158,14 @@ function didSomething(watch: WatchSession, what: string, keyed = what): void {
 }
 
 export type { KeyedStep, WatchActivity, WatchHost, WatchPorts, WatchSession }
-export { didSomething, keyedStep, say, sayOnce, WAIT_SUBJECT, WATCH_NAME, watchActivities }
+export {
+  didSomething,
+  itemRunName,
+  keyedStep,
+  runName,
+  say,
+  sayOnce,
+  WAIT_SUBJECT,
+  WATCH_NAME,
+  watchActivities,
+}

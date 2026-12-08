@@ -17,6 +17,8 @@ interface IntakeInputs {
   /** One line to the invoking conversation per step a person would want to see. */
   readonly notice: (text: string) => Promise<void>
   readonly signal: AbortSignal
+  /** The key of the one item to work on: no other item is taken, continued or closed. */
+  readonly only?: string
 }
 
 /**

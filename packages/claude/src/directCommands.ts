@@ -111,6 +111,10 @@ async function runImplement(args: string, context: CommandContext): Promise<stri
   if (plan === "") {
     return startedLine(await direct.startAutoImplementation({ sessionId, root }))
   }
+  const item = await direct.startItemImplementation({ sessionId, root, argument: plan })
+  if (item !== undefined) {
+    return startedLine(item)
+  }
   const slug = await runTargetSlug(root, plan)
   return startedLine(await direct.startImplementation({ sessionId, plan }), implementingLine(slug))
 }

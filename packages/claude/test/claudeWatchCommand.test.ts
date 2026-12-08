@@ -39,6 +39,7 @@ function bindWatch(result: MakinaToolResult): unknown[] {
     startRestatedPlanning: unused,
     startImplementation: unused,
     startAutoImplementation: unused,
+    startItemImplementation: () => Promise.resolve(undefined),
     startRepair: unused,
     watch: (request) => {
       requests.push(request)

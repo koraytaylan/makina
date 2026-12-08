@@ -5,6 +5,7 @@ import { draftRepairScope } from "./draftRepair.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { startItemIfNamed } from "./itemImplement.ts"
 import { journalFailure } from "./journal.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { DirectPlanningPhase, PlanningAsk } from "./planningDirect.ts"
@@ -40,6 +41,15 @@ interface DirectWorkflows {
     readonly sessionId: string
     readonly root: string
   }) => Promise<MakinaToolResult>
+  /**
+   * With a tracker as the source of work, a number or key in `argument` is a tracker item: start its
+   * end-to-end run. Undefined when `argument` names a plan, or no tracker is the source.
+   */
+  readonly startItemImplementation: (start: {
+    readonly sessionId: string
+    readonly root: string
+    readonly argument: string
+  }) => Promise<MakinaToolResult | undefined>
   readonly startRepair: (start: {
     readonly sessionId: string
     readonly target: string
@@ -153,6 +163,7 @@ function directWorkflows(workflows: PluginWorkflows, planningAsk?: PlanningAsk):
       ),
     startAutoImplementation: ({ sessionId, root }) =>
       startAutoImplement(workflows, { sessionId, root }),
+    startItemImplementation: (start) => startItemIfNamed(workflows, start),
     startRepair: (start) => startRepair(workflows, start),
     requestRestatement: (start) => requestDirectRestatement(workflows, restating, start),
     startRestatedPlanning: ({ sessionId, objective }) => {

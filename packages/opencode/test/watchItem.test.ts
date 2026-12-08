@@ -1,0 +1,187 @@
+/**
+ * A watch scoped to one tracker item (`/makina-implement <item>` with a tracker as the source): it
+ * takes only that item, runs only that item's plans, and ends once the item is closed, blocked,
+ * waiting for a person or left with work no plan can start.
+ */
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { cp, mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
+import { itemDigest } from "@makina/core/intakeText.ts"
+import type { IntakeStep } from "@makina/core/intakeTypes.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { RESULT_SLUG } from "./commandSessions.ts"
+import {
+  cleanUpCommandFixtures,
+  IMPLEMENTATION_TEST_TIMEOUT_MS,
+  repository,
+  root,
+} from "./pluginImplementationHarness.ts"
+import {
+  fakeSource,
+  HOLD_MS,
+  ITEM,
+  SHORT_POLL_MS,
+  startWatch,
+  WATCH_POLLS,
+  watchRecord,
+} from "./watchHarness.ts"
+
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
+afterEach(cleanUpCommandFixtures)
+
+/** The plan of another item, which a run scoped to ITEM never starts. */
+const OTHER_SLUG = "0002-other"
+/** The item the run is scoped to, and the words its notices begin with. */
+const NAME = `Makina implementation of #${ITEM.key}`
+
+/** Settings whose source is a GitHub tracker, so the run's passes read it from the checkout. */
+async function trackerSettings(): Promise<void> {
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(
+    join(root, ".makina/factory.toml"),
+    [
+      "[github]",
+      'repository = "acme/widgets"',
+      'token_env = "MAKINA_TEST_VARIABLE"',
+      "[source]",
+      'kind = "github"',
+      'approve = "automatic"',
+      "",
+    ].join("\n"),
+  )
+}
+
+/** An intake record that took ITEM and published `plans`. */
+async function takenItem(plans: string[]): Promise<void> {
+  await saveIntakeRecord(root, {
+    source: "github",
+    key: ITEM.key,
+    url: ITEM.url,
+    title: ITEM.title,
+    digest: itemDigest({ title: ITEM.title, body: ITEM.body }),
+    state: "approved",
+    attempts: 1,
+    branch: "plans/widget",
+    plans,
+  })
+}
+
+/** Publish a second plan that no intake record names. */
+async function publishOtherPlan(): Promise<void> {
+  await cp(join(root, `docs/plans/${RESULT_SLUG}`), join(root, `docs/plans/${OTHER_SLUG}`), {
+    recursive: true,
+  })
+  await commitAll(root, "docs: another item's plan")
+}
+
+/** The outcome the run ended with, once it ended; a run that never ends fails the test's own expectation. */
+async function ending(probe: Awaited<ReturnType<typeof startWatch>>): Promise<string> {
+  await pollUntil(() => probe.outcomes.length > 0, WATCH_POLLS)
+  await probe.lifetime.settled()
+  return probe.outcomes.at(-1) ?? "the run never ended"
+}
+
+test("a run scoped to an item asks intake for that item alone and starts only its plans, then ends when the item closes", async () => {
+  await repository()
+  await trackerSettings()
+  await publishOtherPlan()
+  await takenItem([RESULT_SLUG])
+  const probe = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: () =>
+        Promise.resolve<IntakeStep>({ kind: "closed", item: ITEM, plans: [RESULT_SLUG] }),
+    },
+    ITEM.key,
+  )
+  expect(await ending(probe)).toContain(`${NAME} finished`)
+  expect(probe.starts).toEqual([RESULT_SLUG])
+  expect(probe.intakes.every((inputs) => inputs.only === ITEM.key)).toBe(true)
+  expect(await watchRecord()).toBeUndefined()
+})
+
+test("a run scoped to an item whose planning waits for a person says how to go on and ends", async () => {
+  await repository()
+  await trackerSettings()
+  const probe = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: () =>
+        Promise.resolve<IntakeStep>({
+          kind: "awaiting-approval",
+          item: ITEM,
+          branch: "plans/widget",
+          cause: "the approval was refused",
+        }),
+    },
+    ITEM.key,
+  )
+  const text = await ending(probe)
+  expect(text).toContain("waits for a person")
+  expect(text).toContain("plans/widget")
+  expect(text).toContain(`/makina-implement ${ITEM.key}`)
+  expect(text).toContain("Approval in code was refused: the approval was refused.")
+  expect(await watchRecord()).toBeUndefined()
+})
+
+test("a run scoped to an item ends as blocked, or with work left, naming what to do", async () => {
+  await repository()
+  await trackerSettings()
+  const blocked = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: () =>
+        Promise.resolve<IntakeStep>({ kind: "blocked", item: ITEM, cause: "its text is too long" }),
+    },
+    ITEM.key,
+  )
+  expect(await ending(blocked)).toContain("it is blocked: its text is too long")
+  const left = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: () =>
+        Promise.resolve<IntakeStep>({ kind: "in-progress", item: ITEM, plans: [RESULT_SLUG] }),
+    },
+    ITEM.key,
+  )
+  const text = await ending(left)
+  expect(text).toContain(`its plans (${RESULT_SLUG}) are not all complete`)
+  expect(text).toContain(`/makina-implement ${ITEM.key} again`)
+})
+
+test("a run scoped to an item that intake finds nothing for ends instead of polling", async () => {
+  await repository()
+  await trackerSettings()
+  const probe = await startWatch(
+    { source: () => Promise.resolve(fakeSource()), pollMs: () => SHORT_POLL_MS },
+    ITEM.key,
+  )
+  expect(await ending(probe)).toContain("found nothing to do")
+  const reads = probe.intakes.length
+  await new Promise((resolve) => setTimeout(resolve, HOLD_MS))
+  expect(probe.intakes).toHaveLength(reads)
+})
+
+test("a scoped run is recorded with its item while it works, so a reload resumes it scoped", async () => {
+  await repository()
+  await trackerSettings()
+  const probe = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: (inputs) =>
+        new Promise<IntakeStep>((_resolve, reject) => {
+          inputs.signal.addEventListener("abort", () => reject(new Error("stopped")), {
+            once: true,
+          })
+        }),
+    },
+    ITEM.key,
+  )
+  expect(await pollUntil(() => probe.intakes.length > 0, WATCH_POLLS)).toBe(true)
+  expect(await watchRecord()).toMatchObject({ item: ITEM.key })
+  probe.lifetime.end()
+  await probe.lifetime.settled()
+  expect(await watchRecord()).toMatchObject({ item: ITEM.key })
+})

@@ -15,6 +15,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { initializeMakina } from "./init.ts"
 import { parseInitArguments } from "./initAnswers.ts"
+import { startItemIfNamed } from "./itemImplement.ts"
 import {
   commandArgument,
   implementCommandPrefixPattern,
@@ -191,6 +192,22 @@ async function implementCommand(workflows: PluginWorkflows, input: CommandReques
     } catch (error) {
       await notify.notice(`Makina auto mode refused: ${errorMessage(error)}`)
     }
+    return
+  }
+  try {
+    // With a tracker as the source of work the argument is a tracker item, run end to end.
+    const root = await sessionCheckoutRoot(api, input.sessionID, workflows.lifetime.signal)
+    const item = await startItemIfNamed(workflows, {
+      sessionId: input.sessionID,
+      root,
+      argument: raw,
+    })
+    if (item !== undefined) {
+      await notify.notice(item.content)
+      return
+    }
+  } catch (error) {
+    await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
   try {

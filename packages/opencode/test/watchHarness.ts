@@ -75,7 +75,7 @@ const ITEM: WorkItem = {
 }
 
 /** Start a watch of the fixture repository with recording ports, `ports` replacing any of them. */
-async function startWatch(ports: Partial<WatchPorts> = {}): Promise<WatchProbe> {
+async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promise<WatchProbe> {
   const probe: WatchProbe = {
     lifetime: new PluginLifetime(),
     notices: [],
@@ -128,7 +128,7 @@ async function startWatch(ports: Partial<WatchPorts> = {}): Promise<WatchProbe> 
       notify,
       ports: recording,
     },
-    { sessionId: WATCH_SESSION, root, startedAt: STARTED_AT },
+    { sessionId: WATCH_SESSION, root, startedAt: STARTED_AT, ...(item !== undefined && { item }) },
     parseFactoryConfig(""),
   )
   return probe

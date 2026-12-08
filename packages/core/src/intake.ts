@@ -111,7 +111,9 @@ function nextItem(
 }
 
 async function step(context: IntakeContext): Promise<IntakeStep> {
-  const records = await listIntakeRecords(context.root, context.kind)
+  const records = (await listIntakeRecords(context.root, context.kind)).filter(
+    (record) => context.only === undefined || record.key === context.only,
+  )
   const approved = records.filter((record) => record.state === "approved")
   const complete = await Promise.all(approved.map((record) => plansComplete(context.root, record)))
   const finished = approved.find((_record, index) => complete[index])
@@ -130,7 +132,10 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   if (waiting !== undefined) {
     return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
   }
-  const next = nextItem(await context.source.items(context.signal), records)
+  const items = (await context.source.items(context.signal)).filter(
+    (item) => context.only === undefined || item.key === context.only,
+  )
+  const next = nextItem(items, records)
   if (next === undefined) {
     return { kind: "idle" }
   }

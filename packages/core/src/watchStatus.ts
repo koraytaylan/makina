@@ -16,7 +16,13 @@ import { readWatchRecord, type WatchRecord, watchIsLive } from "./modeControl.ts
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
-import { keyedStep, WATCH_NAME, type WatchActivity, watchActivities } from "./watchSession.ts"
+import {
+  keyedStep,
+  runName,
+  WATCH_NAME,
+  type WatchActivity,
+  watchActivities,
+} from "./watchSession.ts"
 
 /** Who reads a status: a person, who is shown each tracker item's title, or a model, which is not. */
 type StatusReader = "person" | "model"
@@ -66,7 +72,7 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
   const activity = watchActivities().get(root)
   if (activity !== undefined) {
     const { last, now } = activitySteps(activity, reader)
-    return `${WATCH_NAME}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.`
+    return `${runName(activity.item)}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.`
   }
   const live = await watchIsLive(root)
   let record: WatchRecord | undefined
@@ -80,10 +86,10 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
     if (record !== undefined) {
       where = ` since ${since(record.startedAt)} in ${conversationOf(record, asking)}`
     }
-    return `${WATCH_NAME}: on${where}, running in another process, which alone knows what it is doing now.`
+    return `${runName(record?.item)}: on${where}, running in another process, which alone knows what it is doing now.`
   }
   if (record !== undefined) {
-    return `${WATCH_NAME}: off; it resumes at the next plugin load in ${conversationOf(record, asking)} (on since ${since(record.startedAt)}).`
+    return `${runName(record.item)}: off; it resumes at the next plugin load in ${conversationOf(record, asking)} (on since ${since(record.startedAt)}).`
   }
   return `${WATCH_NAME}: off.`
 }

@@ -14,11 +14,12 @@ import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { listIntakeRecords } from "./intakeRecord.ts"
 import { nextTarget, runModeTarget, settleStopping, targetNotice } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
-import { didSomething, say, sayOnce, WATCH_NAME, type WatchSession } from "./watchSession.ts"
+import { didSomething, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
 /** A plan in review: its request's URL, when its checkpoint names it, and its delivery record's state. */
 interface PlanInReview {
@@ -93,7 +94,7 @@ async function lookAtRequest(watch: WatchSession, plan: PlanInReview): Promise<v
     await sayOnce(
       watch,
       roundSubject(slug),
-      `${WATCH_NAME}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
+      `${watch.name}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
     )
   }
   let text: string
@@ -112,7 +113,7 @@ async function lookAtRequest(watch: WatchSession, plan: PlanInReview): Promise<v
     }
     await start.settled
   } catch (error) {
-    text = `${WATCH_NAME} could not look at the request of ${slug}: ${errorMessage(error)}`
+    text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
   }
   watch.activity.last = `looked at the request of ${slug}`
   await sayOnce(watch, requestSubject(slug), text)
@@ -159,14 +160,33 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
 }
 
 /**
+ * The plans of the one item a scoped run implements, from the intake record that took it: none until
+ * it is planned. Undefined for the watch of every item, which runs any plan.
+ */
+async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | undefined> {
+  const { item, config, root } = watch
+  if (item === undefined) {
+    return undefined
+  }
+  if (config.source === undefined) {
+    return new Set()
+  }
+  const record = (await listIntakeRecords(root, config.source.kind)).find(
+    (candidate) => candidate.key === item,
+  )
+  return new Set(record?.plans ?? [])
+}
+
+/**
  * Run the next plan the watch has not attempted, among those the settings' plan filter selects; a
  * plan is attempted once per watch. A plan whose start another plan in flight would refuse (with
  * request delivery, a run live here or in another process) is not attempted: the watch waits and
  * looks again, so the refusal never spends the plan's one attempt.
  */
 async function runNextPlan(watch: WatchSession): Promise<PassStep | undefined> {
+  const only = await named("read the item's plans", () => itemPlans(watch))
   const target = await named("read the plans", () =>
-    nextTarget(watch.root, watch.attempted, watch.config.planFilter),
+    nextTarget(watch.root, watch.attempted, watch.config.planFilter, only),
   )
   if (target === undefined) {
     return undefined
@@ -181,7 +201,7 @@ async function runNextPlan(watch: WatchSession): Promise<PassStep | undefined> {
   watch.attempted.add(target.slug)
   didSomething(watch, `started ${target.slug}`)
   watch.activity.now = `running ${target.slug}`
-  await say(watch, targetNotice(WATCH_NAME, target))
+  await say(watch, targetNotice(watch.name, target))
   const ending = await runModeTarget(watch.mode, target)
   watch.activity.last = `ran ${target.slug}`
   return afterRun(target.slug, ending)
@@ -196,7 +216,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   const { log, root, notify, attempted, control } = watch
   watch.activity.now = "looking for a run under way"
   const underway = await awaitUnderwayRun(root, attempted, {
-    name: WATCH_NAME,
+    name: watch.name,
     log,
     notify,
     signal: control.signal,
