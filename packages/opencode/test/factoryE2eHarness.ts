@@ -161,6 +161,8 @@ export async function harness(
     toolCalling?: ToolCalling
     /** Adjust the loaded plan in memory before the run sees it. */
     editPlan?: (plan: Plan) => void
+    /** Change the built repository before its plan is loaded; what it changes is committed. */
+    prepare?: (root: string) => Promise<void>
   } = {},
 ): Promise<Harness> {
   const root = await buildRepo(name, gateCommand, {
@@ -172,6 +174,10 @@ export async function harness(
   if (options.configText !== undefined) {
     await writeFile(join(root, ".makina", "factory.toml"), options.configText)
     await sh(root, "git add .makina/factory.toml && git commit -qm 'chore: configure test factory'")
+  }
+  if (options.prepare !== undefined) {
+    await options.prepare(root)
+    await commitAll(root, "chore: prepare the test repository")
   }
   const api = new FakeApi(script)
   const logs: string[] = []

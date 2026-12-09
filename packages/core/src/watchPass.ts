@@ -199,7 +199,7 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
 
 /**
  * The plans of the one item a scoped run implements, from the intake record that took it: none until
- * it is planned. Undefined for the watch of every item, which runs any plan.
+ * it is read. Undefined for the watch of every item, which runs any plan.
  */
 async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | undefined> {
   const { item, config, root } = watch

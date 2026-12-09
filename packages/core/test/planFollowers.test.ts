@@ -2,7 +2,12 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
+import {
+  intakeDirectory,
+  intakeFileName,
+  readIntakeRecord,
+  saveIntakeRecord,
+} from "../src/intakeRecord.ts"
 import {
   MAX_UPDATE_CHARACTERS,
   planDeliveredText,
@@ -11,14 +16,19 @@ import {
 } from "../src/planFollowers.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
+import { withFakeGithub } from "./fakeGithub.ts"
 import { type FakeJira, withFakeJira } from "./fakeJira.ts"
 import { remoteFixture } from "./gitRemoteFixtures.ts"
+import { INTAKE_LIMITS, intakeConfig, REPOSITORY } from "./intakeFixture.ts"
 import { JIRA_LIMITS, jiraOptions, TOKEN } from "./sourceJiraFixture.ts"
 
 const SLUG = "0007-add-a-flag"
 const KEY = "ABC-12"
 const TOKEN_VARIABLE = "FOLLOWERS_TOKEN"
 const ENVIRONMENT = { [TOKEN_VARIABLE]: TOKEN }
+/** The variable the intake fixture's GitHub settings read their token from. */
+const GITHUB_VARIABLE = "INTAKE_TOKEN"
+const GITHUB_ENVIRONMENT = { [GITHUB_VARIABLE]: "t" }
 const ZERO_WIDTH_SPACE = "​"
 
 function settings(jira: FakeJira) {
@@ -60,7 +70,7 @@ function withJira(body: (jira: FakeJira, logs: string[]) => Promise<void>) {
 }
 
 test(
-  "the followers of a plan are the item it was planned from, told by one comment on that item",
+  "the followers of a plan are the item it was read from, told by one comment on that item",
   withJira(async (jira, logs) => {
     const root = await takenRepository(jira)
     const inputs = { root, config: settings(jira), environment: ENVIRONMENT, limits: JIRA_LIMITS }
@@ -178,4 +188,71 @@ test("a delivered plan is told with its request's link and when it lands", () =>
   expect(planDeliveredText({ slug: SLUG, noun: "pull request", url, baseBranch: "main" })).toBe(
     `Plan ${SLUG} is delivered as the pull request ${url}. It lands on main when that request is merged.`,
   )
+})
+
+/** The record of an item `issue` of the fake GitHub, whose plan `SLUG` it published. */
+function githubRecord(url: string, issue: number) {
+  return {
+    source: "github" as const,
+    key: String(issue),
+    url: `${url}/${REPOSITORY}/issues/${issue}`,
+    title: "Add a flag",
+    digest: "a".repeat(SHA256_OID_LENGTH),
+    state: "approved" as const,
+    attempts: 1,
+    branch: "plans/taken-item",
+    plans: [SLUG],
+  }
+}
+
+test("the id of a comment a tracker answered is kept in the item's record, for the next reading to know it as makina's", async () => {
+  await withFakeGithub({ repository: REPOSITORY, token: "t" }, async (github) => {
+    const issue = github.addIssue({ title: "Add a flag", body: "x", labels: ["makina"] })
+    const { root } = await remoteFixture()
+    await saveIntakeRecord(root, githubRecord(github.url, issue))
+    const logs: string[] = []
+    const followers = await planFollowers({
+      root,
+      config: intakeConfig(github, "manual"),
+      environment: GITHUB_ENVIRONMENT,
+      limits: INTAKE_LIMITS,
+      slug: SLUG,
+      log: (line) => logs.push(line),
+    })
+    await followers?.tell("A task is done.")
+    await followers?.tell("Another is done.")
+    const record = await readIntakeRecord(root, "github", String(issue))
+    expect(record?.posted).toHaveLength(2)
+    expect(github.comments(issue).map((comment) => comment.body)).toEqual([
+      "A task is done.",
+      "Another is done.",
+    ])
+    expect(logs).toEqual([])
+  })
+})
+
+test("a comment's id that cannot be recorded is logged and never thrown", async () => {
+  await withFakeGithub({ repository: REPOSITORY, token: "t" }, async (github) => {
+    const issue = github.addIssue({ title: "Add a flag", body: "x", labels: ["makina"] })
+    const { root } = await remoteFixture()
+    await saveIntakeRecord(root, githubRecord(github.url, issue))
+    const logs: string[] = []
+    const followers = await planFollowers({
+      root,
+      config: intakeConfig(github, "manual"),
+      environment: GITHUB_ENVIRONMENT,
+      limits: INTAKE_LIMITS,
+      slug: SLUG,
+      log: (line) => logs.push(line),
+    })
+    // The record is damaged after the followers were found, as another process may do.
+    const directory = await intakeDirectory(root, "github")
+    await writeFile(join(directory, intakeFileName(String(issue))), "{ not a record")
+    await followers?.tell("A task is done.")
+    expect(github.comments(issue)).toHaveLength(1)
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toStartWith(
+      `plan ${SLUG}: the comment it posted on item ${issue} could not be recorded: `,
+    )
+  })
 })

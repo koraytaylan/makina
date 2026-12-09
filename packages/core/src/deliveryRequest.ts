@@ -54,7 +54,7 @@ async function planTitle(integrationWorktree: string, plan: Plan): Promise<strin
 type RequestItem = Pick<PlanItem, "source" | "key" | "url">
 
 /**
- * The tracker item the plan of `deps` was planned from, for its request to name. A record that
+ * The tracker item the plan of `deps` was read from, for its request to name. A record that
  * cannot be read is logged and the request is opened without the item: the reference is a courtesy
  * to its readers and never a reason to hold a finished plan back.
  */
@@ -83,7 +83,7 @@ function requestTitle(subject: string, item: RequestItem | undefined): string {
 
 /**
  * What a request is written from: the finished plan, its settings and run, and the tracker item
- * the plan was planned from, when a work source's intake took one.
+ * the plan was read from, when a work source's intake took one.
  */
 interface RequestInputs {
   readonly root: string

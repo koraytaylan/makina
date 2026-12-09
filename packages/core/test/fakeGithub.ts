@@ -19,7 +19,7 @@
  *   `GithubConnection` for it.
  * - It serves exactly the endpoints the adapters call, under `/repos/<owner>/<name>`: list, create and
  *   read pull requests; list a pull request's reviews and review comments; read what an account may do
- *   in the repository; list repository issues; update an issue; list and create an issue's (or pull
+ *   in the repository; list repository issues; read and update an issue; list and create an issue's (or pull
  *   request's) comments. Listings honor `state`, `head`, `labels`, `assignee` (a login, `*` or
  *   `none`), `since` (by update time), `direction` (`created` order only) and `per_page`/`page`, with
  *   a `Link: <...>; rel="next"` header; `pageSize` caps a page so a test exercises paging.
@@ -27,6 +27,9 @@
  * - An issue added with `parent` is that issue's sub-issue: `GET /issues/<n>/sub_issues` lists an
  *   issue's sub-issues, open and closed, and every issue carries its `url`, `repository_url`,
  *   `parent_issue_url` (null without a parent) and its `sub_issues_summary` counts.
+ * - `GET /issues/<n>/dependencies/blocked_by` lists what `setBlockers` named, each an issue of this
+ *   repository or, with a `repository`, of another; `refuseDependencies(404)` answers as a server without
+ *   the API does. Comments carry their author's `association` (default `MEMBER`), as `addComment` takes it.
  * - Issues and pull requests share one number space, and the issues listing includes pull requests with
  *   their `pull_request` key, as GitHub's does.
  * - A request without `Authorization: Bearer <token>` or without a `User-Agent` is answered 401; another
@@ -52,8 +55,10 @@ import {
 import { gitOk } from "../src/git.ts"
 import type { GithubConnection } from "../src/githubApi.ts"
 import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
+import type { FakeBlocker } from "./fakeGithubDependencies.ts"
 import { type FakePerson, remember } from "./fakeGithubPeople.ts"
-import { answer, notFound, type PullDraft, type RouteContext } from "./fakeGithubRoutes.ts"
+import type { PullDraft } from "./fakeGithubPulls.ts"
+import { answer, notFound, type RouteContext } from "./fakeGithubRoutes.ts"
 import {
   type FakeComment,
   type FakeIssue,
@@ -152,6 +157,13 @@ interface FakeGithub {
   ) => number
   /** The conversation comments of an issue or pull request, oldest first. */
   readonly comments: (number: number) => readonly FakeComment[]
+  /** The issues issue `number` is blocked by, as `GET /issues/<n>/dependencies/blocked_by` lists them. */
+  readonly setBlockers: (number: number, blockers: readonly FakeBlocker[]) => void
+  /**
+   * Answer every dependencies request with `status` (404 is an older GitHub Enterprise Server that
+   * has no such API); undefined serves it again.
+   */
+  readonly refuseDependencies: (status: number | undefined) => void
   readonly stop: () => Promise<void>
 }
 

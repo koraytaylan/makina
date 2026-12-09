@@ -3,7 +3,9 @@ import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { MAX_READING_ATTEMPTS } from "../src/intakeTake.ts"
 import { itemDigest } from "../src/intakeText.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import { admittedIssue, intakeHarness, TOKEN } from "./intakeFixture.ts"
@@ -65,4 +67,54 @@ test("a scoped step leaves another finished item alone and waits on its own unfi
     expect(step).toMatchObject({ kind: "in-progress", item: { key: String(mine) } })
     expect(github.issue(other).state).toBe("open")
     expect(github.issue(mine).state).toBe("open")
+  }))
+
+test("a scoped step takes a blocked item again even when nothing of it changed, with its attempts from zero", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const harness = await intakeHarness(github, {
+      script: [{ kind: "ready", slug: "math-tools" }],
+    })
+    await saveIntakeRecord(harness.root, {
+      ...approvedRecord(issue),
+      state: "blocked",
+      attempts: MAX_READING_ATTEMPTS,
+      cause: "its reading was interrupted too many times without settling",
+      digest: itemDigest({ title: "Add math", body: "Add it." }),
+      branch: undefined,
+      plans: undefined,
+    })
+    // Without a person naming it, an unchanged blocked item is left alone.
+    expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
+    expect(harness.reader.requests).toEqual([])
+    const step = await intakeStep({ ...harness.inputs, only: String(issue) })
+    expect(step).toMatchObject({ kind: "planned", item: { key: String(issue) } })
+    expect(harness.reader.requests).toHaveLength(1)
+    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      state: "approved",
+      attempts: 1,
+    })
+  }))
+
+test("a scoped step takes only the blocked item a person named and leaves another blocked item as it was", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const named = admittedIssue(github, "Named")
+    const other = admittedIssue(github, "Other")
+    const harness = await intakeHarness(github, {
+      script: [{ kind: "ready", slug: "named-plan" }],
+    })
+    await forEachSequentially([named, other], (issue) =>
+      saveIntakeRecord(harness.root, {
+        ...approvedRecord(issue),
+        state: "blocked",
+        cause: "it was too vague",
+        branch: undefined,
+        plans: undefined,
+      }),
+    )
+    const step = await intakeStep({ ...harness.inputs, only: String(named) })
+    expect(step).toMatchObject({ kind: "planned", item: { key: String(named) } })
+    expect(await readIntakeRecord(harness.root, "github", String(other))).toMatchObject({
+      state: "blocked",
+    })
   }))

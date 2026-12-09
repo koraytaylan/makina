@@ -1,5 +1,5 @@
 /**
- * Intake: one tracker item at a time turned into approved plans, and closed once they are complete.
+ * Intake: one tracker item at a time read into an approved plan, and closed once it is complete.
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
@@ -8,6 +8,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { completionComment } from "./intakeComments.ts"
 import {
+  askedComment,
   askedTracker,
   type IntakeContext,
   nameOf,
@@ -17,7 +18,8 @@ import {
 } from "./intakeContext.ts"
 import { intakeDirectory, listIntakeRecords, saveIntakeRecord } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
-import { retakeInterrupted, takeItem } from "./intakeTake.ts"
+import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
+import { takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { findSequentially } from "./sequential.ts"
@@ -69,7 +71,7 @@ async function closeCall(
 }
 
 /**
- * Close on the tracker every sub-item the item was planned with, in order, stopping at the first
+ * Close on the tracker every sub-item the item was read with, in order, stopping at the first
  * the tracker refuses; that refusal, or undefined once all are closed. Closing one again changes
  * nothing, so a later step repeats the whole list.
  */
@@ -97,14 +99,18 @@ async function postCompletion(
   if (record.completionPosted === true) {
     return { posted: record, failure: undefined }
   }
-  const posted: IntakeRecord = { ...record, completionPosted: true }
-  await saveIntakeRecord(context.root, posted)
-  const item = recordItem(record)
-  const comment = completionComment(record.plans ?? [], record.parts ?? [])
-  const failure = await closeCall(context, item, "post that its plans are complete", (signal) =>
-    context.source.comment(item, comment, signal),
-  )
-  return { posted, failure }
+  const marked: IntakeRecord = { ...record, completionPosted: true }
+  await saveIntakeRecord(context.root, marked)
+  const what = "post that its plans are complete"
+  const { record: posted, cause } = await askedComment(context, marked, {
+    target: recordItem(record),
+    what,
+    text: completionComment(record.plans ?? [], record.parts ?? []),
+  })
+  if (cause === undefined) {
+    return { posted, failure: undefined }
+  }
+  return { posted, failure: { what, cause } }
 }
 
 /** The step of a close the tracker refused: the item stays approved, and the refusal is noticed once. */
@@ -124,7 +130,7 @@ async function closeRefused(
 }
 
 /**
- * Close an item whose plans are complete: close the sub-items it was planned with, comment, mark it
+ * Close an item whose plans are complete: close the sub-items it was read with, comment, mark it
  * done, then save it done. A call the tracker refuses ends the step and leaves the item approved,
  * so the close is tried again, without the comment once that was tried; the refusal is noticed once.
  */
@@ -148,17 +154,22 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
   return { kind: "closed", item, plans: record.plans ?? [] }
 }
 
-/** The first item the tracker lists that is neither done nor blocked at the same title and body. */
+/**
+ * The first item the tracker lists that is not taken yet, or is blocked and has changed since. A
+ * blocked item that a person named (`only`) is taken again as it is: what a reader asked about is
+ * answered in a comment, which the digest does not cover.
+ */
 function nextItem(
   items: readonly WorkItem[],
   records: readonly IntakeRecord[],
+  asked: boolean,
 ): { item: WorkItem; previous?: IntakeRecord } | undefined {
   const byKey = new Map(records.map((record) => [record.key, record]))
   const item = items.find((candidate) => {
     const previous = byKey.get(candidate.key)
     return (
       previous === undefined ||
-      (previous.state === "blocked" && previous.digest !== itemDigest(candidate))
+      (previous.state === "blocked" && (asked || previous.digest !== itemDigest(candidate)))
     )
   })
   if (item === undefined) {
@@ -179,7 +190,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   }
   const ready = records.find((record) => record.state === "ready")
   if (ready !== undefined) {
-    return await continueReady(context, ready)
+    return (await retakeAuthored(context, ready)) ?? (await continueReady(context, ready))
   }
   const planning = records.find((record) => record.state === "planning")
   if (planning !== undefined) {
@@ -192,7 +203,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   const items = (await context.source.items(context.signal)).filter(
     (item) => context.only === undefined || item.key === context.only,
   )
-  const next = nextItem(items, records)
+  const next = nextItem(items, records, context.only !== undefined)
   if (next === undefined) {
     return { kind: "idle" }
   }

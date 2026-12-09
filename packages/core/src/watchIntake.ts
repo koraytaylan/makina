@@ -1,6 +1,6 @@
 /**
  * The watch's last steps: one intake step on the tracker the settings name, or the wait when there
- * is nothing to do. Intake gets the watch's control signal, so a stop interrupts the planning of an
+ * is nothing to do. Intake gets the watch's control signal, so a stop interrupts the reading of an
  * item at once and leaves the item for the next watch.
  */
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
@@ -34,7 +34,7 @@ function waitFor(reason: string): PassStep {
 /** A step of intake that changed something. */
 type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" }>
 
-/** A step of intake that waits: for an item's plans to complete, or for a person's approval. */
+/** A step of intake that waits: for an item's plan to complete, or for a person's approval. */
 type WaitingStep = Extract<IntakeStep, { kind: "in-progress" | "awaiting-approval" }>
 
 /** The cause an approval in code was refused for, as a sentence ending a notice; nothing when there was none. */
@@ -51,7 +51,7 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
     case "idle":
       return {
         kind: "ended",
-        notice: `${name} found nothing to do: item ${key} is not an open item the settings select, or it is blocked until its text changes.`,
+        notice: `${name} found nothing to do: item ${key} is not an open item the settings select, or it is closed already.`,
       }
     case "closed":
       return {
@@ -59,11 +59,14 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
         notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.`,
       }
     case "blocked":
-      return { kind: "ended", notice: `${name} stopped: it is blocked: ${step.cause}.` }
+      return {
+        kind: "ended",
+        notice: `${name} stopped: it is blocked: ${step.cause}. /${IMPLEMENT_COMMAND_NAME} ${key} asks for it again.`,
+      }
     case "awaiting-approval":
       return {
         kind: "ended",
-        notice: `${name} planned it and waits for a person: approve ${step.branch} with /${APPROVE_COMMAND_NAME}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
+        notice: `${name} read it and waits for a person: approve ${step.branch} with /${APPROVE_COMMAND_NAME}, then run /${IMPLEMENT_COMMAND_NAME} ${key} again to implement it.${refusalSuffix(step.cause)}`,
       }
     case "in-progress":
       if (step.cause !== undefined) {
@@ -87,7 +90,7 @@ function trackerGone(name: string, key: string): string {
 function intakeDid(step: ChangingStep, name: string): string {
   switch (step.kind) {
     case "planned":
-      return `planned ${name}`
+      return `read and approved ${name}`
     case "blocked":
       return `recorded ${name} as blocked`
     default:
@@ -98,7 +101,7 @@ function intakeDid(step: ChangingStep, name: string): string {
 /** Why an intake step waits, in words that name its item as `name`. */
 function intakeWait(step: WaitingStep, name: string): string {
   if (step.kind === "awaiting-approval") {
-    return `waiting for a person to approve ${step.branch}, planned from ${name}, with /${APPROVE_COMMAND_NAME}`
+    return `waiting for a person to approve ${step.branch}, read from ${name}, with /${APPROVE_COMMAND_NAME}`
   }
   let cause = ""
   if (step.cause !== undefined) {
@@ -175,7 +178,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
       root,
       config,
       source,
-      plan: ports.plan,
+      read: ports.read,
       sessionId,
       log,
       notice: (text) => say(watch, text),

@@ -1,7 +1,7 @@
 /**
  * The questions of the `/makina-init` wizard about where work comes from: plans kept in the
  * repository, or the issues of GitHub and GitLab, the work items of Azure DevOps or the issues of Jira
- * with the service they are read from, and who approves what an item was planned into.
+ * with the service they are read from, and who approves the work an item was read into.
  */
 
 import {
@@ -147,14 +147,14 @@ async function askAzureSource(session: Session): Promise<boolean> {
   return true
 }
 
-/** Who approves what an issue was planned into. */
+/** Who approves the work an item was read into, before it starts. */
 async function askApproval(session: Session): Promise<boolean> {
   const approve = await pick(session, {
     header: "Approval",
-    question: "Who approves the plans made from an issue before they are built?",
+    question: "Who approves the work read from an item before it starts?",
     choices: [
       { label: "A person, with /makina-approve", value: "manual" },
-      { label: "Makina, once independent review passes", value: "automatic" },
+      { label: "No one: work starts once an item is read", value: "automatic" },
     ],
     current: currentFor(session, "approve"),
   })

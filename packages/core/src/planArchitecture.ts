@@ -1,5 +1,6 @@
 import { lineBreakPattern } from "./patterns.ts"
 import { PLAN_ARCHITECTURE_DOCUMENT } from "./planPaths.ts"
+import { withoutQuotedData } from "./quotedData.ts"
 import type { Task } from "./types.ts"
 
 const INVARIANT_ROW_PATTERN = /^\|\s*(?<id>INV-\d+)\s*\|/gmu
@@ -86,6 +87,11 @@ function invariantReferences(text: string): string[] {
   return [...text.matchAll(INVARIANT_REFERENCE_PATTERN)].map((match) => match[0])
 }
 
+/**
+ * The invariant closure of a plan: every declared invariant is proved by a task's Done when, and no
+ * task cites one that is not declared. A task cites what its own words cite: text inside a framed
+ * quotation is data written elsewhere, and cites nothing.
+ */
 function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[] {
   const issues: string[] = []
   for (const id of declared) {
@@ -94,7 +100,7 @@ function validateInvariantClosure(tasks: Task[], declared: Set<string>): string[
     }
   }
   for (const task of tasks) {
-    const references = new Set(invariantReferences(task.body))
+    const references = new Set(invariantReferences(withoutQuotedData(task.body)))
     for (const reference of references) {
       if (!declared.has(reference)) {
         issues.push(

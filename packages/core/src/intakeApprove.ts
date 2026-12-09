@@ -7,13 +7,13 @@ import { errorMessage } from "./errorMessage.ts"
 import { approvedComment } from "./intakeComments.ts"
 import {
   blockItem,
+  commentedOnTracker,
   type IntakeContext,
   itemFields,
   nameOf,
   noticeOnce,
   recordItem,
   tell,
-  toldTracker,
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
@@ -28,6 +28,11 @@ async function planningRecordOf(root: string, branch: string): Promise<PlanningR
   return (await listPlanningRecords(root)).find((record) => record.branch === branch)
 }
 
+/** Whether `branch` still exists and was approved, by a person or in code. */
+async function branchApproved(root: string, branch: string): Promise<boolean> {
+  return (await planningRecordOf(root, branch))?.approvedOid !== undefined
+}
+
 /** The plans an approved batch published. */
 function publishedPlans(batch: PlanningRecord): string[] {
   return batch.plans.map((plan) => plan.slug)
@@ -40,11 +45,14 @@ async function recordApproval(
   approval: { readonly branch: string; readonly plans: string[] },
 ): Promise<IntakeStep> {
   const { branch, plans } = approval
-  await saveIntakeRecord(context.root, { ...itemFields(record), state: "approved", branch, plans })
+  const approved: IntakeRecord = { ...itemFields(record), state: "approved", branch, plans }
+  await saveIntakeRecord(context.root, approved)
   const item = recordItem(record)
-  await toldTracker(context, item, "post its approval", (signal) =>
-    context.source.comment(item, approvedComment(branch, plans), signal),
-  )
+  await commentedOnTracker(context, approved, {
+    target: item,
+    what: "post its approval",
+    text: approvedComment(branch, plans),
+  })
   await tell(context, `Intake: ${nameOf(context, item)} is approved as ${plans.join(", ")}.`)
   return { kind: "planned", item, branch, plans }
 }
@@ -108,7 +116,7 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
     return await blockItem(
       context,
       record,
-      `its planning branch ${branch} no longer exists and was never approved`,
+      `the branch ${branch} it was read into no longer exists and was never approved`,
     )
   }
   if (planning.approvedOid !== undefined) {
@@ -122,4 +130,4 @@ async function continueReady(context: IntakeContext, record: IntakeRecord): Prom
   return { kind: "awaiting-approval", item, branch }
 }
 
-export { continueReady }
+export { branchApproved, continueReady }

@@ -11,10 +11,12 @@ import {
   truncatedListing,
 } from "./githubApi.ts"
 import type { HttpLimits } from "./httpClient.ts"
+import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapSequentially } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { repliedIssue } from "./sourceGithubIssue.ts"
 import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
+import { readWorkItem } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
 
@@ -61,6 +63,14 @@ async function selectedIssues(
   )
 }
 
+/** The id of the comment GitHub's reply to a post describes, as text; undefined when the reply names none. */
+function postedCommentId(reply: unknown): string | undefined {
+  if (isPlainRecord(reply) && isPositiveSafeInteger(reply.id)) {
+    return String(reply.id)
+  }
+  return undefined
+}
+
 /**
  * The work source of the GitHub repository `connection` names, admitting the open issues `settings`
  * selects. Refused when the repository is not `owner/name` or the filter cannot be asked for.
@@ -75,9 +85,11 @@ function githubSource(
   return {
     name: "GitHub",
     items: (signal) => selectedIssues(api, filter, signal),
+    read: (item, own, signal) => readWorkItem(api, item, own, signal),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)
-      await api.send("POST", `/issues/${number}/comments`, { body: text }, signal)
+      const reply = await api.send("POST", `/issues/${number}/comments`, { body: text }, signal)
+      return postedCommentId(reply)
     },
     mark: async (item, mark, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)

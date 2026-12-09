@@ -11,9 +11,12 @@ import {
   approvedComment,
   blockedComment,
   completionComment,
-  readyComment,
+  partComment,
+  RETAKEN_ON_CHANGE,
+  readComment,
   TAKEN_COMMENT,
 } from "../src/intakeComments.ts"
+import type { TaskReading } from "../src/itemReadingTypes.ts"
 import { planDeliveredText, taskLandedText } from "../src/planFollowers.ts"
 import type { Plan, Task } from "../src/types.ts"
 import { COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
@@ -30,9 +33,22 @@ const ROOT = "/repo"
 const SLUG = "0001-add-a-flag"
 const BRANCH = "plans/add-a-flag"
 const ROUND = { round: 2, budget: 5 }
-const DECISION = {
-  question: { question: "Which width?", header: "Width", options: ["32", "64"], recommended: 1 },
-  answer: "64",
+const TASK: TaskReading = {
+  key: "13",
+  touches: ["src/flag.ts"],
+  checks: [{ name: "unit", command: "bun test" }],
+  dependsOn: ["12"],
+  role: "architect",
+  notes: "Mind the lockfile.",
+}
+const FINDINGS = {
+  baseline: { name: "baseline", command: "bun run check" },
+  checks: [{ name: "tests", command: "bun test" }],
+  notes: "Run the formatter first.",
+  parts: 2,
+  plan: "add-a-flag",
+  branch: BRANCH,
+  automatic: true,
 }
 const NOTE = { id: "1", author: "ada", body: "Rename it", at: "2026-01-01T00:00:00Z" }
 
@@ -40,10 +56,13 @@ test("no comment on a tracker item names the tool, one of its commands or one of
   const task = { slug: SLUG, title: "Add the flag", done: 1, total: 2 }
   const comments = [
     TAKEN_COMMENT,
-    readyComment(BRANCH, [SLUG], [DECISION], true),
-    readyComment(BRANCH, [SLUG], [], false),
+    readComment(ROOT, FINDINGS),
+    readComment(ROOT, { ...FINDINGS, automatic: false }),
+    readComment(ROOT, { ...FINDINGS, parts: 0, task: TASK }),
+    partComment(ROOT, TASK) ?? "",
     approvedComment(BRANCH, [SLUG]),
-    blockedComment("planning failed: no reviewer answered"),
+    blockedComment("the reading failed: no reader answered"),
+    RETAKEN_ON_CHANGE,
     completionComment([SLUG], []),
     completionComment([SLUG], ["12", "13"]),
     taskLandedText(ROOT, task),

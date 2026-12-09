@@ -1,6 +1,5 @@
 /** What one intake step is given and what it comes to. */
-import type { DirectPlanningRequest } from "./planningDirect.ts"
-import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
+import type { ItemReadingOutcome, ItemReadingRequest } from "./itemReadingTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
 
@@ -9,9 +8,9 @@ interface IntakeInputs {
   readonly root: string
   readonly config: FactoryConfig
   readonly source: WorkSource
-  /** Starts host-driven planning in a conversation: `Planning.planDirectly`, bound by the caller. */
-  readonly plan: (request: DirectPlanningRequest) => Promise<DirectPlanningOutcome>
-  /** The conversation the planning runs in and the notices reach. */
+  /** Starts the reading of an item in a conversation: `Planning.readItem`, bound by the caller. */
+  readonly read: (request: ItemReadingRequest) => Promise<ItemReadingOutcome>
+  /** The conversation the reading runs in and the notices reach. */
   readonly sessionId: string
   readonly log: (message: string) => void
   /** One line to the invoking conversation per step a person would want to see. */
@@ -22,9 +21,10 @@ interface IntakeInputs {
 }
 
 /**
- * What one step did. An item taken from a record rather than from the tracker carries the record's
- * key, title and URL and an empty body. `cause` on `awaiting-approval` is why an approval in code
- * was refused; on `in-progress`, why closing the finished item on the tracker failed.
+ * What one step did; `planned` is an item read and approved. An item taken from a record rather
+ * than from the tracker carries the record's key, title and URL and an empty body. `cause` on
+ * `awaiting-approval` is why an approval in code was refused; on `in-progress`, why closing the
+ * finished item on the tracker failed.
  */
 type IntakeStep =
   | { readonly kind: "idle" }

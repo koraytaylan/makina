@@ -191,17 +191,6 @@ function configuredGates(gates: readonly Gate[]): string {
   return `Configured repository gates (from local settings you cannot read; never reuse their names, and declare their programs in toolchains):\n${listed}`
 }
 
-/**
- * `prompt` followed by the batch's reference, when its run holds one: an author or a reviewer reads
- * what the batch answers in the words discovery read, not only in the scope discovery restated.
- */
-function withReference(prompt: string, reference: string | undefined): string {
-  if (reference === undefined) {
-    return prompt
-  }
-  return `${prompt}\n\n${reference}`
-}
-
 /** Plan owner authors architecture and delegates packets, never duplicating their detailed review. */
 function planAuthorPrompt(
   record: PlanningRecord,
@@ -312,5 +301,4 @@ export {
   planningRestatement,
   planningReviewPrompt,
   planToolCallingNote,
-  withReference,
 }

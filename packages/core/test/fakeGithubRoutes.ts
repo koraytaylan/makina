@@ -1,7 +1,9 @@
 /** The REST endpoints the loopback GitHub (`fakeGithub.ts`) serves, over its in-memory store. */
 import { PER_PAGE_KEY, STATE_REASON_KEY } from "../src/externalKeys.ts"
 import { isPlainRecord } from "../src/record.ts"
+import { blockersJson } from "./fakeGithubDependencies.ts"
 import { type FakePerson, readPermission } from "./fakeGithubPeople.ts"
+import { openPull } from "./fakeGithubPulls.ts"
 import {
   commentJson,
   type FakeStore,
@@ -11,7 +13,6 @@ import {
   reviewJson,
   stamp,
   takeId,
-  takeNumber,
   type WebSite,
 } from "./fakeGithubState.ts"
 import { relatedIssueJson, subIssuesJson } from "./fakeGithubSubIssues.ts"
@@ -141,39 +142,6 @@ function fail(): never {
   throw new Error("the fake GitHub lost a pull request it just created")
 }
 
-/** What a pull request is opened with, in the fake. */
-interface PullDraft {
-  readonly branch: string
-  readonly base?: string
-  readonly title?: string
-  readonly body?: string
-  readonly draft?: boolean
-  readonly at?: string
-}
-
-/** Open a pull request of a pushed branch, and its issue entry; its number. */
-function openPull(store: FakeStore, draft: PullDraft): number {
-  const head = store.branches.get(draft.branch)
-  if (head === undefined) {
-    throw new Error(`the fake GitHub has no branch ${draft.branch}; push it first`)
-  }
-  const number = takeNumber(store)
-  const createdAt = stamp(store, draft.at)
-  const title = draft.title ?? draft.branch
-  const body = draft.body ?? ""
-  store.pulls.set(number, {
-    ...{ number, title, body, branch: draft.branch, base: draft.base ?? "main", head },
-    ...{ draft: draft.draft ?? false, state: "open", merged: false, mergeCommit: null },
-    ...{ mergeable: null, createdAt },
-  })
-  store.issues.set(number, {
-    ...{ number, title, body, labels: [], assignees: [], milestone: null },
-    ...{ state: "open", stateReason: null, parent: null },
-    ...{ createdAt, updatedAt: createdAt, pullRequest: true },
-  })
-  return number
-}
-
 const readPull: Handler = (_request, number, context) => {
   const pull = context.store.pulls.get(number)
   if (pull === undefined) {
@@ -253,6 +221,25 @@ const listIssues: Handler = (request, _number, context) => {
 const listSubIssues: Handler = (request, number, context) =>
   paged(subIssuesJson(context.store, number, context.site), request, context)
 
+const listBlockedBy: Handler = (request, number, context) => {
+  const { store, site } = context
+  if (store.dependenciesStatus !== undefined) {
+    return jsonReply({ message: "Dependencies are not served" }, store.dependenciesStatus)
+  }
+  if (!store.issues.has(number)) {
+    return notFound()
+  }
+  return paged(blockersJson(store, number, site), request, context)
+}
+
+const readIssue: Handler = (_request, number, context) => {
+  const issue = context.store.issues.get(number)
+  if (issue === undefined) {
+    return notFound()
+  }
+  return jsonReply(relatedIssueJson(context.store, issue, context.site))
+}
+
 const updateIssue: Handler = (request, number, context) => {
   const issue = context.store.issues.get(number)
   if (issue === undefined || !isPlainRecord(request.body)) {
@@ -279,8 +266,14 @@ const ROUTES: readonly Route[] = [
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)\/comments$/u, handler: listReviewComments },
   { method: "GET", pattern: /^\/collaborators\/[^/]+\/permission$/u, handler: readPermission },
   { method: "GET", pattern: /^\/issues$/u, handler: listIssues },
+  { method: "GET", pattern: /^\/issues\/(?<number>\d+)$/u, handler: readIssue },
   { method: "PATCH", pattern: /^\/issues\/(?<number>\d+)$/u, handler: updateIssue },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/sub_issues$/u, handler: listSubIssues },
+  {
+    method: "GET",
+    pattern: /^\/issues\/(?<number>\d+)\/dependencies\/blocked_by$/u,
+    handler: listBlockedBy,
+  },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/comments$/u, handler: listComments },
   { method: "POST", pattern: /^\/issues\/(?<number>\d+)\/comments$/u, handler: createComment },
 ]
@@ -296,5 +289,5 @@ function answer(request: RepositoryRequest, context: RouteContext): Response {
   return notFound()
 }
 
-export type { PullDraft, RepositoryRequest, RouteContext }
-export { answer, notFound, openPull }
+export type { RepositoryRequest, RouteContext }
+export { answer, notFound }

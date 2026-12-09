@@ -53,4 +53,4 @@ function subIssuesJson(store: FakeStore, number: number, site: WebSite): Record<
   return subIssuesOf(store, number).map((issue) => relatedIssueJson(store, issue, site))
 }
 
-export { relatedIssueJson, subIssuesJson }
+export { issueAddress, relatedIssueJson, subIssuesJson }

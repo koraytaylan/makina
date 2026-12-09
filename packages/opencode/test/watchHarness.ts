@@ -71,7 +71,7 @@ function fakeSource(): WorkSource {
   return {
     name: "GitHub",
     items: () => Promise.resolve([]),
-    comment: () => Promise.resolve(),
+    comment: () => Promise.resolve(undefined),
     mark: () => Promise.resolve(),
   }
 }
@@ -108,7 +108,7 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
   const given: WatchPorts = {
     start: (slug) => startedRun(`started ${slug}`, Promise.resolve("landed")),
     intake: () => Promise.resolve<IntakeStep>({ kind: "idle" }),
-    plan: () => Promise.reject(new Error("no planning in this test")),
+    read: () => Promise.reject(new Error("no reading in this test")),
     source: () => Promise.resolve(undefined),
     pollMs: () => LONG_POLL_MS,
     controlPollMs: CONTROL_POLL_MS,

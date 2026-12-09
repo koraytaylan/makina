@@ -539,9 +539,46 @@ reviewers must check these manually:
   on workers' behalf.
 - One total active-worker cap includes nested authors without counting suspended
   parents.
-- Explicit approval validates the exact reviewed commit and squash-merges into
-  the configured base branch, retaining the planning branch and legacy external
-  drafts.
+- Explicit approval validates the exact commit that was marked ready, reviewed
+  for a planned batch and host-written and validated for a read item, and
+  squash-merges into the configured base branch, retaining the planning branch
+  and legacy external drafts.
+- A tracker item is read, never planned (`packages/core/src/itemReading.ts`):
+  the item is one plan, each of its open sub-items is one task of it as
+  written, and an item without any is one task. No discovery, plan author,
+  packet author or planning review runs for it. Its readers are read-only
+  architects with no shell, one for the whole item and one for each task: they
+  name the toolchains, the setup, the checks, the exact files, what must land
+  first, the role and what the text lacks, and they design, split, merge and
+  re-scope nothing. A reader that changed its checkout fails the reading. A
+  reading is its conversation's one planning operation while it runs, and its
+  readers count against the same active-worker cap.
+- The host, not a model, writes a read item's plan record
+  (`packages/core/src/itemRecord.ts`,
+  `packages/core/src/itemReadingRecord.ts`) on `plans/item-<key>`: every
+  heading, title, step, invariant and Done when in it is the host's own, and a
+  Done when spells no command. A reader gives it only values parsed fail
+  closed from one JSON object with no other key
+  (`packages/core/src/itemReadingReply.ts`): exact files, never a pattern, a
+  plan record, `.makina` or host configuration; check names and one-line
+  commands that take no name of the settings' gates or of the record's own
+  checks; keys of the item's other tasks; a role; and notes, which the record
+  only quotes. A reply gets one format correction, which never turns a
+  rejection into a reading.
+- A read item's record is ready by validation alone: it passes
+  `validatePlanningRecord`, as every planning batch does, on a clean checkout,
+  and no model reviews it, since no model wrote it. Its checks are commands a
+  reader named and run as every plan's checks do; one baseline check, which
+  passes on the base, is the preflight check, the execution witness of every
+  task and of integration, and a check of every task. A reading that does not
+  end ready leaves no branch, checkout or record, and its branch is deleted
+  only while it still points at the commit the host made
+  (`discardPlanningBranch`, `packages/core/src/planningBranch.ts`).
+- Two tasks of a read item never change one file at once: `taskDependencies`
+  (`packages/core/src/itemRecordGraph.ts`) joins what the tracker says blocks a
+  sub-item with what its reader named, among the item's open sub-items only,
+  refuses a cycle, and makes the later of two tasks that share a file other
+  than a lockfile wait for the earlier.
 - Invalid planning input fails before repository mutation or model spend.
 
 ## Safety: host authority and plan records
@@ -702,7 +739,7 @@ reviewers must check these manually:
   request its run already records before any fetch or push, so one found merged
   is neither pushed to nor opened again, and it finds a request before it opens
   one, so a repeated delivery never opens a second.
-- A request names the tracker item its plan was planned from only by key and
+- A request names the tracker item its plan was read from only by key and
   link, read from the intake records alone (`planItem`,
   `packages/core/src/intakeStatus.ts`): never the item's title, never a
   closing keyword, and with no tracker call or token. A Jira issue key ends
@@ -742,26 +779,53 @@ reviewers must check these manually:
   and landed by `approvePlanningBatches` under an approval control, exactly
   as `/makina-approve <branch>` would. It never approves everything pending,
   and an approval the host refuses never blocks the item.
-- Text from a tracker reaches a role only inside the framed quotation of
-  `intakeObjective` and `intakeReference` (`packages/core/src/intakeText.ts`):
-  one JSON line between markers that carry the item's digest, stated to be
-  data. Discovery reads it in its objective, and every author and reviewer
-  of the item's plans reads the same quotation after its own prompt
-  (`PlanningRun.reference`), never a copy a role wrote. Text the host posts
-  on a tracker passes through `postableText`.
+- The branch intake approves in code is one a reading wrote, which its intake
+  record says (`read`, saved with the ready state). A ready record without
+  that mark holds plans an earlier version authored for the item: that branch
+  is never approved in code. The item is read again (`retakeAuthored`,
+  `packages/core/src/intakeRetake.ts`) and the branch is left as it is, for a
+  person to approve or remove; authored plans a person already approved stay
+  the item's plans.
+- Text from a tracker reaches a role only inside a framed quotation of
+  `packages/core/src/itemQuotation.ts`, built by `quotedDataLines`
+  (`packages/core/src/intakeText.ts`): one JSON line between markers that
+  carry the digest of what they quote, stated to be data. An item's readers
+  read it in their prompts; the roles that implement and judge the item's plan
+  read it in the record the host wrote, never a copy a role wrote. A frame
+  names no tracker and holds no address of one, and nothing a frame holds is
+  the record's own contract: a task's invariant citations are read without it
+  (`withoutQuotedData`, `packages/core/src/quotedData.ts`). Text the host
+  posts on a tracker passes through `postableText`.
+- A tracker's comments are read only when an item is taken, never at a poll
+  (`WorkSource.read`, `packages/core/src/workSource.ts`), and only those a
+  person the repository's owners chose wrote: on GitHub its owner, a member of
+  the organization that owns it or an invited collaborator, never a bot or a
+  deleted account (`chosenAuthor`, `packages/core/src/githubAuthor.ts`). A
+  comment the host posted is never read as a person's: every comment it posts
+  on an item or a sub-item is kept by the id the tracker gave it (`posted` of
+  the intake record, through `commentedOnTracker` and `rememberPostedComment`)
+  and each read is given those ids. A source that cannot tell who wrote a
+  comment reads none.
 - A role's own words reach a tracker or a forge only where the host posts
   them: an implementation report's `update`, posted on the plan's item once
   the task has passed its gates and review and has landed
-  (`packages/core/src/taskUpdate.ts`), a feedback round's report, the questions
-  and answers of planning's decisions in an item's ready comment, the cause of
-  a blocked item when it holds a planning role's words, and the plan and task
-  titles of a request's body. They pass through `postedRoleText`
-  (`packages/core/src/intakeText.ts`), which bounds them, lets no name in them
-  notify anyone and lets no reference in them link an issue or a request; a
-  request's titles pass through `postedTitle`, the same form with their paths
-  kept, since the request publishes the branch they are committed on. No packet
-  tells a role which tracker its work came from or where an update is shown,
-  and no role is given a tool or a token that reaches one.
+  (`packages/core/src/taskUpdate.ts`), a feedback round's report, what an
+  item's readers found, in the comments on the item and on its sub-items
+  (`packages/core/src/intakeComments.ts`), the cause of a blocked item when it
+  holds a reader's words, and the plan and task titles of a request's body.
+  They pass through `postedRoleText` (`packages/core/src/intakeText.ts`),
+  which bounds them, lets no name in them notify anyone and lets no reference
+  in them link an issue or a request; a file or a command a reader named is
+  posted as code (`postedCode`), and a request's titles pass through
+  `postedTitle`, the same form with their paths kept, since the request
+  publishes the branch they are committed on. No packet tells a role which
+  tracker its work came from or where an update is shown, and no role is given
+  a tool or a token that reaches one.
+- What an item's readers found is posted at most once
+  (`packages/core/src/intakeFindings.ts`): one comment on each sub-item whose
+  reader found something, and one on the item. The record keeps the digest of
+  each comment's target and text before it is posted (`noted`), so a step that
+  runs again never posts it twice and a comment the tracker refused is lost.
 - Telling a plan's followers never holds a run back: `planFollowers`
   (`packages/core/src/planFollowers.ts`) never throws, a comment is tried
   once, and a task is recorded as told before anything is posted, so a
@@ -792,11 +856,17 @@ reviewers must check these manually:
   and milestone conditions itself, lie in the item's repository and have no
   sub-issues of its own (`packages/core/src/sourceGithubParts.ts`). An item
   with a sub-item that does not, or one too large to quote whole
-  (`quotationRefusal`), is blocked before any claim or planning and is never
-  planned in part. A refusal names sub-items by number, never by their text.
-- The sub-items an item was planned with are those its intake record keeps.
-  They are closed before the item is commented on and marked done, and a
-  refused close stops there and is tried again.
+  (`itemQuotationRefusal`, `packages/core/src/itemQuotation.ts`, judged before
+  any claim and again once its comments are read), is blocked before any
+  reading and is never read in part. A refusal names sub-items by number,
+  never by their text.
+- The sub-items an item was read with are those its intake record keeps. They
+  are closed before the item is commented on and marked done, and a refused
+  close stops there and is tried again.
+- A blocked item is read again only when its title, its description or one of
+  its sub-items changed, or when a person names it (`/makina-implement
+  <item>`), which reads it as it is; never on a timer, and never because a
+  comment was added.
 - With request delivery one plan is in flight: admission refuses to start or
   resume a plan while another is in review or live
   (`packages/core/src/deliveryInFlight.ts`), and an unreadable state refuses
@@ -1186,7 +1256,7 @@ reviewers must check these manually:
   interrupt, interrupts every tracked session immediately through the host
   cancellation API, cancels gates and aborts prompts. A mode's stop marker is
   told apart from a plugin unload by its parent signal (`personStop`): on a
-  person's stop the watch cuts its wait short, aborts its intake planning,
+  person's stop the watch cuts its wait short, aborts its reading of an item,
   writes the stop marker of the run it started with the source `watch` unless
   that run already has one, waits for that run to settle and removes its
   record; an unload writes no run marker and keeps the record, so the next

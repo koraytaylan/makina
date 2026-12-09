@@ -36,7 +36,7 @@ test.each([
   ["401", (url: string) => ({ apiUrl: url, repository: "acme/widgets", token: "wrong-token" })],
   ["404", (url: string) => ({ apiUrl: url, repository: "acme/other", token: TOKEN })],
 ] as const)(
-  "a claim the tracker answers %s is still planned, the failure noticed",
+  "a claim the tracker answers %s is still read, the failure noticed",
   async (status, connection) => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
@@ -117,7 +117,7 @@ test("intake is refused without a tracker source, and while a step already runs 
     )
     const controller = new AbortController()
     const running = intakeStep({ ...inputs, signal: controller.signal })
-    await harness.planner.started
+    await harness.reader.started
     expect(errorMessage(await rejectionOf(intakeStep(inputs), "a second step"))).toBe(
       "refused: an intake step already runs for this GitHub queue",
     )

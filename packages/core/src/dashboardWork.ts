@@ -30,7 +30,7 @@ interface DashboardWorkItem {
   readonly state: WorkState
   /** Why a blocked item is blocked. */
   readonly cause?: string
-  /** The plans an approved item was planned into, as their slugs. */
+  /** The plans an approved item was read into, as their slugs. */
   readonly plans?: readonly string[]
 }
 

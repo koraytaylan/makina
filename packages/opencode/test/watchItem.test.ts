@@ -104,7 +104,7 @@ test("a run scoped to an item asks intake for that item alone and starts only it
   expect(await watchRecord()).toBeUndefined()
 })
 
-test("a run scoped to an item whose planning waits for a person says how to go on and ends", async () => {
+test("a run scoped to an item whose reading waits for a person says how to go on and ends", async () => {
   await repository()
   await trackerSettings()
   const probe = await startWatch(
@@ -121,7 +121,7 @@ test("a run scoped to an item whose planning waits for a person says how to go o
     ITEM.key,
   )
   const text = await ending(probe)
-  expect(text).toContain("waits for a person")
+  expect(text).toContain("read it and waits for a person")
   expect(text).toContain("plans/widget")
   expect(text).toContain(`/makina-implement ${ITEM.key}`)
   expect(text).toContain("Approval in code was refused: the approval was refused.")
@@ -139,7 +139,9 @@ test("a run scoped to an item ends as blocked, or with work left, naming what to
     },
     ITEM.key,
   )
-  expect(await ending(blocked)).toContain("it is blocked: its text is too long")
+  expect(await ending(blocked)).toContain(
+    `it is blocked: its text is too long. /makina-implement ${ITEM.key} asks for it again.`,
+  )
   const left = await startWatch(
     {
       source: () => Promise.resolve(fakeSource()),
@@ -160,7 +162,9 @@ test("a run scoped to an item that intake finds nothing for ends instead of poll
     { source: () => Promise.resolve(fakeSource()), pollMs: () => SHORT_POLL_MS },
     ITEM.key,
   )
-  expect(await ending(probe)).toContain("found nothing to do")
+  expect(await ending(probe)).toContain(
+    "is not an open item the settings select, or it is closed already.",
+  )
   const reads = probe.intakes.length
   await new Promise((resolve) => setTimeout(resolve, HOLD_MS))
   expect(probe.intakes).toHaveLength(reads)

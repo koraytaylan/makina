@@ -52,10 +52,10 @@ type WatchEnd =
   | { readonly kind: "halted"; readonly slug: string }
   | { readonly kind: "failed"; readonly cause: string }
 
-/** The workflows a watch drives: runs, and the planning intake starts. */
+/** The workflows a watch drives: runs, and the reading of an item that intake starts. */
 type WatchWorkflows = ImplementDependencies & Pick<PluginWorkflows, "planning">
 
-/** The watch's ports in a plugin instance: its runs, intake, planning, tracker and poll interval. */
+/** The watch's ports in a plugin instance: its runs, intake, reading, tracker and poll interval. */
 function watchPorts(
   workflows: WatchWorkflows,
   input: Pick<WatchStart, "sessionId" | "root">,
@@ -63,7 +63,7 @@ function watchPorts(
   return {
     start: planStart(workflows, input),
     intake: intakeStep,
-    plan: (request) => workflows.planning.planDirectly(request),
+    read: (request) => workflows.planning.readItem(request),
     source: (root, config) => workSourceOf({ root, config }),
     pollMs: (config) => config.watchPollSeconds * MILLISECONDS_PER_SECOND,
   }

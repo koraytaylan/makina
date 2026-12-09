@@ -41,8 +41,8 @@ interface WatchPorts {
   /** Starts one plan through the entry `/makina-implement <plan>` uses. */
   readonly start: PlanStart
   readonly intake: (inputs: IntakeInputs) => Promise<IntakeStep>
-  /** Host-driven planning of one item, as intake starts it. */
-  readonly plan: IntakeInputs["plan"]
+  /** The reading of one item, as intake starts it. */
+  readonly read: IntakeInputs["read"]
   /** The tracker the settings name, or undefined when the source is the plan records. */
   readonly source: (root: string, config: FactoryConfig) => Promise<WorkSource | undefined>
   /** Milliseconds between two passes when a pass found nothing to do. */

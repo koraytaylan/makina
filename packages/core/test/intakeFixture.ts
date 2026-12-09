@@ -1,17 +1,21 @@
 /**
  * What the intake suites share: a math repository with its planning branch fixtures, a loopback
- * GitHub source, a scripted fake of `Planning.planDirectly` that makes real reviewed planning
- * branches, and the inputs of one intake step with the notices and log lines it gave.
+ * GitHub source, a scripted source that numbers its comments, a scripted fake of
+ * `Planning.readItem` that makes real reviewed planning branches, and the inputs of one intake step
+ * with the notices and log lines it gave.
  */
 import { errorMessage } from "../src/errorMessage.ts"
 import type { HttpLimits } from "../src/httpClient.ts"
 import type { IntakeInputs } from "../src/intakeTypes.ts"
+import type {
+  ItemReading,
+  ItemReadingOutcome,
+  ItemReadingRequest,
+  TaskReading,
+} from "../src/itemReadingTypes.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
-import type { DirectPlanningRequest } from "../src/planningDirect.ts"
-import type { DirectPlanningOutcome } from "../src/planningDirectEnding.ts"
-import type { PlanningQuestion } from "../src/planningQuestion.ts"
 import { githubSource } from "../src/sourceGithub.ts"
-import type { WorkSource } from "../src/workSource.ts"
+import type { WorkItem, WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
 import type { FakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS } from "./httpServer.ts"
@@ -27,36 +31,80 @@ const LABEL = "makina"
 /** The fast limits with room for a listing page. */
 const INTAKE_LIMITS: HttpLimits = { ...FAST_LIMITS, maxBytes: 262_144 }
 
-/** What one scripted planning does. */
-type ScriptedPlanning =
-  | { readonly kind: "ready"; readonly slug: string; readonly decisions?: PlanningQuestion[] }
-  | { readonly kind: "declined" | "failed" | "cancelled"; readonly cause: string }
-  /** Waits until its signal aborts, then resolves stopped, as the real planning does. */
+/** What one scripted reading does. */
+type ScriptedReading =
+  | {
+      readonly kind: "ready"
+      readonly slug: string
+      /** What the readers found beyond the defaults: the item's own findings. */
+      readonly reading?: Partial<ItemReading>
+      /** What they found for the task at the same index, beyond the defaults. */
+      readonly tasks?: readonly Partial<TaskReading>[]
+    }
+  | { readonly kind: "declined" | "failed"; readonly cause: string }
+  /** Waits until its signal aborts, then resolves stopped, as the real reading does. */
   | { readonly kind: "stopped" }
-  /** Refuses at once, as `planDirectly` does when its conversation already plans. */
+  /** Refuses at once, as `readItem` does when its conversation already reads one. */
   | { readonly kind: "refused" }
 
-/** A fake planner: the requests it was given and the answers its asks returned. */
-interface FakePlanner {
-  readonly plan: (request: DirectPlanningRequest) => Promise<DirectPlanningOutcome>
-  readonly requests: DirectPlanningRequest[]
-  readonly answers: (readonly string[] | undefined)[]
-  /** Resolves once a planning has started, for a test that aborts it. */
+/** A fake reader: the requests it was given. */
+interface FakeReader {
+  readonly read: (request: ItemReadingRequest) => Promise<ItemReadingOutcome>
+  readonly requests: ItemReadingRequest[]
+  /** Resolves once a reading has started, for a test that aborts it. */
   readonly started: Promise<void>
 }
 
-async function readyPlanning(
+/** The baseline check of a default reading. */
+const BASELINE = { name: "baseline", command: "bun test" }
+
+/** The reading of `item` the reader's script gives: one task per open sub-item, else one for the item. */
+function readingOf(item: WorkItem, step: Extract<ScriptedReading, { kind: "ready" }>): ItemReading {
+  const open = (item.parts ?? []).filter((part) => part.open).map((part) => part.key)
+  let keys = [item.key]
+  if (open.length > 0) {
+    keys = open
+  }
+  const tasks = keys.map(
+    (key, index): TaskReading => ({
+      key,
+      touches: ["src/math.ts"],
+      checks: [{ name: "unit tests", command: "bun test" }],
+      dependsOn: [],
+      role: "developer",
+      notes: "",
+      ...step.tasks?.[index],
+    }),
+  )
+  return {
+    toolchains: [],
+    setup: [],
+    baseline: BASELINE,
+    checks: [],
+    notes: "",
+    tasks,
+    ...step.reading,
+  }
+}
+
+async function readyReading(
   root: string,
-  step: Extract<ScriptedPlanning, { kind: "ready" }>,
-): Promise<DirectPlanningOutcome> {
+  request: ItemReadingRequest,
+  step: Extract<ScriptedReading, { kind: "ready" }>,
+): Promise<ItemReadingOutcome> {
   const record = await createPlanningBranch(root, step.slug, "main", [
     { ...mathCore, slug: step.slug },
   ])
   const reviewed = await reviewedBatch(record)
-  return { kind: "ready", branch: reviewed.branch, summary: `ready ${reviewed.branch}` }
+  return {
+    kind: "ready",
+    branch: reviewed.branch,
+    plan: step.slug,
+    reading: readingOf(request.item, step),
+  }
 }
 
-function stoppedPlanning(signal: AbortSignal): Promise<DirectPlanningOutcome> {
+function stoppedReading(signal: AbortSignal): Promise<ItemReadingOutcome> {
   return new Promise((resolve) => {
     const stop = (): void => resolve({ kind: "stopped", cause: errorMessage(signal.reason) })
     if (signal.aborted) {
@@ -66,30 +114,26 @@ function stoppedPlanning(signal: AbortSignal): Promise<DirectPlanningOutcome> {
   })
 }
 
-/** A planner that plays `script` in order, one step per call; a call past its end fails the test. */
-function fakePlanner(root: string, script: ScriptedPlanning[]): FakePlanner {
-  const requests: DirectPlanningRequest[] = []
-  const answers: (readonly string[] | undefined)[] = []
+/** A reader that plays `script` in order, one step per call; a call past its end fails the test. */
+function fakeReader(root: string, script: ScriptedReading[]): FakeReader {
+  const requests: ItemReadingRequest[] = []
   const started = Promise.withResolvers<void>()
-  const plan = async (request: DirectPlanningRequest): Promise<DirectPlanningOutcome> => {
+  const read = async (request: ItemReadingRequest): Promise<ItemReadingOutcome> => {
     const step = script.shift()
     if (step === undefined || step.kind === "refused") {
-      throw new Error("refused: planning is already active in this conversation")
+      throw new Error("refused: a reading is already active in this conversation")
     }
     requests.push(request)
     started.resolve()
     if (step.kind === "stopped") {
-      return await stoppedPlanning(request.signal)
+      return await stoppedReading(request.signal)
     }
     if (step.kind !== "ready") {
       return step
     }
-    if (step.decisions !== undefined) {
-      answers.push(await request.ask(step.decisions, request.signal))
-    }
-    return await readyPlanning(root, step)
+    return await readyReading(root, request, step)
   }
-  return { plan, requests, answers, started: started.promise }
+  return { read, requests, started: started.promise }
 }
 
 /** The settings of a GitHub source on `github` with the given approval. */
@@ -112,13 +156,67 @@ function intakeSource(github: FakeGithub, token = TOKEN): WorkSource {
   return githubSource({ ...github.connection, token }, { labels: [LABEL] }, INTAKE_LIMITS)
 }
 
-/** One step's inputs, the planner it plans with, and what it said. */
+/** A comment a scripted source was given and the id it answered. */
+interface PostedComment {
+  readonly key: string
+  readonly text: string
+  readonly id: string
+}
+
+/** A work source that lists `items`, numbers the comments it is given and records every call. */
+interface ScriptedSource extends WorkSource {
+  readonly posted: PostedComment[]
+  /** Every whole read it was asked for: the item and the comment ids it was told were makina's. */
+  readonly reads: { readonly item: WorkItem; readonly own: readonly string[] }[]
+  readonly marks: string[]
+}
+
+/**
+ * A GitHub-named source over `items`; its `comment` answers ids `c1`, `c2` and so on, and it reads
+ * an item whole only when `read` is given, as the source of a tracker whose comments are read does.
+ */
+function scriptedSource(
+  items: readonly WorkItem[],
+  read?: (item: WorkItem, own: readonly string[]) => WorkItem | Promise<WorkItem>,
+): ScriptedSource {
+  const posted: PostedComment[] = []
+  const reads: { item: WorkItem; own: readonly string[] }[] = []
+  const marks: string[] = []
+  const source: ScriptedSource = {
+    name: "GitHub",
+    posted,
+    reads,
+    marks,
+    items: () => Promise.resolve(items),
+    comment: (item, text) => {
+      const id = `c${posted.length + 1}`
+      posted.push({ key: item.key, text, id })
+      return Promise.resolve(id)
+    },
+    mark: (item, mark) => {
+      marks.push(`${item.key} ${mark}`)
+      return Promise.resolve()
+    },
+  }
+  if (read === undefined) {
+    return source
+  }
+  return {
+    ...source,
+    read: async (item, own) => {
+      reads.push({ item, own })
+      return await read(item, own)
+    },
+  }
+}
+
+/** One step's inputs, the reader it reads with, and what it said. */
 interface IntakeHarness {
   readonly root: string
   readonly inputs: IntakeInputs
-  readonly planner: FakePlanner
-  /** The planner's script; a test may add to it between steps. */
-  readonly script: ScriptedPlanning[]
+  readonly reader: FakeReader
+  /** The reader's script; a test may add to it between steps. */
+  readonly script: ScriptedReading[]
   readonly notices: string[]
   readonly logs: string[]
 }
@@ -128,7 +226,7 @@ async function intakeHarness(
   github: FakeGithub,
   options: {
     approve?: "manual" | "automatic"
-    script?: ScriptedPlanning[]
+    script?: ScriptedReading[]
     source?: WorkSource
     signal?: AbortSignal
   } = {},
@@ -137,12 +235,12 @@ async function intakeHarness(
   const notices: string[] = []
   const logs: string[] = []
   const script = options.script ?? []
-  const planner = fakePlanner(root, script)
+  const reader = fakeReader(root, script)
   const inputs: IntakeInputs = {
     root,
     config: intakeConfig(github, options.approve ?? "automatic"),
     source: options.source ?? intakeSource(github),
-    plan: planner.plan,
+    read: reader.read,
     sessionId: "intake-session",
     log: (message) => logs.push(message),
     notice: (text) => {
@@ -151,7 +249,7 @@ async function intakeHarness(
     },
     signal: options.signal ?? new AbortController().signal,
   }
-  return { root, inputs, planner, script, notices, logs }
+  return { root, inputs, reader, script, notices, logs }
 }
 
 /** An open issue the source admits. */
@@ -159,15 +257,16 @@ function admittedIssue(github: FakeGithub, title: string, body = "Add it."): num
   return github.addIssue({ title, body, labels: [LABEL] })
 }
 
-export type { FakePlanner, IntakeHarness, ScriptedPlanning }
+export type { FakeReader, IntakeHarness, PostedComment, ScriptedReading, ScriptedSource }
 export {
   admittedIssue,
-  fakePlanner,
+  fakeReader,
   INTAKE_LIMITS,
   intakeConfig,
   intakeHarness,
   intakeSource,
   LABEL,
   REPOSITORY,
+  scriptedSource,
   TOKEN,
 }

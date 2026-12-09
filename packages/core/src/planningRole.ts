@@ -4,7 +4,6 @@ import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
 import { planningPermissions } from "./planningFiles.ts"
-import { withReference } from "./planningPrompts.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
@@ -158,7 +157,7 @@ async function role(
         api,
         id,
         report,
-        prompt: withReference(prompt, run.reference),
+        prompt,
         attachments: forwardAttachments ? run.attachments : undefined,
       },
       run,

@@ -70,11 +70,11 @@ function sourceText(config: FactoryConfig): string {
   if (source === undefined) {
     return `it implements ${sourceSelection(config)}`
   }
-  let approval = "a person approves each planned item with /makina-approve"
+  let approval = "a person approves each read item with /makina-approve"
   if (source.approve === "automatic") {
-    approval = "each planned item is approved in code"
+    approval = "work on each starts with no approval"
   }
-  return `it takes ${sourceSelection(config)} and plans them (${approval}), and implements the approved plans`
+  return `it takes ${sourceSelection(config)}, reads each with its sub-items and adds what each needs as a comment (${approval}), and implements them`
 }
 
 /** How a finished plan is delivered, as the start line says it. */
@@ -86,7 +86,7 @@ function deliveryText(config: FactoryConfig): string {
   return `delivers each finished plan as a request on the remote "${delivery.remote}" and follows it to its merge, one at a time`
 }
 
-/** The line a started watch answers with. */
+/** The line a started watch answers with: where its work comes from, how it is delivered and how it ends. */
 function startedText(config: FactoryConfig): string {
   return `${WATCH_NAME} started: ${sourceText(config)}, ${deliveryText(config)}, and looks for work every ${config.watchPollSeconds} s until /${WATCH_COMMAND_TEXT.name} ${WATCH_STOP_ARGUMENT} or /${STOP_COMMAND_NAME} ends it.`
 }
@@ -253,4 +253,4 @@ function watchCommandDefinition(workflows: WatchWorkflows): MakinaCommand {
 }
 
 export type { WatchAction, WatchRequest }
-export { watchAction, watchCommand, watchCommandDefinition }
+export { startedText, watchAction, watchCommand, watchCommandDefinition }

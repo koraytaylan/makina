@@ -13,6 +13,7 @@ import {
   SUBMITTED_AT_KEY,
   UPDATED_AT_KEY,
 } from "../src/externalKeys.ts"
+import type { FakeBlocker } from "./fakeGithubDependencies.ts"
 import { type FakePerson, userJson } from "./fakeGithubPeople.ts"
 
 type FakeReviewState = "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING"
@@ -101,6 +102,10 @@ interface FakeStore {
   readonly reviews: FakeReview[]
   readonly reviewComments: FakeReviewComment[]
   readonly comments: FakeComment[]
+  /** The issues each issue is blocked by, by the blocked issue's number. */
+  readonly blockers: Map<number, readonly FakeBlocker[]>
+  /** The status the dependencies API answers every request with; undefined serves it, as a current server does. */
+  dependenciesStatus: number | undefined
   /** The accounts the repository knows, by login: the token's own and whoever authored anything. */
   readonly people: Map<string, FakePerson>
   /** Branch name to head commit, for the branches the repository has. */
@@ -120,6 +125,8 @@ function fakeStore(): FakeStore {
     reviews: [],
     reviewComments: [],
     comments: [],
+    blockers: new Map(),
+    dependenciesStatus: undefined,
     people: new Map(),
     branches: new Map(),
     nextNumber: 1,

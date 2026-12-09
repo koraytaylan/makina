@@ -130,12 +130,20 @@ async function reviewLine(root: string): Promise<string> {
   }
 }
 
+/** Where a taken item stands, in words: an item whose record says `planning` is being read. */
+function stateWords(state: IntakeStatusEntry["state"]): string {
+  if (state === "planning") {
+    return "being read"
+  }
+  return state
+}
+
 /** One taken item of the intake line, as `reader` may read it. */
 function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
   if (reader === "person") {
-    return `${entry.key} "${entry.title}": ${entry.state}`
+    return `${entry.key} "${entry.title}": ${stateWords(entry.state)}`
   }
-  return `${entry.key}: ${entry.state}`
+  return `${entry.key}: ${stateWords(entry.state)}`
 }
 
 /** The intake records of the configured tracker, or nothing when the source is the plan records. */

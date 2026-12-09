@@ -1,6 +1,7 @@
-/** Intake of an item with sub-items: taken with them, blocked whole when it cannot be, and taken again once they change. */
+/** Intake of an item with sub-items: read with them, blocked whole when it cannot be, and taken again once they change. */
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
+import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
 import { readIntakeRecord } from "../src/intakeRecord.ts"
 import { MAX_OBJECTIVE_BODY_CHARACTERS, MAX_OBJECTIVE_PARTS } from "../src/intakeText.ts"
 import type { WorkItem, WorkSource } from "../src/workSource.ts"
@@ -11,13 +12,8 @@ import { registerPlanningBranchFixtures, TEST_TIMEOUT_MS } from "./planningBranc
 registerPlanningBranchFixtures()
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
-/** The line of an objective or a reference that holds the quoted item. */
-const QUOTED_LINE = 3
-/** The first line of an objective or a reference that belongs to the quotation. */
-const QUOTATION_START = 2
 /** How the cause of an item too large to quote starts. */
 const TOO_LARGE = /^it and its sub-items are \d+ bytes of text, more than the /u
-const RETAKEN = "It is taken again once its title, its description or one of its sub-items changes."
 
 /** A sub-issue of `parent` that the source's label selects. */
 function trustedSubIssue(
@@ -33,8 +29,34 @@ function untrustedCause(...numbers: number[]): string {
   return `its open sub-issues must meet the source's label, assignee and milestone conditions for their text to be trusted, and these do not: ${named}`
 }
 
+/** The sub-issues of the item of the first test: its two open ones and its closed one. */
+interface Family {
+  readonly issue: number
+  readonly first: number
+  readonly second: number
+  readonly done: number
+}
+
+/** What each issue of `family` was told, by issue. */
+function told(github: FakeGithub, family: Family): Record<keyof Family, string[]> {
+  const text = (number: number) => github.comments(number).map((comment) => comment.body)
+  return {
+    issue: text(family.issue),
+    first: text(family.first),
+    second: text(family.second),
+    done: text(family.done),
+  }
+}
+
+/** What the first sub-issue is told it needs. */
+const FIRST_NEEDS = [
+  "What this sub-item needs before work starts, as read from it and from the repository:",
+  "- Files it changes: `src/add.ts`.",
+  "- Checks that prove it: `bun test`.",
+].join("\n")
+
 test(
-  "an issue is taken with its open sub-issues: quoted to discovery and to every author, and recorded for the close",
+  "an issue is read with its open sub-issues: each is one task and is told what it needs, and they are recorded for the close",
   async () => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math", "Rules for every part.")
@@ -43,23 +65,28 @@ test(
       github.closeIssue(done)
       const second = trustedSubIssue(github, issue, { title: "Subtract", body: "Subtract." })
       const harness = await intakeHarness(github, {
-        script: [{ kind: "ready", slug: "math-tools" }],
+        script: [
+          {
+            kind: "ready",
+            slug: "math-tools",
+            tasks: [
+              { touches: ["src/add.ts"] },
+              { touches: ["src/subtract.ts"], dependsOn: [String(first)] },
+            ],
+          },
+        ],
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      const [request] = harness.planner.requests
-      const objective = request?.objective.split("\n") ?? []
-      expect(JSON.parse(objective[QUOTED_LINE] ?? "")).toMatchObject({
+      const [request] = harness.reader.requests
+      expect(request?.item).toMatchObject({
         key: String(issue),
         body: "Rules for every part.",
         parts: [
-          { key: String(first), title: "Add", body: "Add integers." },
-          { key: String(second), title: "Subtract", body: "Subtract." },
+          { key: String(first), title: "Add", body: "Add integers.", open: true },
+          { key: String(done), title: "Done", open: false },
+          { key: String(second), title: "Subtract", body: "Subtract.", open: true },
         ],
-        closed: [{ key: String(done), title: "Done" }],
       })
-      expect(request?.reference?.split("\n").slice(QUOTATION_START)).toEqual(
-        objective.slice(QUOTATION_START),
-      )
       expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
         state: "approved",
         parts: [String(first), String(second)],
@@ -67,7 +94,20 @@ test(
       expect(harness.notices[0]).toContain(
         `"Add math" (${github.url}/${REPOSITORY}/issues/${issue}), with its 2 open sub-items, one of the GitHub issues`,
       )
-      expect([first, second].map((number) => github.comments(number))).toEqual([[], []])
+      expect(harness.notices).toContain(
+        `Intake: GitHub item ${issue} "Add math" was read into plans/math-tools as math-tools: 2 tasks.`,
+      )
+      const comments = told(github, { issue, first, second, done })
+      expect(comments.first).toEqual([FIRST_NEEDS])
+      expect(comments.second).toEqual([
+        expect.stringContaining(`- It waits for these sub-items to land first: #${first}.`),
+      ])
+      expect(comments.done).toEqual([])
+      expect(comments.issue).toEqual([
+        TAKEN_COMMENT,
+        expect.stringContaining("it has 2 open sub-items, each of which is one task."),
+        expect.stringContaining("on branch plans/math-tools."),
+      ])
       expect([first, second].map((number) => github.issue(number).state)).toEqual(["open", "open"])
       expect(await intakeStep(harness.inputs)).toMatchObject({
         kind: "in-progress",
@@ -79,7 +119,7 @@ test(
 )
 
 test(
-  "an item its source refuses is blocked before any claim or planning, and taken once its sub-issue is trusted",
+  "an item its source refuses is blocked before any claim or reading, and taken once its sub-issue is trusted",
   async () => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
@@ -89,15 +129,15 @@ test(
       })
       const cause = untrustedCause(sub)
       expect(await intakeStep(harness.inputs)).toMatchObject({ kind: "blocked", cause })
-      expect(harness.planner.requests).toEqual([])
+      expect(harness.reader.requests).toEqual([])
       const blocked = await readIntakeRecord(harness.root, "github", String(issue))
       expect(blocked).toMatchObject({ state: "blocked", attempts: 0, cause })
       expect(blocked?.parts).toBeUndefined()
       expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-        expect.stringContaining(`This item could not be planned: ${cause}\n\n${RETAKEN}`),
+        `This item could not be started: ${cause}\n\n${RETAKEN_ON_CHANGE}`,
       ])
       expect(harness.notices).toEqual([
-        `Intake: GitHub item ${issue} "Add math" is blocked: ${cause}. ${RETAKEN}`,
+        `Intake: GitHub item ${issue} "Add math" is blocked: ${cause}. ${RETAKEN_ON_CHANGE} /makina-implement ${issue} asks for it again.`,
       ])
       github.issue(sub).body = "Edited by whoever opened it."
       expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
@@ -138,8 +178,8 @@ test(
       expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
       github.issue(sub).body = "Add integer addition to src/math.ts."
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(harness.planner.requests).toHaveLength(2)
-      expect(harness.planner.requests[1]?.objective).toContain(
+      expect(harness.reader.requests).toHaveLength(2)
+      expect(harness.reader.requests[1]?.item.parts?.[0]?.body).toBe(
         "Add integer addition to src/math.ts.",
       )
     })
@@ -147,7 +187,7 @@ test(
   TEST_TIMEOUT_MS,
 )
 
-test("an item too large to quote whole is blocked with no claim, no planning and no part of it taken", async () => {
+test("an item too large to quote whole is blocked with no claim, no reading and no part of it taken", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const body = "y".repeat(MAX_OBJECTIVE_BODY_CHARACTERS)
     const parts = Array.from({ length: MAX_OBJECTIVE_PARTS }, (_unused, index) => ({
@@ -165,7 +205,7 @@ test("an item too large to quote whole is blocked with no claim, no planning and
       items: () => Promise.resolve([large]),
       comment: (_item, text) => {
         posted.push(text)
-        return Promise.resolve()
+        return Promise.resolve(undefined)
       },
       mark: (item, mark) => {
         marked.push(`${item.key} ${mark}`)
@@ -178,7 +218,7 @@ test("an item too large to quote whole is blocked with no claim, no planning and
       kind: "blocked",
       cause: expect.stringMatching(TOO_LARGE),
     })
-    expect(harness.planner.requests).toEqual([])
+    expect(harness.reader.requests).toEqual([])
     expect(marked).toEqual([])
     expect(posted).toEqual([expect.stringContaining("split it into several items")])
     expect(await readIntakeRecord(harness.root, "github", "1")).toMatchObject({

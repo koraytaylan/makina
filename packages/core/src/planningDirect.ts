@@ -11,14 +11,20 @@ import {
   readyEnding,
   recommendedOption,
 } from "./planningDirectEnding.ts"
-import { discover, operation, runDiscovery, withRepositoryGuard } from "./planningDiscover.ts"
+import {
+  discover,
+  operation,
+  releaseRun,
+  runDiscovery,
+  withRepositoryGuard,
+} from "./planningDiscover.ts"
 import {
   type DiscoveryOptions,
   type DiscoveryProposal,
   parseDiscoveryProposal,
 } from "./planningProposal.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
-import { type PlanningState, planningRegistry } from "./planningState.ts"
+import type { PlanningState } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -48,11 +54,6 @@ type DirectPlanningPhase =
 interface DirectPlanningRequest {
   readonly sessionId: string
   readonly objective: string
-  /**
-   * What the objective answers, for every author and reviewer of the batch to read after its own
-   * prompt; the caller frames any text in it that it did not write. Discovery reads the objective alone.
-   */
-  readonly reference?: string
   readonly ask: PlanningAsk
   readonly onPhase: (phase: DirectPlanningPhase | undefined) => void
   /** Stops the planning; its roles are interrupted and nothing further is authored. */
@@ -147,7 +148,6 @@ async function decideAndAuthor(
     }
   }
   onPhase({ phase: "authoring", plans: proposal.plans.length })
-  run.reference = request.reference
   await author(state, {
     sessionId,
     run,
@@ -254,20 +254,6 @@ function plansWithDecisions(
   }
   const lines = decisionLines(decisions, answers)
   return plans.map((plan) => ({ ...plan, objective: `${plan.objective}\n${lines}` }))
-}
-
-/**
- * Release the conversation's discovery once host-driven planning ends without authoring it; an
- * authored batch was released by authoring, and a run that replaced this one is left alone.
- */
-function releaseRun(state: PlanningState, sessionId: string, run: PlanningRun): void {
-  if (state.runs.get(sessionId) !== run) {
-    return
-  }
-  state.runs.delete(sessionId)
-  if (!state.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === state.owner) {
-    planningRegistry().owners.delete(sessionId)
-  }
 }
 
 export type { DirectPlanningPhase, DirectPlanningRequest, PlanningAsk }

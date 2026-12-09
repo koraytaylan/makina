@@ -64,12 +64,12 @@ async function createPlanningBranch(
     made.saved = true
     await assertNumbersStillFree(root, record)
   } catch (error) {
-    await discardUnrecordedBranch(error, root, record, made)
+    await discardPlanningBranch(error, root, record, { made, expectedOid: record.baseOid })
   }
   return record
 }
 
-/** What a failed creation already made: its worktree attached, its record saved. */
+/** What a creation or a reading already made of a planning batch: its worktree attached, its record saved. */
 interface MadeParts {
   attached: boolean
   saved: boolean
@@ -154,22 +154,25 @@ async function planningBranchNames(root: string): Promise<Set<string>> {
 }
 
 /**
- * Remove a planning branch and worktree, with the record a refused creation saved, then
- * rethrow `error`: nothing could list, approve or clean them up, and a retry would
- * otherwise take a suffixed name. Only a branch this attempt claimed with
- * {@link claimPlanningBranch} reaches here, so a concurrent process's branch of
- * the same name is never a candidate. The worktree is removed only when this
- * attempt attached it, and the branch is deleted only while it still points at
- * the planning baseline (an atomic compare-and-delete), so no planning commit is
- * lost. A failed step never skips a later one, and is thrown beside `error`
- * through {@link failAfterCleanup}, never in its place.
+ * Remove a planning branch and worktree, with the record a refused creation or an abandoned
+ * reading saved, then rethrow `error`: nothing could list, approve or clean them up, and a retry
+ * would otherwise take a suffixed name. Only a branch the caller claimed with
+ * {@link claimPlanningBranch} reaches here, so a concurrent process's branch of the same name is
+ * never a candidate. The worktree is removed only when `made.attached`, and the branch is deleted
+ * only while it still points at `expectedOid` (an atomic compare-and-delete): the planning
+ * baseline for a branch nothing was committed on, or the commit the caller made on it, so no
+ * commit the caller did not make is lost. A failed step never skips a later one, and is thrown
+ * beside `error` through {@link failAfterCleanup}, never in its place.
+ * @param discard What the caller made, and the commit its branch must still point at.
+ * @throws {unknown} Always: `error`, or both it and the cleanup failure aggregated.
  */
-async function discardUnrecordedBranch(
+async function discardPlanningBranch(
   error: unknown,
   root: string,
   record: PlanningRecord,
-  made: MadeParts,
+  discard: { readonly made: MadeParts; readonly expectedOid: string },
 ): Promise<never> {
+  const { made, expectedOid } = discard
   const label = `planning branch ${record.branch}`
   const worktreeSteps = [() => gitOk(root, ["worktree", "prune"])]
   if (made.attached) {
@@ -177,7 +180,7 @@ async function discardUnrecordedBranch(
   }
   const steps = [
     () => serializedWorktree(() => disposeInOrder(worktreeSteps, label)),
-    () => gitOk(root, ["update-ref", "-d", `${BRANCH_REF_PREFIX}${record.branch}`, record.baseOid]),
+    () => gitOk(root, ["update-ref", "-d", `${BRANCH_REF_PREFIX}${record.branch}`, expectedOid]),
   ]
   if (made.saved) {
     // The record goes first, so no listing finds a batch whose checkout is being removed.
@@ -262,4 +265,5 @@ async function safePlanningParents(root: string, path: string): Promise<void> {
   )
 }
 
-export { claimPlanningBranch, createPlanningBranch, safePlanningParents }
+export type { MadeParts }
+export { claimPlanningBranch, createPlanningBranch, discardPlanningBranch, safePlanningParents }

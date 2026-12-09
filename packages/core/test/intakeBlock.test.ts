@@ -1,8 +1,9 @@
-/** Intake's blocks and retries: a planning without a branch, an interrupted planning, a stop and a refused start. */
+/** Intake's blocks and retries: a reading without a branch, an interrupted reading, a stop and a refused start. */
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
+import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
 import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
-import { MAX_PLANNING_ATTEMPTS } from "../src/intakeTake.ts"
+import { MAX_READING_ATTEMPTS } from "../src/intakeTake.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import { rejectionOf } from "./httpServer.ts"
@@ -14,91 +15,73 @@ registerPlanningBranchFixtures()
 const GITHUB = { repository: "acme/widgets", token: TOKEN }
 
 test.each([
-  ["declined", "it duplicates plan 0003"],
-  ["failed", "discovery reply is not exactly one JSON object"],
+  ["declined", "it duplicates plan 0003", "it duplicates plan 0003"],
+  [
+    "failed",
+    "a reader's reply is not exactly one JSON object",
+    "the reading failed: a reader's reply is not exactly one JSON object",
+  ],
 ] as const)(
-  "a planning %s blocks the item with its cause, posted on the item",
-  async (kind, cause) => {
+  "a reading that %s blocks the item with its cause, posted on the item and told in the conversation",
+  async (kind, cause, blocked) => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
       const harness = await intakeHarness(github, { script: [{ kind, cause }] })
       const step = await intakeStep(harness.inputs)
-      expect(step).toMatchObject({ kind: "blocked", cause: `planning ${kind}: ${cause}` })
+      expect(step).toMatchObject({ kind: "blocked", cause: blocked })
       expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
         state: "blocked",
-        cause: `planning ${kind}: ${cause}`,
+        cause: blocked,
       })
-      expect(github.comments(issue).at(-1)?.body).toContain(
-        `This item could not be planned: planning ${kind}: ${cause}`,
+      expect(github.comments(issue).at(-1)?.body).toBe(
+        `This item could not be started: ${blocked}\n\n${RETAKEN_ON_CHANGE}`,
+      )
+      expect(harness.notices.at(-1)).toBe(
+        `Intake: GitHub item ${issue} "Add math" is blocked: ${blocked}. ${RETAKEN_ON_CHANGE} /makina-implement ${issue} asks for it again.`,
       )
     })
   },
 )
 
-test("no name in a planning role's words notifies anyone, and no reference in them links an issue, from the comment of a blocked item", async () => {
+test("no name in a reader's words notifies anyone, and no reference in them links an issue, from the comment of a blocked item", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const cause = "ask @acme/everyone or [~jdoe] first, as #3 did"
     const harness = await intakeHarness(github, { script: [{ kind: "declined", cause }] })
-    // The record and the conversation keep the cause as the role wrote it: neither is a tracker.
-    expect(await intakeStep(harness.inputs)).toMatchObject({
-      kind: "blocked",
-      cause: `planning declined: ${cause}`,
-    })
+    // The record and the conversation keep the cause as the reader wrote it: neither is a tracker.
+    expect(await intakeStep(harness.inputs)).toMatchObject({ kind: "blocked", cause })
     expect(github.comments(issue).at(-1)?.body).toStartWith(
-      "This item could not be planned: planning declined: ask @\u200Bacme/everyone or [\u200B~jdoe] first, as #\u200B3 did\n\n",
+      "This item could not be started: ask @\u200Bacme/everyone or [\u200B~jdoe] first, as #\u200B3 did\n\n",
     )
   })
 })
 
 test(
-  "no name in a planning decision or its answer notifies anyone from the comment of a planned item",
+  "no name in a reader's notes notifies anyone, and no reference in them links an issue, from the comment of a read item, whose branch and plan stay byte for byte",
   async () => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
-      const owner = {
-        question: "Should [~jdoe] or @acme/security own this?",
-        header: "Owner",
-        options: ["@octocat", "nobody"],
-        recommended: 0,
-      }
+      const notes = "Ask [~jdoe] or @acme/security; GH-12 covers this, or #7?"
       const harness = await intakeHarness(github, {
-        script: [{ kind: "ready", slug: "math-tools", decisions: [owner] }],
+        script: [
+          {
+            kind: "ready",
+            slug: "fix-gh-12",
+            reading: { notes },
+            tasks: [{ notes: "Thanks @octocat" }],
+          },
+        ],
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(github.comments(issue).map((comment) => comment.body)[1]).toContain(
-        "- Should [\u200B~jdoe] or @\u200Bacme/security own this? → @\u200Boctocat\n",
-      )
-    })
-  },
-  TEST_TIMEOUT_MS,
-)
-
-test(
-  "a planned item's comment holds its branch and its plans byte for byte, beside a role's reference that is broken",
-  async () => {
-    await withFakeGithub(GITHUB, async (github) => {
-      const issue = admittedIssue(github, "Add math")
-      const scope = {
-        question: "Does GH-12 cover this, or #7?",
-        header: "Scope",
-        options: ["GH-12 alone", "both"],
-        recommended: 0,
-      }
-      const harness = await intakeHarness(github, {
-        script: [{ kind: "ready", slug: "fix-gh-12", decisions: [scope] }],
-      })
-      const planned = await intakeStep(harness.inputs)
-      expect(planned).toMatchObject({ kind: "planned", plans: [expect.stringContaining("gh-12")] })
-      const record = await readIntakeRecord(harness.root, "github", String(issue))
-      const branch = record?.branch ?? ""
-      expect(branch).toContain("fix-gh-12")
       const posted = github.comments(issue).map((comment) => comment.body)[1] ?? ""
       // The names the host made are what a person copies: no invisible character is put in them.
-      expect(posted).toStartWith(`This item is planned on branch ${branch}: `)
-      expect(posted.split("\n")[0]).not.toContain("\u200B")
-      // The role's own words beside them link nothing.
-      expect(posted).toContain("- Does GH-\u200B12 cover this, or #\u200B7? → GH-\u200B12 alone\n")
+      expect(posted).toContain("It is recorded as plan fix-gh-12 on branch plans/fix-gh-12. ")
+      expect(posted).not.toContain("plan fix-gh-\u200B12")
+      // The readers' own words beside them notify and link nothing.
+      expect(posted).toContain("- Notes: Thanks @\u200Boctocat")
+      expect(posted).toContain(
+        "Notes on the whole item: Ask [\u200B~jdoe] or @\u200Bacme/security; GH-\u200B12 covers this, or #\u200B7?",
+      )
     })
   },
   TEST_TIMEOUT_MS,
@@ -112,7 +95,7 @@ test("a blocked cause posted on the item names no local path outside the reposit
     harness.script.push({ kind: "failed", cause })
     await intakeStep(harness.inputs)
     const posted = github.comments(issue).at(-1)?.body ?? ""
-    expect(posted).toContain("checkout docs/plans/x and <local path> failed")
+    expect(posted).toContain("the reading failed: checkout docs/plans/x and <local path> failed")
     expect(posted).not.toContain(harness.root)
   })
 })
@@ -130,7 +113,7 @@ test(
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("blocked")
       expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
-      expect(harness.planner.requests).toHaveLength(1)
+      expect(harness.reader.requests).toHaveLength(1)
       github.issue(issue).body = "Add integer addition to src/math.ts."
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
       expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
@@ -143,7 +126,7 @@ test(
 )
 
 test(
-  "an interrupted planning is planned again up to the cap, then blocked",
+  "an interrupted reading is read again up to the cap, then blocked",
   async () => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math", "Add it.")
@@ -165,19 +148,19 @@ test(
         attempts: 2,
       })
       expect(github.comments(issue).some((comment) => comment.body.includes("took"))).toBe(false)
-      const exhausted = { ...interrupted, attempts: MAX_PLANNING_ATTEMPTS }
+      const exhausted = { ...interrupted, attempts: MAX_READING_ATTEMPTS }
       await saveIntakeRecord(harness.root, exhausted)
       expect(await intakeStep(harness.inputs)).toMatchObject({
         kind: "blocked",
-        cause: `its planning was interrupted ${MAX_PLANNING_ATTEMPTS} times without settling`,
+        cause: `its reading was interrupted ${MAX_READING_ATTEMPTS} times without settling`,
       })
-      expect(harness.planner.requests).toHaveLength(1)
+      expect(harness.reader.requests).toHaveLength(1)
     })
   },
   TEST_TIMEOUT_MS,
 )
 
-test("a stop during planning leaves the item planning and is never recorded as a block", async () => {
+test("a stop during a reading leaves the item in its reading state and is never recorded as a block", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const controller = new AbortController()
@@ -186,25 +169,23 @@ test("a stop during planning leaves the item planning and is never recorded as a
       script: [{ kind: "stopped" }],
     })
     const step = intakeStep(harness.inputs)
-    await harness.planner.started
+    await harness.reader.started
     controller.abort(new Error("watch stopped"))
     expect(await rejectionOf(step, "a stopped step")).toEqual(new Error("watch stopped"))
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
       state: "planning",
       attempts: 1,
     })
-    expect(github.comments(issue).map((comment) => comment.body)).toEqual([
-      expect.stringContaining("This item is taken"),
-    ])
+    expect(github.comments(issue).map((comment) => comment.body)).toEqual([TAKEN_COMMENT])
   })
 })
 
-test("a planning the planner refused to start gives its attempt back", async () => {
+test("a reading the reader refused to start gives its attempt back", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const harness = await intakeHarness(github, { script: [{ kind: "refused" }] })
     expect(await rejectionOf(intakeStep(harness.inputs), "a refused start")).toEqual(
-      new Error("refused: planning is already active in this conversation"),
+      new Error("refused: a reading is already active in this conversation"),
     )
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
       state: "planning",
@@ -213,7 +194,7 @@ test("a planning the planner refused to start gives its attempt back", async () 
   })
 })
 
-test("an interrupted planning of an item the tracker no longer admits is blocked", async () => {
+test("an interrupted reading of an item the tracker no longer admits is blocked", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const harness = await intakeHarness(github)
@@ -230,8 +211,8 @@ test("an interrupted planning of an item the tracker no longer admits is blocked
     expect(await intakeStep(harness.inputs)).toMatchObject({
       kind: "blocked",
       cause:
-        'its planning was interrupted and it is no longer among the open GitHub issues of acme/widgets labelled "makina"',
+        'its reading was interrupted and it is no longer among the open GitHub issues of acme/widgets labelled "makina"',
     })
-    expect(harness.planner.requests).toEqual([])
+    expect(harness.reader.requests).toEqual([])
   })
 })

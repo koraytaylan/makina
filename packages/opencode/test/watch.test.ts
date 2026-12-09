@@ -136,7 +136,7 @@ test("a repeated wait is said once, and a changed reason is said again", async (
   const waits = probe.notices.filter((text) => text.includes("it looks again"))
   expect(waits).toEqual([
     "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
-    'Makina watch: waiting for a person to approve planning/0002-widget, planned from GitHub item 7 "Add a widget", with /makina-approve; it looks again every 60 s.',
+    'Makina watch: waiting for a person to approve planning/0002-widget, read from GitHub item 7 "Add a widget", with /makina-approve; it looks again every 60 s.',
     "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
   ])
 })
@@ -155,13 +155,15 @@ test("a status a model reads names a tracker item by its key, and a person's sta
   expect(
     await pollUntil(() => probe.notices.some((text) => text.includes("to approve")), WATCH_POLLS),
   ).toBe(true)
-  const waiting = "waiting for a person to approve planning/0002-widget, planned from GitHub item 7"
+  const waiting = "waiting for a person to approve planning/0002-widget, read from GitHub item 7"
   const person = await watchStatusText(root, WATCH_SESSION)
   expect(person).toContain(
-    `Last: planned GitHub item 7 "Add a widget". Now: ${waiting} "Add a widget", with /makina-approve.`,
+    `Last: read and approved GitHub item 7 "Add a widget". Now: ${waiting} "Add a widget", with /makina-approve.`,
   )
   const model = await watchStatusText(root, WATCH_SESSION, "model")
-  expect(model).toContain(`Last: planned GitHub item 7. Now: ${waiting}, with /makina-approve.`)
+  expect(model).toContain(
+    `Last: read and approved GitHub item 7. Now: ${waiting}, with /makina-approve.`,
+  )
   expect(model).not.toContain(ITEM.title)
   await stopWatch(probe)
 })

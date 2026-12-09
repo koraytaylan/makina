@@ -135,4 +135,4 @@ function withoutSelectedSubIssues(selected: readonly RepliedIssue[]): RepliedIss
   return selected.filter((issue) => issue.parent === undefined || !addresses.has(issue.parent))
 }
 
-export { itemWithParts, MAX_NAMED_SUB_ISSUES, withoutSelectedSubIssues }
+export { inRepositoryOf, itemWithParts, MAX_NAMED_SUB_ISSUES, withoutSelectedSubIssues }

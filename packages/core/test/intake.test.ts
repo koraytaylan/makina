@@ -1,10 +1,11 @@
-/** Intake end to end over real planning branches and a loopback GitHub or Jira: take, plan, approve, one item at a time. */
+/** Intake end to end over real planning branches and a loopback GitHub or Jira: take, read, approve, one item at a time. */
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathPresent } from "../src/fsPath.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { intakeStep } from "../src/intake.ts"
+import { TAKEN_COMMENT } from "../src/intakeComments.ts"
 import { intakeDirectory, readIntakeRecord } from "../src/intakeRecord.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
 import { jiraSource } from "../src/sourceJira.ts"
@@ -19,22 +20,16 @@ import { JIRA_LIMITS, jiraOptions } from "./sourceJiraFixture.ts"
 registerPlanningBranchFixtures()
 
 const GITHUB = { repository: "acme/widgets", token: TOKEN }
-const WIDTH = {
-  question: "Which integer width?",
-  header: "Width",
-  options: ["32-bit", "64-bit"],
-  recommended: 1,
-}
 
 test(
-  "an admitted issue is claimed, planned with the recommended answers, approved in code and recorded",
+  "an admitted issue is claimed, read, approved in code and recorded, and told what it needs",
   async () => {
     await withFakeGithub(GITHUB, async (github) => {
       const issue = admittedIssue(github, "Add math")
       const harness = await intakeHarness(github, {
-        script: [{ kind: "ready", slug: "math-tools", decisions: [WIDTH] }],
+        script: [{ kind: "ready", slug: "math-tools" }],
       })
-      const { root, inputs, planner } = harness
+      const { root, inputs, reader } = harness
       const step = await intakeStep(inputs)
       expect(step).toMatchObject({
         kind: "planned",
@@ -42,8 +37,12 @@ test(
         branch: "plans/math-tools",
         plans: ["0001-math-tools"],
       })
-      expect(planner.answers).toEqual([["64-bit"]])
-      expect(planner.requests[0]?.objective).toContain(`"key":"${issue}"`)
+      expect(reader.requests).toHaveLength(1)
+      expect(reader.requests[0]).toMatchObject({
+        sessionId: "intake-session",
+        source: "GitHub",
+        item: { key: String(issue), title: "Add math", body: "Add it." },
+      })
       expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
         state: "approved",
         attempts: 1,
@@ -54,13 +53,18 @@ test(
       expect(batch?.approvedOid).toBe(await revParse(root, "refs/heads/main"))
       const comments = github.comments(issue).map((comment) => comment.body)
       expect(comments).toEqual([
-        expect.stringContaining("This item is taken and is being planned."),
-        expect.stringContaining("- Which integer width? → 64-bit"),
-        expect.stringContaining("approved (plans/math-tools): 0001-math-tools"),
+        TAKEN_COMMENT,
+        expect.stringContaining("This item was read: it is one task."),
+        "Work on this item starts now, as plan 0001-math-tools on branch plans/math-tools. It is closed when the plan is complete.",
       ])
-      expect(comments[1]).toContain("The plans are approved now and implemented next.")
+      expect(comments[1]).toContain("- Files it changes: `src/math.ts`.")
+      expect(comments[1]).toContain("It is recorded as plan math-tools on branch plans/math-tools.")
+      expect(comments[1]).toEndWith("Work on it starts now.")
       expect(harness.notices[0]).toBe(
-        `Intake: took GitHub item ${issue} "Add math" (${github.url}/acme/widgets/issues/${issue}), one of the GitHub issues of acme/widgets labelled "makina", and is planning it.`,
+        `Intake: took GitHub item ${issue} "Add math" (${github.url}/acme/widgets/issues/${issue}), one of the GitHub issues of acme/widgets labelled "makina", and is reading it.`,
+      )
+      expect(harness.notices).toContain(
+        `Intake: GitHub item ${issue} "Add math" was read into plans/math-tools as math-tools: 1 task.`,
       )
       expect(harness.notices.some((notice) => notice.includes(TOKEN))).toBe(false)
       expect(harness.logs.some((line) => line.includes(TOKEN))).toBe(false)
@@ -79,7 +83,7 @@ test("the claim is saved before the tracker is first told", async () => {
       ...real,
       comment: async (item, text, signal) => {
         seen.push((await readIntakeRecord(root, "github", item.key))?.state)
-        await real.comment(item, text, signal)
+        return await real.comment(item, text, signal)
       },
     }
     const harness = await intakeHarness(github, {
@@ -112,7 +116,7 @@ test(
       expect(waiting).not.toHaveProperty("cause")
       expect(await readIntakeRecord(harness.root, "github", String(second))).toBeUndefined()
       expect(github.comments(second)).toEqual([])
-      expect(harness.planner.requests).toHaveLength(1)
+      expect(harness.reader.requests).toHaveLength(1)
     })
   },
   TEST_TIMEOUT_MS,

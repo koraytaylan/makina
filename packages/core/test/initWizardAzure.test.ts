@@ -14,7 +14,7 @@ test("Azure Boards work items delivered as pull requests on a hosted remote ask 
     ["Server", "dev.azure.com (the hosted service)"],
     ["Token", "AZURE_DEVOPS_TOKEN"],
     ["Work items", "makina"],
-    ["Approval", "Makina, once independent review passes"],
+    ["Approval", "No one: work starts once an item is read"],
     ["Delivery", "Open a pull request on Azure DevOps"],
     ["Reviewers", "Nobody yet, I will add them later"],
     ["Draft", "Ready for review"],

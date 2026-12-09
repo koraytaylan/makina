@@ -2,6 +2,8 @@
 import { errorMessage } from "./errorMessage.ts"
 import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { runItemReading } from "./itemReading.ts"
+import type { ItemReadingOutcome, ItemReadingRequest } from "./itemReadingTypes.ts"
 import { author } from "./planningAuthor.ts"
 import { boundAction } from "./planningBound.ts"
 import { type DirectPlanningRequest, runDirectPlanning } from "./planningDirect.ts"
@@ -102,6 +104,21 @@ class Planning implements PlanningOwner {
       throw new Error("refused: planning is already active in this conversation")
     }
     return runDirectPlanning(this.state, request)
+  }
+  /**
+   * Read a tracker item for a conversation and return how the reading ended, which never rejects:
+   * a ready reading leaves the item's one plan on a validated planning branch, any other ending
+   * leaves nothing. The conversation is free again once it settles.
+   * @throws {Error} At once, before any work, when this conversation already plans or the planner unloaded.
+   */
+  readItem(request: ItemReadingRequest): Promise<ItemReadingOutcome> {
+    this.state.lifetime.signal.throwIfAborted()
+    const { sessionId } = request
+    const owner = planningRegistry().owners.get(sessionId)
+    if ((owner && owner !== this) || this.state.runs.has(sessionId)) {
+      throw new Error("refused: planning is already active in this conversation")
+    }
+    return runItemReading(this.state, request)
   }
   /** Execute only main-chat discovery/authoring or the bound architect's packet/retire/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {

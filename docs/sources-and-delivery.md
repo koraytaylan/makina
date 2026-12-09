@@ -9,8 +9,10 @@ Today a person writes an objective in the chat, makina plans it into plan
 records, the person approves them, a run implements them, and the run lands
 the plan on the local base branch. Three things are added:
 
-1. **Work sources.** The objectives can come from GitHub issues, GitLab issues,
-   Azure Boards work items or Jira tickets instead of the chat.
+1. **Work sources.** The work can come from GitHub issues, GitLab issues,
+   Azure Boards work items or Jira tickets instead of the chat. makina reads
+   an item as it is written and never plans it: the item is one plan and each
+   of its open sub-items one task of it.
 2. **Request delivery.** A finished plan can be delivered as a GitHub pull
    request, a GitLab merge request or an Azure Repos pull request (a *request*
    below) instead of a local
@@ -25,21 +27,21 @@ no MCP server, no `gh` or `glab`, and no extra process.
 
 ## The decisions that shape everything else
 
-**Plan records stay in the repository.** A tracker item is an objective, not a
-plan. Makina turns it into plan records with the planning workflow it already
-has, and a run executes those records. The engine's safety rests on plan
+**Plan records stay in the repository.** A tracker item is the work itself, not
+a plan record. Makina reads it, the host writes it into a plan record, and a
+run executes that record. The engine's safety rests on plan
 records pinned to an exact commit (approval of one reviewed commit, record
 integrity against the approved revision, `merged_as`, completion in two
 records that must agree). A tracker is mutable and has no commits, so storing
 the plan there would remove what those checks compare against. The tracker
-therefore supplies the objective and receives the status; the repository keeps
+therefore supplies the work and receives the status; the repository keeps
 the contract.
 
 **One item is in flight at a time when requests are used.** A run pins the
 base commit it started from and refuses to resume or land once the base has
 moved. A merged request moves the base. Two requests open at once would
 therefore strand each other's runs. Continuous mode works the queue strictly in
-order: plan, approve, implement, deliver, wait for the merge, then the next
+order: read, approve, implement, deliver, wait for the merge, then the next
 item. Local delivery has no wait, so it is limited only by the run itself.
 Lifting this needs a run that can re-anchor on a moved base without a repair,
 which is its own project.
@@ -57,18 +59,20 @@ behind is an ancestor of the merged request's head, so nothing that was not
 merged is dropped. If it cannot prove that, it changes nothing and says why.
 
 **Approval by code is an explicit choice.** Work that arrives from a tracker
-has no person at the planning dialog. `source.approve` must be set, with no
-default: `manual` stops each planned item at "awaiting approval" until a
-person runs `/makina-approve`; `automatic` approves the reviewed planning
-branch in code. With request delivery, `automatic` still leaves a human gate,
+has no person at a dialog. `source.approve` must be set, with no default:
+`manual` stops each item, once it is read, at "awaiting approval" until a
+person runs `/makina-approve`; `automatic` approves the item's own planning
+branch in code, which the host validated and no model reviewed, so work starts
+with no approval. With request delivery, `automatic` still leaves a human gate,
 the request itself. With local delivery it leaves none, and the settings
 reference says so.
 
-**Tracker text is untrusted.** An issue body or a review comment becomes
-instructions to a model that can edit code. Makina takes an item only when the
-configured gate admits it (a label only people with triage rights can set, or
-a JQL filter), and acts on review feedback only from people with write access
-to the repository. The text reaches roles framed as data. The existing
+**Tracker text is untrusted.** An issue body, an issue comment or a review
+comment becomes instructions to a model that can edit code. Makina takes an
+item only when the configured gate admits it (a label only people with triage
+rights can set, or a JQL filter), reads the comments of an issue only from the
+repository's own people, and acts on review feedback only from people with
+write access to the repository. The text reaches roles framed as data. The existing
 defenses still apply after that: the sandbox, the independent reviewer, the
 gates, and the person who merges.
 
@@ -229,7 +233,8 @@ GitLab issues, Azure Boards work items and Jira:
 | Operation | Use |
 | --- | --- |
 | `items()` | The admitted open items, oldest first |
-| `comment(item, text)` | One comment on the item |
+| `read(item, own)` | The item read whole when it is taken: the comments on it and on each open sub-item that the source trusts, and which open sub-item waits for which. `own` holds the ids of the comments makina posted, which are never read back as a person's. Only the GitHub source has it; an item of another source is read as listed |
+| `comment(item, text)` | One comment on the item; answers the id of the comment it became, where the tracker gives one |
 | `mark(item, state)` | `started` or `done`: a transition or a close, where the service has one |
 
 The `plans` source has no adapter: its work is the plan records themselves.
@@ -258,11 +263,11 @@ committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
 3. Find the open request for the branch, or open one. Its body lists the
    landed tasks, names the gates that passed, each gate's name and command as
    code on one line, and names the tracker item the
-   plan was planned from by key and link (`planItem`,
+   plan was read from by key and link (`planItem`,
    `packages/core/src/intakeStatus.ts`). A Jira issue key also ends the
    title, which is how Jira links a request to its issue. The item's title is
    never copied and no closing keyword is written: intake closes the item
-   once every plan of it is complete. The item comes from the intake records
+   once the plan of it is complete. The item comes from the intake records
    alone, with no tracker call and no token, and a record that cannot be read
    is logged and leaves the request without the line. The plan's and the
    tasks' titles are posted through `postedTitle`
@@ -450,28 +455,38 @@ left to the round's own resume.
 
 ## Work sources and intake
 
-For a source other than `plans`, intake turns one item into approved plans
-(`packages/core/src/intake.ts`):
+For a source other than `plans`, intake reads one item into an approved plan
+(`packages/core/src/intake.ts`). It never plans: the item is one plan, and each
+of its open sub-items is one task of it, as written. An item without open
+sub-items is one plan with one task. No discovery, plan author, packet author
+or planning review runs for an item.
 
-1. **Claim.** Write the item's record under the state home and comment on the
-   item. The record is the authority on what makina has already taken; the
-   tracker is told, never asked.
-2. **Plan.** Start host-driven planning with the item as the objective: its
-   key, title, URL and a bounded excerpt of its body, and for a GitHub issue
-   its sub-issues (below). Planning's decisions are answered with the option
-   discovery itself recommends, since no person is at a dialog; the decisions
-   and their answers are posted on the item.
-3. **Approve.** `automatic`: approve the ready planning branch through the same
-   function `/makina-approve` uses. `manual`: say that the batch awaits
+1. **Claim.** Write the item's record under the state home, then comment on the
+   item that it is taken and mark it started. The record is the authority on
+   what makina has already taken; the tracker is told, never asked.
+2. **Read.** The source reads the item whole (`WorkSource.read`, GitHub only):
+   the comments on it and on each open sub-issue, and GitHub's issue
+   dependencies among the open sub-issues. Then one read-only architect reads
+   the item with the repository, and one per task reads that task with the code
+   it changes (`packages/core/src/itemReading.ts`). They do not design, split,
+   merge or re-scope the work; they answer what the text does not say, and
+   either may decline an item or a task that cannot be worked as written,
+   which blocks the item with its reason.
+3. **Record.** The host, not a model, writes the item's plan on the planning
+   branch `plans/item-<key>` (`packages/core/src/itemRecord.ts`) and validates
+   it with the validators every plan passes; no model reviews it. Then it
+   comments on each sub-item and on the item with what its readers found.
+4. **Approve.** `automatic`: approve the ready planning branch through the same
+   function `/makina-approve` uses. `manual`: say that the item awaits
    approval and go on once a person has approved it.
-4. **Implement.** The approved plans are ordinary plans. Continuous mode runs
-   them.
-5. **Close.** When every plan of the item is complete on the base, close the
-   sub-issues it was planned with, comment and mark the item done. The comment
+5. **Implement.** The approved plan is an ordinary plan. Continuous mode runs
+   it.
+6. **Close.** When the plan of the item is complete on the base, close the
+   sub-issues it was read with, comment and mark the item done. The comment
    is recorded as posted before it is posted, so a retried close never posts it
    twice and a comment the tracker refused is lost.
 
-**Progress.** While its plans run, the item is told of their progress
+**Progress.** While its plan runs, the item is told of its progress
 (`packages/core/src/planFollowers.ts`):
 
 - A role does not know where its work was asked for. An implementation report
@@ -486,6 +501,9 @@ For a source other than `plans`, intake turns one item into approved plans
   title, and quotes the note as the implementer's own.
 - A delivery tells the item its request's link, once, when it opens the
   request.
+- The id of each comment posted this way is kept in the item's intake record
+  (`rememberPostedComment`, `packages/core/src/intakeRecord.ts`), so a later
+  reading of the item never takes it for a person's.
 - The followers of a plan are found from the intake records and the source's
   settings alone (`planItem`, `workSourceOf`). A plan no item published has
   none.
@@ -518,40 +536,102 @@ For a source other than `plans`, intake turns one item into approved plans
   description given to GitLab has such a slash escaped
   (`withoutQuickActions`, `packages/core/src/gitlabNotes.ts`).
 
-An item whose planning is declined or fails is recorded as blocked with the
-cause, and the cause is posted on the item. It is tried again when its title,
-its description or one of its sub-issues changes. An item whose run stops or fails is not blocked: its
-plan exists, a person resumes it as they would any run, and the item closes
-when the plan completes.
+An item whose reading is declined or fails is recorded as blocked with the
+cause, and the cause is posted on the item. It is read again when its title,
+its description or one of its sub-issues changes, or when a person names it
+with `/makina-implement <item>`, which reads it again as it is. A reading that
+a stop interrupts leaves the item for the next step, and an item whose reading
+was interrupted twice is blocked. An item whose run stops or fails is not
+blocked: its plan exists, a person resumes it as they would any run, and the
+item closes when the plan completes.
+
+### Reading an item
+
+- **What is read.** The source reads an item's comments and dependencies when
+  the item is taken, not at each poll, and the comments are no part of the
+  digest that tells a changed item (`itemDigest`,
+  `packages/core/src/intakeText.ts`). A comment counts only when its author is
+  the repository's owner, a member of the organization that owns it or an
+  invited collaborator, and no bot or deleted account
+  (`chosenAuthor`, `packages/core/src/githubAuthor.ts`, the rule review
+  feedback is read by too), and it is none of the comments makina posted,
+  which are told by their ids kept in the item's record, never by their text.
+  The newest 30 comments of each issue are read, each cut to 4,000
+  characters. A blocker counts only when it is another open sub-issue of the
+  same item in the same repository; a server without the dependencies API
+  (404 or 410) is read as having none (`packages/core/src/sourceGithubRead.ts`).
+- **The readers.** The item reader answers the toolchains, the setup commands
+  of a fresh checkout, one baseline check that passes on the repository as it
+  stands and that every task keeps passing, the checks the finished work is
+  judged by, and notes on what the item lacks. A task's reader answers the
+  exact files its task changes, its focused checks, which other sub-items must
+  land first, whether it needs a shell from the start (then an architect
+  implements it, else a developer) and notes on what its text lacks. Readers
+  have no shell and edit nothing, and a reader that changed its checkout fails
+  the reading. A reply is one JSON object parsed fail closed
+  (`packages/core/src/itemReadingReply.ts`), with one format correction that
+  restates the reply and never turns a rejection into a reading.
+- **The record.** `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md` and one
+  `tasks/01NN-item-<key>.md` per task, where the key is lower-cased with
+  everything but letters and digits dropped (`335` gives `plans/item-335`,
+  `ABC-12` gives `plans/item-abc12`). Each task is a `chore`, so the size
+  bounds of a junior task do not apply to it, and its packet quotes the
+  sub-item's title, description, comments and the reader's notes as framed data
+  (`packages/core/src/itemQuotation.ts`), under a title and steps the host
+  wrote. A reader of a record that must skip quoted text, as the invariant
+  citations of a task are, reads it through `withoutQuotedData`
+  (`packages/core/src/quotedData.ts`). A reading that does not end ready leaves
+  no branch, checkout or record.
+- **The order of tasks.** A task waits for the sub-items the tracker says block
+  it and for those its reader named. Beyond that the host makes two tasks that
+  change the same file, a lockfile aside, wait one for the other, so they never
+  run at once (`packages/core/src/itemRecordGraph.ts`). Sub-items that wait for
+  each other in a cycle fail the reading, and the item is blocked.
+- **What is posted.** When an item is taken, that it is taken. After the
+  reading, one comment on each sub-item that says what its reader found, left
+  out when it found nothing, and one comment on the item: what it is made of,
+  the baseline check, the checks the finished work is judged by, the notes on
+  the whole item, the plan and branch, and what happens next. Each is posted
+  once: the record keeps a digest of the target and the text before the
+  comment is posted (`noted`, the newest 400), and the id of every comment
+  posted on the item and its sub-items (`posted`, the newest 1,000). The
+  record's `read` is set once a reading made it ready, and its file is at most
+  262,144 bytes.
+- **Plans an earlier version authored.** An item whose record is ready on a
+  branch of plans an earlier version authored (its `read` is not set), not yet
+  approved, is read again; that branch is never approved in code and is left as
+  it is, for a person to approve with `/makina-approve <branch>` or to remove.
+  Authored plans a person already approved stay the item's plans.
 
 ### Sub-issues
 
 A GitHub issue with sub-issues is one item, and its sub-issues are its parts
-(`packages/core/src/sourceGithubParts.ts`). The source lists them with one more
+(`packages/core/src/sourceGithubParts.ts`), each of them one task of the item's plan. The source lists them with one more
 request per issue that counts any, and a selected issue whose parent is also
 selected is that parent's part, never an item beside it.
 
-- **Trust.** A sub-issue's text is planned from, so an open sub-issue must meet
+- **Trust.** A sub-issue's text is worked from, so an open sub-issue must meet
   the source's label, assignee and milestone conditions itself. The title
   condition selects the item and is not asked of its parts. GitHub does not
   say who may attach a sub-issue, so the parent's own conditions prove nothing
   about its children.
-- **Whole or not at all.** An item is closed whole, so it is never planned in
+- **Whole or not at all.** An item is closed whole, so it is never read in
   part. An open sub-issue that is not trusted, lies in another repository or
   has sub-issues of its own makes the source refuse the item, and so does a
   listing cut at the page cap; intake blocks a refused item before it claims
-  or plans anything. The same holds for an item whose quotation is larger than
-  one planning is given. A refusal names the sub-issues by number, never by
-  their text, so editing an untrusted sub-issue does not take the item again.
-- **Closed sub-issues** are done. Planning is told their keys, and their titles
-  when they are trusted, so it does not plan them again.
-- **One quotation for every planning role.** Discovery reads the item, its open
-  sub-issues and the closed ones' titles in one framed quotation. The same
-  quotation follows the prompt of every plan architect, packet author and
-  reviewer of the batch (`PlanningRun.reference`), because a plan's objective
-  is only discovery's restatement and a specification does not survive one.
+  or reads anything. The same holds for an item whose quotation, with its
+  comments, is larger than one reader is given. A refusal names the sub-issues
+  by number, never by their text, so editing an untrusted sub-issue does not
+  take the item again.
+- **Closed sub-issues** are done and are no task. The readers are told their
+  keys, and their titles when they are trusted.
+- **One task each.** Each open sub-issue is one task of the item's plan, as
+  written. Its reader is shown its own text and comments whole, the item's own
+  text for context and the other tasks by key and title
+  (`packages/core/src/itemQuotation.ts`); the item reader is shown the item and
+  every open sub-issue in one framed quotation.
 - **Close.** The record keeps the keys of the open sub-issues the item was
-  planned with. They are closed in order before the item is commented on and
+  read with. They are closed in order before the item is commented on and
   closed; a refused close stops there and is tried again. The comment is
   recorded as posted before it is posted, so a retried close never posts it
   twice and a comment the tracker refused is lost. A sub-issue attached
@@ -565,10 +645,10 @@ run of that tracker item (`packages/core/src/itemImplement.ts`): a number, a
 is still a plan. A tracker source makes a number an item and never a plan
 number; with `source.kind = "plans"` nothing changes. The run is the watch
 scoped to one item (`IntakeInputs.only`, `WatchSession.item`, the record's
-`item`), so everything above holds for it: the item is taken, planned with its
-open sub-issues, approved as `source.approve` says, its plans run in dependency
-order and delivered as `[delivery]` says, and the item and its sub-issues are
-closed when its plans are complete.
+`item`), so everything above holds for it: the item is taken, read with its
+open sub-issues, approved as `source.approve` says, its plan run and delivered
+as `[delivery]` says, and the item and its sub-issues are closed when its plan
+is complete.
 
 - **Start.** The start is refused, starting nothing, when the item is not an
   open item the source selects and no earlier run took it (the refusal names the
@@ -580,8 +660,9 @@ closed when its plans are complete.
   merged one lands and a closed one stops its run, but no feedback round is
   started for them.
 - **End.** It ends, as one notice, when the item is closed, blocked (with its
-  cause), planned and waiting for `/makina-approve` (run the command again once
-  approved), or left with plans none of which can start (a failed plan, a
+  cause; running the command again reads it again as it is), read and waiting for
+  `/makina-approve` (run the command again once approved), or left with plans
+  none of which can start (a failed plan, a
   dependency that is not complete), or when the settings no longer name a
   tracker; it never polls for a tracker's new items.
   While a request is in review or a run is under way it waits like the watch.
@@ -656,7 +737,7 @@ since both would start the same plans.
 
 **Stopping.** `/makina-watch stop` and the `/makina-stop` kill switch write the
 watch's stop marker. The watch observes it at once, wherever it is: a wait is
-cut short, the planning of an item is interrupted and the item stays for the
+cut short, the reading of an item is interrupted and the item stays for the
 next watch, and a run the watch started gets its stop marker, unless it
 already has one, and is awaited until it settled. Nothing is deferred to the
 end of a pass. A stopped watch is off and does not resume. `/makina-stop` now
@@ -699,10 +780,13 @@ once, not on every poll, and so is every other unchanged answer.
 - Makina never merges a request and never deletes a remote branch.
 - Git transport uses the credentials Git already has for the remote. A token
   in the settings authorizes API calls only.
-- Planning questions are answered with the recommended option. Asking them on
+- A reader may decline an item or a task and ask what its text lacks, but it
+  asks no one: the item is blocked with the reason, and a person answers in a
+  comment on the tracker and runs `/makina-implement <item>` again. Asking on
   the tracker and waiting for a reply is a later step.
-- Jira descriptions are read as plain text; attachments and linked issues are
-  not read.
+- Jira descriptions are read as plain text; attachments, comments and linked
+  issues are not read. The same holds for GitLab and Azure DevOps items:
+  only a GitHub item is read with its comments and dependencies.
 - Jira Data Center takes a personal access token only; a user name with a
   password is not supported.
 - A GitHub server is asked for one of two REST API versions, `2022-11-28` and
@@ -730,8 +814,9 @@ once, not on every poll, and so is every other unchanged answer.
   not read.
 - An item's quotation is bounded: 8,000 characters of its description and
   20,000 of each sub-issue's (a longer one is cut in the middle, with the
-  omission marked), at most 100 sub-issues and 262,144 bytes in all. An item
-  past the last two bounds is blocked, not planned from a part of it.
+  omission marked), the newest 30 comments of each issue at 4,000 characters
+  each, at most 100 sub-issues and 262,144 bytes in all. An item past the last
+  two bounds is blocked, not read in part.
 
 ## Phases
 
@@ -746,8 +831,8 @@ once, not on every poll, and so is every other unchanged answer.
    both hosts with its stop and restart, and the kill switch ending auto mode.
 4. **Selection.** The issue filter of a GitHub or GitLab source, GitLab issues
    as a work source, and the plan filter of the `plans` source.
-5. **Sub-issues.** A GitHub issue's sub-issues read, planned and closed with
-   it, and the item's quotation shown to every role that plans it.
+5. **Sub-issues.** A GitHub issue's sub-issues read and closed with it, each
+   open one a task of the item's plan.
 6. **Servers a company hosts.** The REST API version a GitHub server is asked
    for, the failure of a certificate no trusted authority signed, and the
    settings of a GitHub Enterprise Server, a self-managed GitLab and a Jira
@@ -760,6 +845,9 @@ once, not on every poll, and so is every other unchanged answer.
    table, the Azure forms of a remote's address, the Azure issue filter (tags,
    an account's sign-in name, an iteration path) and the states a work item is
    moved to.
+9. **Reading an item.** An item is read, never planned: its comments and
+   dependencies on GitHub, one reader for the item and one for each task, and a
+   plan the host writes and validates without a model's review.
 
 ## Constitution changes
 
@@ -771,9 +859,10 @@ once, not on every poll, and so is every other unchanged answer.
 - Safety: runs, stops and resume. The watch's stop marker in the four stop
   bullets; the `review` phase; delivery faults settle as stops.
 - Safety: host authority, for sub-issues. An open sub-issue is trusted only
-  by the source's own conditions; an item is planned whole or blocked; the
+  by the source's own conditions; an item is read whole or blocked; the
   framed quotation is the only form in which an item's text reaches any
-  planning role; the sub-issues an item was planned with are closed before it.
+  reader or implementer; the sub-issues an item was read with are closed before
+  it.
 - Safety: host authority, for the watch tool. It writes only `[source]`,
   proves the source against its tracker before it saves, returns item keys
   and never tracker text, and is denied to every role.
@@ -785,10 +874,20 @@ once, not on every poll, and so is every other unchanged answer.
   listing's next page is followed only at the origin of its first request; a
   GitHub request asks for a REST API version the reply guards read.
 - Safety: host authority, for progress on a tracker item. A role's words
-  reach a tracker only as an implementation report's update, posted by the
-  host once the task has landed, through `postedRoleText`; no role is told
-  where its work was asked for; a comment that cannot be posted never holds a
-  run back; no line given to GitLab is a quick action.
+  reach a tracker only where the host posts them, through `postedRoleText`: an
+  implementation report's update, once the task has landed, and what an item's
+  readers found; no role is told where its work was asked for; a comment that
+  cannot be posted never holds a run back; no line given to GitLab is a quick
+  action.
+- Safety: planning, readiness and repair, and host authority, for reading a
+  tracker item. An item is read, never planned; the host writes its plan
+  record, which is ready by validation alone, with no model review; two tasks
+  of an item never change one file at once; intake approves in code only a
+  branch a reading wrote, never plans an earlier version authored; a tracker's
+  comments are read only when an item is taken and only from the repository's
+  own people, never a bot and never a comment the host posted; what the
+  readers found is posted at most once; a blocked item is read again only when
+  it changed or a person names it.
 - Safety: host authority, for Azure DevOps. It cannot say who may write to a
   repository, so a pull request comment is review feedback only from a person
   `azure.reviewers` names; a note makina posts is a resolved thread, so it never

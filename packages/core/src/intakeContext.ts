@@ -1,4 +1,6 @@
 /** What every intake step shares: its context, the conversation's notices, the tracker's calls and the block. */
+
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { blockedComment, RETAKEN_ON_CHANGE } from "./intakeComments.ts"
@@ -7,6 +9,7 @@ import {
   type IntakeRecord,
   type IntakeSourceKind,
   MAX_INTAKE_CAUSE_CHARACTERS,
+  withPostedId,
 } from "./intakeRecordShape.ts"
 import { itemName, postableText, postedRoleText, toldText } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
@@ -25,14 +28,27 @@ function recordItem(record: IntakeRecord): WorkItem {
 }
 
 /**
- * The fields that name the item, its planning attempts and the sub-items it was planned with,
- * without what any one state adds.
+ * The fields that name the item, its reading attempts, the sub-items it was read with, the ids of
+ * the comments posted on it and the reading comments posted, without what any one state adds.
  */
 function itemFields(
   record: IntakeRecord,
-): Pick<IntakeRecord, "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts"> {
-  const { source, key, url, title, digest, attempts, parts } = record
-  return { source, key, url, title, digest, attempts, ...(parts !== undefined && { parts }) }
+): Pick<
+  IntakeRecord,
+  "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts" | "posted" | "noted"
+> {
+  const { source, key, url, title, digest, attempts, parts, posted, noted } = record
+  return {
+    source,
+    key,
+    url,
+    title,
+    digest,
+    attempts,
+    ...(parts !== undefined && { parts }),
+    ...(posted !== undefined && { posted }),
+    ...(noted !== undefined && { noted }),
+  }
 }
 
 function nameOf(context: IntakeContext, item: Pick<WorkItem, "key" | "title">): string {
@@ -85,6 +101,73 @@ async function toldTracker(
   return cause
 }
 
+/** The item a comment is posted on: only its key is read, and a sub-item is named by it alone. */
+type CommentTarget = Pick<WorkItem, "key" | "title" | "body" | "url">
+
+/** A comment to post: where, what it is for in a failure's words, and its text. */
+interface CommentRequest {
+  readonly target: CommentTarget
+  readonly what: string
+  readonly text: string
+}
+
+/** What a comment's posting came to: the record, with the comment's id when the tracker gave one, and a refusal's cause. */
+interface PostedComment {
+  readonly record: IntakeRecord
+  readonly cause: string | undefined
+}
+
+/**
+ * Post `text` on `target`, through `ask` (which says how a refusal is reported), and keep the id the
+ * tracker gave the comment in the record, saved at once, so no later reading of the item takes the
+ * comment for a person's. A refusal is `ask`'s to report and leaves the record as it was.
+ */
+async function postComment(
+  context: IntakeContext,
+  record: IntakeRecord,
+  comment: Pick<CommentRequest, "target" | "text">,
+  ask: (call: (signal: AbortSignal) => Promise<void>) => Promise<string | undefined>,
+): Promise<PostedComment> {
+  const answer: { id?: string | undefined } = {}
+  const cause = await ask(async (signal) => {
+    answer.id = await context.source.comment(comment.target, comment.text, signal)
+  })
+  if (cause !== undefined || answer.id === undefined) {
+    return { record, cause }
+  }
+  const posted = withPostedId(record, answer.id)
+  if (posted !== record) {
+    await saveIntakeRecord(context.root, posted)
+  }
+  return { record: posted, cause }
+}
+
+/**
+ * Post `text` on `target` as {@link toldTracker} tells the tracker something: a refusal is logged
+ * and noticed. Answers the record with the comment's id kept.
+ */
+async function commentedOnTracker(
+  context: IntakeContext,
+  record: IntakeRecord,
+  comment: CommentRequest,
+): Promise<IntakeRecord> {
+  const posted = await postComment(context, record, comment, (call) =>
+    toldTracker(context, comment.target, comment.what, call),
+  )
+  return posted.record
+}
+
+/** Post `text` on `target` as {@link askedTracker} asks the tracker: a refusal is logged and returned, never noticed. */
+function askedComment(
+  context: IntakeContext,
+  record: IntakeRecord,
+  comment: CommentRequest,
+): Promise<PostedComment> {
+  return postComment(context, record, comment, (call) =>
+    askedTracker(context, comment.target, comment.what, call),
+  )
+}
+
 /**
  * Give a notice about `record` unless it is the one last given, and remember it in the record. The
  * notice is `text` within the bound a record keeps, so a long cause is still saved and said once.
@@ -104,15 +187,15 @@ async function noticeOnce(
   return noticed
 }
 
-/** Who wrote a block's cause: the host itself, or a planning role whose words the cause may hold. */
+/** Who wrote a block's cause: the host itself, or a reading role whose words the cause may hold. */
 type CauseAuthor = "host" | "role"
 
 /**
  * Record the item as blocked with `cause`, then say so on the item and in the conversation. The
  * item is told the host's own cause as the host wrote it, so a sub-item it names stays a reference;
- * a cause `author` says may hold a planning role's words is posted in the form that lets no name in
- * it notify anyone and no reference in it link another item. It is taken again only once its
- * title, its body or its sub-items change.
+ * a cause `author` says may hold a reading role's words is posted in the form that lets no name in
+ * it notify anyone and no reference in it link another item. It is read again only once its
+ * title, its body or its sub-items change, or a person asks for it again.
  */
 async function blockItem(
   context: IntakeContext,
@@ -121,21 +204,35 @@ async function blockItem(
   author: CauseAuthor = "host",
 ): Promise<IntakeStep> {
   const postable = postableText(context.root, cause)
-  await saveIntakeRecord(context.root, { ...itemFields(record), state: "blocked", cause: postable })
+  const blocked: IntakeRecord = { ...itemFields(record), state: "blocked", cause: postable }
+  await saveIntakeRecord(context.root, blocked)
   const item = recordItem(record)
   let posted = postable
   if (author === "role") {
     posted = postedRoleText(context.root, cause)
   }
-  await toldTracker(context, item, "post why it is blocked", (signal) =>
-    context.source.comment(item, blockedComment(posted), signal),
-  )
+  await commentedOnTracker(context, blocked, {
+    target: item,
+    what: "post why it is blocked",
+    text: blockedComment(posted),
+  })
   await tell(
     context,
-    `Intake: ${nameOf(context, item)} is blocked: ${postable}. ${RETAKEN_ON_CHANGE}`,
+    `Intake: ${nameOf(context, item)} is blocked: ${postable}. ${RETAKEN_ON_CHANGE} /${IMPLEMENT_COMMAND_NAME} ${record.key} asks for it again.`,
   )
   return { kind: "blocked", item, cause: postable }
 }
 
-export type { IntakeContext }
-export { askedTracker, blockItem, itemFields, nameOf, noticeOnce, recordItem, tell, toldTracker }
+export type { CommentRequest, CommentTarget, IntakeContext, PostedComment }
+export {
+  askedComment,
+  askedTracker,
+  blockItem,
+  commentedOnTracker,
+  itemFields,
+  nameOf,
+  noticeOnce,
+  recordItem,
+  tell,
+  toldTracker,
+}

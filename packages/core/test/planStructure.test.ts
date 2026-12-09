@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { SETUP_CHECKS_KEY } from "../src/externalKeys.ts"
+import { quotedDataLines } from "../src/intakeText.ts"
 import { loadPlan, validatePlan } from "../src/plan.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -11,6 +12,7 @@ import {
   packetFrontmatter,
   writePlanDirectory,
 } from "./planFixture.ts"
+import { quotedDigest } from "./quotedFixture.ts"
 
 /** Bytes in a SHA-1 object id, each spelled as two hex digits. */
 
@@ -244,5 +246,44 @@ describe("task body structure ignores fenced examples", () => {
     )
     const { issues } = await validatePlan(planDir)
     expect(issues).toContain("0101-a.md: missing ordered '**Steps:**'")
+  })
+})
+
+describe("invariant references inside quoted data", () => {
+  const Frame = quotedDataLines("TASK", quotedDigest("frame"), {
+    body: "mentions [INV-9], which this plan never declares",
+  })
+
+  async function planWithBody(extra: string): Promise<string> {
+    const planDir = join(await scratch(), "docs", "plans", "0001-test")
+    await writePlanDirectory(
+      planDir,
+      [
+        {
+          name: "0101-a.md",
+          frontmatter: packetFrontmatter({ id: "a" }),
+          body: `${packetBody()}\n${extra}\n`,
+        },
+      ],
+      { plan: DEFAULT_PLAN },
+    )
+    return planDir
+  }
+
+  test("an invariant a framed quotation cites is no citation of its task", async () => {
+    const { issues } = await validatePlan(await planWithBody(Frame.join("\n")))
+    expect(issues).toEqual([])
+  })
+
+  test("the same citation outside a frame is still refused", async () => {
+    const { issues } = await validatePlan(
+      await planWithBody("It mentions [INV-9] in its own words."),
+    )
+    expect(issues).toEqual([expect.stringContaining("INV-9")])
+  })
+
+  test("a frame that nothing closes hides nothing", async () => {
+    const { issues } = await validatePlan(await planWithBody(Frame.slice(0, 2).join("\n")))
+    expect(issues).toEqual([expect.stringContaining("INV-9")])
   })
 })

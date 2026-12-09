@@ -1,7 +1,7 @@
 /** The test API of the loopback GitHub (`fakeGithub.ts`): what a test reads and changes in its store. */
 import type { FakeGithub } from "./fakeGithub.ts"
 import { remember } from "./fakeGithubPeople.ts"
-import { openPull } from "./fakeGithubRoutes.ts"
+import { openPull } from "./fakeGithubPulls.ts"
 import { type FakeStore, stamp, takeId, takeNumber } from "./fakeGithubState.ts"
 
 function lookup<T>(map: ReadonlyMap<number, T>, number: number, noun: string): T {
@@ -14,7 +14,13 @@ function lookup<T>(map: ReadonlyMap<number, T>, number: number, noun: string): T
 
 type IssueControls = Pick<
   FakeGithub,
-  "addIssue" | "issue" | "closeIssue" | "addComment" | "comments"
+  | "addIssue"
+  | "issue"
+  | "closeIssue"
+  | "addComment"
+  | "comments"
+  | "setBlockers"
+  | "refuseDependencies"
 >
 
 function issueControls(store: FakeStore): IssueControls {
@@ -54,6 +60,13 @@ function issueControls(store: FakeStore): IssueControls {
       return id
     },
     comments: (number) => store.comments.filter((comment) => comment.issue === number),
+    setBlockers: (number, blockers) => {
+      lookup(store.issues, number, "issue")
+      store.blockers.set(number, [...blockers])
+    },
+    refuseDependencies: (status) => {
+      store.dependenciesStatus = status
+    },
   }
 }
 

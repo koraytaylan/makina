@@ -1,14 +1,15 @@
 /**
  * `/makina-implement <item>` when the settings name a tracker as the source of work: the number (or
- * key) is a tracker item, not a plan, and the item is implemented end to end. makina plans it with
- * its sub-items, approves the plans as the settings say, implements every plan in dependency order,
- * delivers each as the settings say, and closes the item with its sub-items. It is the watch scoped to
- * that one item, so it shares the watch's exclusivity, stop control and restart after a plugin
- * reload, and ends once the item is complete, blocked, waiting for a person, or left with work no
- * plan can start; running the command again carries on from there.
+ * key) is a tracker item, not a plan, and the item is implemented end to end. makina reads it with
+ * its sub-items, adds what each needs as a comment on it, approves its plan as the settings say,
+ * implements the plan, delivers it as the settings say, and closes the item with its sub-items. It
+ * is the watch scoped to that one item, so it shares the watch's exclusivity, stop control and
+ * restart after a plugin reload, and ends once the item is complete, blocked, waiting for a person,
+ * or left with work no plan can start; running the command again carries on from there, and reads
+ * an item that was blocked again.
  */
 
-import { IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
@@ -124,27 +125,27 @@ async function modeRefusal(root: string): Promise<string | undefined> {
   return `${kinds.join(" and ")} already runs for this repository and would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run the command again`
 }
 
-/** How the plans of an item are approved, as the start line says it. */
+/** How the item's plan is approved, as the start line says it: automatically, work starts with no approval. */
 function approvalText(config: FactoryConfig): string {
   if (config.source?.approve === "automatic") {
-    return "approves the plans in code"
+    return "starts work with no approval"
   }
-  return "waits for your /makina-approve of the plans"
+  return `waits for your /${APPROVE_COMMAND_NAME} before it starts work`
 }
 
-/** How each finished plan leaves the machine, as the start line says it. */
+/** How the finished plan leaves the machine, as the start line says it. */
 function deliveryText(config: FactoryConfig): string {
   if (config.delivery === undefined) {
-    return `lands each finished plan on ${config.baseBranch}`
+    return `lands the finished plan on ${config.baseBranch}`
   }
-  return `delivers each finished plan as a request on "${config.delivery.remote}" and follows it to its merge`
+  return `delivers the finished plan as a request on "${config.delivery.remote}" and follows it to its merge`
 }
 
 /** The line a started item run answers with. */
 function startedText(config: FactoryConfig, request: ItemRequest): string {
   const approval = approvalText(config)
   const delivery = deliveryText(config)
-  return `${itemRunName(request.item)} started: it plans the item with its sub-items, ${approval}, implements its plans in dependency order, ${delivery}, and closes the item when its plans are complete. /${STOP_COMMAND_NAME} ends it; /${IMPLEMENT_COMMAND_NAME} ${request.item} again carries on.`
+  return `${itemRunName(request.item)} started: it reads the item with its sub-items and adds what each needs as a comment on it, ${approval}, ${delivery}, and closes the item with its sub-items when its plan is complete. /${STOP_COMMAND_NAME} ends it; /${IMPLEMENT_COMMAND_NAME} ${request.item} again carries on.`
 }
 
 /**

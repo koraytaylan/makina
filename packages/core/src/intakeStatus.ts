@@ -31,11 +31,11 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
   }))
 }
 
-/** The tracker item a plan was planned from, as its intake record names it. */
+/** The tracker item a plan was read from, as its intake record names it. */
 type PlanItem = Pick<IntakeRecord, "source" | "key" | "url" | "title">
 
 /**
- * The item the plan `slug` was planned from: the taken item of the configured source whose approved
+ * The item the plan `slug` was read from: the taken item of the configured source whose approved
  * batch published that plan, or undefined when there is none. Only the intake records are read: no
  * tracker is asked and no token is read.
  * @throws {Error} Naming the first record that cannot be read or is invalid.

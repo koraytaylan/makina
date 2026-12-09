@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
@@ -10,13 +11,19 @@ import {
   listIntakeRecords,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,
+  rememberPostedComment,
   saveIntakeRecord,
 } from "../src/intakeRecord.ts"
 import {
   type IntakeRecord,
   intakeRecordIssue,
+  MAX_INTAKE_NOTED,
   MAX_INTAKE_PARTS,
+  MAX_INTAKE_POSTED,
+  MAX_INTAKE_POSTED_ID_CHARACTERS,
   MAX_INTAKE_TITLE_CHARACTERS,
+  withNoted,
+  withPostedId,
 } from "../src/intakeRecordShape.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import { rejectionOf } from "./httpServer.ts"
@@ -33,6 +40,15 @@ const OVERLONG_PART = "A".repeat(LONG_KEY_CHARACTERS + 1)
 const TOO_MANY_PARTS = Array.from(
   { length: MAX_INTAKE_PARTS + 1 },
   (_unused, index) => `K-${index}`,
+)
+
+/** A comment id one character past what a record keeps. */
+const OVERLONG_ID = "i".repeat(MAX_INTAKE_POSTED_ID_CHARACTERS + 1)
+/** One comment id more than a record keeps. */
+const TOO_MANY_IDS = Array.from({ length: MAX_INTAKE_POSTED + 1 }, (_unused, index) => `c${index}`)
+/** One digest more than a record keeps. */
+const TOO_MANY_DIGESTS = Array.from({ length: MAX_INTAKE_NOTED + 1 }, (_unused, index) =>
+  sha256Hex(`note ${index}`),
 )
 
 const RECORD: IntakeRecord = {
@@ -61,6 +77,68 @@ test("a record round-trips through a private file in a private directory", async
   const path = join(directory, intakeFileName("ABC-12"))
   expect((await stat(path)).mode % (PERMISSIONS + 1)).toBe(PRIVATE_FILE_MODE)
   expect((await stat(directory)).mode % (PERMISSIONS + 1)).toBe(PRIVATE_DIRECTORY_MODE)
+})
+
+test("the fullest record the shape allows is still one a reader accepts", async () => {
+  const root = await fixture()
+  const fullest: IntakeRecord = {
+    ...RECORD,
+    title: "t".repeat(MAX_INTAKE_TITLE_CHARACTERS),
+    parts: Array.from({ length: MAX_INTAKE_PARTS }, (_unused, index) =>
+      `${index}`.padEnd(LONG_KEY_CHARACTERS, "k"),
+    ),
+    posted: Array.from({ length: MAX_INTAKE_POSTED }, (_unused, index) =>
+      `${index}`.padEnd(MAX_INTAKE_POSTED_ID_CHARACTERS, "i"),
+    ),
+    noted: TOO_MANY_DIGESTS.slice(1),
+    completionPosted: true,
+  }
+  await saveIntakeRecord(root, fullest)
+  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(fullest)
+})
+
+test("a comment id and a reading comment's digest are kept newest last, the oldest dropped past their bounds", () => {
+  const ids = Array.from({ length: MAX_INTAKE_POSTED }, (_unused, index) => `c${index}`)
+  const full = { ...RECORD, posted: ids }
+  const next = withPostedId(full, "newest")
+  expect(next.posted).toHaveLength(MAX_INTAKE_POSTED)
+  expect(next.posted?.[0]).toBe("c1")
+  expect(next.posted?.at(-1)).toBe("newest")
+  expect(full.posted).toHaveLength(MAX_INTAKE_POSTED)
+  const digests = TOO_MANY_DIGESTS.slice(1)
+  const noted = withNoted({ ...RECORD, noted: digests }, sha256Hex("fresh"))
+  expect(noted.noted).toHaveLength(MAX_INTAKE_NOTED)
+  expect(noted.noted?.[0]).toBe(digests[1])
+  expect(noted.noted?.at(-1)).toBe(sha256Hex("fresh"))
+  expect(withPostedId(RECORD, "c1").posted).toEqual(["c1"])
+})
+
+test("an id no record may keep is never kept, and the record stays as it was", () => {
+  expect(withPostedId(RECORD, "")).toBe(RECORD)
+  expect(withPostedId(RECORD, OVERLONG_ID)).toBe(RECORD)
+})
+
+test("a comment's id is added to the item's record, writes that overlap one after another, and an item without a record changes nothing", async () => {
+  const root = await fixture()
+  await rememberPostedComment(root, "jira", "ABC-12", "c0")
+  expect(await listIntakeRecords(root, "jira")).toEqual([])
+  await saveIntakeRecord(root, RECORD)
+  const ids = ["c1", "c2", "c3", "c4"]
+  await Promise.all(ids.map((id) => rememberPostedComment(root, "jira", "ABC-12", id)))
+  // Every id is kept: no write was lost to another's read of the same record.
+  const kept = (await readIntakeRecord(root, "jira", "ABC-12"))?.posted ?? []
+  expect(kept.toSorted(compareCodeUnits)).toEqual(ids)
+})
+
+test("a comment's id is not added to a record that cannot be read, which stays as it is", async () => {
+  const root = await fixture()
+  const path = await damage(root, "ABC-12", "{")
+  const error = await rejectionOf(
+    rememberPostedComment(root, "jira", "ABC-12", "c1"),
+    "a damaged record",
+  )
+  expect(errorMessage(error)).toStartWith(`invalid intake record ${path}: `)
+  expect(await Bun.file(path).text()).toBe("{")
 })
 
 test("a key maps to a file name that cannot escape its directory or collide by case", () => {
@@ -104,6 +182,14 @@ test.each([
   [{ ...RECORD, parts: TOO_MANY_PARTS }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, cause: 1 }, "intake record.cause is not a non-empty string"],
   [{ ...RECORD, completionPosted: false }, "intake record.completionPosted is not true"],
+  [{ ...RECORD, posted: "c1" }, "intake record.posted is not a list of at most 1000 comment ids"],
+  [{ ...RECORD, posted: ["c1", ""] }, "intake record.posted is not a list of at most 1000"],
+  [{ ...RECORD, posted: ["c1", 2] }, "intake record.posted is not a list of at most 1000"],
+  [{ ...RECORD, posted: [OVERLONG_ID] }, "intake record.posted is not a list of at most 1000"],
+  [{ ...RECORD, posted: TOO_MANY_IDS }, "intake record.posted is not a list of at most 1000"],
+  [{ ...RECORD, noted: "a" }, "intake record.noted is not a list of at most 400 sha256 digests"],
+  [{ ...RECORD, noted: ["abc"] }, "intake record.noted is not a list of at most 400"],
+  [{ ...RECORD, noted: TOO_MANY_DIGESTS }, "intake record.noted is not a list of at most 400"],
   [{ ...RECORD, state: "blocked" }, "intake record is blocked but has no cause"],
   [{ ...RECORD, state: "ready", branch: undefined }, "intake record is ready but has no branch"],
   [{ ...RECORD, plans: undefined }, "intake record is approved but has no plans"],

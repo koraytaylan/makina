@@ -1,12 +1,7 @@
 /** The trusted review feedback of one GitHub pull request: its reviews, review comments and conversation comments. */
 import { compareCodeUnits } from "./compare.ts"
 import { excerpt } from "./excerpt.ts"
-import {
-  AUTHOR_ASSOCIATION_KEY,
-  CREATED_AT_KEY,
-  PULL_REQUEST_REVIEW_ID_KEY,
-  SUBMITTED_AT_KEY,
-} from "./externalKeys.ts"
+import { CREATED_AT_KEY, PULL_REQUEST_REVIEW_ID_KEY, SUBMITTED_AT_KEY } from "./externalKeys.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import {
@@ -19,6 +14,7 @@ import {
   replyTime,
   truncatedListing,
 } from "./githubApi.ts"
+import { chosenAuthor } from "./githubAuthor.ts"
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { mapSequentially } from "./sequential.ts"
@@ -28,16 +24,8 @@ const MAX_NOTE_CHARACTERS = 4000
 /** Cap on the notes one feedback read returns; the newest are kept and older ones dropped. */
 const MAX_NOTES = 50
 
-/**
- * The `author_association` values of people the repository's owners chose: its owner, a member of the
- * organization that owns it, and an invited collaborator. An association says how a person relates
- * to the repository, not what they may do there, so it only spares everyone else a permission lookup.
- */
-const CHOSEN_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"])
 /** The permissions that let a person push; GitHub answers `write` for its maintain role and `read` for triage. */
 const WRITE_PERMISSIONS: ReadonlySet<string> = new Set(["admin", "write"])
-/** The account type GitHub gives an app or bot. */
-const BOT_TYPE = "Bot"
 /** The review states that set a reviewer's standing; a comments-only review sets none. */
 const DECISIVE_STATES: ReadonlySet<string> = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
 /** The review state that asks for changes. */
@@ -51,21 +39,6 @@ interface Activity {
   readonly note: ReviewNote
   /** A review's state; undefined for a comment. */
   readonly state?: string
-}
-
-/** The author's login when a person the repository's owners chose wrote the entry, not a bot; else undefined. */
-function chosenAuthor(record: Record<string, unknown>, subject: string): string | undefined {
-  const association = replyString(record, AUTHOR_ASSOCIATION_KEY, subject, "an author association")
-  if (record.user === null) {
-    return undefined
-  }
-  const user = replyRecord(record.user, subject, "an author")
-  const login = replyString(user, "login", subject, "an author login")
-  const type = replyString(user, "type", subject, "an author type")
-  if (!CHOSEN_ASSOCIATIONS.has(association) || type === BOT_TYPE) {
-    return undefined
-  }
-  return login
 }
 
 function activity(

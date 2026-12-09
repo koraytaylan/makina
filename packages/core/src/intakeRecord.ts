@@ -1,5 +1,5 @@
 /**
- * The intake record of one tracker item: what makina has taken and where its planning stands. It is
+ * The intake record of one tracker item: what makina has taken and where its reading stands. It is
  * the authority on what was taken, so an unreadable or invalid record is a failure naming its file,
  * never an empty state, and an item is never taken twice because its record was damaged.
  */
@@ -14,16 +14,26 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import { type IntakeRecord, type IntakeSourceKind, intakeRecordIssue } from "./intakeRecordShape.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
+import {
+  type IntakeRecord,
+  type IntakeSourceKind,
+  intakeRecordIssue,
+  withPostedId,
+} from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
+import { createKeyedSerializer, type KeyedSerializer } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 /** The state directory under the state home that holds every repository's intake records. */
 const INTAKE_DIRECTORY = "intake"
 /** The extension of a record file. */
 const INTAKE_RECORD_EXTENSION = ".json"
-/** Bytes of a record a reader accepts; a larger file is not one this module wrote. */
-const MAX_INTAKE_RECORD_BYTES = 65_536
+/**
+ * Bytes of a record a reader accepts; a larger file is not one this module wrote. It holds the
+ * fullest record the shape allows: every bounded list at its limit.
+ */
+const MAX_INTAKE_RECORD_BYTES = 262_144
 /** Longest file name a record gets, extension included, well inside every filesystem's 255-byte name. */
 const MAX_INTAKE_FILE_NAME_BYTES = 200
 /** The characters a key keeps in its file name; every other byte is escaped. */
@@ -138,11 +148,39 @@ async function listIntakeRecords(root: string, source: IntakeSourceKind): Promis
   return records.filter((record) => record !== undefined)
 }
 
+/** The writes of {@link rememberPostedComment} in this process, one queue per record file. */
+function recordWrites(): KeyedSerializer {
+  return reloadSafeRegistry("intake.recordWrites", () => createKeyedSerializer())
+}
+
+/**
+ * Keep the id of a comment makina posted on the item `key` or one of its sub-items in the item's
+ * record, so no later reading of the item takes it for a person's. A run may post from several
+ * tasks at once, so the read and the save of one record never overlap in this process. An item
+ * without a record changes nothing.
+ * @throws {Error} The record's own failure: unreadable, invalid or not saved.
+ */
+async function rememberPostedComment(
+  root: string,
+  source: IntakeSourceKind,
+  key: string,
+  id: string,
+): Promise<void> {
+  const path = join(await intakeDirectory(root, source), intakeFileName(key))
+  await recordWrites().run(path, async () => {
+    const record = await readIntakeRecord(root, source, key)
+    if (record !== undefined) {
+      await saveIntakeRecord(root, withPostedId(record, id))
+    }
+  })
+}
+
 export {
   intakeDirectory,
   intakeFileName,
   listIntakeRecords,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,
+  rememberPostedComment,
   saveIntakeRecord,
 }

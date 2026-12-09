@@ -26,7 +26,9 @@ registerPlanningBranchFixtures()
 const GITHUB = { repository: "acme/widgets", token: TOKEN }
 
 function awaitingNotices(notices: readonly string[]): string[] {
-  return notices.filter((notice) => notice.includes("awaits approval"))
+  return notices.filter(
+    (notice) => notice.includes("awaits approval") || notice.includes("Starting it was refused"),
+  )
 }
 
 test(
@@ -71,7 +73,7 @@ test(
       expect((await listPlanningRecords(harness.root))[0]?.approvedOid).toBeUndefined()
       // The item's readers are told what happens; the command is in the conversation's notice alone.
       expect(github.comments(issue)[1]?.body).toContain(
-        "The plans are implemented once a person has approved them.",
+        "Work on it starts once a person has approved it.",
       )
       await approvePlanningBranch(harness.root, "plans/math-tools")
       expect(await intakeStep(harness.inputs)).toMatchObject({
@@ -104,7 +106,7 @@ test(
       })
       expect(await intakeStep(harness.inputs)).toEqual(refused)
       expect(awaitingNotices(harness.notices)).toEqual([
-        expect.stringContaining("Approving it in code was refused: approval requires a clean"),
+        expect.stringContaining("Starting it was refused: approval requires a clean"),
       ])
       expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
         state: "ready",
@@ -142,7 +144,9 @@ test("a refusal too long for a record to keep is bounded, saved and noticed once
     expect(notice.length).toBeGreaterThan(MAX_INTAKE_CAUSE_CHARACTERS)
     const noticed = await noticeOnce(context, ready, notice)
     expect(noticed.noticed).toBe(excerpt(notice, MAX_INTAKE_CAUSE_CHARACTERS))
-    expect(noticed.noticed).toEndWith("Approve it with /makina-approve plans/math-tools.")
+    expect(noticed.noticed).toEndWith(
+      "it can also be approved with /makina-approve plans/math-tools.",
+    )
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toEqual(noticed)
     expect(await noticeOnce(context, noticed, notice)).toBe(noticed)
     expect(harness.notices).toEqual([excerpt(notice, MAX_INTAKE_CAUSE_CHARACTERS)])
@@ -166,7 +170,8 @@ test(
       const step = await intakeStep(harness.inputs)
       expect(step).toMatchObject({
         kind: "blocked",
-        cause: "its planning branch plans/math-tools no longer exists and was never approved",
+        cause:
+          "the branch plans/math-tools it was read into no longer exists and was never approved",
       })
       expect(github.comments(issue).at(-1)?.body).toContain("no longer exists")
       expect(await readIntakeRecord(root, "github", String(issue))).not.toHaveProperty("branch")

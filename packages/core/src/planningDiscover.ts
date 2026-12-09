@@ -83,6 +83,10 @@ async function withRepositoryGuard<T>(repositoryKey: string, work: () => Promise
   }
 }
 
+/**
+ * Load the repository's settings, pin the planning role models and register a run for the
+ * conversation, which then owns it until {@link releaseRun}.
+ */
 async function prepareRun(
   state: PlanningState,
   request: { sessionId: string; root: string; repositoryKey: string; signal: AbortSignal },
@@ -253,6 +257,20 @@ async function discoverRun(
   }
 }
 
+/**
+ * Release the conversation's run once its work ended without a retained batch; a run that
+ * replaced this one is left alone, and so is an owner registration a begun request still needs.
+ */
+function releaseRun(state: PlanningState, sessionId: string, run: PlanningRun): void {
+  if (state.runs.get(sessionId) !== run) {
+    return
+  }
+  state.runs.delete(sessionId)
+  if (!state.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === state.owner) {
+    planningRegistry().owners.delete(sessionId)
+  }
+}
+
 async function operation<T>(
   run: PlanningRun,
   signal: AbortSignal,
@@ -275,4 +293,4 @@ async function operation<T>(
   }
 }
 
-export { discover, operation, runDiscovery, withRepositoryGuard }
+export { discover, operation, prepareRun, releaseRun, runDiscovery, withRepositoryGuard }
