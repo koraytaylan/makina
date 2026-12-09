@@ -29,7 +29,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     steps:
+      # No step pushes or fetches, so no token is kept in the checkout's Git configuration for the tests to read.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:

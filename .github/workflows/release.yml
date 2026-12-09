@@ -21,7 +21,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # No step pushes or fetches, so the job's write token is never written into the checkout's Git configuration,
+      # where the dependencies and scripts this job runs could read it.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
