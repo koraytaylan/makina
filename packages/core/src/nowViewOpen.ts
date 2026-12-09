@@ -23,4 +23,33 @@ function openReasons(blocks: readonly NowBlock[]): string[] {
   return reasons
 }
 
-export { OPEN_FOR_NEEDS, OPEN_FOR_WORK, openReasons }
+/** What a host remembers between two looks at the view: the reasons it saw at the last one. */
+interface OpenMemory {
+  readonly seen: readonly string[]
+}
+
+/** Whether a reason is a block that needs a person. */
+function needsReason(reason: string): boolean {
+  return reason.endsWith(`|${OPEN_FOR_NEEDS}`)
+}
+
+/**
+ * Whether a host opens its sidebar at this look, and what it remembers for the next. A reason opens the
+ * sidebar the first time it is seen, and a reason that left the view is forgotten, so work that starts
+ * again opens it again; a reason that stays never opens it twice, so a sidebar the person closed stays
+ * closed. At a host's first look (`memory` undefined) only work opens it: a block that needs a person
+ * was left by an earlier session, and would open the sidebar at every start.
+ */
+function openDecision(
+  memory: OpenMemory | undefined,
+  opens: readonly string[],
+): { readonly open: boolean; readonly memory: OpenMemory } {
+  const next: OpenMemory = { seen: [...opens] }
+  if (memory === undefined) {
+    return { open: opens.some((reason) => !needsReason(reason)), memory: next }
+  }
+  return { open: opens.some((reason) => !memory.seen.includes(reason)), memory: next }
+}
+
+export type { OpenMemory }
+export { OPEN_FOR_NEEDS, OPEN_FOR_WORK, openDecision, openReasons }

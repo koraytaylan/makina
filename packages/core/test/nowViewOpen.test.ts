@@ -1,7 +1,7 @@
 /** Why a host opens its sidebar: one reason for each block at work or needing a person. */
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
-import { openReasons } from "../src/nowViewOpen.ts"
+import { openDecision, openReasons } from "../src/nowViewOpen.ts"
 import {
   failedPlan,
   inputs,
@@ -39,4 +39,28 @@ test("a block in review gives no reason, and an idle view gives none", () => {
   expect(only(review).state).toBe("in review")
   expect(review.opens).toEqual([])
   expect(nowView(inputs(), NOW).opens).toEqual([])
+})
+
+test("a host's first look opens for work but not for a block that already needed a person", () => {
+  expect(openDecision(undefined, ["0002-b|needs"])).toEqual({
+    open: false,
+    memory: { seen: ["0002-b|needs"] },
+  })
+  expect(openDecision(undefined, ["0002-b|needs", "0001-a|work"]).open).toBe(true)
+  expect(openDecision(undefined, [])).toEqual({ open: false, memory: { seen: [] } })
+})
+
+test("a later look opens once for each reason it has not seen, and again after the reason left", () => {
+  const first = openDecision(undefined, []).memory
+  const started = openDecision(first, ["0001-a|work"])
+  expect(started.open).toBe(true)
+  // The reason stays: the sidebar a person closed is not opened again.
+  const stays = openDecision(started.memory, ["0001-a|work"])
+  expect(stays.open).toBe(false)
+  // The run fails: a new reason, though the block is the same.
+  const failed = openDecision(stays.memory, ["0001-a|needs"])
+  expect(failed.open).toBe(true)
+  // It is resumed: its work reason left the view meanwhile, so it opens again.
+  expect(openDecision(failed.memory, ["0001-a|work"]).open).toBe(true)
+  expect(openDecision(failed.memory, []).open).toBe(false)
 })

@@ -78,3 +78,14 @@ test("idle: the hint depends on the watch", () => {
   expect(hintOf({ kind: "unreadable", cause: "x" })).toBe("Check the watch: /makina-watch status.")
   expect(hintOf({ kind: "off" })).toBe("Start a plan, or turn on the watch.")
 })
+
+test("repairing: the hint holds for the automatic repair and for one a person started", () => {
+  const own = nowView(
+    inputs({
+      plans: [failedPlan("0001-a")],
+      runs: [run("0001-a", { repair: stage("repairing", { note: "pass 1" }) })],
+    }),
+    NOW,
+  )
+  expect([own.state, own.hint]).toEqual(["repairing", "Nothing needs you during a repair."])
+})

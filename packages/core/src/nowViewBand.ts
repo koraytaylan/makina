@@ -14,7 +14,7 @@ const AUTO_LINE = "Auto mode is on: it starts the next plan by itself."
 
 /** The hints that depend on the state alone. */
 const STATE_HINTS: Readonly<Record<"repairing" | "watching" | "auto", string>> = {
-  repairing: "Nothing needs you; the run resumes when the repair passes.",
+  repairing: "Nothing needs you during a repair.",
   watching: "New work starts by itself.",
   auto: "The next plan starts by itself.",
 }
