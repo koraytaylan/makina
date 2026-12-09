@@ -9,6 +9,7 @@ import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { liveModes, requestModeStop, startWatchControl } from "@makina/core/modeControl.ts"
+import { plantUnverifiableWatch } from "@makina/core/test/modeControlFixtures.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -78,4 +79,13 @@ test("a bare implement is refused while the repository's watch runs, and starts 
   } finally {
     await watch.dispose()
   }
+})
+
+test("a bare implement is refused while a watch may run under a lock that cannot be verified, with the cause, and starts nothing", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const unverified = await plantUnverifiableWatch(root)
+  await bareImplement(api)
+  expect(api.lastNotice()).toBe(`Makina auto mode refused: ${unverified}.`)
+  expect(api.children).toEqual([])
 })

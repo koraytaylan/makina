@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { access, readFile } from "node:fs/promises"
+import { access, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import {
@@ -14,6 +14,9 @@ import {
 
 afterEach(removeRoleHookFixtures)
 
+/** The field NotebookEdit names its file in. */
+const NOTEBOOK_PATH = "notebook_path"
+
 test("a write outside the role's checkout is refused whatever the rules allow, and creates nothing", async () => {
   const f = await fixture(implementingArchitectRules())
   const elsewhere = join(await scratch(), "note.txt")
@@ -23,6 +26,54 @@ test("a write outside the role's checkout is refused whatever the rules allow, a
     `refused: ${elsewhere} is outside your checkout ${f.confinement.checkout}`,
   )
   await expect(access(elsewhere)).rejects.toThrow("ENOENT")
+})
+
+test("a write through a dangling link that steps back out of a linked directory is refused where it would land, and creates nothing", async () => {
+  const f = await fixture(implementingArchitectRules())
+  // Each pair of links reads as a path inside the checkout when `..` is taken as text.
+  await symlink(join(f.root, ".makina"), join(f.checkout, "tree"))
+  await symlink("tree/../planted", join(f.checkout, "stray"))
+  await symlink(join(f.confinement.commonDirectory, "refs"), join(f.checkout, "store"))
+  await symlink("store/../hooks/post-checkout", join(f.checkout, "hook"))
+  const strays = [join(f.checkout, "stray"), join(f.checkout, "hook")]
+  const verdicts = await Promise.all(
+    strays.map((path) => ask(f, "Write", { [FILE_PATH]: path, content: "x" })),
+  )
+  expect(verdicts.map((verdict) => verdict.decision)).toEqual(["deny", "deny"])
+  strays.forEach((path, index) => {
+    expect(String(verdicts[index]?.reason)).toContain(
+      `refused: ${path} is outside your checkout ${f.confinement.checkout}`,
+    )
+  })
+  await expect(access(join(f.root, "planted"))).rejects.toThrow("ENOENT")
+  await expect(
+    access(join(f.confinement.commonDirectory, "hooks", "post-checkout")),
+  ).rejects.toThrow("ENOENT")
+})
+
+test("a linked checkout's `.git` entry, which decides the Git configuration read there, is refused to Write, Edit and NotebookEdit by its name and through a link", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const entry = join(f.checkout, ".git")
+  const before = await readFile(entry, "utf8")
+  await symlink(".git", join(f.checkout, "entry"))
+  const named = [".git", entry, "entry", "notes/../.git"]
+  const calls: ((path: string) => [string, Record<string, unknown>])[] = [
+    (path) => ["Write", { [FILE_PATH]: path, content: "gitdir: /elsewhere" }],
+    (path) => ["Edit", { [FILE_PATH]: path, [OLD_STRING]: "gitdir", [NEW_STRING]: "x" }],
+    (path) => ["NotebookEdit", { [NOTEBOOK_PATH]: path }],
+  ]
+  const verdicts = await Promise.all(
+    calls.flatMap((call) => named.map((path) => ask(f, ...call(path)))),
+  )
+  expect(verdicts.map(({ reason }) => reason)).toEqual(
+    calls.flatMap(() =>
+      named.map(
+        (path) =>
+          `refused: ${path} decides which Git configuration is read in your checkout ${f.confinement.checkout}, which edit and write tools never change`,
+      ),
+    ),
+  )
+  expect(await readFile(entry, "utf8")).toBe(before)
 })
 
 test("a repository-relative touch with a leading ** never allows a file outside the role's checkout", async () => {

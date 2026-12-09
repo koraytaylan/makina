@@ -27,6 +27,11 @@ const TEST_REPOSITORY_CONFIG = [
   "\tgpgsign = false",
   "",
 ].join("\n")
+/** How long {@link sh} lets a command run before it kills it: far longer than any fixture command takes. */
+const SH_TIMEOUT_MS = 30_000
+/** The exit code {@link sh} reports for a command it killed at its deadline, as `timeout(1)` does. */
+const SH_TIMED_OUT_CODE = 124
+
 /** Radix of file mode notation. */
 const OCTAL = 8
 /** Owner read and execute only: the directory's entries cannot be deleted. */
@@ -133,15 +138,29 @@ export async function initTestRepository(root: string, branch = "main"): Promise
 
 /**
  * Run `command` with bash in `cwd`, resolving its exit code (0 on success) and
- * combined stdout and stderr instead of rejecting on a non-zero exit.
+ * combined stdout and stderr instead of rejecting on a non-zero exit. A command
+ * still running after {@link SH_TIMEOUT_MS} is killed and reported with code
+ * {@link SH_TIMED_OUT_CODE}, so a hung fixture fails its test instead of stalling it.
  */
 export function sh(cwd: string, command: string): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    execFile("/bin/bash", ["-c", command], { cwd }, (error, stdout, stderr) => {
-      resolve({
-        code: (error as { code?: number } | null)?.code ?? 0,
-        output: `${stdout}\n${stderr}`,
-      })
-    })
+    execFile(
+      "/bin/bash",
+      ["-c", command],
+      { cwd, timeout: SH_TIMEOUT_MS },
+      (error, stdout, stderr) => {
+        if (error?.killed) {
+          resolve({
+            code: SH_TIMED_OUT_CODE,
+            output: `${stdout}\n${stderr}\nkilled after ${SH_TIMEOUT_MS} ms`,
+          })
+          return
+        }
+        resolve({
+          code: (error as { code?: number } | null)?.code ?? 0,
+          output: `${stdout}\n${stderr}`,
+        })
+      },
+    )
   })
 }

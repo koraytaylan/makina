@@ -11,12 +11,15 @@ import {
   WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import {
   liveModes,
   readWatchRecord,
+  registeredWatchOf,
   removeWatchRecord,
   requestWatchStop,
+  unverifiedWatchText,
   watchIsLive,
 } from "./modeControl.ts"
 import { commandArgument, watchCommandPrefixPattern } from "./patterns.ts"
@@ -100,14 +103,26 @@ async function runningWhere(request: WatchRequest): Promise<string> {
   }
 }
 
-/** Why a start is refused while a mode of the repository runs, or undefined when none does. */
+/**
+ * Why a start is refused while a mode of the repository runs, or undefined when none does. A mode
+ * whose lock cannot be verified is refused with that cause, never as a mode that runs.
+ */
 async function liveModeRefusal(request: WatchRequest): Promise<string | undefined> {
   const live = await liveModes(request.root)
-  if (live.some((mode) => mode.kind === "watch")) {
-    return `a watch is already running for this repository ${await runningWhere(request)}; /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT} shows what it is doing and /${WATCH_COMMAND_TEXT.name} ${WATCH_STOP_ARGUMENT} ends it`
+  const watch = live.find((mode) => mode.kind === "watch")
+  if (watch !== undefined) {
+    return (
+      unverifiedWatchText(watch.lockError) ??
+      `a watch is already running for this repository ${await runningWhere(request)}; /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT} shows what it is doing and /${WATCH_COMMAND_TEXT.name} ${WATCH_STOP_ARGUMENT} ends it`
+    )
   }
-  if (live.some((mode) => mode.kind === "auto")) {
-    return `auto mode is running for this repository, and both would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run /${WATCH_COMMAND_TEXT.name} again`
+  const autoModes = live.filter((mode) => mode.kind === "auto")
+  const auto = autoModes.find((mode) => mode.lockError === undefined) ?? autoModes[0]
+  if (auto !== undefined) {
+    return (
+      unverifiedModeText("auto", auto.lockError) ??
+      `auto mode is running for this repository, and both would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run /${WATCH_COMMAND_TEXT.name} again`
+    )
   }
   return undefined
 }
@@ -147,18 +162,26 @@ async function startWatchCommand(
   return { content: startedText(config), started: true }
 }
 
+/** What a requested stop of the watch answers: the cause first when its lock could not be verified. */
+function stopRequestedText(lockError: string | undefined): string {
+  const unverified = unverifiedWatchText(lockError)
+  if (unverified === undefined) {
+    return "Stop requested for the watch: it ends at once and stops the run it started; landed work is preserved."
+  }
+  return `${WATCH_NAME}: ${unverified}. A stop was requested in case one runs: a running watch ends at once and stops the run it started; landed work is preserved.`
+}
+
 /**
- * Stop the watch. With none running, a record that would resume it at the next load is removed,
+ * Stop the watch. A watch whose lock cannot be verified is stopped in case it runs, and the answer
+ * names the cause. With none running, a record that would resume it at the next load is removed,
  * so it does not resume; neither case is a failure.
  */
 async function stopWatchCommand(root: string): Promise<MakinaToolResult> {
-  if (await watchIsLive(root)) {
+  const registered = await registeredWatchOf(root)
+  if (registered !== undefined) {
     try {
       await requestWatchStop(root)
-      return {
-        content:
-          "Stop requested for the watch: it ends at once and stops the run it started; landed work is preserved.",
-      }
+      return { content: stopRequestedText(registered.lockError) }
     } catch (error) {
       if (await watchIsLive(root)) {
         return { content: `${WATCH_NAME} stop failed: ${errorMessage(error)}`, failed: true }

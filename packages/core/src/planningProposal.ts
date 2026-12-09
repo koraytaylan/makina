@@ -21,6 +21,12 @@ import { structuredReply } from "./structuredReply.ts"
 const PROPOSAL_KEYS: ReadonlySet<string> = new Set(["rejected", "slug", "plans", "decisions"])
 /** The exact keys of one decision. */
 const DECISION_KEYS: ReadonlySet<string> = new Set(["question", "header", "options", "recommended"])
+/** The exact keys of one proposed plan brief. */
+const BRIEF_KEYS: ReadonlySet<string> = new Set(["slug", "objective", "dependsOn"])
+/** The most plans one discovery proposal may list. */
+const MAX_PROPOSED_PLANS = 20
+/** The longest objective of one proposed plan, in characters. */
+const MAX_PROPOSED_OBJECTIVE_CHARACTERS = 4000
 
 /** How a discovery replies: prose for the invoking model by default, or the structured JSON contract. */
 interface DiscoveryOptions {
@@ -94,7 +100,15 @@ function proposedPlans(raw: unknown): PlanBrief[] {
   if (!Array.isArray(raw)) {
     throw new Error("plans must be an array of plan briefs")
   }
-  const briefs = raw.map(planBrief)
+  if (raw.length > MAX_PROPOSED_PLANS) {
+    throw new Error(`plans must list at most ${MAX_PROPOSED_PLANS} entries`)
+  }
+  const briefs = raw.map((entry: unknown, index) => {
+    const brief = planBrief(entry, index)
+    refuseUnknownKeys(entry as Record<string, unknown>, BRIEF_KEYS, `plan ${index + 1}`)
+    boundedText(brief.objective, `plan ${brief.slug} objective`, MAX_PROPOSED_OBJECTIVE_CHARACTERS)
+    return brief
+  })
   const proposed = new Set(briefs.map((brief) => brief.slug))
   const external = briefs.flatMap((brief) =>
     brief.dependsOn.filter((dependency) => !proposed.has(dependency)),
@@ -162,4 +176,10 @@ function declaresRejection(reply: string): boolean {
 }
 
 export type { DiscoveryOptions, DiscoveryProposal }
-export { declaresRejection, parseDiscoveryProposal, proposalFormatIssue }
+export {
+  declaresRejection,
+  MAX_PROPOSED_OBJECTIVE_CHARACTERS,
+  MAX_PROPOSED_PLANS,
+  parseDiscoveryProposal,
+  proposalFormatIssue,
+}

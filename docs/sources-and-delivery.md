@@ -155,9 +155,11 @@ the settings name:
 - The forge of a remote is read from its host only for github.com, gitlab.com,
   dev.azure.com and `<organization>.visualstudio.com`; any other host needs
   `delivery.forge`. An Azure DevOps Server's collection cannot be told from its
-  remote, so `azure.api_url`, `azure.project` and `azure.repository` are set. A source's repository is
-  read from the remote when the remote's host is the host of `api_url`, or
-  that host without its leading `api.`.
+  remote, so `azure.api_url`, `azure.project` and `azure.repository` are set. A source's and a delivery's
+  repository is read from the remote only when the remote is on the host `api_url` serves:
+  for GitLab the host of `api_url`; for GitHub that host too, or, when the API
+  is served at the root of an `api.` host (`https://api.github.com`,
+  `https://api.<name>.ghe.com`), that host without its leading `api.`.
 - A certificate that no authority the process trusts has signed fails the
   request at once with the kind `certificate`. It is not retried, and the
   failure names `NODE_EXTRA_CA_CERTS`, the variable the runtime reads further
@@ -240,7 +242,12 @@ Nothing changes until the final plan gates pass and the completion record is
 committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
 `deliverCompletedPlan` replaces `landCompletedPlan`:
 
-1. Push the accepted head to the remote as the plan branch. The push names the
+1. Read the request the run already records, when it records one
+   (`recordedRequest`, `packages/core/src/deliveryRequest.ts`), before any
+   fetch or push. A merged request ends the delivery there, so a branch the
+   forge removed with its request is never pushed again; so does one that was
+   closed without anyone being told (see "Following the request").
+2. Push the accepted head to the remote as the plan branch. The push names the
    remote's URL, and Git is given no configured remote to match that URL to
    (Git 2.56 would otherwise move the remote's tracking ref), so no
    remote-tracking ref moves and no running gate sees shared Git state
@@ -248,20 +255,25 @@ committed on the plan branch. Then, with `delivery.kind = "pull_request"`,
    push is refused until it is renamed. It runs without hooks, without a
    prompt and under a deadline. A push the remote rejects as not a
    fast-forward is refused: someone else's commits are on that branch.
-2. Find the open request for the branch, or open one. Its body lists the
-   landed tasks, names the gates that passed, and names the tracker item the
+3. Find the open request for the branch, or open one. Its body lists the
+   landed tasks, names the gates that passed, each gate's name and command as
+   code on one line, and names the tracker item the
    plan was planned from by key and link (`planItem`,
    `packages/core/src/intakeStatus.ts`). A Jira issue key also ends the
    title, which is how Jira links a request to its issue. The item's title is
    never copied and no closing keyword is written: intake closes the item
    once every plan of it is complete. The item comes from the intake records
    alone, with no tracker call and no token, and a record that cannot be read
-   is logged and leaves the request without the line.
-3. Save the delivery in the checkpoint (forge, number, URL, delivered head) and
+   is logged and leaves the request without the line. The plan's and the
+   tasks' titles are posted through `postedTitle`
+   (`packages/core/src/intakeText.ts`), which keeps their paths and breaks every
+   `@name`, `#12`, `!12` and `GH-12`, so no title notifies, links or closes
+   anything.
+4. Save the delivery in the checkpoint (forge, number, URL, delivered head) and
    set the phase to `review`, right after the forge confirms the request.
-4. Remove the plan checkout and its build output
+5. Remove the plan checkout and its build output
    (`packages/core/src/deliveryCheckout.ts`). The local plan branch stays.
-5. Report `delivered`, with the URL. The run ends and releases its lock.
+6. Report `delivered`, with the URL. The run ends and releases its lock.
 
 A run in `review` shows as "in review" on both dashboards. It is not live, not
 failed and not stopped: nothing repairs it and nothing waits for a person
@@ -295,22 +307,41 @@ four outcomes.
 
 **Merged.** Under the run lock, with no admission and no role:
 
-1. Fetch the remote base by URL.
-2. Fast-forward the base checkout to it. If that is not possible, prove that
-   every commit on the local base that the remote base lacks is an ancestor of
-   the merged head (fetched from the forge's own ref when it is not the head
-   makina pushed), then move the base checkout to the remote base. The base
-   checkout must be on the base branch and clean; otherwise nothing changes.
-3. Save the phase `landed`.
-4. Remove the integration checkout and the local plan branch, as a local
-   landing does.
-5. Report `completed`, naming the request, and the merge commit when the forge
-   names one. Nothing depends on that commit: the GitHub API version this
-   client asks for no longer returns it, and the merge is proven on the
-   fetched base in step 2.
+1. Refuse a request whose target branch is not the configured base branch: it
+   was merged somewhere else.
+2. Fetch the remote base by URL and prove the merge on it
+   (`packages/core/src/deliveryMerged.ts`). Where the forge names the merge
+   commit, that commit must be an ancestor of the fetched base. Where it names
+   none (the GitHub API version this client asks for no longer returns it),
+   the fetched base must hold the request's changes: the merged head (fetched
+   from the forge's own ref when it is not the head makina pushed) is its
+   ancestor, or merging that head into one of the newest 200 commits on the
+   base's own line changes nothing there, which is what a squash or a rebase
+   merge leaves. A later commit on the base does not undo that proof; a base
+   rewound past the merge fails it. Without the proof nothing changes and the
+   run stays in review.
+3. Fast-forward the base checkout to the fetched base. If that is not
+   possible, prove that every commit on the local base that the remote base
+   lacks is an ancestor of the merged head, then move the base checkout to the
+   remote base. The base checkout must be on the base branch and clean;
+   otherwise nothing changes. The move holds only from the commit that was
+   judged: a checkout that left that commit or the base branch meanwhile is
+   put back, and nothing changes.
+4. Save the phase `landed`.
+5. Remove the integration checkout and the local plan branch, as a local
+   landing does. A plan branch that holds commits neither the merged head nor
+   the base holds is kept, and the report counts them.
+6. Report `completed`, naming the request, and the merge commit when the forge
+   names one.
 
-**Closed without merging.** The run is saved as stopped with that cause. The
-plan branch and the checkpoint keep the work.
+**Closed without merging.** The run is saved as stopped with that cause the
+first time the close is seen: by a look, by the start of a run already stopped
+(`answerDeliveredPlan`), or by the delivery, which reads the recorded request
+before any fetch or push and then publishes nothing. The record is marked
+`closed: true`. Only a record that says so lets a delivery open a new request,
+and no mode resumes such a run. A mode reads the record again in its own start
+and leaves such a run. A delivery that finds the request merged after all marks
+the record `closed: false`. The plan branch and the checkpoint keep the work.
 
 **Changes requested.** A feedback round, below.
 
@@ -320,8 +351,10 @@ plan branch and the checkpoint keep the work.
 
 A round starts when a trusted person asks for changes:
 
-- GitHub: a review in state "changes requested" by an owner, member or
-  collaborator, submitted after the cursor.
+- GitHub: a review in state "changes requested", submitted after the cursor,
+  by an owner, member or collaborator whom GitHub says may write to the
+  repository (its `admin` or `write` permission), never a bot. A line comment
+  counts from the time its review was submitted.
 - GitLab: an unresolved discussion started by a project member with at least
   the Developer role, after the cursor.
 - Azure DevOps: a comment in a thread that is still active (or pending), after
@@ -330,7 +363,14 @@ A round starts when a trusted person asks for changes:
   settings name them; a comment in a resolved thread never starts a round.
 
 A comment alone starts nothing. The round then carries every trusted comment
-since the cursor.
+since the cursor. One look asks the forge about at most 20 people
+(`packages/core/src/feedbackLookupCap.ts`, shared by GitHub and GitLab): first
+those who ask for changes, then the others, oldest feedback first. When more
+wrote, the cursor moves only up to the first feedback by a person not yet asked
+about, so the next look reads on from there. The look fails, and no round
+starts, when the forge cannot answer, when more than 20 people ask for changes
+and none of the 20 asked about may write, or when the oldest unread feedback is
+by a person past the limit.
 
 The token's account is often a person's own, with write access, so a comment
 makina posts would read as a trusted note. Nothing in a comment's text marks
@@ -358,7 +398,9 @@ task runs again. The round then:
 4. Commits the tree the architect left, without hooks.
 5. Has a fresh read-only reviewer judge the diff against the feedback. Only
    an acceptance with no finding keeps it; anything else is restored. A
-   discarded answer is tried once more, by a second architect told why.
+   discarded answer is tried once more, by a second architect told why. A
+   reviewer whose session was lost, or that gave no verdict, is replaced by a
+   fresh reviewer of the same answer, up to three times.
 6. Runs the final plan gates on the answered tree and records the head they
    passed on.
 7. Pushes that head to the request's branch, never forced, posts one comment
@@ -382,7 +424,13 @@ never ends as a failure:
 
 A round interrupted by a crash or a reload is carried on from its record: the
 plan checkout first returns to the kept commit, so no unreviewed work
-survives.
+survives. Discarding a round, or carrying one on, removes from the plan branch
+only the commits the host itself made in that round; any other commit after the
+kept one, such as a person's, stops the run with that commit and the commands
+that return the branch, and nothing is changed. A delivered request whose
+branch already changes host configuration (an earlier version delivered it)
+stops its round without pushing anything: the answer is discarded and the
+request stays as it was.
 
 Steps 2 to 5 are the reviewed correction the plan gate correction also uses
 (`packages/core/src/reviewedCorrection.ts`), with the feedback in place of
@@ -392,8 +440,13 @@ the failing gates.
 hand and merge the request while its run is stopped. A start of that plan
 looks at the request first (`packages/core/src/deliveryStart.ts`): when it
 merged, the run is saved in review again and the merge lands it, so a resume
-never delivers a merged request a second time. A stopped run that still
-keeps a round's unpushed answer is left to the round's own resume.
+never delivers a merged request a second time. A look that cannot be taken
+leaves the run stopped for an ordinary resume, whose delivery finds the
+recorded request merged, pushes nothing and stops; the next start lands the
+plan. A stopped run whose record says its request was closed is left for a
+person and named once; a close not yet seen is found by the resume's own start,
+which stops on it. A stopped run that still keeps a round's unpushed answer is
+left to the round's own resume.
 
 ## Work sources and intake
 
@@ -414,7 +467,9 @@ For a source other than `plans`, intake turns one item into approved plans
 4. **Implement.** The approved plans are ordinary plans. Continuous mode runs
    them.
 5. **Close.** When every plan of the item is complete on the base, close the
-   sub-issues it was planned with, comment and mark the item done.
+   sub-issues it was planned with, comment and mark the item done. The comment
+   is recorded as posted before it is posted, so a retried close never posts it
+   twice and a comment the tracker refused is lost.
 
 **Progress.** While its plans run, the item is told of their progress
 (`packages/core/src/planFollowers.ts`):
@@ -439,9 +494,13 @@ For a source other than `plans`, intake turns one item into approved plans
   is posted, so an interruption loses a comment and never repeats one.
 - A role's words are posted through `postedRoleText`
   (`packages/core/src/intakeText.ts`): bounded, one line, without local paths
-  or URL credentials, and with a zero-width space after each `@` and inside
-  each `[~`, so no person, group or `@all` is notified. A feedback round's
-  comment posts its architect's report in the same form.
+  or URL credentials, and with a zero-width space after each `@`, inside each
+  `[~` and before the number of each `#12`, `!12` and `GH-12`, so no person,
+  group or `@all` is notified and no issue or request is linked. A name the
+  host made, such as a plan or a branch that holds `gh-12`, stays whole. A
+  landed task's title is posted in the same form; `postedTitle`, which keeps
+  paths, is for a request's own title and description alone. A feedback
+  round's comment posts its architect's report in the same form.
 - A text posted on a tracker or a forge names the work and never the tool:
   no comment, request title or request description holds makina's name, one
   of its commands or one of its files. The people who follow an item follow
@@ -493,7 +552,9 @@ selected is that parent's part, never an item beside it.
   is only discovery's restatement and a specification does not survive one.
 - **Close.** The record keeps the keys of the open sub-issues the item was
   planned with. They are closed in order before the item is commented on and
-  closed; a refused close stops there and is tried again. A sub-issue attached
+  closed; a refused close stops there and is tried again. The comment is
+  recorded as posted before it is posted, so a retried close never posts it
+  twice and a comment the tracker refused is lost. A sub-issue attached
   after the item was taken is not in the record and stays open.
 
 ### One item, end to end
@@ -515,11 +576,14 @@ closed when its plans are complete.
   or auto mode runs for the repository, since both would start the same plans.
 - **Scope.** The run takes, continues and closes only its item, and starts only
   the plans its intake record names; another item's plans, and plans written
-  by hand, are left alone.
+  by hand, are left alone. Their requests in review are still looked at, so a
+  merged one lands and a closed one stops its run, but no feedback round is
+  started for them.
 - **End.** It ends, as one notice, when the item is closed, blocked (with its
   cause), planned and waiting for `/makina-approve` (run the command again once
   approved), or left with plans none of which can start (a failed plan, a
-  dependency that is not complete); it never polls for a tracker's new items.
+  dependency that is not complete), or when the settings no longer name a
+  tracker; it never polls for a tracker's new items.
   While a request is in review or a run is under way it waits like the watch.
 - **Stop and reload.** `/makina-stop` or `/makina-watch stop` ends it, and a
   plugin reload resumes it scoped, from its watch record's `item`. It shares the
@@ -546,7 +610,10 @@ settings and the plans again and does the first thing that applies:
 4. A plan to implement or resume: run it, as auto mode does. A plan is
    attempted once per watch, so a plan that stops or fails is left for a
    person and is never retried in a loop. A run started from a look at a
-   request counts as that attempt. A start that another plan in flight would
+   request counts as that attempt, and so does a look that found the request
+   closed. A stopped run whose record says its request was closed is left for a
+   person and named once. The start reads the record again, so a close recorded
+   after the choice leaves the plan too. A start that another plan in flight would
    refuse is a wait, not an attempt.
 5. A new item in the source: one intake step.
 6. Nothing to do, or a step that failed: say why once, wait
@@ -577,7 +644,8 @@ keeps:
   by key. Tracker text reaches a model only through the framed quotation of
   intake.
 - A watch that already runs is not started twice: the saved source applies
-  from its next pass.
+  from its next pass. While `/makina-implement <item>` runs for the repository,
+  a start is refused, nothing is saved, and the answer names that run.
 - Every role is denied the tool.
 
 With the defaults (`plans` source, local delivery) this is auto mode that does

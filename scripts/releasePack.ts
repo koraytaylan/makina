@@ -1,9 +1,9 @@
 /**
- * Assembles the publishable `makina` package from a commit of this checkout, into a directory outside it: the served
+ * Assembles the `makina` release package from a commit of this checkout, into a directory outside it: the served
  * sources of the packages (no tests, fixtures or development tooling), the Claude Code manifest and hooks, the
  * workspace manifest under its release name, Bun's settings, the lockfile, the workspace's `tsconfig.json` extended to
- * map the command line's workspace imports onto the shipped sources (a package installed by `npx` has no workspace
- * links), and a generated `package.json`. Nothing is published: the caller is told what `npm pack` and `npm publish` would run.
+ * map the command line's workspace imports onto the shipped sources (an unpacked release has no workspace links), and a
+ * generated `package.json`. Nothing is published.
  */
 import { randomUUID } from "node:crypto"
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -43,7 +43,7 @@ const TEST_FOLDER = "test"
 const WILDCARD_EXPORT = "./*"
 /** The command line's package, whose manifest names the version, the oldest Bun and the launcher. */
 const CLI_PACKAGE = join(PACKAGES, "cli")
-/** The published package's name. */
+/** The release package's name. */
 const RELEASE_NAME = "makina"
 /** The oldest Node that runs the launcher. */
 const MINIMUM_NODE = ">=18"
@@ -127,7 +127,7 @@ async function exportSources(checkout: string, staging: string, commit: string):
 /**
  * The workspace's TypeScript settings in `staging`, extended with the module resolution of the shipped command line:
  * each workspace package it depends on, mapped onto that package's shipped sources through its `./*` export, as the
- * workspace links would resolve it (a package installed by `npx` has none).
+ * workspace links would resolve it (an unpacked release has none).
  */
 async function releaseTsconfig(staging: string, cli: Manifest): Promise<string> {
   const folders = (await readdir(join(staging, PACKAGES))).map((name) => join(PACKAGES, name))
@@ -149,7 +149,7 @@ async function releaseTsconfig(staging: string, cli: Manifest): Promise<string> 
   return `${JSON.stringify({ ...workspace, compilerOptions }, null, 2)}\n`
 }
 
-/** The published package's manifest: makina's version and launcher, what it ships and the runtimes it needs. */
+/** The release package's manifest: makina's version and launcher, what it ships and the runtimes it needs. */
 function releaseManifest(cli: Manifest): string {
   const [launcher = ""] = Object.values(cli.bin ?? {})
   const manifest = {
@@ -211,11 +211,7 @@ async function packRelease(checkout: string, target: string, version?: string): 
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
-  return [
-    `Packed makina from commit ${commit} into ${target}.`,
-    `To see what npm would publish: cd ${target} && npm pack --dry-run`,
-    `To publish it (this script never does): cd ${target} && npm publish`,
-  ]
+  return [`Packed makina from commit ${commit} into ${target}.`]
 }
 
 export { CLI_PACKAGE, PACKAGE_MANIFEST, packRelease, readManifest }

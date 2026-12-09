@@ -171,6 +171,8 @@ interface SpawnOptions {
   task?: RoleTaskRef
   /** Model steps one turn of this role may spend; absent leaves the turn unbounded in steps. */
   stepLimit?: number
+  /** Cancels the spawn: once aborted, no host session is created for the role. */
+  signal?: AbortSignal
 }
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */

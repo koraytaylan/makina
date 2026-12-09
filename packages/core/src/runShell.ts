@@ -127,10 +127,10 @@ function spawnRoleProcess(
   })
 }
 
-/** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}. */
+/** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}, which records its own probe. */
 function executionPathVariables(): Promise<Record<string, string>> {
   return loginPathVariables(gitOverrideFreeEnvironment(), (command, timeoutMs) =>
-    executeShell(homedir(), command, { variables: {}, timeoutMs }).then(({ output }) => output),
+    runShellProcess(homedir(), command, { variables: {}, timeoutMs }),
   )
 }
 

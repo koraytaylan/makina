@@ -119,7 +119,10 @@ function failureBlocker(
   return `${failureReason}\n${FAILING_GATE_OUTPUT_HEADING}\n${failureEvidence}`
 }
 
-/** A run stop observed during integration review or fix work; it names no concurrent failure. */
+/**
+ * A run stop observed during the host's own work in the plan checkout (a correction, its review,
+ * a plan amendment or a feedback round); it names no concurrent failure.
+ */
 class IntegrationReviewStoppedError extends Error {
   constructor(message = "integration work stopped: a run stop was requested") {
     super(message)
@@ -129,7 +132,7 @@ class IntegrationReviewStoppedError extends Error {
 
 /**
  * Whether an error is purely the stop's own fallout: the run signal's reason,
- * an abort, an interrupted session turn or a stopped integration review
+ * an abort, an interrupted session turn or an {@link IntegrationReviewStoppedError}
  * anywhere in its cause chain, or a non-empty aggregate (such as the worker
  * pool's) whose every member is fallout. One memo is shared across the whole
  * walk: an error repeated in an aggregate keeps its verdict, and an error

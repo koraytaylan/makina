@@ -14,6 +14,7 @@ import { asRefusal, errorMessage, refusalReason } from "@makina/core/errorMessag
 import { MAKINA_ROLE_CREDENTIAL_KEY } from "@makina/core/externalKeys.ts"
 import { readBoundedStateBytes } from "@makina/core/fsBoundedRead.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
 import { inPathTree } from "@makina/core/planPaths.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
@@ -108,6 +109,14 @@ interface RulesSeal {
   readonly digest: string | undefined
 }
 
+/** The seal `environment` names: a role process's own, and none for a role agent, whose binding gives its seal. */
+function environmentSeal(environment: HostEnvironment = hostEnvironment()): RulesSeal {
+  return {
+    path: environment[ROLE_RULES_VARIABLE],
+    digest: environment[ROLE_RULES_DIGEST_VARIABLE],
+  }
+}
+
 /**
  * Reads the rules file the engine wrote, through the shared no-follow, bounded, regular-file read, and
  * refuses any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
@@ -140,7 +149,8 @@ async function readRulesFile(seal: RulesSeal): Promise<SealedRules> {
 /**
  * Decides one tool call against the role's rules and confinement. A call names an action through
  * actionOfTool; file calls are judged on their canonical path (a link out of the checkout counts as
- * where it leads), Bash runs confined with the protected state masked, and a call no rule covers is denied.
+ * where it leads) and held to the absolute path that was judged, Bash runs confined with the protected state
+ * masked, and a call no rule covers is denied.
  */
 async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<HookVerdict> {
   const { file } = sealed
@@ -289,11 +299,7 @@ async function readStdin(): Promise<string> {
 /** Answers one tool call on stdout; an unreadable stdin is itself answered as a deny. */
 async function answerStdin(): Promise<void> {
   const response = await readStdin().then(
-    (text) =>
-      hookResponse(text, {
-        path: Bun.env[ROLE_RULES_VARIABLE],
-        digest: Bun.env[ROLE_RULES_DIGEST_VARIABLE],
-      }),
+    (text) => hookResponse(text, environmentSeal()),
     (error: unknown) => hookOutput(refuse(errorMessage(error))),
   )
   if (response === undefined) {
@@ -308,4 +314,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { BASH_TIMEOUT, hookResponse, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND }
+export { BASH_TIMEOUT, environmentSeal, hookResponse, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND }

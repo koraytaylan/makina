@@ -13,9 +13,11 @@ interface TokenTotals {
 /**
  * The work a role turn belongs to, so a run's spend reads by stage instead of
  * only in total: a task's `developer` or `architect` implementation, an
- * architect `consultation`, the task `reviewer` and a plan `amendment`. The task
- * `orchestrator` and the integration review and fix passes no longer run; their
- * names stay so checkpoints that tallied them still validate.
+ * architect `consultation`, the task `reviewer` and a plan `amendment`.
+ * `integration-fix` and `integration-review` are the architect and the
+ * reviewer of a reviewed correction of the plan checkout. The task
+ * `orchestrator` no longer runs; its name stays so checkpoints that tallied it
+ * still validate.
  */
 const TOKEN_STAGES = [
   "developer",
@@ -213,7 +215,6 @@ export {
   newMessageTokens,
   sumTokenStages,
   sumTokens,
-  TOKEN_STAGES,
   tokenRecorder,
   totalTokens,
   validTokenStages,

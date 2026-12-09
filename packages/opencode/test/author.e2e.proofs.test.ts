@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test"
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { expect, spyOn, test } from "bun:test"
+import { appendFile, chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { approvePlan } from "@makina/core/author.ts"
 import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
@@ -173,8 +173,9 @@ test.each([
     `printf 'tampered\\n' >> ${TAMPERED_PLAN}/PLAN.md && git add ${TAMPERED_PLAN}/PLAN.md`,
   ],
   ["adds an unrelated file", "printf 'hook\\n' > hook.txt && git add hook.txt"],
+  ["rejects the commit", "exit 1"],
 ])(
-  "a commit hook that %s is undone and nothing is published",
+  "a commit hook that %s does not run on the publication commit, which carries exactly the plan",
   async (_label, tamper) => {
     stagingFor()
     const root = await buildRepo("approve-hook-tamper")
@@ -186,11 +187,50 @@ test.each([
     const hook = join(hooks, "pre-commit")
     await writeFile(hook, `#!/bin/sh\n${tamper}\n`)
     await chmod(hook, EXECUTABLE_HOOK_MODE)
+    const draft = await stageDraft(root, TAMPERED_NAME)
+    const plan = await readFile(join(draft, "PLAN.md"), "utf8")
+
+    const report = await approvePlan({ root, arg: "0004", log: noop })
+    expect(report).toContain(`approved: plan ${TAMPERED_NAME}`)
+    expect(await gitOk(root, ["show", `HEAD:${TAMPERED_PLAN}/PLAN.md`])).toBe(plan)
+    const committed = await gitOk(root, ["show", "--format=", "--name-only", "HEAD"])
+    const elsewhere = committed
+      .trim()
+      .split("\n")
+      .filter((path) => !path.startsWith(`${TAMPERED_PLAN}/`))
+    expect(elsewhere).toEqual([])
+    expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("notes.txt\n")
+    expect(await gitOk(root, ["status", "--porcelain", "--", "docs"])).toBe("")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a plan rewritten between its staging and the publication commit is undone and nothing is published",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-commit-tamper")
     await stageDraft(root, TAMPERED_NAME)
     const head = await gitOk(root, ["rev-parse", "HEAD"])
-
-    const report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
-    expect(report).toContain(`does not carry exactly the validated plan at ${TAMPERED_PLAN}`)
+    const gitModule = await import("@makina/core/git.ts")
+    const original = gitModule.gitOk
+    // The commit takes the plan's files as they are in the checkout, so an edit that lands after
+    // they were staged is the one way left for it to differ from the validated copy.
+    const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
+      if (cwd === root && args[0] === "commit") {
+        await appendFile(join(root, TAMPERED_PLAN, "PLAN.md"), "tampered\n")
+      }
+      return original(cwd, args, options)
+    })
+    let report: string
+    try {
+      report = await refusal(approvePlan({ root, arg: "0004", log: noop }))
+    } finally {
+      stub.mockRestore()
+    }
+    expect(report).toContain(
+      `does not carry exactly the validated plan at ${TAMPERED_PLAN} (its files changed between staging and the commit)`,
+    )
     expect(report).toContain("the commit was undone and nothing was published")
     expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])

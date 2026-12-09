@@ -261,18 +261,31 @@ async function isAncestor(cwd: string, ancestor: string, descendant: string): Pr
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
 const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 
-/** The object id `rev` names in `cwd`, or undefined when it names no object. */
+/** `git rev-parse --verify --quiet` reports a definite "names no object" with this exit code. */
+const NO_SUCH_OBJECT_EXIT_CODE = 1
+
+/**
+ * The object id `rev` names in `cwd`, or undefined when Git answers that it names no object.
+ * @throws {Error} With Git's diagnostics when Git fails otherwise, such as on a corrupt object.
+ */
 async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
-  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", rev])
+  const args = ["rev-parse", "--verify", "--quiet", rev]
+  const result = await git(cwd, args)
   if (result.code === 0) {
     return result.stdout.trim()
   }
-  return undefined
+  if (result.code === NO_SUCH_OBJECT_EXIT_CODE) {
+    return undefined
+  }
+  throw exitFailure(args, cwd, result)
 }
 
-/** Test a local branch reference, not a remote-tracking branch or tag. */
+/**
+ * Test a local branch reference, not a remote-tracking branch or tag.
+ * @throws {Error} When Git cannot tell, as {@link resolveRevision} does.
+ */
 async function branchExists(cwd: string, branch: string): Promise<boolean> {
-  return (await resolveRevision(cwd, `refs/heads/${branch}`)) !== undefined
+  return (await resolveRevision(cwd, `${BRANCH_REF_PREFIX}${branch}`)) !== undefined
 }
 
 /**
@@ -282,7 +295,7 @@ async function branchExists(cwd: string, branch: string): Promise<boolean> {
  * @throws {Error} Naming the branch when it is missing or does not name a commit.
  */
 async function branchHead(cwd: string, branch: string): Promise<string> {
-  const ref = `refs/heads/${branch}`
+  const ref = `${BRANCH_REF_PREFIX}${branch}`
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
   const oid = result.stdout.trim()
   if (result.code === 0 && OBJECT_ID_PATTERN.test(oid)) {
@@ -311,6 +324,7 @@ async function checkoutAt(
 }
 
 export {
+  BRANCH_REF_PREFIX,
   branchExists,
   branchHead,
   checkoutAt,

@@ -132,10 +132,10 @@ async function expandComponent(
   return matched
 }
 
-/** The character that opens a glob, so the text before it is the static prefix a match must start with. */
 /** The leading `!` or `^` of a bracket expression, which a glob reads as a negation. */
 const NEGATION_PREFIX = /^[!^]/u
 
+/** The character that opens a glob, so the text before it is the static prefix a match must start with. */
 export const WILDCARD = /[*?[]/u
 
 /**

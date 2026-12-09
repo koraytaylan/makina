@@ -5,6 +5,8 @@
 
 import type { CheckoutState } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { ReviewRoundVerdicts } from "./checkpointTypes.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
 import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
@@ -20,6 +22,7 @@ import { changesByScope } from "./reviewChangedLines.ts"
 import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { sha256Hex } from "./sha256.ts"
+import { leftCheckoutRefusal, markCheckoutLeft } from "./taskCheckoutLeft.ts"
 import { type LedgerChanges, type OpenLedger, reviewLedgerSection } from "./taskReviewLedger.ts"
 import {
   aggregateScopeFindings,
@@ -61,6 +64,9 @@ function reviewerSlots(): PlanningPool {
  * scope before the range is left unreviewed; the range is never judged by the same reviewer twice.
  */
 const MAX_SCOPE_DELIVERY_ATTEMPTS = 2
+
+/** The name of a change judged as one unit, in the host's evidence and as the key of its saved verdict. */
+const WHOLE_CHANGE = "the whole change"
 
 /** The scope one reviewer judges, with the receipt its reply must satisfy. */
 interface ScopeReview {
@@ -118,6 +124,30 @@ function crossCuttingScope(): TaskReviewScope {
 }
 
 /**
+ * A reviewer whose stop the host could not confirm may still be writing in the checkout it judged,
+ * so a restore that verifies now proves nothing about later state: the checkout is marked as left,
+ * with that session, and no failure or stop record is committed in it.
+ * @throws {Error} Always: the refusal of the marked checkout, with the finish's failure as its cause.
+ */
+async function markUnconfirmedReviewer(
+  context: TaskRunContext,
+  pinned: CheckoutState,
+  failure: { sessionId: string; cause: unknown },
+): Promise<never> {
+  const { sessionId, cause } = failure
+  const { deps, checkpoint, tstate, worktree, taskBranch } = context
+  const left = await markCheckoutLeft(
+    { root: deps.root, checkpoint, tstate },
+    {
+      head: pinned.head,
+      reason: `the read-only task reviewer session ${sessionId} could not be confirmed stopped (${errorMessage(cause)})`,
+      session: sessionId,
+    },
+  )
+  throw new Error(leftCheckoutRefusal({ path: worktree, branch: taskBranch }, left), { cause })
+}
+
+/**
  * One reviewer's judgement of one scope: its verdict, or nothing when the scope's review did not
  * deliver. A scoped verdict that does not name its scope never counts as that scope's coverage.
  */
@@ -138,16 +168,19 @@ async function judgeReviewScope(request: ScopeReviewRequest): Promise<Verdict | 
     (async () => {
       tstate.reviewerSessionID = reviewerSessionId
       await saveCheckpoint(root, checkpoint)
-      await assertReadOnlyReview(worktree, pinned)
+      await assertReadOnlyReview(context, pinned)
       return taskReviewVerdict(context, reviewerSessionId, packet, scope)
     })(),
   )
   try {
     // An unconfirmed finish stays terminal and still names the review turn's own failure.
-    await finishAfterTurn(deps, invokingSessionID, reviewerSessionId, turn)
+    await finishAfterTurn(deps, invokingSessionID, reviewerSessionId, turn).catch(
+      (error: unknown) =>
+        markUnconfirmedReviewer(context, pinned, { sessionId: reviewerSessionId, cause: error }),
+    )
   } finally {
     // A read-only violation overrides every turn and cleanup outcome.
-    await assertReadOnlyReview(worktree, pinned)
+    await assertReadOnlyReview(context, pinned)
   }
   if ("error" in turn) {
     reviewDeliveryFailure(turn.error)
@@ -185,12 +218,14 @@ function judgeScope(request: ScopeReviewRequest): Promise<Verdict | null> {
   })
 }
 
-/** What one review round judged: the scopes that delivered, what they found and what they missed. */
+/** What one review round judged: the scopes that delivered, what they said and found, and what they missed. */
 interface TaskReviewRound {
   /** The findings the delivered scopes reported, as one list of defect classes. */
   findings: Finding[]
   /** The ledger entries the delivered scopes closed. */
   resolved: string[]
+  /** The delivered scopes whose verdict was REJECT, whether or not they named a finding. */
+  rejected: string[]
   /** The scopes that delivered no verdict; their ranges stay unreviewed. */
   uncovered: string[]
 }
@@ -209,16 +244,20 @@ async function judgeReviewRound(
   const verdicts = deliveredVerdicts(context, roundInputsKey(input))
   if (scopes.length === 0) {
     const packet = `${taskReviewPacket(reviewPacketInput(input))}\n\n${provenance}`
-    const judged = await judgeDeliveredScope(context, verdicts, "the whole change", {
+    const judged = await judgeDeliveredScope(context, verdicts, WHOLE_CHANGE, {
       context,
       pinned,
       packet,
-      label: "the whole change",
+      label: WHOLE_CHANGE,
     })
     if (judged === null) {
-      return { findings: [], resolved: [], uncovered: ["the whole change"] }
+      return { findings: [], resolved: [], rejected: [], uncovered: [WHOLE_CHANGE] }
     }
-    return { findings: judged.findings, resolved: judged.resolved ?? [], uncovered: [] }
+    const rejected: string[] = []
+    if (judged.verdict === "REJECT") {
+      rejected.push(WHOLE_CHANGE)
+    }
+    return { findings: judged.findings, resolved: judged.resolved ?? [], rejected, uncovered: [] }
   }
   const rangeScopeIds = scopes.map((scope) => scope.id)
   const judgedScopes = [...scopes]
@@ -249,16 +288,21 @@ async function judgeReviewRound(
   })
   const findings: Finding[] = []
   const resolved: string[] = []
+  const rejected: string[] = []
   const uncovered: string[] = []
   judgements.forEach((judged, index) => {
+    const { id } = judgedScopes[index] as TaskReviewScope
     if (judged === null) {
-      uncovered.push((judgedScopes[index] as TaskReviewScope).id)
+      uncovered.push(id)
       return
     }
     findings.push(...judged.findings)
     resolved.push(...(judged.resolved ?? []))
+    if (judged.verdict === "REJECT") {
+      rejected.push(id)
+    }
   })
-  return { findings: aggregateScopeFindings([findings]), resolved, uncovered }
+  return { findings: aggregateScopeFindings([findings]), resolved, rejected, uncovered }
 }
 
 /**
@@ -292,10 +336,7 @@ function roundInputsKey(
  * The verdicts this round already delivered under `key`. Verdicts delivered under other inputs are
  * dropped, because a new round judges new material.
  */
-function deliveredVerdicts(
-  context: TaskRunContext,
-  key: string,
-): Record<string, Pick<Verdict, "findings" | "resolved">> {
+function deliveredVerdicts(context: TaskRunContext, key: string): ReviewRoundVerdicts["verdicts"] {
   const { tstate } = context
   if (tstate.reviewRound?.key !== key) {
     tstate.reviewRound = { key, verdicts: {} }
@@ -304,16 +345,32 @@ function deliveredVerdicts(
 }
 
 /**
+ * The verdict the round already delivered for scope `id`, to reuse in place of a new judgement. A
+ * verdict a checkpoint saved before the reviewer's word was kept has none: nothing says whether
+ * its reviewer accepted, so it is never reused and its scope is judged again.
+ */
+function reusableVerdict(
+  verdicts: ReviewRoundVerdicts["verdicts"],
+  id: string,
+): Verdict | undefined {
+  const known = verdicts[id]
+  if (known?.verdict === undefined) {
+    return undefined
+  }
+  return { ...known, verdict: known.verdict }
+}
+
+/**
  * One scope's verdict, reused when the round already delivered it and otherwise judged now and
  * recorded on the checkpoint as soon as it arrives, so an interrupted round loses nothing.
  */
 async function judgeDeliveredScope(
   context: TaskRunContext,
-  verdicts: Record<string, Pick<Verdict, "findings" | "resolved">>,
+  verdicts: ReviewRoundVerdicts["verdicts"],
   id: string,
   request: ScopeReviewRequest,
-): Promise<Pick<Verdict, "findings" | "resolved"> | null> {
-  const known = verdicts[id]
+): Promise<Verdict | null> {
+  const known = reusableVerdict(verdicts, id)
   if (known !== undefined) {
     return known
   }
@@ -328,6 +385,7 @@ async function judgeDeliveredScope(
     return null
   }
   verdicts[id] = {
+    verdict: judged.verdict,
     findings: judged.findings,
     ...(judged.resolved && { resolved: judged.resolved }),
   }
@@ -396,12 +454,10 @@ function scopeInput(scope: TaskReviewScope): ReviewScopeInput {
 }
 
 export {
-  crossCuttingScope,
   deliveredVerdicts,
   judgeReviewRound,
-  judgeReviewScope,
-  MAX_SCOPE_DELIVERY_ATTEMPTS,
   REVIEWER_SLOTS,
+  reusableVerdict,
   reviewScopes,
   roundInputsKey,
   type TaskReviewRound,

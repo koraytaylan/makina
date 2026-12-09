@@ -42,13 +42,15 @@ async function advanceTaskImplementation(state: TaskDriveState): Promise<TaskPro
 
 /**
  * One implementation turn in the task's live (or a fresh) implementation
- * session, classified like every other implementation reply.
+ * session, classified like every other implementation reply. `judged` is told
+ * once the turn's outcome is judged, before any reroute or consultation that
+ * outcome leads to; a turn a stop or a lost session ended is never judged.
  * @returns The reroute's progress, or the reply of a turn that claims success.
  */
 async function implementationTurn(
   state: TaskDriveState,
   prompt: string,
-  note?: string,
+  { note, judged }: { note?: string; judged?: () => void } = {},
 ): Promise<{ progress: TaskProgress } | { reply: string }> {
   const { context } = state
   const workAtStart = await implementationWork(context)
@@ -60,6 +62,7 @@ async function implementationTurn(
     if (isRecoverableRoleSession(error)) {
       throw error
     }
+    judged?.()
     return {
       progress: await rerouteTask(
         state,
@@ -74,6 +77,7 @@ async function implementationTurn(
       "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
     )
   const reroute = (await stalledTurn(context, claimed)) ?? claimed
+  judged?.()
   if (reroute) {
     return { progress: await rerouteTask(state, reroute) }
   }

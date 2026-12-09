@@ -128,8 +128,9 @@ function parseStageRecord(text: string): StageRecord | undefined {
 }
 
 /**
- * The stage record of the run of `slug`, or undefined when the run has none or its file is not a
- * record: a view shows a run without its notes rather than failing on what it cannot read.
+ * The stage record of the run of `slug`, or undefined when the run has none or its file holds no
+ * record. A file that cannot be read (a link, a non-regular or oversized file, or one refused
+ * access) rejects the read, so a view reports it rather than showing the run without its notes.
  */
 async function readStageRecord(root: string, slug: string): Promise<StageRecord | undefined> {
   const text = await readBoundedStateFile(stageRecordPath(root, slug), MAX_STAGE_RECORD_BYTES)
@@ -168,6 +169,7 @@ export type { StageCard, StageMoment, StageRecord }
 export {
   MAX_RECENT_STAGES,
   MAX_STAGE_CARDS,
+  MAX_STAGE_RECORD_BYTES,
   MAX_STAGE_TEXT_CHARACTERS,
   readStageRecord,
   recordedStage,

@@ -16,9 +16,6 @@ import { mcpToolName } from "../src/mcpToolNames.ts"
 import type { RoleSpec } from "../src/roleContract.ts"
 import {
   actionOfTool,
-  BUILT_IN_TOOLS,
-  GLOB_TOOL,
-  GREP_TOOL,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
   parseRules,
@@ -33,6 +30,7 @@ import {
   HOOK_TIMEOUT_SECONDS,
   roleFlags,
 } from "../src/roleSettings.ts"
+import { BUILT_IN_TOOLS, GLOB_TOOL, GREP_TOOL } from "../src/roleToolNames.ts"
 import { CHECKOUT, CONFINEMENT, DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
 
 const STATE_DIR = "/state/role"
@@ -82,7 +80,7 @@ test("a developer's rules allow its file tools and verify, never Bash or delegat
   )
   expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task"]))
   expect(disallowedTools).toEqual(
-    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents"]),
+    expect.arrayContaining(["Bash", "Task", "Agent", "SendMessage", "ListAgents"]),
   )
 })
 
@@ -112,10 +110,12 @@ test("a read-only architect keeps shell and verification but loses edits, delega
   )
 })
 
-test("an implementing architect may edit and run shell but never start a nested lifecycle run", () => {
+test("an implementing architect may edit and run shell but never start a subagent or a nested lifecycle run", () => {
   const { allowed, disallowed } = permittedTools(implementingArchitectRules())
   expect(allowed).toEqual(expect.arrayContaining(["Bash", "Write", "Edit"]))
-  expect(disallowed).toEqual(expect.arrayContaining([roleTool("implement"), roleTool("repair")]))
+  expect(disallowed).toEqual(
+    expect.arrayContaining(["Task", "Agent", roleTool("implement"), roleTool("repair")]),
+  )
 })
 
 test("an edit allow shadowed by a later blanket deny is not allowed at the command line", () => {

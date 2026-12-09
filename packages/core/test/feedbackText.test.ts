@@ -31,3 +31,24 @@ test("the reason a round could not answer is posted in the same form", () => {
     `: the reviewer of @${ZERO_WIDTH_SPACE}team/core refused it\n\nNothing was pushed.`,
   )
 })
+
+test("a comment holds the names the host made byte for byte: the branch, the plan and a path in a failure's cause", () => {
+  const note = { id: "1", author: "ada", body: "Rename it", at: "2026-01-01T00:00:00Z" }
+  const answered = answeredComment("/repo", {
+    ...ROUND,
+    head: HEAD,
+    branch: "plan/0003-gh-12-fix",
+    notes: [note],
+    report: "Done as GH-12 asked",
+  })
+  expect(answered).toContain(" on plan/0003-gh-12-fix, after an independent review")
+  expect(answered).toEndWith(`What changed:\nDone as GH-${ZERO_WIDTH_SPACE}12 asked`)
+  const unanswered = unansweredComment("/repo", "0003-gh-12-fix", {
+    ...ROUND,
+    reason: "the correction changed docs/plans/0003-gh-12-fix/PLAN.md, which GH-12 forbids",
+  })
+  expect(unanswered).toContain(
+    `: the correction changed docs/plans/0003-gh-12-fix/PLAN.md, which GH-${ZERO_WIDTH_SPACE}12 forbids\n\n`,
+  )
+  expect(unanswered).toEndWith("or resume the plan 0003-gh-12-fix.")
+})

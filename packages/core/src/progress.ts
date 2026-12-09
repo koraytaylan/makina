@@ -1,6 +1,7 @@
-import { mkdir, readFile, rm } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
@@ -22,10 +23,11 @@ interface FactoryActivity {
 }
 
 const ACTIVITY_FILE = "activity.json"
+/** The most bytes an activity snapshot may hold; the host writes a few hundred. */
+const MAX_ACTIVITY_BYTES = 65_536
 const MILLISECONDS_PER_SECOND = 1000
 const SECONDS_PER_MINUTE = 60
 const MINUTES_PER_HOUR = 60
-const CLOCK_FIELD_WIDTH = 2
 const MAX_REASONABLE_ETA_HOURS = 6
 const MAX_REASONABLE_ETA_MS =
   MAX_REASONABLE_ETA_HOURS * MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
@@ -56,15 +58,16 @@ async function clearFactoryActivity(root: string, slug: string): Promise<void> {
   await rm(factoryActivityPath(root, slug), { force: true })
 }
 
-/** Read a valid activity snapshot; malformed or missing state is simply unavailable. */
+/**
+ * Read a valid activity snapshot; a missing or malformed one is unavailable. A snapshot that cannot be
+ * read (a link, a FIFO, a directory, an oversized or inaccessible file) rejects the read.
+ */
 async function readFactoryActivity(
   root: string,
   slug: string,
 ): Promise<FactoryActivity | undefined> {
-  let text: string
-  try {
-    text = await readFile(factoryActivityPath(root, slug), "utf8")
-  } catch {
+  const text = await readBoundedStateFile(factoryActivityPath(root, slug), MAX_ACTIVITY_BYTES)
+  if (text === undefined) {
     return undefined
   }
   const value = parseJsonText(text)
@@ -139,23 +142,6 @@ function formatDuration(durationMs: number): string {
   return `${hours}h ${minutes % MINUTES_PER_HOUR}m`
 }
 
-/** A running clock's label, zero-padded so it keeps its width: `4s`, `3m 12s`, `1h 05m`. */
-function formatClock(durationMs: number): string {
-  const seconds = Math.max(0, Math.floor(durationMs / MILLISECONDS_PER_SECOND))
-  if (seconds < SECONDS_PER_MINUTE) {
-    return `${seconds}s`
-  }
-  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
-  if (minutes < MINUTES_PER_HOUR) {
-    return `${minutes}m ${clockField(seconds % SECONDS_PER_MINUTE)}s`
-  }
-  return `${Math.floor(minutes / MINUTES_PER_HOUR)}h ${clockField(minutes % MINUTES_PER_HOUR)}m`
-}
-
-function clockField(value: number): string {
-  return String(value).padStart(CLOCK_FIELD_WIDTH, "0")
-}
-
 /**
  * Human ETA label: `remaining ∞` when the total is unknown or the estimate is
  * unavailable or unreasonably large, and `estimating remaining` while a known
@@ -228,7 +214,6 @@ export {
   clearFactoryActivity,
   estimateRemainingMs,
   factoryActivityPath,
-  formatClock,
   formatDuration,
   formatRemaining,
   readFactoryActivity,

@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test"
 import { stat } from "node:fs/promises"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
+import { within } from "@makina/core/test/timing.ts"
 import { closeRepairFixtures, fixture, lastNotice } from "./repairCommandFixture.ts"
 import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
 
@@ -126,7 +127,7 @@ test("a superseding repair cancels the previous admission's pending model catalo
   // The one catalog lookup of the repair's architect model, left hanging.
   h.models.mockImplementationOnce(hang)
   const superseded = h.invoke()
-  await lookups.promise
+  await within(lookups.promise, "the architect model's lookup")
   await h.invoke()
   await superseded
   expect([...pending].map((signal) => signal.aborted)).toEqual([true])

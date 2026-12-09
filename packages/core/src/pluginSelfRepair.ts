@@ -1,4 +1,5 @@
 /** Supervision of a background run that repairs a failed run automatically and admits it again. */
+import { join } from "node:path"
 import {
   autoModeField,
   backgroundRunKey,
@@ -8,12 +9,15 @@ import {
 } from "./backgroundRun.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireSelfRepairLock, LockHeldError } from "./checkpointLock.ts"
-import { requestStop } from "./checkpointStop.ts"
+import { requestStop, stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { taskCompletionCounts } from "./dashboardRun.ts"
+import { readPlanTasks } from "./dashboardTasks.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { failureBlocker } from "./factoryStop.ts"
 import { journalFailure } from "./journal.ts"
+import { repairHold } from "./leftCheckouts.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
@@ -63,7 +67,11 @@ function superviseRun(
       return settlement
     }
     const failed = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
-    refillOnProgress(budget, unfinishedTasks(failed), runBlockerFingerprint(failed, cause))
+    refillOnProgress(
+      budget,
+      await unfinishedTasks(deps.root, failed),
+      runBlockerFingerprint(failed, cause),
+    )
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
@@ -80,14 +88,20 @@ function superviseRun(
 }
 
 /**
- * How many of the failed run's tasks have not landed; an unreadable checkpoint
- * shows no progress, so it counts as every task possible.
+ * How many tasks of the failed run's plan have not landed, counted as the dashboard counts a
+ * plan's completion, so a task the run never reached is unfinished. A checkpoint or task packets
+ * that cannot be read show no progress, so they count as every task possible.
  */
-function unfinishedTasks(checkpoint: Checkpoint | undefined): number {
+async function unfinishedTasks(root: string, checkpoint: Checkpoint | undefined): Promise<number> {
   if (checkpoint === undefined) {
     return Number.POSITIVE_INFINITY
   }
-  return Object.values(checkpoint.tasks).filter(({ stage }) => stage !== "done").length
+  const { tasks, readError } = await readPlanTasks(join(root, checkpoint.planDir))
+  if (readError !== undefined || tasks.length === 0) {
+    return Number.POSITIVE_INFINITY
+  }
+  const { completed, total } = taskCompletionCounts(tasks, checkpoint.tasks)
+  return total - completed
 }
 
 /**
@@ -137,10 +151,13 @@ async function repairEnd(
   const { slug } = deps.plan
   const { lifetime, priorAttempts, stopCause, rejected, auto } = end
   if (exhausted !== undefined) {
-    // The stop marker is what keeps a later load from adopting the run and repairing it again.
-    await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
-      log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
-    )
+    // The stop marker is what keeps a later load from adopting the run and repairing it again; one
+    // a person already wrote does that and stays theirs.
+    if (!(await stopRequested(root, slug))) {
+      await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
+        log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
+      )
+    }
     if (rejected) {
       return { kind: "stopped", reason: exhausted, providerRejected: true }
     }
@@ -163,6 +180,13 @@ async function repairEnd(
   return { kind: "unloaded" }
 }
 
+/** A failed run's repairs so far: the reloads its marker records, a first resume and the budget left. */
+interface RepairAttempts {
+  prior: number | undefined
+  resumeFirst?: boolean
+  budget?: SelfRepairBudget
+}
+
 /**
  * Repair a failed run until an admission resumes it, under the plan's
  * kill-switch marker and the plugin lifetime, holding the plan's self-repair
@@ -170,27 +194,62 @@ async function repairEnd(
  * next makina load continues the repair, unless `attempts.prior` is undefined:
  * a plan refused at a manual start has no saved run a reload could continue.
  * With `attempts.resumeFirst` the run is admitted again once before any repair.
+ * The checkouts the saved run left are settled first, as a start settles them;
+ * a run that only a person can free of them is not repaired: the repair ends
+ * stopped with that refusal before any role is started. A run lock a live run
+ * holds, a start a person made meanwhile, ends the repair as yielded, with no stop.
  */
 async function repairFailedRun(
   deps: RunDependencies,
   cause: string,
   supervision: RunSupervision,
-  attempts: { prior: number | undefined; resumeFirst?: boolean; budget?: SelfRepairBudget },
+  attempts: RepairAttempts,
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
-  const { prior: priorAttempts, resumeFirst = false, budget } = attempts
-  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
-  const { slug, relPath: planPath } = deps.plan
-  const { lifetime, repairs } = supervision
+  const { log, root } = deps
+  const { slug } = deps.plan
   let release: () => Promise<void>
   try {
     release = await acquireSelfRepairLock(root, slug)
   } catch (error) {
-    if (error instanceof LockHeldError) {
+    // Only a lock that names a live process is a live supervisor's. Any other refusal (a guard that
+    // stayed held, a lock that holds no owner) names what frees it and stops the repair so a person reads it.
+    if (error instanceof LockHeldError && error.owner !== undefined) {
       log(`makina leaves the repair of ${slug} to its live supervisor: ${errorMessage(error)}`)
       return { kind: "yielded" }
     }
     return { kind: "stopped", reason: errorMessage(error) }
   }
+  try {
+    const hold = await repairHold(deps, slug)
+    if (hold?.kind === "live-run") {
+      log(`makina leaves the repair of ${slug} to the run that holds it: ${hold.cause}`)
+      return { kind: "yielded" }
+    }
+    if (hold !== undefined) {
+      const { lifetime } = supervision
+      const priorAttempts = attempts.prior
+      const { reason } = hold
+      return await repairEnd(deps, reason, { lifetime, priorAttempts, stopCause: () => reason })
+    }
+    return await repairUnderLock(deps, cause, supervision, attempts)
+  } finally {
+    await release().catch((error: unknown) =>
+      log(`makina could not release the self-repair lock of ${slug}: ${errorMessage(error)}`),
+    )
+  }
+}
+
+/** The repairs of {@link repairFailedRun} once it holds the lock, under their stop monitor. */
+async function repairUnderLock(
+  deps: RunDependencies,
+  cause: string,
+  supervision: RunSupervision,
+  attempts: RepairAttempts,
+): Promise<{ outcome: Promise<string> } | RepairEnd> {
+  const { prior: priorAttempts, resumeFirst = false, budget } = attempts
+  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
+  const { slug, relPath: planPath } = deps.plan
+  const { lifetime, repairs } = supervision
   // The repair's own sessions: a stop interrupts exactly the ones this repair spawned.
   const repairSessions = new Set<string>()
   const monitor = startStopMonitor({
@@ -231,9 +290,6 @@ async function repairFailedRun(
     })
   } finally {
     monitor.dispose()
-    await release().catch((error: unknown) =>
-      log(`makina could not release the self-repair lock of ${slug}: ${errorMessage(error)}`),
-    )
   }
 }
 

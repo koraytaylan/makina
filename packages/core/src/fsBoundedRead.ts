@@ -1,4 +1,4 @@
-import { constants } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { type FileHandle, open } from "node:fs/promises"
 import { failAfterCleanup } from "./dispose.ts"
 import { asRefusal } from "./errorMessage.ts"
@@ -9,6 +9,29 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
  * Open flags for reading an untrusted host file: a symbolic link is refused and a FIFO cannot block.
  */
 const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+
+/** The `code` of a bounded read's refusal of a directory: the errno a read of one fails with. */
+const DIRECTORY_CODE = "EISDIR"
+
+/** The `code` of a bounded read's refusal of any other path that is not a regular file, such as a FIFO or a device. */
+const NOT_REGULAR_FILE_CODE = "EFTYPE"
+
+/** The `code` of a bounded read's refusal of a file that holds more than its bound. */
+const OVER_BOUND_CODE = "EFBIG"
+
+/** A bounded read's refusal, carrying `code` for a caller that reports a failed read by its code. */
+function codedRefusal(reason: string, code: string): Error {
+  return Object.assign(new Error(asRefusal(reason)), { code })
+}
+
+/** The refusal of a path whose opened `stat` is not a regular file's. */
+function notRegularFile(path: string, stat: Stats): Error {
+  let code = NOT_REGULAR_FILE_CODE
+  if (stat.isDirectory()) {
+    code = DIRECTORY_CODE
+  }
+  return codedRefusal(`${path} is not a regular file`, code)
+}
 
 /**
  * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
@@ -32,7 +55,8 @@ function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<
 /**
  * Reads a host state file of at most `maxBytes` bytes: undefined when the file is missing (ENOENT, per
  * {@link unlessMissing}), and a refusal when the path is not a regular file or holds more than the
- * bound. Any other open or read failure propagates, and a symbolic link is never followed.
+ * bound. Any other open or read failure propagates, and a symbolic link is never followed. Each refusal
+ * carries a `code`: {@link DIRECTORY_CODE}, {@link NOT_REGULAR_FILE_CODE} or {@link OVER_BOUND_CODE}.
  */
 async function readBoundedStateBytes(path: string, maxBytes: number): Promise<Buffer | undefined> {
   const handle = await unlessMissing(open(path, BOUNDED_READ_FLAGS))
@@ -41,13 +65,14 @@ async function readBoundedStateBytes(path: string, maxBytes: number): Promise<Bu
   }
   let bytes: Buffer
   try {
-    if (!(await handle.stat()).isFile()) {
-      throw new Error(asRefusal(`${path} is not a regular file`))
+    const stat = await handle.stat()
+    if (!stat.isFile()) {
+      throw notRegularFile(path, stat)
     }
     const buffer = Buffer.alloc(maxBytes + 1)
     const bytesRead = await readToLimit(handle, buffer)
     if (bytesRead > maxBytes) {
-      throw new Error(asRefusal(`${path} exceeds ${maxBytes} bytes`))
+      throw codedRefusal(`${path} exceeds ${maxBytes} bytes`, OVER_BOUND_CODE)
     }
     bytes = buffer.subarray(0, bytesRead)
   } catch (error) {
@@ -79,7 +104,7 @@ async function readStateFileTail(path: string, maxBytes: number): Promise<string
   try {
     const stat = await handle.stat()
     if (!stat.isFile()) {
-      throw new Error(asRefusal(`${path} is not a regular file`))
+      throw notRegularFile(path, stat)
     }
     const start = Math.max(stat.size - maxBytes, 0)
     const buffer = Buffer.alloc(Math.min(stat.size, maxBytes))
@@ -94,6 +119,9 @@ async function readStateFileTail(path: string, maxBytes: number): Promise<string
 
 export {
   BOUNDED_READ_FLAGS,
+  DIRECTORY_CODE,
+  NOT_REGULAR_FILE_CODE,
+  OVER_BOUND_CODE,
   readBoundedStateBytes,
   readBoundedStateFile,
   readStateFileTail,

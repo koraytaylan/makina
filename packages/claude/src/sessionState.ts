@@ -45,7 +45,7 @@ export interface RoleDriver {
 }
 
 /** Process-wide wiring every way of running roles shares: state, main-session facts and the queue to the mod. */
-export interface RoleRuntimeBase {
+interface RoleRuntimeBase {
   /** Absolute parent of each role's private state directory, which holds its owner record, role record, rules file and its credential, or a role process's MCP config with its bridge token. */
   readonly stateRoot: string
   /**

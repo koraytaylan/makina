@@ -30,7 +30,6 @@ import { ROLE_SESSION_ID_PATTERN } from "./roleContract.ts"
 import { ownerIsLive } from "./roleProcessRegistry.ts"
 import { stateFiles } from "./roleProcessStateFiles.ts"
 import { readStateOwner } from "./roleStateOwner.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /** The marker in a role's state directory that refuses all its tools once the role is stopped. */
 const ROLE_STOPPED_FILE = "stopped"
@@ -140,7 +139,6 @@ function awaitAgentBinding(
 ): Promise<AgentBinding | undefined> {
   const path = bindingPath(root, agentId)
   const deadline = Date.now() + waitMs
-  let announced = false
   return repeatSequentially(async () => {
     const text = await readBoundedStateFile(path, MAX_AGENT_BINDING_BYTES)
     if (text !== undefined) {
@@ -148,10 +146,6 @@ function awaitAgentBinding(
     }
     if (Date.now() >= deadline) {
       return
-    }
-    if (!announced) {
-      announced = true
-      recordRunEvent(`Waiting for role agent ${agentId} to bind to its role.`)
     }
     await Bun.sleep(AGENT_BINDING_POLL_MS)
     return REPEAT
@@ -188,6 +182,7 @@ export {
   type AgentBindings,
   boundRoleSeal,
   liveAgentBindings,
+  MAX_AGENT_BINDING_BYTES,
   markRoleStopped,
   readRoleCredential,
   roleStateRoot,

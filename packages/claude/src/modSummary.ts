@@ -41,4 +41,4 @@ function summaryRows(lines: readonly string[]): string[] {
   return rows
 }
 
-export { MAX_SUMMARY_LINES, summaryLines, summaryRows }
+export { summaryLines, summaryRows }

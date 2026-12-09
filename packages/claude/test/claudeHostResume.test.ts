@@ -3,6 +3,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   readAutoResumeMarker,
+  SELF_REPAIR_REASON,
   UNLOAD_REASON,
   writeAutoResumeMarker,
 } from "@makina/core/backgroundRun.ts"
@@ -14,6 +15,7 @@ import {
   slugDir,
 } from "@makina/core/checkpoint.ts"
 import { selfRepairIsLive } from "@makina/core/checkpointLock.ts"
+import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { interruptedCause } from "@makina/core/factoryStop.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -105,6 +107,23 @@ function liveSessionApi(
   } as unknown as SessionApi
 }
 
+/** A host whose session API knows only {@link SESSION_ID}, recording its prompts and the sessions it refused. */
+function liveHost(root: string, prompts: string[], refused: string[]): CreateClaudeHost {
+  return (config) => {
+    const parts = createClaudeHost(config)
+    return {
+      ...parts,
+      host: {
+        ...parts.host,
+        sessions: {
+          api: liveSessionApi(SESSION_ID, root, prompts, refused),
+          dispose: () => Promise.resolve(),
+        },
+      },
+    }
+  }
+}
+
 /** A role supervisor when `enabled` (a role driver exists), or undefined when this engine drives no roles. */
 function roleDriver(enabled: boolean): RoleSupervisor | undefined {
   if (!enabled) {
@@ -170,6 +189,33 @@ test("the auto-resume marker of an unloaded run is read on load and cleared once
   expect(readAutoResumeMarker(root, slug)).toBeUndefined()
 })
 
+test("a failed run whose repair spent its reload budget is held back by its stop marker, and a later load does not adopt it", async () => {
+  const root = await scratch()
+  const slug = "0001-spent-repair"
+  await savedRun(root, slug, "failed", SESSION_ID)
+  await writeAutoResumeMarker(root, slug, {
+    at: Date.now(),
+    attempts: MAX_AUTO_RESUME_ATTEMPTS,
+    reason: SELF_REPAIR_REASON,
+  })
+  const prompts: string[] = []
+  const refused: string[] = []
+  await withStateHome("claude-host-spent-repair-", () =>
+    loadedOver(root, liveHost(root, prompts, refused), true, () => prompts.length > 0),
+  )
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain(`skipped after ${MAX_AUTO_RESUME_ATTEMPTS} host reload attempts`)
+  expect(await stopRequestReason(root, slug)).toContain("the automatic repair's own limit")
+  expect(readAutoResumeMarker(root, slug)).toBeUndefined()
+  const adopted: string[] = []
+  await withStateHome("claude-host-spent-repair-reload-", () =>
+    loadedOver(root, recordingHost(adopted), true, () => false),
+  )
+  // An adoption looks up the run's invoking session; the load's scan notice is all this one sends.
+  expect(adopted).not.toContain("get")
+  expect(readAutoResumeMarker(root, slug)).toBeUndefined()
+})
+
 test("a saved run whose invoking session is unreadable reports its skipped resume to this conversation", async () => {
   const root = await scratch()
   const slug = "0001-stale-invoker"
@@ -187,22 +233,9 @@ test("a saved run whose invoking session is unreadable reports its skipped resum
   })
   const prompts: string[] = []
   const refused: string[] = []
-  const createHost: CreateClaudeHost = (config) => {
-    const parts = createClaudeHost(config)
-    return {
-      ...parts,
-      host: {
-        ...parts.host,
-        sessions: {
-          api: liveSessionApi(SESSION_ID, root, prompts, refused),
-          dispose: () => Promise.resolve(),
-        },
-      },
-    }
-  }
   const lifecycle = await within(
     startClaudeServer(engineConfig(root, SESSION_ID), eventQueue([]), {
-      createHost,
+      createHost: liveHost(root, prompts, refused),
       serve: serveUntilAborted(),
       roles: roleDriver(true),
     }),

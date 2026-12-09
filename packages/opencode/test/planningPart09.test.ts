@@ -78,6 +78,7 @@ const blockingFinding = {
   plan: "0001-math-core",
   message: "Missing owner for the addition contract.",
 }
+const ACCEPTING_REVIEW = JSON.stringify({ verdict: "ACCEPT", findings: [] })
 
 test.each([
   {
@@ -115,6 +116,16 @@ test.each([
     corrected: EMPTY_PLANNING_REVIEW,
   },
   {
+    name: "prose that accepts yet labels a major finding",
+    original: "ACCEPT overall. Finding (major): task 0101 has no focused proof check",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "prose that accepts yet labels a blocker",
+    original: "ACCEPT overall. blocker: plan omits rollback",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
     name: "prose without an explicit acceptance",
     original: "Looks mostly fine to me.",
     corrected: EMPTY_PLANNING_REVIEW,
@@ -132,6 +143,31 @@ test.each([
   {
     name: "prose with a contracted negation",
     original: "We can\u2019t really ACCEPT this until task 0102 has an owner",
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "words that reject beside an accepting payload",
+    original: `I REJECT this plan.\n${ACCEPTING_REVIEW}`,
+    corrected: ACCEPTING_REVIEW,
+  },
+  {
+    name: "a refused approval missing its findings field",
+    original: JSON.stringify({ verdict: "ACCEPT", approved: false }),
+    corrected: JSON.stringify({ verdict: "ACCEPT", approved: false, findings: [] }),
+  },
+  {
+    name: "a decision that does not accept missing its findings field",
+    original: JSON.stringify({ verdict: "ACCEPT", decision: "NEEDS_WORK" }),
+    corrected: JSON.stringify({ verdict: "ACCEPT", decision: "NEEDS_WORK", findings: [] }),
+  },
+  {
+    name: "a refused approval in a block that does not parse",
+    original: 'ACCEPT overall.\n{"approved": false, "findings": [,]}',
+    corrected: EMPTY_PLANNING_REVIEW,
+  },
+  {
+    name: "a decision that does not accept in a block cut off",
+    original: 'ACCEPT overall. {"decision": "NEEDS_WORK", "findings": [',
     corrected: EMPTY_PLANNING_REVIEW,
   },
 ])("format correction cannot discard a rejection from $name", ({ original, corrected }) => {
@@ -155,6 +191,11 @@ test.each([
     name: "a parsed acceptance missing its findings field",
     original: JSON.stringify({ verdict: "ACCEPT", notes: "no high-severity risks" }),
     corrected: JSON.stringify({ verdict: "ACCEPT", notes: "no high-severity risks", findings: [] }),
+  },
+  {
+    name: "a parsed acceptance beside words that negate a rejection",
+    original: `I do not reject this plan.\n${JSON.stringify({ verdict: "ACCEPT" })}`,
+    corrected: ACCEPTING_REVIEW,
   },
   {
     name: "a repaired severity label",
@@ -238,6 +279,7 @@ test.each(["majorSeverityReview", "unnumberedPlanReview"])(
       api.prompts.some(
         (text) =>
           text.startsWith("Format correction only") &&
+          text.includes("with a findings array and no other text, bare or in one") &&
           text.includes("invalid planning finding severity, plan or evidence"),
       ),
     ).toBe(true)

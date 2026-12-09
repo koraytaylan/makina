@@ -39,7 +39,61 @@ function registerStopCommand(context: TuiContext): void {
 }
 
 async function runStop(context: TuiContext): Promise<void> {
-  const { root, probeError } = await stopRoot(context)
+  const location = await stopRoot(context)
+  const shown = await readStopTargets(context, location)
+  const { sessions, markers } = shown
+  if (sessions.length === 0 && markers.length === 0) {
+    context.ui.toast.show({
+      message: "Nothing relevant is running; no sessions or Makina runs were stopped",
+      variant: "info",
+    })
+    return
+  }
+  const confirmed = await context.ui.dialog.confirm({
+    title: stopTitle({
+      sessions: sessions.length,
+      runs: shown.runs,
+      approvals: shown.approvals,
+      modes: shown.modes,
+    }),
+    message: stopMessage(sessions, markers),
+    label: { confirm: "Stop immediately", cancel: "Cancel" },
+  })
+  if (!confirmed) {
+    context.ui.toast.show({ message: "Cancelled — nothing was stopped", variant: "info" })
+    return
+  }
+  const live = await readStopTargets(context, location)
+  context.ui.toast.show(
+    await settleStop(
+      context,
+      unionBy(live.markers, markers, (marker) => marker.label),
+      unionBy(live.sessions, sessions, (session) => session.id),
+      unionBy(live.unresolved, shown.unresolved, (family) => family.label),
+    ),
+  )
+}
+
+/** The stop targets one read finds: the markers to write, the relevant running sessions, and the families that could not be expanded. */
+interface StopTargets {
+  markers: StopMarker[]
+  sessions: { id: string; title?: string }[]
+  unresolved: UnresolvedFamily[]
+  runs: number
+  approvals: number
+  modes: string[]
+}
+
+/**
+ * Read the live runs, plan approvals, modes and relevant running sessions of
+ * `location`. The kill switch reads them before its confirmation, to name them,
+ * and again after it, so work that started while the dialog was open is stopped
+ * too.
+ */
+async function readStopTargets(
+  context: TuiContext,
+  { root, probeError }: { root?: string; probeError?: string },
+): Promise<StopTargets> {
   const unresolvedRoot = (label: string): StopMarker[] => {
     if (probeError === undefined) {
       return []
@@ -62,46 +116,36 @@ async function runStop(context: TuiContext): Promise<void> {
     choice2 = []
   }
   const runMarkers = [...choice2, ...listingMarkers]
-  let choice3: StopMarker[]
+  let approvals: StopMarker[]
   if (root) {
-    choice3 = await approvalMarkers(root)
+    approvals = await approvalMarkers(root)
   } else {
-    choice3 = unresolvedRoot("plan approvals")
+    approvals = unresolvedRoot("plan approvals")
   }
-  const approvals = choice3
   let modes: StopMarker[]
   if (root) {
     modes = await modeMarkers(root)
   } else {
     modes = Object.values(MODE_LABELS).flatMap(unresolvedRoot)
   }
-  const markers = [...runMarkers, ...approvals, ...modes]
   const sessions = context.data.session
     .list()
     .filter((session) => relevant.ids.has(session.id))
     .filter((session) => context.data.session.status(session.id) === "running")
-  if (sessions.length === 0 && markers.length === 0) {
-    context.ui.toast.show({
-      message: "Nothing relevant is running; no sessions or Makina runs were stopped",
-      variant: "info",
-    })
-    return
+  return {
+    markers: [...runMarkers, ...approvals, ...modes],
+    sessions,
+    unresolved,
+    runs: runMarkers.length,
+    approvals: approvals.length,
+    modes: modes.map((mode) => mode.label),
   }
-  const confirmed = await context.ui.dialog.confirm({
-    title: stopTitle({
-      sessions: sessions.length,
-      runs: runMarkers.length,
-      approvals: approvals.length,
-      modes: modes.map((mode) => mode.label),
-    }),
-    message: stopMessage(sessions, markers),
-    label: { confirm: "Stop immediately", cancel: "Cancel" },
-  })
-  if (!confirmed) {
-    context.ui.toast.show({ message: "Cancelled — nothing was stopped", variant: "info" })
-    return
-  }
-  context.ui.toast.show(await settleStop(context, markers, sessions, unresolved))
+}
+
+/** `live` followed by each of `confirmed` whose key `live` lacks: the targets read now win over those read before the dialog. */
+function unionBy<T>(live: readonly T[], confirmed: readonly T[], key: (item: T) => string): T[] {
+  const liveKeys = new Set(live.map(key))
+  return [...live, ...confirmed.filter((item) => !liveKeys.has(key(item)))]
 }
 
 /**

@@ -1,8 +1,8 @@
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import { git, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { git, shortOid } from "./git.ts"
 import { exitFailure, type RunResult } from "./gitProcess.ts"
-import { resolveRevision } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, resolveRevision } from "./gitRepository.ts"
 import { PushRejectedError } from "./pushRejectedError.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { refuseUnusableUrl, unmatchedRemotes } from "./remoteUrlGuard.ts"
@@ -23,8 +23,6 @@ const NO_SUCH_REMOTE_EXIT_CODE = 2
 const CONFIG_KEY_UNSET_EXIT_CODE = 1
 /** The prefix of every full ref name. */
 const REF_PREFIX = "refs/"
-/** The namespace a branch name lives under. */
-const BRANCH_REF_PREFIX = "refs/heads/"
 /** The ssh client a repository without `core.sshCommand` uses. */
 const DEFAULT_SSH_COMMAND = "ssh"
 /**
@@ -77,7 +75,7 @@ async function remoteUrl(root: string, remote: string, direction: string[]): Pro
 }
 
 /**
- * Configuration that keeps a remote command unattended: no hook runs, no credential is asked for
+ * Configuration that keeps a remote command unattended: no credential is asked for
  * (`credential.interactive`, Git 2.46), an asked password is the empty answer of `true`
  * (`core.askPass`), and ssh never prompts (`BatchMode` on the repository's own `core.sshCommand`).
  * `GIT_ASKPASS`, `GIT_SSH_COMMAND` and `GIT_SSH` in the host environment still take precedence.
@@ -93,7 +91,6 @@ async function unattendedConfig(root: string): Promise<string[]> {
     ssh = DEFAULT_SSH_COMMAND
   }
   return [
-    ...WITHOUT_HOOKS,
     "-c",
     "credential.interactive=false",
     "-c",
@@ -283,4 +280,4 @@ async function pushCommit(
   }
 }
 
-export { BRANCH_REF_PREFIX, fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl }
+export { fetchRemoteCommit, pushCommit, remoteFetchUrl, remotePushUrl }

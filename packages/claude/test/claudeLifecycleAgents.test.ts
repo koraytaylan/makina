@@ -153,7 +153,7 @@ test("a stray agent that cannot be confirmed stopped keeps every resume marker",
       startClaudeServer(engineConfig(root, SESSION_ID), modQueue(mod), deps),
       WAIT_LABEL,
     )
-    await pollUntil(() => mod.requestsOf("role.stop").length > 0, POLL)
+    expect(await pollUntil(() => mod.requestsOf("role.stop").length > 0, POLL)).toBe(true)
     await Bun.sleep(SETTLE_MS)
     await within(lifecycle.unload(), WAIT_LABEL)
   })
@@ -194,7 +194,7 @@ test("a run stopped under the old system, with a process coordinator, a failed t
       startClaudeServer(engineConfig(root, SESSION_ID), modQueue(mod), deps),
       WAIT_LABEL,
     )
-    await pollUntil(() => mod.requestsOf("role.list").length > 0, POLL)
+    expect(await pollUntil(() => mod.requestsOf("role.list").length > 0, POLL)).toBe(true)
     await Bun.sleep(SETTLE_MS)
     await within(lifecycle.unload(), WAIT_LABEL)
   })

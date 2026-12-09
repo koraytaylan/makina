@@ -69,17 +69,27 @@ export async function slowRole(
 }
 
 /**
- * A windowed role that finished one turn, whose idle process then exited, so the supervisor's restart is held on
- * a gate, and whose next turn `msg_2` is admitted as starting behind that restart.
+ * A windowed role that finished one turn and whose idle process then exited, so the supervisor's restart is held
+ * on a gate.
  */
-export async function restartingRole(
+export async function exitedRole(
   makeScratch: () => Promise<string>,
 ): Promise<{ h: Harness; api: Api; sessionId: string } & StartGate> {
   const { h, api, sessionId } = await windowedRole(makeScratch)
   await finishFirstTurn(h, api, sessionId)
   const gate = gateStart(h)
   h.processes[0]?.exit(1)
-  await pollUntil(() => h.processes.length === 2, POLL)
-  await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "second", id: "msg_2" })
+  if (!(await pollUntil(() => h.processes.length === 2, POLL))) {
+    throw new Error("the supervisor never restarted the role's exited process")
+  }
   return { h, api, sessionId, ...gate }
+}
+
+/** An {@link exitedRole} whose next turn `msg_2` is admitted as starting behind the gated restart. */
+export async function restartingRole(
+  makeScratch: () => Promise<string>,
+): Promise<{ h: Harness; api: Api; sessionId: string } & StartGate> {
+  const role = await exitedRole(makeScratch)
+  await role.api.prompt({ [SESSION_ID_FIELD]: role.sessionId, text: "second", id: "msg_2" })
+  return role
 }

@@ -1,20 +1,25 @@
-import { spawnSync } from "node:child_process"
 import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
+import { LC_ALL_KEY } from "./externalKeys.ts"
 import { hostPlatform } from "./hostPlatform.ts"
-
-/** The Unix `kill` that signals a process group when the host's `process.kill` refuses a negative pid. */
-const GROUP_KILL_PROGRAM = "/bin/kill"
+import { runProgramSync } from "./runProgramSync.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 
 /** The program that lists every process with its group and state, and the words that ask it for both. */
 const PROCESS_LIST_PROGRAM = "/bin/ps"
 const PROCESS_LIST_ARGUMENTS: readonly string[] = ["-A", "-o", "pgid=,stat="]
+/** The list's environment: the C locale, so the text it prints is the one parsed here. */
+const PROCESS_LIST_ENVIRONMENT: Readonly<Record<string, string>> = { [LC_ALL_KEY]: "C" }
 /** How long the process list may take; a list not read in time explains nothing. */
 const PROCESS_LIST_TIMEOUT_MS = 5000
+/** Bound on the list's output, far above a machine's process table; a longer list explains nothing. */
+const PROCESS_LIST_MAX_BYTES = 4_194_304
 /** One line of the list: a process group and a state. */
 const PROCESS_LIST_LINE = /^(?<group>\d+)\s+(?<state>\S+)$/u
 /** The first letter of the state of a process that has ended and awaits its parent. */
 const ENDED_STATE = "Z"
+/** The wait between two signals of a group that is still ending. */
+const GROUP_END_POLL_MS = 50
 
 /**
  * What the process list says of process group `pgid`: `ended` when it has members and every one has ended and
@@ -22,11 +27,12 @@ const ENDED_STATE = "Z"
  * `unknown`: a list that cannot be read, or a line that is not understood.
  */
 function groupMembers(pgid: number): "ended" | "none" | "running" | "unknown" {
-  const listing = spawnSync(PROCESS_LIST_PROGRAM, [...PROCESS_LIST_ARGUMENTS], {
-    encoding: "utf8",
-    timeout: PROCESS_LIST_TIMEOUT_MS,
+  const listing = runProgramSync(PROCESS_LIST_PROGRAM, PROCESS_LIST_ARGUMENTS, {
+    variables: PROCESS_LIST_ENVIRONMENT,
+    timeoutMs: PROCESS_LIST_TIMEOUT_MS,
+    maxBytes: PROCESS_LIST_MAX_BYTES,
   })
-  if (listing.status !== 0) {
+  if (listing.ended !== "exited" || listing.code !== 0) {
     return "unknown"
   }
   const rows = listing.stdout
@@ -47,11 +53,7 @@ function groupMembers(pgid: number): "ended" | "none" | "running" | "unknown" {
   return "running"
 }
 
-/**
- * Sends `signal` (0 only probes) to process group `pid`, returning the failure or undefined. Bun on macOS
- * refuses a negative pid in `process.kill` (ERR_OUT_OF_RANGE), so there the group is addressed through
- * `/bin/kill`, which every Unix ships; its "No such process" reads as ESRCH, the same as `process.kill`.
- */
+/** Sends `signal` (0 only probes) to process group `pid`, returning the failure or undefined. */
 function deliverToProcessGroup(
   pid: number,
   signal: NodeJS.Signals | 0,
@@ -60,26 +62,8 @@ function deliverToProcessGroup(
     process.kill(-pid, signal)
     return undefined
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ERR_OUT_OF_RANGE") {
-      return error as NodeJS.ErrnoException
-    }
+    return error as NodeJS.ErrnoException
   }
-  const result = spawnSync(GROUP_KILL_PROGRAM, ["-s", String(signal), "--", `-${pid}`], {
-    encoding: "utf8",
-  })
-  if (result.status === 0) {
-    return undefined
-  }
-  const stderr = (result.stderr ?? "").trim()
-  const failure: NodeJS.ErrnoException = new Error(
-    stderr || `${GROUP_KILL_PROGRAM} exited with status ${result.status}`,
-  )
-  if (stderr.includes("No such process")) {
-    failure.code = "ESRCH"
-  } else if (stderr.includes("Operation not permitted")) {
-    failure.code = "EPERM"
-  }
-  return failure
 }
 
 /**
@@ -129,4 +113,24 @@ function processGroupAlive(pgid: number): boolean {
   return sendToProcessGroup(pgid, 0)?.code !== "ESRCH"
 }
 
-export { processGroupAlive, signalProcessGroup }
+/**
+ * Whether process group `pgid`, already sent SIGKILL, is gone within `deadlineMs`. While any member is left it is
+ * sent SIGKILL again, so a process forked into the group as the first signal landed ends too. Each probe is the
+ * signal itself, which never blocks; a refusal (a member that has ended and awaits its parent, on macOS) counts as
+ * a member left, so only the kernel's answer of no such group ends the wait early.
+ */
+function processGroupEnds(pgid: number, deadlineMs: number): Promise<boolean> {
+  const deadline = Date.now() + deadlineMs
+  return repeatSequentially(async () => {
+    if (deliverToProcessGroup(pgid, "SIGKILL")?.code === "ESRCH") {
+      return true
+    }
+    if (Date.now() >= deadline) {
+      return false
+    }
+    await Bun.sleep(GROUP_END_POLL_MS)
+    return REPEAT
+  })
+}
+
+export { processGroupAlive, processGroupEnds, signalProcessGroup }

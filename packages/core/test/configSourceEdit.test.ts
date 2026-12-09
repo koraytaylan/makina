@@ -1,9 +1,9 @@
 /** The edit of a factory.toml's `[source]` table: what it writes, what it keeps and what it refuses. */
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
+import { MAX_SOURCE_LABELS } from "../src/configIssueFilter.ts"
 import {
   editedSource,
-  MAX_SOURCE_LABELS,
   MAX_SOURCE_TEXT_CHARACTERS,
   missingServiceTable,
 } from "../src/configSourceEdit.ts"

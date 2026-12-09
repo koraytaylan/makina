@@ -109,13 +109,26 @@ async function authorPlan(
       api.planner.execute(session.id, packet, signal()),
     ])
   } else {
-    await api.planner.execute(session.id, packet, signal())
+    await requestPacket(api, session.id, packet)
   }
   if (api.controls.has("retirePacket")) {
     await retireObsoletePacket(api, session.id, text, packet)
   }
   await disturbDelegatedPackets(api, path, text)
   return "COMPLETE"
+}
+
+/** One packet request of an architect: recorded in how it settled, and failing the architect's turn when it was rejected. */
+async function requestPacket(
+  api: PlanningApiState,
+  sessionId: string,
+  packet: Record<string, string>,
+): Promise<void> {
+  const [outcome] = await Promise.allSettled([api.planner.execute(sessionId, packet, signal())])
+  api.packetOutcomes.push(outcome)
+  if (outcome.status === "rejected") {
+    throw outcome.reason
+  }
 }
 
 /** Plan-record changes an architect makes after delegation, selected by controls. */

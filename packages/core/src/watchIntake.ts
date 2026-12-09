@@ -13,13 +13,12 @@ import { didSomething, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
 
 /**
- * What one pass came to: the next pass at once, a wait first, or a provider that halted a run. A
- * wait that names a tracker item by its title carries `keyed`, the same reason with the item named
- * by key alone.
+ * What one pass came to: the next pass at once, a wait first, the end of a run scoped to one item
+ * with the notice it ends on, or a provider that halted a run. A wait that names a tracker item by
+ * its title carries `keyed`, the same reason with the item named by key alone.
  */
 type PassStep =
   | { readonly kind: "next" }
-  | { readonly kind: "ended"; readonly notice: string }
   | { readonly kind: "ended"; readonly notice: string }
   | { readonly kind: "wait"; readonly reason: string; readonly keyed?: string }
   | { readonly kind: "halted"; readonly slug: string }
@@ -77,6 +76,11 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
     default:
       return undefined
   }
+}
+
+/** The notice a run scoped to the item `key` ends with once the settings name no tracker. */
+function trackerGone(name: string, key: string): string {
+  return `${name} ended: the settings no longer name a tracker as the source of work, so item ${key} can be neither continued nor closed. Name the tracker in [source] again, then run /${IMPLEMENT_COMMAND_NAME} ${key} again.`
 }
 
 /** What one intake step that changed something did, in words that name its item as `name`. */
@@ -144,8 +148,9 @@ async function nothingWaitingReason(watch: WatchSession): Promise<string> {
 
 /**
  * One intake step on the tracker the settings name, or the wait for work when the source is the
- * plan records. A tracker that cannot be reached or a step that fails is a wait naming its cause; a
- * step a stop interrupted starts the next pass, which ends the watch.
+ * plan records; a run scoped to one item ends then, since its item is no longer in reach. A tracker
+ * that cannot be reached or a step that fails is a wait naming its cause; a step a stop interrupted
+ * starts the next pass, which ends the watch.
  */
 async function intakePass(watch: WatchSession): Promise<PassStep> {
   const { config, root, sessionId, log, control, ports } = watch
@@ -156,6 +161,9 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
     return waitFor(`could not reach the work source: ${errorMessage(error)}`)
   }
   if (source === undefined) {
+    if (watch.item !== undefined) {
+      return { kind: "ended", notice: trackerGone(watch.name, watch.item) }
+    }
     return waitFor(await nothingWaitingReason(watch))
   }
   if (control.signal.aborted) {

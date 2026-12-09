@@ -6,7 +6,7 @@ import { registeredTask } from "../src/checkpoint.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { loadFactoryProgress } from "../src/factoryProgress.ts"
-import { writeFactoryActivity } from "../src/progress.ts"
+import { factoryActivityPath, writeFactoryActivity } from "../src/progress.ts"
 import {
   ACTIVITY_LAST_AGO_MS,
   ACTIVITY_START_AGO_MS,
@@ -41,6 +41,19 @@ export function registerActivityProgressTest(): void {
       phase: "integrating",
       activity: { stage: "review", label: "review batch", completed: 4, total: 70 },
     })
+  })
+
+  test("keeps a live run shown and names the cause when its activity snapshot cannot be read", async () => {
+    const root = await scratch()
+    const slug = "0001-progress"
+    const dir = await writeProgressFixture(root, slug)
+    await writeCheckpoint(root, slug, { phase: "integrating" })
+    await writeFile(join(dir, "run.lock"), "active\n")
+    await mkdir(factoryActivityPath(root, slug))
+    const progress = await loadFactoryProgress(root, "session-1")
+    expect(progress).toMatchObject({ slug, phase: "integrating", total: 2 })
+    expect(progress?.activity).toBeUndefined()
+    expect(progress?.readError).toContain("activity.json is not a regular file")
   })
 }
 

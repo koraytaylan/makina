@@ -128,7 +128,7 @@ test(`the /${MODEL_RESET_COMMAND_NAME} catalog description and its dialog questi
 test(`the /${STOP_COMMAND_NAME} catalog description and its dialog question state one stop scope`, async () => {
   const stop = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === STOP_COMMAND_NAME)
   expect(stop?.description).toBe(
-    "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
+    "Stop every live Makina run, plan approval, auto mode and watch in this checkout, and abort this session's turn.",
   )
   const questions: string[] = []
   const $ = {
@@ -140,7 +140,9 @@ test(`the /${STOP_COMMAND_NAME} catalog description and its dialog question stat
     },
   } as unknown as ModHookContext
   await confirmedArguments($, STOP_COMMAND_NAME, "", true)
-  expect(questions).toEqual(["Stop every live Makina run and plan approval in this checkout?"])
+  expect(questions).toEqual([
+    "Stop every live Makina run, plan approval, auto mode and watch in this checkout?",
+  ])
 })
 
 test(`the catalog marks exactly the three destructive commands with the ${CONFIRM_FLAG} flag`, () => {

@@ -147,7 +147,6 @@ function jiraSource(
         await applyTransition(context, issueKey(item.key), wanted, signal)
       }
     },
-    reference: (item) => item.key,
   }
 }
 

@@ -24,6 +24,11 @@ import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
+import {
+  clearReturnedCorrection,
+  GATE_FIX_SUBJECT_LEAD,
+  recordPlanCorrection,
+} from "./planCorrectionRecord.ts"
 import { correctPlanGates } from "./planGateCorrection.ts"
 import { formatDuration } from "./progress.ts"
 import type { CorrectionOutcome } from "./reviewedCorrection.ts"
@@ -91,7 +96,7 @@ function runPlanTier(
   let corrected = false
   return repeatSequentially(async (attempt) => {
     const started = Date.now()
-    const sweep = await sweepPlanTier(deps, integrationWorktree, tier)
+    const sweep = await sweepPlanTier(deps, checkpoint, integrationWorktree, tier)
     if (attempt === 0) {
       checkpoint.planTierMs = Date.now() - started
       await saveCheckpoint(deps.root, checkpoint)
@@ -148,11 +153,15 @@ function correctFailedGates(
 /**
  * One sweep of the plan tier on the plan checkout. The sweep keeps going past a failed gate, so
  * one failure names every failing gate. A failed gate's approved fix is applied and committed by
- * the host, and the whole sweep then judges the fixed tree from its first gate.
+ * the host, and the whole sweep then judges the fixed tree from its first gate. The commit a pass
+ * judges is saved on the checkpoint before its fixes run and cleared once they are committed or the
+ * checkout is proven back at what the pass judged; fixes that end any other way leave the record for
+ * the next run.
  * @returns The accepted outcome when every gate passed, otherwise the failed sweep.
  */
 async function sweepPlanTier(
   deps: FactoryDeps,
+  checkpoint: Checkpoint,
   integrationWorktree: string,
   tier: PlanTier & { occasion: SweepOccasion },
 ): Promise<IntegrationOutcome | FailedSweep> {
@@ -181,7 +190,12 @@ async function sweepPlanTier(
     beforePass: async () => {
       pass = await checkoutState(integrationWorktree)
     },
-    settleFixes: (fixes) => commitGateFixes(deps, integrationWorktree, fixes),
+    beforeFixes: async () => {
+      if (pass?.clean) {
+        await recordPlanCorrection(deps.root, checkpoint, { kept: pass.head, fix: true })
+      }
+    },
+    settleFixes: (fixes) => commitGateFixes(deps, checkpoint, integrationWorktree, fixes),
   })
   const { results, unstable } = await confirmFailures(deps, gates, sweep.results, {
     integrationWorktree,
@@ -194,8 +208,11 @@ async function sweepPlanTier(
     }
     return [{ name: `${gate.name}${standsFor(gate.name, repeats)}`, gate, result }]
   })
+  // Fixes that were not committed end here, whether or not the pass failed.
+  if (failures.length > 0 || checkpoint.planCorrection !== undefined) {
+    await discardFixLeftovers(deps, checkpoint, integrationWorktree, pass)
+  }
   if (failures.length > 0) {
-    await discardFixLeftovers(deps, integrationWorktree, pass)
     return { failures, ran: results.length }
   }
   await roleMilestone(
@@ -238,33 +255,40 @@ function unstableNote(unstable: readonly string[]): string {
 }
 
 /**
- * Return the plan checkout to the commit the failed pass was judging when a
- * refused fix left edits behind. A checkout that was already dirty when the
- * pass began holds work this never discards.
+ * Return the plan checkout to the commit the pass was judging when a refused
+ * fix left edits behind, and clear the record that fixes were under way once
+ * the checkout is proven as the pass found it. A checkout that was already
+ * dirty when the pass began holds work this never discards. Edits that cannot
+ * be removed stay recorded on the checkpoint, so no run commits them.
  */
 async function discardFixLeftovers(
   deps: FactoryDeps,
+  checkpoint: Checkpoint,
   integrationWorktree: string,
   pass: CheckoutState | undefined,
 ): Promise<void> {
-  if (!pass?.clean || sameCheckout(pass, await checkoutState(integrationWorktree))) {
+  if (pass === undefined) {
     return
   }
-  if (!(await restoreCheckout(integrationWorktree, pass, { allowDetached: false }))) {
+  const left = pass.clean && !sameCheckout(pass, await checkoutState(integrationWorktree))
+  if (left && !(await restoreCheckout(integrationWorktree, pass, { allowDetached: false }))) {
     deps.log(
-      "plan gates: the plan checkout could not be returned to the commit the sweep judged; the changes a refused fix left stay there as unaccepted edits",
+      "plan gates: the plan checkout could not be returned to the commit the sweep judged; the changes a refused fix left stay there, nothing more is committed in it, and the next run returns it before it does anything else there",
     )
   }
+  await clearReturnedCorrection(deps.root, checkpoint, pass)
 }
 
 /**
  * Commit the fixes one pass applied, exactly as they left the plan checkout, so
- * the next pass judges a tree the plan branch holds. A fix that touched the
- * protected plan records is refused uncommitted.
+ * the next pass judges a tree the plan branch holds, and clear the record that
+ * fixes were under way. A fix that touched the protected plan records is
+ * refused uncommitted.
  * @returns The refusal, or undefined once the fixes are committed or changed nothing.
  */
 async function commitGateFixes(
   deps: FactoryDeps,
+  checkpoint: Checkpoint,
   integrationWorktree: string,
   fixes: readonly AppliedFix[],
 ): Promise<string | undefined> {
@@ -272,14 +296,15 @@ async function commitGateFixes(
   if (await protectedPlanRecordsDirty(integrationWorktree)) {
     return `The approved fix of gate ${names} changed protected plan records; a fix may only rewrite project files.`
   }
-  if (await statusClean(integrationWorktree)) {
-    return undefined
+  if (!(await statusClean(integrationWorktree))) {
+    // Hook-free, so the committed tree is exactly the tree the fix left for the next pass.
+    await commitAll(integrationWorktree, `${GATE_FIX_SUBJECT_LEAD}${names}`)
+    deps.log(`plan gates: committed the approved fix of gate ${names} on the plan branch`)
   }
-  // Hook-free, so the committed tree is exactly the tree the fix left for the next pass.
-  await commitAll(integrationWorktree, `chore: apply the approved fix of gate ${names}`, {
-    withoutHooks: true,
-  })
-  deps.log(`plan gates: committed the approved fix of gate ${names} on the plan branch`)
+  if (checkpoint.planCorrection !== undefined) {
+    checkpoint.planCorrection = undefined
+    await saveCheckpoint(deps.root, checkpoint)
+  }
   return undefined
 }
 

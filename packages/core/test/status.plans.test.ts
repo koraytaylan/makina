@@ -1,13 +1,20 @@
 import { expect, test } from "bun:test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { NOT_REGULAR_FILE_CODE } from "../src/fsBoundedRead.ts"
+import { rollupPath } from "../src/planPaths.ts"
 import { readPlanStatusMarker, recordPlanRun, writeStatusMarker } from "../src/status.ts"
+import { writeCompletionSummary } from "../src/statusCompletion.ts"
 import { assessPlanCompletion, planStatusError } from "../src/statusDependencies.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
-import { scratchDirectories } from "./execution.ts"
+import { scratchDirectories, sh } from "./execution.ts"
 import { board, publishPlan } from "./statusHarness.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-status-test-")
+
+/** A completion record's facts: one task landed, none skipped. */
+const FACTS = { landed: 1, skipped: 0 }
 
 test("reads the plan's own STATUS.md marker from frontmatter and from a bullet", async () => {
   const root = await scratch()
@@ -41,7 +48,7 @@ test("writeStatusMarker fills an empty frontmatter block instead of stacking ano
   await writeStatusMarker(join(root, "missing.md"), "done")
 })
 
-test("record writers treat ENOTDIR as absent but rethrow any other read failure", async () => {
+test("record writers treat ENOTDIR as absent but refuse any other read failure by its code", async () => {
   const root = await scratch()
   const file = join(root, "file.md")
   await writeFile(file, "x\n")
@@ -54,6 +61,50 @@ test("record writers treat ENOTDIR as absent but rethrow any other read failure"
   await expect(recordPlanRun(planDir, "run")).rejects.toThrow("EISDIR")
   await mkdir(join(root, "docs", "plans", "STATUS.md"), { recursive: true })
   await expect(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")).rejects.toThrow("EISDIR")
+})
+
+test("record writers refuse a record that is a FIFO, without waiting for its writer", async () => {
+  const root = await scratch()
+  const planDir = join(root, "docs", "plans", "0001-a")
+  await mkdir(planDir, { recursive: true })
+  expect((await sh(planDir, "mkfifo STATUS.md")).code).toBe(0)
+  expect((await sh(join(root, "docs", "plans"), "mkfifo STATUS.md")).code).toBe(0)
+  const path = join(planDir, "STATUS.md")
+  const refusal = `${path} is unreadable (${NOT_REGULAR_FILE_CODE})`
+  await expect(within(recordPlanRun(planDir, "run"), "the run record")).rejects.toThrow(refusal)
+  await expect(within(writeStatusMarker(path, "done"), "the marker")).rejects.toThrow(refusal)
+  await expect(within(writeCompletionSummary(path, FACTS), "the summary")).rejects.toThrow(refusal)
+  await expect(
+    within(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1"), "the roll-up row"),
+  ).rejects.toThrow(`${rollupPath(root)} is unreadable (${NOT_REGULAR_FILE_CODE})`)
+  expect((await lstat(path)).isFIFO()).toBe(true)
+  expect((await lstat(rollupPath(root))).isFIFO()).toBe(true)
+})
+
+test("record writers refuse a record that is a symbolic link, and the file it names stays as it was", async () => {
+  const root = await scratch()
+  const elsewhere = join(root, "elsewhere.md")
+  const text = "# Elsewhere\n\n- **Status:** In progress.\n"
+  await writeFile(elsewhere, text)
+  const planDir = join(root, "docs", "plans", "0001-a")
+  await mkdir(planDir, { recursive: true })
+  const path = join(planDir, "STATUS.md")
+  await symlink(elsewhere, path)
+  await symlink(elsewhere, rollupPath(root))
+  const refusal = `${path} is unreadable (ELOOP)`
+  await expect(recordPlanRun(planDir, "run")).rejects.toThrow(refusal)
+  await expect(writeStatusMarker(path, "done")).rejects.toThrow(refusal)
+  await expect(writeCompletionSummary(path, FACTS)).rejects.toThrow(refusal)
+  await expect(recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")).rejects.toThrow(
+    `${rollupPath(root)} is unreadable (ELOOP)`,
+  )
+  expect(await readFile(elsewhere, "utf8")).toBe(text)
+})
+
+test("the completion summary of a missing record writes nothing", async () => {
+  const root = await scratch()
+  await writeCompletionSummary(join(root, "STATUS.md"), FACTS)
+  expect(await readdir(root)).toEqual([])
 })
 
 test("an unaligned refusal quotes an unrecognized roll-up cell as written", async () => {

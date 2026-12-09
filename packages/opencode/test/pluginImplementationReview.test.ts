@@ -89,7 +89,7 @@ test("the implement tool on a plan in review with changes requested admits a fee
   await withFakeGithub(GITHUB, async (github) => {
     await reviewRun(github)
     github.submitReview(1, {
-      author: { login: "ana" },
+      author: { login: "ana", permission: "write" },
       state: "CHANGES_REQUESTED",
       body: "Rename it",
     })
@@ -115,7 +115,7 @@ test("a mode's look alone at a plan in review with changes requested starts no f
   await withFakeGithub(GITHUB, async (github) => {
     const url = await reviewRun(github)
     github.submitReview(1, {
-      author: { login: "ana" },
+      author: { login: "ana", permission: "write" },
       state: "CHANGES_REQUESTED",
       body: "Rename it",
     })

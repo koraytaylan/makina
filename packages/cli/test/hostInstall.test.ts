@@ -78,8 +78,7 @@ test("an install for Claude Code where no claude program is found is refused in 
   const settings = await readFile(base.claudeSettings, "utf8")
   const paths = {
     ...base,
-    validatePlugin: (dir: string, scratch: string) =>
-      claudePluginErrors(dir, scratch, () => Promise.resolve(undefined)),
+    validatePlugin: (dir: string) => claudePluginErrors(dir, () => Promise.resolve(undefined)),
   }
   await forEachSequentially(["claude", "all"] as const, async (host) => {
     await expect(installSnapshot(paths, { host })).rejects.toThrow(

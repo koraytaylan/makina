@@ -4,16 +4,22 @@
  */
 import { loadCheckpoint, planBranchName, saveCheckpoint } from "../src/checkpoint.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
+import { MAX_MERGE_SEARCH_COMMITS } from "../src/deliveryMerged.ts"
 import { followDelivery } from "../src/deliverySettle.ts"
 import type { ReviewCheckpoint } from "../src/deliverySettlement.ts"
+import { answerDeliveredPlan, type DeliveredStart } from "../src/deliveryStart.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import { stoppedReport } from "../src/factoryReport.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { githubForge } from "../src/forgeGithub.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
+import { branchExists, revParse } from "../src/gitRepository.ts"
+import { statusClean } from "../src/gitStatus.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
 import { parsedLines } from "./configRefusal.ts"
-import { type DeliveredPlan, deliveredPlan } from "./deliveryFixtures.ts"
+import { type DeliveredPlan, deliveredPlan, repositoryState } from "./deliveryFixtures.ts"
 import { withEnv } from "./env.ts"
 import type { FakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS } from "./httpServer.ts"
@@ -140,16 +146,102 @@ function savedRun(fixture: ReviewFixture): Promise<Checkpoint | undefined> {
   return loadCheckpoint(fixture.root, fixture.slug)
 }
 
+/** The stop on the fixture's request closed without a merge, wherever the close is first seen: its cause and its report. */
+function closedStop(fixture: ReviewFixture): { cause: string; report: string } {
+  const cause = `the pull request ${fixture.url} was closed without being merged`
+  const report = stoppedReport("code-mode", fixture.slug, {
+    situation: "",
+    cause,
+    kept: "the plan is not landed and its delivery record is kept; running it again delivers it as a new pull request",
+    planBranch: fixture.checkpoint.planBranch,
+  })
+  return { cause, report }
+}
+
+/** The cause a feedback round that could not be answered stops its run with. */
+const STOP_CAUSE = "feedback round 1/5 could not be answered"
+
+/** Save the fixture's run stopped with its delivery record kept, as an unanswered round leaves it. */
+async function stopRun(fixture: ReviewFixture): Promise<void> {
+  await saveCheckpoint(fixture.root, {
+    ...fixture.checkpoint,
+    phase: "stopped",
+    stopReason: STOP_CAUSE,
+  })
+}
+
+/** One start of the fixture's plan: who starts it and how, the forge token and the dependencies it is given. */
+type Start = DeliveredStart & { token?: string; deps?: FactoryDeps }
+
+/** Answer the start of the fixture's plan with the forge token set. */
+function startAnswer(fixture: ReviewFixture, start: Start = {}): Promise<string | undefined> {
+  const { token = TOKEN, deps = fixture.deps, ...how } = start
+  return withEnv({ [TOKEN_VARIABLE]: token }, () => answerDeliveredPlan(deps, how))
+}
+
+/** Answer a start that must change nothing: the answer, and whether the run and repository kept their state. */
+async function unchangedStart(fixture: ReviewFixture, start: Start = {}) {
+  const before = await repositoryState(fixture.root)
+  const saved = JSON.stringify(await savedRun(fixture))
+  const answered = await startAnswer(fixture, start)
+  return {
+    answered,
+    unchanged:
+      (await repositoryState(fixture.root)) === before &&
+      JSON.stringify(await savedRun(fixture)) === saved,
+  }
+}
+
+/** What a merged settlement left: its report, the saved run, the base and the plan's leftovers. */
+async function settled(fixture: ReviewFixture) {
+  const report = await follow(fixture)
+  const saved = await savedRun(fixture)
+  return {
+    report,
+    phase: saved?.phase,
+    delivery: saved?.delivery,
+    head: await revParse(fixture.root, "HEAD"),
+    clean: await statusClean(fixture.root),
+    worktree: await pathPresent(fixture.worktree),
+    branch: await branchExists(fixture.root, fixture.checkpoint.planBranch),
+  }
+}
+
+/** Settle a merged request that must be refused, and what it left. */
+async function refusedSettlement(fixture: ReviewFixture) {
+  const before = await repositoryState(fixture.root)
+  const report = await follow(fixture)
+  return {
+    report,
+    phase: (await savedRun(fixture))?.phase,
+    unchanged: (await repositoryState(fixture.root)) === before,
+    worktree: await pathPresent(fixture.worktree),
+  }
+}
+
+/** The refusal of a merge the forge names no commit of and the remote base does not hold. */
+function unheldChangesRefusal(fixture: ReviewFixture): string {
+  return `refused: the pull request ${fixture.url} was merged, but main on the remote origin does not hold its changes: the remote has not caught up, main was rewound after the merge, or the merge lies more than ${MAX_MERGE_SEARCH_COMMITS} commits back; nothing changed, and plan ${fixture.slug} stays in review`
+}
+
 export type { ReviewFixture, ReviewRunSite }
 export {
+  closedStop,
   deliverySettingsLines,
   follow,
   INVOKING_SESSION,
   REPOSITORY,
   ROUND_ANSWER,
+  refusedSettlement,
   reviewFixture,
+  STOP_CAUSE,
   savedRun,
   saveReviewRun,
+  settled,
+  startAnswer,
+  stopRun,
   TOKEN,
   TOKEN_VARIABLE,
+  unchangedStart,
+  unheldChangesRefusal,
 }

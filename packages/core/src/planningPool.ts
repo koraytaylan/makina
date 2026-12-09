@@ -17,22 +17,26 @@ export class PlanningPool {
 
   /**
    * Change the bound on concurrent work items. A bound below the current count
-   * never cancels work already holding a slot; it only keeps new work waiting
-   * until enough slots are free.
+   * never cancels work already holding a slot; released slots are retired until
+   * the count is under it. A raised bound hands its new slots to the oldest waiters.
    */
   setLimit(limit: number): void {
     this.limit = Math.max(1, Math.floor(limit))
+    while (this.active < this.limit && this.waiting.length > 0) {
+      this.active += 1
+      this.waiting.shift()?.()
+    }
   }
 
-  /** Acquire a cancellable execution slot; the returned release is idempotent. */
   /** Whether every slot is taken, so the next acquire would wait for one. */
   saturated(): boolean {
     return this.active >= this.limit
   }
 
+  /** Acquire a cancellable execution slot; the returned release is idempotent. */
   async acquire(signal: AbortSignal): Promise<() => void> {
     signal.throwIfAborted()
-    if (this.active < this.limit) {
+    if (this.active < this.limit && this.waiting.length === 0) {
       this.active += 1
       return this.ownership()
     }
@@ -69,7 +73,10 @@ export class PlanningPool {
         return
       }
       released = true
-      const next = this.waiting.shift()
+      let next: (() => void) | undefined
+      if (this.active <= this.limit) {
+        next = this.waiting.shift()
+      }
       if (next) {
         next()
       } else {

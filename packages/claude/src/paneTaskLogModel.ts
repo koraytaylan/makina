@@ -6,16 +6,24 @@
  * inside Claude's loader.
  */
 
+import { omissionMarker, printableText } from "../../core/src/excerpt.ts"
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
+import { slugPattern } from "../../core/src/patterns.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../../core/src/record.ts"
 import { MAX_TASK_LOG_FILE_CHARACTERS, type TaskLogKind } from "../../core/src/taskLog.ts"
+import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import type { PaneLogLine } from "./paneLog.ts"
 
 /** The argument the mod's internal request command sends to get one page of a task's log. */
 const TASK_LOG_REQUEST_ARGUMENT = "--pane-log"
 
-/** The bytes of one page's encoding a command reply carries, the lines it holds included. */
-const PANE_LOG_PAGE_BYTES = 8192
+/**
+ * Most characters of one page's encoding: a command reply's bound less the longest marker its cut
+ * puts in. A reply the cut shortened keeps more than its bound less that marker, so it is longer than
+ * any page and is refused rather than read as one.
+ */
+const PANE_LOG_PAGE_CHARACTERS =
+  MAX_COMMAND_TEXT_CHARS - omissionMarker(Number.MAX_SAFE_INTEGER).length
 
 /** The most characters of one line a page carries: the full log's bound, since a line is kept as written. */
 const PANE_LOG_LINE_CHARACTERS = MAX_TASK_LOG_FILE_CHARACTERS
@@ -71,7 +79,7 @@ function parsePaneLogRequest(args: string): PaneLogRequest | undefined {
     return undefined
   }
   const [, plan, task, start] = fields
-  if (plan === undefined || plan === "" || task === undefined || task === "") {
+  if (plan === undefined || !slugPattern.test(plan) || task === undefined || task === "") {
     return undefined
   }
   if (start === undefined || !START_PATTERN.test(start)) {
@@ -84,40 +92,12 @@ function parsePaneLogRequest(args: string): PaneLogRequest | undefined {
   return { plan, task, start: index }
 }
 
-/** The bytes a line takes in a page's encoding, counted as the reply carries them. */
-function lineBytes(line: PaneLogLine): number {
-  return new TextEncoder().encode(JSON.stringify(line)).byteLength + 1
-}
-
-/** The bytes of a page with no line: its fields, which every page carries. */
-const PAGE_FRAME_BYTES = new TextEncoder().encode(
-  JSON.stringify({ digest: "0".repeat(DIGEST_LENGTH), total: 0, start: 0, lines: [] }),
-).byteLength
-
-/**
- * The lines of `lines` from `start` that one page carries: at least one when any line is left, else as
- * many in order as fit {@link PANE_LOG_PAGE_BYTES} beside the page's own fields.
- */
-function pageLines(lines: readonly PaneLogLine[], start: number): readonly PaneLogLine[] {
-  const page: PaneLogLine[] = []
-  let used = PAGE_FRAME_BYTES
-  for (const line of lines.slice(start)) {
-    const bytes = lineBytes(line)
-    if (page.length > 0 && used + bytes > PANE_LOG_PAGE_BYTES) {
-      break
-    }
-    page.push(line)
-    used += bytes
-  }
-  return page
-}
-
 /** Encodes a page as the JSON text the reply carries. */
 function encodePaneLogPage(page: PaneLogPage): string {
   return JSON.stringify(page)
 }
 
-/** Parses one page line, or refuses it: a known kind, bounded text and no other key. */
+/** Parses one page line, or refuses it: a known kind, bounded, printable and well-formed text, and no other key. */
 function parseLine(value: unknown): PaneLogLine | undefined {
   if (!(isPlainRecord(value) && hasExactKeys(value, LINE_KEYS))) {
     return undefined
@@ -126,14 +106,24 @@ function parseLine(value: unknown): PaneLogLine | undefined {
   if (!(LINE_KINDS.some((known) => known === kind) && typeof text === "string")) {
     return undefined
   }
-  if (text.length > PANE_LOG_LINE_CHARACTERS * 2) {
+  if (
+    text.length > PANE_LOG_LINE_CHARACTERS * 2 ||
+    printableText(text) !== text ||
+    !text.isWellFormed()
+  ) {
     return undefined
   }
   return { kind: kind as TaskLogKind, text }
 }
 
-/** Parses the JSON of one page, or undefined when it is not one. A page with a line refused is refused. */
+/**
+ * Parses the JSON of one page, or undefined when it is not one: a text longer than a page, lines that
+ * run past the log's total, or a line refused.
+ */
 function parsePaneLogPage(text: string): PaneLogPage | undefined {
+  if (text.length > PANE_LOG_PAGE_CHARACTERS) {
+    return undefined
+  }
   const parsed = parseJsonTextOrError(text)
   if ("error" in parsed || !isPlainRecord(parsed.value) || !hasExactKeys(parsed.value, PAGE_KEYS)) {
     return undefined
@@ -145,7 +135,7 @@ function parsePaneLogPage(text: string): PaneLogPage | undefined {
     !isNonNegativeSafeInteger(total) ||
     !isNonNegativeSafeInteger(start) ||
     !Array.isArray(lines) ||
-    lines.length > total
+    start + lines.length > total
   ) {
     return undefined
   }
@@ -160,10 +150,8 @@ export type { PaneLogPage, PaneLogRequest }
 export {
   encodePaneLogPage,
   PANE_LOG_LINE_CHARACTERS,
-  PANE_LOG_PAGE_BYTES,
-  pageLines,
+  PANE_LOG_PAGE_CHARACTERS,
   paneLogRequest,
   parsePaneLogPage,
   parsePaneLogRequest,
-  TASK_LOG_REQUEST_ARGUMENT,
 }

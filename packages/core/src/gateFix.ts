@@ -28,6 +28,8 @@ interface FixedSweep {
 interface FixingSweepOptions extends GateRunOptions {
   /** Runs before every pass of the sweep, the first included. */
   beforePass?: () => Promise<void>
+  /** Runs before the first fix of a pass is applied, so a caller can record that fixes are under way. */
+  beforeFixes?: () => Promise<void>
   /**
    * Judges and settles the fixes one pass applied before the sweep starts again
    * (a caller commits them there); a returned refusal ends the sweep failed.
@@ -135,7 +137,7 @@ function runGatesApplyingFixes(
   log: (message: string) => void,
   options: FixingSweepOptions = {},
 ): Promise<FixedSweep> {
-  const { beforePass, settleFixes, ...sweep } = options
+  const { beforePass, beforeFixes, settleFixes, ...sweep } = options
   const fixes: AppliedFix[] = []
   const attempted = new Set<string>()
   return repeatSequentially(async () => {
@@ -151,6 +153,7 @@ function runGatesApplyingFixes(
       return { results: notedFixes(gates, results, fixes), fixes }
     }
     const applied: AppliedFix[] = []
+    await beforeFixes?.()
     const refused = await findSequentially(fixable, async ({ gate, index }) => {
       attempted.add(gate.name)
       const reporter = sweepReporter(sweep.onProgress, gates, index)

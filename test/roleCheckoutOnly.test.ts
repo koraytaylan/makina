@@ -16,6 +16,7 @@ import {
   implementingArchitectRules,
   reviewerRules,
 } from "@makina/core/factoryRoles.ts"
+import { HOST_CONFIGURATION_NAMES } from "@makina/core/hostConfigurationPaths.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
@@ -47,7 +48,6 @@ const fixture = () => pluginSessionsFixture(cleanups)
 
 /** More than the sandboxed shell's own processes, fewer than any host. */
 const FEW_PROCESSES = 5
-
 const PLAN = { slug: "0001-scope", relPath: "docs/plans/0001-scope", tasks: [] } as unknown as Plan
 
 /** Rules that confine a role's reads to its checkout, as developers and reviewers receive. */
@@ -202,13 +202,13 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   },
 )
 
-test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
+test("a checkout-only command hides the private roots before binding back the role's trees and build directory, and ends with the Git configuration files read-only", () => {
   const command = bubblewrapCheckoutOnlyCommand("echo hi", BASH_PROGRAM, CONFINEMENT, {
     hidden: ["/home", "/tmp"],
     writable: ["/home/u/.cache/build"],
   })
   expect(command).toBe(
-    `${BWRAP_PREFIX} '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'; exit $?`,
+    `${BWRAP_PREFIX} '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind-try' '/repo/.git/wt/info' '/repo/.git/wt/info' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' '--ro-bind' '${CHECKOUT}/.git' '${CHECKOUT}/.git' '--ro-bind' '/repo/.git/wt/commondir' '/repo/.git/wt/commondir' '--ro-bind' '/repo/.git/wt/config.worktree' '/repo/.git/wt/config.worktree' '--ro-bind-try' '/repo/.git/wt/info/sparse-checkout' '/repo/.git/wt/info/sparse-checkout' ${HOST_CONFIGURATION_NAMES.map((name) => `'--ro-bind-try' '${CHECKOUT}/${name}' '${CHECKOUT}/${name}'`).join(" ")} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'; exit $?`,
   )
 })
 

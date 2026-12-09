@@ -13,12 +13,13 @@ import { BASE_BRANCH_KEY } from "./externalKeys.ts"
 import { pathPresent } from "./fsPath.ts"
 import { git } from "./git.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
-import type { InitAnswers } from "./initAnswers.ts"
+import { answerFlag, type InitAnswers, SETUP_FLAG } from "./initAnswers.ts"
 import { type CredentialSetup, keychainSetup } from "./initCredentials.ts"
-import { carriedAnswers, currentAnswers, otherCurrentAnswers } from "./initCurrent.ts"
+import { currentAnswers, otherCurrentAnswers } from "./initCurrent.ts"
 import { checkInitSettings } from "./initVerify.ts"
 import { runInitWizard } from "./initWizard.ts"
 import type { InitAsk, InitCheck, InitWizardContext } from "./initWizardAsk.ts"
+import { carriedAnswers } from "./initWizardRerun.ts"
 import { plansDirPath } from "./planPaths.ts"
 import { forgeOfHost, parseRemoteUrl } from "./remoteRepository.ts"
 import type { ForgeKind } from "./types.ts"
@@ -30,8 +31,6 @@ const PLAN_GUIDE_FILE = "README.md"
 interface InitWizardPort {
   readonly ask: InitAsk
   readonly signal: AbortSignal
-  /** The model names this host offers for the role questions. */
-  readonly roleModels?: readonly string[] | undefined
   /** How a keychain token the check finds missing is provided; absent, the system's prompt and keychain. */
   readonly credentials?: CredentialSetup | undefined
 }
@@ -48,7 +47,7 @@ interface WizardChecks {
 interface InitOptions {
   /** Answers stated as flags; any of them skips the wizard and changes only what they state. */
   readonly answers?: InitAnswers
-  /** Accepted for scripts that still pass it: the wizard is asked on every run now. */
+  /** The answers are a whole setup, as a wizard gives them, stating the source and the delivery: what they do not state is not kept from the settings. */
   readonly setup?: boolean
   /** Save answers whose check failed, instead of refusing them. */
   readonly skipCheck?: boolean
@@ -64,7 +63,7 @@ interface InitAnswered {
   readonly stated: boolean
 }
 
-/** How long the check of the settings may take when its caller has no signal. */
+/** What a check says of answers no settings can hold, before the reason. */
 const SETTINGS_PROOF_REFUSAL = "the settings cannot be proven"
 
 /** Whether the plan guide is in the repository already. */
@@ -87,7 +86,8 @@ async function remoteForgeOf(root: string): Promise<ForgeKind | undefined> {
 
 /**
  * What the flags state, laid over what the settings already say: a source or delivery the flags do
- * not change is kept whole, so `--concurrency 4` alone leaves Jira and its query as they are.
+ * not change is kept whole, so `--concurrency 4` alone leaves Jira and its query as they are, and
+ * another forge alone keeps the request's remote and draft setting.
  */
 function overCurrent(current: InitAnswers, stated: InitAnswers): InitAnswers {
   const source = stated.source ?? current.source ?? "plans"
@@ -101,6 +101,9 @@ function overCurrent(current: InitAnswers, stated: InitAnswers): InitAnswers {
   }
   if (!deliveryChanged) {
     kept.push(carriedAnswers(current, "delivery", source))
+  } else if (stated.delivery === undefined) {
+    // Another forge alone moves the request there, from the same remote and as a draft or not as before.
+    kept.push({ delivery: current.delivery, remote: current.remote, draft: current.draft })
   }
   return Object.assign({}, ...kept, stated)
 }
@@ -124,7 +127,6 @@ async function checkAnswers(
 async function wizardContext(
   root: string,
   remoteForge: ForgeKind | undefined,
-  roleModels: readonly string[] | undefined,
   checked?: WizardChecks,
 ): Promise<InitWizardContext> {
   const text = await readFactoryConfigText(root)
@@ -134,7 +136,6 @@ async function wizardContext(
   }
   return {
     remoteForge,
-    roleModels,
     current,
     guideExists: await guidePresent(root),
     check: async (answers) => {
@@ -151,10 +152,31 @@ async function wizardContext(
   }
 }
 
+/** The answers a whole setup must state, since what it does not state is not kept from the settings. */
+const WHOLE_SETUP_ANSWERS = ["source", "delivery"] as const
+
 /**
- * The answers the settings are written from: those stated as flags, laid over what the settings say,
- * else the wizard's when a dialog can ask, else none, which leaves the settings as they are.
- * @throws {Error} A refusal when the wizard was dismissed, so nothing is changed.
+ * The answers of a whole setup, as stated.
+ * @throws {Error} A refusal naming the flags a whole setup needs and the answers do not state.
+ */
+function wholeSetup(stated: InitAnswers): InitAnswers {
+  const missing = WHOLE_SETUP_ANSWERS.filter((key) => stated[key] === undefined).map(answerFlag)
+  if (missing.length > 0) {
+    throw new Error(
+      refusalOf(
+        `--${SETUP_FLAG} needs ${missing.join(" and ")}: a whole setup states where work comes from and how a finished plan is delivered`,
+      ),
+    )
+  }
+  return stated
+}
+
+/**
+ * The answers the settings are written from: a whole setup's as stated, else those stated as flags,
+ * laid over what the settings say, else the wizard's when a dialog can ask, else none, which leaves
+ * the settings as they are.
+ * @throws {Error} A refusal when a whole setup lacks the source or the delivery, or the wizard was
+ * dismissed, so nothing is changed.
  */
 async function answersFor(
   root: string,
@@ -163,6 +185,9 @@ async function answersFor(
 ): Promise<InitAnswered> {
   const stated = options.answers ?? {}
   const { wizard } = options
+  if (options.setup === true) {
+    return { answers: wholeSetup(stated), stated: true }
+  }
   if (Object.keys(stated).length > 0) {
     const current = currentAnswers(await readFactoryConfigText(root))
     return { answers: overCurrent(current, stated), stated: true }
@@ -174,7 +199,7 @@ async function answersFor(
   const answers = await runInitWizard(
     wizard.ask,
     wizard.signal,
-    await wizardContext(root, remoteForge, wizard.roleModels, checked),
+    await wizardContext(root, remoteForge, checked),
   )
   if (answers === undefined) {
     throw new Error(refusalOf("the setup was dismissed, so nothing was changed"))
@@ -202,8 +227,12 @@ async function saveSettings(
   }
   if (Object.keys(answers).length > 0) {
     const { text: edited, config } = editedInitSettings(text, answers, { remoteForge })
+    let outcome = `kept as they are in ${LOCAL_FACTORY_SETTINGS}`
+    if (edited !== text) {
+      outcome = `written to ${LOCAL_FACTORY_SETTINGS}`
+    }
     text = edited
-    report += ` Settings written to ${LOCAL_FACTORY_SETTINGS}: work from ${config.source?.kind ?? "plans"}, delivery ${config.delivery?.kind ?? "local"}.`
+    report += ` Settings ${outcome}: work from ${config.source?.kind ?? "plans"}, delivery ${config.delivery?.kind ?? "local"}.`
   }
   if (text !== original) {
     await writeFactoryConfigText(root, text)
@@ -212,4 +241,4 @@ async function saveSettings(
 }
 
 export type { InitAnswered, InitOptions, InitWizardPort, WizardChecks }
-export { answersFor, PLAN_GUIDE_FILE, remoteForgeOf, saveSettings, wizardContext }
+export { answersFor, guidePresent, PLAN_GUIDE_FILE, remoteForgeOf, saveSettings, wizardContext }

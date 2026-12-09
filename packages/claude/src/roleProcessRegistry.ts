@@ -15,9 +15,12 @@ import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
-import { processGroupAlive, signalProcessGroup } from "@makina/core/processGroup.ts"
+import {
+  processGroupAlive,
+  processGroupEnds,
+  signalProcessGroup,
+} from "@makina/core/processGroup.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "@makina/core/record.ts"
-import { REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
 import { type ProcessIdentity, processIdentity } from "./roleProcessIdentity.ts"
 
@@ -44,9 +47,8 @@ interface PidRecord {
 /** Outcome of reaping a state directory's pid record. */
 type ReapOutcome = "none" | "gone" | "stale" | "owned" | "reaped"
 
-/** Polls, and the wait between them, for a process group to vanish after SIGKILL (about 5 s). */
-const GROUP_SETTLE_POLLS = 50
-const GROUP_SETTLE_MS = 100
+/** How long a reaped process group may take to end after SIGKILL, signalled again while any member is left. */
+const GROUP_SETTLE_MS = 5000
 
 const liveRegistry = (): Map<string, RoleProcess> =>
   reloadSafeRegistry(REGISTRY_NAME, () => new Map<string, RoleProcess>())
@@ -154,7 +156,11 @@ function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolea
   return identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
 }
 
-/** `gone`: no process at the pid, or the recorded leader as a zombie (same start time, empty command line). */
+/**
+ * `gone`: no process at the pid, or the recorded leader with an empty command line and the same start time, which
+ * is the leader as a zombie or, on macOS, a leader whose arguments `ps` could not read (roleProcessPs.ts); the
+ * reap then decides on its pid and start time alone.
+ */
 type LeaderState = "gone" | "recorded" | "other"
 
 function leaderState(record: PidRecord, identity: ProcessIdentity | undefined): LeaderState {
@@ -202,7 +208,7 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
       asRefusal(`orphan role process ${record.pid} could not be terminated: ${failure}`),
     )
   }
-  if (!(await groupSettles(record.pid))) {
+  if (!(await processGroupEnds(record.pid, GROUP_SETTLE_MS))) {
     throw new Error(
       asRefusal(
         `role process ${record.pid} survived SIGKILL; its record ${pidRecordPath(stateDir)} is kept`,
@@ -245,20 +251,6 @@ async function killOwnedRole(stateDir: string): Promise<void> {
   if (failure !== undefined) {
     throw new Error(asRefusal(`role process ${record.pid} could not be killed: ${failure}`))
   }
-}
-
-/** Polls until the group is gone; false when it survives every poll. */
-function groupSettles(pgid: number): Promise<boolean> {
-  return repeatSequentially(async (attempt) => {
-    if (!processGroupAlive(pgid)) {
-      return true
-    }
-    if (attempt + 1 >= GROUP_SETTLE_POLLS) {
-      return false
-    }
-    await Bun.sleep(GROUP_SETTLE_MS)
-    return REPEAT
-  })
 }
 
 export type { OwnerRecord }

@@ -1,3 +1,4 @@
+import { HOST_CONFIGURATION_NAMES } from "./hostConfigurationPaths.ts"
 import { MAKINA_PERMISSIONS, permissionCallName, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -80,6 +81,20 @@ export function checkoutScopeRule(): string {
   return "- You reach only your own checkout: every path outside it (the repository's main working tree, other checkouts, the plugin, the host's state and your home directory beyond its installed toolchains) is refused to your file tools and absent from your shell, so never look there; everything you need is in this packet and the checkout."
 }
 
+/**
+ * What every role that is given a checkout is told about host configuration (hostConfigurationPaths.ts), the one
+ * spelling of it: a role that may change its checkout is told it is never the role's to change, and that the
+ * empty read-only entries the host may put at the checkout's root are to be left alone; a role that only reads
+ * (`readOnly`) is told only the second half, since nothing is its to change.
+ */
+export function hostConfigurationRule(readOnly = false): string {
+  const names = HOST_CONFIGURATION_NAMES.map((name) => `\`${name}\``).join(", ")
+  if (readOnly) {
+    return `- Your shell may show empty, read-only entries named like host configuration (${names}) at the checkout's root; the host put them there and they are no part of the work you read, so do not report them.`
+  }
+  return `- Host configuration in your checkout (${names}, at any depth) is never yours to create, change, remove or rename: a person makes that change. Your shell may show empty, read-only entries of those names at the checkout's root; the host put them there, so leave them and do not report them.`
+}
+
 /** The touches rule: architects may roam within intent, developers are held to their exact files. */
 export function touchesRule(architect: boolean): string {
   if (architect) {
@@ -94,6 +109,7 @@ export function developerExecutionRules(toolCalling: ToolCalling): string {
 - Do not guess or work around anything. When something you need is missing, ambiguous, contradictory, outside your touches or refused by a tool, stop at once and report FAILED with what you found and what you need; an architect takes it from there with your edits in place. A refused path stays refused under every other spelling, so never try one.
 - Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
+${hostConfigurationRule()}
 ${toolEconomyRule(toolCalling)}
 - A check you did not wait for is not evidence.
 ${sharedExecutionRules(toolCalling)}`
@@ -104,6 +120,7 @@ export function reviewExecutionRules(toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   return `- Judge with read/grep/glob and named ${verify} checks only; never modify the working tree.
 ${checkoutScopeRule()}
+${hostConfigurationRule(true)}
 ${toolEconomyRule(toolCalling)}
 ${sharedExecutionRules(toolCalling)}`
 }
@@ -116,6 +133,7 @@ export function architectExecutionRules(toolCalling: ToolCalling): string {
 - Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - ${HOST_BUILD_AND_SCRATCH_FACT}; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
+${hostConfigurationRule()}
 - Run a configured gate through ${verify} (by name, or ${VERIFY_ALL_ARGUMENT}=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
 - Run each other proof with a bounded, observable foreground command and an explicit timeout, ${SOAK_TIMEOUT_CLAUSE}. Check ${MEMORY_BEFORE_JOBS_CLAUSE}.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.

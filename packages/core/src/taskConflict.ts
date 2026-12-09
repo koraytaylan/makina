@@ -61,8 +61,8 @@ async function resolveTaskConflict(
   }
   await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
-  // commitAll's `git add -A` stages every conflicted path, which marks it resolved;
-  // conflict markers were already rejected above.
+  // commitAll stages the whole working tree (`stageAll`, as `git add --all`), which stages every
+  // conflicted path and so marks it resolved; conflict markers were already rejected above.
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
   // The merge can change instruction files under the task's touches.
   context.instructions = await collectInstructionFiles(worktree, task.touches)

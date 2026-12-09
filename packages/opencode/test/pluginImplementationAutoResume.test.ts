@@ -12,6 +12,7 @@ import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { MAX_AUTO_RESUME_ATTEMPTS } from "@makina/core/pluginContract.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -38,9 +39,14 @@ test("a refused auto-resume names its cause to the invoking conversation", async
     "auto-resume refused: developer/reviewer/architect model test/chosen is unavailable",
   )
   expect(resumeNotice(api)).not.toContain("failed: refused")
+  // The notice says what the kept marker does: the next load retries, and how to start it now.
   expect(resumeNotice(api)).toContain(
-    `The saved run is preserved; resume it manually with /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
+    `The saved run and its automatic resume are kept (2 of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`,
   )
+  expect(resumeNotice(api)).toContain(
+    `to start it now, run /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
+  )
+  expect(resumeNotice(api)).not.toContain("resume it manually")
   // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
     attempts: 2,

@@ -17,8 +17,10 @@ import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { formatDuration } from "./progress.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
+import { SessionTruncatedError } from "./sessionTruncatedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { sha256Hex } from "./sha256.ts"
 import { TransientError } from "./transientError.ts"
@@ -167,6 +169,9 @@ async function repairAndResume(
   try {
     repaired = await options.repair(instructions, signal)
   } catch (error) {
+    if (signal.aborted) {
+      return
+    }
     attempts.push({ cause, outcome: `the repair did not close: ${errorMessage(error)}` })
     if (!isRoleDeliveryFailure(error)) {
       budget.judged += 1
@@ -382,15 +387,22 @@ export function resumesDirectly(error: unknown, resumedDirectly: boolean): boole
  * (a turn deadline, a compaction or provider failure, retries exhausted) rather
  * than a judged plan or implementation outcome: no plan repair can address it,
  * so the run is admitted again directly before any repair is attempted. A
- * permanent provider rejection ({@link SessionRejectedError}) is not one: no
- * wait ends it, so its repairs spend the budget instead of waiting forever.
+ * permanent provider rejection ({@link SessionRejectedError}), a reply cut at
+ * the token limit ({@link SessionTruncatedError}) and a reply the content
+ * filter blocked ({@link SessionContentFilterError}) are not: no wait ends
+ * them, so their repairs spend the budget instead of waiting forever.
  */
 export function isRoleDeliveryFailure(error: unknown): boolean {
   return someWrappedError(
     error,
     (inner) =>
       inner instanceof TransientError &&
-      !(inner instanceof SessionInterruptedError || inner instanceof SessionRejectedError),
+      !(
+        inner instanceof SessionInterruptedError ||
+        inner instanceof SessionRejectedError ||
+        inner instanceof SessionTruncatedError ||
+        inner instanceof SessionContentFilterError
+      ),
   )
 }
 
@@ -409,6 +421,9 @@ export function repairUntilResumed(
   return repeatSequentially(async (attempt) => {
     if (attempt === 0 && options.resumeFirst) {
       return resumeWithoutRepair(options, loop.attempts)
+    }
+    if (signal.aborted) {
+      return
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
       const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} left the run of ${planPath} no closer to done${repeatedBlocker(budget)}, so it stays failed until you decide: /${REPAIR_COMMAND_NAME} ${planPath} followed by what to change, or /${IMPLEMENT_COMMAND_NAME} ${planPath} to run it again as it is. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
@@ -452,3 +467,5 @@ export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000
  * output a failed run reports, so the repair need not rerun them to see it.
  */
 export const MAX_BLOCKER_CHARACTERS = 12_000
+
+export { someWrappedError }

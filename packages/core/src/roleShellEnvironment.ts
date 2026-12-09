@@ -85,5 +85,4 @@ export {
   environmentFileContent,
   environmentFileOption,
   environmentFileRedirection,
-  environmentPairs,
 }

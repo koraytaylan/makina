@@ -12,7 +12,12 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
-import { readWatchRecord, type WatchRecord, watchIsLive } from "./modeControl.ts"
+import {
+  readWatchRecord,
+  registeredWatchOf,
+  unverifiedWatchText,
+  type WatchRecord,
+} from "./modeControl.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -67,14 +72,22 @@ function activitySteps(
   }
 }
 
-/** The state line: on in this process, on in another, off and resuming at the next load, or off. */
+/**
+ * The state line: on in this process, on in another, off and resuming at the next load, or off. A
+ * registration whose lock cannot be verified is none of these: it is said with its cause.
+ */
 async function stateLine(root: string, asking: string, reader: StatusReader): Promise<string> {
   const activity = watchActivities().get(root)
   if (activity !== undefined) {
     const { last, now } = activitySteps(activity, reader)
     return `${runName(activity.item)}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.`
   }
-  const live = await watchIsLive(root)
+  const registered = await registeredWatchOf(root)
+  const unverified = unverifiedWatchText(registered?.lockError)
+  if (unverified !== undefined) {
+    return `${WATCH_NAME}: ${unverified}.`
+  }
+  const live = registered !== undefined
   let record: WatchRecord | undefined
   try {
     record = await readWatchRecord(root)

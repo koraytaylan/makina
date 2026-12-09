@@ -9,7 +9,9 @@ import { SessionRejectedError } from "@makina/core/sessionRejectedError.ts"
 import type { TranscriptMessage } from "@makina/core/sessionShapes.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
+import { SessionTruncatedError } from "@makina/core/sessionTruncatedError.ts"
 import { SessionTurnError } from "@makina/core/sessionTurnError.ts"
+import { within } from "@makina/core/test/timing.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { CONTEXT_ERROR } from "./sessionsHarness.ts"
 
@@ -62,7 +64,7 @@ function finishedTurnApi(finish: string | undefined): Fake {
 }
 
 /** The error class each provider finish reason surfaces as. */
-const FINISH_ERRORS = { length: SessionTurnError, "content-filter": SessionContentFilterError }
+const FINISH_ERRORS = { length: SessionTruncatedError, "content-filter": SessionContentFilterError }
 
 test.each(["length", "content-filter"] as const)(
   "a reply that ended with finish=%s surfaces the provider reason without retrying",
@@ -255,7 +257,7 @@ test("explicit cancellation aborts a review request and interrupts the worker wi
     backoffMs: 1,
     signal: controller.signal,
   })
-  await ready.promise
+  await within(ready.promise, "the turn's start")
   controller.abort()
   await expect(turn).rejects.toThrow("session turn interrupted")
   expect(signal?.aborted).toBe(true)
@@ -282,7 +284,7 @@ test("cancellation during the retry backoff stops the turn without waiting or re
     backoffMs: RETRY_BACKOFF_CEILING_MS,
     signal: controller.signal,
   })
-  await failed.promise
+  await within(failed.promise, "the failed first prompt")
   controller.abort()
   await expect(turn).rejects.toThrow("session turn interrupted")
   expect(performance.now() - started).toBeLessThan(RETRY_BACKOFF_CEILING_MS)

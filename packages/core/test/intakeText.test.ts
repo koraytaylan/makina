@@ -9,13 +9,18 @@ import {
   MAX_OBJECTIVE_PART_BODY_CHARACTERS,
   MAX_OBJECTIVE_PARTS,
   postableText,
+  postedCode,
   postedRoleText,
+  postedTitle,
   quotationRefusal,
+  toldText,
 } from "../src/intakeText.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import type { WorkItem, WorkItemPart } from "../src/workSource.ts"
 
 const ROOT = "/work/repo"
+/** Longer than a posted title is. */
+const LONG_TITLE = 5000
 const OBJECTIVE_LINES = 5
 const QUOTED_LINE = 3
 const BEGIN_MARKER = /^BEGIN GitHub ITEM [0-9a-f]{16}$/u
@@ -213,4 +218,74 @@ test("a role's words name no one on any tracker: the mention forms of GitHub, Gi
   expect(postedRoleText(ROOT, text)).toBe(
     `Thanks @${zeroWidth}ada, @${zeroWidth}<8a1b2c3d-0000-4000-8000-000000000000> and [${zeroWidth}~grace]`,
   )
+})
+
+test("a title links and closes nothing: an issue or request reference of GitHub, GitLab or Azure DevOps is broken, and the title reads the same", () => {
+  const zeroWidth = "\u200B"
+  expect(postedTitle("Fixes #12, acme/widgets#13 and GH-14; closes !15")).toBe(
+    `Fixes #${zeroWidth}12, acme/widgets#${zeroWidth}13 and GH-${zeroWidth}14; closes !${zeroWidth}15`,
+  )
+  // A closing keyword before a link or another tracker's issue key no longer stands before it.
+  expect(postedTitle("Resolves: https://forge.example/o/n/issues/7; FIXED issue ABC-12")).toBe(
+    `Resolves${zeroWidth}: https://forge.example/o/n/issues/7; FIXED${zeroWidth} issue ABC-12`,
+  )
+  // What is no reference stays as it was written.
+  const plain =
+    "It fixes the parser: see https://forge.example/o/n/issues/7, section # 3, C# and a!b"
+  expect(postedTitle(plain)).toBe(plain)
+})
+
+test("a title is posted with its paths, and with no name, reference or URL credential that acts", () => {
+  const zeroWidth = "\u200B"
+  const title =
+    "Serve GET /api/v1/widgets for @acme/core and [~grace] (fixes #12) from https://user:secret@forge.example/x"
+  const posted = postedTitle(title)
+  expect(posted).toStartWith(
+    `Serve GET /api/v1/widgets for @${zeroWidth}acme/core and [${zeroWidth}~grace] (fixes #${zeroWidth}12) from https://`,
+  )
+  expect(posted).not.toContain("secret")
+  expect(postedTitle("x".repeat(LONG_TITLE)).length).toBeLessThan(LONG_TITLE)
+})
+
+test("a role's words link no issue or request on any tracker: each reference is broken, and the words read the same", () => {
+  const zeroWidth = "\u200B"
+  expect(postedRoleText(ROOT, "See #12, acme/widgets#13 and gh-14; fixes !15, not # 16")).toBe(
+    `See #${zeroWidth}12, acme/widgets#${zeroWidth}13 and gh-${zeroWidth}14; fixes !${zeroWidth}15, not # 16`,
+  )
+  // The host's own text is posted as it wrote it: an issue it names stays a reference.
+  expect(postableText(ROOT, "these do not: #2")).toBe("these do not: #2")
+})
+
+test("a name the host made is posted byte for byte even inside a role's words: only a reference that stands alone is broken", () => {
+  const zeroWidth = "\u200B"
+  // A failure's cause names a plan, a branch and a file beside what a role wrote.
+  const names =
+    "plan 0003-gh-12-fix on plans/gh-12 changed docs/plans/0003-gh-12-fix/PLAN.md, gh-12-notes and gh-12.md"
+  expect(postedRoleText(ROOT, `${names}; see GH-12, (gh-13) and GH-14.`)).toBe(
+    `${names}; see GH-${zeroWidth}12, (gh-${zeroWidth}13) and GH-${zeroWidth}14.`,
+  )
+  expect(postedTitle("Land 0003-gh-12-fix for GH-12")).toBe(
+    `Land 0003-gh-12-fix for GH-${zeroWidth}12`,
+  )
+})
+
+test("a cause told to the conversation and never posted keeps a request's path, and still no URL credential", () => {
+  const cause = "GitHub refused POST /repos/acme/widgets/issues/1/comments with 401"
+  expect(toldText(cause)).toBe(cause)
+  expect(postableText(ROOT, cause)).toBe("GitHub refused POST <local path> with 401")
+  expect(toldText("push to https://user:secret@example.test/x.git refused")).not.toContain("secret")
+  expect(toldText("x".repeat(LONG_TITLE)).length).toBeLessThan(LONG_TITLE)
+})
+
+test("code is posted as one span that nothing in it can close, with a local path replaced", () => {
+  expect(postedCode(ROOT, "bunx @types/node")).toBe("`bunx @types/node`")
+  expect(postedCode(ROOT, `sh ${ROOT}/a.sh /Users/someone/b.sh`)).toBe("`sh a.sh <local path>`")
+  // A delimiter one backtick longer than the longest run inside, apart from a backtick at an end.
+  expect(postedCode(ROOT, "echo `date` ``x``")).toBe("``` echo `date` ``x`` ```")
+  expect(postedCode(ROOT, "a ` b")).toBe("``a ` b``")
+  // A line break is a space, so no line of the text starts a block that would end the span.
+  const fence = "```"
+  const lines = ["first", "- second\r", `${fence}\u2028third`].join("\n")
+  expect(postedCode(ROOT, lines)).toBe(`\`${fence}first - second  ${fence} third${fence}\``)
+  expect(postedCode(ROOT, "  ")).toBe("`  `")
 })

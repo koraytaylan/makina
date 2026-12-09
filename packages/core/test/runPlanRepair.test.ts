@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
-import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, removeFixtures, sh } from "./execution.ts"
 import {
   done,
   fixture,
@@ -16,6 +16,7 @@ import {
   TASK_BRANCH,
   TASK_PATH,
 } from "./runPlanRepairFixture.ts"
+import { within } from "./timing.ts"
 
 afterEach(async () => {
   await removeFixtures(roots.splice(0))
@@ -217,4 +218,22 @@ test("a done task only recovers its own packet, never a hyphenated id sharing it
   const inspection = await inspectRunPlanRecord(root, PLAN, checkpoint)
   expect(inspection.changes).toEqual([])
   expect(inspection.documents.map((doc) => doc.path)).toEqual([TASK_PATH])
+})
+
+test("a progress document replaced with a FIFO is a changed record the repair restores, never a read that waits for a writer", async () => {
+  const { root, checkpoint } = await fixture()
+  const status = join(root, PLAN.relPath, "STATUS.md")
+  await writeFile(status, "---\nstatus: in_progress\n---\n# Status\n")
+  await commitAll(root, "chore: progress")
+  await rm(status)
+  expect((await sh(join(root, PLAN.relPath), "mkfifo STATUS.md")).code).toBe(0)
+  const inspection = await within(
+    inspectRunPlanRecord(root, PLAN, checkpoint),
+    "the record inspection",
+  )
+  expect(inspection.changes).toContain(`${PLAN.relPath}/STATUS.md`)
+  await within(repairRunPlanRecord(root, PLAN, checkpoint), "the record repair")
+  expect((await lstat(status)).isFile()).toBe(true)
+  expect(await readFile(status, "utf8")).toContain("status: in_progress")
+  expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
 })

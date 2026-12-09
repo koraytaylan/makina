@@ -4,34 +4,16 @@
  * as GitHub's REST API writes it.
  */
 import {
-  AUTHOR_ASSOCIATION_KEY,
   CREATED_AT_KEY,
   HTML_URL_KEY,
   MERGE_COMMIT_SHA_KEY,
   PULL_REQUEST_KEY,
+  PULL_REQUEST_REVIEW_ID_KEY,
   STATE_REASON_KEY,
   SUBMITTED_AT_KEY,
   UPDATED_AT_KEY,
 } from "../src/externalKeys.ts"
-
-/** GitHub's `author_association` values. */
-type FakeAssociation =
-  | "OWNER"
-  | "MEMBER"
-  | "COLLABORATOR"
-  | "CONTRIBUTOR"
-  | "FIRST_TIMER"
-  | "FIRST_TIME_CONTRIBUTOR"
-  | "MANNEQUIN"
-  | "NONE"
-
-/** An account; `null` in its place is a deleted account (GitHub's `user: null`). */
-interface FakePerson {
-  readonly login: string
-  /** Default `MEMBER`. */
-  readonly association?: FakeAssociation
-  readonly bot?: boolean
-}
+import { type FakePerson, userJson } from "./fakeGithubPeople.ts"
 
 type FakeReviewState = "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING"
 
@@ -59,11 +41,12 @@ interface FakePullRequest {
   title: string
   body: string
   readonly branch: string
-  readonly base: string
+  base: string
   head: string
   readonly draft: boolean
   state: "open" | "closed"
   merged: boolean
+  /** Null for a merge GitHub names no commit of, as github.com answers every merge. */
   mergeCommit: string | null
   /** GitHub's `mergeable`: null until computed. */
   mergeable: boolean | null
@@ -88,6 +71,8 @@ interface FakeReviewComment {
   readonly path: string
   /** Null for an outdated comment. */
   readonly line: number | null
+  /** The id of the review the comment was submitted with; null for none. */
+  readonly review: number | null
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -116,6 +101,8 @@ interface FakeStore {
   readonly reviews: FakeReview[]
   readonly reviewComments: FakeReviewComment[]
   readonly comments: FakeComment[]
+  /** The accounts the repository knows, by login: the token's own and whoever authored anything. */
+  readonly people: Map<string, FakePerson>
   /** Branch name to head commit, for the branches the repository has. */
   readonly branches: Map<string, string>
   /** The next issue or pull request number. */
@@ -133,6 +120,7 @@ function fakeStore(): FakeStore {
     reviews: [],
     reviewComments: [],
     comments: [],
+    people: new Map(),
     branches: new Map(),
     nextNumber: 1,
     nextId: 1,
@@ -160,20 +148,6 @@ function takeId(store: FakeStore): number {
   const id = store.nextId
   store.nextId += 1
   return id
-}
-
-function userJson(author: FakePerson | null): Record<string, unknown> {
-  if (author === null) {
-    return { user: null, [AUTHOR_ASSOCIATION_KEY]: "NONE" }
-  }
-  let type = "User"
-  if (author.bot === true) {
-    type = "Bot"
-  }
-  return {
-    user: { login: author.login, type },
-    [AUTHOR_ASSOCIATION_KEY]: author.association ?? "MEMBER",
-  }
 }
 
 /** The web address of an issue or pull request on the fake's site. */
@@ -256,6 +230,7 @@ function reviewCommentJson(comment: FakeReviewComment): Record<string, unknown> 
     body: comment.body,
     path: comment.path,
     line: comment.line,
+    [PULL_REQUEST_REVIEW_ID_KEY]: comment.review,
     [CREATED_AT_KEY]: comment.createdAt,
     [UPDATED_AT_KEY]: comment.updatedAt,
   }
@@ -272,10 +247,8 @@ function commentJson(comment: FakeComment): Record<string, unknown> {
 }
 
 export type {
-  FakeAssociation,
   FakeComment,
   FakeIssue,
-  FakePerson,
   FakePullRequest,
   FakeReview,
   FakeReviewComment,

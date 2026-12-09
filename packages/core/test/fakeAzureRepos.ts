@@ -14,8 +14,10 @@
  * - `GET  /refs` (the branches, by the `filter` prefix)
  *
  * Project and repository names are URL-encoded as one segment each; any other path answers 404. A
- * request whose `Authorization` header is not the basic credential of `token` with no user name
- * answers 401. Every request is recorded in `requests`, the 401s included.
+ * request whose `Authorization` header is not the basic credential of `token` with no user name is
+ * refused as the hosted service refuses it (`refusedToken`): a 302 to a sign-in page, or a 401 when it
+ * carries `X-TFS-FedAuthRedirect: Suppress`. Every request is recorded in `requests`, the refusals
+ * included.
  *
  * ```ts
  * const azure = await fakeAzureRepos({ project: "My Project", repository: "name", token: "test-token" })
@@ -38,7 +40,7 @@
  */
 
 import type { AzureRepositoryConnection } from "../src/azureApi.ts"
-import { AUTHORIZATION_HEADER } from "../src/externalKeys.ts"
+import { AUTHORIZATION_HEADER, X_TFS_FEDAUTHREDIRECT_HEADER } from "../src/externalKeys.ts"
 import type { HttpLimits } from "../src/httpClient.ts"
 import { basicAuthorization } from "../src/serviceToken.ts"
 import { routeFakeAzureRepos } from "./fakeAzureReposRoutes.ts"
@@ -48,7 +50,7 @@ import {
   requestChanges,
   threadChanges,
 } from "./fakeAzureReposState.ts"
-import { FAST_LIMITS, UNAUTHORIZED } from "./httpServer.ts"
+import { FAST_LIMITS, FOUND, UNAUTHORIZED } from "./httpServer.ts"
 
 /** Cap on one reply's body in the fake's tests: room for a page of pull requests or threads. */
 const FAKE_AZURE_MAX_BYTES = 262_144
@@ -85,6 +87,20 @@ function requestOf(request: Request, text: string): FakeAzureReposRequest {
   }
 }
 
+/** Where dev.azure.com sends a refused token's request: its sign-in page, on another host. */
+const SIGN_IN_ADDRESS = "https://spsprodcus3.vssps.visualstudio.com/_signin?realm=dev.azure.com"
+
+/**
+ * dev.azure.com's answer to a request whose token it refuses: a 302 to its sign-in page, unless the
+ * request asks with `X-TFS-FedAuthRedirect: Suppress` for the 401 itself.
+ */
+function refusedToken(headers: Headers): Response {
+  if (headers.get(X_TFS_FEDAUTHREDIRECT_HEADER) !== "Suppress") {
+    return new Response(null, { status: FOUND, headers: { location: SIGN_IN_ADDRESS } })
+  }
+  return Response.json({ message: "TF400813: not authorized" }, { status: UNAUTHORIZED })
+}
+
 /** Start a loopback Azure DevOps for `options.repository`; stop it with `stop()`. */
 function fakeAzureRepos(options: FakeAzureReposOptions) {
   const azure = fakeAzureReposState(options)
@@ -97,7 +113,7 @@ function fakeAzureRepos(options: FakeAzureReposOptions) {
       const received = requestOf(request, await request.text())
       requests.push(received)
       if (received.headers.get(AUTHORIZATION_HEADER) !== basicAuthorization("", options.token)) {
-        return Response.json({ message: "TF400813: not authorized" }, { status: UNAUTHORIZED })
+        return refusedToken(received.headers)
       }
       return interceptor?.(received) ?? routeFakeAzureRepos(azure, received)
     },
@@ -141,4 +157,4 @@ async function withFakeAzureRepos<T>(
 }
 
 export type { FakeAzureRepos, FakeAzureReposInterceptor, FakeAzureReposRequest }
-export { FAKE_AZURE_LIMITS, fakeAzureRepos, withFakeAzureRepos }
+export { FAKE_AZURE_LIMITS, fakeAzureRepos, refusedToken, withFakeAzureRepos }

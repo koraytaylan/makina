@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * makina's launcher, which plain Node runs (it is what `npx makina` starts): it finds `bun` on `PATH`, refuses when it
- * is missing or older than the version the command line's manifest names in `engines.bun`, and otherwise runs the
- * command line (`src/main.ts`) with Bun, passing the arguments, the terminal and the exit status through.
+ * makina's launcher, which plain Node runs as well as Bun: it finds `bun` on `PATH`, refuses when it is missing or
+ * older than the version the command line's manifest names in `engines.bun`, and otherwise runs the command line
+ * (`src/main.ts`) with Bun, passing the arguments, the terminal and the exit status through.
  */
 import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"

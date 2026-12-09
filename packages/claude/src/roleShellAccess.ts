@@ -5,12 +5,13 @@
  * (roleShellWords.ts), every word of the result is resolved against the checkout and each `cd` target and
  * canonicalised through symbolic links, a glob is also expanded against the directories it names (so a link the
  * glob matches is followed where bash follows it), and the whole text is searched for a protected path a word
- * split would not show, both as written and with quotes, escapes and operators dropped.
+ * split would not show, both as written and with quotes, escapes and operators dropped. A word the command
+ * writes (roleShellWrites.ts) is also refused where it resolves to host configuration in the role's checkout.
  *
- * This is a screen, not a boundary, and no protection depends on it. The boundary is bubblewrap: a role's shell
- * runs only inside its sandbox, which masks the same protected paths, so a command the screen misses still
- * cannot reach them. The screen only refuses early and in plain words. The file tools never run a shell, so the
- * screen never applies to them and they judge their own paths.
+ * This is a screen, not a boundary, and no protection depends on it. The boundary is the platform's sandbox,
+ * bubblewrap on Linux and Seatbelt on macOS: a role's shell runs only inside it, and it masks the same protected
+ * paths, so a command the screen misses still cannot reach them. The screen only refuses early and in plain words.
+ * The file tools never run a shell, so the screen never applies to them and they judge their own paths.
  *
  * The screen does not close the following. The sandbox masks the state each of them would reach, and the role start
  * refuses a hard link from a writable tree to protected state (roleHardLinks.ts), so none of them depends on the screen.
@@ -26,11 +27,14 @@
  *   a process's `fd`, `fdinfo` and `map_files` are refused for every process, since a descriptor may open state.
  * A word that is only an ancestor of protected state (`ls /home/user`) is not refused: the sandbox masks the state
  * inside it, and words are read from the whole text, so an ancestor refusal also caught an awk program's `/ /` and a
- * sed program's `//`, which no command meant as paths.
+ * sed program's `//`, which no command meant as paths. A word longer than a file name or a path may be names no
+ * path and is passed over for the same reason; the search of the whole text still covers it.
  */
 
+import { errorCode, refusalReason } from "@makina/core/errorMessage.ts"
 import { excerpt } from "@makina/core/excerpt.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { hostConfigurationRefusal } from "@makina/core/hostConfigurationPaths.ts"
 import { findSequentially } from "@makina/core/sequential.ts"
 import { CHANGE_DIRECTORY_COMMANDS, candidatesOf, commandBases } from "./roleShellBases.ts"
 import {
@@ -47,19 +51,31 @@ import {
   reachesProtected,
   WILDCARD,
 } from "./roleShellPaths.ts"
-import { type ShellEnvironment, shellNormalisedText } from "./roleShellWords.ts"
+import { type ShellEnvironment, shellNormalisedTexts } from "./roleShellWords.ts"
+import { WORD_SEPARATOR, writtenWords } from "./roleShellWrites.ts"
 
-/** Characters that separate two words in the normalised text. */
-const WORD_SEPARATOR = /[\s;&|<>=,:]+/u
+/** The error code of a file name or a path longer than the system lets one be. */
+const NAME_TOO_LONG = "ENAMETOOLONG"
 /** The characters that continue a directory or file name, so a match ending before one is a longer name. */
 const NAME_BOUNDARY_CHARACTER = /[\w.-]/u
 /** The characters a squeezed text keeps: a name, a separator and a file name's dot. Quotes, escapes, operators and spaces go. */
 const SQUEEZED_OUT = /[^\w./-]/gu
 
 /** The protected assets and the checkout a screen judges one command against, all canonical where paths. */
-interface ScreenContext {
+interface Protection {
   readonly protectedPaths: readonly string[]
   readonly checkout: string | undefined
+}
+
+/** What one reading of a command is judged against: the protection, and the words the reading writes. */
+interface ScreenContext extends Protection {
+  readonly written: ReadonlySet<string>
+}
+
+/** One judged word: how a refusal names it, and whether its reading writes what it names. */
+interface JudgedWord {
+  readonly named: string
+  readonly written: boolean
 }
 
 /** The refusal for one judged word, or undefined when the path it resolves to reaches no protected asset. */
@@ -72,7 +88,10 @@ async function wordRefusal(
   if (procRefusal !== undefined) {
     return procRefusal
   }
-  const named = excerpt(word, MAX_NAMED_WORD_CHARACTERS)
+  const named: JudgedWord = {
+    named: excerpt(word, MAX_NAMED_WORD_CHARACTERS),
+    written: context.written.has(word),
+  }
   const wildcard = WILDCARD.exec(candidate)
   // A glob is judged by the literal text before its first wildcard, which every match starts with.
   let literal = candidate
@@ -87,26 +106,55 @@ async function wordRefusal(
   return expansionRefusal(named, candidate, context)
 }
 
-/** The refusal for a resolved path inside protected state, or undefined when it lies outside. */
-function reachRefusal(named: string, reach: string, context: ScreenContext): string | undefined {
+/**
+ * {@link wordRefusal}, or undefined for a word longer than a file name or a path may be, which names no path.
+ * Every other failure propagates, that of a word holding a NUL among them: bash reads no word with one.
+ */
+async function nameableWordRefusal(
+  word: string,
+  candidate: string,
+  context: ScreenContext,
+): Promise<string | undefined> {
+  try {
+    return await wordRefusal(word, candidate, context)
+  } catch (error) {
+    if (errorCode(error) === NAME_TOO_LONG) {
+      return undefined
+    }
+    throw error
+  }
+}
+
+/**
+ * The refusal for a resolved path: one inside protected state, or host configuration of the role's checkout
+ * that the command would write. Undefined for any other.
+ */
+function reachRefusal(word: JudgedWord, reach: string, context: Protection): string | undefined {
   const reached = context.protectedPaths.some((path) =>
     reachesProtected(reach, path, context.checkout),
   )
   if (reached) {
-    return `${named} holds role state and is not reachable from this role`
+    return `${word.named} holds role state and is not reachable from this role`
   }
-  return undefined
+  if (!word.written || context.checkout === undefined) {
+    return undefined
+  }
+  const refusal = hostConfigurationRefusal(word.named, [reach], context.checkout)
+  if (refusal === undefined) {
+    return undefined
+  }
+  return `${refusalReason(refusal)}; Bash may read it in a command that redirects no output to it and runs no program that writes or removes what it is given, where a command ends at an unquoted ;, &&, ||, |, & or new line`
 }
 
 /** The refusal for the paths a glob candidate expands to on disk, each judged where it resolves. */
 async function expansionRefusal(
-  named: string,
+  named: JudgedWord,
   candidate: string,
-  context: ScreenContext,
+  context: Protection,
 ): Promise<string | undefined> {
   const expansions = await globExpansions(candidate)
   if (expansions === undefined) {
-    return `${named} expands to more paths than this role's screen judges (${MAX_GLOB_EXPANSIONS})`
+    return `${named.named} expands to more paths than this role's screen judges (${MAX_GLOB_EXPANSIONS})`
   }
   const resolved = await Promise.all(expansions.map((expansion) => canonicalPath(expansion)))
   for (const path of resolved) {
@@ -125,7 +173,7 @@ async function expansionRefusal(
  * Every protected path the checkout does not enclose is looked for, where it is not the tail of a longer name. A
  * path the checkout encloses is judged by its words, so the checkout stays usable.
  */
-function textRefusal(text: string, context: ScreenContext): string | undefined {
+function textRefusal(text: string, context: Protection): string | undefined {
   const flat = squeezed(text)
   for (const protectedPath of context.protectedPaths) {
     if (
@@ -166,30 +214,24 @@ function namesPath(haystack: string, needle: string): boolean {
   return false
 }
 
+/** What one command is screened with: where it runs, what is protected and the values bash would expand. */
+interface ScreenOptions {
+  readonly cwd: string
+  readonly protectedPaths: readonly string[]
+  readonly checkout: string | undefined
+  readonly environment: ShellEnvironment
+}
+
 /**
- * The refusal for a Bash command that names protected state, or undefined when the static screen finds none.
- * `cwd` is where the command runs; `checkout` is the role's own checkout (protected state that encloses it stays
- * reachable from it, as the file tools allow); `environment` supplies the values bash would expand. Every error
- * propagates, so the hook refuses the call rather than letting an unjudged command through.
+ * The refusal for one reading of a command's normalised text, or undefined when it names no protected state and
+ * writes, as far as its words tell, no host configuration.
  */
-export async function protectedShellRefusal(
-  command: string,
-  options: {
-    readonly cwd: string
-    readonly protectedPaths: readonly string[]
-    readonly checkout: string | undefined
-    readonly environment: ShellEnvironment
-  },
+async function readingRefusal(
+  text: string,
+  options: ScreenOptions,
+  protection: Protection,
 ): Promise<string | undefined> {
-  let checkout: string | undefined
-  if (options.checkout !== undefined) {
-    checkout = await canonicalPath(options.checkout)
-  }
-  const context: ScreenContext = {
-    protectedPaths: await Promise.all(options.protectedPaths.map((path) => canonicalPath(path))),
-    checkout,
-  }
-  const text = shellNormalisedText(command, options.cwd, options.environment)
+  const context: ScreenContext = { ...protection, written: writtenWords(text) }
   const orderedWords = text.split(WORD_SEPARATOR).filter((word) => word.length > 0)
   const changes = orderedWords.filter((word) => CHANGE_DIRECTORY_COMMANDS.has(word)).length
   if (changes >= MAX_JUDGED_BASES) {
@@ -212,10 +254,35 @@ export async function protectedShellRefusal(
   }
   // A word is judged before the whole text, so a path a word names gets its specific reason; the text catches the rest.
   const named = await findSequentially(judged, ({ word, candidate }) =>
-    wordRefusal(word, candidate, context),
+    nameableWordRefusal(word, candidate, context),
   )
   if (named !== undefined) {
     return named
   }
   return textRefusal(text, context)
+}
+
+/**
+ * The refusal for a Bash command that names protected state, or that would write host configuration in the
+ * role's checkout where the screen can tell (roleShellWrites.ts), or undefined when the static screen finds none.
+ * `cwd` is where the command runs; `checkout` is the role's own checkout (protected state that encloses it stays
+ * reachable from it, as the file tools allow); `environment` supplies the values bash would expand. Each reading
+ * of the command's text is judged. A word too long to name a path is passed over, and the whole text is still
+ * searched; every other error propagates, so the hook refuses the call rather than letting an unjudged command
+ * through.
+ */
+export async function protectedShellRefusal(
+  command: string,
+  options: ScreenOptions,
+): Promise<string | undefined> {
+  let checkout: string | undefined
+  if (options.checkout !== undefined) {
+    checkout = await canonicalPath(options.checkout)
+  }
+  const protection: Protection = {
+    protectedPaths: await Promise.all(options.protectedPaths.map((path) => canonicalPath(path))),
+    checkout,
+  }
+  const texts = shellNormalisedTexts(command, options.cwd, options.environment)
+  return findSequentially(texts, (text) => readingRefusal(text, options, protection))
 }

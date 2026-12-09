@@ -17,7 +17,8 @@ const HEAD = "a".repeat(COMMIT_OID_LENGTH)
 const MERGED = "b".repeat(COMMIT_OID_LENGTH)
 /** GitLab's Developer access level. */
 const DEVELOPER = 30
-const ANA = { login: "ana" }
+/** A reviewer GitHub says may write to the repository. */
+const ANA = { login: "ana", permission: "write" } as const
 const ADA = { id: 7, username: "ada" }
 /** A merge request number the fake GitLab does not hold. */
 const UNKNOWN_IID = 9

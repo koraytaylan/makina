@@ -8,15 +8,17 @@ import {
   rejectionOf,
   withService,
 } from "./httpServer.ts"
-import { within } from "./timing.ts"
+import { pollUntil, within } from "./timing.ts"
 import { withUntrustedService } from "./untrustedTls.ts"
 
 /** Bytes past FAST_LIMITS.maxBytes, for an oversized reply. */
 const OVERSIZED_BYTES = 4096
 /** A body that is not UTF-8: bytes that never occur in it. */
 const INVALID_UTF8 = Buffer.from("fffefd", "hex")
-/** A deadline the held handler always passes. */
-const SHORT_TIMEOUT_MS = 20
+/** A deadline the held handler always passes, long enough for the request to reach it on a loaded machine. */
+const SHORT_TIMEOUT_MS = 250
+/** How long a test waits for the service to record a request its client has given up on. */
+const RECORDED_POLL = { attempts: 200, intervalMs: 10 }
 /** Room for a TLS handshake on a loaded machine. */
 const TLS_TIMEOUT_MS = 4000
 /** A backoff longer than any test waits, so a retry would show as a timeout. */
@@ -130,7 +132,9 @@ test("an attempt past its deadline fails with kind timeout after the attempts ca
       const limits = { ...FAST_LIMITS, timeoutMs: SHORT_TIMEOUT_MS, attempts: 2 }
       const error = await rejectionOf(serviceRequest(get(service.url("/slow")), limits), "slow")
       expect(error).toMatchObject({ kind: "timeout" })
-      expect((error as Error).message).toBe("GitHub did not answer GET /slow within 0.02 s")
+      expect((error as Error).message).toBe("GitHub did not answer GET /slow within 0.25 s")
+      // The service records a request only after it has read it, which may follow the client's last deadline.
+      await pollUntil(() => service.requests.length >= 2, RECORDED_POLL)
       expect(service.requests).toHaveLength(2)
     },
   )

@@ -299,7 +299,6 @@ export {
   agentTranscript,
   endTurn,
   failedEnd,
-  isOpenTurn,
   loseTurn,
   newAgentTurn,
   runningAgentTurn,

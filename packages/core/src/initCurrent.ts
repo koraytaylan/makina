@@ -4,7 +4,7 @@
  * a setting left to its default is not answered, and split into the part about where work comes from
  * and the part about how a plan is delivered, which a rerun may change one at a time.
  */
-import { parse } from "smol-toml"
+import { parseToml } from "./config.ts"
 import {
   GH_LOGIN_ANSWER,
   type InitAnswerKey,
@@ -179,12 +179,9 @@ function deliveryAnswers(
     delivery: "pull_request",
     ...answersOfTable(table, { forge: "forge", remote: "remote", draft: "draft" }),
   }
-  const forge = answers.forge ?? SOURCE_TABLE_KINDS.find((kind) => raw[kind] !== undefined)
-  if (forge === undefined) {
-    return answers
-  }
-  answers.forge ??= forge
-  if (forge !== source) {
+  // A forge the file does not name is not answered, so the remote's host still names it and no table is guessed at.
+  const { forge } = answers
+  if (forge !== undefined && forge !== source) {
     Object.assign(answers, forgeTableAnswers(raw, forge, source))
   }
   return answers
@@ -234,26 +231,15 @@ function otherAnswers(raw: Record<string, unknown>): Partial<Record<InitAnswerKe
   return { ...answers, ...models }
 }
 
-/** Every answer without the ones that are undefined. */
-function defined(answers: Partial<Record<InitAnswerKey, string | undefined>>): InitAnswers {
-  const kept: Partial<Record<InitAnswerKey, string>> = {}
-  for (const [key, value] of Object.entries(answers) as [InitAnswerKey, string | undefined][]) {
-    if (value !== undefined) {
-      kept[key] = value
-    }
-  }
-  return kept
-}
-
 /** What the settings text already states, as answers; nothing for a file that states no source or delivery. */
 function currentAnswers(text: string): InitAnswers {
-  const raw = parse(text) as Record<string, unknown>
+  const raw = parseToml(text)
   const source = sourceAnswers(raw)
-  return defined({
+  return {
     ...source,
     ...deliveryAnswers(raw, source.source ?? "plans"),
     ...otherAnswers(raw),
-  })
+  }
 }
 
 /** Whether the file already sets work or delivery up, so a rerun has something to keep or change. */
@@ -285,22 +271,6 @@ function sectionOf(key: InitAnswerKey, source: string): InitSection | undefined 
   return "source"
 }
 
-/**
- * The answers of `current` that belong to `section` when `source` is the work's source: what a rerun
- * keeps when that part is not changed. A forge token is not carried for a delivery to the source's
- * own forge, which uses the source's token.
- */
-function carriedAnswers(current: InitAnswers, section: InitSection, source: string): InitAnswers {
-  const carried: Partial<Record<InitAnswerKey, string>> = {}
-  const ownToken = current.forge === source
-  for (const [key, value] of Object.entries(current) as [InitAnswerKey, string][]) {
-    if (sectionOf(key, source) === section && !(ownToken && key === "forge-token-env")) {
-      carried[key] = value
-    }
-  }
-  return carried
-}
-
 /** The answers that are neither the source's nor the delivery's: the land strategy, concurrency and role models. */
 function otherCurrentAnswers(current: InitAnswers): InitAnswers {
   const carried: Partial<Record<InitAnswerKey, string>> = {}
@@ -314,4 +284,4 @@ function otherCurrentAnswers(current: InitAnswers): InitAnswers {
 }
 
 export type { InitSection }
-export { carriedAnswers, currentAnswers, isConfigured, otherCurrentAnswers, sectionOf }
+export { AZURE_DELIVERY_KEYS, currentAnswers, isConfigured, otherCurrentAnswers, sectionOf }

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -15,6 +15,9 @@ import {
 import { recordingRunServices, servePlans, settle, settleUntil } from "./tuiDashboardHelpers1.tsx"
 
 afterEach(disposeDashboardHarness)
+
+/** The live run retry module, whose retry the cancelled confirmation must never reach. */
+const liveTaskRetryModule = await import("@makina/core/liveTaskRetry.ts")
 
 const cleanups: (() => void | Promise<void>)[] = []
 
@@ -99,15 +102,42 @@ test("a confirmed retry on a failed task asks its live run first and toasts the 
   expect(services.sent).toEqual([])
 })
 
+test("a retry its live run refuses toasts that refusal and resumes nothing", async () => {
+  await fixture([packet("a", "Ash", "failed")])
+  await liveRun({ refused: "refused: the host left the checkout as it found it" })
+  const harness = await renderDashboard()
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
+  await selectFirstTask(harness)
+  harness.run("retry-task")
+  await settleUntil(() => services.toasts.length > 0 || services.sent.length > 0)
+  expect(services.toasts).toEqual([
+    expect.objectContaining({
+      title: "Could not retry task",
+      message: `Task a of ${SLUG} was not retried: the host left the checkout as it found it`,
+      variant: "error",
+      duration: READABLE_TOAST_DURATION_MS,
+    }),
+  ])
+  expect(services.sent).toEqual([])
+})
+
 test("a cancelled retry confirmation runs nothing", async () => {
   await fixture([packet("a", "Ash", "failed")])
   const asked = await liveRun("retried")
   const harness = await renderDashboard()
   const services = recordingRunServices(harness)
-  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(false) } })
+  const answer = Promise.withResolvers<boolean>()
+  const confirm = mock(() => answer.promise)
+  Object.assign(harness.context.ui, { dialog: { confirm } })
+  const retry = spyOn(liveTaskRetryModule, "retryLiveTask")
   await selectFirstTask(harness)
   harness.run("retry-task")
-  await settle()
+  expect(confirm).toHaveBeenCalledTimes(1)
+  answer.resolve(false)
+  // A confirmed retry asks the live run the moment its confirmation settles; a cancelled one never does.
+  await answer.promise
+  expect(retry).not.toHaveBeenCalled()
   expect(asked).toEqual([])
   expect(services.toasts).toEqual([])
   expect(services.sent).toEqual([])

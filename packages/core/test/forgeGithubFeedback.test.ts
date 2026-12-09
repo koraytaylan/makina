@@ -3,51 +3,19 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { githubForge } from "../src/forgeGithub.ts"
 import { MAX_NOTE_CHARACTERS, MAX_NOTES } from "../src/forgeGithubFeedback.ts"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
-import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
-import type { FakePerson } from "./fakeGithubState.ts"
-import { FAST_LIMITS, rejectionOf } from "./httpServer.ts"
+import type { FakeGithub } from "./fakeGithub.ts"
+import type { FakePerson } from "./fakeGithubPeople.ts"
+import { feedbackOf, LIMITS, REPOSITORY, withPull } from "./forgeGithubFixture.ts"
+import { rejectionOf } from "./httpServer.ts"
 
-const REPOSITORY = "octo/widgets"
-const TOKEN = "test-token"
-const BRANCH = "makina/plan-7"
-const HEAD = "1111111111111111111111111111111111111111"
 /** A page small enough that a handful of reviews and comments spans pages. */
 const SMALL_PAGE = 2
-/** Fast limits with room for fifty notes in one reply. */
-const LIMITS = { ...FAST_LIMITS, maxBytes: 1_048_576 }
-/** The listings that take `since`: review comments and conversation comments, not reviews. */
-const SINCE_LISTINGS = 2
 
-const OWNER: FakePerson = { login: "ana", association: "OWNER" }
-const MEMBER: FakePerson = { login: "ben", association: "MEMBER" }
-const COLLABORATOR: FakePerson = { login: "cleo", association: "COLLABORATOR" }
+const OWNER: FakePerson = { login: "ana", association: "OWNER", permission: "admin" }
+const MEMBER: FakePerson = { login: "ben", association: "MEMBER", permission: "write" }
+const COLLABORATOR: FakePerson = { login: "cleo", association: "COLLABORATOR", permission: "write" }
 const CONTRIBUTOR: FakePerson = { login: "dan", association: "CONTRIBUTOR" }
-const BOT: FakePerson = { login: "ci[bot]", association: "OWNER", bot: true }
-
-/** Run `body` with a fake GitHub holding one open pull request, and its number. */
-function withPull<T>(
-  body: (github: FakeGithub, number: number) => Promise<T>,
-  pageSize?: number,
-): Promise<T> {
-  let options: Parameters<typeof withFakeGithub>[0] = { repository: REPOSITORY, token: TOKEN }
-  if (pageSize !== undefined) {
-    options = { ...options, pageSize }
-  }
-  return withFakeGithub(options, (github) => {
-    github.pushBranch(BRANCH, HEAD)
-    return body(github, github.openPullRequest({ branch: BRANCH }))
-  })
-}
-
-/** The feedback after `after`, read by a host that posted the notes `own` names. */
-function feedbackOf(
-  github: FakeGithub,
-  number: number,
-  after: string | undefined,
-  own: readonly string[] = [],
-) {
-  return githubForge(github.connection, LIMITS).feedback(number, { after, own })
-}
+const BOT: FakePerson = { login: "ci[bot]", association: "OWNER", bot: true, permission: "admin" }
 
 test("feedback carries trusted reviews, line comments and conversation comments, oldest first", async () => {
   await withPull(async (github, number) => {
@@ -83,7 +51,7 @@ test("contributors, bots and deleted accounts are never notes", async () => {
 })
 
 test("a comment the host posted is left out by the id its post answered, never by its text", async () => {
-  // The token's account is a member, so nothing but the id tells its comment from a reviewer's.
+  // The token's account may write, so nothing but the id tells its comment from a reviewer's.
   await withPull(async (github, number) => {
     const posted = await githubForge(github.connection, LIMITS).comment(number, "Pushed.")
     github.addComment(number, { author: MEMBER, body: "Pushed." })
@@ -119,7 +87,7 @@ test("a dismissed request for changes asks for nothing", async () => {
   })
 })
 
-test("only what was recorded after the cursor counts, and listings ask for it with since", async () => {
+test("only what was recorded after the cursor counts, and only the conversation comments are listed with since", async () => {
   await withPull(async (github, number) => {
     github.submitReview(number, { author: OWNER, state: "CHANGES_REQUESTED", body: "Old." })
     github.addComment(number, { author: OWNER, body: "Old too." })
@@ -129,9 +97,64 @@ test("only what was recorded after the cursor counts, and listings ask for it wi
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.changesRequested).toBe(false)
     expect(second.notes.map((note) => note.body)).toEqual(["New."])
-    const since = github.requests.slice(sent).map((request) => request.query.since)
-    expect(since.filter((value) => value === first.cursor)).toHaveLength(SINCE_LISTINGS)
+    const since = github.requests
+      .slice(sent)
+      .filter((request) => request.query.since !== undefined)
+      .map((request) => `${request.path} ${request.query.since}`)
+    expect(since).toEqual([`/repos/${REPOSITORY}/issues/${number}/comments ${first.cursor}`])
     expect(second.cursor).toBe(second.notes[0]?.at)
+  })
+})
+
+const [DRAFTED, ASKED, SUBMITTED] = [
+  "2026-02-01T08:50:00Z",
+  "2026-02-01T09:00:00Z",
+  "2026-02-01T09:30:00Z",
+]
+
+test.each([
+  ["kept at its draft time", {}],
+  ["raised to the submission", { updatedAt: SUBMITTED }],
+])(
+  "a line comment drafted before the cursor, in a review submitted after it, is a note from the submission time, with its update time %s",
+  async (_name, updated) => {
+    await withPull(async (github, number) => {
+      github.submitReview(number, {
+        author: OWNER,
+        state: "CHANGES_REQUESTED",
+        body: "A.",
+        at: ASKED,
+      })
+      const first = await feedbackOf(github, number, undefined)
+      expect(first.cursor).toBe(ASKED)
+      const review = github.submitReview(number, {
+        author: MEMBER,
+        state: "CHANGES_REQUESTED",
+        at: SUBMITTED,
+      })
+      const line = { author: MEMBER, path: "src/a.ts", line: 4, at: DRAFTED }
+      github.addReviewComment(number, { ...line, ...updated, body: "Rename.", review })
+      const second = await feedbackOf(github, number, first.cursor)
+      expect(second.changesRequested).toBe(true)
+      expect(second.notes.map(({ author, body, at }) => ({ author, body, at }))).toEqual([
+        { author: "ben", body: "Rename.", at: SUBMITTED },
+      ])
+      expect(second.cursor).toBe(SUBMITTED)
+    })
+  },
+)
+
+test("a line comment without a submitted review counts from its own time", async () => {
+  await withPull(async (github, number) => {
+    const pending = github.submitReview(number, { author: COLLABORATOR, state: "PENDING" })
+    const line = { author: MEMBER, path: "src/a.ts", line: 4, at: DRAFTED }
+    github.addReviewComment(number, { ...line, body: "Draft.", review: pending })
+    github.addReviewComment(number, { ...line, body: "Alone.", at: ASKED })
+    const whole = await feedbackOf(github, number, undefined)
+    expect(whole.notes.map(({ body, at }) => ({ body, at }))).toEqual([
+      { body: "Draft.", at: DRAFTED },
+      { body: "Alone.", at: ASKED },
+    ])
   })
 })
 
@@ -186,14 +209,28 @@ test("a note's body is cut to its cap and only the newest notes are kept", async
   })
 })
 
-test("a review listing past the client's page cap fails closed rather than hide the newest reviews", async () => {
-  await withPull(async (github, number) => {
-    for (const _page of Array.from({ length: MAX_SERVICE_PAGES + 1 })) {
-      github.submitReview(number, { author: OWNER, state: "COMMENTED", body: "More." })
-    }
-    const error = await rejectionOf(feedbackOf(github, number, undefined), "feedback")
-    expect(errorMessage(error)).toBe(
-      `GitHub listed more than ${MAX_SERVICE_PAGES} pages of the reviews of pull request ${number}, so they cannot all be read`,
-    )
-  }, 1)
-})
+test.each([
+  [
+    "reviews",
+    (github: FakeGithub, number: number) =>
+      github.submitReview(number, { author: OWNER, state: "COMMENTED", body: "More." }),
+  ],
+  [
+    "review comments",
+    (github: FakeGithub, number: number) =>
+      github.addReviewComment(number, { author: OWNER, body: "More.", path: "a.ts", line: 1 }),
+  ],
+])(
+  "a listing of %s past the client's page cap fails closed rather than hide the newest",
+  async (listing, add) => {
+    await withPull(async (github, number) => {
+      for (const _page of Array.from({ length: MAX_SERVICE_PAGES + 1 })) {
+        add(github, number)
+      }
+      const error = await rejectionOf(feedbackOf(github, number, ASKED), "feedback")
+      expect(errorMessage(error)).toBe(
+        `GitHub listed more than ${MAX_SERVICE_PAGES} pages of the ${listing} of pull request ${number}, so they cannot all be read`,
+      )
+    }, 1)
+  },
+)

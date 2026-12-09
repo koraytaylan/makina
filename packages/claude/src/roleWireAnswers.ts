@@ -26,13 +26,24 @@ type AgentStatus = (typeof AGENT_STATUSES)[number]
 /** The statuses of an agent that no longer runs. */
 const ENDED_AGENT_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "killed"])
 
+/** The kind of a denial that is a person's stop of the session: the host starts no agent until someone sends input. */
+const SESSION_STOPPED_DENIAL = "session-stopped"
+
 /** What a role request came to, carried on host_reply. */
 type RoleAnswer =
   | { readonly outcome: "registered"; readonly agent: string }
   | { readonly outcome: "spawned"; readonly agentId: string; readonly model: string }
   /** The host's concurrent subagent limit is reached; the engine waits for a slot. */
   | { readonly outcome: "full" }
-  | { readonly outcome: "denied"; readonly reason: string }
+  /**
+   * The host refused the request. The mod states the kind where the host's text arrives, whole; a denial that
+   * states none, an older mod's among them, is a plain one.
+   */
+  | {
+      readonly outcome: "denied"
+      readonly reason: string
+      readonly kind?: typeof SESSION_STOPPED_DENIAL
+    }
   | { readonly outcome: "delivered" }
   | { readonly outcome: "stopped"; readonly status: AgentStatus | null }
   | { readonly outcome: "unconfirmed"; readonly status: AgentStatus }
@@ -75,6 +86,17 @@ function isListedAnswer(value: Record<string, unknown>): boolean {
   )
 }
 
+/** Whether a record is a denied answer: its reason, and the session's stop as its kind when it states one. */
+function isDeniedAnswer(value: Record<string, unknown>): boolean {
+  if (typeof value.reason !== "string") {
+    return false
+  }
+  if (hasExactKeys(value, ["outcome", "reason"])) {
+    return true
+  }
+  return hasExactKeys(value, ["outcome", "reason", "kind"]) && value.kind === SESSION_STOPPED_DENIAL
+}
+
 /** The answer of a settled role request, or undefined for any payload that is not exactly one. */
 function parseRoleAnswer(value: unknown): RoleAnswer | undefined {
   if (!isPlainJsonObject(value)) {
@@ -102,6 +124,7 @@ function isRoleAnswer(value: Record<string, unknown>): value is RoleAnswer {
     case "delivered":
       return hasExactKeys(value, ["outcome"])
     case "denied":
+      return isDeniedAnswer(value)
     case "failed":
       return hasExactKeys(value, ["outcome", "reason"]) && typeof value.reason === "string"
     case "stopped":
@@ -126,4 +149,10 @@ function isRoleAnswer(value: Record<string, unknown>): value is RoleAnswer {
 }
 
 export type { AgentStatus, ListedRoleAgent, RoleAnswer }
-export { ENDED_AGENT_STATUSES, MAX_LISTED_ROLE_AGENTS, MAX_ROLE_REASON_CHARACTERS, parseRoleAnswer }
+export {
+  ENDED_AGENT_STATUSES,
+  MAX_LISTED_ROLE_AGENTS,
+  MAX_ROLE_REASON_CHARACTERS,
+  parseRoleAnswer,
+  SESSION_STOPPED_DENIAL,
+}

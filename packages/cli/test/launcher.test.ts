@@ -15,7 +15,7 @@ const LAUNCHER = join(import.meta.dir, "..", "bin", "makina.mjs")
 const SIGNALLED_STATUS_BASE = 128
 /** A stub program's mode: executable by its owner. */
 const EXECUTABLE_MODE = 0o755
-/** The Node that runs the launcher, as `npx` would; the launcher is untestable without one. */
+/** The Node that runs the launcher; the launcher is untestable without one. */
 const NODE = Bun.which("node")
 /** The Bun that runs the tests, which the launcher must find on PATH to run the command line. */
 const BUN_DIRECTORY = dirname(process.execPath)

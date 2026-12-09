@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { noop } from "@makina/core/noop.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { MAX_SETTLED_IDS, MAX_UNACKED_REQUESTS } from "../src/bridgeProtocol.ts"
 import {
@@ -126,6 +127,20 @@ describe("the bound on unanswered requests", () => {
       acked(waited?.id ?? ""),
     )
     expect(await within(answer, "the waited answer")).toEqual({ seen: true })
+  })
+
+  test("a request queued past the bound while every other is waited on is kept, and its reply answers it", async () => {
+    const queue = newQueue()
+    const { pushed, subscriber } = recordingSubscriber()
+    queue.subscribe(subscriber)
+    for (let index = 0; index < MAX_UNACKED_REQUESTS; index += 1) {
+      queue.request(notice(`waited ${index}`), UNCANCELLED).catch(noop)
+    }
+    const answer = queue.request(notice("one more"), UNCANCELLED)
+    expect(queuedCount()).toBe(MAX_UNACKED_REQUESTS + 1)
+    const last = pushed.at(-1)?.id ?? ""
+    expect(queue.reply({ id: last, payload: { seen: true } })).toEqual(acked(last))
+    expect(await within(answer, "the last waited answer")).toEqual({ seen: true })
   })
 })
 

@@ -4,7 +4,12 @@ import { countOf } from "./countText.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { MERGED_AS_KEY } from "./externalKeys.ts"
 import { gitOk, gitOkWithInput } from "./git.ts"
-import { isAncestor, OBJECT_ID_PATTERN, resolveRevision } from "./gitRepository.ts"
+import {
+  BRANCH_REF_PREFIX,
+  isAncestor,
+  OBJECT_ID_PATTERN,
+  resolveRevision,
+} from "./gitRepository.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
@@ -242,7 +247,7 @@ async function rewrittenLandings(
   if (first === undefined) {
     return rederived
   }
-  const head = await resolveRevision(root, `refs/heads/${checkpoint.planBranch}^{commit}`)
+  const head = await resolveRevision(root, `${BRANCH_REF_PREFIX}${checkpoint.planBranch}^{commit}`)
   if (head === undefined) {
     throw lostRefusal(checkpoint, first, "the branch is missing")
   }

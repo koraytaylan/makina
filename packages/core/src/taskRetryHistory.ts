@@ -43,15 +43,23 @@ function retryRefusal(tstate: TaskCheckpoint | undefined): string | undefined {
   return undefined
 }
 
-/** Record that a retry is granted for the failure the task currently carries. */
-function recordRetry(tstate: TaskCheckpoint): void {
+/** The failure a retry of the task answers, as its history records it; undefined when the task carries none. */
+function failureToRetry(tstate: TaskCheckpoint): string | undefined {
   if (tstate.failureReason === undefined) {
+    return undefined
+  }
+  return retriedFailure(tstate, tstate.failureReason)
+}
+
+/**
+ * Record a granted retry of `failure`: by default the failure the task carries now, else the one
+ * it carried when the retry was granted, which the task's setup may have cleared since.
+ */
+function recordRetry(tstate: TaskCheckpoint, failure = failureToRetry(tstate)): void {
+  if (failure === undefined) {
     return
   }
-  tstate.retryFailures = [
-    ...(tstate.retryFailures ?? []),
-    retriedFailure(tstate, tstate.failureReason),
-  ]
+  tstate.retryFailures = [...(tstate.retryFailures ?? []), failure]
 }
 
 /**
@@ -77,6 +85,7 @@ async function restartRetriesOnLandedDependencies(
 }
 
 export {
+  failureToRetry,
   MAX_RETRIES_PER_FAILURE,
   MAX_TASK_RETRIES,
   recordRetry,

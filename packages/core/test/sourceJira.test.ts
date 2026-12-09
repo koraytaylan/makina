@@ -162,11 +162,10 @@ test.each(DEPLOYMENTS)("%s: a comment is posted as text on the issue", async (de
   })
 })
 
-test("the source is named Jira and references an item by its issue key", async () => {
+test("the source is named Jira", async () => {
   await withFakeJira(jiraOptions("cloud"), (jira) => {
     const source = jiraSource(jira.connection, { jql: "project = ABC" })
     expect(source.name).toBe("Jira")
-    expect(source.reference({ key: "ABC-12", title: "t", body: "", url: "u" })).toBe("ABC-12")
     expect(jira.requests).toEqual([])
     return Promise.resolve()
   })

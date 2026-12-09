@@ -3,13 +3,14 @@ import { isDeepStrictEqual } from "node:util"
 import { errorMessage } from "./errorMessage.ts"
 import { jsonSpans } from "./jsonSpans.ts"
 import {
-  ACCEPT_DECISION,
+  explicitAcceptance,
   isBlockingSeverity,
-  nonAcceptanceSignal,
   planningFindings,
   rejectsOutsideFindings,
   validPlanningFinding,
+  withholdsAcceptance,
 } from "./planningFindings.ts"
+import { ACCEPT_DECISION } from "./planningReviewWords.ts"
 import type { PlanBrief } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"
 import { structuredReply } from "./structuredReply.ts"
@@ -28,14 +29,6 @@ function reviewFormatIssue(reply: string, plans: PlanBrief[]): string | undefine
 
 const DISCARDED_REJECTION = "planning review format correction discarded a rejection"
 const CHANGED_REVIEW = "planning review format correction changed existing decision or findings"
-
-/**
- * Whether unrecorded review text may be corrected to zero findings: it must state an
- * explicit ACCEPT that is not negated, and no rejection or severity-labeled finding.
- */
-function explicitAcceptance(text: string): boolean {
-  return ACCEPT_DECISION.test(text) && !nonAcceptanceSignal(text)
-}
 
 /**
  * Whether a parsed review value is present and non-empty: a non-blank string, a
@@ -139,11 +132,13 @@ function blockingCount(findings: unknown): number {
  * Host-enforced evidence that a format correction only reformatted the original
  * review: no decision, field or finding may change except repairs of invalid finding
  * severity labels or plan slugs, and a correction to zero blocking findings requires
- * an original that explicitly accepted. Ambiguous originals fail closed.
+ * an original that explicitly accepted and withheld that acceptance nowhere in its reply.
+ * Ambiguous originals fail closed.
  */
 function assertReviewEvidence(original: string, corrected: string, plans: PlanBrief[]): void {
   const before = structuredReply(original)
   const after = structuredReply(corrected)
+  const withheld = withholdsAcceptance(original)
   if (!before) {
     const candidates = jsonSpans(original).some(([start, end]) =>
       structuredReply(original.slice(start, end)),
@@ -151,7 +146,7 @@ function assertReviewEvidence(original: string, corrected: string, plans: PlanBr
     if (candidates) {
       throw new Error("ambiguous planning review cannot select a convenient payload")
     }
-    if (blockingCount(after?.findings) === 0 && !explicitAcceptance(original)) {
+    if (blockingCount(after?.findings) === 0 && (withheld || !explicitAcceptance(original))) {
       throw new Error(DISCARDED_REJECTION)
     }
     return
@@ -170,7 +165,7 @@ function assertReviewEvidence(original: string, corrected: string, plans: PlanBr
   }
   // Preserved original findings already carry any blocking entries forward; only a
   // review without them must have explicitly accepted to end with none.
-  if (blockingCount(after.findings) === 0 && !parsedAcceptance(before)) {
+  if (blockingCount(after.findings) === 0 && (withheld || !parsedAcceptance(before))) {
     throw new Error(DISCARDED_REJECTION)
   }
 }

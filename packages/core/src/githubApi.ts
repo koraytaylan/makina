@@ -42,8 +42,6 @@ interface GithubListing {
 /** One repository's REST API; every path is relative to `/repos/<owner>/<name>`. */
 interface GithubApi {
   readonly owner: string
-  /** `owner/name`, as validated. */
-  readonly repository: string
   /** The parsed body of one request's 2xx reply. */
   readonly send: (
     method: HttpMethod,
@@ -152,7 +150,6 @@ function githubApi(
   }
   return {
     owner,
-    repository: `${owner}/${name}`,
     send: async (method, path, body, signal) => {
       let sent = request(method, `${base}${path}`, signal)
       if (body !== undefined) {
@@ -284,7 +281,6 @@ export {
   githubNumber,
   malformedReply,
   optionalReplyString,
-  PUBLIC_API_HOST,
   PUBLIC_HOST,
   replyInteger,
   replyRecord,

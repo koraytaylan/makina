@@ -7,8 +7,7 @@
  * model's, which is why this may write the tables that say where a token is sent.
  */
 import { isDeepStrictEqual } from "node:util"
-import { parse } from "smol-toml"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, parseToml } from "./config.ts"
 import { applyConfigValues } from "./configEdit.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import {
@@ -132,7 +131,7 @@ function serviceEntries(source: (typeof TRACKERS)[number], answers: InitAnswers)
   ]
 }
 
-/** The `[source]` table of a tracker; a title condition the file already has for this kind of source is kept, since no answer states it. */
+/** The `[source]` table of a tracker, with the title condition `keptTitle` keeps. */
 function sourceTable(
   source: string,
   answers: InitAnswers,
@@ -151,15 +150,20 @@ function sourceTable(
   if (answers.labels !== undefined) {
     table.labels = commaList(answers.labels)
   }
+  return { ...table, ...keptTitle(existing, source) }
+}
+
+/** The title condition the file's source already has when it is this kind of source, since no answer states it. */
+function keptTitle(existing: unknown, source: string): { title?: string } {
   if (isPlainRecord(existing) && existing.kind === source && typeof existing.title === "string") {
-    table.title = existing.title
+    return { title: existing.title }
   }
-  return table
+  return {}
 }
 
 /** `text` with its `[source]` table holding `table`, left as written when it already does. */
 function withSourceTable(text: string, table: Record<string, string | string[]>): string {
-  const written = (parse(text) as Record<string, unknown>).source
+  const written = parseToml(text).source
   if (isPlainRecord(written) && isDeepStrictEqual({ ...written }, table)) {
     return text
   }
@@ -168,7 +172,7 @@ function withSourceTable(text: string, table: Record<string, string | string[]>)
 
 /** The parsed settings without what the answers own. */
 function unownedSettings(text: string): Record<string, unknown> {
-  const raw = { ...(parse(text) as Record<string, unknown>) }
+  const raw = { ...parseToml(text) }
   for (const key of OWNED_SETTINGS) {
     delete raw[key]
   }
@@ -234,13 +238,11 @@ function editedInitSettings(
     )
   }
   next = withDelivery(next, answers, context)
+  const written = parseToml(next).source
   if (source !== "plans") {
-    next = withSourceTable(
-      next,
-      sourceTable(source, answers, (parse(next) as Record<string, unknown>).source),
-    )
-  } else if ((parse(next) as Record<string, unknown>).source !== undefined) {
-    next = editedSource(next, { kind: "plans" }).text
+    next = withSourceTable(next, sourceTable(source, answers, written))
+  } else if (written !== undefined) {
+    next = withSourceTable(next, { kind: "plans", ...keptTitle(written, source) })
   }
   const values = topLevelValues(answers)
   if (Object.keys(values).length > 0) {

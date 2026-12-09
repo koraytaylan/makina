@@ -1,5 +1,7 @@
 /** The packets of the host's one-shot architect consultation on a developer's failed attempt. */
 
+import { hostConfigurationRule } from "./promptsRules.ts"
+
 /** Opening of every consultation packet; the host recognizes a consultation turn by it. */
 const CONSULTATION_LEAD = "You are a read-only task architect giving one bounded consultation"
 
@@ -29,6 +31,7 @@ function consultationPacket(input: {
   history: string
 }): string {
   return `${CONSULTATION_LEAD} on task ${input.taskId}. Its developer failed and holds the full context of the attempt; you answer one question, you do not investigate or take over: does a path remain that a developer can take, and which one? Do not implement, edit, approve or spawn agents. Inspect the checkout, ${input.worktree}, only as far as needed to confirm or refute a claim in the account, and answer from it.
+${hostConfigurationRule(true)}
 
 # The developer's task packet
 ${input.brief}

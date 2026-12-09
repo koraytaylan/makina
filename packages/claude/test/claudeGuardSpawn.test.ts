@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   guardStateRoot,
@@ -11,7 +12,8 @@ import {
   roleIdOfDescription,
   roleSpawnDescription,
 } from "@makina/claude-guard/hooks/guardSupport.ts"
-import { withStateHome } from "@makina/core/test/env.ts"
+import { XDG_STATE_HOME_KEY } from "@makina/core/externalKeys.ts"
+import { withEnv, withStateHome } from "@makina/core/test/env.ts"
 import { roleStateRoot } from "../src/roleAgentBinding.ts"
 import { ROLE_SESSION_ID_PATTERN } from "../src/roleContract.ts"
 import {
@@ -56,6 +58,17 @@ test("the guard's spellings agree with the engine's, which it cannot import", as
   const manifest = JSON.parse(await readFile(".claude-plugin/plugin.json", "utf8"))
   expect(manifest.name).toBe(MOD_PLUGIN_NAME)
   expect(isRoleAgentType(`${manifest.name}:r-1`)).toBe(true)
+})
+
+test("a relative XDG_STATE_HOME is ignored for the home's default, as the engine's own lookup ignores it", async () => {
+  const relative = "relative/state"
+  const home = homedir()
+  const stateRoots = await withEnv({ [XDG_STATE_HOME_KEY]: relative }, () =>
+    Promise.resolve([guardStateRoot(relative, home), roleStateRoot()]),
+  )
+  expect(stateRoots[0]).toBe(join(home, ".local", "state", "makina", "claude-roles"))
+  expect(stateRoots[0]).toBe(stateRoots[1])
+  expect(guardStateRoot(relative, undefined)).toBeUndefined()
 })
 
 test("a description names its role only by the bracket at its very end", () => {

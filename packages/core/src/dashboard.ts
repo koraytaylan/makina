@@ -26,6 +26,7 @@ import type {
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
 import { plainFailureCause } from "./errorMessage.ts"
+import { DEPENDS_ON_KEY } from "./externalKeys.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
 import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
 import { parsePlanText } from "./planDocument.ts"
@@ -102,7 +103,8 @@ function planProgress(
 
 /**
  * Where each plan a published plan's `PLAN.md` `depends_on` names stands, as admission judges it; a
- * proposal is judged at its own run, after approval, so it has none.
+ * proposal is judged at its own run, after approval, so it has none. A `depends_on` that is not a
+ * list of plan slugs is one unreadable dependency, so the plan is held back as admission refuses it.
  */
 async function dependencyStatesOf(
   root: string,
@@ -112,7 +114,11 @@ async function dependencyStatesOf(
   if (staged) {
     return []
   }
-  return await planDependencyStates(root, parsePlanText(scope, false).dependsOn)
+  const { dependsOn, dependencyIssues } = parsePlanText(scope, false)
+  const unreadable = dependencyIssues.map(
+    (detail): PlanDependencyState => ({ dep: DEPENDS_ON_KEY, state: "unreadable", detail }),
+  )
+  return [...unreadable, ...(await planDependencyStates(root, dependsOn))]
 }
 
 /**

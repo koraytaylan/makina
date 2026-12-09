@@ -251,6 +251,14 @@ async function linkRefusal(
 }
 
 /**
+ * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
+ * as unchecked, so an oversized cache can never read as clear. A role with no declared toolchains (planning, a plan
+ * approved before toolchains) writes every home toolchain, which on a developer machine holds well over a million
+ * entries (1.7 million, walked in 9.5 s, on 2026-11-05).
+ */
+const MAX_LINK_CHECK_ENTRIES = 10_000_000
+
+/**
  * The refusal the start gets, or undefined when no writable name reaches protected state and no file of role state has
  * a name the check cannot see. Nothing is written, so a refused role leaves no state behind. A walk that cannot be
  * completed (an unreadable tree, or more entries than the bound) refuses the start as unchecked, plainly, and never
@@ -275,14 +283,6 @@ export async function hardLinkRefusal(
     )
   }
 }
-
-/**
- * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
- * as unchecked, so an oversized cache can never read as clear. A role with no declared toolchains (planning, a plan
- * approved before toolchains) writes every home toolchain, which on a developer machine holds well over a million
- * entries (1.7 million, walked in 9.5 s, on 2026-11-05).
- */
-export const MAX_LINK_CHECK_ENTRIES = 10_000_000
 
 /** What one start checks: the protected trees and the mask model the shell applies to them. */
 export interface LinkCheck {

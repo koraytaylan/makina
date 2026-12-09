@@ -11,6 +11,7 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { FACTORY_STATE_PATH } from "./gitStatus.ts"
+import { InvalidCheckpointError } from "./invalidCheckpointError.ts"
 import { journalEvent } from "./journal.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
@@ -119,19 +120,11 @@ function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
-/** The per-run directory holding integration review and fix evidence. */
-function reviewEvidenceDir(root: string, slug: string): string {
-  return join(slugDir(root, slug), "reviews")
-}
-
-/** The run's ledger of accepted integration batch receipts, kept beside its review evidence. */
-function reviewReceiptLedgerPath(root: string, slug: string): string {
-  return join(reviewEvidenceDir(root, slug), "receipts.json")
-}
-
 /**
  * Read a resumable snapshot, returning undefined only when the file is missing.
  * Malformed state or a mismatched slug refuses the run rather than resetting it.
+ * @throws {InvalidCheckpointError} When the file is not a valid checkpoint of the plan.
+ * @throws {Error} When the file exists but cannot be read.
  */
 async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), CHECKPOINT_FILE)
@@ -150,8 +143,11 @@ async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | 
   return parsed.value as Checkpoint
 }
 
-function invalidCheckpoint(path: string, cause: unknown): Error {
-  return new Error(`${INVALID_CHECKPOINT_REFUSAL} at ${path}: ${errorMessage(cause)}`, { cause })
+function invalidCheckpoint(path: string, cause: unknown): InvalidCheckpointError {
+  return new InvalidCheckpointError(
+    `${INVALID_CHECKPOINT_REFUSAL} at ${path}: ${errorMessage(cause)}`,
+    { cause },
+  )
 }
 
 /** Serializes checkpoint writes per run directory; an idle run's queue removes itself. */
@@ -210,7 +206,6 @@ export {
   CHECKPOINT_FILE,
   factoryDir,
   factoryStateSlugs,
-  INVALID_CHECKPOINT_REFUSAL,
   integrationCheckout,
   integrationWorktreePath,
   loadCheckpoint,
@@ -218,8 +213,6 @@ export {
   PLANNING_BRANCH_PREFIX,
   planBranchName,
   registeredTask,
-  reviewEvidenceDir,
-  reviewReceiptLedgerPath,
   runLockPath,
   saveCheckpoint,
   selfRepairLockPath,

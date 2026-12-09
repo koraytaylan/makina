@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { BASH_PROGRAM, shellQuote } from "../src/execution.ts"
+import { checkoutOnlyHiddenRoots } from "../src/roleCheckoutOnlyRoots.ts"
 import {
   type Confinement,
   checkoutOnlyCommand,
@@ -133,6 +135,52 @@ describe.skipIf(!SEATBELT)("the keychain under Seatbelt", () => {
     )
     expect(run.output).toContain("keychains-refused")
     expect(run.output).toContain("home-listed")
+  })
+})
+
+/** Prints how many lines the person's global preference domain reads as, never a line of it. */
+const COUNT_GLOBAL_DOMAIN = "/usr/bin/defaults read -g 2>/dev/null | /usr/bin/wc -l"
+/**
+ * The most lines a domain the shell is not given reads as: none when the read is refused, and the two braces
+ * `defaults` prints for a domain that holds nothing.
+ */
+const EMPTY_DOMAIN_LINES = 2
+
+/** The count {@link COUNT_GLOBAL_DOMAIN} printed. */
+function domainLines(output: string): number {
+  return Number(output.trim())
+}
+
+describe.skipIf(!SEATBELT)("the person's preferences under Seatbelt", () => {
+  test("a checkout-only shell reads no preference domain by name, which a shell outside the sandbox reads", async () => {
+    const { repository, confinement } = await mainTreeRole()
+    const outside = await runShell(repository, COUNT_GLOBAL_DOMAIN)
+    expect(domainLines(outside.output)).toBeGreaterThan(EMPTY_DOMAIN_LINES)
+    const inside = await runShell(
+      repository,
+      checkoutOnlyCommand(COUNT_GLOBAL_DOMAIN, BASH_PROGRAM, confinement, {
+        hidden: await checkoutOnlyHiddenRoots(confinement),
+        writable: [],
+      }),
+    )
+    expect(domainLines(inside.output)).toBeLessThanOrEqual(EMPTY_DOMAIN_LINES)
+  })
+
+  test("a plain shell, which reads the home, reads a domain only as it reads the domain's file: none once the files are masked", async () => {
+    const { repository, confinement } = await mainTreeRole()
+    const plain = await runShell(
+      repository,
+      confinedCommand(COUNT_GLOBAL_DOMAIN, BASH_PROGRAM, confinement),
+    )
+    expect(domainLines(plain.output)).toBeGreaterThan(EMPTY_DOMAIN_LINES)
+    const masked = await runShell(
+      repository,
+      confinedCommand(COUNT_GLOBAL_DOMAIN, BASH_PROGRAM, confinement, {
+        writable: [],
+        masks: [{ path: join(homedir(), "Library", "Preferences"), kind: "directory" }],
+      }),
+    )
+    expect(domainLines(masked.output)).toBeLessThanOrEqual(EMPTY_DOMAIN_LINES)
   })
 })
 

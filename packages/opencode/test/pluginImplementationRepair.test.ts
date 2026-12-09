@@ -11,8 +11,9 @@ import { gitOk } from "@makina/core/git.ts"
 import type { RepairEnd, RunDependencies } from "@makina/core/pluginContract.ts"
 import type { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import { repairEnd } from "@makina/core/pluginSelfRepair.ts"
+import { autoResumePassesSettled } from "@makina/core/supervisedRuns.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
+import { pollUntil, STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { MAX_ANCHOR_STARTS } from "../src/locationAnchor.ts"
 import { anchorFailureNotice } from "../src/plugin.ts"
@@ -30,9 +31,6 @@ import {
   root,
 } from "./pluginImplementationHarness.ts"
 import { eventually, factoryReports } from "./pluginImplementationScenarios.ts"
-
-/** How long a load gets to adopt a failed run it should leave alone. */
-const ADOPTION_SETTLE_MS = 200
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -102,7 +100,7 @@ test("a repair that spent its budget stops the run for good, and no later load r
   expect(await stopRequestReason(root, RESULT_SLUG)).toContain("the automatic repair's own limit")
   await dispose()
   await command(api)
-  await Bun.sleep(ADOPTION_SETTLE_MS)
+  await within(autoResumePassesSettled(), "the startup auto-resume pass", STEP_WAIT_MS)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
   expect(repairs).toBe(1)
 })
@@ -153,7 +151,7 @@ test("a plugin reload during an automatic repair leaves a marker the next instan
     return requestStop(root, RESULT_SLUG, "dashboard")
   }
   expect(await executeFactory(tool)).toStartWith("failed:")
-  await unloaded.promise
+  await within(unloaded.promise, "the plugin's unload", STEP_WAIT_MS)
   await api.waitForNoticeContaining("automatic repair of docs/plans/0001-result was interrupted")
   expect(readAutoResumeMarker(root, RESULT_SLUG)?.reason).toBe(SELF_REPAIR_REASON)
   expect(factoryReports(api)).toEqual([])

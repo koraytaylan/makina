@@ -1,12 +1,14 @@
 /**
  * One reviewed correction of the plan checkout by the host: one architect with the implementing
  * rules changes the checkout, the host refuses work that moved its branch or HEAD, changed
- * protected plan records or changed nothing, commits exactly the tree the architect left without
+ * protected plan records or host configuration, or changed nothing, commits exactly the tree the architect left without
  * hooks, and a fresh read-only reviewer judges that commit's diff. Only an acceptance with no
  * finding keeps the commit; anything else returns the checkout to the state it started from, so
  * the plan branch never holds unreviewed work. The plan gate correction and the feedback round on
  * a delivered request are its two users: their packets, titles and notes differ, the judgement
- * does not.
+ * does not. Each user saves the commit it started from before the correction (the
+ * `planCorrection` record of a checkpoint, the `kept` commit of a feedback round), so a return this
+ * run could not make, or did not live to make, is made by the next locked start.
  */
 import {
   type CheckoutState,
@@ -14,35 +16,31 @@ import {
   restoreCheckout,
   sameCheckout,
 } from "./checkoutSnapshot.ts"
+import { reviewCorrection } from "./correctionReview.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
-import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "./factoryArchitect.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
 import { compactFindings } from "./factoryFindings.ts"
 import {
-  finishAfterTurn,
   isRecoverableRoleSession,
-  promptVerdictWithFormatRetry,
   roleSessionLossLabel,
   roleTurnOptions,
   settled,
-  spawnTrackedSession,
 } from "./factoryRoleSessions.ts"
-import { implementingArchitectRules, reviewerRules } from "./factoryRoles.ts"
+import { implementingArchitectRules } from "./factoryRoles.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { commitAll } from "./gitTree.ts"
+import { hostConfigurationRule, hostConfigurationUncommitted } from "./hostConfigurationChanges.ts"
 import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
 import { formatFinding } from "./promptsFindings.ts"
-import { verdictRetryPacket } from "./promptsIntegration.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
-import type { Verdict } from "./types.ts"
-import { parseVerdictRecord } from "./verdict.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /**
  * How one correction ended: kept on the plan branch at `head` with the architect's `report`, or
@@ -106,6 +104,8 @@ async function correctionStart(
  * discarded by returning the checkout to `scope.before`; a stop is rethrown after that restore,
  * and any other failure is the correction's reason. `rejection` is why the previous attempt was
  * discarded, for the architect to avoid.
+ * @throws {UnrestoredCheckoutError} When a discarded correction, or what its read-only reviewer
+ *   changed, cannot be removed from the checkout: no further correction starts on it.
  */
 async function correctOnce(
   scope: CorrectionScope,
@@ -121,23 +121,38 @@ async function correctOnce(
     `${use.title}: ${use.notice} (${use.attempt}).`,
     { stage: "architect" },
   )
-  let kept = false
+  const judged = await settled(judgedCorrection(scope, rejection))
+  if ("value" in judged && judged.value.corrected) {
+    return judged.value
+  }
+  const restored = await restoreCheckout(integrationWorktree, before, { allowDetached: false })
+  const left = `the host could not return the plan checkout to ${use.startTree}, so it is left as found and nothing more is committed in it`
+  if ("error" in judged) {
+    if (!restored) {
+      deps.log(`${use.logPrefix}: ${left}`)
+    }
+    throw judged.error
+  }
+  if (!(restored || judged.value.corrected)) {
+    throw new UnrestoredCheckoutError(`${judged.value.reason}; ${left}`)
+  }
+  return judged.value
+}
+
+/** One correction as judged: a stop is thrown, and any other failure is the correction's reason. */
+async function judgedCorrection(
+  scope: CorrectionScope,
+  rejection: string | undefined,
+): Promise<CorrectionOutcome> {
+  const { deps } = scope
   try {
-    const outcome = await architectCorrection(scope, rejection)
-    kept = outcome.corrected
-    return outcome
+    return await architectCorrection(scope, rejection)
   } catch (error) {
     deps.signal?.throwIfAborted()
     if (error instanceof IntegrationReviewStoppedError || (await runStopRequested(deps))) {
       throw error
     }
     return { corrected: false, reason: `the correction did not complete: ${errorMessage(error)}` }
-  } finally {
-    if (!(kept || (await restoreCheckout(integrationWorktree, before, { allowDetached: false })))) {
-      deps.log(
-        `${use.logPrefix}: the plan checkout could not be returned to ${use.startTree}; a discarded correction's changes stay there as unaccepted edits`,
-      )
-    }
   }
 }
 
@@ -174,7 +189,7 @@ async function architectCorrection(
     return { corrected: false, reason: refused }
   }
   // Hook-free, so the committed tree is exactly the tree the architect left and the review judges.
-  await commitAll(integrationWorktree, use.commitMessage, { withoutHooks: true })
+  await commitAll(integrationWorktree, use.commitMessage)
   const head = await revParse(integrationWorktree, "HEAD")
   const diff = await diffOmittingLockfiles(integrationWorktree, before.head, head, {
     omittedPaths: [deps.plan.relPath],
@@ -206,64 +221,15 @@ async function refusedCorrection(
   if (await protectedPlanRecordsDirty(integrationWorktree)) {
     return "the architect changed protected plan records; a correction may only change project files"
   }
+  // The correction starts from a clean checkout, so every host configuration path left uncommitted is the architect's.
+  const configuration = await hostConfigurationUncommitted(integrationWorktree)
+  if (configuration.length > 0) {
+    return `the architect changed host configuration: ${hostConfigurationRule(configuration)}; a correction may only change project files`
+  }
   if (sameCheckout(before, left)) {
     return `the architect changed nothing: ${excerpt(report, MAX_ROLE_SUMMARY_CHARACTERS)}`
   }
   return undefined
-}
-
-/**
- * The fresh read-only reviewer's verdict on one committed correction, or null when it delivered
- * none.
- * @throws {Error} When the reviewer changed the checkout it judged.
- */
-async function reviewCorrection(scope: CorrectionScope, diff: string): Promise<Verdict | null> {
-  const { deps, integrationWorktree, use } = scope
-  const { invokingSessionID, plan } = deps
-  const model = resolvedRoleModel(deps.config, "reviewer")
-  reportTaskStage(deps, INTEGRATION_CARD, "review", { note: use.reviewNote, model })
-  await roleMilestone(
-    deps.api,
-    invokingSessionID,
-    `${use.title}: a fresh read-only reviewer judges the correction.`,
-    { stage: "review" },
-  )
-  const pinned = await checkoutState(integrationWorktree)
-  const sessionId = await spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: invokingSessionID,
-    title: `Reviewer: ${use.subject} — ${plan.slug}`,
-    directory: integrationWorktree,
-    permissions: reviewerRules(plan),
-    verification: [],
-    model,
-  })
-  const turn = await settled(
-    promptVerdictWithFormatRetry(deps.api, sessionId, {
-      packet: use.reviewPacket(diff),
-      retryPacket: verdictRetryPacket(),
-      options: roleTurnOptions(deps, deps.signal, "integration-review"),
-      parse: (text) => parseVerdictRecord(text)?.verdict ?? null,
-      announce: async (verdict: Verdict) => {
-        await roleMilestone(
-          deps.api,
-          invokingSessionID,
-          `${use.title}: the correction's review returned ${verdict.verdict} (${verdict.findings.length} findings).`,
-          { stage: "review", verdict: verdict.verdict },
-        )
-        return verdict
-      },
-    }),
-  )
-  await finishAfterTurn(deps, invokingSessionID, sessionId, turn)
-  if (!sameCheckout(pinned, await checkoutState(integrationWorktree))) {
-    throw new Error(
-      "Read-only correction reviewer changed the plan checkout; its review is invalid",
-    )
-  }
-  if ("error" in turn) {
-    throw turn.error
-  }
-  return turn.value
 }
 
 export type { CorrectionOutcome, CorrectionUse }

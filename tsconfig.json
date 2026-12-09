@@ -12,5 +12,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "@opentui/solid"
   },
-  "include": ["packages", "test"]
+  "include": ["packages", "scripts", "test"]
 }

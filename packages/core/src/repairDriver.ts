@@ -11,6 +11,8 @@ import {
   roleSessionLossLabel,
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
+import { revParse } from "./gitRepository.ts"
+import { repairCommittedHostConfiguration } from "./hostConfigurationChanges.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { repairResumeBlockers } from "./repairBlockers.ts"
 import { repairPassNote, repairProofReport } from "./repairCard.ts"
@@ -52,7 +54,14 @@ class RepairDriver implements TaskDriver {
   private readonly required: readonly string[]
   private readonly journal: RepairJournalFile
   private reported?: TaskProgress
+  /** The head of the checkout the repair works in before its first architect pass, to judge the commits since. */
+  private startedAt?: string
   private journaledHistory = 0
+  /**
+   * The error of the failed stage that ended this repair, so its caller can tell a repair lost to
+   * a role turn from a judged one; a repair still open, or ended by a judgement, has none.
+   */
+  endedOn?: unknown
 
   constructor(options: RepairDriverOptions) {
     this.options = options
@@ -141,10 +150,16 @@ class RepairDriver implements TaskDriver {
       if (error instanceof HostSnapshotError) {
         return this.ledger.reject(`Host repair snapshot failed: ${error.message}`)
       }
+      let progress: TaskProgress
       if (isRecoverableRoleSession(error)) {
-        return this.recoverSession(error)
+        progress = await this.recoverSession(error)
+      } else {
+        progress = this.ledger.reject(`Role execution failed: ${errorMessage(error)}`)
       }
-      return this.ledger.reject(`Role execution failed: ${errorMessage(error)}`)
+      if (progress.done) {
+        this.endedOn = error
+      }
+      return progress
     }
   }
 
@@ -170,6 +185,7 @@ class RepairDriver implements TaskDriver {
     this.ledger.architectPasses += 1
     const { architectPasses, history } = this.ledger
     this.options.reportStage?.("repair", repairPassNote(architectPasses, history.at(-1)))
+    this.startedAt ??= await revParse(this.checkout, "HEAD")
     this.report = await this.worker("architect", signal)
     const report = parseDeveloperReport(this.report) ?? disprovedCompletion(this.report)
     if (!report) {
@@ -181,6 +197,10 @@ class RepairDriver implements TaskDriver {
       return this.ledger.reject(
         `Repair attempt did not complete:\n${readableRepairReply(this.report)}`,
       )
+    }
+    const committed = await repairCommittedHostConfiguration(this.checkout, this.startedAt)
+    if (committed !== undefined) {
+      return this.ledger.reject(committed)
     }
     let recovered: string[]
     try {
@@ -281,6 +301,38 @@ class RepairDriver implements TaskDriver {
   }
 
   /**
+   * The last host steps of an accepted repair of saved runs: none may still stop on a blocker at
+   * resume, and only then is the automatic repair's stop marker lifted, so a repair that is not
+   * accepted lifts nothing. Returns the failure that ends the repair, if any.
+   */
+  private async settleSavedRuns(signal: AbortSignal): Promise<TaskProgress | undefined> {
+    const { root, config } = this.options
+    let remaining: string[]
+    try {
+      remaining = await repairResumeBlockers(root, this.required, config.taskAmendments)
+    } catch (error) {
+      signal.throwIfAborted()
+      return this.ledger.fail(
+        `Host could not check the blockers the repaired run would stop on: ${errorMessage(error)}`,
+      )
+    }
+    if (remaining.length > 0) {
+      return this.ledger.fail(
+        `The repaired run would stop on a blocker that repair did not clear: ${remaining.join("; ")}`,
+      )
+    }
+    try {
+      await forEachSequentially(this.required, (slug) => liftAutomaticRepairStop(root, slug))
+    } catch (error) {
+      signal.throwIfAborted()
+      return this.ledger.fail(
+        `Host could not lift the automatic repair's stop marker: ${errorMessage(error)}`,
+      )
+    }
+    return undefined
+  }
+
+  /**
    * Accept after an ACCEPT whose proofs passed: an unchanged repository is required, and a
    * planning batch is then recorded as reviewed at that commit so approval can land it.
    */
@@ -307,30 +359,14 @@ class RepairDriver implements TaskDriver {
         )
       }
     }
-    if (!this.options.draft) {
-      try {
-        await forEachSequentially(this.required, (slug) =>
-          liftAutomaticRepairStop(this.options.root, slug),
-        )
-      } catch (error) {
-        signal.throwIfAborted()
-        return this.ledger.fail(
-          `Host could not lift the automatic repair's stop marker: ${errorMessage(error)}`,
-        )
-      }
-      const remaining = await repairResumeBlockers(
-        this.options.root,
-        this.required,
-        this.options.config.taskAmendments,
-      )
-      if (remaining.length > 0) {
-        return this.ledger.fail(
-          `The repaired run would stop on a blocker that repair did not clear: ${remaining.join("; ")}`,
-        )
-      }
-    }
     // The chat gets the outcome; the host's proof output is kept in full in the journal.
     await forEachSequentially(executionEvidence, (line) => this.journal.note("proof", line))
+    if (!this.options.draft) {
+      const unsettled = await this.settleSavedRuns(signal)
+      if (unsettled) {
+        return unsettled
+      }
+    }
     const evidence = [
       "Repair verified: host proofs passed.",
       marked.trim(),

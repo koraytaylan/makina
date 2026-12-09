@@ -10,6 +10,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { postComment } from "./feedbackPush.ts"
+import { ANSWER_SUBJECT_LEAD } from "./feedbackRoundState.ts"
 import { type RoundCount, roundName, unansweredComment } from "./feedbackText.ts"
 import type { ReviewNote } from "./forge.ts"
 import {
@@ -61,7 +62,7 @@ function feedbackUse(scope: AnswerScope, attempt: number): CorrectionUse {
     reviewNote: "answer",
     startTree: "the delivered tree",
     restartWith: "the same feedback",
-    commitMessage: `fix: answer the review feedback of ${name}`,
+    commitMessage: `${ANSWER_SUBJECT_LEAD}${name}`,
     architectPacket: (rejection) => feedbackRoundPacket(input, rejection),
     reviewPacket: (diff) => feedbackReviewPacket(input, diff),
   }

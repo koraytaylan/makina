@@ -24,8 +24,11 @@ import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
 import { forgetOldestSettled } from "./settledIds.ts"
 
-/** Registry name of the delivery record, so a reloaded mod applies nothing the earlier one applied. */
-const DELIVERY_REGISTRY_NAME = "claudeModDelivery"
+/**
+ * Registry name of the delivery record, so a reloaded mod applies nothing the earlier one applied. A
+ * record of an earlier shape stays behind under its own name, so this name changes with the shape.
+ */
+const DELIVERY_REGISTRY_NAME = "claudeModDeliveries"
 
 /** Attempts at one answer the server did not take, each after a doubling delay, before the attach is given up. */
 const REPLY_ATTEMPTS = 5
@@ -38,13 +41,20 @@ interface DeliveryRecord {
   readonly applied: Map<string, BridgeJson>
   /** Answered ids, bounded by MAX_SETTLED_IDS, so a request pushed again is never applied again. */
   readonly answered: Set<string>
+  /** Applies under way, so a request pushed again meanwhile, to a reloaded mod too, waits for its payload. */
+  readonly applying: Map<string, Promise<BridgeJson>>
 }
 
 /** The delivery record, shared by every attach of this process. */
 function deliveryRecord(): DeliveryRecord {
   return reloadSafeRegistry(
     DELIVERY_REGISTRY_NAME,
-    (): DeliveryRecord => ({ server: undefined, applied: new Map(), answered: new Set() }),
+    (): DeliveryRecord => ({
+      server: undefined,
+      applied: new Map(),
+      answered: new Set(),
+      applying: new Map(),
+    }),
   )
 }
 
@@ -60,6 +70,7 @@ function bindDeliveryRecord(socket: string): void {
   if (record.server !== socket) {
     record.applied.clear()
     record.answered.clear()
+    record.applying.clear()
     record.server = socket
   }
 }
@@ -69,6 +80,32 @@ function settle(record: DeliveryRecord, id: string): void {
   record.applied.delete(id)
   record.answered.add(id)
   forgetOldestSettled(record.answered)
+}
+
+/**
+ * The payload `request` is answered with: the one kept from its apply, the one of its apply under way,
+ * or that of an apply started now. Each id is applied once.
+ */
+async function appliedPayload(
+  $: ModHookContext,
+  record: DeliveryRecord,
+  request: HostRequest,
+  signal: AbortSignal,
+): Promise<BridgeJson> {
+  const kept = record.applied.get(request.id)
+  if (kept !== undefined) {
+    return kept
+  }
+  const applying = record.applying.get(request.id) ?? applyRequest($, request, signal)
+  record.applying.set(request.id, applying)
+  try {
+    const payload = await applying
+    record.applied.set(request.id, payload)
+    forgetOldestSettled(record.applied)
+    return payload
+  } finally {
+    record.applying.delete(request.id)
+  }
 }
 
 /** Sends one answer and reads what the server made of it. */
@@ -136,7 +173,8 @@ async function answerRefused(
 }
 
 /**
- * Delivers one pushed request: applies it unless it was applied before, and answers it. An answer
+ * Delivers one pushed request: applies it unless it was applied before or is being applied, and
+ * answers it. An answer
  * the server did not take stays kept, so the request pushed again is answered and not applied again.
  * A request the engine no longer waits on, or whose answer it refused for good, is done with; a
  * closed queue is left for the stream's end to report.
@@ -151,9 +189,7 @@ async function deliver(
   if (record.answered.has(request.id)) {
     return
   }
-  const payload = record.applied.get(request.id) ?? (await applyRequest($, request, target.signal))
-  record.applied.set(request.id, payload)
-  forgetOldestSettled(record.applied)
+  const payload = await appliedPayload($, record, request, target.signal)
   const reply = await answerUntilTaken($, target, request.id, payload)
   if (reply.ok || reply.reason === "unknown-id") {
     settle(record, request.id)

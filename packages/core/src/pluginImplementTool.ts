@@ -123,7 +123,8 @@ const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
  * never landed; a refusal an automatic repair takes over settles with that repair's ending,
  * which waits through the repaired run. `mode.auto` marks a run auto mode starts,
  * so that a plugin reload's resume marker carries auto mode on; `mode.withoutRound` asks a
- * delivered plan's start for the look at its request alone, which starts no feedback round.
+ * delivered plan's start for the look at its request alone, which starts no feedback round, and
+ * `mode.byMode` leaves a delivered plan whose request's close was seen for a person.
  */
 async function startImplementationRun(
   dependencies: ImplementDependencies,
@@ -140,10 +141,7 @@ async function startImplementationRun(
   }
   // A delivered plan is not implemented again: its request is looked at, with no admission or role,
   // and only changes a trusted reviewer asked for go on to a run: the feedback round.
-  const answered = await answerDeliveredPlan(
-    { ...deps, signal: execution.signal },
-    mode.withoutRound,
-  )
+  const answered = await answerDeliveredPlan({ ...deps, signal: execution.signal }, mode)
   if (answered !== undefined) {
     return { result: framed(answered), settled: SETTLED_WITHOUT_RUN }
   }

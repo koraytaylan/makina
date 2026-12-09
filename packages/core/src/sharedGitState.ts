@@ -6,7 +6,8 @@ import { compareCodeUnits } from "./compare.ts"
 import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
 import { unlessAbsent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
-import { gitCommonDir } from "./gitRepository.ts"
+import { COMMON_DIRECTORY_FILE, WORKTREE_CONFIGURATION } from "./gitDirectoryNames.ts"
+import { BRANCH_REF_PREFIX, gitCommonDir } from "./gitRepository.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
@@ -16,22 +17,31 @@ import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntrie
  * branches, plan integration branches and planning branches.
  */
 const HOST_REF_PREFIXES = [
-  `refs/heads/${TASK_BRANCH_PREFIX}`,
-  `refs/heads/${PLAN_BRANCH_PREFIX}`,
-  `refs/heads/${PLANNING_BRANCH_PREFIX}`,
+  `${BRANCH_REF_PREFIX}${TASK_BRANCH_PREFIX}`,
+  `${BRANCH_REF_PREFIX}${PLAN_BRANCH_PREFIX}`,
+  `${BRANCH_REF_PREFIX}${PLANNING_BRANCH_PREFIX}`,
 ]
 /**
  * Shared repository files, relative to the common Git directory, that change
  * Git behavior: config, hooks and info, the object alternates that borrow
- * objects from other repositories, and the shallow boundary. Only the exact
- * alternates files are listed, not all of `objects/info`, whose commit-graph
- * and packs files change during routine maintenance. The whole `info`
- * directory is digested so any future behavior-bearing file there fails
- * closed, except {@link GENERATED_INFO_PATHS}, which routine maintenance also
- * regenerates.
+ * objects from other repositories, and the shallow boundary. With config go
+ * the two files that decide which configuration is read there: `commondir`,
+ * which names another directory as the one whose config is read and which no
+ * main Git directory holds, and `config.worktree`, read once the repository
+ * enables worktree configuration. Only the exact alternates files are listed,
+ * not all of `objects/info`, whose commit-graph and packs files change during
+ * routine maintenance. The whole `info` directory is digested so any future
+ * behavior-bearing file there fails closed, except {@link GENERATED_INFO_PATHS},
+ * which routine maintenance also regenerates.
+ *
+ * A linked checkout's own `commondir` and `config.worktree`, in its own Git
+ * directory, are not here: the digest is the same from every checkout of a
+ * repository, and the host adds and removes checkouts while other work runs.
  */
 const SHARED_CONTROL_PATHS = [
+  COMMON_DIRECTORY_FILE,
   "config",
+  WORKTREE_CONFIGURATION,
   "hooks",
   "info",
   "objects/info/alternates",

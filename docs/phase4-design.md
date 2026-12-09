@@ -12,7 +12,7 @@ Decisions taken (the straightforward default for each open question):
 - **D6 final reports:** delivered as a model turn so the main chat relays them to you.
 - **D7 session move:** `/makina-init` scaffolds and commits, then tells you to restart in the new location.
 - **D8 mod build:** the mod is tested against Claude Code 2.1.335; the README states this.
-- **D9 bridge shapes:** confirmed from `src/claude/bridgeProtocol.ts` during the build.
+- **D9 bridge shapes:** confirmed from `packages/claude/src/bridgeProtocol.ts` during the build.
 
 Surfaces and transport follow the inventory in the Phase 4 design review: commands and results over
 the bridge; plans, checkpoints, stop and approval markers stay in files; notices use system messages

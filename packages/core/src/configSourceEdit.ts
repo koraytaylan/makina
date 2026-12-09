@@ -6,9 +6,9 @@
  * and never written.
  */
 import { isDeepStrictEqual } from "node:util"
-import { parse } from "smol-toml"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
+import { MAX_SOURCE_LABELS } from "./configIssueFilter.ts"
 import {
   insertionBeforeTrailingBlanks,
   joinTomlLines,
@@ -42,9 +42,6 @@ const SOURCE_KEYS = [
 
 /** The longest text one setting of a source may hold: room for a long JQL query, and no more. */
 const MAX_SOURCE_TEXT_CHARACTERS = 4096
-
-/** The most labels a source edit may name; the settings' own rules bound each of them. */
-const MAX_SOURCE_LABELS = 64
 
 /** A `[source]` table as it is written: each setting a text, and `labels` a list of texts. */
 type SourceTable = Readonly<Record<string, string | readonly string[]>>
@@ -136,7 +133,7 @@ function sameTable(parsed: unknown, table: SourceTable): boolean {
 
 /** Parsed settings without their source: everything an edit of the source must keep. */
 function withoutSource(text: string): Record<string, unknown> {
-  const { source: _source, ...settings } = parse(text) as Record<string, unknown>
+  const { source: _source, ...settings } = parseToml(text)
   return settings
 }
 
@@ -156,7 +153,7 @@ function editedSource(text: string, input: unknown): { text: string; config: Fac
   const header = split.lines.findIndex((line) => sourceHeaderPattern.test(line))
   const body = declarations(table)
   if (header === -1) {
-    if (parse(text).source !== undefined) {
+    if (parseToml(text).source !== undefined) {
       throw new ConfigEditError(
         "Write the source as a [source] table in .makina/factory.toml before changing it here.",
       )
@@ -172,7 +169,9 @@ function editedSource(text: string, input: unknown): { text: string; config: Fac
   }
   const next = joinTomlLines(split)
   const config = parseFactoryConfig(next)
-  if (!(sameTable(parse(next).source, table) && isDeepStrictEqual(withoutSource(next), before))) {
+  if (
+    !(sameTable(parseToml(next).source, table) && isDeepStrictEqual(withoutSource(next), before))
+  ) {
     throw new ConfigEditError("Cannot safely edit the [source] table of this factory.toml.")
   }
   return { text: next, config }
@@ -201,7 +200,7 @@ function missingServiceTable(text: string, input: unknown): ServiceKind | undefi
     return undefined
   }
   const kind = SERVICE_KINDS.find((candidate) => candidate === input.kind)
-  if (kind === undefined || parse(text)[kind] !== undefined) {
+  if (kind === undefined || parseToml(text)[kind] !== undefined) {
     return undefined
   }
   return kind
@@ -252,13 +251,11 @@ function serviceTableExample(kind: ServiceKind): string {
   return SERVICE_TABLE_EXAMPLES[kind].join("\n")
 }
 
-export type { ServiceKind, SourceTable }
+export type { ServiceKind }
 export {
   editedSource,
-  MAX_SOURCE_LABELS,
   MAX_SOURCE_TEXT_CHARACTERS,
   missingServiceTable,
-  SOURCE_KEYS,
   serviceTableExample,
   sourceNamed,
 }

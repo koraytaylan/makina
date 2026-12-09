@@ -11,6 +11,7 @@ import type { PlanBrief } from "@makina/core/planningTypes.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { neutralView } from "./neutralSession.ts"
 import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
@@ -187,7 +188,7 @@ test(
     api.discoveryStarted = () => started.resolve()
     api.holdDiscovery = () => hold.promise
     const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
-    await started.promise
+    await within(started.promise, "the discovery's start", STEP_WAIT_MS)
     try {
       expect(() => peer.begin("main")).toThrow("already active")
       await peer.dispose()
@@ -239,7 +240,7 @@ test(
     api.holdDiscovery = () => hold.promise
     const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
     const outcome = pending.catch((error: unknown) => error)
-    await started.promise
+    await within(started.promise, "the discovery's start", STEP_WAIT_MS)
     try {
       await expect(
         peer.execute("unrelated", { action: "discover", objective: "math" }, signal()),

@@ -29,7 +29,11 @@ function decisionList(decisions: readonly AnsweredDecision[]): string {
   return `Planning's decisions, each answered with the option it recommended:\n${lines.join("\n")}`
 }
 
-/** The comment on an item whose planning made a reviewed branch. */
+/**
+ * The comment on an item whose planning made a reviewed branch. `branch` and `plans` are names the
+ * host made and are shown as they are; each decision's question and answer are a planning role's
+ * words, already in the form such words are posted in.
+ */
 function readyComment(
   branch: string,
   plans: readonly string[],
@@ -52,7 +56,10 @@ function approvedComment(branch: string, plans: readonly string[]): string {
   return `The plans for this item are approved (${branch}): ${plans.join(", ")}. They are implemented next, and this item is closed when every one of them is complete.`
 }
 
-/** The comment on an item that could not be planned; `cause` is already in its postable form. */
+/**
+ * The comment on an item that could not be planned; `cause` is already in the form it is posted in:
+ * the host's own form, or a role's when the cause may hold a planning role's words.
+ */
 function blockedComment(cause: string): string {
   return `This item could not be planned: ${cause}\n\n${RETAKEN_ON_CHANGE}`
 }

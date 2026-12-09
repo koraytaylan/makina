@@ -1,20 +1,30 @@
 /**
  * The normalised text of a Bash command, read the way bash reads its words: quotes and escapes removed, ANSI-C
  * escapes decoded, a leading `~` and the variables the screen knows expanded, and operators turned into
- * separators. The static screen (roleShellAccess.ts) judges the words this text names. A value the screen cannot
- * know becomes the unknown wildcard, so the literal text before it still decides, and no value is guessed.
+ * separators. Two kinds of separator keep what they were (roleShellBounds.ts): an unquoted `>` still marks its
+ * redirection, and an unquoted operator that ends one command and begins the next still marks that bound. The
+ * static screen (roleShellAccess.ts) judges the words this text names.
+ * A value the screen cannot know becomes the unknown wildcard, so the literal text before it still decides, and
+ * no value is guessed.
+ *
+ * An ANSI-C quote has two readings (roleShellAnsi.ts), and the screen judges the text of each.
  */
 
-/** The text an unknown expansion stands for: a wildcard, so the literal text before it alone decides. */
-const UNKNOWN = "*"
+import { ansiQuotedBody, UNKNOWN } from "./roleShellAnsi.ts"
+import { boundStep, type Nesting, OUTPUT_REDIRECTION, REDIRECTION_MARK } from "./roleShellBounds.ts"
+
 /** The environment the screen reads: the rules file's, which holds the values bash expands in the role's shell. */
 type ShellEnvironment = Readonly<Record<string, string | undefined>>
 
-/** The values a command's expansions resolve to: its PWD, its own assignments, the home directory. */
+/**
+ * The values a command's expansions resolve to: its PWD, its own assignments, the home directory. `legacyQuotes`
+ * says an ANSI-C quote is read as bash 3.2 reads it, and not as a bash from 4.2 on.
+ */
 interface WordContext {
   readonly variables: Map<string, string>
   readonly environment: ShellEnvironment
   readonly home: string | undefined
+  readonly legacyQuotes: boolean
 }
 
 /** The shell quote a position is inside, if any. */
@@ -40,40 +50,6 @@ const ASSIGNMENT_WORD =
   /(?:^|[\s;&|()])(?<name>[A-Za-z_]\w*)=(?<value>(?:"[^"]*"|'[^']*'|\\.|[^\s;&|()"'])*)/gu
 /** The characters a backslash escapes inside double quotes; any other backslash stays literal there. */
 const DOUBLE_QUOTE_ESCAPABLE = new Set(["$", "`", '"', "\\", "\n"])
-/** The ANSI-C escapes that stand for one fixed character, keyed by their letter. */
-const ANSI_C_ESCAPES: ReadonlyMap<string, string> = new Map([
-  ["a", "\x07"],
-  ["b", "\b"],
-  ["e", "\x1b"],
-  ["E", "\x1b"],
-  ["f", "\f"],
-  ["n", "\n"],
-  ["r", "\r"],
-  ["t", "\t"],
-  ["v", "\v"],
-  ["\\", "\\"],
-  ["'", "'"],
-  ['"', '"'],
-  ["?", "?"],
-])
-const ANSI_C_BYTE_DIGITS = 2
-const ANSI_C_SHORT_CODE_DIGITS = 4
-const ANSI_C_LONG_CODE_DIGITS = 8
-/** The ANSI-C escapes that take a fixed number of hexadecimal digits, keyed by their letter. */
-const ANSI_C_HEX_DIGITS: ReadonlyMap<string, number> = new Map([
-  ["x", ANSI_C_BYTE_DIGITS],
-  ["u", ANSI_C_SHORT_CODE_DIGITS],
-  ["U", ANSI_C_LONG_CODE_DIGITS],
-])
-/** The most octal digits an ANSI-C octal escape takes, including its first. */
-const ANSI_C_OCTAL_DIGITS = 3
-const HEX_RADIX = 16
-const OCTAL_RADIX = 8
-const HEX_DIGITS = /^[0-9a-fA-F]+/u
-const OCTAL_DIGITS = /^[0-7]+/u
-/** The highest Unicode code point an ANSI-C escape may decode to. */
-const MAX_CODE_POINT = 0x10_ff_ff
-
 function step(text: string, next: number, quote: Quote | undefined): Step {
   return { text, next, quote }
 }
@@ -102,59 +78,6 @@ function braceText(inner: string, context: WordContext): string {
     head = variableText(name, context)
   }
   return `${head} ${normalisedText(inner.slice(name.length), context)}`
-}
-
-/** Decodes the escape whose letter sits at `at`, returning its text and the position after it. */
-function decodeAnsiEscape(
-  source: string,
-  at: number,
-): { readonly text: string; readonly end: number } {
-  const letter = source.charAt(at)
-  const fixed = ANSI_C_ESCAPES.get(letter)
-  if (fixed !== undefined) {
-    return { text: fixed, end: at + 1 }
-  }
-  // An octal escape's first digit is its letter; a hexadecimal escape's digits follow its letter.
-  let start = at
-  let digits = OCTAL_DIGITS
-  let radix = OCTAL_RADIX
-  let maxDigits = ANSI_C_OCTAL_DIGITS
-  const hexDigits = ANSI_C_HEX_DIGITS.get(letter)
-  if (hexDigits !== undefined) {
-    start = at + 1
-    digits = HEX_DIGITS
-    radix = HEX_RADIX
-    maxDigits = hexDigits
-  }
-  const found = digits.exec(source.slice(start, start + maxDigits))
-  if (found === null) {
-    return { text: `\\${letter}`, end: at + 1 }
-  }
-  const code = Number.parseInt(found[0], radix)
-  if (code > MAX_CODE_POINT) {
-    return { text: UNKNOWN, end: start + found[0].length }
-  }
-  return { text: String.fromCodePoint(code), end: start + found[0].length }
-}
-
-/** The text of an ANSI-C quoted `$'...'` body starting at `start`, and the position after its closing quote. */
-function ansiQuotedBody(
-  source: string,
-  start: number,
-): { readonly text: string; readonly end: number } {
-  let text = ""
-  let i = start
-  while (i < source.length && source.charAt(i) !== "'") {
-    if (source.charAt(i) === "\\" && i + 1 < source.length) {
-      const decoded = decodeAnsiEscape(source, i + 1)
-      text += decoded.text
-      i = decoded.end
-    } else {
-      text += source.charAt(i)
-      i += 1
-    }
-  }
-  return { text, end: i + 1 }
 }
 
 /** Whether the character before `i` lets a `~` or an assignment open a word. */
@@ -188,7 +111,7 @@ function dollarStep(
     return step("$", i + 1, quote)
   }
   if (next === "'" && quote === undefined) {
-    const body = ansiQuotedBody(source, i + 2)
+    const body = ansiQuotedBody(source, i + 2, context.legacyQuotes)
     return step(body.text, body.end, undefined)
   }
   if (next === '"' && quote === undefined) {
@@ -271,6 +194,9 @@ function expandStep(
   if (c === "~" && quote === undefined && opensWord(source, i)) {
     return tildeStep(source, i, context)
   }
+  if (c === OUTPUT_REDIRECTION && quote === undefined) {
+    return step(` ${REDIRECTION_MARK} `, i + 1, quote)
+  }
   if (OPERATOR_CHARACTER.test(c)) {
     return step(" ", i + 1, quote)
   }
@@ -279,14 +205,20 @@ function expandStep(
 
 /**
  * The text bash would read from `source`: quotes and escapes removed, variables and `~` expanded where the
- * screen knows them, and operators turned into word separators. Every other character passes through.
+ * screen knows them, and operators turned into word separators. Every other character passes through. Given a
+ * `nesting`, the text is a whole command's and its bounds are marked; without one it is a value's or an
+ * expansion's, which bounds no command.
  */
-function normalisedText(source: string, context: WordContext): string {
+function normalisedText(source: string, context: WordContext, nesting?: Nesting): string {
   let text = ""
   let i = 0
   let quote: Quote | undefined
   while (i < source.length) {
-    const { text: piece, next, quote: after } = expandStep(source, i, quote, context)
+    let bound: Step | undefined
+    if (nesting !== undefined && quote === undefined) {
+      bound = boundStep(source, i, nesting)
+    }
+    const { text: piece, next, quote: after } = bound ?? expandStep(source, i, quote, context)
     text += piece
     i = next
     quote = after
@@ -308,15 +240,28 @@ function recordAssignments(command: string, context: WordContext): void {
 }
 
 /**
- * The normalised text of a Bash command run in `cwd` under `environment`, which the screen judges. `PWD` is the
- * command's directory; every other value comes from the command's own assignments or the environment.
+ * The normalised texts of a Bash command run in `cwd` under `environment`, which the screen judges: one for each
+ * reading of its ANSI-C quotes, and one alone where the readings agree. `PWD` is the command's directory; every
+ * other value comes from the command's own assignments or the environment.
  */
-function shellNormalisedText(command: string, cwd: string, environment: ShellEnvironment): string {
+function shellNormalisedTexts(
+  command: string,
+  cwd: string,
+  environment: ShellEnvironment,
+): readonly string[] {
   const { HOME: home } = environment
-  const context: WordContext = { variables: new Map([["PWD", cwd]]), environment, home }
-  recordAssignments(command, context)
-  return normalisedText(command, context)
+  const texts = [false, true].map((legacyQuotes) => {
+    const context: WordContext = {
+      variables: new Map([["PWD", cwd]]),
+      environment,
+      home,
+      legacyQuotes,
+    }
+    recordAssignments(command, context)
+    return normalisedText(command, context, [])
+  })
+  return [...new Set(texts)]
 }
 
 export type { ShellEnvironment }
-export { shellNormalisedText }
+export { shellNormalisedTexts }

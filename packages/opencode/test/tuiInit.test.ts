@@ -75,7 +75,7 @@ const PLANS_PICKS = {
   "Confirm:": "Write them",
 }
 
-test("a bare init asks the wizard's questions as dialogs and sends the answers as the server command's flags", async () => {
+test("a bare init asks the wizard's questions as dialogs and sends the answers as the server command's flags, marked as a whole setup", async () => {
   const { context, sent, titles } = tui({ picks: PLANS_PICKS, typed: [] })
   await runInit(context, "")
   expect(titles[0]).toStartWith("Source:")
@@ -83,7 +83,7 @@ test("a bare init asks the wizard's questions as dialogs and sends the answers a
     {
       [SESSION_ID_FIELD]: "s1",
       name: INIT_COMMAND_TEXT.name,
-      text: '--source "plans" --delivery "local" --land-strategy "squash" --concurrency "1" --guide "no"',
+      text: '--source "plans" --delivery "local" --land-strategy "squash" --concurrency "1" --guide "no" --setup',
       delivery: "steer",
     },
   ])
@@ -155,5 +155,5 @@ test("a repository that is already set up is asked what to change, and answers k
   const { text } = sent[0] as { text: string }
   expect(text).toContain('--source "jira"')
   expect(text).toContain('--jql "project = ABC"')
-  expect(text).toEndWith("--skip-check")
+  expect(text).toEndWith("--setup --skip-check")
 })

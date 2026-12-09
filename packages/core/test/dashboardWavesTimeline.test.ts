@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { readFile } from "node:fs/promises"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
 import { displayWidth } from "../src/dashboardWaveLabels.ts"
 import { layoutTaskWaves, timelineView } from "../src/dashboardWaves.ts"
@@ -8,10 +7,8 @@ import { UNRESOLVED_REASONS } from "../src/dashboardWaveTypes.ts"
 import {
   COMPACT_WIDTH,
   chain,
-  LAYOUT_RESOLVER_PATTERN,
   rowDisplay,
   streamed,
-  TASK_FILTER_PATTERN,
   THREE_WAVE_THRESHOLD,
   task,
   timelinePartitionObservations,
@@ -61,19 +58,30 @@ describe("timelineView whole-plan geometry", () => {
 })
 
 describe("timelineView single layout call", () => {
-  test("uses one whole-plan layout call before partitioning", async () => {
-    const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
-    const signature =
-      "function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): TimelineView<T> {"
-    const DeclarationParts = 2
-    expect(source.split(signature)).toHaveLength(DeclarationParts)
-    const body = source.slice(source.indexOf(signature) + signature.length)
-    expect(body.match(/layoutTaskWaves\s*\(/gu)).toEqual(["layoutTaskWaves("])
-    expect(body.trimStart().startsWith("const view = layoutTaskWaves(tasks, width)")).toBe(true)
-    expect(body.indexOf("layoutTaskWaves(tasks, width)")).toBeLessThan(body.indexOf("new Map"))
-    expect(body).toContain("[...view.waves.flat(), ...view.unresolved]")
-    expect(body).not.toMatch(LAYOUT_RESOLVER_PATTERN)
-    expect(body).not.toMatch(TASK_FILTER_PATTERN)
+  test("partitions one whole-plan layout, so a dependency in another workstream keeps its wave", () => {
+    const inputs = [
+      streamed("root", "a"),
+      streamed("middle", "b", ["root"]),
+      streamed("leaf", "a", ["middle"]),
+    ]
+    const layout = layoutTaskWaves(inputs, WIDE_WIDTH)
+    const view = timelineView(inputs, WIDE_WIDTH)
+    // A layout of workstream a alone would leave leaf unresolved, its dependency missing.
+    const waves = view.groups.map((group) => group.rows.map((row) => [row.task.id, row.wave]))
+    expect(waves).toEqual([
+      [
+        ["root", 0],
+        ["leaf", 2],
+      ],
+      [["middle", 1]],
+    ])
+    const byTask = new Map(view.groups.flatMap((group) => group.rows).map((row) => [row.task, row]))
+    const whole = [...layout.waves.flat(), ...layout.unresolved]
+    expect(whole.map((row) => rowDisplay(byTask.get(row.task) ?? row))).toEqual(
+      whole.map(rowDisplay),
+    )
+    expect(byTask.size).toBe(inputs.length)
+    expect([view.mode, view.header]).toEqual([layout.mode, layout.header])
   })
 })
 

@@ -1,16 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { doublingBackoffMs } from "@makina/core/backoff.ts"
-import { BRIDGE_RETRY_BACKOFF_MS, type HostRequest } from "../src/bridgeProtocol.ts"
-import { REPLY_ATTEMPTS } from "../src/modAnswers.ts"
+import { noop } from "@makina/core/noop.ts"
+import {
+  BRIDGE_REPLY_CALL,
+  BRIDGE_RETRY_BACKOFF_MS,
+  type HostRequest,
+} from "../src/bridgeProtocol.ts"
+import { deliver, REPLY_ATTEMPTS } from "../src/modAnswers.ts"
 import { MOD_HANDLER } from "../src/modDelivery.ts"
 import { REFUSED_CAUSES } from "../src/modFacts.ts"
-import { EFFECT, NOTICE } from "./claudeMcpHarness.ts"
+import type { ModHookContext } from "../src/modTypes.js"
+import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
+import { BRIDGE_TEST_TOKEN, EFFECT, NOTICE } from "./claudeMcpHarness.ts"
 import {
   attachedProcess,
   attachHarness,
   resetAttachState,
   until,
 } from "./claudeModAttachHarness.ts"
+import { deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
 
 beforeEach(resetAttachState)
 afterEach(resetAttachState)
@@ -144,4 +152,48 @@ test("a closed queue's refusal leaves the request kept: pushed again it is answe
   ])
   expect(t.h.toasts).toEqual(["first"])
   expect(t.h.logs).toEqual([])
+})
+
+test("a request pushed again while it is being applied is applied once, and both deliveries answer its payload", async () => {
+  const h = deliveryHarness({
+    answer: (call) => {
+      if (call.name === BRIDGE_REPLY_CALL) {
+        return { ok: true, id: String(call.body.id), status: "acked" }
+      }
+    },
+  })
+  const held = Promise.withResolvers<{ readonly text: string }>()
+  const submits: string[] = []
+  const $ = {
+    ...h.$,
+    clock: {
+      after: (_ms: number, fn: () => void) => {
+        queueMicrotask(fn)
+        return { cancel: noop }
+      },
+    },
+    prompt: {
+      submit: ({ text }: { readonly text: string }) => {
+        submits.push(text)
+        return held.promise
+      },
+    },
+  } as unknown as ModHookContext
+  const target = {
+    access: { socket: ENGINE_TEST_ENDPOINT.socket, token: BRIDGE_TEST_TOKEN },
+    signal: LIVE_SIGNAL,
+  }
+  const report: HostRequest = { id: "boot-3", payload: { kind: "report", text: "done" } }
+  const deliveries = Promise.all([deliver($, target, report), deliver($, target, report)])
+  expect(await until(() => submits.length > 0)).toBe(true)
+  held.resolve({ text: "done" })
+  await deliveries
+  const answered = { id: report.id, payload: { handledBy: MOD_HANDLER, outcome: "submitted" } }
+  expect({
+    submits,
+    replies: h.calls.filter(({ tool }) => tool === BRIDGE_REPLY_CALL).map(({ args }) => args),
+  }).toEqual({
+    submits: ["done"],
+    replies: [answered, answered],
+  })
 })

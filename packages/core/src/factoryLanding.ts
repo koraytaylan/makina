@@ -189,20 +189,23 @@ function logCleanupFailure(
  * metadata and build output. Each step is attempted on its own and every
  * failure is logged, never thrown: the landing and its checkpoint are already
  * durable, so cleanup can only leave named leftovers, not fail the landing.
+ * `keepBranch` leaves the plan branch in place: a landing from a merged request
+ * asks for it when the branch holds commits the landing did not take.
  */
 async function cleanUpLandedPlan(
   deps: FactoryDeps,
   planBranch: string,
   integrationWorktree: string,
+  keepBranch = false,
 ): Promise<void> {
   const { root } = deps
   reportTaskStage(deps, INTEGRATION_CARD, "teardown")
   // Branch deletion and worktree metadata pruning must follow the removal in order.
-  const steps: CleanupStep[] = [
-    checkoutRemoval(root, integrationWorktree),
-    ["plan branch deletion", () => gitOk(root, ["branch", "-D", planBranch])],
-    ...afterCheckoutRemoval(root, integrationWorktree),
-  ]
+  const steps: CleanupStep[] = [checkoutRemoval(root, integrationWorktree)]
+  if (!keepBranch) {
+    steps.push(["plan branch deletion", () => gitOk(root, ["branch", "-D", planBranch])])
+  }
+  steps.push(...afterCheckoutRemoval(root, integrationWorktree))
   await runCleanupSteps(steps, logCleanupFailure(deps))
 }
 

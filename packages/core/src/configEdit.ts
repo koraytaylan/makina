@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
-import { parse } from "smol-toml"
 import { CONFIG_EDIT_KEYS } from "./commandText.ts"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, parseToml } from "./config.ts"
 import {
   ConfigEditError,
   type ConfigEditKey,
@@ -82,16 +81,21 @@ function applyConfigValues(text: string, values: unknown): string {
   return next
 }
 
-/** Parse TOML without the editor-owned keys, or undefined when the text is not valid TOML. */
-function unownedSettings(text: string): Record<string, unknown> | undefined {
+/** The settings of valid TOML without the editor-owned keys. */
+function unownedSettings(text: string): Record<string, unknown> {
+  const raw = parseToml(text)
+  for (const key of CONFIG_EDIT_KEYS) {
+    delete raw[key]
+  }
+  return raw
+}
+
+/** The settings of `text` without the editor-owned keys, or the refusal of text that is not valid TOML. */
+function readUnowned(text: string): Record<string, unknown> | Error {
   try {
-    const raw = parse(text) as Record<string, unknown>
-    for (const key of CONFIG_EDIT_KEYS) {
-      delete raw[key]
-    }
-    return raw
-  } catch {
-    return undefined
+    return unownedSettings(text)
+  } catch (error) {
+    return error as Error
   }
 }
 
@@ -99,21 +103,28 @@ function unownedSettings(text: string): Record<string, unknown> | undefined {
  * Apply values and validate the result fail-closed; returns the new text.
  * Besides validating the resulting configuration, the edit is refused when it
  * would change anything other than the editor-owned keys of valid TOML input.
- * @throws {ConfigEditError} When the input, the result, or its scope is invalid.
+ * An edit may repair an owned key the input cannot be read for; when the result
+ * still cannot be read, the refusal is the input's, naming the line a person wrote.
+ * @throws {Error} When neither the input nor the result is valid TOML: the input's line and column,
+ *   and nothing of its text.
+ * @throws {ConfigEditError} When the result or its scope is invalid.
  */
 function editedConfig(text: string, values: unknown): { text: string; config: FactoryConfig } {
+  const before = readUnowned(text)
   const next = applyConfigValues(text, values)
   let config: FactoryConfig
   try {
     config = parseFactoryConfig(next)
   } catch (error) {
+    if (before instanceof Error) {
+      throw before
+    }
     throw new ConfigEditError(
       `refusing to write settings that fail validation: ${errorMessage(error)}`,
       { cause: error },
     )
   }
-  const before = unownedSettings(text)
-  if (before !== undefined && !isDeepStrictEqual(before, unownedSettings(next))) {
+  if (!(before instanceof Error || isDeepStrictEqual(before, unownedSettings(next)))) {
     throw new ConfigEditError("refusing to write settings that change keys outside the editor")
   }
   return { text: next, config }

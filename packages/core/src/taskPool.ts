@@ -1,4 +1,3 @@
-import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -6,11 +5,8 @@ import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from ".
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import {
-  recordRetry,
-  restartRetriesOnLandedDependencies,
-  retryRefusal,
-} from "./taskRetryHistory.ts"
+import { leftCheckoutRetryRefusal } from "./taskCheckoutLeft.ts"
+import { restartRetriesOnLandedDependencies, retryRefusal } from "./taskRetryHistory.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import type { Plan, Task, TaskStatus } from "./types.ts"
@@ -87,6 +83,8 @@ async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Prom
  * claims afresh with fresh budgets, since its checkpoint stage is failed. A retry is refused once no
  * worker claims tasks or a stop is requested, as nothing would run it then; the worker that ran the
  * task is still claiming when the task joins the failed list, so a failure can always be retried.
+ * A failed task whose checkout the host left as found is not queued until that checkout is proven
+ * returned: its retry is answered with the refusal and the run stays as it was.
  */
 async function retryFailedTask(
   deps: FactoryDeps,
@@ -101,6 +99,13 @@ async function retryFailedTask(
   const task = runnableTasks(contract.plan).find((candidate) => candidate.id === taskId)
   if (task === undefined) {
     return "unknown-task"
+  }
+  if (pool.failed.includes(taskId)) {
+    const refused = await leftCheckoutRetryRefusal(deps, context.checkpoint, taskId)
+    if (refused !== undefined) {
+      deps.log(`task ${taskId}: retry not queued: ${refused}`)
+      return { refused }
+    }
   }
   if (pool.workers === 0) {
     return "not-live"
@@ -274,8 +279,8 @@ function taskOutcomeLabel(outcome: TaskOutcome): string {
 }
 
 /**
- * Grant or refuse the retry of a failed task, recording a granted one on the checkpoint. A retry
- * that gains a landed dependency restarts the task's retry history first.
+ * Grant or refuse the retry of a failed task; a granted one is recorded once the task is claimed
+ * (`claimTask`). A retry that gains a landed dependency restarts the task's retry history first.
  */
 async function retryGranted(
   { root, log }: FactoryDeps,
@@ -297,8 +302,6 @@ async function retryGranted(
     log(`task ${task.id}: ${refusal}`)
     return false
   }
-  recordRetry(stored)
-  await saveCheckpoint(root, checkpoint)
   return true
 }
 

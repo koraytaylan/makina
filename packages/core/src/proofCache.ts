@@ -52,8 +52,25 @@ function reusedProof(cached: GateResult): GateResult {
 }
 
 /**
- * The first cached proof among `keys`, in order. A hit becomes the most recently
- * used entry, so proofs reused on every sweep outlive proofs that were never read.
+ * Keep `result` in memory as the most recently used proof, evicting least recently used proofs only while the
+ * bound would otherwise be exceeded; replacing an existing key never evicts an unrelated proof.
+ */
+function rememberProof(key: string, result: GateResult): void {
+  const { cache } = verificationRegistry()
+  cache.delete(key)
+  while (cache.size >= MAX_CACHED_PROOFS) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) {
+      break
+    }
+    cache.delete(oldest)
+  }
+  cache.set(key, result)
+}
+
+/**
+ * The first cached proof among `keys`, in order, read from memory or else from the state home. A hit becomes
+ * the most recently used entry, so proofs reused on every sweep outlive proofs that were never read.
  */
 async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
   const { cache } = verificationRegistry()
@@ -68,8 +85,7 @@ async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
   if (!hit) {
     return undefined
   }
-  cache.delete(hit.key)
-  cache.set(hit.key, hit.cached)
+  rememberProof(hit.key, hit.cached)
   return hit.cached
 }
 
@@ -142,22 +158,9 @@ async function persistProof(key: string, result: GateResult): Promise<void> {
   )
 }
 
-/**
- * Cache a successful proof as the most recently used entry, evicting least recently
- * used proofs only while the bound would otherwise be exceeded; replacing an existing
- * key never evicts an unrelated proof. The proof is also persisted in the state home.
- */
+/** Cache a successful proof as the most recently used entry and persist it in the state home. */
 async function storeProof(key: string, result: GateResult): Promise<void> {
-  const { cache } = verificationRegistry()
-  cache.delete(key)
-  while (cache.size >= MAX_CACHED_PROOFS) {
-    const oldest = cache.keys().next().value
-    if (oldest === undefined) {
-      break
-    }
-    cache.delete(oldest)
-  }
-  cache.set(key, result)
+  rememberProof(key, result)
   // Persistence only lets a later process reuse the proof; it never decides this one.
   await persistProof(key, result).catch((error: unknown) =>
     appendDiagnostic(`proof persistence failed: ${errorMessage(error)}`),

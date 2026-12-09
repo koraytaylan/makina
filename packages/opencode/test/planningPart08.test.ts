@@ -158,7 +158,9 @@ test(
       // The command returns after admission; the verified report arrives when the approval settles.
       expect(
         wired.api.milestones.some((notice) =>
-          String(notice.text).includes("Makina plan approval started"),
+          String(notice.text).includes(
+            "Makina plan approval started for plans/math-tools; /makina-stop cancels it before anything more lands, and the report will arrive in this conversation when it settles.",
+          ),
         ),
       ).toBe(true)
       // The settled outcome is a non-resuming notice, not another model turn.

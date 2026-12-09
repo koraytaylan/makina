@@ -1,10 +1,10 @@
-import { cp, mkdir, readdir, realpath, rm } from "node:fs/promises"
+import { cp, mkdir, readdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLAN_SLUG_OFFSET, rewritePlanName } from "./authorPlanName.ts"
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { matchDraftNames } from "./drafts.ts"
-import { gitOk, WITHOUT_HOOKS } from "./git.ts"
+import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
@@ -84,13 +84,6 @@ async function assertNumberFree(root: string, publishAs: string): Promise<void> 
   )
 }
 
-/** Best-effort unstage of only the plan path, then removal of its directory. */
-async function discardPublication(root: string, rel: string, dest: string): Promise<void> {
-  // A failed commit leaves HEAD without the plan, so resetting the path restores its index entry.
-  await gitOk(root, ["reset", "-q", "--", rel]).catch(() => undefined)
-  await rm(dest, { recursive: true, force: true })
-}
-
 /**
  * Prove a legacy draft at its final path on a clean committed baseline, without publishing first.
  * @returns The baseline commit the proofs ran on and the plan tree they proved, which
@@ -118,12 +111,7 @@ async function verifyDraftPublication(
     }
     await gitOk(directory, ["add", "--", relPath])
     // Hooks are disabled, as for the checkout itself, so nothing rewrites the proved copy.
-    await gitOk(directory, [
-      ...WITHOUT_HOOKS,
-      "commit",
-      "-m",
-      `docs(plans): verify legacy ${publishAs}`,
-    ])
+    await gitOk(directory, ["commit", "-m", `docs(plans): verify legacy ${publishAs}`])
     const tree = await revParse(directory, `HEAD:${relPath}`)
     // Legacy drafts predate execution checks; only declared witnesses are run.
     await proveApprovalReadiness(directory, plan, log, {
@@ -230,7 +218,6 @@ export {
   assertCopiedDraftValid,
   assertNumberFree,
   copyDraft,
-  discardPublication,
   publicationName,
   selectDraft,
   verifyDraftPublication,

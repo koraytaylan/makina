@@ -9,10 +9,16 @@ import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
-import { initFlags, parseInitArguments, SKIP_CHECK_FLAG } from "@makina/core/initAnswers.ts"
+import {
+  initFlags,
+  parseInitArguments,
+  SETUP_FLAG,
+  SKIP_CHECK_FLAG,
+} from "@makina/core/initAnswers.ts"
 import { remoteForgeOf, type WizardChecks, wizardContext } from "@makina/core/initSettings.ts"
 import { runInitWizard } from "@makina/core/initWizard.ts"
 import type { InitAsk, InitWizardContext } from "@makina/core/initWizardAsk.ts"
+import { findSequentially } from "@makina/core/sequential.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { invokingLocation, showCancelledToast } from "./tuiCommand.ts"
 
@@ -57,17 +63,19 @@ async function askOne(
 function dialogAsk(context: TuiContext): InitAsk {
   return async (questions, signal) => {
     const answers: string[] = []
-    for (const question of questions) {
+    // Dialogs are shown one after another, as a person answers them; a dismissal ends the questions.
+    const ended = await findSequentially(questions, async (question) => {
       if (signal.aborted) {
-        return
+        return true
       }
-      // Dialogs are shown one after another, as a person answers them.
-      // biome-ignore lint/performance/noAwaitInLoops: each dialog replaces the one before it.
       const answer = await askOne(context, question)
       if (answer === undefined) {
-        return
+        return true
       }
       answers.push(answer)
+    })
+    if (ended) {
+      return
     }
     return answers
   }
@@ -82,14 +90,15 @@ async function repositoryContext(
   if (root === undefined) {
     return {}
   }
-  return wizardContext(root, await remoteForgeOf(root), undefined, checked)
+  return wizardContext(root, await remoteForgeOf(root), checked)
 }
 
 /**
  * Runs `/makina-init` from the TUI: flags the person already typed go to the server command as they
  * are, a bare command asks the wizard's questions first, with the settings the repository already has
- * as the defaults and the answers checked against their services. Answers saved after a failed check
- * go with the flag that says so. Dismissing any dialog changes nothing.
+ * as the defaults and the answers checked against their services. The answers go with the flag that
+ * says they are a whole setup, and, when saved after a failed check, the flag that says so. Dismissing
+ * any dialog changes nothing.
  */
 async function runInit(context: TuiContext, input: string | undefined): Promise<void> {
   const typed = (input ?? "").trim()
@@ -119,7 +128,10 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
     if (checked.last?.ok === false) {
       skipCheck = `--${SKIP_CHECK_FLAG}`
     }
-    text = [parsed.folder, initFlags(answers), skipCheck].filter((part) => part !== "").join(" ")
+    // The wizard's answers are whole, so the server writes them as they are rather than over the settings.
+    text = [parsed.folder, initFlags(answers), `--${SETUP_FLAG}`, skipCheck]
+      .filter((part) => part !== "")
+      .join(" ")
   }
   try {
     await context.client.session.command({

@@ -10,12 +10,18 @@ import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
-import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { listIntakeRecords } from "./intakeRecord.ts"
-import { nextTarget, runModeTarget, settleStopping, targetNotice } from "./modeRuns.ts"
+import {
+  nextTarget,
+  plansLeftForPerson,
+  runModeTarget,
+  settleStopping,
+  targetNotice,
+} from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
@@ -37,6 +43,11 @@ function requestSubject(slug: string): string {
 /** The subject of what the watch last said about the feedback round of `slug` it does not start. */
 function roundSubject(slug: string): string {
   return `round ${slug}`
+}
+
+/** The subject of what the watch last said about the plan `slug` it leaves for a person. */
+function leftSubject(slug: string): string {
+  return `left ${slug}`
 }
 
 /** The state of a delivery record as a run that answers its request changes it. */
@@ -61,9 +72,13 @@ async function named<T>(what: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The plans in review, oldest plan first. */
-async function plansInReview(root: string): Promise<PlanInReview[]> {
-  const plans = await named("read the plans", () => loadDashboardPlans(root))
+/** The plans as the dashboard reads them now. */
+function readPlans(root: string): Promise<DashboardPlan[]> {
+  return named("read the plans", () => loadDashboardPlans(root))
+}
+
+/** The plans in review among `plans`, oldest plan first. */
+function inReview(plans: readonly DashboardPlan[]): PlanInReview[] {
   return plans
     .filter((plan) => plan.execution === RUN_STATE_LABELS.review)
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
@@ -81,22 +96,29 @@ async function plansInReview(root: string): Promise<PlanInReview[]> {
  * attempt of the plan: a run that leaves the plan stopped or failed leaves it for a person, and the
  * watch never resumes it. The plan's request is still looked at on every pass while it is in review,
  * but a run that left the delivery record as it was (a person stopped it, or it was refused) is not
- * started a second time: the watch then asks for the look alone, until the record changes.
+ * started a second time: the watch then asks for the look alone, until the record changes. A run
+ * scoped to one item asks for the look alone of every plan outside `own`, its item's plans: a
+ * merged or closed request still settles, and no feedback round is started for another's plan.
  */
-async function lookAtRequest(watch: WatchSession, plan: PlanInReview): Promise<void> {
+async function lookAtRequest(
+  watch: WatchSession,
+  plan: PlanInReview,
+  own: ReadonlySet<string> | undefined,
+): Promise<void> {
   if (watch.control.signal.aborted) {
     return
   }
   const { slug } = plan
   watch.activity.now = `looking at the request of ${slug}`
-  const lookOnly = watch.rounds.get(slug) === plan.state
-  if (lookOnly) {
+  const unanswered = watch.rounds.get(slug) === plan.state
+  if (unanswered) {
     await sayOnce(
       watch,
       roundSubject(slug),
       `${watch.name}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
     )
   }
+  const lookOnly = unanswered || (own !== undefined && !own.has(slug))
   let text: string
   try {
     const start = await watch.ports.start(slug, watch.mode.stop, lookOnly)
@@ -119,14 +141,30 @@ async function lookAtRequest(watch: WatchSession, plan: PlanInReview): Promise<v
   await sayOnce(watch, requestSubject(slug), text)
 }
 
-/** Follow every request in review, oldest plan first, and answer the plans still in review after it. */
-async function followRequests(watch: WatchSession): Promise<PlanInReview[]> {
-  const reviews = await plansInReview(watch.root)
+/**
+ * Follow every request in review, oldest plan first, and answer the plans still in review after it.
+ * A plan whose look left its run stopped (its request was closed without a merge) counts as
+ * attempted, as a plan whose look started a run does. What keeps this watch and every later one
+ * from resuming it into a second delivery is not that memory but its delivery record, which says
+ * the request was closed ({@link sayLeftPlans}).
+ */
+async function followRequests(
+  watch: WatchSession,
+  own: ReadonlySet<string> | undefined,
+): Promise<PlanInReview[]> {
+  const reviews = inReview(await readPlans(watch.root))
   if (reviews.length === 0) {
     return []
   }
-  await forEachSequentially(reviews, (plan) => lookAtRequest(watch, plan))
-  return plansInReview(watch.root)
+  await forEachSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
+  const plans = await readPlans(watch.root)
+  const looked = new Set(reviews.map((plan) => plan.slug))
+  for (const plan of plans) {
+    if (looked.has(plan.slug) && plan.execution === RUN_STATE_LABELS.stopped) {
+      watch.attempted.add(plan.slug)
+    }
+  }
+  return inReview(plans)
 }
 
 /** The wait of a watch whose delivered request holds the one place in flight. */
@@ -178,15 +216,36 @@ async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | und
 }
 
 /**
- * Run the next plan the watch has not attempted, among those the settings' plan filter selects; a
- * plan is attempted once per watch. A plan whose start another plan in flight would refuse (with
- * request delivery, a run live here or in another process) is not attempted: the watch waits and
- * looks again, so the refusal never spends the plan's one attempt.
+ * Say why each plan the watch would run is left for a person, once per plan while the reason does
+ * not change: a plan whose delivered request was closed without a merge is never resumed by the
+ * watch, however often it starts anew, since the saved run itself says so.
  */
-async function runNextPlan(watch: WatchSession): Promise<PassStep | undefined> {
-  const only = await named("read the item's plans", () => itemPlans(watch))
+async function sayLeftPlans(
+  watch: WatchSession,
+  own: ReadonlySet<string> | undefined,
+): Promise<void> {
+  const left = await named("read the plans", () =>
+    plansLeftForPerson(watch.root, watch.config.planFilter, own),
+  )
+  await forEachSequentially(left, (plan) =>
+    sayOnce(watch, leftSubject(plan.slug), `${watch.name}: ${plan.reason}.`),
+  )
+}
+
+/**
+ * Run the next plan the watch has not attempted, among those the settings' plan filter selects and,
+ * for a run scoped to one item, among `own`, its item's plans; a plan is attempted once per watch.
+ * A plan whose start another plan in flight would refuse (with request delivery, a run live here or
+ * in another process) is not attempted: the watch waits and looks again, so the refusal never
+ * spends the plan's one attempt.
+ */
+async function runNextPlan(
+  watch: WatchSession,
+  own: ReadonlySet<string> | undefined,
+): Promise<PassStep | undefined> {
+  await sayLeftPlans(watch, own)
   const target = await named("read the plans", () =>
-    nextTarget(watch.root, watch.attempted, watch.config.planFilter, only),
+    nextTarget(watch.root, watch.attempted, watch.config.planFilter, own),
   )
   if (target === undefined) {
     return undefined
@@ -228,15 +287,15 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   if (control.signal.aborted) {
     return NEXT_PASS
   }
-  const inReview = await followRequests(watch)
+  const own = await named("read the item's plans", () => itemPlans(watch))
+  const [held] = await followRequests(watch, own)
   if (control.signal.aborted) {
     return NEXT_PASS
   }
-  const [held] = inReview
   if (watch.config.delivery !== undefined && held !== undefined) {
     return { kind: "wait", reason: reviewWait(held) }
   }
-  return (await runNextPlan(watch)) ?? intakePass(watch)
+  return (await runNextPlan(watch, own)) ?? intakePass(watch)
 }
 
 /** One pass's step; a step that failed is a wait that names its cause, never the end of the watch. */

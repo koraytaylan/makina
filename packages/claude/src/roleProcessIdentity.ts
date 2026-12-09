@@ -23,8 +23,9 @@ const DIGITS = /^\d+$/u
 const PROC_GONE_CODE = "ESRCH"
 
 /**
- * Identity of a process: its start time and its full command line, which is empty for a zombie. Linux separates
- * the command line's arguments with NUL, macOS with spaces, so a reader only ever looks for a word inside it.
+ * Identity of a process: its start time and its full command line, which is empty for a zombie and, on macOS,
+ * for a process whose arguments `ps` could not read. Linux separates the command line's arguments with NUL,
+ * macOS with spaces, so a reader only ever looks for a word inside it.
  */
 interface ProcessIdentity {
   readonly startTime: string
@@ -111,7 +112,9 @@ function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
     return psIdentity(pid)
   }
   return Promise.reject(
-    new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid")),
+    new Error(
+      asRefusal("role process identity needs Linux /proc or macOS ps to verify a recorded pid"),
+    ),
   )
 }
 

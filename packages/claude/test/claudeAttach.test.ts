@@ -125,12 +125,14 @@ test("the attach process reads its credential from its input, writes the attache
   const reader = child.stdout.getReader()
   const decoder = new TextDecoder()
   let text = ""
-  const twoLines = async (): Promise<boolean> => {
+  const readTwoLines = async (): Promise<void> => {
     const piece = await reader.read()
     text = `${text}${decoder.decode(piece.value, { stream: true })}`
-    return piece.done || text.split("\n").length > 2
+    if (!piece.done && text.split("\n").length <= 2) {
+      await readTwoLines()
+    }
   }
-  expect(await pollUntil(twoLines, WAIT)).toBe(true)
+  await within(readTwoLines(), "the attach process's first two lines")
   const [first, second] = text.split("\n")
   expect(first).toBe(ATTACHED_LINE)
   expect(JSON.parse(second ?? "")).toEqual({ id: ids[0], payload: notice("through the process") })

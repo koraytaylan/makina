@@ -7,22 +7,19 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { SpawnOptions } from "./sessions.ts"
 
 /**
- * Per-call bound on fresh-session replacements inside one sequential scope: an
- * integration fixer batch, a plan-amendment architect or an integration review
- * scope. The counter is local to that call, resets on every call and resume and
- * is never checkpointed; it sits inside the integration `sessionRecoveries`
- * budget ({@link MAX_ROLE_SESSION_RECOVERIES}), which bounds how many
- * consecutive times a lost session may restart the whole integration step
- * within one invocation. Fixer
- * and amendment scopes restart locally on a lost or silent session; a review
- * scope restarts locally only on no reply, and a lost review session falls
- * through to that round-level recovery.
+ * Per-call bound on fresh-session replacements inside one sequential scope: a
+ * correction architect, a correction reviewer or a plan-amendment architect.
+ * The counter is local to that call, resets on every call and resume and is
+ * never checkpointed. Each is replaced after a session failure a fresh session
+ * recovers from (a session lost, silent, cut off from its provider or refused
+ * for want of credit); a correction reviewer also after a reply that is no
+ * verdict.
  */
 const MAX_SCOPE_SESSION_RESTARTS = 3
 
 /**
- * One integration-architect scope (a review scope, a fixer batch or a plan
- * amendment) and what each caller owns: the cancelling `signal`, the session
+ * One integration-architect scope (a reviewed correction's architect or a plan
+ * amendment's) and what each caller owns: the cancelling `signal`, the session
  * `title`, checkout `directory`, `permissions` and pinned `model`, the `turn`
  * prompted in each fresh session, the `onSuccess` judgment of a finished turn,
  * which failures are `restartable`, the `restartLog` line, an optional

@@ -180,7 +180,6 @@ function forgetRunPanelClosedInSession(context: TuiContext, sessionId: string): 
 
 export {
   forgetRunPanelClosedInSession,
-  openRunPanel,
   openRunPanelForLiveRun,
   RUN_PANEL_NAME,
   restoreRunPanel,

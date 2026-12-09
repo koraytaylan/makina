@@ -4,25 +4,31 @@ import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import {
   HOOK_TARGETS,
   INTEGRATION_WORKTREE_PATH,
+  isTaskLandingMerge,
   MAX_MERGE_ATTEMPTS,
   MERGES_BEFORE_INTERRUPTION,
   PLAN_SLUG,
   simulateLandingConflicts,
 } from "./factoryE2eConflictHelpers.ts"
-import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import {
+  FACTORY_TEST_TIMEOUT_MS,
+  mergeModule,
+  registerFactoryE2eHooks,
+} from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
 test(
-  "repeated landing conflicts exhaust the persisted merge budget and fail closed, and a resumed landing spends only the budget left before its interruption",
+  "repeated landing conflicts exhaust the persisted merge budget and fail closed, a landing a stop ended spends none of it, and a resumed landing spends only the budget left before its interruption",
   async () => {
     const h = await harness("merge-budget-resume", "true", {
       develop: DEVELOP,
@@ -30,7 +36,7 @@ test(
     })
     const landing = await simulateLandingConflicts(h.root, {
       onPlanMerge: async (count) => {
-        if (count !== MERGES_BEFORE_INTERRUPTION) {
+        if (count !== MERGES_BEFORE_INTERRUPTION + 1) {
           return
         }
         // No role session is live during a landing, so the stop has nothing to interrupt; the marker it
@@ -43,12 +49,14 @@ test(
       expect(await h.run()).toStartWith("stopped safely:")
       const stopped = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
       expect(stopped?.stage).toBe("land")
+      // The landings that conflicted are spent; the one the stop ended was not judged.
       expect(stopped?.mergeAttempts).toBe(MERGES_BEFORE_INTERRUPTION)
       expect(await h.run()).toContain("landing exhausted its merge budget")
     } finally {
       landing.restore()
     }
-    expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS)
+    // Every judged landing, and the one the stop ended.
+    expect(landing.merges()).toBe(MAX_MERGE_ATTEMPTS + 1)
     const task = (await loadCheckpoint(h.root, PLAN_SLUG))?.tasks["add-math-functions"]
     expect(task?.stage).toBe("failed")
     expect(task?.mergeAttempts).toBe(MAX_MERGE_ATTEMPTS)
@@ -90,23 +98,35 @@ test("a replay merge Git refuses without conflicts fails closed instead of spawn
   expect(task?.failureReason).toStartWith("task replay failed")
 })
 
-test("a landing merge a hook refuses to commit leaves no merge state in the plan checkout", async () => {
-  const h = await harness("landing-hook-refused", "true", {
+test("a landing merge Git cannot commit leaves no merge state in the plan checkout", async () => {
+  const h = await harness("landing-commit-refused", "true", {
     develop: DEVELOP,
     review: ACCEPT,
   })
-  // A repository-local hooks directory whose pre-merge-commit hook rejects every merge commit.
-  const hooks = join(h.root, ".git", "makina-test-hooks")
-  await mkdir(hooks, { recursive: true })
-  await writeFile(
-    join(hooks, "pre-merge-commit"),
-    "#!/bin/sh\necho 'merge commits are refused' >&2\nexit 1\n",
-    { mode: 0o755 },
+  // A signing program that fails, for the task's landing alone: Git stages the merge and records
+  // MERGE_HEAD, then cannot write the merge commit.
+  const real = mergeModule.mergeBranch
+  const merge = spyOn(mergeModule, "mergeBranch").mockImplementation(
+    async (cwd, branch, message) => {
+      if (!isTaskLandingMerge(message)) {
+        return real(cwd, branch, message)
+      }
+      await gitOk(h.root, ["config", "gpg.program", "false"])
+      await gitOk(h.root, ["config", "commit.gpgsign", "true"])
+      try {
+        return await real(cwd, branch, message)
+      } finally {
+        await gitOk(h.root, ["config", "commit.gpgsign", "false"])
+      }
+    },
   )
-  await gitOk(h.root, ["config", "core.hooksPath", hooks])
-  const report = await h.run()
+  let report: string
+  try {
+    report = await h.run()
+  } finally {
+    merge.mockRestore()
+  }
   expect(report).toContain("task landing failed")
-  expect(report).toContain("merge commits are refused")
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   expect((await sh(integration, "git rev-parse -q --verify MERGE_HEAD")).code).not.toBe(0)
   expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
@@ -120,19 +140,22 @@ test.each([
   { strategy: "merge" as const, checkout: "base" as const },
   { strategy: "squash" as const, checkout: "task" as const },
   { strategy: "squash" as const, checkout: "completion" as const },
+  { strategy: "squash" as const, checkout: "task landing" as const },
+  { strategy: "squash" as const, checkout: "landing record" as const },
 ])(
-  "a rewriting hook on the $checkout commit cannot change the verified tree a $strategy landing seals",
+  "a rewriting hook never runs on the $checkout commit, so a $strategy landing seals the verified tree",
   async ({ strategy, checkout }) => {
-    const h = await harness(`rewriting-${checkout}-hook-${strategy}`, "true", {
+    const h = await harness(`rewriting-${checkout.replace(" ", "-")}-hook-${strategy}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
     })
     h.config.landStrategy = strategy
-    // A formatter-style hook that rewrites an implementation file and stages it into the one
-    // host commit it targets, after the host proved that commit's tree.
+    // A formatter-style hook that records its run, and rewrites an implementation file and stages
+    // it into the one host commit it targets, after the host proved that commit's tree.
     const hooks = join(h.root, ".git", "makina-test-hooks")
+    const ran = join(hooks, "ran")
     await mkdir(hooks, { recursive: true })
-    const rewrite = `#!/bin/sh\nif ${HOOK_TARGETS[checkout](h.root)}; then\n  echo hooked >> src/mathmod.ts\n  git add src/mathmod.ts\nfi\n`
+    const rewrite = `#!/bin/sh\necho "$0" >> '${ran}'\nif ${HOOK_TARGETS[checkout](h.root)}; then\n  echo hooked >> src/mathmod.ts\n  git add src/mathmod.ts\nfi\n`
     await Promise.all(
       ["pre-commit", "pre-merge-commit"].map((hook) =>
         writeFile(join(hooks, hook), rewrite, { mode: 0o755 }),
@@ -142,6 +165,7 @@ test.each([
     const report = await h.run()
     expect(report).toStartWith("completed:")
     expect(await readFile(join(h.root, "src/mathmod.ts"), "utf8")).not.toContain("hooked")
+    expect(await pathPresent(ran)).toBe(false)
     expect(await gitOk(h.root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
     expect(await loadCheckpoint(h.root, PLAN_SLUG)).toMatchObject({ phase: "landed" })
   },

@@ -22,6 +22,7 @@ function registerMakinaDashboard(context: TuiContext): () => void {
         <DashboardPanel
           sessionID={panel.sessionID}
           panelWidth={panel.width}
+          focused={panel.focused}
           onClose={() => {
             panel.close()
             if (context.ui.tabs.enabled()) {

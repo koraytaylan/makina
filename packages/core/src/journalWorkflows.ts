@@ -70,4 +70,4 @@ function journaledWorkflows(journal: Journal, direct: DirectWorkflows): DirectWo
   }
 }
 
-export { journaledCall, journaledCommands, journaledTools, journaledWorkflows }
+export { journaledCommands, journaledTools, journaledWorkflows }

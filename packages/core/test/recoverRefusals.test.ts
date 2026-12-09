@@ -173,15 +173,15 @@ test.each(OWNERSHIP_REFUSALS)(
 
 test("a checkout changed between admission and its rewrite stops recovery before it is moved", async () => {
   const h = await fixture()
-  // A real repository hook is the seam: advancing the integration checkout runs post-merge,
-  // which edits the pending task checkout after recovery admitted it clean.
-  const hooks = join(slugDir(h.root, SLUG), "hooks")
-  await mkdir(hooks, { recursive: true })
-  const hook = join(hooks, "post-merge")
+  // A real smudge filter is the seam: advancing the integration checkout writes the recovered
+  // files through it, and it edits the pending task checkout after recovery admitted it clean.
+  const filter = join(slugDir(h.root, SLUG), "smudge")
   const target = JSON.stringify(join(h.taskPath, "user.txt"))
-  await writeFile(hook, `#!/bin/sh\nprintf 'edited during recovery\\n' > ${target}\n`)
-  await chmod(hook, EXECUTABLE_MODE)
-  await gitOk(h.root, ["config", "core.hooksPath", hooks])
+  await writeFile(filter, `#!/bin/sh\nprintf 'edited during recovery\\n' > ${target}\ncat\n`)
+  await chmod(filter, EXECUTABLE_MODE)
+  await gitOk(h.root, ["config", "filter.seam.smudge", filter])
+  await mkdir(join(h.root, ".git", "info"), { recursive: true })
+  await writeFile(join(h.root, ".git", "info", "attributes"), "* filter=seam\n")
   const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
   const taskHead = await revParse(h.taskPath, "HEAD")
   await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(

@@ -18,9 +18,11 @@ import {
   selfRepairInstructions,
 } from "../src/selfRepair.ts"
 import { mapSequentially } from "../src/sequential.ts"
+import { SessionContentFilterError } from "../src/sessionContentFilterError.ts"
 import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
 import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
 import { SessionTransportError } from "../src/sessionTransportError.ts"
+import { SessionTruncatedError } from "../src/sessionTruncatedError.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 
 const PLAN = "docs/plans/0001-result"
@@ -122,6 +124,32 @@ test("an aborted signal ends the loop without another repair", async () => {
   }
   expect(await repairUntilResumed(loop.options)).toBeUndefined()
   expect(loop.requests).toHaveLength(1)
+})
+
+test("a stop during the repair that would spend the budget ends the loop as a stop and spends nothing", async () => {
+  const controller = new AbortController()
+  const budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, remaining: 1 }
+  const loop = scripted({ repairs: [], admissions: [], signal: controller.signal })
+  loop.options.budget = budget
+  loop.options.repair = (instructions) => {
+    loop.requests.push(instructions)
+    controller.abort(new Error("stop requested"))
+    return Promise.reject(new Error("repair cancelled"))
+  }
+  expect(await repairUntilResumed(loop.options)).toBeUndefined()
+  expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS - 1)
+  expect(loop.requests).toHaveLength(1)
+})
+
+test("a stop while the last repair's run is admitted ends the loop as a stop, not as a spent budget", async () => {
+  const controller = new AbortController()
+  const loop = scripted({ repairs: ["repaired"], admissions: [], signal: controller.signal })
+  loop.options.budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, remaining: 1 }
+  loop.options.resume = () => {
+    controller.abort(new Error("plugin unloaded"))
+    return Promise.resolve({ refused: "the repaired run was cancelled before admission" })
+  }
+  expect(await repairUntilResumed(loop.options)).toBeUndefined()
 })
 
 test("a stop after an accepted repair does not admit the run", async () => {
@@ -391,6 +419,19 @@ test("only delivery failures of a role turn, wrapped or not, are role delivery f
   expect(isRoleDeliveryFailure(new SessionInterruptedError("stopped"))).toBe(false)
   expect(isRoleDeliveryFailure(new Error("task(s) a did not complete"))).toBe(false)
   expect(isRoleDeliveryFailure("session turn exceeded")).toBe(false)
+})
+
+test("a reply cut at the token limit or blocked by the content filter is no delivery failure, wrapped or not, and is never resumed directly", () => {
+  for (const outcome of [
+    new SessionTruncatedError("assistant reply ended with finish=length"),
+    new SessionContentFilterError("provider.content-filter: blocked"),
+  ]) {
+    expect(isRoleDeliveryFailure(outcome)).toBe(false)
+    expect(isRoleDeliveryFailure(new Error("the repair did not close", { cause: outcome }))).toBe(
+      false,
+    )
+    expect(resumesDirectly(outcome, false)).toBe(false)
+  }
 })
 
 test("a delivery failure right after a direct resume is repaired, not resumed again", () => {

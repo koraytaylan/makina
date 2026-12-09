@@ -1,3 +1,4 @@
+import { hostConfigurationTouch } from "./hostConfigurationPaths.ts"
 import { orderedSteps, proseText } from "./planArchitecture.ts"
 import { isWholeRepositoryClaim } from "./planTaskGraph.ts"
 import { isExactFileTouch } from "./touchClaims.ts"
@@ -24,6 +25,11 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
     issues.push(
       `task '${task.id}' has ${numberedSteps} numbered steps — more than ${MAX_TASK_STEPS} is too coarse; split it`,
     )
+  }
+  // No role changes host configuration, so a pending task of either kind that touches it names work
+  // nobody can do; a landed task is judged by nothing, and loading an approved plan says nothing.
+  if (authoring && task.status !== "done") {
+    issues.push(...hostConfigurationTouchIssues([task]))
   }
   if (task.kind === "chore") {
     return issues
@@ -52,6 +58,26 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
     )
   }
   return issues
+}
+
+/**
+ * One issue for each touch of a task not yet done that names host configuration (`hostConfigurationPaths.ts`):
+ * no factory role changes it, so the work is a person's.
+ */
+function hostConfigurationTouchIssues(tasks: readonly Task[]): string[] {
+  return tasks
+    .filter((task) => task.status !== "done")
+    .flatMap((task) =>
+      task.touches.flatMap((touch) => {
+        const name = hostConfigurationTouch(touch)
+        if (name === undefined) {
+          return []
+        }
+        return [
+          `task '${task.id}' touch '${touch}' is host configuration (${name}): OpenCode or Claude Code loads settings, programs or code from it, so no factory role changes it; a person makes that change`,
+        ]
+      }),
+    )
 }
 
 /**
@@ -85,9 +111,9 @@ function juniorTaskIssues(tasks: readonly Task[]): string[] {
 }
 
 export {
+  hostConfigurationTouchIssues,
   juniorTaskIssues,
   MAX_TASK_BODY_CHARACTERS,
   MAX_TASK_TOUCHES,
-  PACKAGE_PROOF_PATTERN,
   validateTaskGrain,
 }

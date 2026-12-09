@@ -2,9 +2,13 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { excerpt } from "../src/excerpt.ts"
 import { gitOk } from "../src/git.ts"
 import { intakeStep } from "../src/intake.ts"
+import { type IntakeContext, noticeOnce } from "../src/intakeContext.ts"
 import { readIntakeRecord } from "../src/intakeRecord.ts"
+import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "../src/intakeRecordShape.ts"
+import { awaitingNotice, itemDigest, postableText } from "../src/intakeText.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
@@ -113,6 +117,37 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+test("a refusal too long for a record to keep is bounded, saved and noticed once", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const harness = await intakeHarness(github)
+    const context: IntakeContext = { ...harness.inputs, kind: "github", automatic: true }
+    const ready: IntakeRecord = {
+      source: "github",
+      key: String(issue),
+      url: `${github.url}/acme/widgets/issues/${issue}`,
+      title: "Add math",
+      digest: itemDigest({ title: "Add math", body: "Add it." }),
+      state: "ready",
+      attempts: 1,
+      branch: "plans/math-tools",
+    }
+    const cause = `invalid plan 0001-math-tools: ${"x".repeat(MAX_INTAKE_CAUSE_CHARACTERS)}`
+    const notice = awaitingNotice(
+      `GitHub item ${issue} "Add math"`,
+      "plans/math-tools",
+      postableText(harness.root, cause),
+    )
+    expect(notice.length).toBeGreaterThan(MAX_INTAKE_CAUSE_CHARACTERS)
+    const noticed = await noticeOnce(context, ready, notice)
+    expect(noticed.noticed).toBe(excerpt(notice, MAX_INTAKE_CAUSE_CHARACTERS))
+    expect(noticed.noticed).toEndWith("Approve it with /makina-approve plans/math-tools.")
+    expect(await readIntakeRecord(harness.root, "github", String(issue))).toEqual(noticed)
+    expect(await noticeOnce(context, noticed, notice)).toBe(noticed)
+    expect(harness.notices).toEqual([excerpt(notice, MAX_INTAKE_CAUSE_CHARACTERS)])
+  })
+})
 
 test(
   "a ready item whose planning branch is gone without an approval is blocked, saying so",

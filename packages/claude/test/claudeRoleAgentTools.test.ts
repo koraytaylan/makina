@@ -1,17 +1,34 @@
 import { expect, test } from "bun:test"
-import { bareToolName, MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
+import { MOD_PLUGIN_NAME } from "@makina/claude-guard/hooks/guardSupport.ts"
+import { bareToolName, MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
+import { BRIDGE_HELLO_TOOL } from "../src/bridgeProtocol.ts"
+import { mcpToolName, pluginMcpServerName } from "../src/mcpToolNames.ts"
 import { roleAgentTools } from "../src/roleAgentTools.ts"
 import { actionOfTool } from "../src/roleRules.ts"
 
-const PLUGIN_TOOL_PREFIX = "mcp__plugin_makina_makina__"
-const AGENT_VERIFY_TOOL = `${PLUGIN_TOOL_PREFIX}${bareToolName(MAKINA_PERMISSIONS.verify)}`
+/** The server a role agent reaches makina's tools on: the mod plugin's own. */
+const PLUGIN_SERVER = pluginMcpServerName(MOD_PLUGIN_NAME, MAKINA_MCP_SERVER)
+const AGENT_VERIFY_TOOL = mcpToolName(PLUGIN_SERVER, bareToolName(MAKINA_PERMISSIONS.verify))
+const AGENT_VALIDATE_TOOL = mcpToolName(
+  PLUGIN_SERVER,
+  bareToolName(MAKINA_PERMISSIONS.validatePlan),
+)
 
 test("a role agent's tools are a role process's, on the mod's server, with no way to start an agent", () => {
   const { allowed, disallowed } = roleAgentTools(readOnlyArchitectRules())
-  expect(allowed).toEqual(expect.arrayContaining(["Bash", "Read", AGENT_VERIFY_TOOL]))
-  expect(allowed.filter((tool) => tool.startsWith("mcp__makina__"))).toEqual([])
+  expect(allowed).toEqual([
+    "ToolSearch",
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "WebFetch",
+    "WebSearch",
+    AGENT_VERIFY_TOOL,
+    AGENT_VALIDATE_TOOL,
+  ])
   expect(disallowed).toEqual(expect.arrayContaining(["Agent", "Task"]))
   expect(allowed.filter((tool) => disallowed.includes(tool))).toEqual([])
 })
@@ -28,5 +45,5 @@ test("a rule that allows everything still gives a role agent no way to start an 
 })
 
 test("the mod's bridge tools are no tool of any role", () => {
-  expect(actionOfTool(`${PLUGIN_TOOL_PREFIX}host_poll`)).toBeUndefined()
+  expect(actionOfTool(mcpToolName(PLUGIN_SERVER, BRIDGE_HELLO_TOOL))).toBeUndefined()
 })

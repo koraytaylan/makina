@@ -42,6 +42,21 @@ async function mountFooter(harness: ReturnType<typeof footerHarness>): Promise<T
   return setup
 }
 
+/** Whether the first poll was made and its result drawn, so an assertion of absence follows a poll that landed. */
+async function firstPollDrawn(
+  harness: ReturnType<typeof footerHarness>,
+  renderer: TestRendererSetup,
+): Promise<boolean> {
+  const polled = await pollUntil(() => harness.load.mock.calls.length > 0, FOCUS_POLL)
+  return (
+    polled &&
+    (await pollUntil(async () => {
+      await renderer.renderOnce()
+      return renderer.captureCharFrame().includes("3/8")
+    }, FOCUS_POLL))
+  )
+}
+
 /** Run one more poll and render its result. */
 async function pollAgain(harness: ReturnType<typeof footerHarness>): Promise<void> {
   harness.tick()
@@ -80,14 +95,14 @@ test("a run seen at rest is forgotten, so the next run of the plan opens the pan
 test("a run that is not live never opens the panel", async () => {
   const harness = footerHarness()
   harness.load.mockResolvedValue({ ...INITIAL_PROGRESS, phase: "failed" })
-  await mountFooter(harness)
+  expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
   expect(harness.panel.opens).toEqual([])
 })
 
 test("the dashboard panel being open is never replaced by the run panel", async () => {
   const harness = footerHarness()
   harness.panel.active = { name: "makina-dashboard" }
-  await mountFooter(harness)
+  expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
   expect(harness.panel.opens).toEqual([])
   expect(harness.panel.active).toEqual({ name: "makina-dashboard" })
 })
@@ -178,9 +193,12 @@ test("the host closing the panel as it leaves the session does not stop it openi
 
 test("a footer that stays mounted reopens the panel on every return from a subagent", async () => {
   const harness = footerHarness()
-  harness.load.mockImplementation(async (_root, sessionId) =>
-    sessionId === FOOTER_SESSION ? INITIAL_PROGRESS : undefined,
-  )
+  harness.load.mockImplementation((_root, sessionId) => {
+    if (sessionId === FOOTER_SESSION) {
+      return Promise.resolve(INITIAL_PROGRESS)
+    }
+    return Promise.resolve(undefined)
+  })
   const [shown, setShown] = createSignal(FOOTER_SESSION)
   setup = await testRender(
     () => <FactoryProgress context={harness.context} sessionId={shown()} />,

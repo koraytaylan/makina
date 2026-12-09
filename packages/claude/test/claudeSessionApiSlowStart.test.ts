@@ -19,16 +19,19 @@ import {
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
 import {
+  exitedRole,
   POLL,
-  restartingRole,
   slowRole,
   WINDOW_MS,
   windowedRole,
 } from "./claudeSessionApiSlowStartHarness.ts"
 
 const scratch = scratchDirectories("claude-session-slow-start-")
-/** How long an admission inside the window may take here, far below any gated start. */
-const ADMISSION_BOUND_MS = 1000
+/**
+ * How long the admission may take here: the gated restart opens only after it returns, so an admission that waited
+ * for the restart would never return, and the bound stays below the test's own limit so it names that failure.
+ */
+const ADMISSION_BOUND_MS = 3000
 /** How many admission windows a failure waits, so it lands after the admission returned. */
 const WINDOWS_PAST_ADMISSION = 3
 
@@ -105,13 +108,14 @@ test("removing a role whose start is slow cancels the start and forgets the role
 })
 
 test("a prompt after an idle exit is admitted inside the window while a slow restart runs, and its wait covers the restart", async () => {
-  const started = Date.now()
-  const { h, api, sessionId, open } = await within(
-    restartingRole(scratch),
-    "admission during a slow restart",
-    ADMISSION_BOUND_MS,
-  )
-  expect(Date.now() - started).toBeLessThan(ADMISSION_BOUND_MS)
+  const { h, api, sessionId, open } = await exitedRole(scratch)
+  expect(
+    await within(
+      api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "second", id: "msg_2" }),
+      "admission during a slow restart",
+      ADMISSION_BOUND_MS,
+    ),
+  ).toEqual({ id: "msg_2" })
   const waiting = api.wait({ [SESSION_ID_FIELD]: sessionId })
   open()
   expect(await pollUntil(() => (h.processes[1]?.sent.length ?? 0) === 1, POLL)).toBe(true)

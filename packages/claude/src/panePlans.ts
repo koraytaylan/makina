@@ -32,6 +32,7 @@ import {
   parsePanePlansRequest,
 } from "./panePlanModel.ts"
 import { paneText } from "./paneTasks.ts"
+import { replyPageEnd } from "./replyPage.ts"
 
 /** The registry name the latest plan rows live under. */
 const PANE_PLANS_REGISTRY_NAME = "claude-pane-plans"
@@ -41,9 +42,6 @@ const NOT_STARTED = "not started"
 
 /** The dash the dashboard shows for a plan with no progress line. */
 const NO_PROGRESS = "—"
-
-/** The JSON text that separates two rows of a page. */
-const ROW_SEPARATOR_CHARACTERS = ",".length
 
 /** The rows one list of plans holds and the digest that names them, kept while the mod pages them. */
 interface PanePlanList {
@@ -216,28 +214,6 @@ function rememberPanePlans({ digest, rows }: Readonly<PanePlanList>): void {
 }
 
 /**
- * Where the page from `start` ends: as many whole rows as its encoding fits in one command reply. A
- * row is bounded far under the reply bound, so the first always fits and paging always advances.
- */
-function pageEnd({ digest, rows }: PanePlanList, start: number): number {
-  if (start >= rows.length) {
-    return start
-  }
-  let end = start + 1
-  let length =
-    encodePanePlanPage({ digest, start, rows: [] }).length + JSON.stringify(rows[start]).length
-  while (end < rows.length) {
-    const next = length + ROW_SEPARATOR_CHARACTERS + JSON.stringify(rows[end]).length
-    if (next > MAX_COMMAND_TEXT_CHARS) {
-      break
-    }
-    length = next
-    end += 1
-  }
-  return end
-}
-
-/**
  * The encoded page a page request names, or undefined for any other text. The page comes from the
  * kept rows alone. A digest that is not the kept one gets no rows and the kept digest, which tells the
  * mod its sequence went stale.
@@ -255,7 +231,15 @@ function panePlansReply(args: string): string | undefined {
   return encodePanePlanPage({
     digest,
     start,
-    rows: latest.rows.slice(start, pageEnd(latest, start)),
+    rows: latest.rows.slice(
+      start,
+      replyPageEnd(
+        encodePanePlanPage({ digest, start, rows: [] }),
+        latest.rows,
+        start,
+        MAX_COMMAND_TEXT_CHARS,
+      ),
+    ),
   })
 }
 

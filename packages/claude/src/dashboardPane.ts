@@ -13,6 +13,7 @@ import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
 import { type DashboardWork, loadDashboardWork } from "@makina/core/dashboardWork.ts"
+import { errorMessage } from "@makina/core/errorMessage.ts"
 import type { DirectPlanningPhase } from "@makina/core/planningDirect.ts"
 import { readFactoryActivity } from "@makina/core/progress.ts"
 import { type RunPhase, runPhase } from "@makina/core/runPhase.ts"
@@ -89,7 +90,10 @@ function phaseRows(phases: readonly RunPhase[]): string[] {
   )
 }
 
-/** The host phases of the checkout's live runs; a live run with no phase has none to show. */
+/**
+ * The host phases of the checkout's live runs; a live run with no phase has none to show, and a run
+ * whose activity snapshot cannot be read has a row that says so with the cause, leaving the others.
+ */
 async function livePhases(
   projectDir: string,
   plans: readonly DashboardPlan[],
@@ -97,8 +101,21 @@ async function livePhases(
   const root = await checkoutRoot(projectDir)
   const at = Date.now()
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
-  const activities = await Promise.all(live.map((plan) => readFactoryActivity(root, plan.slug)))
-  return live.flatMap((plan, index) => runPhase(plan, activities[index], at) ?? [])
+  const phases = await Promise.all(
+    live.map(async (plan): Promise<RunPhase | undefined> => {
+      try {
+        return runPhase(plan, await readFactoryActivity(root, plan.slug), at)
+      } catch (error) {
+        return {
+          plan: plan.slug,
+          tone: "failed",
+          headline: "Activity snapshot unreadable",
+          detail: [errorMessage(error)],
+        }
+      }
+    }),
+  )
+  return phases.flatMap((phase) => phase ?? [])
 }
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */

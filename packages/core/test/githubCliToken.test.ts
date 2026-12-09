@@ -32,6 +32,17 @@ test("githubCliToken asks gh for the host of a server a company hosts, whatever 
   )
 })
 
+test("githubCliToken asks gh for a GitHub Enterprise Cloud host, not the api. host its API is served from", async () => {
+  const directory = await githubStub('echo "token-for-$4"')
+  const environment = { [PATH_KEY]: directory }
+  expect(await githubCliToken("https://api.acme.ghe.com", environment, NO_LOGIN_PATH)).toBe(
+    "token-for-acme.ghe.com",
+  )
+  expect(await githubCliToken("https://api.corp.example/api/v3", environment, NO_LOGIN_PATH)).toBe(
+    "token-for-api.corp.example",
+  )
+})
+
 test("githubCliToken gives gh the variables it reads to find its login and none of the host's others", async () => {
   const directory = await githubStub(`echo "dir=\${GH_CONFIG_DIR}:leak=\${${LEAKED_VARIABLE}}"`)
   const environment = {

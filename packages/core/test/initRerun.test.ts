@@ -7,11 +7,29 @@ import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { editedInitSettings } from "../src/configInitEdit.ts"
+import { pathPresent } from "../src/fsPath.ts"
+import { gitOk } from "../src/git.ts"
 import { initializeMakina } from "../src/init.ts"
 import { currentAnswers } from "../src/initCurrent.ts"
 import { runInitWizard } from "../src/initWizard.ts"
 import type { InitCheck } from "../src/initWizardAsk.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import {
+  AZURE_BOTH,
+  AZURE_SOURCE,
+  GITHUB_ISSUES,
+  GITHUB_NO_LABEL,
+  GITHUB_REPOSITORY,
+  GITHUB_TO_AZURE_SERVER,
+  GITLAB_PROJECT,
+  INLINE_PLANS,
+  JIRA_AND_GITHUB,
+  JIRA_DATACENTER,
+  PLANS_TITLE,
+  PLANS_TO_AZURE,
+  PLANS_TO_GITLAB,
+  UNNAMED_FORGE,
+} from "./initRerunFixtures.ts"
 import { dialogViolations, SIGNAL, scripted } from "./initWizardFixture.ts"
 
 const scratch = scratchDirectories("makina-init-rerun-")
@@ -19,77 +37,27 @@ const scratch = scratchDirectories("makina-init-rerun-")
 const PASSED: InitCheck = { ok: true, lines: [] }
 const FAILED: InitCheck = { ok: false, lines: ["Jira said no."] }
 
-/** A Jira source delivered as a GitHub request, with a comment, a state name and an API version a rerun must keep. */
-const JIRA_AND_GITHUB = [
-  'base_branch = "main"',
-  "concurrency = 2",
-  "",
-  "[jira]",
-  'site = "https://example.atlassian.net" # the company site',
-  'email_env = "JIRA_EMAIL"',
-  'token_env = "JIRA_API_TOKEN"',
-  "",
-  "[github]",
-  'token_env = "GITHUB_TOKEN"',
-  'api_version = "2022-11-28"',
-  "",
-  "[source]",
-  'kind = "jira"',
-  'approve = "manual"',
-  'jql = "project = ABC"',
-  'started = "In Progress"',
-  "",
-  "[delivery]",
-  'kind = "pull_request"',
-  'forge = "github"',
-  "draft = true",
-  "",
-].join("\n")
-
-/** An Azure DevOps source delivered to the same Azure DevOps, whose one table both fill. */
-const AZURE_BOTH = [
-  "[azure]",
-  'token_env = "AZURE_DEVOPS_TOKEN"',
-  'api_url = "https://dev.azure.com/acme"',
-  'project = "Widgets"',
-  'repository = "widgets"',
-  'reviewers = ["ada@example.com"]',
-  "",
-  "[source]",
-  'kind = "azure"',
-  'approve = "automatic"',
-  'labels = ["makina"]',
-  'title = "Fix"',
-  "",
-  "[delivery]",
-  'kind = "pull_request"',
-  'forge = "azure"',
-  "",
-].join("\n")
-
-/** A GitHub issue source with a title condition no answer states, and a self-hosted address. */
-const GITHUB_ISSUES = [
-  "[github]",
-  'token_env = "GITHUB_TOKEN"',
-  'api_url = "https://github.example.com/api/v3"',
-  'api_version = "2022-11-28"',
-  "",
-  "[source]",
-  'kind = "github"',
-  'approve = "manual"',
-  'labels = ["makina"]',
-  'title = "Fix"',
-  "",
-].join("\n")
-
 test.each([
   ["Jira delivered to GitHub", JIRA_AND_GITHUB],
   ["Azure DevOps source and delivery", AZURE_BOTH],
   ["GitHub issues of a server a company hosts", GITHUB_ISSUES],
+  ["plans with a title condition and a comment", PLANS_TITLE],
+  ["GitHub issues of another repository", GITHUB_REPOSITORY],
+  ["GitLab issues of another project", GITLAB_PROJECT],
+  ["GitHub issues delivered to an Azure DevOps Server", GITHUB_TO_AZURE_SERVER],
+  ["a delivery that names no forge beside two forge tables", UNNAMED_FORGE],
+  ["GitHub issues with no label, by an assignee, through the gh login", GITHUB_NO_LABEL],
+  ["Jira Data Center with a local delivery table and a model", JIRA_DATACENTER],
+  ["plans delivered to GitLab from another remote", PLANS_TO_GITLAB],
+  ["plans delivered to Azure DevOps", PLANS_TO_AZURE],
+  ["Azure Boards work items landed locally", AZURE_SOURCE],
+  ["plans as an inline source table", INLINE_PLANS],
 ])(
   "the answers a file already gives write it back unchanged, comments and all: %s",
   (_name, text) => {
-    expect(editedInitSettings(text, currentAnswers(text)).text).toBe(text)
+    expect(editedInitSettings(text, currentAnswers(text), { remoteForge: "gitlab" }).text).toBe(
+      text,
+    )
   },
 )
 
@@ -291,4 +259,13 @@ test("flags whose services do not answer are refused with nothing changed, unles
   })
   expect(saved.report).toContain("Settings written")
   expect(await readFile(settings, "utf8")).toContain("concurrency = 3")
+})
+
+test("a rerun with no flags and no dialog commits nothing in a folder whose work comes from a tracker", async () => {
+  const { root } = await repositoryWith(JIRA_AND_GITHUB)
+  await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
+  const { report } = await initializeMakina(root, "", "code-mode")
+  expect(report).toContain("nothing committed")
+  expect(await gitOk(root, ["rev-list", "--count", "HEAD"])).toBe("1\n")
+  expect(await pathPresent(join(root, "docs/plans/README.md"))).toBe(false)
 })

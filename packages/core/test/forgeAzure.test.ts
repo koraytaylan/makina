@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { AUTHORIZATION_HEADER, USER_AGENT_HEADER } from "../src/externalKeys.ts"
+import {
+  AUTHORIZATION_HEADER,
+  USER_AGENT_HEADER,
+  X_TFS_FEDAUTHREDIRECT_HEADER,
+} from "../src/externalKeys.ts"
 import { azureForge } from "../src/forgeAzure.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { basicAuthorization } from "../src/serviceToken.ts"
@@ -59,7 +63,7 @@ test("azureForge names Azure DevOps pull requests and refuses a head ref, which 
   expect(() => forge.headRef(0)).toThrow("is not a positive whole number")
 })
 
-test("every request carries the token as a basic credential with no user name, api-version 7.0 and a generic user agent", async () => {
+test("every request carries the token as a basic credential with no user name, api-version 7.0, a generic user agent and asks for a refusal rather than a sign-in redirect", async () => {
   await withForge(async (azure, forge) => {
     azure.addPullRequest({ sourceBranch: "plan/one" })
     await forge.readRequest(1)
@@ -68,6 +72,7 @@ test("every request carries the token as a basic credential with no user name, a
     expect(request?.query["api-version"]).toBe("7.0")
     expect(request?.headers.get(AUTHORIZATION_HEADER)).toBe(basicAuthorization("", TOKEN))
     expect(request?.headers.get(USER_AGENT_HEADER)).toBe("makina")
+    expect(request?.headers.get(X_TFS_FEDAUTHREDIRECT_HEADER)).toBe("Suppress")
   })
 })
 
@@ -84,6 +89,7 @@ test("findRequest answers the lowest active id of the branch from the repository
       url: `${azure.url}/My%20Project/_git/name/pullrequest/${lower}`,
       state: "open",
       head: fakeCommit(lower),
+      target: "main",
     })
     expect(azure.requests[0]?.query).toMatchObject({
       "searchCriteria.status": "active",
@@ -196,7 +202,16 @@ test("readRequest reads an active, a conflicted, an abandoned and a not yet merg
       url: `${azure.url}/My%20Project/_git/name/pullrequest/${id}`,
       state: "closed",
       head: fakeCommit(id),
+      target: "main",
     })
+  })
+})
+
+test("readRequest names the branch a pull request merges into, without the ref prefix", async () => {
+  await withForge(async (azure, forge) => {
+    const id = azure.addPullRequest({ sourceBranch: "plan/one", targetBranch: "release/1" })
+    azure.complete(id, MERGE_COMMIT)
+    expect(await forge.readRequest(id)).toMatchObject({ state: "merged", target: "release/1" })
   })
 })
 

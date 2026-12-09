@@ -7,6 +7,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
 import { onCleanup, onMount } from "solid-js"
+import { orderedReload } from "./orderedReload.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
 import type {
   DashboardReload,
@@ -41,47 +42,17 @@ function dashboardReloader(options: {
   timeline: DashboardTimelineNavigation
 }): DashboardReload {
   const { props, state } = options
-  let issued = 0
-  let published = 0
-  let inFlight = 0
-  let disposed = false
-  onCleanup(() => {
-    disposed = true
-  })
-  const current = (generation: number): boolean => !disposed && generation > published
-  return async ({ poll = false } = {}) => {
-    if (poll && inFlight > 0) {
-      return
-    }
-    issued += 1
-    const generation = issued
-    inFlight += 1
-    try {
-      // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
-      const [plans, work] = await Promise.all([
-        loadDashboardPlans(props.root),
-        loadDashboardWork(props.root),
-      ])
-      if (!current(generation)) {
-        return
-      }
-      published = generation
+  return orderedReload({
+    // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
+    load: () => Promise.all([loadDashboardPlans(props.root), loadDashboardWork(props.root)]),
+    publish: ([plans, work]) => {
       state.setWork(work)
       publishDashboardPlans({ ...options, plans })
       state.setError("")
-    } catch (cause) {
-      if (!current(generation)) {
-        return
-      }
-      published = generation
-      state.setError(errorMessage(cause))
-    } finally {
-      inFlight -= 1
-      if (!disposed) {
-        state.setLoading(false)
-      }
-    }
-  }
+    },
+    fail: (cause) => state.setError(errorMessage(cause)),
+    settled: () => state.setLoading(false),
+  })
 }
 
 /**

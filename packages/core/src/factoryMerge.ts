@@ -1,5 +1,5 @@
 import type { IntegrationAcceptance } from "./factoryTypes.ts"
-import { git, gitOk, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { noop } from "./noop.ts"
@@ -25,15 +25,11 @@ async function mergePlan(options: {
     await undoFailedLanding(
       root,
       ["merge", "--abort"],
-      gitOk(root, [...WITHOUT_HOOKS, "merge", "--no-ff", head, "-m", subject]),
+      gitOk(root, ["merge", "--no-ff", head, "-m", subject]),
     )
     return
   }
-  await undoFailedLanding(
-    root,
-    SQUASH_UNDO,
-    gitOk(root, [...WITHOUT_HOOKS, "merge", "--squash", head]),
-  )
+  await undoFailedLanding(root, SQUASH_UNDO, gitOk(root, ["merge", "--squash", head]))
   await commitSquashedPlan(
     root,
     { planBranch, head },
@@ -99,11 +95,7 @@ async function commitSquashedPlan(
       `refusing to land ${planBranch}: the squash index does not match the plan branch${choice5}${choice6} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
     )
   }
-  await undoFailedLanding(
-    root,
-    SQUASH_UNDO,
-    gitOk(root, [...WITHOUT_HOOKS, "commit", "-m", message]),
-  )
+  await undoFailedLanding(root, SQUASH_UNDO, gitOk(root, ["commit", "-m", message]))
 }
 
 /** Discards a failed squash landing's staged changes; the base checkout was clean before it. */
@@ -147,4 +139,4 @@ async function assertLandedTree(root: string, head: string): Promise<void> {
   }
 }
 
-export { assertLandedTree, diffPaths, gateLines, landingSubject, mergePlan }
+export { assertLandedTree, diffPaths, landingSubject, mergePlan }

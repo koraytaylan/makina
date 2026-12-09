@@ -1,4 +1,4 @@
-import { git, gitOk, gitOkWithInput, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, gitOkWithInput, stageAll } from "./git.ts"
 import { exitFailure } from "./gitProcess.ts"
 import { OBJECT_ID_PATTERN, revParse } from "./gitRepository.ts"
 
@@ -71,28 +71,18 @@ async function commitTree(
 }
 
 /**
- * Stage all changes and commit with the message read from standard input, so no
- * scratch file can be left behind; return the new HEAD OID. With `withoutHooks`
- * every repository hook is disabled, for host commits whose tree must be exactly
- * the tree the host already proved (a task review snapshot after its gates, a
- * plan's completion records after acceptance): a pre-commit, prepare-commit-msg
- * or commit-msg hook could otherwise rewrite that content after validation.
+ * Stage all changes ({@link stageAll}) and commit with the message read from standard
+ * input, so no scratch file can be left behind; return the new HEAD OID. No hook
+ * runs, so the commit holds exactly the tree that was staged, and Git is started
+ * inside no repository checked out in `cwd`: its commit is recorded as Git records it.
  */
-async function commitAll(
-  cwd: string,
-  message: string,
-  options: { withoutHooks?: boolean } = {},
-): Promise<string> {
-  await gitOk(cwd, ["add", "-A"])
-  let hookOptions: readonly string[] = []
-  if (options.withoutHooks) {
-    hookOptions = WITHOUT_HOOKS
-  }
+async function commitAll(cwd: string, message: string): Promise<string> {
+  await stageAll(cwd)
   let commitMessage = `${message}\n`
   if (message.endsWith("\n")) {
     commitMessage = message
   }
-  await gitOk(cwd, [...hookOptions, "commit", "-F", "-"], {
+  await gitOk(cwd, ["commit", "-F", "-"], {
     input: commitMessage,
   })
   return revParse(cwd, "HEAD")

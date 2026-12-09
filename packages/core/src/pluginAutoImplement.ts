@@ -12,7 +12,7 @@ import {
 } from "./autoModeUnderway.ts"
 import type { BackgroundControl } from "./backgroundControl.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
-import { IMPLEMENT_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
@@ -21,16 +21,18 @@ import { offeredForImplementation } from "./dashboardRun.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { journalFailure } from "./journal.ts"
-import { startAutoModeControl, watchIsLive } from "./modeControl.ts"
+import { autoModeKeptOut, startAutoModeControl } from "./modeControl.ts"
 import {
   autoImplementTargets,
   type ModeRun,
   nextTarget,
   personStop,
   planStart,
+  plansLeftForPerson,
   plansLeftOut,
   runModeTarget,
   targetNotice,
+  tellLeftPlans,
 } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
@@ -87,14 +89,15 @@ async function unfinishedPlans(root: string): Promise<string[]> {
  * Start auto mode for one conversation and answer the command's line. The work itself runs
  * detached for the plugin's lifetime: each run's report reaches the conversation as it
  * settles, and the next plan starts after it. A watch of the repository refuses it, since both
- * would start the same plans.
+ * would start the same plans, and so does one that may run under a lock that cannot be verified.
  */
 async function startAutoImplement(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
 ): Promise<MakinaToolResult> {
-  if (await watchIsLive(input.root)) {
-    return { content: WATCH_RUNNING_REFUSAL, failed: true }
+  const keptOut = await autoModeKeptOut(input.root)
+  if (keptOut !== undefined) {
+    return { content: `${AUTO_MODE_NAME} refused: ${keptOut}.`, failed: true }
   }
   await notifier(dependencies.api, input.sessionId).notice(
     "Auto mode: reading the plans to choose the first one to implement.",
@@ -109,18 +112,19 @@ async function startAutoImplement(
   return { content: AUTO_MODE_TEXT, started: true }
 }
 
-/** Why a bare implement starts nothing: each unfinished plan it selects that waits, and how many its filter leaves out. */
+/**
+ * Why a bare implement starts nothing: each unfinished plan it selects that waits or is left for a
+ * person, and how many its filter leaves out.
+ */
 async function nothingStartedText(root: string, filter: PlanFilter | undefined): Promise<string> {
   const held = await heldPlanReasons(root, filter)
+  held.push(...(await plansLeftForPerson(root, filter)).map((plan) => plan.reason))
   const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter))
   if (leftOut !== undefined) {
     held.push(leftOut)
   }
   return nothingToImplementText(held)
 }
-
-/** The refusal of a bare implement while the watch of the repository runs. */
-const WATCH_RUNNING_REFUSAL = `Makina auto mode refused: the watch is running for this repository and already implements every plan that is ready; /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT} shows what it is doing.`
 
 /**
  * Run auto mode detached for the plugin's lifetime. `previous` is the run a plugin reload
@@ -205,8 +209,9 @@ async function autoModeEnding(
  * Run each plan that is left, in order, until none is, the provider halts the mode, a person stops
  * it or the plugin unloads. Each attempt runs one plan and asks for the next one; the plans are
  * read again every time, so a plan whose dependencies land during the run becomes runnable, and a
- * plan is run at most once, so a plan that fails never keeps the mode in a loop. `ended` is the
- * mode's control: aborted by a stop or an unload, it starts nothing further.
+ * plan is run at most once, so a plan that fails never keeps the mode in a loop. A plan left for a
+ * person is named once and never run. `ended` is the mode's control: aborted by a stop or an
+ * unload, it starts nothing further.
  */
 function runRemainingPlans(
   mode: AutoMode,
@@ -214,6 +219,7 @@ function runRemainingPlans(
   visited: Set<string>,
 ): Promise<AutoModeEnd> {
   const { log, root, notify } = mode
+  const told = new Set<string>()
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
     if (mode.stop.aborted) {
       return { kind: "stopped" }
@@ -231,6 +237,13 @@ function runRemainingPlans(
     await notify
       .notice("Auto mode: reading the plans to choose the next one to implement.")
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
+    await tellLeftPlans(root, mode.planFilter, told, (reason) =>
+      notify
+        .notice(`${AUTO_MODE_NAME}: ${reason}.`)
+        .catch((error: unknown) =>
+          log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`),
+        ),
+    )
     const target = await nextTarget(root, visited, mode.planFilter)
     if (!target) {
       return { kind: "finished" }

@@ -4,12 +4,15 @@ import { join } from "node:path"
 import {
   factoryConfigPath,
   loadFactoryConfig,
+  MAX_FACTORY_SETTINGS_BYTES,
   parseFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
-import { PERMISSION_MODULUS } from "../src/fsPath.ts"
-import { scratchDirectories } from "./execution.ts"
+import { NOT_REGULAR_FILE_CODE, OVER_BOUND_CODE } from "../src/fsBoundedRead.ts"
+import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { scratchDirectories, sh } from "./execution.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-config-")
 
@@ -71,5 +74,47 @@ test("loading factory settings defaults only a missing file and fails closed oth
     await rm(factoryConfigPath(root))
     await mkdir(factoryConfigPath(root))
     await expect(loadFactoryConfig(root)).rejects.toThrow("EISDIR")
+  })
+})
+
+test("a new settings file and a new .makina directory are private to their owner", async () => {
+  await inTemporaryRoot(async (root) => {
+    await writeFactoryConfigText(root, "concurrency = 2")
+    expect((await stat(factoryConfigPath(root))).mode % PERMISSION_MODULUS).toBe(PRIVATE_FILE_MODE)
+    expect((await stat(join(root, ".makina"))).mode % PERMISSION_MODULUS).toBe(
+      PRIVATE_DIRECTORY_MODE,
+    )
+  })
+})
+
+test("settings that are a FIFO are refused by name, and the read never waits for a writer", async () => {
+  await inTemporaryRoot(async (root) => {
+    await mkdir(join(root, ".makina"))
+    expect((await sh(join(root, ".makina"), "mkfifo factory.toml")).code).toBe(0)
+    await expect(within(readFactoryConfigText(root), "the settings read")).rejects.toThrow(
+      `${factoryConfigPath(root)} is unreadable (${NOT_REGULAR_FILE_CODE})`,
+    )
+  })
+})
+
+test("settings longer than the bound are refused by name, never read whole", async () => {
+  await inTemporaryRoot(async (root) => {
+    await writeFactoryConfigText(root, `concurrency = 2\n${"#".repeat(MAX_FACTORY_SETTINGS_BYTES)}`)
+    await expect(loadFactoryConfig(root)).rejects.toThrow(
+      `${factoryConfigPath(root)} is unreadable (${OVER_BOUND_CODE})`,
+    )
+  })
+})
+
+test("a settings link is read where it leads, and refused when that is not a regular file", async () => {
+  await inTemporaryRoot(async (root) => {
+    await mkdir(join(root, ".makina"))
+    await symlink("/dev/null", factoryConfigPath(root))
+    await expect(readFactoryConfigText(root)).rejects.toThrow(
+      `${factoryConfigPath(root)} is unreadable (${NOT_REGULAR_FILE_CODE})`,
+    )
+    await rm(factoryConfigPath(root))
+    await symlink(join(root, "absent.toml"), factoryConfigPath(root))
+    expect(await loadFactoryConfig(root)).toEqual(parseFactoryConfig(""))
   })
 })

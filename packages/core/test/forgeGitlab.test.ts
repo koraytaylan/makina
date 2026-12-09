@@ -76,6 +76,7 @@ test("findRequest answers the lowest open iid of the branch from the project its
       url: `https://gitlab.test/${PROJECT}/-/merge_requests/${lower}`,
       state: "open",
       head: fakeCommit(lower),
+      target: "main",
     })
     expect(gitlab.requests[0]?.query).toMatchObject({
       state: "opened",
@@ -157,7 +158,16 @@ test("readRequest reads an open, a conflicted, a locked and a closed merge reque
       url: `https://gitlab.test/${PROJECT}/-/merge_requests/${iid}`,
       state: "closed",
       head: fakeCommit(iid),
+      target: "main",
     })
+  })
+})
+
+test("readRequest names the branch a merge request merges into", async () => {
+  await withForge(async (gitlab, forge) => {
+    const iid = gitlab.addMergeRequest({ sourceBranch: "plan/one", targetBranch: "release" })
+    gitlab.merge(iid, { mergeCommit: MERGE_COMMIT })
+    expect(await forge.readRequest(iid)).toMatchObject({ state: "merged", target: "release" })
   })
 })
 

@@ -28,11 +28,6 @@ function clearVerification(sessionId: string): void {
   verificationRegistry().sessions.delete(sessionId)
 }
 
-/** Whether a session has host-bound verification authority; a test seam for binding cleanup. */
-function verificationBound(sessionId: string): boolean {
-  return verificationRegistry().sessions.has(sessionId)
-}
-
 /** Architects are exempt from the worker shell restriction. */
 function verificationShellRestricted(sessionId: string): boolean {
   const policy = verificationRegistry().sessions.get(sessionId)
@@ -45,15 +40,39 @@ function architectVerificationRules(): PermissionRule[] {
 }
 
 /**
+ * Host actions that reach past the session a role is registered under, which no architect takes, whether
+ * it edits or only reads. A native subagent is a session no role registry holds. A schedule wakes the
+ * session later and runs its shell check in the host's own process. A session move takes the session out
+ * of the checkout its file tools are judged against. A worktree is created by the host's process in the
+ * shared Git directory. A generated image is written by a background job of the host's process, beside the
+ * path the call names and from files the call names, and the job's notice wakes the session when it ends.
+ * The terminal UI's two tools, which it offers only under its `experimental.client-mcp` setting, open a
+ * terminal in the person's own interface and type into it: a shell of the person's, in no sandbox.
+ * None of them runs under the role's sandbox, its environment without the service secrets, its write
+ * confinement, its step limit or its pinned model, so each is denied after the architect allow. The names
+ * are the ids OpenCode gives its own tools.
+ */
+const ACTIONS_PAST_THE_ROLE_SESSION: readonly string[] = [
+  "subagent",
+  "opencode_session_move",
+  "opencode_schedule_create",
+  "opencode_worktree_create",
+  "experimental_image_generate",
+  "tui_open_terminal",
+  "tui_write_terminal",
+]
+
+/**
  * Side effects a read-only architect (integration or final reviewer, task
- * consultation, repair review) must never take: edits, delegation, nested
- * lifecycle runs and factory settings changes. Each is a host-owned Git,
- * plan-record or lifecycle mutation that a read-only snapshot comparison of the
- * reviewed checkout cannot observe, so it is denied up front.
+ * consultation, repair review) must never take: edits, every action of
+ * {@link ACTIONS_PAST_THE_ROLE_SESSION}, nested lifecycle runs and factory
+ * settings changes. Each is a host-owned Git, plan-record or lifecycle mutation
+ * that a read-only snapshot comparison of the reviewed checkout cannot observe,
+ * so it is denied up front.
  */
 const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
   "edit",
-  "subagent",
+  ...ACTIONS_PAST_THE_ROLE_SESSION,
   MAKINA_PERMISSIONS.implement,
   MAKINA_PERMISSIONS.repair,
   MAKINA_PERMISSIONS.repairFeedback,
@@ -134,11 +153,11 @@ function roleVerification(sessionId: string, name?: string): VerificationPolicy 
 }
 
 export {
+  ACTIONS_PAST_THE_ROLE_SESSION,
   architectVerificationRules,
   bindVerification,
   CHECK_SELECTION_ERROR,
   clearVerification,
-  MAX_NAMED_GATES,
   NON_BOOLEAN_ALL_ERROR,
   NON_STRING_CHECK_NAME_ERROR,
   READ_ONLY_ARCHITECT_DENIED_ACTIONS,
@@ -146,6 +165,5 @@ export {
   roleVerification,
   UNBOUND_VERIFICATION_ERROR,
   unapprovedGateError,
-  verificationBound,
   verificationShellRestricted,
 }

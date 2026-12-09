@@ -26,7 +26,7 @@ interface DiffOptions {
   unified?: number
 }
 
-/** Host-collected diff with tool lockfile hunks omitted. */
+/** Host-collected diff with tool lockfile hunks omitted, naming a path outside ASCII as it is. */
 async function diffOmittingLockfiles(
   cwd: string,
   base: string,
@@ -36,6 +36,8 @@ async function diffOmittingLockfiles(
   const { omittedPaths = [], unified = 3 } = options
   const exclusions = LOCKFILES.flatMap((lock) => [`:(exclude)${lock}`, `:(exclude)**/${lock}`])
   const out = await gitOk(cwd, [
+    "-c",
+    "core.quotePath=false",
     "diff",
     "--no-color",
     "--no-ext-diff",

@@ -1,9 +1,13 @@
 /** `makina doctor`: each finding marked and worded, and success only when nothing blocks a run. */
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { link, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
 import { readCliManifest, versionAtLeast } from "../src/cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "../src/doctor.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { installSnapshot } from "../src/snapshotInstall.ts"
 import { checkout, writeSettings } from "./pluginSnapshotFixtures.ts"
 
@@ -153,6 +157,44 @@ test("no host with makina installed, a host missing from PATH, a probe that coul
     "fix   No host can run makina here yet: run makina install for a host on PATH, installing Claude Code or OpenCode first if neither is.",
     "makina cannot run here yet: fix each line marked fix, then run makina doctor again.",
   ])
+})
+
+/** Where the Claude Code and OpenCode lines stand in a report. */
+const CLAUDE_LINE = 4
+const OPENCODE_LINE = 5
+
+test("a snapshot that no longer exists blocks a run on each host that names it and says to install again", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths)
+  await rm(snapshot, { recursive: true })
+  const report = await runDoctor(paths, MINIMUM_BUN, healthy())
+  expect(report.ok).toBe(false)
+  expect(report.lines.slice(CLAUDE_LINE, OPENCODE_LINE + 1)).toEqual([
+    `fix   Claude Code (claude at /usr/bin/claude): ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings} names makina folders that no longer exist (${snapshot}, ${join(snapshot, GUARD_PLUGIN_FOLDER)}); run makina install claude.`,
+    `fix   OpenCode (opencode at /usr/bin/opencode): the entries in ${paths.entryDir} name no makina snapshot that exists; run makina install opencode.`,
+  ])
+})
+
+test("OpenCode entries whose pointer is gone block a run and say to install again", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths, { host: "opencode" })
+  await rm(pointerPath(paths))
+  const report = await runDoctor(paths, MINIMUM_BUN, healthy())
+  expect(report.ok).toBe(false)
+  expect(report.lines[OPENCODE_LINE]).toBe(
+    `fix   OpenCode (opencode at /usr/bin/opencode): the entries in ${paths.entryDir} name no makina snapshot that exists; run makina install opencode.`,
+  )
+})
+
+test("settings an install would refuse to rewrite, such as a hard-linked file, are still read for what Claude Code loads", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths, { host: "claude" })
+  await link(paths.claudeSettings, join(paths.claudeSettings, "..", "settings.backup.json"))
+  const report = await runDoctor(paths, MINIMUM_BUN, healthy())
+  expect(report.ok).toBe(true)
+  expect(report.lines[CLAUDE_LINE]).toBe(
+    `ok    Claude Code (claude at /usr/bin/claude) loads makina from ${snapshot}, ${join(snapshot, GUARD_PLUGIN_FOLDER)}, named in ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings}.`,
+  )
 })
 
 test("versions compare number by number, a pre-release tag aside, and the manifest names the oldest Bun", async () => {

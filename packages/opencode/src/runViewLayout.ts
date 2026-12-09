@@ -76,7 +76,6 @@ function rowDetail(width: number, lead: string, variants: readonly string[]): st
   return variants.find((variant) => displayWidth(variant) <= room) ?? ""
 }
 
-export type { CardShape }
 export {
   CARD_CHROME,
   cardShape,

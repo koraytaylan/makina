@@ -37,4 +37,4 @@ async function lostProviderConnection(transcript: string): Promise<boolean> {
   return record !== undefined && isLostConnection(record.error, record[API_ERROR_STATUS_KEY])
 }
 
-export { lostProviderConnection, TRANSCRIPT_TAIL_BYTES }
+export { lostProviderConnection }

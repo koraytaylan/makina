@@ -1,4 +1,4 @@
-import { parse } from "smol-toml"
+import { parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 
@@ -37,10 +37,10 @@ function trailingComment(declaration: readonly string[]): string {
   return ""
 }
 
-/** Whether text parses as TOML on its own, such as a declaration cut before a candidate comment. */
+/** Whether text parses as TOML on its own, such as a declaration cut before a candidate comment; the parser's refusal is never shown. */
 function isCompleteToml(text: string): boolean {
   try {
-    parse(text)
+    parseToml(text)
     return true
   } catch {
     return false

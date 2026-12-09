@@ -144,4 +144,4 @@ function createHostProof(
   }
 }
 
-export { createHostProof, PROBE_PROMPT, PROBE_RULES, PROBE_TARGET, PROVEN_HOST_RELEASES }
+export { createHostProof, PROBE_PROMPT, PROBE_TARGET, PROVEN_HOST_RELEASES }

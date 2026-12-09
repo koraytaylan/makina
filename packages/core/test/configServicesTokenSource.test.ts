@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test"
+import { readFile } from "node:fs/promises"
+import { factoryConfigPath, writeFactoryConfigText } from "../src/config.ts"
+import { saveSettings } from "../src/initSettings.ts"
 import { parsedLines, refusal } from "./configRefusal.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-token-source-")
 
 test("[github] takes its token from the gh login when token_source says so, and then takes no token_env", () => {
   expect(parsedLines("[github]", 'token_source = "gh"').github).toEqual({
@@ -11,12 +17,20 @@ test("[github] takes its token from the gh login when token_source says so, and 
   )
 })
 
-test("[github] refuses a token_source other than gh without changing anything", () => {
+test("[github] refuses a token_source other than gh without changing anything", async () => {
+  const message =
+    "factory.toml: github.token_source must be 'gh' or 'keychain', or left out to use token_env"
   for (const value of ['"env"', '"GH"', '""', "1"]) {
-    expect(refusal("[github]", `token_source = ${value}`)).toBe(
-      "factory.toml: github.token_source must be 'gh' or 'keychain', or left out to use token_env",
-    )
+    expect(refusal("[github]", `token_source = ${value}`)).toBe(message)
   }
+  // An edit of a file that holds one, which also saves a base branch, is refused and leaves the file as it was.
+  const root = await scratch()
+  const settings = ["[github]", 'token_source = "env"', ""].join("\n")
+  await writeFactoryConfigText(root, settings)
+  await expect(
+    saveSettings(root, { branch: "release", saveBranch: true }, { concurrency: "2" }, undefined),
+  ).rejects.toThrow(message)
+  expect(await readFile(factoryConfigPath(root), "utf8")).toBe(settings)
 })
 
 test("every service takes its token from the keychain when token_source says so, and then takes no token_env", () => {

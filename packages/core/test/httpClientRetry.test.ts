@@ -7,6 +7,7 @@ import {
 } from "../src/httpClient.ts"
 import { MS_PER_SECOND } from "../src/httpReply.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
+import { withJournal } from "../src/journal.ts"
 import {
   BAD_GATEWAY,
   BAD_REQUEST,
@@ -19,7 +20,8 @@ import {
   TOO_MANY_REQUESTS,
   withService,
 } from "./httpServer.ts"
-import { within } from "./timing.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
+import { pollUntil, within } from "./timing.ts"
 
 /** A backoff no test may wait for: a test that took it would time out instead of passing. */
 const UNWAITABLE_BACKOFF_MS = 60_000
@@ -31,12 +33,16 @@ const RETRIED = [TOO_MANY_REQUESTS, BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TI
 const FAILURES_BEFORE_THIRD = 2
 /** The attempts a capped request makes. */
 const CAPPED_ATTEMPTS = 3
-/** A deadline the held handler always passes. */
-const SHORT_TIMEOUT_MS = 20
-/** The backoff before a refused connection's retry, longer than the pause before the service listens. */
+/** A deadline the held handler always passes, long enough for the request to reach it on a loaded machine. */
+const SHORT_TIMEOUT_MS = 250
+/** How long a test waits for the service to record a request its client has given up on. */
+const RECORDED_POLL = { attempts: 200, intervalMs: 10 }
+/** The backoff before a refused connection's first retry, doubled for each later one. */
 const REFUSED_BACKOFF_MS = 100
-/** The pause before the service starts listening, after the first attempt was refused. */
-const LISTEN_AFTER_MS = 20
+/** The attempts of a refused request: its retries span seconds after the first refusal, so the service listens in time. */
+const REFUSED_ATTEMPTS = 6
+/** How long a test looks for the first refused attempt in the journal. */
+const REFUSAL_POLL = { attempts: 500, intervalMs: 10 }
 /** The time a failure says the service allows the next request. */
 const ALLOWED_AT = /allows the next request at (?<at>\S+)$/u
 /** A remaining rate limit that is not spent. */
@@ -188,6 +194,8 @@ test("a POST is not retried after a timeout, which may have reached the service"
       )
       expect(error).toBeInstanceOf(HttpRequestError)
       expect(error).toMatchObject({ kind: "timeout" })
+      // The service records a request only after it has read it, which may follow the client's deadline.
+      await pollUntil(() => service.requests.length > 0, RECORDED_POLL)
       expect(service.requests).toHaveLength(1)
     },
   )
@@ -228,13 +236,21 @@ test("a POST whose connection was refused is retried and reaches the service onc
     () => jsonReply({}),
     async (service) => service.port,
   )
-  const limits = { ...FAST_LIMITS, attempts: 2, backoffMs: REFUSED_BACKOFF_MS }
-  const pending = serviceRequest(request(`http://127.0.0.1:${port}/x`, "POST"), limits)
-  await Bun.sleep(LISTEN_AFTER_MS)
+  const journal = await testJournal()
+  const limits = { ...FAST_LIMITS, attempts: REFUSED_ATTEMPTS, backoffMs: REFUSED_BACKOFF_MS }
+  const pending = withJournal(journal, () =>
+    serviceRequest(request(`http://127.0.0.1:${port}/x`, "POST"), limits),
+  )
+  const attempts = () => journalOfType(journal.directory, "http")
+  // The service listens only once the first attempt was refused, however late that comes.
+  expect(await pollUntil(async () => (await attempts()).length > 0, REFUSAL_POLL)).toBe(true)
   const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => jsonReply({ ok: true }) })
   try {
-    const reply = await within(pending, "refused then listening", PROMPT_MS)
+    const reply = await within(pending, "refused then listening")
     expect(reply.body).toEqual({ ok: true })
+    const [refused] = await attempts()
+    expect(refused).toMatchObject({ retryable: true })
+    expect(refused?.status).toBeUndefined()
   } finally {
     await server.stop(true)
   }

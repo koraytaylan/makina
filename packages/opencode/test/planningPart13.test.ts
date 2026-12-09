@@ -14,6 +14,7 @@ import type { PlanBrief } from "@makina/core/planningTypes.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { neutralView } from "./neutralSession.ts"
 import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
@@ -207,7 +208,7 @@ test(
     expect(order).toEqual([])
     earlier.resolve()
     await pendingAdd
-    await queuedStarted.promise
+    await within(queuedStarted.promise, "the queued mutation's start", STEP_WAIT_MS)
     expect(order).toEqual(["work", "queued mutation"])
     queuedRelease.resolve()
     const checkout = await approval

@@ -170,6 +170,11 @@ interface StartMode {
   readonly auto?: true | undefined
   /** A delivered plan's request is only looked at: requested changes start no feedback round. */
   readonly withoutRound?: boolean | undefined
+  /**
+   * A mode starts the run, auto mode or the watch, and no person who named the plan: a run whose
+   * delivery record says its request's close was seen is then left for a person, and none starts.
+   */
+  readonly byMode?: true | undefined
 }
 
 type AutoResumeScope = ImplementDependencies & {
@@ -215,7 +220,9 @@ type RunSupervision = Pick<
 
 /**
  * How the automatic repair of a failed run ended without resuming it; `yielded`
- * means another supervisor already holds the repair and delivers its report.
+ * means the run is no longer the repair's to settle: another supervisor already holds the
+ * repair and delivers its report, or a live run holds the plan's run lock (a person started
+ * the plan again), which no stop marker is written against.
  */
 type RepairEnd =
   | { kind: "stopped"; reason: string; providerRejected?: true }

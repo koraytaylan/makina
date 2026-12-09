@@ -15,7 +15,10 @@ interface GateResult {
   output: string
   fingerprint?: string
   timedOut?: boolean
-  /** How long the gate's own command ran; absent on a result no command of this sweep produced. */
+  /**
+   * How long the gate's own command ran: on a reused proof, the run that produced it, or absent once the
+   * proof was read back from the state home.
+   */
   durationMs?: number
   reused?: boolean
   /**

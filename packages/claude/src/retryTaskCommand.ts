@@ -7,6 +7,7 @@
 
 import { runIsStoppable } from "@makina/core/checkpointLock.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { refusalReason } from "@makina/core/errorMessage.ts"
 import { retryLiveTask } from "@makina/core/liveTaskRetry.ts"
 import { argumentWords, commandUsage, RETRY_TASK_COMMAND_NAME } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
@@ -23,7 +24,8 @@ async function savedTaskFailed(root: string, slug: string, taskId: string): Prom
 /**
  * Retries one failed task with a fresh budget. A live run takes it back into its task pool at once;
  * with no run live, the run is resumed, which retries every failed task. A task the run does not know,
- * one that has not failed, and a run that is live but can no longer take a task back are refused.
+ * one that has not failed, one its live run refuses to take back, and a run that is live but can no
+ * longer take a task back are refused.
  */
 async function runRetryTask(args: string, context: CommandContext): Promise<string> {
   const words = argumentWords(args)
@@ -44,6 +46,12 @@ async function runRetryTask(args: string, context: CommandContext): Promise<stri
     throw new CommandRefusal(
       "command-failed",
       `Task ${taskId} of ${slug} has not failed in its live run; nothing was retried.`,
+    )
+  }
+  if (outcome !== "not-live") {
+    throw new CommandRefusal(
+      "command-failed",
+      `Task ${taskId} of ${slug} was not retried: ${refusalReason(outcome.refused)}`,
     )
   }
   if (await runIsStoppable(root, slug)) {

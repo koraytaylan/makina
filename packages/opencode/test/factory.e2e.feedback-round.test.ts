@@ -3,11 +3,14 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { shortOid } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
+import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
 import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import { verdictReply } from "./factoryE2eScripts.ts"
 import {
   ANSWER_FILE,
+  answeringArchitect,
   checkoutPresent,
   FEEDBACK_BRANCH,
   FEEDBACK_SLUG,
@@ -55,6 +58,35 @@ test(
       const written = [report, ...h.logs, ...h.roles.architects, ...h.postedComments()]
       expect(written.join("\n")).not.toContain(DELIVERY_TOKEN)
       expect(written.join("\n")).not.toContain(h.remote)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a round's reviewer that lost its provider connection is replaced by a fresh reviewer of the same answer, which spends no second answer",
+  async () => {
+    const h = await feedbackHarness("feedback-reviewer-lost", (roles, checkout) => ({
+      integrationFix: answeringArchitect(checkout, roles),
+      integration: ({ prompt }) => {
+        roles.reviewers.push(prompt)
+        if (roles.reviewers.length === 1) {
+          throw new SessionTransportError("provider.transport: getaddrinfo EAI_AGAIN host")
+        }
+        return verdictReply("ACCEPT")
+      },
+    }))
+    try {
+      await h.runWithToken()
+      h.github.submitReview(1, { author: REVIEWER, state: "CHANGES_REQUESTED", body: "Rename it" })
+      const report = await h.runWithToken()
+      expect(report, h.logs.join("\n")).toContain("updated by feedback round 1 of 5")
+      expect(h.roles.architects).toHaveLength(1)
+      expect(h.roles.reviewers).toHaveLength(2)
+      expect(h.roles.reviewers[1]).toBe(h.roles.reviewers[0])
+      expect((await h.saved())?.delivery?.rounds).toBe(1)
     } finally {
       await h.github.stop()
     }

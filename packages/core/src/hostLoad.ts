@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs"
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os"
 import { LC_ALL_KEY } from "./externalKeys.ts"
 import { hostPlatform } from "./hostPlatform.ts"
-import { type ProgramRun, runProgramSync } from "./runProgram.ts"
+import type { ProgramRun } from "./runProgram.ts"
+import { runProgramSync } from "./runProgramSync.ts"
 
 /** A view of the machine's load and memory pressure at one moment. */
 interface HostLoad {
@@ -244,4 +245,4 @@ function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBo
 }
 
 export type { ConcurrencyBounds, HostLoad }
-export { decideConcurrency, macMemoryOf, parseLoadavg, parseMeminfo, readHostLoad }
+export { decideConcurrency, macMemoryOf, parseMeminfo, readHostLoad }

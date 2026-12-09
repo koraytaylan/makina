@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
-import { loginShellPath, mergedSearchPath } from "../src/loginPath.ts"
+import { shellQuote } from "../src/execution.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { withJournal } from "../src/journal.ts"
+import { LOGIN_PATH_REGISTRY_KEY, loginShellPath, mergedSearchPath } from "../src/loginPath.ts"
 import { runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
-import { scratchDirectories } from "./execution.ts"
+import { scratchDirectories, sh } from "./execution.ts"
+import { journalOfType, testJournal } from "./journalFixture.ts"
+import { programStub } from "./programStub.ts"
 
 const loginFixture = scratchDirectories("makina-login-")
 /** The environment variable gates search for commands. */
@@ -12,10 +17,11 @@ const SEARCH_PATH = "PATH"
 /** A search path entry only the host process has, which no login shell adds. */
 const HOST_ONLY_ENTRY = "/makina-fixture/host-only/bin"
 
-/** Run a login-shell query through the host's gate runner, as production does. */
-function capture(directory: string): (command: string, timeoutMs: number) => Promise<string> {
-  return (command, timeoutMs) =>
-    runShell(directory, command, undefined, timeoutMs).then(({ output }) => output)
+/** Run a login-shell query through the host's gate runner. */
+function capture(
+  directory: string,
+): (command: string, timeoutMs: number) => ReturnType<typeof runShell> {
+  return (command, timeoutMs) => runShell(directory, command, undefined, timeoutMs)
 }
 
 /** Permission bits of an executable fixture script. */
@@ -58,4 +64,51 @@ test("gates search the host process PATH's entries after the login shell's", asy
   const searched = result.output.split(delimiter)
   expect(searched).toContain(HOST_ONLY_ENTRY)
   expect(searched.indexOf(HOST_ONLY_ENTRY)).toBe(searched.length - 1)
+})
+
+/** A value no secret pattern recognises, under a name none looks for: only the probe's own record keeps it out. */
+const OPAQUE_VALUE = "opaque-value-123"
+/** The search path the stand-in login shell exports. */
+const STUB_LOGIN_PATH = "/login/bin:/usr/bin:/bin"
+/** The environment variable that names the person's login shell. */
+const LOGIN_SHELL = "SHELL"
+
+test("the login-shell probe is journaled with its exit status and the number of variables it read, never with what they hold", async () => {
+  const directory = await loginFixture()
+  const stub = await programStub(
+    "login-shell",
+    `exec /usr/bin/env -i PLAIN_NAME=${OPAQUE_VALUE} ${SEARCH_PATH}=${STUB_LOGIN_PATH} /bin/bash -c "$2"`,
+  )
+  const shell = join(stub, "login-shell")
+  const listed = await sh(directory, `${shellQuote(shell)} -ilc 'env -0'`)
+  const variables = listed.output.split("\0").filter((entry) => entry.includes("="))
+  expect(variables).toContain(`PLAIN_NAME=${OPAQUE_VALUE}`)
+  const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
+    LOGIN_PATH_REGISTRY_KEY,
+    () => ({}),
+  )
+  const resolved = login.path
+  login.path = undefined
+  const journal = await testJournal()
+  try {
+    const run = await withEnv({ [LOGIN_SHELL]: shell }, () =>
+      withJournal(journal, () => runShell(directory, 'printf %s "$PATH"')),
+    )
+    expect(run.output.startsWith(STUB_LOGIN_PATH)).toBe(true)
+  } finally {
+    login.path = resolved
+  }
+  const [probe, command] = await journalOfType(journal.directory, "shell")
+  expect(probe).toMatchObject({ code: 0, variablesRead: variables.length })
+  expect(String(probe?.command)).toContain("env -0")
+  expect(probe).not.toHaveProperty("output")
+  expect(command).toMatchObject({ workdir: directory, code: 0 })
+  const files = await readdir(journal.directory, { recursive: true, withFileTypes: true })
+  const texts = await Promise.all(
+    files
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFile(join(entry.parentPath, entry.name), "utf8")),
+  )
+  expect(texts.length > 0).toBe(true)
+  expect(texts.join("")).not.toContain(OPAQUE_VALUE)
 })

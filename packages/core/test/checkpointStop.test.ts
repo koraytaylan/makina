@@ -33,6 +33,8 @@ let root = ""
 const STOP_MARKER_WRITES = 50
 /** Reason a legacy timestamp-only or unparsable stop marker yields. */
 const UNATTRIBUTED_STOP_REASON = "stop requested from an unidentified source"
+/** How a run's start and a delivery settlement take the run lock: a leftover marker is cleared. */
+const NEW_WORK = { clearsLeftoverStop: true }
 
 test("a stop request needs a live run and refuses a crashed run's stale lock", async () => {
   root = await scratch()
@@ -66,15 +68,19 @@ test("a failed run's automatic repair is stoppable, and its stop survives the re
       "an automatic repair appears active for plan '0001-a'",
     )
     await requestStop(root, "0001-a", "chat")
-    // The repair's own recovery takes the run lock; the stop meant for the repair is kept.
+    // The repair's own recovery and the start of the run it repaired take the run lock; the stop
+    // meant for the repair is kept.
     await (await acquireLock(root, "0001-a"))()
+    await (await acquireLock(root, "0001-a", NEW_WORK))()
     expect(await stopRequested(root, "0001-a")).toBe(true)
   } finally {
     await releaseRepair()
   }
   expect(await selfRepairIsLive(root, "0001-a")).toBe(false)
-  // Once the repair ended, a run lock clears the leftover marker as usual.
+  // Once the repair ended, a recovery's run lock still keeps the stop, and a run's start clears it.
   await (await acquireLock(root, "0001-a"))()
+  expect(await stopRequested(root, "0001-a")).toBe(true)
+  await (await acquireLock(root, "0001-a", NEW_WORK))()
   expect(await stopRequested(root, "0001-a")).toBe(false)
   await expect(requestStop(root, "0001-a", "chat")).rejects.toThrow(
     "no active Makina run for 0001-a",
@@ -124,7 +130,7 @@ test("a start being admitted refuses a second start, is stoppable, and its stop 
     )
     await requestStop(root, "0001-a", "dashboard")
     // The start's own run lock keeps the stop meant for it.
-    const releaseRun = await acquireLock(root, "0001-a")
+    const releaseRun = await acquireLock(root, "0001-a", NEW_WORK)
     expect(await stopRequested(root, "0001-a")).toBe(true)
     await releaseRun()
   } finally {
@@ -210,11 +216,13 @@ test("pidIsLive reports a running process as live and a reaped child as dead", a
   expect(pidIsLive(child.pid)).toBe(false)
 })
 
-test("acquiring the lock clears a leftover marker but a stop sent once the lock exists survives", async () => {
+test("a lock taken to recover or prove a saved run keeps the leftover marker that new work clears, and a stop sent once that work's lock exists survives", async () => {
   root = await scratch()
   await mkdir(slugDir(root, "0001-a"), { recursive: true })
   await writeFile(stopRequestPath(root, "0001-a"), "leftover\n")
-  const release = await acquireLock(root, "0001-a")
+  await (await acquireLock(root, "0001-a"))()
+  expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(true)
+  const release = await acquireLock(root, "0001-a", NEW_WORK)
   try {
     expect(await Bun.file(stopRequestPath(root, "0001-a")).exists()).toBe(false)
     await requestStop(root, "0001-a", "dashboard")

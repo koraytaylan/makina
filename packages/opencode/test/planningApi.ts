@@ -44,11 +44,12 @@ export class PlanningApi extends PlanningApiState {
     })
     return Promise.resolve({ id })
   }
-  get(input: { [SESSION_ID_FIELD]: string }): Promise<Record<string, unknown>> {
-    return Promise.resolve({
+  async get(input: { [SESSION_ID_FIELD]: string }): Promise<Record<string, unknown>> {
+    await this.sessionLookedUp?.(input.sessionID)
+    return {
       location: { directory: this.sessions.get(input.sessionID)?.directory ?? this.root },
       model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "medium" },
-    })
+    }
   }
   move(input: { [SESSION_ID_FIELD]: string; directory: string }): Promise<void> {
     const session = this.sessions.get(input.sessionID)

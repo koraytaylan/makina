@@ -1,6 +1,7 @@
 /** Role child spawning: model and capability refusals, creation, checkout placement and setup cleanup. */
 
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { prepareHostConfiguration } from "./hostConfigurationHold.ts"
 import { journalEvent, journalFailure } from "./journal.ts"
 import { readableTreeRules } from "./roleCheckoutOnly.ts"
 import { disposeRoleEnvironment, isolateRoleEnvironment } from "./roleEnvironment.ts"
@@ -44,6 +45,8 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
   await roleMilestone(api, options.parentID, "Creating a role session in its checkout.", {
     stage: "setup",
   })
+  // Before the host's session exists, so the host never sees a placeholder appear under a session located there.
+  await prepareHostConfiguration(options.directory)
   const session = await createRoleSession(api, options)
   journalEvent("role.start", {
     sessionId: session.id,
@@ -155,9 +158,12 @@ async function prepareRoleSession(
  * deletion removes the parent's session tree, so a resumed stage must be able
  * to spawn a durable replacement instead of failing every new role with
  * `Session.NotFoundError`.
+ * @throws The `options.signal` reason when it was aborted before the session was created.
  */
 async function createRoleSession(api: SessionApi, options: SpawnOptions): Promise<{ id: string }> {
   const parentId = await liveParentId(api, api.roleParent?.(options.parentID) ?? options.parentID)
+  // An abort that arrived while the spawn prepared or looked up its parent ends it before the host creates a session.
+  options.signal?.throwIfAborted()
   try {
     return await createChildSession(api, options, parentId)
   } catch (error) {

@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
-import { gitOk, WITHOUT_HOOKS } from "./git.ts"
+import { gitOk } from "./git.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 
@@ -117,9 +117,9 @@ interface DisposableWorktree {
 }
 
 /**
- * Run `work` in a detached, host-owned disposable checkout. Checkout hooks are
- * disabled so they cannot provision dependencies and hide a missing approved
- * setup route. Registration and the cleanup run through
+ * Run `work` in a detached, host-owned disposable checkout. No checkout hook
+ * runs, so none can provision dependencies and hide a missing approved setup
+ * route. Registration and the cleanup run through
  * {@link serializedWorktree}; cleanup force-removes the worktree, deletes the
  * directory and prunes registration on every exit, including a failed add that
  * left a partial checkout or registration, and a failed step never replaces
@@ -133,9 +133,7 @@ async function withDisposableWorktree<T>(
   const { ref, directory, onCleanupFailure = noop } = checkout
   let attached = false
   try {
-    await serializedWorktree(() =>
-      gitOk(root, [...WITHOUT_HOOKS, "worktree", "add", "--detach", directory, ref]),
-    )
+    await serializedWorktree(() => gitOk(root, ["worktree", "add", "--detach", directory, ref]))
     attached = true
     return await work(directory)
   } finally {

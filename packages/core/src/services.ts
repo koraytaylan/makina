@@ -7,11 +7,17 @@ import { asRefusal } from "./errorMessage.ts"
 import type { Forge } from "./forge.ts"
 import { githubForge } from "./forgeGithub.ts"
 import { gitlabForge } from "./forgeGitlab.ts"
+import { githubHost } from "./githubCliToken.ts"
 import { remoteFetchUrl, remotePushUrl } from "./gitRemote.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import type { KeychainPorts } from "./keychainToken.ts"
-import { forgeOfHost, parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
+import {
+  forgeOfHost,
+  parseRemoteUrl,
+  type RemoteRepository,
+  redactUrlCredentials,
+} from "./remoteRepository.ts"
 import { configuredToken, tokenAccess } from "./serviceCredential.ts"
 import { azureDeliveryForge, azureWorkSource } from "./servicesAzure.ts"
 import { serviceToken } from "./serviceToken.ts"
@@ -82,22 +88,32 @@ function forgeKind(
   return known
 }
 
-/** The repository a forge hosts: the one its settings name, else the one the remote's URL names. */
-function hostedRepository(
+/**
+ * The repository the remote `remoteName` names, for a GitHub or GitLab whose settings name none: only
+ * when the remote is on the service `apiUrl` reaches, so one service's path is never asked of another.
+ */
+function remoteRepository(
   kind: ForgeKind,
-  named: string | undefined,
+  apiUrl: string,
   remoteName: string,
   remote: RemoteRepository | undefined,
 ): string {
-  const repository = named ?? remote?.path
-  if (repository === undefined) {
+  const setting = REPOSITORY_SETTINGS[kind]
+  if (remote === undefined) {
     throw new Error(
       asRefusal(
-        `the remote ${remoteName} names no hosted repository, so factory.toml must set ${REPOSITORY_SETTINGS[kind]}`,
+        `the remote ${remoteName} names no hosted repository, so factory.toml must set ${setting}`,
       ),
     )
   }
-  return repository
+  if (!onService(kind, remote.host, apiUrl)) {
+    throw new Error(
+      asRefusal(
+        `the remote ${remoteName} is on ${remote.host}, not on the ${FORGE_NAMES[kind]} that ${kind}.api_url (${redactUrlCredentials(apiUrl)}) reaches, so factory.toml must set ${setting}`,
+      ),
+    )
+  }
+  return remote.path
 }
 
 async function forgeOf(
@@ -113,8 +129,8 @@ async function forgeOf(
     if (settings === undefined) {
       throw new Error(missingTable(kind, remoteName))
     }
-    const repository = hostedRepository(kind, settings.repository, remoteName, remote)
     const { apiUrl, apiVersion } = settings
+    const repository = settings.repository ?? remoteRepository(kind, apiUrl, remoteName, remote)
     const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
     return githubForge({ apiUrl, apiVersion, repository, token }, limits)
   }
@@ -125,9 +141,10 @@ async function forgeOf(
   if (settings === undefined) {
     throw new Error(missingTable(kind, remoteName))
   }
-  const project = hostedRepository(kind, settings.project, remoteName, remote)
-  const token = await configuredToken("gitlab", settings, settings.apiUrl, tokenAccess(inputs))
-  return gitlabForge({ apiUrl: settings.apiUrl, project, token }, limits)
+  const { apiUrl } = settings
+  const project = settings.project ?? remoteRepository(kind, apiUrl, remoteName, remote)
+  const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
+  return gitlabForge({ apiUrl, project, token }, limits)
 }
 
 function missingTable(kind: ForgeKind, remoteName: string): string {
@@ -153,11 +170,7 @@ async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> 
   return { kind, forge: await forgeOf(kind, inputs, delivery.remote, pushUrl), pushUrl, fetchUrl }
 }
 
-/**
- * The repository a GitHub or GitLab source reads when its settings name none: the remote's, but only
- * when that remote is on the service the settings reach, so one service's path is never asked of
- * another.
- */
+/** The repository a GitHub or GitLab source reads: the one its settings name, else the remote's. */
 async function sourceRepository(
   inputs: ServiceInputs,
   kind: ForgeKind,
@@ -168,26 +181,23 @@ async function sourceRepository(
   }
   const remoteName = inputs.config.delivery?.remote ?? DEFAULT_REMOTE
   const remote = parseRemoteUrl(await remoteFetchUrl(inputs.root, remoteName))
-  if (remote === undefined || !onService(kind, remote.host, settings.apiUrl)) {
-    throw new Error(
-      asRefusal(
-        `the remote ${remoteName} does not name a repository on the ${FORGE_NAMES[kind]} that ${kind}.api_url reaches, so factory.toml must set ${REPOSITORY_SETTINGS[kind]}`,
-      ),
-    )
-  }
-  return remote.path
+  return remoteRepository(kind, settings.apiUrl, remoteName, remote)
 }
 
-/** The subdomain a GitHub that is not github.com may serve its API from: `api.<host>`, as github.com does. */
-const API_SUBDOMAIN = "api."
-
 /**
- * Whether `host` is the service's public host or the host its configured API is served from: the
- * same host, as a server a company hosts has, or its `api.` subdomain.
+ * Whether `host` is the host the configured API serves: for GitHub, the GitHub host of its API
+ * address (`githubHost`), and for GitLab, whose API is served under `/api/v4`, the API's own host.
  */
 function onService(kind: ForgeKind, host: string, apiUrl: string): boolean {
-  const apiHost = URL.parse(apiUrl)?.hostname.toLowerCase()
-  return forgeOfHost(host) === kind || apiHost === host || apiHost === `${API_SUBDOMAIN}${host}`
+  const api = URL.parse(apiUrl)
+  if (api === null) {
+    return false
+  }
+  const apiHost = api.hostname.toLowerCase()
+  if (kind === "github") {
+    return githubHost(api, apiHost) === host
+  }
+  return apiHost === host
 }
 
 async function jiraWorkSource(

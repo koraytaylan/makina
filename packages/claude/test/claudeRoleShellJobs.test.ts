@@ -7,8 +7,10 @@ import process from "node:process"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
+import { signalProcessGroup } from "@makina/core/processGroup.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
-import { within } from "@makina/core/test/timing.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { roleSystemPrompt } from "../src/roleAgentSpec.ts"
 import { roleArguments } from "../src/roleProcessArguments.ts"
 import { ROLE_TOOL_GUIDANCE } from "../src/roleRules.ts"
@@ -18,17 +20,26 @@ import {
   SHELL_JOBS_DIRECTORY,
   shellJobsDirectory,
 } from "../src/roleShellJobs.ts"
-import {
-  ask,
-  type Fixture,
-  fixture,
-  removeRoleHookFixtures,
-  runCommand,
-  scratch,
-} from "./claudeRoleHarness.ts"
+import { runCommand } from "./claudeRoleCommand.ts"
+import { ask, type Fixture, fixture, removeRoleHookFixtures, scratch } from "./claudeRoleHarness.ts"
 import { withRoleVariables } from "./claudeRoleShellScreenFixture.ts"
 
-afterEach(removeRoleHookFixtures)
+/** One call a test started in its own process group, and its exit. */
+interface StartedCall {
+  shell: ReturnType<typeof spawn>
+  exited: Promise<number | null>
+}
+
+/** Calls the running test started, whose groups are killed after it whatever its outcome. */
+const calls: StartedCall[] = []
+
+afterEach(async () => {
+  await forEachSequentially(calls.splice(0), async ({ shell, exited }) => {
+    signalProcessGroup(shell.pid ?? 0, "SIGKILL")
+    await within(exited, "started call exit")
+  })
+  await removeRoleHookFixtures()
+})
 
 /** Whether this host creates the sandboxes the tests below run their commands in. */
 const BUBBLEWRAP = await sandboxAvailable(process.cwd())
@@ -42,24 +53,25 @@ const PAST_BOUND = 8
 /** Digits of a made-up finished job's index in its name, so the names sort in order. */
 const FAKE_INDEX_DIGITS = 2
 
-/** How often, and how many times, a test looks for a job's first record. */
-const RECORD_POLL_MS = 50
-const RECORD_POLL_ATTEMPTS = 200
+/** How often, and how many times, a test looks for a job's first record: about ten seconds. */
+const RECORD_POLL = { attempts: 200, intervalMs: 50 }
+
+/**
+ * Bound on a test that starts a recorded call and waits for its record, then for its state: both waits whole,
+ * with headroom, so their own errors name a slow sandbox rather than the test's limit.
+ */
+const JOB_TEST_TIMEOUT_MS = 25_000
 
 /** Resolves once some recorded job reads `running`; fails past the poll budget. */
-async function untilRunning(jobs: string, attempts = RECORD_POLL_ATTEMPTS): Promise<void> {
-  let seen: string[] = []
-  if (existsSync(jobs)) {
-    seen = await states(jobs).catch(() => [])
-  }
-  if (seen.includes("running")) {
-    return
-  }
-  if (attempts <= 0) {
+async function untilRunning(jobs: string): Promise<void> {
+  const running = await pollUntil(
+    async () =>
+      existsSync(jobs) && (await states(jobs).catch((): string[] => [])).includes("running"),
+    RECORD_POLL,
+  )
+  if (!running) {
     throw new Error("no job of the role ever read running")
   }
-  await Bun.sleep(RECORD_POLL_MS)
-  return untilRunning(jobs, attempts - 1)
 }
 
 /** A role whose shell environment names a private build directory, as every factory role's does. */
@@ -89,11 +101,16 @@ async function states(jobs: string): Promise<string[]> {
   )
 }
 
-/** Starts one rewritten call as Claude Code does, in its own process group, and resolves when it exits. */
-function startCall(command: string, cwd: string) {
+/**
+ * Starts one rewritten call as Claude Code does, in its own process group, and resolves when it exits. The group
+ * is killed after the test.
+ */
+function startCall(command: string, cwd: string): StartedCall {
   const shell = spawn(BASH_PROGRAM, ["-c", command], { cwd, detached: true, stdio: "ignore" })
   const exited = new Promise<number | null>((resolve) => shell.once("exit", resolve))
-  return { shell, exited }
+  const call = { shell, exited }
+  calls.push(call)
+  return call
 }
 
 test("a role's shell record lies beside its TMPDIR, and a role with no TMPDIR keeps none", () => {
@@ -144,11 +161,12 @@ describe.skipIf(!BUBBLEWRAP)("a recorded command under bubblewrap", () => {
     expect(await readFile(join(record, "output"), "utf8")).toBe("kept\n")
   })
 
-  test("a later call sees a command an earlier call left running and stops it, before it can write", async () => {
-    const { f, jobs } = await jobFixture()
-    const late = join(f.checkout, "late.txt")
-    const first = startCall(await rewritten(f, `sleep 31; echo late > ${late}`), f.checkout)
-    try {
+  test(
+    "a later call sees a command an earlier call left running and stops it, before it can write",
+    async () => {
+      const { f, jobs } = await jobFixture()
+      const late = join(f.checkout, "late.txt")
+      const first = startCall(await rewritten(f, `sleep 31; echo late > ${late}`), f.checkout)
       await untilRunning(jobs)
       // The later call's own namespace hides the first call's processes, so only the record shows it.
       const seen = await runCommand(
@@ -162,33 +180,35 @@ describe.skipIf(!BUBBLEWRAP)("a recorded command under bubblewrap", () => {
       await within(first.exited, "stopped call exit", STATE_WINDOW_MS)
       expect(await states(jobs)).toEqual(["stopped", "exit 0"])
       expect(existsSync(late)).toBe(false)
-    } finally {
-      if (first.shell.exitCode === null) {
-        process.kill(-(first.shell.pid ?? 0), "SIGKILL")
-      }
-    }
-  })
+    },
+    JOB_TEST_TIMEOUT_MS,
+  )
 })
 
 describe.skipIf(!BUBBLEWRAP)("a later call under bubblewrap", () => {
-  test("a call killed outright reads as killed to the next call, never as running", async () => {
-    const { f, jobs } = await jobFixture()
-    const first = startCall(await rewritten(f, "sleep 30"), f.checkout)
-    await untilRunning(jobs)
-    process.kill(-(first.shell.pid ?? 0), "SIGKILL")
-    await within(first.exited, "killed call exit")
-    const next = await runCommand(
-      await rewritten(f, `cat "$MAKINA_SHELL_JOBS"/*/state`),
-      f.checkout,
-    )
-    expect(next.stdout).toBe("killed\nrunning\n")
-    expect(await states(jobs)).toEqual(["killed", "exit 0"])
-  })
+  test(
+    "a call killed outright reads as killed to the next call, never as running",
+    async () => {
+      const { f, jobs } = await jobFixture()
+      const first = startCall(await rewritten(f, "sleep 30"), f.checkout)
+      await untilRunning(jobs)
+      process.kill(-(first.shell.pid ?? 0), "SIGKILL")
+      await within(first.exited, "killed call exit")
+      const next = await runCommand(
+        await rewritten(f, `cat "$MAKINA_SHELL_JOBS"/*/state`),
+        f.checkout,
+      )
+      expect(next.stdout).toBe("killed\nrunning\n")
+      expect(await states(jobs)).toEqual(["killed", "exit 0"])
+    },
+    JOB_TEST_TIMEOUT_MS,
+  )
 
-  test("a start removes the oldest finished jobs past the bound, and keeps one that still runs", async () => {
-    const { f, jobs } = await jobFixture()
-    const running = startCall(await rewritten(f, "sleep 30"), f.checkout)
-    try {
+  test(
+    "a start removes the oldest finished jobs past the bound, and keeps one that still runs",
+    async () => {
+      const { f, jobs } = await jobFixture()
+      startCall(await rewritten(f, "sleep 30"), f.checkout)
       await untilRunning(jobs)
       const [held] = await readdir(jobs)
       // Older finished jobs, named before the running one.
@@ -207,9 +227,7 @@ describe.skipIf(!BUBBLEWRAP)("a later call under bubblewrap", () => {
       expect(kept.length).toBe(MAX_KEPT_SHELL_JOBS)
       expect(kept).toContain(String(held))
       expect(kept).not.toContain("20000101T000000Z-1")
-    } finally {
-      process.kill(-(running.shell.pid ?? 0), "SIGKILL")
-      await running.exited
-    }
-  })
+    },
+    JOB_TEST_TIMEOUT_MS,
+  )
 })

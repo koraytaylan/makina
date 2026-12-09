@@ -1,7 +1,8 @@
 import { runIsStoppable } from "@makina/core/checkpointLock.ts"
 import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
-import { retryLiveTask } from "@makina/core/liveTaskRetry.ts"
+import { refusalReason } from "@makina/core/errorMessage.ts"
+import { type LiveTaskRetryOutcome, retryLiveTask } from "@makina/core/liveTaskRetry.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
 import type { DashboardReload, MakinaDashboardProps } from "./tuiDashboardModel.tsx"
@@ -30,11 +31,32 @@ function retryableTask(plan: DashboardPlan | undefined, task: DashboardTask | un
 }
 
 /**
+ * Why a live run did not take a task back, when that ends the retry: the run does not know the task,
+ * the task has not failed in it, or the run refused it. Undefined when no live run can take a task.
+ */
+function liveRetryRefusal(
+  outcome: Exclude<LiveTaskRetryOutcome, "retried">,
+  slug: string,
+  taskId: string,
+): string | undefined {
+  if (outcome === "unknown-task") {
+    return `${slug} has no task ${taskId} that its run runs.`
+  }
+  if (outcome === "not-failed") {
+    return `Task ${taskId} of ${slug} has not failed in its live run; nothing was retried.`
+  }
+  if (outcome === "not-live") {
+    return undefined
+  }
+  return `Task ${taskId} of ${slug} was not retried: ${refusalReason(outcome.refused)}`
+}
+
+/**
  * Retry one failed task with a fresh budget, after a confirmation. A live run takes the task back
  * into its task pool at once; with no run live, the run is resumed through the same
  * `/makina-implement` the dashboard's run action sends, which retries every failed task. A task
- * the run does not know, one that has not failed, and a run that is live but can no longer take
- * a task back are refused with a toast, retrying nothing.
+ * the run does not know, one that has not failed, one its live run refuses to take back, and a
+ * run that is live but can no longer take a task back are refused with a toast, retrying nothing.
  */
 async function retryDashboardTask(options: DashboardTaskRetry): Promise<void> {
   const { props, plan, task, reload } = options
@@ -48,7 +70,7 @@ async function retryDashboardTask(options: DashboardTaskRetry): Promise<void> {
   if (!confirmed) {
     return
   }
-  const root = props.root
+  const { root } = props
   const outcome = await retryLiveTask(root, slug, task.id)
   if (outcome === "retried") {
     props.context.ui.toast.show({
@@ -60,19 +82,11 @@ async function retryDashboardTask(options: DashboardTaskRetry): Promise<void> {
     await reload()
     return
   }
-  if (outcome === "unknown-task") {
+  const refusal = liveRetryRefusal(outcome, slug, task.id)
+  if (refusal !== undefined) {
     props.context.ui.toast.show({
       title: "Could not retry task",
-      message: `${slug} has no task ${task.id} that its run runs.`,
-      variant: "error",
-      duration: READABLE_TOAST_DURATION_MS,
-    })
-    return
-  }
-  if (outcome === "not-failed") {
-    props.context.ui.toast.show({
-      title: "Could not retry task",
-      message: `Task ${task.id} of ${slug} has not failed in its live run; nothing was retried.`,
+      message: refusal,
       variant: "error",
       duration: READABLE_TOAST_DURATION_MS,
     })
@@ -101,5 +115,4 @@ async function retryDashboardTask(options: DashboardTaskRetry): Promise<void> {
   ignoreRejection(startDashboardRun({ props, plan, reload }))
 }
 
-export type { DashboardTaskRetry }
 export { retryableTask, retryDashboardTask }

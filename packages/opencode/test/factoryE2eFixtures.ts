@@ -1,6 +1,7 @@
 import { afterEach, expect, setDefaultTimeout } from "bun:test"
 import { CHECKOUT_ONLY_RULE } from "@makina/core/roleCheckoutOnly.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
+import { ACTIONS_PAST_THE_ROLE_SESSION } from "@makina/core/verification.ts"
 
 export function registerFactoryE2eHooks(): void {
   setDefaultTimeout(E2E_TEST_TIMEOUT_MS)
@@ -216,7 +217,7 @@ export const READ_ONLY_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
   ...[
     "edit",
-    "subagent",
+    ...ACTIONS_PAST_THE_ROLE_SESSION,
     "makina_implement",
     "makina_repair",
     "makina_repair_feedback",
@@ -249,10 +250,11 @@ export const INTEGRATION_REVIEWER_RULES = [
   ...HOST_CHECKOUT_ONLY_RULES,
 ]
 
-/** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
+/** Implementing architects keep edit and verification authority but never reach past their own session or start nested lifecycle runs. */
 export const IMPLEMENTING_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
   ...[
+    ...ACTIONS_PAST_THE_ROLE_SESSION,
     "makina_implement",
     "makina_repair",
     "makina_repair_feedback",

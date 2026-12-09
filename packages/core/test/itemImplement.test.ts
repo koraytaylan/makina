@@ -5,11 +5,18 @@ import { join } from "node:path"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { itemKeyOf, startItemIfNamed } from "../src/itemImplement.ts"
+import {
+  liveModes,
+  readWatchRecord,
+  startAutoModeControl,
+  startWatchControl,
+} from "../src/modeControl.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import type { WatchWorkflows } from "../src/watch.ts"
 import { withEnv } from "./env.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { admittedIssue, intakeConfig, intakeHarness, LABEL, TOKEN } from "./intakeFixture.ts"
+import { plantUnverifiableAutoMode, plantUnverifiableWatch } from "./modeControlFixtures.ts"
 import { registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 
 registerPlanningBranchFixtures()
@@ -120,3 +127,60 @@ test("an item that an earlier run closed is refused as complete", () =>
     expect(result).toMatchObject({ failed: true })
     expect(result?.content).toContain("already complete and closed")
   }))
+
+test.each([
+  ["a watch", "watch", startWatchControl],
+  ["auto mode", "auto", startAutoModeControl],
+] as const)(
+  "an item start while %s runs for the repository is refused and starts nothing",
+  (named, kind, startControl) =>
+    withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github)
+      await writeSettings(harness.root, github)
+      const running = await startControl(harness.root, new AbortController().signal)
+      try {
+        const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+          startItemIfNamed(workflows(), {
+            sessionId: "s",
+            root: harness.root,
+            argument: String(issue),
+          }),
+        )
+        expect(result).toEqual({
+          content: `Makina implementation refused: ${named} already runs for this repository and would start the same plans; let it finish or end it with /makina-stop, then run the command again`,
+          failed: true,
+        })
+        expect(await readWatchRecord(harness.root)).toBeUndefined()
+        expect((await liveModes(harness.root)).map((mode) => mode.kind)).toEqual([kind])
+      } finally {
+        await running.dispose()
+      }
+    }),
+)
+
+test.each([
+  ["a watch", plantUnverifiableWatch],
+  ["auto mode", plantUnverifiableAutoMode],
+] as const)(
+  "an item start while %s may run under a lock that cannot be verified is refused with the cause and starts nothing",
+  (_named, plant) =>
+    withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github)
+      await writeSettings(harness.root, github)
+      const unverified = await plant(harness.root)
+      const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+        startItemIfNamed(workflows(), {
+          sessionId: "s",
+          root: harness.root,
+          argument: String(issue),
+        }),
+      )
+      expect(result).toEqual({
+        content: `Makina implementation refused: ${unverified}`,
+        failed: true,
+      })
+      expect(await readWatchRecord(harness.root)).toBeUndefined()
+    }),
+)

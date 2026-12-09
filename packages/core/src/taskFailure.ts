@@ -30,9 +30,13 @@ async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOut
  * Leave an interrupted task checkout clean for an owned resume: abandon an
  * unfinished conflict merge (landing replays it), restore the host-owned plan
  * record, and commit any in-progress implementation work on the task branch.
+ * A checkout left as found ({@link leftAsFound}) is not touched.
  */
 async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree } = context
+  if (leftAsFound(context, "interrupted work")) {
+    return
+  }
   if ((await resolveRevision(worktree, "MERGE_HEAD")) !== undefined) {
     await gitOk(worktree, ["merge", "--abort"])
   }
@@ -54,8 +58,33 @@ function failureSummary(detail: string): string {
   return excerpt(detail.replace(/\s+/gu, " ").trim(), FAILURE_SUMMARY_CHARACTERS)
 }
 
-/** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
-async function failTask(context: TaskRunContext, detail: string): Promise<TaskOutcome> {
+/** What a failure's cause ends with when the host left the task's checkout as it found it. */
+const CHECKOUT_LEFT = "The host left the task checkout as it found it and committed nothing in it."
+
+/**
+ * Whether the host leaves the task's checkout as found (a read-only role changed it and the host
+ * could not return it to its snapshot, or the host could not confirm that role's session stopped),
+ * logged with what is therefore not committed. The mark on the task's checkpoint state says so for
+ * every context of the task.
+ */
+function leftAsFound(context: TaskRunContext, uncommitted: string): boolean {
+  const { deps, task, tstate } = context
+  const reason = tstate.checkoutLeft?.reason
+  if (reason === undefined) {
+    return false
+  }
+  deps.log(
+    `task ${task.id}: ${uncommitted} not committed, the checkout is left as found: ${reason}`,
+  )
+  return true
+}
+
+/**
+ * Preserve failed work, record failure in the scheduler and checkpoint, and release its developer.
+ * A checkout left as found ({@link leftAsFound}) is not touched: its failure is recorded in the
+ * checkpoint alone, and the cause says so.
+ */
+async function failTask(context: TaskRunContext, cause: string): Promise<TaskOutcome> {
   const { deps, task, statuses, worktree, checkpoint, tstate } = context
   const { root, plan, log } = deps
   statuses.set(task.id, "failed")
@@ -63,12 +92,17 @@ async function failTask(context: TaskRunContext, detail: string): Promise<TaskOu
   tstate.failedWork = await workIdentity(context).catch((error: unknown): undefined => {
     log(`task ${task.id}: failed work not fingerprinted: ${errorMessage(error)}`)
   })
-  await restorePlanRecord(worktree, plan.relPath)
-  // The failure record is best-effort, but a lost one is named for the operator.
-  const recordLost = (error: unknown): void =>
-    log(`task ${task.id}: failure record not committed: ${errorMessage(error)}`)
-  await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
-  await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
+  let detail = cause
+  if (leftAsFound(context, "failure record")) {
+    detail = `${cause}\n${CHECKOUT_LEFT}`
+  } else {
+    await restorePlanRecord(worktree, plan.relPath)
+    // The failure record is best-effort, but a lost one is named for the operator.
+    const recordLost = (error: unknown): void =>
+      log(`task ${task.id}: failure record not committed: ${errorMessage(error)}`)
+    await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
+    await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
+  }
   tstate.stage = "failed"
   tstate.finishedAt = Date.now()
   tstate.failureReason = failureSummary(detail)

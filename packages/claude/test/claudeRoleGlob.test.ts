@@ -69,3 +69,20 @@ test("a Glob brace whose alternatives stay inside the searched checkout is allow
   const f = await fixture(DEVELOPER_RULES)
   expect(await askGlob(f, "{src,lib}/*.ts")).toMatchObject({ decision: "allow", kept: true })
 })
+
+test("a Glob pattern, or a brace alternative of one, that a tool could read as another pattern is refused by the pattern it stands for", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const cases: readonly [string, string][] = [
+    ["{~,src}/*", '"~/*" starts with ~'],
+    [" /etc/*", '" /etc/*" starts or ends with white space'],
+    ["src/*.ts\n", '"src/*.ts\\n" starts or ends with white space'],
+    ["src/\0*", '"src/\\u0000*" holds a NUL byte'],
+  ]
+  expect(await Promise.all(cases.map(([pattern]) => askGlob(f, pattern)))).toEqual(
+    cases.map(([, stated]) => ({
+      decision: "deny",
+      reason: `refused: Glob pattern ${stated}, so a tool could read it as another pattern than the one judged; name the searched directory in path and the pattern relative to it`,
+      kept: true,
+    })),
+  )
+})

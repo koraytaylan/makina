@@ -1,6 +1,6 @@
 /** Recognises a planning batch's approval commit on the base branch, including a landing whose record write was lost. */
 import { gitOk } from "./git.ts"
-import { resolveRevision } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, resolveRevision } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { confinedToBatchPlans } from "./planningValidation.ts"
@@ -28,7 +28,7 @@ async function unrecordedLanding(
     "log",
     "--first-parent",
     "--format=%H %P%x00%s",
-    `refs/heads/${record.baseBranch}`,
+    `${BRANCH_REF_PREFIX}${record.baseBranch}`,
     `^${record.baseOid}`,
   ])
   const subject = approvalSubject(record)

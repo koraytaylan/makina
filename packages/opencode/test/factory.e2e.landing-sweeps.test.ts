@@ -1,9 +1,19 @@
-import { expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { expect, spyOn, test } from "bun:test"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import {
+  integrationWorktreePath,
+  loadCheckpoint,
+  taskWorktreePath,
+} from "@makina/core/checkpoint.ts"
+import { errorMessage } from "@makina/core/errorMessage.ts"
+import { settled, within } from "@makina/core/test/timing.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
-import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import {
+  checkpointModule,
+  FACTORY_TEST_TIMEOUT_MS,
+  registerFactoryE2eHooks,
+} from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
 
@@ -23,6 +33,12 @@ const LANDING_SWEEP_START = "Plan gates after a landing: running"
 
 /** A sweep the fixture's plan tier cannot finish within one second. */
 const SLOW_GATE = { name: "slow", command: "sleep 1.2" }
+
+/** The task whose setup a test makes fail. */
+const SECOND_TASK = "add-negate-function"
+
+/** How long a failed run is given to settle while a landing sweep it started still runs. */
+const SETTLE_WAIT_MS = 2000
 
 /** The line of `logs` that first contains `text`, as its index. */
 function logged(logs: readonly string[], text: string): number {
@@ -132,6 +148,100 @@ test(
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     expect(landingSweeps(h)).toBe(1)
     expect(logged(h.logs, "longer than the 1s a landing is swept within")).toBeGreaterThan(-1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a run whose task worker throws does not settle while a landing sweep it started still runs",
+  async () => {
+    const correcting = Promise.withResolvers<void>()
+    const setupFailed = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const h: Harness = await harness(
+      "landing-sweep-outlived",
+      "true",
+      {
+        develop: DEVELOP,
+        review: async () => {
+          // A file where the second task's checkout belongs: its setup refuses it, a host error.
+          const blocked = taskWorktreePath(h.root, PLAN_SLUG, SECOND_TASK)
+          await mkdir(dirname(blocked), { recursive: true })
+          await writeFile(blocked, "not a checkout\n")
+          return verdictReply("ACCEPT")
+        },
+        integrationFix: async () => {
+          correcting.resolve()
+          await release.promise
+          return "The gate cannot pass without changing the approved records."
+        },
+      },
+      {
+        secondTask: true,
+        onTaskStage: (event) => {
+          if (event.task === SECOND_TASK && event.stage === "failed") {
+            setupFailed.resolve()
+          }
+        },
+      },
+    )
+    h.config.gates.push(NOTICE_GATE)
+    h.config.gateCorrections = 1
+    const outcome = h.run().then(
+      (report) => report,
+      (error: unknown) => errorMessage(error),
+    )
+    try {
+      await within(
+        Promise.all([correcting.promise, setupFailed.promise]),
+        "the sweep's correction and the second task's failed setup",
+        FACTORY_TEST_TIMEOUT_MS,
+      )
+      expect(await settled(outcome, SETTLE_WAIT_MS)).toBe(false)
+    } finally {
+      release.resolve()
+    }
+    expect(await outcome).toContain(`task ${SECOND_TASK} setup: worktree`)
+    // The sweep ended before the run did: its failure is logged, and the run then recorded its own.
+    expect(logged(h.logs, "notice still failing; the run continues")).toBeGreaterThan(-1)
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("failed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a landing sweep that throws ends the run's landing sweeps",
+  async () => {
+    const h = await harness(
+      "landing-sweep-throws",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { fanout: true },
+    )
+    const realSave = checkpointModule.saveCheckpoint
+    let refused = false
+    // The first sweep's own save, of the duration it measured, fails once.
+    const save = spyOn(checkpointModule, "saveCheckpoint").mockImplementation(
+      async (root, checkpoint) => {
+        if (!refused && checkpoint.planTierMs !== undefined) {
+          refused = true
+          throw new Error("simulated checkpoint write failure")
+        }
+        await realSave(root, checkpoint)
+      },
+    )
+    try {
+      expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    } finally {
+      save.mockRestore()
+    }
+    expect(
+      logged(
+        h.logs,
+        "plan gates after a landing did not complete: simulated checkpoint write failure",
+      ),
+    ).toBeGreaterThan(-1)
+    expect(landingSweeps(h)).toBe(1)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

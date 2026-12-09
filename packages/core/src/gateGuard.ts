@@ -50,8 +50,8 @@ async function gateGuardState(
  * Git state, or the {@link SHARED_CONTROL_CHANGE} that every linked worktree
  * shares, naming that gate: a gate may write only ignored output, so a mutating
  * gate fails its own proof instead of leaving byproducts to be blamed on a later
- * role or silently changing how Git (including the host's own commit hooks)
- * behaves in other checkouts. This check does not undo the change: on the task path the
+ * role or silently changing how Git behaves in other checkouts.
+ * This check does not undo the change: on the task path the
  * byproducts stay for the retried developer to remove or commit as reviewed
  * implementation work, and only the integration path restores a checkout that
  * was clean before its gates ran.

@@ -16,12 +16,12 @@ import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/roleEnv.
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "../src/roleHook.ts"
 import { SHELL_ENVIRONMENT_FILE } from "../src/roleHookShell.ts"
 import { parseRoleRulesFile } from "../src/roleRules.ts"
+import { runCommand } from "./claudeRoleCommand.ts"
 import {
   ask,
   FILE_PATH,
   fixture,
   removeRoleHookFixtures,
-  runCommand,
   scratch,
   stdin,
   verdictOf,

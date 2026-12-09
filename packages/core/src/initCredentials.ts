@@ -57,7 +57,7 @@ function keychainSetup(
     provide: async (missing) => {
       const { service, host } = accountParts(missing.account)
       const name = serviceName(service)
-      const answer = await askSecret(
+      const secret = await askSecret(
         {
           title: PROMPT_TITLE,
           message: `Enter your ${name} personal access token for ${host}. It is stored in your system keychain and never shown or logged.`,
@@ -65,10 +65,10 @@ function keychainSetup(
         environment,
         ports.prompt,
       )
-      if (answer.kind !== "secret") {
+      if (secret === undefined) {
         return
       }
-      await storeKeychainToken(missing.account, answer.secret.trim(), environment, ports.keychain)
+      await storeKeychainToken(missing.account, secret.trim(), environment, ports.keychain)
       return `Stored the ${name} token for ${host} in the system keychain.`
     },
   }

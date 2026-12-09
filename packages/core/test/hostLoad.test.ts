@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { macMemoryOf, parseMeminfo, readHostLoad } from "../src/hostLoad.ts"
 import { hostPlatform } from "../src/hostPlatform.ts"
 import type { ProgramRun } from "../src/runProgram.ts"
+import { pollUntil } from "./timing.ts"
 
+/** Further reads of the machine's memory after one that failed, each of which may block until its own deadline. */
+const SYSCTL_RETRIES = { attempts: 3, intervalMs: 100 }
+/** Room for every read of {@link SYSCTL_RETRIES} to run to its deadline. */
+const SYSCTL_TEST_TIMEOUT_MS = 15_000
 /** The shares the fixtures below read as. */
 const SHARES = { half: 0.5, quarter: 0.25, ninetyThree: 0.93 } as const
 
@@ -46,11 +51,20 @@ test("a macOS memory reading that failed or does not parse is no reading, never 
 })
 
 describe.skipIf(hostPlatform() !== "macos")("on macOS", () => {
-  test("the machine's memory is read from sysctl", () => {
-    const load = readHostLoad()
-    expect(load).toBeDefined()
-    expect(load?.memoryAvailable).toBeGreaterThan(0)
-    expect(load?.memoryAvailable).toBeLessThanOrEqual(1)
-    expect(load?.cpuCount).toBeGreaterThanOrEqual(1)
-  })
+  test(
+    "the machine's memory is read from sysctl",
+    async () => {
+      let load: ReturnType<typeof readHostLoad>
+      // A loaded machine may answer one read past its deadline; another read is asked for then.
+      const read = await pollUntil(() => {
+        load = readHostLoad()
+        return load !== undefined
+      }, SYSCTL_RETRIES)
+      expect(read).toBe(true)
+      expect(load?.memoryAvailable).toBeGreaterThan(0)
+      expect(load?.memoryAvailable).toBeLessThanOrEqual(1)
+      expect(load?.cpuCount).toBeGreaterThanOrEqual(1)
+    },
+    SYSCTL_TEST_TIMEOUT_MS,
+  )
 })

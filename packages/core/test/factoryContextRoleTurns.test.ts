@@ -4,7 +4,11 @@ import { roleTurnOptions } from "../src/factoryRoleSessions.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { emptyTokens, type TokenStage, type TokenTotals } from "../src/tokenUsage.ts"
 import type { FactoryConfig } from "../src/types.ts"
-import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+import {
+  ACTIONS_PAST_THE_ROLE_SESSION,
+  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
+  readOnlyArchitectRules,
+} from "../src/verification.ts"
 
 const REPORTED_INPUT = 7
 
@@ -54,7 +58,7 @@ test("read-only architects keep verification authority but every side effect is 
   expect(rules.slice(1)).toEqual(
     [
       "edit",
-      "subagent",
+      ...ACTIONS_PAST_THE_ROLE_SESSION,
       "makina_implement",
       "makina_repair",
       "makina_repair_feedback",
@@ -69,10 +73,11 @@ test("read-only architects keep verification authority but every side effect is 
   expect(READ_ONLY_ARCHITECT_DENIED_ACTIONS).toHaveLength(rules.length - 2)
 })
 
-test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
+test("implementing architects keep edit authority but never reach past their own session or start nested lifecycle runs", () => {
   expect(implementingArchitectRules()).toEqual([
     { action: "*", resource: "*", effect: "allow" },
     ...[
+      ...ACTIONS_PAST_THE_ROLE_SESSION,
       "makina_implement",
       "makina_repair",
       "makina_repair_feedback",

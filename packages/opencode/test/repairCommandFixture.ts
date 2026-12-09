@@ -1,11 +1,13 @@
 /** Shared fixtures of the repair command suites: the role rules repairs must spawn with, and the harness. */
 import { expect } from "bun:test"
+import { RepairAgents } from "@makina/core/repairAgent.ts"
+import { ACTIONS_PAST_THE_ROLE_SESSION } from "@makina/core/verification.ts"
 import { repairHarness } from "./repairHarness.ts"
 
 /** Side effects a repair review architect is denied up front rather than only detected afterwards. */
 const REVIEW_DENIED = [
   "edit",
-  "subagent",
+  ...ACTIONS_PAST_THE_ROLE_SESSION,
   "makina_implement",
   "makina_repair",
   "makina_repair_feedback",
@@ -14,8 +16,12 @@ const REVIEW_DENIED = [
   "makina_watch",
 ]
 
-/** Nested lifecycle runs a repair architect is denied; makina_repair stays for locked recovery. */
+/**
+ * What a repair architect is denied: every host action that reaches past its own session, and nested
+ * lifecycle runs; makina_repair stays for locked recovery.
+ */
 const ARCHITECT_DENIED = [
+  ...ACTIONS_PAST_THE_ROLE_SESSION,
   "makina_implement",
   "makina_repair_feedback",
   "makina_plan",
@@ -84,6 +90,19 @@ async function fixture(options: Parameters<typeof repairHarness>[0] = {}) {
   return h
 }
 
+/** Repair agents of a direct-calling host, over the fixture's sessions. */
+function hostDrivenRepairs(
+  h: Awaited<ReturnType<typeof fixture>>,
+  modelExists: (model: string) => Promise<boolean> = () => Promise.resolve(true),
+) {
+  const api = {
+    ...h.api,
+    environment: () => Promise.resolve(),
+    clearEnvironment: () => Promise.resolve(),
+  }
+  return new RepairAgents({ api, modelExists, toolCalling: "direct" }, {})
+}
+
 /** The invoking chat's latest local notice, where a refused repair handoff is reported. */
 function lastNotice(h: Awaited<ReturnType<typeof fixture>>): string | undefined {
   return h.synthetic.mock.calls.at(-1)?.[0].description
@@ -96,6 +115,7 @@ export {
   EXPECTED_ROLE_TURNS,
   FAST_RETRIES,
   fixture,
+  hostDrivenRepairs,
   lastNotice,
   REJECT,
   REVIEW_DENIED,

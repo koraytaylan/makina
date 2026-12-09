@@ -1,7 +1,10 @@
 /** A repair refreshes the spent plan-amendment budget of every unfinished task, and only those. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
-import { refreshAmendmentBudgets } from "../src/recover.ts"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { acquireLock, LockHeldError } from "../src/checkpointLock.ts"
+import { recoverRepairedRun, refreshAmendmentBudgets } from "../src/recover.ts"
 import { removeFixtures } from "./execution.ts"
 import { fixture, RECOVERY_TEST_TIMEOUT_MS, recoveryDirectories, SLUG } from "./recoverFixture.ts"
 
@@ -33,4 +36,21 @@ test("a repair refreshes the amendment budget of unfinished tasks and keeps fini
   expect(saved?.tasks.spent?.amendmentAttempts).toBe(0)
   expect(saved?.tasks.done?.amendmentAttempts).toBe(1)
   expect(saved?.tasks.fresh?.amendmentAttempts).toBeUndefined()
+})
+
+test("a repair's recovery refreshes the amendment budgets under the run lock, and writes nothing while a live run holds it", async () => {
+  const h = await fixture()
+  h.checkpoint.tasks.b.amendmentAttempts = 1
+  await saveCheckpoint(h.root, h.checkpoint)
+  const state = join(slugDir(h.root, SLUG), "state.json")
+  const saved = await readFile(state, "utf8")
+  const release = await acquireLock(h.root, SLUG)
+  try {
+    await expect(recoverRepairedRun(h.root, SLUG)).rejects.toBeInstanceOf(LockHeldError)
+  } finally {
+    await release()
+  }
+  expect(await readFile(state, "utf8")).toBe(saved)
+  await recoverRepairedRun(h.root, SLUG)
+  expect((await loadCheckpoint(h.root, SLUG))?.tasks.b.amendmentAttempts).toBe(0)
 })

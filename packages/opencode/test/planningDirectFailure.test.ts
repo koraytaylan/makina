@@ -8,6 +8,7 @@ import type { Planning } from "@makina/core/planning.ts"
 import { MAX_DECISION_HEADER_CHARACTERS } from "@makina/core/planningQuestion.ts"
 import { listPlanningRecords, PLANNING_RECORD_EXTENSION } from "@makina/core/planningRecords.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import type { PlanningApi } from "./planningApi.ts"
 import {
   core,
@@ -223,7 +224,7 @@ test(
       return new Promise(noop)
     }
     const run = plan(planner, { signal: controller.signal })
-    await started.promise
+    await within(started.promise, "the authoring packet's start", STEP_WAIT_MS)
     controller.abort(new Error("stop requested"))
     await run.settled
     const [report] = reports(api)

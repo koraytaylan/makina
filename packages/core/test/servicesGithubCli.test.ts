@@ -70,6 +70,7 @@ test("a delivery to GitHub signs in with the gh login when token_source says so"
       "[github]",
       'token_source = "gh"',
       `api_url = "${fake.url}"`,
+      'repository = "acme/widgets"',
       "[delivery]",
       'kind = "pull_request"',
     )

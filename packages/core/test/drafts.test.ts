@@ -3,7 +3,7 @@
  * and argument matching.
  */
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
@@ -12,7 +12,9 @@ import { MAKINA_DRAFTS_DIR_KEY, XDG_STATE_HOME_KEY } from "../src/externalKeys.t
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 import { assignEnv, captureEnv, withEnv } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
 
+const cwdScratch = scratchDirectories("drafts-cwd-")
 let base = ""
 const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR"])
 
@@ -114,8 +116,7 @@ describe("draft argument matching", () => {
   })
 
   test("a relative path resolves only against the staging area, never the process cwd", async () => {
-    await mkdir(fixtureScratchRoot(), { recursive: true })
-    const parent = await mkdtemp(join(fixtureScratchRoot(), "drafts-cwd-"))
+    const parent = await cwdScratch()
     const local = join(parent, "repo-abc12345")
     await mkdir(join(local, "0005-other"), { recursive: true })
     const cwd = process.cwd()
@@ -128,7 +129,6 @@ describe("draft argument matching", () => {
       expect(matchDraftNames(drafts, "./0005-other", local)).toEqual(["0005-other"])
     } finally {
       process.chdir(cwd)
-      await rm(parent, { recursive: true, force: true })
     }
   })
 })

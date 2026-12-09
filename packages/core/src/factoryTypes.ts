@@ -155,6 +155,8 @@ interface TaskRunContext {
   gatesOutput?: string
   /** The host's warning about contract changes on this branch that no approved revision carries. */
   contractDrift?: string
+  /** The failure a granted retry of this task answers, read before its setup and recorded once the task is claimed. */
+  retried?: string
 }
 
 /**

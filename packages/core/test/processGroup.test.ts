@@ -1,11 +1,12 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { readFileSync } from "node:fs"
+import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
 import { hasLinuxKernel, hostPlatform } from "../src/hostPlatform.ts"
-import { processGroupAlive, signalProcessGroup } from "../src/processGroup.ts"
-import { pollUntil } from "./timing.ts"
+import { processGroupAlive, processGroupEnds, signalProcessGroup } from "../src/processGroup.ts"
+import { pollUntil, within } from "./timing.ts"
 
 /** A pid no process holds: the group it would name is empty. */
 const EMPTY_GROUP_PID = 2_147_483_646
@@ -23,6 +24,53 @@ test("a detached group is alive until it is killed, then reports empty", async (
   expect(processGroupAlive(pid)).toBe(false)
 })
 
+/** Spaces between the columns of a process list line. */
+const COLUMN_GAP = /\s+/u
+
+/** A group another user leads, from the process list: a root process that leads its own group, past init's. */
+function otherUsersGroup(): number | undefined {
+  if (process.getuid?.() === 0) {
+    return undefined
+  }
+  const listing = spawnSync("/bin/ps", ["-A", "-o", "pid=,pgid=,uid="], { encoding: "utf8" }).stdout
+  const rows = listing.split("\n").map((line) => line.trim().split(COLUMN_GAP).map(Number))
+  return rows.find(([pid = 0, pgid, uid]) => pid > 1 && pid === pgid && uid === 0)?.[0]
+}
+
+/** A root-led group, absent where this test runs as root or no root process is visible, as in a container. */
+const OTHER_USERS_GROUP = otherUsersGroup()
+
+/** The error code `process.kill` throws for process group `pgid`, or undefined when it takes the signal. */
+function groupKillCode(pgid: number, signal: NodeJS.Signals | 0): string | undefined {
+  try {
+    process.kill(-pgid, signal)
+    return undefined
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code
+  }
+}
+
+test("process.kill signals a group by its negative id: a live group takes it and an empty one answers ESRCH", async () => {
+  const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" })
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+  try {
+    const pid = child.pid ?? 0
+    expect(groupKillCode(pid, 0)).toBeUndefined()
+    expect(groupKillCode(EMPTY_GROUP_PID, 0)).toBe("ESRCH")
+    expect(groupKillCode(EMPTY_GROUP_PID, "SIGKILL")).toBe("ESRCH")
+    expect(groupKillCode(pid, "SIGKILL")).toBeUndefined()
+  } finally {
+    child.kill("SIGKILL")
+    await exited
+  }
+})
+
+describe.skipIf(OTHER_USERS_GROUP === undefined)("with another user's group visible", () => {
+  test("process.kill refuses another user's group with EPERM", () => {
+    expect(groupKillCode(OTHER_USERS_GROUP ?? 0, 0)).toBe("EPERM")
+  })
+})
+
 test("signalling an empty group is success, and the group is reported absent", () => {
   expect(signalProcessGroup(EMPTY_GROUP_PID, "SIGKILL")).toBeUndefined()
   expect(processGroupAlive(EMPTY_GROUP_PID)).toBe(false)
@@ -38,6 +86,8 @@ const UNAWAITED_CHILD = "set -m; (sleep 0.1) & echo $!; exec sleep 30"
 const ENDED = "Z"
 /** How long the child may take to end: far longer than its tenth of a second. */
 const ENDED_WAIT = { attempts: 100, intervalMs: 50 }
+/** A wait for a group's end that a group held by its ended member outlasts. */
+const SHORT_END_DEADLINE_MS = 200
 
 /** The state letter of process `pid`, from `/proc` on Linux and `ps` elsewhere; empty when no process has it. */
 function processState(pid: number): string {
@@ -68,6 +118,10 @@ test("a group whose only member has ended without being awaited is signalled wit
     expect(signalProcessGroup(child, "SIGKILL")).toBeUndefined()
     // Until its parent awaits it, the ended child is still a member, on either system.
     expect(processGroupAlive(child)).toBe(true)
+    // So a wait for its end, signalling it again and again, gives up at its deadline.
+    expect(await within(processGroupEnds(child, SHORT_END_DEADLINE_MS), "the group's end")).toBe(
+      false,
+    )
   } finally {
     parent.kill("SIGKILL")
   }

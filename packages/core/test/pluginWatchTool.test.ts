@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { factoryConfigPath } from "../src/config.ts"
-import { startWatchControl } from "../src/modeControl.ts"
+import { removeWatchRecord, startWatchControl, writeWatchRecord } from "../src/modeControl.ts"
 import { MAX_LISTED_ITEMS } from "../src/pluginWatchTool.ts"
 import { captureEnv, withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -206,6 +206,31 @@ test("a watch that already runs takes a new source from its next pass and is not
       expect(await savedSettings(root)).toContain(`jql = ${JSON.stringify(JQL)}`)
       expect(requests).toEqual([])
     } finally {
+      await running.dispose()
+    }
+  })
+})
+
+test("a start beside a run of one tracker item is refused, naming that run: nothing is saved and no watch starts", async () => {
+  await withFakeJira(jiraOptions("datacenter"), async (jira) => {
+    const before = await writeSettings(root, ...jiraTable(jira))
+    const running = await startWatchControl(root, new AbortController().signal)
+    await writeWatchRecord(root, { root, sessionId: SESSION, startedAt: 1, item: "335" })
+    try {
+      const { call, requests } = watchTool(root)
+      const refusal = {
+        ok: false,
+        error:
+          "refused: Makina implementation of #335 runs for this repository, not the watch: nothing was saved and no watch was started. Let it finish or end it with /makina-stop, then start the watch again",
+      }
+      const changed = await call({ action: "start", source: JIRA_SOURCE })
+      expect(changed.value).toEqual(refusal)
+      expect(changed.failed).toBe(true)
+      expect((await call({ action: "start" })).value).toEqual(refusal)
+      expect(await savedSettings(root)).toBe(before)
+      expect(requests).toEqual([])
+    } finally {
+      await removeWatchRecord(root)
       await running.dispose()
     }
   })

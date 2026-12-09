@@ -3,6 +3,7 @@ import { type JsonSpan, jsonSpans, parseJsonSpan, someNestedRecord } from "./jso
 import { isPlainRecord } from "./record.ts"
 import { LEADING_CURRENT_DIRECTORY_PATTERN } from "./touchClaims.ts"
 import type { Finding, Severity, Verdict } from "./types.ts"
+import { statesAnotherVerdict } from "./verdictStated.ts"
 
 /** A finding's trailing `:12`, `:12:4` or `:12-20` locator, so findings group by file. */
 const FINDING_LOCATOR_PATTERN = /:\d+(?:[-:]\d+)*$/u
@@ -165,14 +166,10 @@ const REJECTION_TEXT_PATTERNS: readonly RegExp[] = [
   /"findings"\s*:\s*\[\s*\{/u,
 ]
 
-/**
- * Whether a parsed span carries a rejection signal at any depth: a REJECT
- * verdict or a non-empty findings list, regardless of whether the rest of its
- * shape is valid. Nested signals count too, so a rejection wrapped in another
- * object (`{"review":{"verdict":"REJECT"}}`) cannot be overridden by a later ACCEPT.
- */
-function signalsRejection(raw: unknown): boolean {
-  return someNestedRecord(raw, directRejection)
+/** A decision a reply may signal: what names it in one parsed object, and in a block that does not parse. */
+interface DecisionSignal {
+  direct: (record: Record<string, unknown>) => boolean
+  patterns: readonly RegExp[]
 }
 
 /** Whether one object itself names a REJECT verdict or a non-empty findings list. */
@@ -182,18 +179,22 @@ function directRejection(record: Record<string, unknown>): boolean {
   )
 }
 
+/** A rejection: a REJECT verdict or a non-empty findings list. */
+const REJECTION: DecisionSignal = { direct: directRejection, patterns: REJECTION_TEXT_PATTERNS }
+
 /**
- * Whether one balanced span carries a rejection signal: a parseable span is
- * walked at any depth, while an unparseable one is checked textually so a
- * malformed REJECT block or findings list still counts as a rejection.
+ * Whether one balanced span carries a decision's signal: a parseable span is walked at any depth,
+ * regardless of whether the rest of its shape is valid, so a decision wrapped in another object
+ * (`{"review":{"verdict":"REJECT"}}`) still counts; an unparseable one is checked textually, so a
+ * malformed block still counts too.
  */
-function spanSignalsRejection(text: string, span: JsonSpan): boolean {
+function spanSignals(text: string, span: JsonSpan, signal: DecisionSignal): boolean {
   const raw = parseJsonSpan(text, span)
   if (raw !== undefined) {
-    return signalsRejection(raw)
+    return someNestedRecord(raw, signal.direct)
   }
   const source = text.slice(span[0], span[1])
-  return REJECTION_TEXT_PATTERNS.some((pattern) => pattern.test(source))
+  return signal.patterns.some((pattern) => pattern.test(source))
 }
 
 /**
@@ -223,9 +224,10 @@ function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number)
  * verdict shape or an unbalanced trailing verdict fragment; unrelated JSON
  * objects are skipped. An ACCEPT never coexists with a rejection signal (a
  * REJECT verdict or reported findings, at any depth and even in a malformed
- * block) on either side of it or nested inside its own object: the reply is
- * ambiguous and fails closed, while an earlier ACCEPT may still give way to a
- * later REJECT.
+ * block) on either side of it or nested inside its own object, nor with another
+ * verdict stated as a key and a value in a form this reader does not take: the
+ * reply is ambiguous and fails closed, while an earlier ACCEPT may still give
+ * way to a later REJECT.
  * Validated findings force REJECT even when the reviewer labels them ACCEPT.
  * A verdict may also name the review ledger entries it resolved, in `resolved`;
  * an off-schema list is refused, never coerced.
@@ -274,7 +276,9 @@ function parseVerdictRecord(
 
 /**
  * Whether the last valid verdict at `index` is ambiguous: a verdict fragment
- * follows it, or an ACCEPT is contradicted by a rejection signal in any span.
+ * follows it, or an ACCEPT is contradicted by a rejection signal in any span or
+ * by another verdict the reply states as a key and a value, in a form no reader
+ * takes ({@link statesAnotherVerdict}).
  * The ACCEPT's own span is included safely: coerce already guarantees its root
  * names ACCEPT with no findings, so only a nested REJECT or findings list in it
  * can trigger. Later spans that name a verdict never reach here (they return
@@ -287,7 +291,20 @@ function ambiguous(text: string, spans: JsonSpan[], index: number, verdict: Verd
   if (verdict.verdict !== "ACCEPT") {
     return false
   }
-  return spans.some((span) => spanSignalsRejection(text, span))
+  return (
+    spans.some((span) => spanSignals(text, span, REJECTION)) || statesAnotherVerdict(text, "ACCEPT")
+  )
+}
+
+/**
+ * Whether a reply signals a decision: in any JSON block, well formed or not, or in a block cut off
+ * before it closed.
+ */
+function replySignals(text: string, signal: DecisionSignal): boolean {
+  return (
+    jsonSpans(text).some((span) => spanSignals(text, span, signal)) ||
+    signal.patterns.some((pattern) => pattern.test(text))
+  )
 }
 
 /**
@@ -308,15 +325,30 @@ function findingPath(finding: Finding): string {
 }
 
 /**
- * The last line a finding's locator names, or undefined when it names no line.
- * A range reads as its end line, and `line:column` as the line.
+ * The lines a finding's locator names, as its first and last, or undefined when it names no line.
+ * A range reads as its start and end, and `line:column` as the line.
  */
-function findingLastLine(finding: Finding): number | undefined {
+function findingLines(finding: Finding): [number, number] | undefined {
   const locator = FINDING_LINE_PATTERN.exec((finding.file ?? "").trim())?.groups
   if (locator === undefined) {
     return undefined
   }
-  return Number(locator.end ?? locator.line)
+  const line = Number(locator.line)
+  return [line, Number(locator.end ?? line)]
 }
 
-export { findingLastLine, findingPath, parseVerdict, parseVerdictRecord }
+/** The last line a finding's locator names, or undefined when it names no line. */
+function findingLastLine(finding: Finding): number | undefined {
+  return findingLines(finding)?.[1]
+}
+
+export type { DecisionSignal }
+export {
+  findingLastLine,
+  findingLines,
+  findingPath,
+  parseVerdict,
+  parseVerdictRecord,
+  replySignals,
+  SEVERITY_SYNONYMS,
+}

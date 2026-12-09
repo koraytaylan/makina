@@ -156,11 +156,29 @@ test.each([
     reply: { summary: "critical: plan omits rollback", findings: [] },
   },
   {
+    name: "a blocker label",
+    reply: { notes: "blocker: task 0102 has no owner", findings: [] },
+  },
+  {
+    name: "a major label",
+    reply: { notes: "Finding (major): task 0101 has no focused proof check", findings: [] },
+  },
+  {
     name: "off-schema blocking issues",
     reply: {
       findings: [{ severity: "low", plan: briefs[0].slug, message: "Nit." }],
       issues: [{ severity: "high", plan: briefs[0].slug, message: "Missing owner." }],
     },
+  },
+  { name: "a refused approval", reply: { approved: false, findings: [] } },
+  { name: "a decision that does not accept", reply: { decision: "NEEDS_WORK", findings: [] } },
+  { name: "a verdict that does not accept", reply: { verdict: "REVISE", findings: [] } },
+  { name: "a status that does not accept", reply: { status: "changes requested", findings: [] } },
+  { name: "a nested refusal", reply: { review: { accepted: false }, findings: [] } },
+  // Today's reading of a field is strict: any rejection word in it withholds acceptance.
+  {
+    name: "a negated rejection in a field, by today's reading",
+    reply: { summary: "nothing to reject", findings: [] },
   },
 ])("a valid review with no blocking finding but $name is not acceptance", ({ reply }) => {
   expect(() => planningFindings(JSON.stringify(reply), briefs)).toThrow(
@@ -172,6 +190,12 @@ test("canonical and annotated empty reviews remain acceptance", () => {
   expect(planningFindings('{"findings":[]}', briefs)).toEqual([])
   expect(
     planningFindings('{"verdict":"ACCEPT","recordedFindings":[],"findings":[]}', briefs),
+  ).toEqual([])
+  expect(
+    planningFindings(
+      JSON.stringify({ decision: "ACCEPT", status: "ACCEPT", approved: true, findings: [] }),
+      briefs,
+    ),
   ).toEqual([])
   // A rejection beside a recorded blocking finding is already a non-acceptance.
   const blocking = { severity: "high" as const, plan: briefs[0].slug, message: "Missing owner." }

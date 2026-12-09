@@ -8,12 +8,12 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { completionComment } from "./intakeComments.ts"
 import {
+  askedTracker,
   type IntakeContext,
   nameOf,
   noticeOnce,
   recordItem,
   tell,
-  toldTracker,
 } from "./intakeContext.ts"
 import { intakeDirectory, listIntakeRecords, saveIntakeRecord } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
@@ -48,47 +48,104 @@ async function plansComplete(root: string, record: IntakeRecord): Promise<boolea
   return plans.length > 0 && assessed.every((assessment) => assessment.completed)
 }
 
+/** A call of a close that the tracker refused: what was asked of it, and why it failed. */
+interface CloseFailure {
+  readonly what: string
+  readonly cause: string
+}
+
+/** One call of an item's close: a refusal is logged, never noticed here, and returned. */
+async function closeCall(
+  context: IntakeContext,
+  item: WorkItem,
+  what: string,
+  call: (signal: AbortSignal) => Promise<void>,
+): Promise<CloseFailure | undefined> {
+  const cause = await askedTracker(context, item, what, call)
+  if (cause === undefined) {
+    return undefined
+  }
+  return { what, cause }
+}
+
 /**
  * Close on the tracker every sub-item the item was planned with, in order, stopping at the first
- * the tracker refuses; that refusal's cause, or undefined once all are closed. Closing one again
- * changes nothing, so a later step repeats the whole list.
+ * the tracker refuses; that refusal, or undefined once all are closed. Closing one again changes
+ * nothing, so a later step repeats the whole list.
  */
 function closeParts(
   context: IntakeContext,
   item: WorkItem,
   parts: readonly string[],
-): Promise<string | undefined> {
+): Promise<CloseFailure | undefined> {
   return findSequentially(parts, (key) =>
-    toldTracker(context, item, `close its sub-item ${key}`, (signal) =>
+    closeCall(context, item, `close its sub-item ${key}`, (signal) =>
       context.source.mark({ key, title: "", body: "", url: "" }, "done", signal),
     ),
   )
 }
 
 /**
+ * Post that the item's plans are complete, at most once: the record says so before anything is
+ * posted, so a close that is tried again never posts the comment twice, and a comment the tracker
+ * refused is lost. Answers the record as saved, and the refusal of a comment posted now.
+ */
+async function postCompletion(
+  context: IntakeContext,
+  record: IntakeRecord,
+): Promise<{ posted: IntakeRecord; failure: CloseFailure | undefined }> {
+  if (record.completionPosted === true) {
+    return { posted: record, failure: undefined }
+  }
+  const posted: IntakeRecord = { ...record, completionPosted: true }
+  await saveIntakeRecord(context.root, posted)
+  const item = recordItem(record)
+  const comment = completionComment(record.plans ?? [], record.parts ?? [])
+  const failure = await closeCall(context, item, "post that its plans are complete", (signal) =>
+    context.source.comment(item, comment, signal),
+  )
+  return { posted, failure }
+}
+
+/** The step of a close the tracker refused: the item stays approved, and the refusal is noticed once. */
+async function closeRefused(
+  context: IntakeContext,
+  record: IntakeRecord,
+  failure: CloseFailure,
+): Promise<IntakeStep> {
+  const item = recordItem(record)
+  const { what, cause } = failure
+  await noticeOnce(
+    context,
+    record,
+    `Intake: closing ${nameOf(context, item)} failed: could not ${what}: ${cause}`,
+  )
+  return { kind: "in-progress", item, plans: record.plans ?? [], cause }
+}
+
+/**
  * Close an item whose plans are complete: close the sub-items it was planned with, comment, mark it
- * done, then save it done. A tracker failure leaves it approved, so the close is tried again; its
- * cause is noticed once.
+ * done, then save it done. A call the tracker refuses ends the step and leaves the item approved,
+ * so the close is tried again, without the comment once that was tried; the refusal is noticed once.
  */
 async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
   const item = recordItem(record)
-  const plans = record.plans ?? []
-  const parts = record.parts ?? []
-  const cause =
-    (await closeParts(context, item, parts)) ??
-    (await toldTracker(context, item, "post that its plans are complete", (signal) =>
-      context.source.comment(item, completionComment(plans, parts), signal),
-    )) ??
-    (await toldTracker(context, item, "mark it done", (signal) =>
+  const unclosed = await closeParts(context, item, record.parts ?? [])
+  if (unclosed !== undefined) {
+    return await closeRefused(context, record, unclosed)
+  }
+  const { posted, failure } = await postCompletion(context, record)
+  const refused =
+    failure ??
+    (await closeCall(context, item, "mark it done", (signal) =>
       context.source.mark(item, "done", signal),
     ))
-  if (cause !== undefined) {
-    await noticeOnce(context, record, `Intake: closing ${nameOf(context, item)} failed: ${cause}`)
-    return { kind: "in-progress", item, plans, cause }
+  if (refused !== undefined) {
+    return await closeRefused(context, posted, refused)
   }
-  await saveIntakeRecord(context.root, { ...record, state: "done" })
+  await saveIntakeRecord(context.root, { ...posted, state: "done" })
   await tell(context, `Intake: ${nameOf(context, item)} is complete and closed.`)
-  return { kind: "closed", item, plans }
+  return { kind: "closed", item, plans: record.plans ?? [] }
 }
 
 /** The first item the tracker lists that is neither done nor blocked at the same title and body. */

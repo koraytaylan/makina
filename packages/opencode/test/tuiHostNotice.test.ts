@@ -1,0 +1,71 @@
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import type { HostNotice } from "@makina/core/hostNotice.ts"
+import { noop } from "@makina/core/noop.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { registerHostNotices } from "../src/tuiHostNotice.ts"
+
+const hostNoticeModule = await import("@makina/core/hostNotice.ts")
+const dashboardModule = await import("@makina/core/dashboard.ts")
+
+/** How long the test waits for both overlapping polls to settle. */
+const SETTLE_BUDGET = { attempts: 100, intervalMs: 10 }
+
+afterEach(() => {
+  mock.restore()
+})
+
+/** The poll interval's handler, fired by hand; the real interval never runs. */
+function capturedPoll(): () => void {
+  let tick = noop
+  const originalSetInterval = globalThis.setInterval
+  spyOn(globalThis, "setInterval").mockImplementation(
+    new Proxy(originalSetInterval, {
+      apply(target, receiver: unknown, args: unknown[]) {
+        const [handler, interval] = args
+        tick = () => {
+          if (typeof handler === "function") {
+            Reflect.apply(handler, receiver, [])
+          }
+        }
+        return Reflect.apply(target, receiver, [noop, interval])
+      },
+    }),
+  )
+  return () => tick()
+}
+
+test("two overlapping polls that read the same fresh notice show it once", async () => {
+  const tick = capturedPoll()
+  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("root")
+  const reads = [Promise.withResolvers<HostNotice>(), Promise.withResolvers<HostNotice>()]
+  let read = 0
+  const settledReads: number[] = []
+  spyOn(hostNoticeModule, "readHostNotice").mockImplementation(() => {
+    const index = read
+    read += 1
+    return (reads[index]?.promise ?? Promise.reject(new Error("unexpected read"))).finally(() => {
+      settledReads.push(index)
+    })
+  })
+  const toasts: string[] = []
+  const context = {
+    location: { directory: "root" },
+    data: { location: { default: () => ({ directory: "root" }) } },
+    ui: { toast: { show: (toast: { message: string }) => toasts.push(toast.message) } },
+  } as unknown as TuiContext
+  const stop = registerHostNotices(context)
+  try {
+    tick()
+    tick()
+    expect(await pollUntil(() => read === 2, SETTLE_BUDGET)).toBe(true)
+    const notice = { at: Date.now() + 1, text: "a notice" }
+    reads[1]?.resolve(notice)
+    reads[0]?.resolve(notice)
+    expect(await pollUntil(() => settledReads.length === 2, SETTLE_BUDGET)).toBe(true)
+    expect(await pollUntil(() => toasts.length > 0, SETTLE_BUDGET)).toBe(true)
+    expect(toasts).toEqual(["a notice"])
+  } finally {
+    stop()
+  }
+})

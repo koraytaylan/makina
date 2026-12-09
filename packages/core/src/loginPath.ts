@@ -7,9 +7,11 @@ import { randomUUID } from "node:crypto"
 import { delimiter } from "node:path"
 import { BASH_PROGRAM, shellQuote } from "./execution.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { journalEvent } from "./journal.ts"
+import type { ShellResult } from "./runShellResult.ts"
 
-/** Runs a Bash command under a deadline and resolves to its combined output. */
-type CaptureShell = (command: string, timeoutMs: number) => Promise<string>
+/** Runs a Bash command under a deadline and resolves to its result, which the runner itself records nowhere. */
+type CaptureShell = (command: string, timeoutMs: number) => Promise<ShellResult>
 
 /** Deadline for reading the user's login-shell `PATH`, resolved once per process. */
 const LOGIN_PATH_TIMEOUT_MS = 10_000
@@ -17,6 +19,18 @@ const LOGIN_PATH_TIMEOUT_MS = 10_000
 const SEARCH_PATH_VARIABLE = "PATH"
 /** How `env -0` prints the search path variable. */
 const PATH_ASSIGNMENT = `${SEARCH_PATH_VARIABLE}=`
+/** The NUL-separated entries `output` holds between two `marker`s; none when it is not framed by them. */
+function framedEntries(output: string, marker: string): string[] {
+  const start = output.indexOf(marker)
+  const end = output.indexOf(marker, start + marker.length)
+  if (start === -1 || end === -1) {
+    return []
+  }
+  return output
+    .slice(start + marker.length, end)
+    .split("\0")
+    .filter((entry) => entry !== "")
+}
 /** Process-wide registry key of the memoized login-shell `PATH`. */
 export const LOGIN_PATH_REGISTRY_KEY = "login-path"
 
@@ -51,23 +65,25 @@ export async function loginPathVariables(
  * no usable answer. The NUL-separated environment is framed by a random marker
  * so profile output or job-control warnings can never be mistaken for it, and
  * `env -0` is used rather than echoing `"$PATH"` because shells such as fish
- * join a quoted list with spaces.
+ * join a quoted list with spaces. The answer is the person's whole login
+ * environment, so the journal gets the command, its exit status and how many
+ * variables it printed, never its output.
  */
 export async function loginShellPath(
   shell: string,
   capture: CaptureShell,
 ): Promise<string | undefined> {
   const marker = randomUUID()
-  const output = await capture(
-    `exec ${shellQuote(shell)} -ilc 'printf %s ${marker}; env -0; printf %s ${marker}'`,
-    LOGIN_PATH_TIMEOUT_MS,
-  )
-  const start = output.indexOf(marker)
-  const end = output.indexOf(marker, start + marker.length)
-  if (start === -1 || end === -1) {
-    return undefined
-  }
-  const entries = output.slice(start + marker.length, end).split("\0")
+  const command = `exec ${shellQuote(shell)} -ilc 'printf %s ${marker}; env -0; printf %s ${marker}'`
+  const started = Date.now()
+  const { output, ...status } = await capture(command, LOGIN_PATH_TIMEOUT_MS)
+  const entries = framedEntries(output, marker)
+  journalEvent("shell", {
+    command,
+    ms: Date.now() - started,
+    ...status,
+    variablesRead: entries.length,
+  })
   const path = entries.find((entry) => entry.startsWith(PATH_ASSIGNMENT))
   if (path === undefined || path === PATH_ASSIGNMENT) {
     return undefined

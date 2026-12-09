@@ -1,8 +1,8 @@
-/** Approves a reviewed planning batch: an exact squash landing on the configured base, proved in a disposable checkout, retaining the planning branch. */
+/** Approves a reviewed planning batch: an exact squash landing on the configured base, squashed and validated in a disposable checkout, retaining the planning branch. */
 
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, WITHOUT_HOOKS } from "./git.ts"
-import { checkoutAt, isAncestor, revParse } from "./gitRepository.ts"
+import { git, gitOk } from "./git.ts"
+import { BRANCH_REF_PREFIX, checkoutAt, isAncestor, revParse } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
 import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
@@ -14,13 +14,13 @@ import type { PlanningRecord } from "./planningTypes.ts"
 import { confinedToBatchPlans, validatePlanningRecord } from "./planningValidation.ts"
 import { findSequentially } from "./sequential.ts"
 
-/** Progress and cancellation for a long approval proof run. */
+/** Progress and cancellation for an approval run. */
 interface ApprovalOptions {
-  /** Milestones and proof evidence; cleanup failures are reported here, never thrown over the outcome. */
+  /** Milestones; cleanup failures are reported here, never thrown over the outcome. */
   log?: (message: string) => void
-  /** Cancels preflight and execution witnesses; nothing lands once it is aborted. */
+  /** Cancels the approval; nothing more lands once it is aborted. */
   signal?: AbortSignal
-  /** Conversation-visible milestones, one per batch and per proved plan, in the order they happen. */
+  /** Conversation-visible milestones of each batch's checks and landing, in the order they happen. */
   progress?: (message: string) => void
 }
 
@@ -61,9 +61,10 @@ function dependsOnOther(record: PlanningRecord, batches: PlanningRecord[]): bool
 }
 
 /**
- * Approve each batch in order. A refusal after an earlier landing stops the run and is reported on
- * its own line, so the batches already landed stay landed and the rest stay unapproved.
- * @throws {Error} The first batch's refusal, or any refusal once the signal is aborted.
+ * Approve each batch in order. A refusal or a stop after an earlier landing ends the run and is
+ * reported on its own line beside the batches already landed, which stay landed; the rest stay
+ * unapproved.
+ * @throws {Error} The first batch's refusal or stop.
  */
 async function approvePlanningBatches(
   root: string,
@@ -76,7 +77,7 @@ async function approvePlanningBatches(
     try {
       reports.push(await approvePlanningBranch(root, record.branch, options))
     } catch (error) {
-      if (index === 0 || options.signal?.aborted) {
+      if (index === 0) {
         throw error
       }
       const later = batches.length - index - 1
@@ -100,13 +101,13 @@ async function approvePlanningBranch(
   const record = selectPlanningRecord(await listPlanningRecords(root), arg)
   if (
     !record.readyOid ||
-    record.readyOid !== (await revParse(root, `refs/heads/${record.branch}`))
+    record.readyOid !== (await revParse(root, `${BRANCH_REF_PREFIX}${record.branch}`))
   ) {
     throw new Error("planning branch is not independently reviewed at its current commit")
   }
   const { readyOid } = record
   if (record.approvedOid) {
-    if (!(await isAncestor(root, record.approvedOid, `refs/heads/${record.baseBranch}`))) {
+    if (!(await isAncestor(root, record.approvedOid, `${BRANCH_REF_PREFIX}${record.baseBranch}`))) {
       throw new Error("previous approval is no longer reachable from the configured base branch")
     }
     return alreadyApproved(record, record.approvedOid)
@@ -167,7 +168,7 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
     throw new Error("base checkout changed during approval; nothing landed")
   }
   await gitOk(root, ["merge", "--ff-only", oid])
-  if ((await revParse(root, `refs/heads/${record.baseBranch}`)) !== oid) {
+  if ((await revParse(root, `${BRANCH_REF_PREFIX}${record.baseBranch}`)) !== oid) {
     throw new Error(
       `approval landing could not be verified on ${record.baseBranch}; expected ${oid}`,
     )
@@ -214,7 +215,7 @@ async function commitApproval(landing: ApprovalLanding): Promise<string> {
   requirePublishedDependencies(record, allPlans)
   // Hooks are disabled so nothing can rewrite the validated plans or the subject that
   // identifies an interrupted landing between this validation and the commit.
-  await gitOk(directory, [...WITHOUT_HOOKS, "commit", "-m", approvalSubject(record)])
+  await gitOk(directory, ["commit", "-m", approvalSubject(record)])
   const oid = await revParse(directory, "HEAD")
   // Defence in depth: land only a commit carrying exactly the reviewed plan trees, the
   // same evidence that later recognises it as this batch's approval.

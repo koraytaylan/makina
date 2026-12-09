@@ -8,8 +8,10 @@ import {
   readAutoResumeMarker,
   writeAutoResumeMarker,
 } from "@makina/core/backgroundRun.ts"
+import { runLockPath } from "@makina/core/checkpoint.ts"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { autoResumePassesSettled } from "@makina/core/supervisedRuns.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -50,6 +52,24 @@ test("an unload during an auto-resume lock retry delay ends the wait at once and
   } finally {
     await release()
   }
+})
+
+test("a run lock that cannot be read defers the resume, keeps its marker and tells the conversation which lock to repair", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  await interruptedRun(api)
+  // A directory where the lock file belongs fails its read with EISDIR, so its owner cannot be judged.
+  await mkdir(runLockPath(root, RESULT_SLUG))
+  await command(api, true, undefined, { setup: { autoResumeLockWait: TINY_LOCK_WAIT } })
+  await autoResumePassesSettled()
+  const notice = resumeNotice(api)
+  expect(notice).toContain("auto-resume deferred because the run lock could not be read (EISDIR")
+  // Nothing is known to hold such a lock and nothing releases it, so the notice names the lock to repair.
+  expect(notice).not.toContain("still held")
+  expect(notice).not.toContain("released")
+  expect(notice).toContain(`repair or remove ${runLockPath(root, RESULT_SLUG)}`)
+  expect(notice).toContain(`/${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result`)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
 })
 
 test("a failed auto-resume names its cause to the invoking conversation", async () => {

@@ -1,13 +1,16 @@
 /**
  * The state of a feedback round on disk: the round's record in the delivery record, the one commit
- * of the plan branch it may keep, and what a run that finds an interrupted round does with it.
+ * of the plan branch it may keep, the commits the host makes after it, and what a run that finds an
+ * interrupted round does with it.
  */
 import { checkoutState, forceRestore } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { ReviewCheckpoint } from "./deliverySettlement.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
-import { shortOid } from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
 import { isAncestor } from "./gitRepository.ts"
+import { GATE_FIX_SUBJECT_LEAD, PLAN_GATE_CORRECTION_SUBJECT } from "./planCorrectionRecord.ts"
+import { planRepairSubject } from "./repair.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 
 /** What a run does after it found a round's record: look at the request again, gate, or deliver. */
@@ -16,10 +19,58 @@ type RoundResume =
   | { readonly kind: "gate"; readonly head: string }
   | { readonly kind: "deliver"; readonly head: string }
 
+/** How the subject of the commit a round's answer is reviewed as starts; the round's name follows. */
+const ANSWER_SUBJECT_LEAD = "fix: answer the review feedback of "
+
 /**
- * Return the plan checkout to `commit` on the plan branch, discarding every commit and edit after it.
- * @throws {Error} A refusal when the checkout is not on the plan branch or does not descend from
- *   `commit`, since then the plan branch holds work the round did not make; nothing is changed.
+ * Whether `subject` is one the host commits under on the plan branch during a feedback round: the
+ * answer it has reviewed, the plan record repaired before the final plan gates, a gate's approved
+ * fix and a plan gate correction.
+ */
+function isRoundSubject(slug: string, subject: string): boolean {
+  return (
+    subject.startsWith(ANSWER_SUBJECT_LEAD) ||
+    subject.startsWith(GATE_FIX_SUBJECT_LEAD) ||
+    subject === PLAN_GATE_CORRECTION_SUBJECT ||
+    subject === planRepairSubject(slug)
+  )
+}
+
+/**
+ * The first commit after `commit` in the plan checkout that is not the host's own of a feedback
+ * round: a merge, or a commit under any other subject, such as a person's. Undefined when the
+ * checkout holds nothing after `commit` but one line of the round's commits.
+ */
+async function foreignCommit(
+  checkpoint: ReviewCheckpoint,
+  commit: string,
+): Promise<string | undefined> {
+  const listing = await gitOk(checkpoint.integrationWorktree, [
+    "log",
+    "--reverse",
+    "--format=%H %P%x00%s",
+    `${commit}..HEAD`,
+  ])
+  const foreign = listing
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [ids = "", subject = ""] = line.split("\0")
+      const [oid, ...parents] = ids.split(" ")
+      return { oid, parents, subject }
+    })
+    .find(
+      ({ parents, subject }) => parents.length !== 1 || !isRoundSubject(checkpoint.slug, subject),
+    )
+  return foreign?.oid
+}
+
+/**
+ * Return the plan checkout to `commit` on the plan branch, discarding the round's own commits after
+ * it and every uncommitted edit.
+ * @throws {Error} A refusal when the checkout is not on the plan branch, does not descend from
+ *   `commit`, or holds a commit after it that the host did not make in a round, such as a person's:
+ *   the plan branch then holds work the round did not make, and nothing is changed.
  */
 async function returnPlanCheckout(checkpoint: ReviewCheckpoint, commit: string): Promise<void> {
   const { integrationWorktree, planBranch } = checkpoint
@@ -30,6 +81,12 @@ async function returnPlanCheckout(checkpoint: ReviewCheckpoint, commit: string):
   if (state.branch !== planBranch || !(await isAncestor(integrationWorktree, commit, "HEAD"))) {
     throw new Error(
       `refused: the plan checkout ${integrationWorktree} is not on ${planBranch} at or after ${shortOid(commit)}, so it holds work the feedback round did not make; nothing was changed`,
+    )
+  }
+  const foreign = await foreignCommit(checkpoint, commit)
+  if (foreign !== undefined) {
+    throw new Error(
+      `refused: ${planBranch} holds the commit ${shortOid(foreign)} after ${shortOid(commit)}, which the host did not make in a feedback round, so the host discards nothing there; nothing was changed. Keep what you need from ${planBranch}, return it to ${commit} (in ${integrationWorktree}: git reset --hard ${commit}, then git clean -fd), then run the plan again`,
     )
   }
   await forceRestore(integrationWorktree, planBranch, commit)
@@ -92,4 +149,4 @@ async function discardStoppedRound(deps: FactoryDeps, checkpoint: ReviewCheckpoi
 }
 
 export type { RoundResume }
-export { discardStoppedRound, resumeInterruptedRound }
+export { ANSWER_SUBJECT_LEAD, discardStoppedRound, resumeInterruptedRound }

@@ -23,7 +23,7 @@ async function planCommit(root: string): Promise<{ base: string; commit: string 
   const base = (await gitOk(root, ["branch", "--show-current"])).trim()
   await gitOk(root, ["switch", "--quiet", "--create", BRANCH])
   await writeFile(join(root, "live-check.txt"), "Delivered by the live check.\n")
-  const commit = await commitAll(root, "feat: the live check's plan", { withoutHooks: true })
+  const commit = await commitAll(root, "feat: the live check's plan")
   await gitOk(root, ["switch", "--quiet", base])
   return { base, commit }
 }

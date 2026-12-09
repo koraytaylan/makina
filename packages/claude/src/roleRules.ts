@@ -14,6 +14,7 @@ import { touchCovers } from "@makina/core/touchClaims.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { mcpToolPrefix, pluginMcpServerName } from "./mcpToolNames.ts"
 import { parseRoleEnvironment } from "./roleEnv.ts"
+import { BUILT_IN_TOOLS, GLOB_TOOL, GREP_TOOL, READ_TOOL, TASK_TOOL } from "./roleToolNames.ts"
 
 const MAX_ROLE_RULES = 512
 /** The unit the rules-file bound is named in. */
@@ -32,14 +33,6 @@ const RULE_KEYS = ["action", "resource", "effect"]
 const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory", "commonDirectory"]
 const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths", "environment"]
 
-/** The built-in tool catalogue of Claude Code 2.1.312, as its init events list them. */
-const BUILT_IN_TOOL_NAMES =
-  "Bash CronCreate CronDelete CronList DesignSync Edit EnterWorktree ExitWorktree Glob Grep " +
-  "ListAgents Monitor NotebookEdit PushNotification Read RemoteTrigger ReportFindings " +
-  "ScheduleWakeup SendMessage Skill Task TaskCreate TaskGet TaskList TaskStop TaskUpdate " +
-  "ToolSearch WebFetch WebSearch Workflow Write"
-const BUILT_IN_TOOLS: readonly string[] = BUILT_IN_TOOL_NAMES.split(" ")
-
 /** Tools every role may use whatever its rules say: they only load other tool definitions. */
 const ALWAYS_ALLOWED_TOOLS: readonly string[] = ["ToolSearch"]
 
@@ -54,17 +47,9 @@ const ROLE_TOOL_GUIDANCE =
   "it in the query, then call it. Never report a host tool as unavailable, or skip the check it runs, before " +
   "ToolSearch has failed to find it."
 
-/** The tool that starts a subagent, as a role process knows it. */
-const TASK_TOOL = "Task"
-
-/** The built-in search tool whose path defaults to the checkout when it names none. */
-const GREP_TOOL = "Grep"
-/** The built-in file-pattern tool, judged by its own pattern rules. */
-const GLOB_TOOL = "Glob"
-
 /** The rule action each built-in role tool exercises. A built-in tool outside this map is never allowed. */
 const TOOL_ACTIONS: ReadonlyMap<string, string> = new Map([
-  ["Read", "read"],
+  [READ_TOOL, "read"],
   [GREP_TOOL, "grep"],
   [GLOB_TOOL, "glob"],
   ["Write", "edit"],
@@ -249,7 +234,7 @@ function parseRules(value: unknown): PermissionRule[] {
   })
 }
 
-/** Validates the confinement of a rules file: `null` for none, else its three absolute paths. */
+/** Validates the confinement of a rules file: `null` for none, else its four absolute paths. */
 function parseConfinement(value: unknown): Confinement | null {
   if (value === null) {
     return null
@@ -302,16 +287,12 @@ export {
   actionOfTool,
   allowsShell,
   BRIDGE_TOOL_PREFIX,
-  BUILT_IN_TOOLS,
   BYTES_PER_KIBIBYTE,
   bridgeToolNamesOf,
-  GLOB_TOOL,
-  GREP_TOOL,
   isRoleAgentEngineTool,
   MAX_ROLE_RULES,
   MAX_RULE_TEXT_LENGTH,
   MAX_RULES_FILE_BYTES,
-  parseConfinement,
   parseRoleRulesFile,
   parseRules,
   permittedTools,
@@ -320,6 +301,5 @@ export {
   type RoleRulesFile,
   rulesFileDigest,
   ruleVerdict,
-  TASK_TOOL,
   TOOL_ACTIONS,
 }

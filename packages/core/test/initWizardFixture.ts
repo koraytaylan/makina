@@ -1,6 +1,10 @@
 /** The scripted dialog the wizard tests answer through: a port that answers from a script and records every question. */
 import type { InitAsk } from "../src/initWizardAsk.ts"
-import type { PlanningQuestion } from "../src/planningQuestion.ts"
+import {
+  characterCount,
+  MAX_DECISION_OPTION_CHARACTERS,
+  type PlanningQuestion,
+} from "../src/planningQuestion.ts"
 
 /** What a person answers: each question's chip with the option or text that answers it, in the order asked. */
 type Script = readonly (readonly [header: string, answer: string])[]
@@ -35,7 +39,7 @@ function scripted(script: Script): { ask: InitAsk; asked: PlanningQuestion[] } {
   return { ask, asked }
 }
 
-/** What in the questions a dialog could not show: an option count, a chip or a question out of bounds; none when all fit. */
+/** What in the questions a dialog could not show: an option count, a chip, a question or an option out of bounds; none when all fit. */
 function dialogViolations(asked: readonly PlanningQuestion[]): string[] {
   return asked.flatMap((question) => {
     const problems: string[] = []
@@ -47,6 +51,11 @@ function dialogViolations(asked: readonly PlanningQuestion[]): string[] {
     }
     if ([...question.question].length > LONGEST_QUESTION) {
       problems.push(`${question.header}: question too long`)
+    }
+    if (
+      question.options.some((option) => characterCount(option) > MAX_DECISION_OPTION_CHARACTERS)
+    ) {
+      problems.push(`${question.header}: option too long`)
     }
     return problems
   })

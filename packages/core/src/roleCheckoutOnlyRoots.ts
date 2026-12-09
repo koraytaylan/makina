@@ -15,7 +15,7 @@ const SCRATCH_ROOT = "/tmp"
  * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
  * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
  * role's own trees and `writable` build directories are bound back over them; system directories stay
- * visible but read-only under the sandbox's read-only root (BWRAP_PREFIX in roleConfinement.ts).
+ * visible but read-only under the sandbox's read-only root (BWRAP_PREFIX in roleSandboxBubblewrap.ts).
  */
 const PRIVATE_ROOTS: readonly string[] = [
   "/home",

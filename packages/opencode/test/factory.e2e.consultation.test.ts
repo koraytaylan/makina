@@ -155,6 +155,40 @@ test(
 )
 
 test(
+  "a format correction that finds a viable path where the consultation's first reply said BLOCKED is no verdict and buys no developer retry",
+  async () => {
+    let replies = 0
+    const h = await harness("consult-flipped", "true", {
+      develop: ({ task: file, prompt }) => {
+        if (file !== TASK_FILE) {
+          return devWork(prompt)
+        }
+        return failedReport("Stuck", ["Tried"], ["failed"])
+      },
+      architect: () => {
+        replies += 1
+        if (replies === 1) {
+          // Blocked, with a key the verdict's grammar does not allow.
+          return JSON.stringify({ verdict: "BLOCKED", reason: BLOCKED_REASON, status: "FAILED" })
+        }
+        return VIABLE
+      },
+      takeover: ({ prompt }) => devWork(prompt),
+      review: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(consultations(h)).toHaveLength(2)
+    expect(sessionsTitled(h, "Developer: 0101")).toBe(1)
+    expect(sessionsTitled(h, "Architect: 0101")).toBe(1)
+    const task = await savedTask(h)
+    expect(task?.architectTakenOver).toBe(true)
+    expect(task?.consultations).toBeUndefined()
+    expect(task?.developerFailures?.[0]?.consultation).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a consultation that edits the checkout is restored, its viable verdict is not used and the task goes to the architect",
   async () => {
     let stray = ""

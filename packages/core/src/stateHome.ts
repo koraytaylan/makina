@@ -5,8 +5,10 @@
 import { createHash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
-import { gitCommonDir } from "./gitRepository.ts"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { XDG_DATA_HOME_KEY, XDG_STATE_HOME_KEY } from "./externalKeys.ts"
+import { pathPresent } from "./fsPath.ts"
+import { gitCommonDir, tryRepositoryRoot } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
@@ -17,29 +19,36 @@ const LOCAL_TREE: readonly string[] = [".local"]
 /** Directory name of Makina's own tree under each XDG base directory (state and data). */
 const MAKINA_STATE_DIRECTORY = "makina"
 
-/** The home-relative default of `XDG_STATE_HOME`, used when that variable is unset or empty. */
+/** The home-relative default of `XDG_STATE_HOME`, used when that variable names no absolute path. */
 const XDG_STATE_DEFAULT: readonly string[] = [...LOCAL_TREE, "state"]
 
-/** The home-relative default of `XDG_DATA_HOME`, used when that variable is unset or empty. */
+/** The home-relative default of `XDG_DATA_HOME`, used when that variable names no absolute path. */
 const XDG_DATA_DEFAULT: readonly string[] = [...LOCAL_TREE, "share"]
 
-/** The XDG base directory `variable` names, or `fallback` under the home directory when unset or empty. */
+/**
+ * The XDG base directory `variable` names, or `fallback` under the home directory when it is unset, empty
+ * or relative: the XDG specification ignores a relative value, which would follow the working directory.
+ */
 function xdgHome(
   variable: string,
   fallback: readonly string[],
   environment: HostEnvironment = hostEnvironment(),
 ): string {
-  return environment[variable] || join(homedir(), ...fallback)
+  const named = environment[variable]
+  if (named !== undefined && isAbsolute(named)) {
+    return named
+  }
+  return join(homedir(), ...fallback)
 }
 
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
 function makinaStateHome(): string {
-  return join(xdgHome("XDG_STATE_HOME", XDG_STATE_DEFAULT), MAKINA_STATE_DIRECTORY)
+  return join(xdgHome(XDG_STATE_HOME_KEY, XDG_STATE_DEFAULT), MAKINA_STATE_DIRECTORY)
 }
 
 /** The user's XDG data home (`XDG_DATA_HOME`), where hosts keep their own per-user data. */
 function xdgDataHome(): string {
-  return xdgHome("XDG_DATA_HOME", XDG_DATA_DEFAULT)
+  return xdgHome(XDG_DATA_HOME_KEY, XDG_DATA_DEFAULT)
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
@@ -52,6 +61,17 @@ function repoKey(root: string): string {
   return `${name}-${hash}`
 }
 
+/**
+ * Settles when the failed common-directory query of `root` leaves `root` its own identity: `root` does
+ * not exist, or Git runs there and names no work tree.
+ * @throws {unknown} `failure` when Git names a work tree there, and the failure of a Git that cannot run.
+ */
+async function withoutRepository(root: string, failure: unknown): Promise<undefined> {
+  if ((await pathPresent(root)) && (await tryRepositoryRoot(root)) !== undefined) {
+    throw failure
+  }
+}
+
 /** Basename of a non-bare repository's shared Git directory inside its main worktree. */
 const MAIN_GIT_DIRECTORY = ".git"
 
@@ -61,11 +81,14 @@ const MAIN_GIT_DIRECTORY = ".git"
  * when `root` is that worktree, so existing per-repository state keeps its
  * key), or the common Git directory itself for a bare or separately located
  * repository. A linked worktree therefore shares its main checkout's identity.
- * A path Git cannot resolve (absent, or outside any repository) keeps the
- * per-checkout identity `root`.
+ * A path that does not exist, or that Git answers lies in no repository, keeps
+ * the per-checkout identity `root`.
+ * @throws {Error} When Git cannot run in `root`, which is never read as no repository.
  */
 async function repositoryIdentity(root: string): Promise<string> {
-  const common = await gitCommonDir(root).catch(() => "")
+  const common = await gitCommonDir(root).catch((failure: unknown) =>
+    withoutRepository(root, failure),
+  )
   if (!common) {
     return root
   }

@@ -14,6 +14,7 @@ import {
 import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { commitAll, showIfPresent } from "./gitTree.ts"
+import { hostConfigurationStopped } from "./hostConfigurationStop.ts"
 import { implementInvocation } from "./permissions.ts"
 import { PLAN_ROLLUP_RECORD, PLAN_SCOPE_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
@@ -110,7 +111,12 @@ async function integrateAndLand(
   if (stopBeforeGates) {
     return stopBeforeGates
   }
-  const integration = await runFinalGates(runDeps, checkpoint, integrationWorktree)
+  let integration: Awaited<ReturnType<typeof runFinalGates>>
+  try {
+    integration = await runFinalGates(runDeps, checkpoint, integrationWorktree)
+  } catch (error) {
+    return await hostConfigurationStopped(runDeps, state, error)
+  }
   const stopAfterGates = await stopAfterIntegration(runDeps, checkpoint, planBranch)
   if (stopAfterGates) {
     return stopAfterGates
@@ -278,9 +284,7 @@ async function recordPlanCompletion(
   )
   log(`updated the ${PLAN_ROLLUP_RECORD} roll-up row on the plan branch`)
   // Hook-free, so no repository hook can rewrite the accepted tree after acceptance.
-  return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`, {
-    withoutHooks: true,
-  })
+  return commitAll(integrationWorktree, `chore: record completion of ${plan.slug}`)
 }
 
 export { finalizeFactoryRun }

@@ -12,6 +12,7 @@ import {
   unframed,
 } from "@makina/core/sessionActivity.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/modelGrammar.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { HEARTBEAT_QUEUE_MS, SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
@@ -20,7 +21,8 @@ const HOURS_LONG_PROOF_MS = 28_800_000
 
 const HEARTBEAT_INTERVAL_MS = 5
 
-const HEARTBEAT_WAIT_MS = 200
+/** How long a test waits for the heartbeat's beats: about five seconds. */
+const HEARTBEAT_POLL = { attempts: 500, intervalMs: 10 }
 
 const HEARTBEAT_MIN_CALLS = 2
 
@@ -43,7 +45,12 @@ test("long tool activity heartbeats report progress and milestones, never renami
     },
   })
   try {
-    await Bun.sleep(HEARTBEAT_WAIT_MS)
+    expect(
+      await pollUntil(
+        () => messages.length >= HEARTBEAT_MIN_CALLS && progress.length >= HEARTBEAT_MIN_CALLS,
+        HEARTBEAT_POLL,
+      ),
+    ).toBe(true)
   } finally {
     stop()
   }

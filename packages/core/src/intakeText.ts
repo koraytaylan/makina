@@ -3,7 +3,7 @@
  * and the notices. The comments it posts on an item are worded in `intakeComments.ts`.
  */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
-import { excerpt, printableExcerpt } from "./excerpt.ts"
+import { excerpt, printableExcerpt, printableText } from "./excerpt.ts"
 import { MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -166,16 +166,84 @@ function postableText(root: string, text: string): string {
 
 /** The start of a name a tracker would notify: `@name` on GitHub and GitLab, `@<id>` on Azure DevOps, `[~name]` on Jira. */
 const MENTION_START = /@(?=\S)|\[(?=~)/gu
-/** A character no tracker shows and none reads as part of a name. */
+/**
+ * The start of an issue or a request a forge would link, and close at the merge when a closing
+ * keyword stands before it in a request's description: `#12` and `owner/name#12` on GitHub, GitLab
+ * and Azure DevOps, `!12` on GitLab, and `GH-12` on GitHub where it stands alone. A `gh-12` inside a
+ * longer name (`0003-gh-12-fix`, `plans/gh-12`, `gh-12.md`) is part of a plan, a branch or a file,
+ * which a failure's cause names beside a role's words and a person copies: nothing is put in it.
+ */
+const REFERENCE_START = /[#!](?=\d)|(?<![\w/-])GH-(?=\d+(?![\w-]|\.\w))/giu
+/**
+ * A closing keyword of GitHub or GitLab right before a link or an issue key of another tracker,
+ * which either closes at the merge as it closes a numbered reference. The link itself stays whole.
+ */
+const CLOSING_BEFORE_LINK =
+  /\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|implement(?:s|ed|ing)?)(?=:?\s+(?:issues?\s+)?(?:https?:\/\/|[A-Z][A-Z0-9_]+-\d))/giu
+/** A character no tracker shows and none reads as part of a name, a reference or a keyword. */
 const ZERO_WIDTH_SPACE = "\u200B"
 
+/** `text` with a zero-width space after each match of `pattern`, which leaves it reading the same. */
+function brokenAfter(text: string, pattern: RegExp): string {
+  return text.replace(pattern, (start) => `${start}${ZERO_WIDTH_SPACE}`)
+}
+
 /**
- * A role's own words as the host may post them: `postableText`, and no name in them notifies
- * anyone. A zero-width space after each `@` and inside each `[~` leaves the text reading the same,
- * while the tracker no longer takes what follows for a person, a group or everyone.
+ * A role's own words as the host may post them: `postableText`, and nothing in them reaches a
+ * person or another item. A zero-width space after each `@`, inside each `[~` and before the number
+ * of each `#12`, `!12` and `GH-12` leaves the text reading the same, while the tracker no longer
+ * takes what follows for a person, a group or everyone, nor for an issue or a request to link. The
+ * host's own text, which may name an issue on purpose, is posted through `postableText` instead,
+ * and so is every name the host made wherever it can be told from the role's words. Where it
+ * cannot, in a failure's cause, a plan, a branch or a file that holds `gh-12` stays whole.
  */
 function postedRoleText(root: string, text: string): string {
-  return postableText(root, text).replace(MENTION_START, (start) => `${start}${ZERO_WIDTH_SPACE}`)
+  return brokenAfter(brokenAfter(postableText(root, text), REFERENCE_START), MENTION_START)
+}
+
+/**
+ * `text` as the log and the conversation are told it, and no tracker: bounded and without a URL
+ * credential, every path in it kept. A refused request is named by its path, which
+ * {@link postableText} takes for a local one and replaces, so only a posted text passes that.
+ */
+function toldText(text: string): string {
+  return excerpt(redactUrlCredentials(text), MAX_INTAKE_CAUSE_CHARACTERS)
+}
+
+/**
+ * A plan's or a task's title as the request of its own plan holds it, in the request's title and
+ * description and nowhere else: bounded, without a URL credential, and with nothing in it that a
+ * forge acts on. No name in it notifies anyone, as in {@link postedRoleText}; no `#12`, `!12` or
+ * `GH-12` in it links an issue or a request, so no closing keyword before one closes it at the
+ * merge; and a closing keyword no longer stands right before a link or another tracker's issue key.
+ * The paths a title names are kept, which is right for the request alone: the request publishes the
+ * branch the title is committed on, so replacing a path there would hide nothing and would spoil
+ * the routes and files a title names. A text posted anywhere else, a tracker item's comment among
+ * them, may be read where that branch is never published, and takes {@link postedRoleText}.
+ */
+function postedTitle(text: string): string {
+  const unclosing = brokenAfter(toldText(text), CLOSING_BEFORE_LINK)
+  return brokenAfter(brokenAfter(unclosing, REFERENCE_START), MENTION_START)
+}
+
+/** A run of backticks in a text. */
+const BACKTICK_RUN = /`+/gu
+
+/**
+ * `text` as one code span of a posted text, in which no tracker or forge takes anything for a
+ * name, a reference or a link: `postableText`, on one line, between delimiters one backtick longer
+ * than the longest run of backticks in it, so nothing in the text can close the span. A line break
+ * in the text is posted as a space, as a code span shows one. A space on each side keeps a backtick
+ * at either end of the text apart from the delimiter; a forge shows neither space.
+ */
+function postedCode(root: string, text: string): string {
+  const line = printableText(postableText(root, text)).trim()
+  const runs = Array.from(line.matchAll(BACKTICK_RUN), (run) => run[0].length)
+  const delimiter = "`".repeat(Math.max(0, ...runs) + 1)
+  if (line === "" || line.startsWith("`") || line.endsWith("`")) {
+    return `${delimiter} ${line} ${delimiter}`
+  }
+  return `${delimiter}${line}${delimiter}`
 }
 
 /**
@@ -212,7 +280,10 @@ export {
   MAX_OBJECTIVE_PART_BODY_CHARACTERS,
   MAX_OBJECTIVE_PARTS,
   postableText,
+  postedCode,
   postedRoleText,
+  postedTitle,
   quotationRefusal,
   quotedDataLines,
+  toldText,
 }

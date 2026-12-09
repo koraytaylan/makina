@@ -1,13 +1,14 @@
 /**
  * Confines a factory role to its own checkout (CHECKOUT_ONLY_RULE): its file
  * tools reach nothing outside the checkout except the trees its spawn names
- * readable, and its shell runs in a bubblewrap sandbox that hides the user's home
- * and the per-user and scratch trees behind empty tmpfs roots. The system stays
- * visible but read-only under those roots. The checkout, its Git directories, its
- * build directory, the Git configuration, the toolchains it builds with, the
- * readable trees and, when Git there signs, the signing sockets and GnuPG home
- * are bound back over them; of these only the checkout, its Git directories, the
- * build directory, the writable toolchain trees and the GnuPG home are writable.
+ * readable, and its shell runs in the platform's sandbox, which hides the user's
+ * home and the per-user and scratch trees: bubblewrap shows each as an empty
+ * root, Seatbelt refuses it. The rest of the system stays visible but read-only.
+ * The checkout, its Git directories, its build directory, the Git configuration,
+ * the toolchains it builds with, the readable trees and, when Git there signs,
+ * the signing sockets and GnuPG home stay reachable inside the hidden roots; of
+ * these only the checkout, its Git directories, the build directory, the
+ * writable toolchain trees and the GnuPG home are writable.
  */
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
@@ -25,6 +26,7 @@ import {
 import {
   type CheckoutOnlyShellScope,
   type Confinement,
+  namedPathTargets,
   probeSandbox,
   type WritableScope,
 } from "./roleConfinement.ts"
@@ -168,9 +170,10 @@ export function confinesToCheckout(rules: readonly PermissionRule[]): boolean {
 }
 
 /**
- * The refusal for a checkout-only role's file-tool `path` (resolved against `cwd`, links followed), or
- * undefined when it lies inside the role's checkout or one of the host's `allowed` trees. An allowed tree
- * that cannot be resolved for a reason other than absence rejects with that cause, never a refusal.
+ * The refusal for a checkout-only role's file-tool `path` (named against `cwd`, links followed), or
+ * undefined when it lies inside the role's checkout or one of the host's `allowed` trees at each place the
+ * kernel may open it (namedPathTargets). An allowed tree that cannot be resolved for a reason other than
+ * absence rejects with that cause, never a refusal.
  */
 export async function checkoutOnlyRefusal(
   path: string,
@@ -178,13 +181,14 @@ export async function checkoutOnlyRefusal(
   confinement: Confinement,
   allowed: readonly string[] = [],
 ): Promise<string | undefined> {
-  const target = await canonicalPath(resolve(cwd, path))
+  const targets = await namedPathTargets(path, cwd)
   const checkout = await canonicalPath(confinement.checkout)
-  if (inPathTree(target, checkout)) {
+  const outside = targets.filter((target) => !inPathTree(target, checkout))
+  if (outside.length === 0) {
     return undefined
   }
   const trees = await canonicalPaths(allowed)
-  if (trees.some((tree) => inPathTree(target, tree))) {
+  if (outside.every((target) => trees.some((tree) => inPathTree(target, tree)))) {
     return undefined
   }
   return outsideCheckoutRefusal(path, confinement)

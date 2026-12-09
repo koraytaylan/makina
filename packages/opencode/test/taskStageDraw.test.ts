@@ -123,3 +123,57 @@ test("filled cells sum to the filled share of the room by the largest remainder"
     ONE_OF_THREE_CELL,
   )
 })
+
+/** A run one task short of finished, at a share that rounds to a whole bar and to a hundred. */
+const NEARLY_ALL_DONE = 19
+const NEARLY_ALL_OF_TWO_HUNDRED = 199
+const TWO_HUNDRED_TASKS = 200
+const ALL_BUT_ONE_CELL = 9
+
+test("the bar keeps an empty cell and the percentage stays under 100% while any task is unfinished", () => {
+  const nearlyDone = runTaskTally([
+    ...Array.from({ length: NEARLY_ALL_DONE }, () => "done" as const),
+    "in_progress",
+  ])
+  const bar = progressBar(nearlyDone, BAR_WIDTH, PALETTE)
+  expect(bar.at(-1)).toEqual({ cells: 1, color: "muted", empty: true })
+  expect(runTaskProgressText(nearlyDone).percent).toBe("95%")
+  const almostAll = runTaskTally([
+    ...Array.from({ length: NEARLY_ALL_OF_TWO_HUNDRED }, () => "done" as const),
+    "todo",
+  ])
+  expect(runTaskProgressText(almostAll)).toEqual({
+    counter: `${NEARLY_ALL_OF_TWO_HUNDRED}/${TWO_HUNDRED_TASKS}`,
+    percent: "99%",
+  })
+  // A failed task keeps its cell by taking one from the done cells, never the last cell.
+  const withFailure = runTaskTally([
+    ...Array.from({ length: NEARLY_ALL_DONE - 1 }, () => "done" as const),
+    "failed",
+    "in_progress",
+  ])
+  expect(runTaskFilledCells([NEARLY_ALL_DONE - 1, 1, 0], NEARLY_ALL_DONE + 1, BAR_WIDTH)).toEqual([
+    ALL_BUT_ONE_CELL - 1,
+    1,
+    0,
+  ])
+  expect(progressBar(withFailure, BAR_WIDTH, PALETTE).at(-1)).toMatchObject({ empty: true })
+})
+
+/** One done, one failed and one running task, and the widths around one cell per status. */
+const DONE_FAILED_RUNNING = [1, 1, 0]
+const THREE_TASKS = 3
+const ROOM_OF_THREE = 3
+/** One task of each bar status, with and without one more task under way. */
+const EVERY_BAR_STATUS = [1, 1, 1]
+
+test("a status with tasks keeps a cell while the width allows one per present status", () => {
+  // Width 3 leaves a cell for each of done and failed and the empty cell of the running task.
+  expect(runTaskFilledCells(DONE_FAILED_RUNNING, THREE_TASKS, ROOM_OF_THREE)).toEqual([1, 1, 0])
+  // Width 2 has one cell to fill beside the empty one: the largest remainder, the first, takes it.
+  expect(runTaskFilledCells(DONE_FAILED_RUNNING, THREE_TASKS, ROOM_OF_TWO)).toEqual([1, 0, 0])
+  // Every bar status present in fewer cells than statuses: the cells go in order, and with a
+  // task under way the last cell stays empty.
+  expect(runTaskFilledCells(EVERY_BAR_STATUS, THREE_TASKS, ROOM_OF_TWO)).toEqual([1, 1, 0])
+  expect(runTaskFilledCells(EVERY_BAR_STATUS, THREE_TASKS + 1, ROOM_OF_TWO)).toEqual([1, 0, 0])
+})

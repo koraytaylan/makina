@@ -55,6 +55,8 @@ test.each([
   ["a GitLab request", { forge: "gitlab", url: "https://gitlab.com/g/p/-/merge_requests/3" }],
   ["the notes posted on its request", { posted: POSTED }],
   ["plain http to a loopback host", { url: "http://127.0.0.1:8080/owner/name/pull/7" }],
+  ["a request a look found closed", { closed: true }],
+  ["a request that was not closed when it was delivered", { closed: false }],
 ] as const)("a delivery record with %s is sound", async (_, change) => {
   const root = await scratch()
   await writeRawCheckpoint(root, reviewCheckpoint(root, { ...DELIVERY, ...change }))
@@ -99,6 +101,11 @@ test.each([
     "an empty cursor",
     { ...DELIVERY, feedbackCursor: "" },
     "delivery.feedbackCursor is not a non-empty",
+  ],
+  [
+    "a closed mark that is neither true nor false",
+    { ...DELIVERY, closed: "yes" },
+    "delivery.closed is not true or false",
   ],
   ["an unparsable url", { ...DELIVERY, url: "not a url" }, "delivery.url is not a valid URL"],
   [

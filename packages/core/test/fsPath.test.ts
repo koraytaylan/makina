@@ -107,7 +107,7 @@ test("writeFileAtomic removes its temporary file and keeps the old content when 
   const target = join(root, "occupied")
   await mkdir(target)
   await writeFile(join(target, "kept"), "old")
-  await expect(writeFileAtomic(target, "new")).rejects.toBeDefined()
+  await expect(writeFileAtomic(target, "new")).rejects.toMatchObject({ code: "EISDIR" })
   expect(await readdir(root)).toEqual(["occupied"])
   expect(await readFile(join(target, "kept"), "utf8")).toBe("old")
 })
@@ -136,7 +136,9 @@ test("a durable writeFileAtomic removes its temporary file and keeps the old con
   const target = join(root, "occupied")
   await mkdir(target)
   await writeFile(join(target, "kept"), "old")
-  await expect(writeFileAtomic(target, "new", { durable: true })).rejects.toBeDefined()
+  await expect(writeFileAtomic(target, "new", { durable: true })).rejects.toMatchObject({
+    code: "EISDIR",
+  })
   expect(await readdir(root)).toEqual(["occupied"])
   expect(await readFile(join(target, "kept"), "utf8")).toBe("old")
 })
@@ -242,7 +244,7 @@ test("canonicalPath caps a chain of links at its hop bound, failing with ELOOP a
   const root = await scratch()
   // Links 0 to MAX_SYMLINK_HOPS: the walk follows MAX_SYMLINK_HOPS hops and refuses the link it cannot follow.
   await lexicalChain(root, MAX_SYMLINK_HOPS + 1)
-  const capped = join(root, `link${MAX_SYMLINK_HOPS}`)
+  const capped = join(await realpath(root), `link${MAX_SYMLINK_HOPS}`)
   const message = `${capped} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`
   await expect(canonicalPath(join(root, "link0"))).rejects.toMatchObject({ code: "ELOOP", message })
   expect(() => canonicalPathSync(join(root, "link0"))).toThrow(message)

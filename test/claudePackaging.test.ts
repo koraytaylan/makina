@@ -79,6 +79,7 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/jsonSpans.ts",
   "packages/core/src/modelPicker.ts",
   "packages/core/src/noop.ts",
+  "packages/core/src/patterns.ts",
   "packages/core/src/permissions.ts",
   "packages/core/src/planningQuestion.ts",
   "packages/core/src/record.ts",

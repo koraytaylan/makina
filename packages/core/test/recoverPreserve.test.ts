@@ -2,11 +2,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { MERGED_AS_KEY } from "../src/externalKeys.ts"
-import { gitOk } from "../src/git.ts"
+import { gitOk, shortOid } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
@@ -23,6 +23,7 @@ import {
   recoveryDirectories,
   SLUG,
 } from "./recoverFixture.ts"
+import { required } from "./required.ts"
 
 setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)
 afterEach(() => removeFixtures(recoveryDirectories.splice(0)))
@@ -200,6 +201,57 @@ test("a dirty task checkout's refusal names its uncommitted paths and the commit
   await expect(failure).rejects.toThrow("uncommitted change pending.ts")
   await expect(failure).rejects.toThrow(`commit it on ${branch.trim()} in that checkout`)
   await expect(failure).rejects.toThrow("recovery never commits or discards")
+})
+
+test.each([
+  [
+    "a plan gate correction",
+    {},
+    (at: string) =>
+      `a plan gate correction of ${SLUG} that started at ${at} and whose acceptance was not recorded`,
+  ],
+  [
+    "a gate's approved fix",
+    { fix: true as const },
+    (at: string) =>
+      `what a gate's approved fix changed on ${SLUG} at ${at}, which the host neither committed nor removed`,
+  ],
+])(
+  "interrupted integration edits are never committed while the checkpoint records %s under way",
+  async (_name, kind, held) => {
+    const h = await completedFixture()
+    const head = await revParse(h.path, "HEAD")
+    h.checkpoint.planCorrection = { kept: head, ...kind }
+    await saveCheckpoint(h.root, h.checkpoint)
+    await writeFile(join(h.path, "stray.txt"), "what the work under way left\n")
+    const release = await acquireLock(h.root, SLUG)
+    try {
+      await expect(preserveIntegrationEdits(h.root, h.plan, h.config)).rejects.toThrow(
+        `refused: ${h.path} may hold ${held(shortOid(head))}, so nothing in it is committed. Return it to ${head} (in ${h.path}: git reset --hard ${head}, then git clean -fd), then run the plan again`,
+      )
+    } finally {
+      await release()
+    }
+    expect(await revParse(h.path, "HEAD")).toBe(head)
+    expect(await gitOk(h.path, ["status", "--porcelain"])).toContain("stray.txt")
+  },
+)
+
+test("read-only admission pins what a recorded plan gate correction left in the plan checkout while tasks are still pending", async () => {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  await writeFile(join(h.path, "stray.txt"), "what a correction's read-only reviewer left\n")
+  const plan = await loadPlan(join(h.root, REL))
+  plan.relPath = REL
+  const config = parseFactoryConfig("")
+  await expect(verifyFactoryRunAdmission(h.root, plan, config)).rejects.toThrow(
+    "checkout is dirty and has no resumable integration edits",
+  )
+  const checkpoint = required(await loadCheckpoint(h.root, SLUG), "the recovered run")
+  checkpoint.planCorrection = { kept: await revParse(h.path, "HEAD") }
+  await saveCheckpoint(h.root, checkpoint)
+  const admission = await verifyFactoryRunAdmission(h.root, plan, config)
+  expect(admission.overlay?.value).toBeString()
 })
 
 test("staged-only interrupted edits are preserved in one staging commit without a failing empty commit", async () => {

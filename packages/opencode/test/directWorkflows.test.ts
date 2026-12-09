@@ -15,6 +15,7 @@ import type { SessionApi } from "@makina/core/sessions.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import { neutralView } from "./neutralSession.ts"
 import { PlanningApi } from "./planningApi.ts"
@@ -110,7 +111,7 @@ test("a second direct repair in the conversation is refused, and unload drains t
     content: `Makina repair started for ${RESULT_SLUG}.`,
     started: true,
   })
-  await spawned.promise
+  await within(spawned.promise, "the repair's start", STEP_WAIT_MS)
   expect(await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })).toEqual({
     content: "Makina repair refused: a repair is already pending in this conversation",
     failed: true,
@@ -203,7 +204,7 @@ test("unload stops direct planning waiting on a dialog that never settles, repor
   })
   const started = await direct.startRestatedPlanning({ sessionId: "main", objective: "Build math" })
   expect(started).toEqual({ content: "Planning started: Build math" })
-  await asking.promise
+  await within(asking.promise, "the planning's first question", STEP_WAIT_MS)
   expect(direct.planningStatus("main")).toEqual({ phase: "deciding" })
   await direct.requestRestatement({ sessionId: "main", objective: "Again" })
   expect(await direct.startRestatedPlanning({ sessionId: "main", objective: "Again" })).toEqual({

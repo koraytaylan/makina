@@ -123,15 +123,6 @@ interface RunTaskTrackCell {
   readonly kind: "reached" | "current" | "pending"
 }
 
-/** The group a status is listed in. */
-function runTaskGroupOf(status: RunTaskStatus): RunTaskGroup {
-  const group = RUN_TASK_GROUPS.find((candidate) => candidate.statuses.includes(status))
-  if (!group) {
-    throw new Error(`no run view group holds the status ${status}`)
-  }
-  return group
-}
-
 /** The order tasks are listed in, the work under way first. */
 function runTaskRank(status: RunTaskStatus): number {
   return RUN_TASK_RANK[status]
@@ -162,24 +153,41 @@ function runTaskTallyCount(tally: RunTaskTally, status: RunTaskStatus): number {
   return tally[status]
 }
 
-/** The bar's counter and percentage: done tasks of all, and that share rounded, or a dash with none. */
+/**
+ * The bar's counter and percentage: done tasks of all, and that share rounded, or a dash with none.
+ * Only a run whose every task is done reads 100%.
+ */
 function runTaskProgressText(tally: RunTaskTally): { counter: string; percent: string } {
   const total = runTaskTallyTotal(tally)
   if (total === 0) {
     return { counter: "0/0", percent: "–" }
   }
+  let ceiling = PERCENT
+  if (tally.done < total) {
+    ceiling -= 1
+  }
   return {
     counter: `${tally.done}/${total}`,
-    percent: `${Math.round((tally.done / total) * PERCENT)}%`,
+    percent: `${Math.min(ceiling, Math.round((tally.done / total) * PERCENT))}%`,
   }
 }
 
-/** Cells per filled status by the largest remainder, so they sum to the filled share of `room`. */
+/**
+ * Cells per filled status by the largest remainder, so they sum to the filled share of `room`. While
+ * any of the `total` tasks is unfilled, the last cell stays empty, so only finished work fills the bar.
+ * A status with tasks keeps a cell while the cells the bar may fill allow one per present status,
+ * taken from an empty cell before the last, else from the status with the most cells; when they do
+ * not, the largest remainder decides and a status left without a cell takes only an empty one.
+ */
 function runTaskFilledCells(counts: readonly number[], total: number, room: number): number[] {
   const exact = counts.map((count) => (count / total) * room)
   const cells = exact.map(Math.floor)
   const filled = counts.reduce((sum, count) => sum + count, 0)
-  const target = Math.min(room, Math.round((filled / total) * room))
+  let cap = room
+  if (filled < total) {
+    cap -= 1
+  }
+  const target = Math.min(cap, Math.round((filled / total) * room))
   const order = exact
     .map((value, index) => ({ index, remainder: value - Math.floor(value) }))
     .sort((left, right) => right.remainder - left.remainder)
@@ -191,11 +199,17 @@ function runTaskFilledCells(counts: readonly number[], total: number, room: numb
     cells[index] += 1
     used += 1
   }
-  // A status with tasks never vanishes while an empty cell is left to show it.
+  const keepsEveryStatus = counts.filter((count) => count > 0).length <= cap
   counts.forEach((count, index) => {
-    if (count > 0 && cells[index] === 0 && used < room) {
+    if (count === 0 || cells[index] > 0) {
+      return
+    }
+    if (used < cap) {
       cells[index] = 1
       used += 1
+    } else if (keepsEveryStatus) {
+      cells[cells.indexOf(Math.max(...cells))] -= 1
+      cells[index] = 1
     }
   })
   return cells
@@ -270,20 +284,15 @@ export type {
 export {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
-  RUN_TASK_BAR_STATUSES,
   RUN_TASK_GROUPS,
   RUN_TASK_MARKS,
-  RUN_TASK_RANK,
   RUN_TASK_SPINNER,
   RUN_TASK_STATUSES,
   RUN_TASK_TALLY_ORDER,
   RUN_TASK_TRACK_PENDING_CELL,
   RUN_TASK_TRACK_REACHED_CELL,
-  RUN_TASK_TRACK_STAGE_OF,
-  RUN_TASK_TRACK_STAGES,
   runTaskBarSegments,
   runTaskFilledCells,
-  runTaskGroupOf,
   runTaskProgressText,
   runTaskRank,
   runTaskSpinnerFrame,

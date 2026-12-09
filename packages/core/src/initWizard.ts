@@ -1,8 +1,8 @@
 /**
  * The questions `/makina-init` asks, host-neutral: where work comes from and how its service is
- * reached, how a finished plan is delivered, the land strategy, the concurrency, the plan guide and
- * the role models. A host passes the port its dialogs answer through (the one planning decisions use),
- * so the same flow runs wherever a dialog can ask. Each question is asked alone, an option or a typed
+ * reached, how a finished plan is delivered, the land strategy, the concurrency and the plan guide.
+ * A host passes the port its dialogs answer through (the one planning decisions use), so the same
+ * flow runs wherever a dialog can ask. Each question is asked alone, an option or a typed
  * answer comes back, and a typed answer that cannot be a setting is asked again with the reason. A
  * folder whose settings are already made offers them as the default of every question and first asks
  * which part to change, so a rerun keeps what is not changed. When the answers are in, they are
@@ -20,7 +20,6 @@ import {
   pickValid,
   plain,
   type Session,
-  tokenSourceChoices,
   wholeNumber,
 } from "./initWizardAsk.ts"
 import { askAzureDelivery } from "./initWizardAzure.ts"
@@ -33,19 +32,13 @@ import {
   keptAfterAsking,
   keptBeforeAsking,
 } from "./initWizardRerun.ts"
-import { TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
+import { TOKEN_SUGGESTIONS, tokenQuestion, tokenSourceChoices } from "./initWizardServices.ts"
 import { askSource } from "./initWizardSource.ts"
 import { findSequentially } from "./sequential.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
-/** The most role models offered beside inheriting: a dialog holds four options. */
-const MAX_ROLE_MODEL_OPTIONS = 3
-
 /** How often a failed check lets a person change the answers before the wizard stops offering it. */
 const MAX_CHECK_ROUNDS = 3
-
-/** The roles whose model a person may set. */
-const ROLES = ["architect", "developer", "reviewer"] as const
 
 /** The forge a request is opened on, from the answer's value. */
 function forgeOf(value: string): ForgeKind | undefined {
@@ -77,7 +70,8 @@ function currentDelivery(session: Session): string | undefined {
     return undefined
   }
   if (current.delivery === "pull_request") {
-    return current.forge
+    // A delivery that names no forge goes to the one the remote's host names.
+    return current.forge ?? session.context.remoteForge
   }
   return "local"
 }
@@ -179,6 +173,7 @@ async function askGuide(session: Session): Promise<boolean> {
       { label: "Yes, as docs/plans/README.md in one commit", value: "yes" },
       { label: "No, commit nothing", value: "no" },
     ],
+    current: currentFor(session, "guide"),
   })
   if (guide === undefined) {
     return false
@@ -187,38 +182,14 @@ async function askGuide(session: Session): Promise<boolean> {
   return true
 }
 
-/** The model of each role, when the host offers models to choose from. */
-async function askRoleModels(session: Session): Promise<boolean> {
-  const models = session.context.roleModels
-  if (models === undefined || models.length === 0) {
-    return true
-  }
-  const offered = models.slice(0, MAX_ROLE_MODEL_OPTIONS).map(plain)
-  const stopped = await findSequentially(ROLES, async (role) => {
-    const model = await pick(session, {
-      header: role,
-      question: `Which model should the ${role} role use? Any other model goes under Other.`,
-      choices: [{ label: "The main chat's model", value: "inherit" }, ...offered],
-      current: currentFor(session, `${role}-model`),
-    })
-    if (model === undefined) {
-      return true
-    }
-    if (model.value !== "inherit") {
-      session.draft[`${role}-model`] = model.value
-    }
-  })
-  return stopped === undefined
-}
-
 /** The questions that make up each change a rerun can ask for. */
 const CHANGE_STEPS: Readonly<Record<string, readonly ((session: Session) => Promise<boolean>)[]>> =
   {
-    all: [askSource, askDelivery, askLandStrategy, askConcurrency, askGuide, askRoleModels],
+    all: [askSource, askDelivery, askLandStrategy, askConcurrency, askGuide],
     [CHANGE_CHOICES.none]: [],
-    [CHANGE_CHOICES.source]: [askSource],
+    [CHANGE_CHOICES.source]: [askSource, askGuide],
     [CHANGE_CHOICES.delivery]: [askDelivery, askLandStrategy],
-    [CHANGE_CHOICES.other]: [askLandStrategy, askConcurrency, askRoleModels],
+    [CHANGE_CHOICES.other]: [askLandStrategy, askConcurrency],
   }
 
 /**
@@ -226,7 +197,7 @@ const CHANGE_STEPS: Readonly<Record<string, readonly ((session: Session) => Prom
  * undefined when any question is dismissed or a typed answer cannot be
  * accepted, in which case nothing was written. A folder with settings is first asked which part to
  * change, and keeps the rest. A failed check lets a person change the answers, which are then the
- * defaults, save them anyway, or cancel.
+ * defaults, save them anyway, or cancel; once the rounds of changes are spent, only the last two.
  */
 async function runInitWizard(
   ask: InitAsk,
@@ -280,10 +251,10 @@ async function checkedAnswers(session: Session, round: number): Promise<InitAnsw
     return draft
   }
   const check = await context.check(draft)
-  if (check.ok || round >= MAX_CHECK_ROUNDS) {
+  if (check.ok) {
     return draft
   }
-  const decision = await askAfterFailedCheck(session, check)
+  const decision = await askAfterFailedCheck(session, check, round < MAX_CHECK_ROUNDS)
   if (decision === "save") {
     return draft
   }

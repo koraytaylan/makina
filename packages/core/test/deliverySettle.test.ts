@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { acquireLock } from "../src/checkpointLock.ts"
-import { stoppedReport } from "../src/factoryReport.ts"
 import { interruptedCause } from "../src/factoryStop.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
@@ -8,6 +7,7 @@ import { branchExists, revParse } from "../src/gitRepository.ts"
 import { redactUrlCredentials } from "../src/remoteRepository.ts"
 import { mergeOnForge, repositoryState } from "./deliveryFixtures.ts"
 import {
+  closedStop,
   follow,
   REPOSITORY,
   type ReviewFixture,
@@ -20,7 +20,8 @@ import { withFakeGithub } from "./fakeGithub.ts"
 import { URL_CREDENTIALS } from "./gitRemoteFixtures.ts"
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
-const ANA = { login: "ana" }
+/** A reviewer GitHub says may write to the repository. */
+const ANA = { login: "ana", permission: "write" } as const
 /** The reason a plugin unload aborts a run's signal with. */
 const UNLOADED = "plugin unloaded"
 
@@ -37,25 +38,18 @@ async function unchangedFollow(fixture: ReviewFixture, token?: string) {
   }
 }
 
-test("a request closed without merging stops the run and keeps its work and record", async () => {
+test("a request closed without merging stops the run, records the close and keeps its work", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
     github.close(fixture.number)
     const report = await follow(fixture)
-    const cause = `the pull request ${fixture.url} was closed without being merged`
-    expect(report).toBe(
-      stoppedReport("code-mode", fixture.slug, {
-        situation: "",
-        cause,
-        kept: "the plan is not landed and its delivery record is kept; running it again delivers it as a new pull request",
-        planBranch: fixture.checkpoint.planBranch,
-      }),
-    )
+    const { cause, report: stopped } = closedStop(fixture)
+    expect(report).toBe(stopped)
     const saved = await savedRun(fixture)
     expect([saved?.phase, saved?.stopReason, saved?.delivery]).toEqual([
       "stopped",
       cause,
-      fixture.checkpoint.delivery,
+      { ...fixture.checkpoint.delivery, closed: true },
     ])
     expect(await pathPresent(fixture.worktree)).toBe(true)
     expect(await branchExists(fixture.root, fixture.checkpoint.planBranch)).toBe(true)

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { EXECUTION_DIRECTORY } from "./executionFields.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { gitOk, WITHOUT_HOOKS } from "./git.ts"
+import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { safePlanningParents } from "./planningBranch.ts"
@@ -146,15 +146,7 @@ function commitPlanningFiles(
     if (diff.trim()) {
       // Hooks are disabled: a repository hook could fail in this dependency-free checkout
       // or rewrite the inspected model-authored files before they are committed.
-      await gitOk(run.record.directory, [
-        ...WITHOUT_HOOKS,
-        "commit",
-        "--only",
-        "-m",
-        message,
-        "--",
-        ...existing,
-      ])
+      await gitOk(run.record.directory, ["commit", "--only", "-m", message, "--", ...existing])
     }
   })
 }

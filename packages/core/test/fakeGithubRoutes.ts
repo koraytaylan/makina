@@ -1,9 +1,9 @@
 /** The REST endpoints the loopback GitHub (`fakeGithub.ts`) serves, over its in-memory store. */
 import { PER_PAGE_KEY, STATE_REASON_KEY } from "../src/externalKeys.ts"
 import { isPlainRecord } from "../src/record.ts"
+import { type FakePerson, readPermission } from "./fakeGithubPeople.ts"
 import {
   commentJson,
-  type FakePerson,
   type FakeStore,
   listedPullJson,
   pullJson,
@@ -277,6 +277,7 @@ const ROUTES: readonly Route[] = [
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)$/u, handler: readPull },
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)\/reviews$/u, handler: listReviews },
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)\/comments$/u, handler: listReviewComments },
+  { method: "GET", pattern: /^\/collaborators\/[^/]+\/permission$/u, handler: readPermission },
   { method: "GET", pattern: /^\/issues$/u, handler: listIssues },
   { method: "PATCH", pattern: /^\/issues\/(?<number>\d+)$/u, handler: updateIssue },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/sub_issues$/u, handler: listSubIssues },

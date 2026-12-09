@@ -52,6 +52,35 @@ test("a checkout-only refusal admits a readable tree named through a symbolic li
   )
 })
 
+test("a checkout-only refusal covers a path named through a link and back out of it with `..`, where the kernel would open it", async () => {
+  const root = await realpath(await scratch())
+  const checkout = join(root, "checkout")
+  await mkdir(join(root, "other", "src"), { recursive: true })
+  await mkdir(join(root, "shared", "docs"), { recursive: true })
+  await mkdir(join(checkout, "lib"), { recursive: true })
+  // Each path reads as one inside the checkout when its `..` is taken as text before the link is read.
+  await symlink(join(root, "other", "src"), join(checkout, "tree"))
+  await symlink(join(root, "shared", "docs"), join(checkout, "docs"))
+  const confinement: Confinement = {
+    checkout,
+    repository: root,
+    gitDirectory: checkout,
+    commonDirectory: join(root, "git"),
+  }
+  const planted = `${checkout}/tree/../planted`
+  expect(String(await checkoutOnlyRefusal(planted, checkout, confinement))).toContain(
+    `refused: ${planted} is outside your checkout ${checkout};`,
+  )
+  expect(String(await checkoutOnlyRefusal("tree/../planted", checkout, confinement))).toContain(
+    `refused: tree/../planted is outside your checkout ${checkout};`,
+  )
+  // Where the kernel would open it is a readable tree, or still the checkout: no refusal.
+  expect(
+    await checkoutOnlyRefusal("docs/../notes", checkout, confinement, [join(root, "shared")]),
+  ).toBeUndefined()
+  expect(await checkoutOnlyRefusal("lib/../kept", checkout, confinement)).toBeUndefined()
+})
+
 test("a checkout-only refusal is a host refusal whose reason names the path it refused", async () => {
   const root = await realpath(await scratch())
   const outside = join(root, "other", "file.txt")

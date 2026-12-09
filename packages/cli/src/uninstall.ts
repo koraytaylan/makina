@@ -8,7 +8,7 @@ import { readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
-import { readPluginDirs, writePluginDirs } from "./claudeSettings.ts"
+import { readPluginDirs, readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { pointedSnapshots, removeEntries } from "./pluginEntries.ts"
 import {
@@ -24,9 +24,12 @@ interface UninstallReport {
   readonly claudeEntries: readonly string[]
 }
 
-/** The Claude Code settings' plugin folders split into makina's own and the others, and the snapshots they name. */
-async function judgedPluginDirs(paths: SnapshotPaths) {
-  const read = await readPluginDirs(paths.claudeSettings)
+/**
+ * The Claude Code settings' plugin folders, as `readSettings` reads them, split into makina's own and the others, and
+ * the snapshots they name.
+ */
+async function judgedPluginDirs(paths: SnapshotPaths, readSettings = readPluginDirs) {
+  const read = await readSettings(paths.claudeSettings)
   const judge = await makinaEntryJudge(paths)
   const judged = await Promise.all(read.entries.map(judge))
   return {
@@ -69,7 +72,7 @@ function settingsToEdit(paths: SnapshotPaths, host: HostChoice) {
   if (!servesHost(host, "claude")) {
     return Promise.resolve(undefined)
   }
-  return judgedPluginDirs(paths)
+  return judgedPluginDirs(paths, readWritablePluginDirs)
 }
 
 /**

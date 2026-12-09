@@ -1,44 +1,36 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { saveCheckpoint } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
+import { answerDeliveredPlan } from "../src/deliveryStart.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk, shortOid } from "../src/git.ts"
-import { branchExists, resolveRevision, revParse } from "../src/gitRepository.ts"
-import { statusClean } from "../src/gitStatus.ts"
+import { branchExists, branchHead, resolveRevision } from "../src/gitRepository.ts"
 import {
+  changeOnForge,
   commitFile,
+  foreignChange,
+  forgeClone,
   type MergeMethod,
   mergeOnForge,
   pushToRequest,
-  repositoryState,
 } from "./deliveryFixtures.ts"
 import {
-  follow,
   REPOSITORY,
   type ReviewFixture,
+  refusedSettlement,
   reviewFixture,
   savedRun,
+  settled,
   TOKEN,
+  TOKEN_VARIABLE,
+  unheldChangesRefusal,
 } from "./deliverySettleFixtures.ts"
+import { withEnv } from "./env.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
-
-/** What a merged settlement left: its report, the saved run, the base and the plan's leftovers. */
-async function settled(fixture: ReviewFixture) {
-  const report = await follow(fixture)
-  const saved = await savedRun(fixture)
-  return {
-    report,
-    phase: saved?.phase,
-    delivery: saved?.delivery,
-    head: await revParse(fixture.root, "HEAD"),
-    clean: await statusClean(fixture.root),
-    worktree: await pathPresent(fixture.worktree),
-    branch: await branchExists(fixture.root, fixture.checkpoint.planBranch),
-  }
-}
 
 /** Merge the fixture's request on the forge by `method` and tell the fake GitHub; the merge commit. */
 async function merged(fixture: ReviewFixture, method: MergeMethod): Promise<string> {
@@ -53,14 +45,24 @@ const LANDED_NOTES: Readonly<Record<MergeMethod, string>> = {
   rebase: "moved to the remote base: its 1 local commit was part of the merged request",
 }
 
-/** Settle a request `method` merged: what the settlement left, and what a landing must leave. */
-function landedBy(method: MergeMethod) {
+/**
+ * Settle a request `method` merged: what the settlement left, and what a landing must leave. With
+ * `named` false the forge names no merge commit, as github.com answers every merge.
+ */
+function landedBy(method: MergeMethod, named = true) {
   return withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
-    const commit = await merged(fixture, method)
+    const commit = await mergeOnForge(fixture, method)
+    let mergedAs = ""
+    if (named) {
+      github.merge(fixture.number, commit)
+      mergedAs = ` as ${shortOid(commit)}`
+    } else {
+      github.merge(fixture.number)
+    }
     const actual = await settled(fixture)
     const expected = {
-      report: `completed: plan ${fixture.slug} — pull request ${fixture.url} was merged as ${shortOid(commit)}; main is now at ${shortOid(commit)} (${LANDED_NOTES[method]})`,
+      report: `completed: plan ${fixture.slug} — pull request ${fixture.url} was merged${mergedAs}; main is now at ${shortOid(commit)} (${LANDED_NOTES[method]})`,
       phase: "landed" as const,
       delivery: fixture.checkpoint.delivery,
       head: commit,
@@ -87,6 +89,32 @@ test("a rebase-merged request lands the plan by the proven move", async () => {
   expect(actual).toEqual(expected)
 })
 
+test("a merge commit the forge does not name lands the plan once the remote base holds it", async () => {
+  const { actual, expected } = await landedBy("merge", false)
+  expect(actual).toEqual(expected)
+})
+
+test("a squash merge the forge names no commit of lands the plan once the remote base holds its changes", async () => {
+  const { actual, expected } = await landedBy("squash", false)
+  expect(actual).toEqual(expected)
+})
+
+test("a rebase merge the forge names no commit of lands the plan once the remote base holds its changes", async () => {
+  const { actual, expected } = await landedBy("rebase", false)
+  expect(actual).toEqual(expected)
+})
+
+test("a squash merge still lands after a later commit on the remote base changed the plan's own lines", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    await mergeOnForge(fixture, "squash")
+    const later = await changeOnForge(fixture, "task.txt", "someone else's rewrite of the task")
+    github.merge(fixture.number)
+    const outcome = await settled(fixture)
+    expect([outcome.phase, outcome.head, outcome.branch]).toEqual(["landed", later, false])
+  })
+})
+
 test("a request whose head someone else pushed lands from the forge's own head ref", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
@@ -102,24 +130,76 @@ test("a request whose head someone else pushed lands from the forge's own head r
   })
 })
 
-/** Settle a merged request that must be refused, and what it left. */
-async function refusedSettlement(fixture: ReviewFixture) {
-  const before = await repositoryState(fixture.root)
-  const report = await follow(fixture)
-  return {
-    report,
-    phase: (await savedRun(fixture))?.phase,
-    unchanged: (await repositoryState(fixture.root)) === before,
-    worktree: await pathPresent(fixture.worktree),
-  }
-}
+test("a merged request whose plan branch moved past the merged head lands the plan and keeps that branch, and the report counts its commits", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const { planBranch } = fixture.checkpoint
+    // A resume corrected the plan after its delivery, and its own delivery found the request merged
+    // and pushed nothing: the correction is on the local plan branch alone.
+    const corrected = await commitFile(fixture.worktree, "correction.txt", "a correction")
+    const stopReason = "this plan was delivered as pull request 1, which is merged"
+    await saveCheckpoint(fixture.root, { ...fixture.checkpoint, phase: "stopped", stopReason })
+    const commit = shortOid(await merged(fixture, "merge"))
+    const report = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+      answerDeliveredPlan(fixture.deps),
+    )
+    expect(report).toBe(
+      `completed: plan ${fixture.slug} — pull request ${fixture.url} was merged as ${commit}; main is now at ${commit} (fast-forwarded); ${planBranch} is kept, because 1 commit on it was not part of the merged pull request`,
+    )
+    expect((await savedRun(fixture))?.phase).toBe("landed")
+    expect(await branchHead(fixture.root, planBranch)).toBe(corrected)
+    expect(await pathPresent(fixture.worktree)).toBe(false)
+  })
+})
+
+test("a merge the forge names no commit of is refused while the remote base is where it was", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    github.merge(fixture.number)
+    expect(await refusedSettlement(fixture)).toEqual({
+      report: unheldChangesRefusal(fixture),
+      phase: "review",
+      unchanged: true,
+      worktree: true,
+    })
+  })
+})
+
+test("a merge the forge names no commit of never moves the base to a remote base that lacks its changes", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    await foreignChange(await forgeClone(fixture))
+    github.merge(fixture.number)
+    expect(await refusedSettlement(fixture)).toEqual({
+      report: unheldChangesRefusal(fixture),
+      phase: "review",
+      unchanged: true,
+      worktree: true,
+    })
+    expect(await branchExists(fixture.root, fixture.checkpoint.planBranch)).toBe(true)
+  })
+})
+
+test("a request merged into another branch than the base is refused, naming both branches", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    github.retarget(fixture.number, "release")
+    github.merge(fixture.number, await mergeOnForge(fixture, "merge"))
+    expect(await refusedSettlement(fixture)).toEqual({
+      report: `refused: the pull request ${fixture.url} was merged into release, not into main, the base branch of the settings; nothing changed, and plan ${fixture.slug} stays in review`,
+      phase: "review",
+      unchanged: true,
+      worktree: true,
+    })
+  })
+})
 
 test("a merge commit the remote base lacks refuses and leaves the run in review", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const fixture = await reviewFixture(github)
     github.merge(fixture.number, fixture.head)
     expect(await refusedSettlement(fixture)).toEqual({
-      report: `refused: the pull request ${fixture.url} was merged as ${shortOid(fixture.head)}, which main on the remote origin does not hold: it was merged into another branch, or the remote has not caught up; nothing changed, and plan ${fixture.slug} stays in review`,
+      report: `refused: the pull request ${fixture.url} was merged as ${shortOid(fixture.head)}, which main on the remote origin does not hold: the remote has not caught up, or main was rewound after the merge; nothing changed, and plan ${fixture.slug} stays in review`,
       phase: "review",
       unchanged: true,
       worktree: true,

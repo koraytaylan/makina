@@ -5,6 +5,7 @@
  * this the panel shows every task done under a header that says running. Pure: the
  * panel reads the plan and its activity record and draws what this returns.
  */
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 
@@ -151,7 +152,7 @@ function restingRun(plans: readonly DashboardPlan[]): RunPhase | undefined {
     return undefined
   }
   const cause = latest.checkpoint?.stopReason ?? latest.checkpoint?.failureReason
-  const detail = [`/makina-implement ${latest.slug} resumes it`]
+  const detail = [`/${IMPLEMENT_COMMAND_NAME} ${latest.slug} resumes it`]
   if (cause !== undefined) {
     detail.unshift(cause)
   }

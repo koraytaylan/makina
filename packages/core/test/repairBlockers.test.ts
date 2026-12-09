@@ -1,10 +1,24 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { acquireLock, LockHeldError, runLockIsLive } from "../src/checkpointLock.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { failureFingerprint } from "../src/gateFingerprint.ts"
-import { clearReplayedFailures, resumeBlockers } from "../src/repairBlockers.ts"
+import {
+  clearReplayedFailures,
+  repairResumeBlockers,
+  resumeBlockers,
+} from "../src/repairBlockers.ts"
 import { MAX_RETRIES_PER_FAILURE, MAX_TASK_RETRIES } from "../src/taskRetryHistory.ts"
 import type { Plan } from "../src/types.ts"
+import { removeFixtures } from "./execution.ts"
+import { fixture, RECOVERY_TEST_TIMEOUT_MS, recoveryDirectories, SLUG } from "./recoverFixture.ts"
+
+setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)
+afterEach(() => removeFixtures(recoveryDirectories.splice(0)))
 
 function task(fields: Partial<TaskCheckpoint>): TaskCheckpoint {
   return {
@@ -124,5 +138,36 @@ describe("the failures a verified repair fixed", () => {
     })
     expect(clearReplayedFailures(checkpoint, plan)).toBe(false)
     expect(checkpoint.tasks.done.retryFailures).toEqual(["x"])
+  })
+})
+
+describe("the blockers of a repaired saved run", () => {
+  test("are read and cleared under the run lock, and nothing is written while a live run holds it", async () => {
+    const h = await fixture()
+    Object.assign(h.checkpoint.tasks.b, {
+      failureReason: "gate unit failed: assertion A",
+      retryFailures: ["x", "x"],
+    })
+    await saveCheckpoint(h.root, h.checkpoint)
+    const state = join(slugDir(h.root, SLUG), "state.json")
+    const saved = await readFile(state, "utf8")
+    const release = await acquireLock(h.root, SLUG)
+    try {
+      await expect(repairResumeBlockers(h.root, [SLUG], TASK_AMENDMENTS)).rejects.toBeInstanceOf(
+        LockHeldError,
+      )
+    } finally {
+      await release()
+    }
+    expect(await readFile(state, "utf8")).toBe(saved)
+    expect(await repairResumeBlockers(h.root, [SLUG], TASK_AMENDMENTS)).toEqual([])
+    expect((await loadCheckpoint(h.root, SLUG))?.tasks.b.retryFailures).toEqual([])
+    expect(await runLockIsLive(h.root, SLUG)).toBe(false)
+  })
+
+  test("a plan without a saved run has none, and no lock or state directory is made for it", async () => {
+    const h = await fixture()
+    expect(await repairResumeBlockers(h.root, ["0009-unrun"], TASK_AMENDMENTS)).toEqual([])
+    expect(await pathPresent(slugDir(h.root, "0009-unrun"))).toBe(false)
   })
 })

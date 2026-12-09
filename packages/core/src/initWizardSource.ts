@@ -14,11 +14,15 @@ import {
   pickValid,
   plain,
   type Session,
-  tokenSourceChoices,
 } from "./initWizardAsk.ts"
 import { askAzureLocation } from "./initWizardAzure.ts"
 import { askJira } from "./initWizardJira.ts"
-import { SERVICE_NAMES, TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
+import {
+  SERVICE_NAMES,
+  TOKEN_SUGGESTIONS,
+  tokenQuestion,
+  tokenSourceChoices,
+} from "./initWizardServices.ts"
 
 /** Where a server a company hosts serves its API. */
 const API_PATHS = { github: "api/v3", gitlab: "api/v4" } as const

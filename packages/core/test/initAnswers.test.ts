@@ -81,3 +81,12 @@ test("the Azure DevOps flags are answers, and flags written from them read back 
     "unknown flag --reviewer; the init command takes",
   )
 })
+
+test("a quoted value that begins with a double dash is a value, so the flags written from any answers read back", () => {
+  const answers = { jql: "--x", labels: "--a, b" }
+  expect(parseInitArguments(initFlags(answers)).answers).toEqual(answers)
+  expect(() => parseInitArguments("--jql --x")).toThrow("--jql needs a value")
+  expect(() => parseInitArguments('--source plans "--guide" no')).toThrow(
+    'unexpected word "--guide"',
+  )
+})

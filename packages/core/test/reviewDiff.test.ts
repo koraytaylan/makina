@@ -221,6 +221,16 @@ test("a review diff keeps a trailing blank context line of its final hunk", asyn
   await gitOk(root, ["apply", "--check", "review.patch"])
 })
 
+test("a review diff names a path outside ASCII as it is, not in Git's quoted octal form", async () => {
+  const root = await repository()
+  const base = await revParse(root, "HEAD")
+  await write(root, "überblick.md", "eins\n")
+  const head = await commitAll(root, "test: a path outside ASCII")
+  const diff = await diffOmittingLockfiles(root, base, head)
+  expect(diff).toContain("diff --git a/überblick.md b/überblick.md")
+  expect(diff).toContain("+++ b/überblick.md")
+})
+
 /** Inherited variables that change how Git reads the review diff's exclusion pathspecs. */
 const PATHSPEC_OVERRIDES = {
   [GIT_LITERAL_PATHSPECS_KEY]: "1",

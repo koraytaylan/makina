@@ -29,22 +29,20 @@ import { type AgentRole, type AgentTurn, endTurn, failedEnd } from "./roleAgentT
 import { watchTurns } from "./roleAgentWatch.ts"
 import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import type { RoleRequestPayload, RoleSpawnRequest } from "./roleWire.ts"
-import type { RoleAnswer } from "./roleWireAnswers.ts"
+import { type RoleAnswer, SESSION_STOPPED_DENIAL } from "./roleWireAnswers.ts"
 import { recordTaskAgent } from "./runBoard.ts"
 import { refusal } from "./sessionErrors.ts"
 import { modelMatches } from "./sessionModel.ts"
 import type { RoleSession } from "./sessionState.ts"
 
-/** What the host answers once a person stopped the session: no agent starts until someone sends input. */
-const SESSION_STOPPED_DENIAL = "the session was stopped"
-
 /** What the person is told once, since only they can lift the host's stop. */
 const SESSION_STOPPED_NOTICE = `${PRODUCT_NAME} is paused: the session was stopped, so Claude Code will not start its next role. Send any message here and the run continues.`
 
 /**
- * Asks until the host's answer is not the stop a person's Esc leaves on the session. A stop of the
- * session is no failure of the role, so no retry budget pays for it: the role waits until input
- * lifts it or its run stops, and the person is told once.
+ * Asks until the host's answer is not the stop a person's Esc leaves on the session, which the mod
+ * states as the denial's kind; no text of the host is read here. A stop of the session is no failure
+ * of the role, so no retry budget pays for it: the role waits until input lifts it or its run stops,
+ * and the person is told once. A denial that states no kind is a plain one and is answered at once.
  */
 function askWhileSessionStopped(
   state: AgentState,
@@ -54,7 +52,7 @@ function askWhileSessionStopped(
   return repeatSequentially(async () => {
     signal.throwIfAborted()
     const answer = await ask()
-    if (answer.outcome !== "denied" || !answer.reason.includes(SESSION_STOPPED_DENIAL)) {
+    if (answer.outcome !== "denied" || answer.kind !== SESSION_STOPPED_DENIAL) {
       state.pausedNotice = false
       return answer
     }

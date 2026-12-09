@@ -1,8 +1,9 @@
 /** Which plugin instance hosts a marked run's resume, and which conversation the resumed run reports to. */
-import { INVALID_CHECKPOINT_REFUSAL, loadCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
 import { canonicalDirectory, type ResumableCheckpoint, type ResumeInput } from "./pluginContract.ts"
+import { isInvalidCheckpoint } from "./pluginResumeState.ts"
 import { isSessionLostError } from "./sessionFailure.ts"
 import { sessionLocation } from "./sessions.ts"
 
@@ -24,7 +25,7 @@ async function hostsResume(input: ResumeInput): Promise<boolean> {
     (error: unknown) => {
       // A malformed checkpoint is judged by the resume path, which clears its marker; any other
       // read failure is not a missing record, so it propagates and the marker is kept.
-      if (!errorMessage(error).startsWith(INVALID_CHECKPOINT_REFUSAL)) {
+      if (!isInvalidCheckpoint(error)) {
         throw error
       }
     },

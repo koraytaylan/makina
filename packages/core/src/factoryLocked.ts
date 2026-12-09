@@ -25,6 +25,7 @@ import { journalFailure } from "./journal.ts"
 import { createLandingSweeps } from "./landingSweeps.ts"
 import { createLoadScaler } from "./loadScaling.ts"
 import { loadPlan } from "./plan.ts"
+import { heldCheckout } from "./planCorrectionRecord.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
@@ -34,6 +35,7 @@ import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./ta
 import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /**
  * Run under the caller's lock from the checkpoint `saved` there (undefined for
@@ -164,6 +166,36 @@ async function openIntegrationCheckout(
   return { activePlan, activeDeps }
 }
 
+/**
+ * The run's landing chain: only host-owned plan-branch mutations are serialized, since role children
+ * have independent turns. Once one of them finds the plan checkout cannot be returned to the state
+ * the host pinned, every later one is refused with that failure, so no landing is committed on it.
+ * One that ends with a plan gate correction or a gate's approved fix still recorded on the
+ * checkpoint, as a stop does when the checkout could not be returned, refuses every later one the
+ * same way.
+ */
+function landingChain(checkpoint: Checkpoint): LandingSerializer {
+  const chain = createSerializer()
+  let left: UnrestoredCheckoutError | undefined
+  return (work) =>
+    chain(async () => {
+      if (left !== undefined) {
+        throw left
+      }
+      if (checkpoint.planCorrection !== undefined) {
+        throw new UnrestoredCheckoutError(heldCheckout(checkpoint.planCorrection))
+      }
+      try {
+        return await work()
+      } catch (error) {
+        if (error instanceof UnrestoredCheckoutError) {
+          left = error
+        }
+        throw error
+      }
+    })
+}
+
 async function runActiveFactory(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
@@ -185,8 +217,7 @@ async function runActiveFactory(
       `Holding ${queued} queued task(s) while ${active} run: the machine's load bound is reached.`,
       { stage: "queue" },
     )
-  // Serialize only host-owned plan-branch mutations; role children have independent turns.
-  const serialized: LandingSerializer = createSerializer()
+  const serialized = landingChain(checkpoint)
   const contract = { plan: activePlan }
   const sweeps = createLandingSweeps(activeDeps, {
     checkpoint,
@@ -195,16 +226,20 @@ async function runActiveFactory(
     integrationWorktree,
     unlanded: () => pool.runnable.filter((task) => pool.statuses.get(task.id) !== "done").length,
   })
-  await runTaskWorkers(activeDeps, {
-    pool,
-    checkpoint,
-    serialized,
-    contract,
-    scaler: createLoadScaler(activeDeps.config, activeDeps.log, activeDeps.loadSample),
-    onLanded: sweeps.afterLanding,
-  })
-  // The final plan gates judge a checkout no landing sweep is still working in.
-  await sweeps.settled()
+  try {
+    await runTaskWorkers(activeDeps, {
+      pool,
+      checkpoint,
+      serialized,
+      contract,
+      scaler: createLoadScaler(activeDeps.config, activeDeps.log, activeDeps.loadSample),
+      onLanded: sweeps.afterLanding,
+    })
+  } finally {
+    // No landing sweep outlives the workers: the final plan gates, and the settlement of a
+    // worker's failure, find a plan checkout and a checkpoint no sweep is still working on.
+    await sweeps.settled()
+  }
   // A task's plan amendment moved the approved contract the integration judges.
   return finalizeFactoryRun(
     { ...activeDeps, plan: contract.plan },

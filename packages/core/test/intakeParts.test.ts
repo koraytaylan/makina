@@ -171,7 +171,6 @@ test("an item too large to quote whole is blocked with no claim, no planning and
         marked.push(`${item.key} ${mark}`)
         return Promise.resolve()
       },
-      reference: () => "",
     }
     const harness = await intakeHarness(github, { source })
     const step = await intakeStep(harness.inputs)

@@ -3,6 +3,7 @@ import { symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
 import {
   execution,
   fixture,
@@ -25,7 +26,7 @@ test("cancelled callers cannot accept cached evidence or cancel another caller's
       complete = (result) => resolve(execution(result))
     })
   })
-  await active
+  await within(active, "the first proof to start")
   const controller = new AbortController()
   const waiting = verifiedGate(
     h.gate,
@@ -64,7 +65,7 @@ test("an owner's cancellation never fails a live waiter, which proves the gate i
     },
     { signal: owner.signal },
   )
-  await active
+  await within(active, "the first proof to start")
   const waiter = new AbortController()
   const waiting = verifiedGate(
     h.gate,
@@ -142,7 +143,7 @@ test("a caller retrying after a pending proof recomputes its digest rather than 
       complete = (result) => resolve(execution(result))
     })
   })
-  await active
+  await within(active, "the first proof to start")
   let waiterExecuted = false
   const waiting = verifiedGate(
     h.gate,

@@ -1,6 +1,9 @@
-import { resolve as resolvePath } from "node:path"
+import { homedir } from "node:os"
+import { isAbsolute, sep } from "node:path"
 import { checkoutSnapshot } from "@makina/core/checkoutSnapshot.ts"
 import { refusalOf } from "@makina/core/errorMessage.ts"
+import { withHostConfigurationFiles } from "@makina/core/hostConfigurationHold.ts"
+import { hostConfigurationRefusal } from "@makina/core/hostConfigurationPaths.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "@makina/core/permissions.ts"
 import type { MakinaTool } from "@makina/core/pluginContract.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
@@ -15,11 +18,17 @@ import {
   confinedCommand,
   confinedWriteRefusal,
   confinementRefusal,
+  namedPathTargets,
 } from "@makina/core/roleConfinement.ts"
-import { verificationShellRestricted } from "@makina/core/verification.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import {
+  ACTIONS_PAST_THE_ROLE_SESSION,
+  verificationShellRestricted,
+} from "@makina/core/verification.ts"
 import { verifyToolDefinition } from "@makina/core/verifyTool.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
+import { patchPaths } from "./patchPaths.ts"
 import type { EnvironmentRegistry, RoleEnvironment } from "./pluginSessionRegistry.ts"
 import { toolOutputDirectory } from "./pluginSessionRegistry.ts"
 
@@ -50,11 +59,25 @@ function sandboxedRoleCommand(role: RoleEnvironment, command: string, shell: str
   return command
 }
 
-/** Native file tools whose path argument writes; a confined role may write only inside its checkout. */
+/**
+ * Native file tools whose path argument writes; a confined role may write only inside its checkout, and no
+ * host configuration there. The `patch` tool names its paths in its text and is judged by
+ * {@link judgeRolePatches}.
+ */
 const WRITING_FILE_TOOLS = ["edit", "write"] as const
 
 /** Native file tools whose path argument reads or searches; a checkout-only role reads only its checkout. */
 const READING_FILE_TOOLS = ["read", "grep", "glob"] as const
+
+/**
+ * Native tools no registered role runs, whatever its rules allow, by the id OpenCode registers each under:
+ * every action of {@link ACTIONS_PAST_THE_ROLE_SESSION}, and the worktree removal, which the host's process
+ * runs in the shared Git directory and which OpenCode offers under the `edit` action, so no rule names it.
+ */
+const TOOLS_PAST_THE_ROLE_SESSION = [...ACTIONS_PAST_THE_ROLE_SESSION, "opencode_worktree_remove"]
+
+/** The prefix of a path in the home directory, which OpenCode's file tools expand before they resolve it. */
+const HOME_PREFIX = "~/"
 
 /** Register the makina verification tool and the role-scoped shell and file-tool wrappers. */
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
@@ -73,12 +96,9 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         if (!role) {
           return registry.execution.run(undefined, () => execute(input, execution))
         }
-        const run = () =>
-          registry.execution.run(role, () => execute(foregroundShell(input), execution))
-        if (role.confinement && !role.sandboxed) {
-          return detectedShell(role.confinement, run)
-        }
-        return run()
+        return confinedShell(role, () =>
+          registry.execution.run(role, () => execute(foregroundShell(input), execution)),
+        )
       }
     })
     for (const name of WRITING_FILE_TOOLS) {
@@ -87,15 +107,14 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         tool.execute = async (input, execution) => {
           const role = registry.sessions.get(execution.sessionID)
           if (role) {
-            await assertCheckoutOnly(role, input, { allowed: [], glob: false })
-            if (role.confinement) {
-              await assertConfinedWrite(input, role.confinement)
-            }
+            await assertRoleWrite(role, input)
           }
           return execute(input, execution)
         }
       })
     }
+    judgeRolePatches(editor, registry)
+    refuseToolsPastTheRoleSession(editor, registry)
     for (const name of READING_FILE_TOOLS) {
       editor.update(name, (tool) => {
         const { execute } = tool
@@ -112,6 +131,66 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
       })
     }
   })
+}
+
+/** Judge every path a registered role's `patch` call names as a write, before anything of the patch is applied. */
+function judgeRolePatches(editor: ToolEditor, registry: EnvironmentRegistry): void {
+  editor.update("patch", (tool) => {
+    const { execute } = tool
+    tool.execute = async (input, execution) => {
+      const role = registry.sessions.get(execution.sessionID)
+      if (role) {
+        await forEachSequentially(patchPaths(input), (path) => assertRoleWrite(role, { path }))
+      }
+      return execute(input, execution)
+    }
+  })
+}
+
+/** Refuse a registered role's call of each tool in {@link TOOLS_PAST_THE_ROLE_SESSION} before the tool runs. */
+function refuseToolsPastTheRoleSession(editor: ToolEditor, registry: EnvironmentRegistry): void {
+  for (const name of TOOLS_PAST_THE_ROLE_SESSION) {
+    editor.update(name, (tool) => {
+      const { execute } = tool
+      tool.execute = (input, execution) => {
+        if (registry.sessions.has(execution.sessionID)) {
+          throw new Error(
+            refusalOf(
+              `a factory role never calls ${name}: it works in its own session and checkout alone, where its sandbox, its environment and its write confinement hold`,
+            ),
+          )
+        }
+        return execute(input, execution)
+      }
+    })
+  }
+}
+
+/**
+ * The path a file tool's call names, as OpenCode resolves it: a bare `~` is the home directory and a
+ * `~/` path lies in it, never in the role's checkout. The rest of the path is kept as named, so its
+ * judgement reads every `..` both ways. Undefined when the call names no path.
+ */
+function namedPath(input: Record<string, unknown>): string | undefined {
+  const named = input.path ?? input.filePath
+  if (typeof named !== "string") {
+    return
+  }
+  if (named === "~") {
+    return homedir()
+  }
+  if (named.startsWith(HOME_PREFIX)) {
+    return `${homedir()}${sep}${named.slice(HOME_PREFIX.length)}`
+  }
+  return named
+}
+
+/** Refuse a registered role's file-tool write outside what the role may write: its checkout-only scope, then its write confinement. */
+async function assertRoleWrite(role: RoleEnvironment, input: unknown): Promise<void> {
+  await assertCheckoutOnly(role, input, { allowed: [], glob: false })
+  if (role.confinement) {
+    await assertConfinedWrite(input, role.confinement)
+  }
 }
 
 /**
@@ -136,15 +215,17 @@ async function assertCheckoutOnly(
     )
   }
   const { checkout } = confinement
-  let base = checkout
-  const named = input.path ?? input.filePath
-  if (typeof named === "string") {
-    base = named
-  }
+  const base = namedPath(input) ?? checkout
   const paths = [base]
   if (scope.glob && typeof input.pattern === "string") {
-    // An absolute pattern names its own directory; a relative one, `..` steps included, climbs from the base.
-    paths.push(resolvePath(checkout, base, globStaticDirectory(input.pattern)))
+    // An absolute pattern names its own directory; a relative one, `..` steps included, climbs from the base
+    // and is kept as named, so its judgement reads every `..` both ways.
+    const directory = globStaticDirectory(input.pattern)
+    if (isAbsolute(directory)) {
+      paths.push(directory)
+    } else {
+      paths.push(`${base}${sep}${directory}`)
+    }
   }
   const refusals = await Promise.all(
     paths.map((path) => checkoutOnlyRefusal(path, checkout, confinement, scope.allowed)),
@@ -155,16 +236,23 @@ async function assertCheckoutOnly(
   }
 }
 
-/** Refuse a file-tool write whose path lies in the repository outside the role's checkout. */
+/**
+ * Refuse a file-tool write whose path lies in the repository outside the role's checkout, or is host
+ * configuration inside it (hostConfigurationRefusal): a creation, a change, a removal and a rename onto it alike,
+ * judged at each place the system may open the path.
+ */
 async function assertConfinedWrite(input: unknown, confinement: Confinement): Promise<void> {
   if (!isPlainRecord(input)) {
     return
   }
-  const path = input.path ?? input.filePath
-  if (typeof path !== "string") {
+  const path = namedPath(input)
+  if (path === undefined) {
     return
   }
-  const refusal = await confinedWriteRefusal(path, confinement.checkout, confinement)
+  const { checkout } = confinement
+  const refusal =
+    (await confinedWriteRefusal(path, checkout, confinement)) ??
+    hostConfigurationRefusal(path, await namedPathTargets(path, checkout), checkout)
   if (refusal !== undefined) {
     throw new Error(refusal)
   }
@@ -185,6 +273,22 @@ async function detectedShell<T>(confinement: Confinement, run: () => Promise<T>)
     throw new Error(confinementRefusal(confinement.repository, confinement))
   }
   return result
+}
+
+/**
+ * Run a role's shell command under the protection its confinement gives: a role the sandbox does not hold is
+ * judged by what its command changed outside its checkout, and one it does hold has its host configuration
+ * placeholders present for the command's duration (a no-op where Seatbelt names the paths).
+ */
+function confinedShell<T>(role: RoleEnvironment, run: () => Promise<T>): Promise<T> {
+  const { confinement } = role
+  if (!confinement) {
+    return run()
+  }
+  if (role.sandboxed) {
+    return withHostConfigurationFiles(confinement, run)
+  }
+  return detectedShell(confinement, run)
 }
 
 /**

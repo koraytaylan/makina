@@ -1,11 +1,17 @@
 /**
  * What a rerun of the `/makina-init` wizard adds to its questions: the one that asks which part of
- * the settings to change, what it keeps of the parts it does not ask about, and what it asks after
- * a check of the answers failed.
+ * the settings to change, what it keeps of the parts it does not ask about (as a rerun with flags
+ * keeps what they do not state), and what it asks after a check of the answers failed.
  */
+import { azureDeliveryAnswers } from "./configInitDelivery.ts"
 import { excerpt } from "./excerpt.ts"
 import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
-import { carriedAnswers, otherCurrentAnswers } from "./initCurrent.ts"
+import {
+  AZURE_DELIVERY_KEYS,
+  type InitSection,
+  otherCurrentAnswers,
+  sectionOf,
+} from "./initCurrent.ts"
 import { type InitCheck, pick, type Session } from "./initWizardAsk.ts"
 import { SERVICE_NAMES } from "./initWizardServices.ts"
 import type { ForgeKind } from "./types.ts"
@@ -20,6 +26,12 @@ const UNASKED_SOURCE_ANSWERS = [
   "started",
   "done",
 ] as const satisfies readonly InitAnswerKey[]
+
+/** The answers about where a source's issues are that its questions never ask, kept when the same source is asked again. */
+const UNASKED_LOCATION_ANSWERS: Readonly<Record<string, readonly InitAnswerKey[]>> = {
+  github: ["repository"],
+  gitlab: ["project"],
+}
 
 /** What a rerun's first question can name: a part to change, or nothing. */
 const CHANGE_CHOICES = {
@@ -95,7 +107,7 @@ function keptAfterAsking(
   change: string,
 ): Partial<Record<InitAnswerKey, string>> {
   const { draft } = session
-  const source = draft.source ?? "plans"
+  const source = draft.source ?? current.source ?? "plans"
   const kept: Partial<Record<InitAnswerKey, string>> = { ...otherCurrentAnswers(current) }
   if (change === CHANGE_CHOICES.none || change === CHANGE_CHOICES.source) {
     Object.assign(kept, carriedAnswers(current, "delivery", source))
@@ -104,14 +116,61 @@ function keptAfterAsking(
     Object.assign(kept, carriedAnswers(current, "source", source))
   }
   if (draft.source === current.source) {
-    for (const key of UNASKED_SOURCE_ANSWERS) {
+    for (const key of [...UNASKED_SOURCE_ANSWERS, ...(UNASKED_LOCATION_ANSWERS[source] ?? [])]) {
       kept[key] = current[key]
     }
   }
   if (draft.forge === current.forge && current.remote !== undefined) {
     kept.remote = current.remote
   }
+  // A guide answered in an earlier round stays answered.
+  kept.guide = current.guide
   return kept
+}
+
+/** The answers of a delivery that its forge's table holds, besides those that say how the request is opened. */
+const FORGE_TABLE_KEYS = [
+  "forge-token-env",
+  ...AZURE_DELIVERY_KEYS,
+] as const satisfies readonly InitAnswerKey[]
+
+/**
+ * Whether a delivery that is kept carries the answers of its forge's table once `source` is the work's
+ * source. It does not when the file names no forge, or names the old source's own service and the
+ * source moves: that table is left as written. A forge token is not carried for a delivery to the
+ * source's own forge, which uses the source's token, and an Azure DevOps location only when the delivery
+ * reads it beside that source.
+ */
+function carriesForgeAnswer(current: InitAnswers, key: InitAnswerKey, source: string): boolean {
+  const { forge } = current
+  const from = current.source ?? "plans"
+  if (forge === undefined || (forge === from && source !== from)) {
+    return false
+  }
+  if (key === "forge-token-env") {
+    return forge !== source
+  }
+  return (azureDeliveryAnswers(source) as readonly string[]).includes(key)
+}
+
+/**
+ * The answers of `current` that belong to `section` of the settings they were read from, kept when
+ * that part is not changed and `source` is the work's source.
+ */
+function carriedAnswers(current: InitAnswers, section: InitSection, source: string): InitAnswers {
+  const carried: Partial<Record<InitAnswerKey, string>> = {}
+  const from = current.source ?? "plans"
+  for (const [key, value] of Object.entries(current) as [InitAnswerKey, string][]) {
+    const forgeTable =
+      section === "delivery" && (FORGE_TABLE_KEYS as readonly string[]).includes(key)
+    if (
+      sectionOf(key, from) === section &&
+      (!forgeTable || carriesForgeAnswer(current, key, source))
+    ) {
+      carried[key] = value
+    }
+  }
+  return carried
 }
 
 /** Whether `value` is an answer, so a kept setting that is not there is left out. */
@@ -126,20 +185,27 @@ function keepSettings(session: Session, kept: Partial<Record<InitAnswerKey, stri
   }
 }
 
-/** What a person decides after a failed check: save the answers anyway, change them, or stop. */
+/** The option that sends a person back to change the answers after a failed check. */
+const CHANGE_CHOICE = { label: "Change the answers", value: "change" }
+
+/** What a person decides after a failed check: save the answers anyway, change them when `canChange`, or stop. */
 async function askAfterFailedCheck(
   session: Session,
   check: InitCheck,
+  canChange: boolean,
 ): Promise<"save" | "change" | undefined> {
   const problems = excerpt(check.lines.join(" "), MAX_CHECK_QUESTION_CHARACTERS)
+  const choices = [
+    { label: "Save them anyway, I will fix it", value: "save" },
+    { label: "Cancel, change nothing", value: "cancel" },
+  ]
+  if (canChange) {
+    choices.unshift(CHANGE_CHOICE)
+  }
   const decision = await pick(session, {
     header: "Check",
     question: `The check did not pass: ${problems} What now?`,
-    choices: [
-      { label: "Change the answers", value: "change" },
-      { label: "Save them anyway, I will fix it", value: "save" },
-      { label: "Cancel, change nothing", value: "cancel" },
-    ],
+    choices,
   })
   if (decision?.value === "save" || decision?.value === "change") {
     return decision.value
@@ -152,6 +218,7 @@ export {
   askAfterFailedCheck,
   askWhatToChange,
   CHANGE_CHOICES,
+  carriedAnswers,
   describe,
   keepSettings,
   keptAfterAsking,

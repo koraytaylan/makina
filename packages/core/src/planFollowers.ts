@@ -78,7 +78,9 @@ interface LandedTask {
 
 /**
  * What followers are told of a landed task: the plan, how far it is, the task's title and that the
- * host verified it, then the implementer's own note in the form a role's words are posted in.
+ * host verified it, then the implementer's own note. Both are a role's words posted on a tracker,
+ * which need not be where the plan's branch is published, so both take the form a role's words are
+ * posted in: a path of the machine is replaced, also where a title names a route.
  */
 function taskLandedText(root: string, task: LandedTask): string {
   const title = postedRoleText(root, printableStart(task.title, MAX_UPDATE_TITLE_CHARACTERS))

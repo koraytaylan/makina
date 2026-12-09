@@ -1,12 +1,13 @@
+import { rm } from "node:fs/promises"
 import {
   assertCopiedDraftValid,
   assertNumberFree,
   copyDraft,
   type DraftPublication,
-  discardPublication,
   type PublicationProof,
 } from "./authorDraftCopy.ts"
 import { rewritePlanName } from "./authorPlanName.ts"
+import { failAfterCleanup } from "./dispose.ts"
 import { gitOk, shortOid } from "./git.ts"
 import { resolveRevision, revParse } from "./gitRepository.ts"
 
@@ -20,7 +21,7 @@ import { resolveRevision, revParse } from "./gitRepository.ts"
  * then sees the others' directories, so at most one of them can commit it.
  * When proofs ran, only their exact plan tree is published, and only on their baseline.
  * @throws {Error} When HEAD moved off the proved baseline, the staged copy differs
- * from the proved tree, or the (hooked) commit does not carry exactly the plan.
+ * from the proved tree, or the commit does not carry exactly the plan.
  */
 async function publishDraft(
   publication: DraftPublication,
@@ -52,7 +53,8 @@ async function publishDraft(
         `refused: the staged copy of ${publishAs} differs from the copy its proofs ran on — nothing was committed; retry approval`,
       )
     }
-    // User hooks run on this commit, so its result is checked against the staged tree.
+    // The commit reads the plan's files from the checkout again, so its result is checked
+    // against the staged tree.
     await gitOk(root, ["commit", "-m", `docs(plans): publish legacy ${publishAs}`, "--", rel])
     committed = true
     const issue = await publishedCommitIssue(root, rel, baseline, staged)
@@ -63,11 +65,20 @@ async function publishDraft(
       committed = false
     }
     throw new Error(issue.message)
-  } finally {
+  } catch (error) {
     // Once committed, the plan is published history and must not be deleted from the checkout.
     if (created && !committed) {
-      await discardPublication(root, rel, dest)
+      await failAfterCleanup(
+        error,
+        [
+          // A failed commit leaves HEAD without the plan, so resetting the path restores its index entry.
+          () => gitOk(root, ["reset", "-q", "--", rel]),
+          () => rm(dest, { recursive: true, force: true }),
+        ],
+        `publication of ${publishAs}`,
+      )
     }
+    throw error
   }
 }
 
@@ -109,7 +120,7 @@ async function publishedCommitIssue(
   if (exact) {
     return undefined
   }
-  const differs = `refused: the publication commit ${shortOid(oid)} does not carry exactly the validated plan at ${rel} (a commit hook changed it)`
+  const differs = `refused: the publication commit ${shortOid(oid)} does not carry exactly the validated plan at ${rel} (its files changed between staging and the commit)`
   if (!onBaseline || baseline === undefined) {
     let choice: string
     if (baseline) {

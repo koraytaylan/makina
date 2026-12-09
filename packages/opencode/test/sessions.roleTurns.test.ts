@@ -7,6 +7,7 @@ import {
   takeActivityWarnings,
 } from "@makina/core/sessionActivity.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
+import { within } from "@makina/core/test/timing.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/modelGrammar.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
@@ -193,7 +194,7 @@ test("explicit cancellation interrupts unbounded role retry backoff without admi
     backoffMs: LONG_BACKOFF_MS,
     signal: controller.signal,
   })
-  await failed.promise
+  await within(failed.promise, "the failed first prompt")
   const timer = setTimeout(() => controller.abort(), SHORT_TURN_TIMEOUT_MS)
   try {
     await expect(turn).rejects.toThrow("session turn interrupted")

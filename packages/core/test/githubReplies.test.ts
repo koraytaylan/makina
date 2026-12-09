@@ -5,6 +5,7 @@ import {
   CREATED_AT_KEY,
   HTML_URL_KEY,
   MERGE_COMMIT_SHA_KEY,
+  PULL_REQUEST_REVIEW_ID_KEY,
   SUBMITTED_AT_KEY,
 } from "../src/externalKeys.ts"
 import { githubForge } from "../src/forgeGithub.ts"
@@ -29,6 +30,7 @@ const PULL = {
   [HTML_URL_KEY]: "https://github.example.test/octo/widgets/pull/7",
   state: "open",
   head: { sha: HEAD },
+  base: { ref: "main" },
   merged: false,
   mergeable: null,
   [MERGE_COMMIT_SHA_KEY]: null,
@@ -73,6 +75,8 @@ test("a pull request reply without a needed field, or with it mistyped, names th
   const cases: [unknown, string][] = [
     [{ ...PULL, head: undefined }, "a head commit"],
     [{ ...PULL, head: { sha: 1 } }, "a head commit"],
+    [{ ...PULL, base: undefined }, "a base branch"],
+    [{ ...PULL, base: { ref: null } }, "a base branch"],
     [{ ...PULL, state: "draft" }, "a state of open or closed"],
     [{ ...PULL, merged: "yes" }, "a merged flag"],
     [{ ...PULL, mergeable: "maybe" }, "a mergeable flag"],
@@ -131,6 +135,7 @@ test("a malformed review or comment names the listing and the field", async () =
     [[{ ...review, id: "1" }], reviews, "a review id"],
     [[{ ...comment, line: 1 }], lineComments, "a file path"],
     [[{ ...comment, path: "a.ts", line: "1" }], lineComments, "a line number"],
+    [[{ ...comment, [PULL_REQUEST_REVIEW_ID_KEY]: "1" }], lineComments, "a review id"],
     [[{ ...comment, body: 1 }], comments, "a body"],
     [[{ ...comment, [CREATED_AT_KEY]: undefined }], comments, "a comment creation time"],
   ]

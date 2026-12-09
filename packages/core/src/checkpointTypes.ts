@@ -61,8 +61,38 @@ export const CHECKPOINT_PHASES = [
 export interface ReviewRoundVerdicts {
   /** Digest of the round's packet inputs; verdicts under another key are never reused. */
   key: string
-  /** Each delivered scope's verdict, by scope id. */
-  verdicts: Record<string, Pick<Verdict, "findings" | "resolved">>
+  /**
+   * Each delivered scope's verdict, by scope id. A checkpoint saved before the reviewer's word was kept
+   * holds verdicts without one; such a verdict is never reused, and its scope is judged again.
+   */
+  verdicts: Record<
+    string,
+    Pick<Verdict, "findings" | "resolved"> & Partial<Pick<Verdict, "verdict">>
+  >
+}
+
+/**
+ * Work under way in the plan checkout that nothing has accepted yet, a plan gate correction unless
+ * `fix` says otherwise: `kept` is the one commit of the plan branch its discard returns to.
+ */
+export interface PlanCorrectionRecord {
+  kept: string
+  /** Set when the work is a gate's approved fix, which the host runs and commits itself. */
+  fix?: true
+}
+
+/**
+ * A task checkout the host left as it found it: `head` is the commit of the snapshot it had vouched
+ * for, and `reason` says what changed the checkout.
+ */
+export interface LeftCheckoutRecord {
+  head: string
+  reason: string
+  /**
+   * The role session the host could not confirm stopped, which may still write in the checkout. The
+   * run that set a mark naming one never clears it; a later run or recovery does, under the run lock.
+   */
+  session?: string
 }
 
 export interface TaskCheckpoint {
@@ -95,9 +125,17 @@ export interface TaskCheckpoint {
   /**
    * The scope verdicts a review round has delivered under one set of inputs, keyed by the scope. A
    * round interrupted by a stop or a resume reuses them when its inputs are unchanged, so only the
-   * scopes it has not judged are judged again; the round's verdict clears them.
+   * scopes it has not judged are judged again; the round's verdict clears them, and so does a
+   * reviewer's change of the read-only checkout, after which every scope is judged again.
    */
   reviewRound?: ReviewRoundVerdicts
+  /**
+   * Set while the host leaves the task's checkout as it found it: a read-only role changed it and
+   * the host could not return it to its snapshot, or the host could not confirm that role's session
+   * stopped. Nothing is committed there while it is set, by this run or a later one, and only a
+   * checkout proven clean at `head` clears it.
+   */
+  checkoutLeft?: LeftCheckoutRecord
   /** The snapshot the last rejected task review judged; the next round reviews the changes since it. */
   reviewRejectedHead?: string
   /** Whether the snapshot the last rejected review judged was judged in full, so no range of it went unreviewed. */
@@ -211,6 +249,14 @@ export interface Checkpoint {
    * gives the budget back.
    */
   planGateCorrections?: number
+  /**
+   * The plan gate correction or the gate's approved fix under way: the plan-branch head it started
+   * from, saved before the correction's architect starts or the fix runs, and cleared once the work
+   * is accepted or the plan checkout is proven back at that head. While it is set the plan checkout
+   * may hold work nothing accepted, so nothing is committed there, and the next run or recovery
+   * returns the checkout to that head first.
+   */
+  planCorrection?: PlanCorrectionRecord
   /** How long the plan tier's last first sweep took, in milliseconds; decides whether landings are swept. */
   planTierMs?: number
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */

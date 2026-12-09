@@ -13,6 +13,7 @@ import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import {
   CHAT_MODEL,
   fixture,
+  outcome,
   removePickerFixtures,
   roleLabel,
   run,
@@ -109,7 +110,7 @@ test("/makina-model closes on Done or Escape without writing", async () => {
 test("cancelling a role's picker returns to the overview without writing", async () => {
   const h = await fixture({ text: WITH_MODELS, answers: ["architect", undefined, undefined] })
   h.commands.get("makina.model")?.run()
-  expect(await h.completion).toMatchObject({ message: "Cancelled — nothing written" })
+  expect(await outcome(h)).toMatchObject({ message: "Cancelled — nothing written" })
   expect(await pollUntil(() => h.dialogs.at(-1)?.current === "architect", POLL)).toBe(true)
   expect(h.dialogs.at(-1)).toMatchObject({ title: "Makina models", current: "architect" })
   expect(await readFile(h.path, "utf8")).toBe(WITH_MODELS)
@@ -118,7 +119,7 @@ test("cancelling a role's picker returns to the overview without writing", async
 test("/makina-model refuses a non-repository location before any read or write", async () => {
   const h = await fixture({ git: false })
   h.commands.get("makina.model")?.run()
-  expect(await h.completion).toMatchObject({
+  expect(await outcome(h)).toMatchObject({
     title: "Makina models refused",
     message: `${h.location.directory} is not a git repository — the factory works inside git repositories only`,
     variant: "error",
@@ -135,7 +136,10 @@ test("registers one command that removes every role model preference", async () 
     slash: { name: MODEL_RESET_COMMAND_NAME },
   })
   h.commands.get("makina.model-reset")?.run()
-  expect(await h.completion).toMatchObject({ title: "Makina models reset", variant: "success" })
+  expect(await outcome(h)).toMatchObject({
+    title: "Makina models reset",
+    variant: "success",
+  })
   const config = parseFactoryConfig(await readFile(h.path, "utf8"))
   expect(config.models).toEqual({})
   const text = await readFile(h.path, "utf8")
@@ -148,7 +152,7 @@ test("registers one command that removes every role model preference", async () 
 test("model reset is a no-op when no role preferences exist", async () => {
   const h = await fixture({ text: 'base_branch = "main"\n' })
   h.commands.get("makina.model-reset")?.run()
-  expect(await h.completion).toMatchObject({
+  expect(await outcome(h)).toMatchObject({
     message: "No role model preferences to remove; every role already inherits",
     variant: "info",
   })
@@ -231,7 +235,7 @@ test.each(MODEL_ROLES)(
 test("model reset refuses a non-repository location before any read or write", async () => {
   const h = await fixture({ git: false })
   h.commands.get("makina.model-reset")?.run()
-  expect(await h.completion).toMatchObject({
+  expect(await outcome(h)).toMatchObject({
     title: "Makina model reset refused",
     message: `${h.location.directory} is not a git repository — the factory works inside git repositories only`,
     variant: "error",

@@ -29,8 +29,13 @@ interface IntakeRecord {
   parts?: string[]
   /** Why a blocked item is blocked, bounded. */
   cause?: string
-  /** The last notice given about this item's approval, so an unchanged one is not repeated. */
+  /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
   noticed?: string
+  /**
+   * Set before the comment that the item's plans are complete is posted, so a close that is tried
+   * again never posts it twice. A record saved before the comment was tried has no such field.
+   */
+  completionPosted?: true
 }
 
 const INTAKE_STATES: readonly IntakeState[] = ["planning", "ready", "approved", "done", "blocked"]
@@ -170,6 +175,7 @@ const FIELD_RULES: readonly FieldRule[] = [
     valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
     expected: CAUSE,
   },
+  { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
 ]
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set(FIELD_RULES.map((rule) => rule.key))

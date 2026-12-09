@@ -1,5 +1,6 @@
 /** The test API of the loopback GitHub (`fakeGithub.ts`): what a test reads and changes in its store. */
 import type { FakeGithub } from "./fakeGithub.ts"
+import { remember } from "./fakeGithubPeople.ts"
 import { openPull } from "./fakeGithubRoutes.ts"
 import { type FakeStore, stamp, takeId, takeNumber } from "./fakeGithubState.ts"
 
@@ -48,6 +49,7 @@ function issueControls(store: FakeStore): IssueControls {
       const at = stamp(store, comment.at)
       const id = takeId(store)
       const { author, body } = comment
+      remember(store.people, author)
       store.comments.push({ id, issue: number, author, body, createdAt: at, updatedAt: at })
       return id
     },
@@ -57,7 +59,7 @@ function issueControls(store: FakeStore): IssueControls {
 
 type PullControls = Pick<
   FakeGithub,
-  "pushBranch" | "openPullRequest" | "pullRequest" | "merge" | "close" | "setMergeable"
+  "pushBranch" | "openPullRequest" | "pullRequest" | "merge" | "retarget" | "close" | "setMergeable"
 >
 
 function pullControls(store: FakeStore): PullControls {
@@ -77,10 +79,13 @@ function pullControls(store: FakeStore): PullControls {
       Object.assign(pull(number), {
         state: "closed",
         merged: true,
-        mergeCommit: commit,
+        mergeCommit: commit ?? null,
         mergeable: null,
       })
       lookup(store.issues, number, "issue").state = "closed"
+    },
+    retarget: (number, base) => {
+      pull(number).base = base
     },
     close: (number) => {
       pull(number).state = "closed"
@@ -105,6 +110,7 @@ function reviewControls(store: FakeStore): ReviewControls {
       }
       const id = takeId(store)
       const { author, state } = review
+      remember(store.people, author)
       store.reviews.push({ id, pull: number, author, state, body: review.body ?? "", submittedAt })
       return id
     },
@@ -113,9 +119,11 @@ function reviewControls(store: FakeStore): ReviewControls {
       const at = stamp(store, comment.at)
       const id = takeId(store)
       const { author, body, path, line } = comment
+      const review = store.reviews.find((submitted) => submitted.id === comment.review)
+      remember(store.people, author)
       store.reviewComments.push({
-        ...{ id, pull: number, author, body, path, line },
-        ...{ createdAt: at, updatedAt: at },
+        ...{ id, pull: number, author, body, path, line, review: review?.id ?? null },
+        ...{ createdAt: at, updatedAt: comment.updatedAt ?? at },
       })
       return id
     },

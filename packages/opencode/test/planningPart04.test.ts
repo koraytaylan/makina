@@ -10,6 +10,7 @@ import type { PlanBrief } from "@makina/core/planningTypes.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { LocationShapeApi } from "./locationShapeApi.ts"
 import { neutralView } from "./neutralSession.ts"
 import { PlanningApi } from "./planningApi.ts"
@@ -141,7 +142,7 @@ test(
     )
     const outcome = pending.catch((error: unknown) => error)
     try {
-      await started.promise
+      await within(started.promise, "the format correction's start", STEP_WAIT_MS)
       controller.abort(new Error("user stopped format correction"))
       expect(await outcome).toBeInstanceOf(Error)
       expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()

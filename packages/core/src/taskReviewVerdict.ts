@@ -2,14 +2,24 @@
  * The task reviewer's verdict turn: the read-only snapshot it judges, the fresh session it gets and
  * the verdict it must return for the scope it was given.
  */
-import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
+import {
+  type CheckoutState,
+  checkoutState,
+  restoreCheckout,
+  sameCheckout,
+} from "./checkoutSnapshot.ts"
+import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { CHILD_SESSION_ID_KEY, REVIEW_ID_KEY } from "./externalKeys.ts"
 import { branchLabel, resolvedRoleModel } from "./factoryContext.ts"
 import { isRecoverableRoleSession, promptVerdictWithFormatRetry } from "./factoryRoleSessions.ts"
-import type { TaskRunContext } from "./factoryTypes.ts"
+import type { FactoryDeps, TaskRunContext } from "./factoryTypes.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { verdictRetryPacket } from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
+import { createKeyedSerializer, type KeyedSerializer } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { markCheckoutLeft } from "./taskCheckoutLeft.ts"
 import type { ScopeReceipt } from "./taskReviewScopes.ts"
 import { taskTurnOptions } from "./taskRunState.ts"
 import { reportTaskStage } from "./taskStages.ts"
@@ -59,15 +69,68 @@ async function pinnedReviewCheckout(
   return pinned
 }
 
+/** The task whose checkout a review pinned, and where its checkpoint is saved. */
+interface ReviewedCheckout {
+  deps: Pick<FactoryDeps, "root">
+  checkpoint: Checkpoint
+  tstate: TaskCheckpoint
+  worktree: string
+}
+
+/** The registry key the process-wide read-only checks live under. */
+const READ_ONLY_CHECKS_REGISTRY = "factoryReviewRestores"
+
+/**
+ * The read-only checks of each reviewed checkout, one at a time: the reviewers of a round share one
+ * checkout, and two that finish together must not restore it at once or read it half restored. The
+ * process holds one serializer, so a reloaded module's check waits for one already under way.
+ */
+function readOnlyChecks(): KeyedSerializer {
+  return reloadSafeRegistry(READ_ONLY_CHECKS_REGISTRY, createKeyedSerializer)
+}
+
 /**
  * Require the reviewer checkout to match its pinned state: the same HEAD,
  * branch and content snapshot, so a branch switch at the same commit or any
- * edit, staged or untracked change fails closed.
+ * edit, staged or untracked change fails closed. A changed checkout is returned
+ * to the pinned snapshot before the review fails, so nothing a reviewer wrote is
+ * committed with the task's failure, and the failure says whether that restore
+ * succeeded. The round's saved scope verdicts are dropped with it: a reviewer
+ * that read the checkout beside the change judged a tree that was never the
+ * snapshot, so the next round judges every scope again. A checkout the restore
+ * could not return is marked as left on the task's checkpoint state
+ * (`TaskCheckpoint.checkoutLeft`) before the review fails, so neither the
+ * task's failure nor any later claim of the task commits anything in it.
  */
-async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Promise<void> {
-  if (!sameCheckout(pinned, await checkoutState(worktree))) {
-    throw new Error(READ_ONLY_REVIEW_CHANGED)
+async function assertReadOnlyReview(
+  context: ReviewedCheckout,
+  pinned: CheckoutState,
+): Promise<void> {
+  const { deps, checkpoint, tstate, worktree } = context
+  const restored = await readOnlyChecks().run(worktree, async () => {
+    if (sameCheckout(pinned, await checkoutState(worktree))) {
+      return
+    }
+    return restoreCheckout(worktree, pinned, { allowDetached: false })
+  })
+  if (restored === undefined) {
+    return
   }
+  tstate.reviewRound = undefined
+  if (restored) {
+    await saveCheckpoint(deps.root, checkpoint)
+    throw new Error(`${READ_ONLY_REVIEW_CHANGED}; the host restored the reviewed snapshot`)
+  }
+  await markCheckoutLeft(
+    { root: deps.root, checkpoint, tstate },
+    {
+      head: pinned.head,
+      reason: "its reviewer changed it and the host could not restore the reviewed snapshot",
+    },
+  )
+  throw new Error(
+    `${READ_ONLY_REVIEW_CHANGED}; the host could not restore the reviewed snapshot, so the task checkout may still hold the reviewer's changes`,
+  )
 }
 
 /** What a review's stage reports say: its round and the reviewer's model. */
@@ -144,7 +207,6 @@ async function announceTaskVerdict(
 }
 
 export {
-  announceTaskVerdict,
   assertReadOnlyReview,
   pinnedReviewCheckout,
   reviewDeliveryFailure,

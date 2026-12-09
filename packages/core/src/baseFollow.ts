@@ -5,7 +5,7 @@
 import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
 import { branchLabel } from "./factoryContext.ts"
-import { git, gitOk, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, shortOid } from "./git.ts"
 import { currentBranch, isAncestor, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 
@@ -53,16 +53,49 @@ function gitReason(result: { stdout: string; stderr: string; code: number }): st
   return excerpt(reason, MAX_QUOTED_CHARACTERS)
 }
 
-/** Fast-forward the base checkout to `remoteBase`; Git refuses by itself anything that is not one. */
-async function fastForward(root: string, remoteBase: string): Promise<BaseFollow> {
-  const result = await git(root, [...WITHOUT_HOOKS, "merge", "--ff-only", "--no-stat", remoteBase])
+/**
+ * The refusal of a move that did not start at `local` on the base branch, after undoing it, or
+ * undefined when the move stands. What was judged holds for `local` on the base branch only, and a
+ * person may have committed or switched branches since: Git's `ORIG_HEAD`, which a merge and a
+ * reset both set to the commit they ran on, even when they move nothing, and the current branch
+ * show where the move started, and a reset that keeps local changes puts the checkout back there.
+ * @throws {Error} When Git cannot read what was moved or cannot undo it.
+ */
+async function staleMoveRefusal(
+  root: string,
+  local: string,
+  baseBranch: string,
+): Promise<BaseFollow | undefined> {
+  const moved = await revParse(root, "ORIG_HEAD")
+  const branch = await currentBranch(root)
+  if (moved === local && branch === baseBranch) {
+    return undefined
+  }
+  await gitOk(root, ["reset", "--keep", moved])
+  return {
+    kind: "refused",
+    reason: `the base checkout ${root} was at ${shortOid(moved)} on ${branchLabel(branch)} when it was moved, not at the ${shortOid(local)} of ${baseBranch} whose commits were proven, so the move was undone; ${NOTHING_CHANGED}`,
+  }
+}
+
+/**
+ * Fast-forward the base checkout from `local`, an ancestor of the remote base, to the remote base;
+ * Git refuses by itself anything that is not a fast-forward. One that started at any other commit
+ * or on any other branch is undone and refused ({@link staleMoveRefusal}), so no branch but the
+ * base is ever forwarded.
+ * @throws {Error} When Git cannot read what the merge moved or cannot undo it.
+ */
+async function fastForward(root: string, local: string, target: FollowTarget): Promise<BaseFollow> {
+  const { remoteBase, baseBranch } = target
+  const result = await git(root, ["merge", "--ff-only", "--no-stat", remoteBase])
   if (result.code !== 0) {
     return {
       kind: "refused",
       reason: `the fast-forward to ${shortOid(remoteBase)} was refused: ${gitReason(result)}; ${NOTHING_CHANGED}`,
     }
   }
-  return provenAt(root, remoteBase, { kind: "forwarded", to: remoteBase })
+  const stale = await staleMoveRefusal(root, local, baseBranch)
+  return stale ?? provenAt(root, remoteBase, { kind: "forwarded", to: remoteBase })
 }
 
 /**
@@ -116,21 +149,25 @@ async function unmergedRefusal(
 
 /**
  * Move the base checkout to `remoteBase` with a reset that refuses to overwrite local changes, after
- * every commit it leaves behind was proven to be part of the merged request.
+ * every commit `local` leaves behind was proven to be part of the merged request. The proof holds for
+ * `local` on the base branch only: a reset that moved the checkout from any other commit or branch
+ * is undone and refused ({@link staleMoveRefusal}).
+ * @throws {Error} When Git cannot read what the reset moved or cannot undo it.
  */
 async function provenMove(root: string, local: string, target: FollowTarget): Promise<BaseFollow> {
-  const { remoteBase } = target
+  const { remoteBase, baseBranch } = target
   const proven = Number(
     (await gitOk(root, ["rev-list", "--count", local, "--not", remoteBase])).trim(),
   )
-  const result = await git(root, [...WITHOUT_HOOKS, "reset", "--keep", remoteBase])
+  const result = await git(root, ["reset", "--keep", remoteBase])
   if (result.code !== 0) {
     return {
       kind: "refused",
       reason: `the move to ${shortOid(remoteBase)} was refused: ${gitReason(result)}; ${NOTHING_CHANGED}`,
     }
   }
-  return provenAt(root, remoteBase, { kind: "moved", from: local, to: remoteBase, proven })
+  const stale = await staleMoveRefusal(root, local, baseBranch)
+  return stale ?? provenAt(root, remoteBase, { kind: "moved", from: local, to: remoteBase, proven })
 }
 
 /**
@@ -138,7 +175,8 @@ async function provenMove(root: string, local: string, target: FollowTarget): Pr
  * checkout that is not on the base branch or not clean; nothing to do when the local base already holds
  * the remote base; a real fast-forward when it can be one; otherwise a move to the remote base, only
  * when every commit the local base has and the remote base lacks is an ancestor of the merged head (as
- * after a squash or rebase merge); else a refusal naming the first commit that was not merged. A
+ * after a squash or rebase merge); else a refusal naming the first commit that was not merged. Either
+ * move stands only from the commit so judged, on the base branch ({@link staleMoveRefusal}). A
  * refusal changes nothing. Git runs without hooks.
  * @throws {Error} When Git fails, or a move left HEAD anywhere but the remote base.
  */
@@ -152,7 +190,7 @@ async function followRemoteBase(root: string, target: FollowTarget): Promise<Bas
     return { kind: "current" }
   }
   if (await isAncestor(root, local, target.remoteBase)) {
-    return fastForward(root, target.remoteBase)
+    return fastForward(root, local, target)
   }
   const unmerged = await unmergedCommits(root, local, target)
   if (unmerged.length > 0) {
@@ -162,4 +200,4 @@ async function followRemoteBase(root: string, target: FollowTarget): Promise<Bas
 }
 
 export type { BaseFollow, FollowTarget }
-export { followRemoteBase }
+export { fastForward, followRemoteBase, provenMove }

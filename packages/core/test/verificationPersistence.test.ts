@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { diagnosticsPath } from "../src/diagnostics.ts"
 import {
+  cachedProof,
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
   persistedProofDirectory,
@@ -11,6 +12,7 @@ import {
 } from "../src/proofCache.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate } from "../src/types.ts"
+import { verificationRegistry } from "../src/verificationRegistry.ts"
 import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -22,6 +24,9 @@ const scratch = scratchDirectories("makina-proof-")
 const PERSISTED_BOUND_TEST_TIMEOUT_MS = 30_000
 /** The gates the bound test proves through a real checkout, before fillers take the rest of the bound. */
 const PROVEN_GATES = 2
+
+/** The proofs a restarted host reads back beyond what its in-memory cache may hold. */
+const READ_BACK_OVERFLOW = 8
 
 /**
  * Store `count` passing filler proofs under keys numbered from `first`, through the store every proven gate goes
@@ -131,3 +136,21 @@ test("the proof cache evicts the least recently used proof, keeping frequently r
   expect((await prove(1)).reused).toBeUndefined()
   expect(executed).toEqual([1])
 })
+
+test("proofs read back from the state home stay within the in-memory bound, least recently read first out", () =>
+  withStateHome("makina-proof-state-", async () => {
+    const count = MAX_CACHED_PROOFS + READ_BACK_OVERFLOW
+    await storeFillers(0, count)
+    // A restarted host: the state home holds every proof and the in-memory cache none.
+    const { cache } = verificationRegistry()
+    cache.clear()
+    await forEachSequentially(
+      Array.from({ length: count }, (_, index) => index),
+      async (index) => {
+        expect(await cachedProof([proofKey(`filler-${index}`, true)])).toBeDefined()
+      },
+    )
+    expect(cache.size).toBe(MAX_CACHED_PROOFS)
+    expect(cache.has(proofKey(`filler-${READ_BACK_OVERFLOW - 1}`, true))).toBe(false)
+    expect(cache.has(proofKey(`filler-${READ_BACK_OVERFLOW}`, true))).toBe(true)
+  }))

@@ -13,8 +13,6 @@ const LABEL = "makina"
 const HEAD = "1111111111111111111111111111111111111111"
 /** A page small enough that the issues span pages. */
 const SMALL_PAGE = 2
-/** An issue number of the repository. */
-const ISSUE = 12
 /** Fast limits with room for a long issue body in one reply. */
 const LIMITS = { ...FAST_LIMITS, maxBytes: 1_048_576 }
 
@@ -106,9 +104,8 @@ test("mark started sends nothing; mark done closes the issue as completed, and a
   })
 })
 
-test("reference closes the issue with GitHub's cross-repository keyword syntax", async () => {
+test("the source is named GitHub", async () => {
   await withGithub((github) => {
-    expect(sourceOf(github).reference(itemOf(github, ISSUE))).toBe(`Closes ${REPOSITORY}#${ISSUE}`)
     expect(sourceOf(github).name).toBe("GitHub")
     return Promise.resolve()
   })
@@ -123,18 +120,12 @@ test("an item key that is not an issue number is refused and nothing is sent", a
       items.map(async (item) => [
         errorMessage(await rejectionOf(source.comment(item, "x"), "comment")),
         errorMessage(await rejectionOf(source.mark(item, "done"), "mark")),
-        errorMessage(
-          await rejectionOf(
-            Promise.resolve().then(() => source.reference(item)),
-            "reference",
-          ),
-        ),
       ]),
     )
     expect(failures).toEqual(
       keys.map((key) => {
         const refusal = `refused: the GitHub issue key "${key}" is not an issue number`
-        return [refusal, refusal, refusal]
+        return [refusal, refusal]
       }),
     )
     expect(github.requests).toEqual([])

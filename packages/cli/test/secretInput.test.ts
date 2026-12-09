@@ -69,3 +69,12 @@ test("Ctrl-C on a terminal cancels, stores nothing and leaves raw mode", async (
   expect(message).not.toContain("secret")
   expect(modes).toEqual([true, false])
 })
+
+test("a terminal given more than a token can is refused, never cut short, and leaves raw mode", async () => {
+  const { input, keys, modes } = terminal()
+  const reading = readSecret("token: ", input, recordingOutput())
+  keys.write(`${"x".repeat(MORE_THAN_A_TOKEN)}\r`)
+  const { message } = (await rejectionOf(reading, "terminal")) as Error
+  expect(message).toBe("refused: what was typed is too long to be a token")
+  expect(modes).toEqual([true, false])
+})

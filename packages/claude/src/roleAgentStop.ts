@@ -19,7 +19,7 @@ import { PRIVATE_DIRECTORY_MODE, pathPresent, unlessMissing } from "@makina/core
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { abortableDelay } from "@makina/core/pluginLifetime.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
-import { markRoleStopped, writeAgentBinding } from "./roleAgentBinding.ts"
+import { MAX_AGENT_BINDING_BYTES, markRoleStopped, writeAgentBinding } from "./roleAgentBinding.ts"
 import { removeRoleState } from "./roleAgentLaunch.ts"
 import { type AgentState, answerReason, closeOpenTurn, stopAgent } from "./roleAgentState.ts"
 import { type AgentTurn, endTurn, failedEnd, runningAgentTurn } from "./roleAgentTurns.ts"
@@ -28,9 +28,6 @@ import { ENDED_AGENT_STATUSES } from "./roleWireAnswers.ts"
 import { refusal } from "./sessionErrors.ts"
 import { unlessAborted } from "./sessionRoleProcess.ts"
 import type { RoleSession, SessionContext } from "./sessionState.ts"
-
-/** Byte bound on a binding file. */
-const MAX_BINDING_BYTES = 1024
 
 /** A signal that aborts once `turn` has settled. */
 function settledSignal(turn: AgentTurn): AbortSignal {
@@ -185,7 +182,7 @@ async function pruneBindings(stateRoot: string): Promise<void> {
   const names = await unlessMissing(readdir(directory), [])
   await forEachSequentially(names, async (name) => {
     const path = join(directory, name)
-    const roleId = boundRoleId((await readBoundedStateFile(path, MAX_BINDING_BYTES)) ?? "")
+    const roleId = boundRoleId((await readBoundedStateFile(path, MAX_AGENT_BINDING_BYTES)) ?? "")
     if (roleId === undefined || !(await pathPresent(join(stateRoot, roleId)))) {
       await rm(path, { force: true })
     }

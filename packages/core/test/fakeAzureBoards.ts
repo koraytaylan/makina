@@ -12,7 +12,8 @@
  *   appends an entry, and `System.State`, which moves to a state of `options.states` or answers 400)
  *
  * Every request must ask for `api-version=7.0`. A request whose `Authorization` is not the basic
- * credential of `token` answers 401. Every request is recorded in `requests`, the 401s included.
+ * credential of `token` is refused as the hosted service refuses it (`refusedToken` of
+ * `fakeAzureRepos.ts`). Every request is recorded in `requests`, the refusals included.
  * `intercept(handler)` lets a test answer requests itself (a malformed reply, a failure, a change made
  * between two calls); a handler answering undefined leaves the request to the fake.
  *
@@ -35,7 +36,8 @@ import {
   fakeAzureBoardsState,
   workItemChanges,
 } from "./fakeAzureBoardsState.ts"
-import { FAST_LIMITS, UNAUTHORIZED } from "./httpServer.ts"
+import { refusedToken } from "./fakeAzureRepos.ts"
+import { FAST_LIMITS } from "./httpServer.ts"
 
 /** Cap on one reply's body in the fake's tests: room for a batch of 200 work items. */
 const FAKE_AZURE_BOARDS_MAX_BYTES = 1_048_576
@@ -87,7 +89,7 @@ function fakeAzureBoards(options: FakeAzureBoardsOptions) {
       const received = requestOf(request, await request.text())
       requests.push(received)
       if (received.headers.get(AUTHORIZATION_HEADER) !== basicAuthorization("", options.token)) {
-        return Response.json({ message: "401 Unauthorized" }, { status: UNAUTHORIZED })
+        return refusedToken(received.headers)
       }
       return interceptor?.(received) ?? routeFakeAzureBoards(azure, received, new URL(request.url))
     },

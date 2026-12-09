@@ -3,10 +3,12 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
 import { DEFAULT_BASE_BRANCH } from "@makina/core/types.ts"
 import {
   addPlan,
   disposeDashboardHarness,
+  FRAME_WAIT,
   fixture,
   packet,
   renderDashboard,
@@ -27,6 +29,9 @@ import {
 import { ownedCheckpoint } from "./tuiDashboardHelpers2.tsx"
 
 afterEach(disposeDashboardHarness)
+
+/** The load a poll starts once the stale and fresh reloads have both ended. */
+const LATER_LOAD = 3
 
 test("a live run with an unreadable packet names the unreadable record in its sidebar entry", async () => {
   await fixture([packet("a", "Ash")])
@@ -217,9 +222,11 @@ test("an older reload that resolves last never replaces a newer snapshot", async
   const plans = await dashboardModule.loadDashboardPlans(root)
   const stale = Promise.withResolvers<typeof plans>()
   const fresh = Promise.withResolvers<typeof plans>()
+  const later = Promise.withResolvers<typeof plans>()
   const load = spyOn(dashboardModule, "loadDashboardPlans")
     .mockReturnValueOnce(stale.promise)
     .mockReturnValueOnce(fresh.promise)
+    .mockReturnValueOnce(later.promise)
   harness.tick()
   // A poll while a load is in flight is skipped rather than piling up.
   harness.tick()
@@ -228,8 +235,21 @@ test("an older reload that resolves last never replaces a newer snapshot", async
   fresh.resolve(plans.map((plan) => ({ ...plan, status: "Fresh status" })))
   await waitFrame("Status: Fresh status")
   stale.resolve(plans.map((plan) => ({ ...plan, status: "Stale status" })))
-  await settle()
+  // A poll starts a load only once no other is in flight, so a third load shows the older one ended.
+  const ended = await pollUntil(
+    () => {
+      if (load.mock.calls.length === LATER_LOAD) {
+        return true
+      }
+      harness.tick()
+      return false
+    },
+    { attempts: FRAME_WAIT.timeoutMs / FRAME_WAIT.intervalMs, intervalMs: FRAME_WAIT.intervalMs },
+  )
+  expect(ended).toBe(true)
+  await setup?.renderOnce()
   const frame = setup?.captureCharFrame() ?? ""
   expect(frame).toContain("Status: Fresh status")
   expect(frame).not.toContain("Stale status")
+  later.resolve(plans)
 })

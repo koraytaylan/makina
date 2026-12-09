@@ -82,6 +82,7 @@ function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
           root={value()}
           sessionID={props.sessionID}
           panelWidth={props.panelWidth}
+          focused={props.focused}
           onClose={props.onClose}
           context={props.context}
         />

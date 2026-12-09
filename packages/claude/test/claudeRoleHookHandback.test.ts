@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
-import { hookResponse } from "../src/roleHook.ts"
+import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/roleEnv.ts"
+import { environmentSeal, hookResponse } from "../src/roleHook.ts"
 import { HOOK_ABSTAINS } from "../src/roleSettings.ts"
 import { HANDBACK_TOOL } from "../src/roleWire.ts"
 import {
@@ -58,4 +59,13 @@ test("the hook program says nothing and exits 0 for the hand-back, and writes ev
   const denied = await runHookProgram(JSON.stringify({ [TOOL_NAME]: "Read" }))
   expect(denied.code).toBe(0)
   expect(verdictOf(JSON.parse(denied.stdout)).decision).toBe("deny")
+})
+
+test("the seal of a role process is read from the environment the hook is given, and an environment that names none gives none", () => {
+  const sealed = {
+    [ROLE_RULES_VARIABLE]: "/state/role/rules.json",
+    [ROLE_RULES_DIGEST_VARIABLE]: "digest",
+  }
+  expect(environmentSeal(sealed)).toEqual({ path: "/state/role/rules.json", digest: "digest" })
+  expect(environmentSeal({})).toEqual({ path: undefined, digest: undefined })
 })

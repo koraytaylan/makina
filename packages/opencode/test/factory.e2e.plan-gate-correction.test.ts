@@ -1,49 +1,27 @@
 import { expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { planAuthorizationPath } from "@makina/core/planPaths.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
-import type { Script } from "./factoryE2eFakeSession.ts"
+import {
+  failingPlanTier,
+  NOTICE_GATE,
+  planBranchSubjects,
+  planCheckout,
+  REQUIRED_FILE,
+  spentCorrections,
+} from "./factoryE2eCorrectionHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
-import { type Harness, harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import type { Harness } from "./factoryE2eHarness.ts"
+import { verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
-/** The project file the plan-tier gate requires on the combined tree. */
-const REQUIRED_FILE = "LICENSE-NOTICE"
-
-/** The plan-tier gate no task satisfies: the combined tree must hold {@link REQUIRED_FILE}. */
-const NOTICE_GATE = {
-  name: "notice",
-  command: `test -s ${REQUIRED_FILE} || { echo no-notice; exit 1; }`,
-}
-
 /** Runs of the gate in a corrected run: the failure, its confirmation and the pass. */
 const NOTICE_GATE_RUNS = 3
-
-/** The plan checkout of the fixture run. */
-function planCheckout(h: Harness): string {
-  return integrationWorktreePath(h.root, PLAN_SLUG)
-}
-
-/** A run whose tasks land and whose plan tier then fails on `NOTICE_GATE`. */
-async function failingPlanTier(name: string, script: Script): Promise<Harness> {
-  const h = await harness(name, "true", { develop: DEVELOP, review: ACCEPT, ...script })
-  h.config.gates.push(NOTICE_GATE)
-  // Only the final sweep judges the plan tree in these runs.
-  h.config.planGateSeconds = 0
-  return h
-}
-
-/** The subjects of the plan branch's commits, newest first. */
-async function planBranchSubjects(h: Harness): Promise<string[]> {
-  const log = await gitOk(h.root, ["log", "--format=%s", `plan/${PLAN_SLUG}`])
-  return log.trim().split("\n")
-}
 
 test(
   "a failed final plan gate is corrected in the run: the architect's reviewed correction is committed and the plan lands",
@@ -136,6 +114,38 @@ test(
 )
 
 test(
+  "a correction that leaves host configuration beside its real change is refused unreviewed, committed nowhere and discarded",
+  async () => {
+    let reviews = 0
+    const h: Harness = await failingPlanTier("plan-gate-host-configuration", {
+      integrationFix: async () => {
+        await writeFile(join(planCheckout(h), REQUIRED_FILE), "notice\n")
+        await mkdir(join(planCheckout(h), "tools"), { recursive: true })
+        await writeFile(join(planCheckout(h), "tools", ".mcp.json"), "{}\n")
+        return "Added the notice and a server for it."
+      },
+      integration: () => {
+        reviews += 1
+        return verdictReply("ACCEPT")
+      },
+    })
+    const report = await h.run()
+    expect(report).toStartWith("failed: final plan gates did not pass")
+    expect(report).toContain(
+      "the architect changed host configuration: tools/.mcp.json is host configuration, which OpenCode or Claude Code loads settings, programs or code from, so no factory role changes it and the host takes in no change of it; a person makes that change; a correction may only change project files",
+    )
+    expect(reviews).toBe(0)
+    expect(await planBranchSubjects(h)).not.toContainEqual(
+      expect.stringContaining("correct the plan tree"),
+    )
+    expect(
+      (await gitOk(planCheckout(h), ["status", "--porcelain", "--untracked-files=all"])).trim(),
+    ).toBe("")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a correction architect that changes nothing spends the budget and the plan fails with its report",
   async () => {
     const h = await failingPlanTier("plan-gate-unchanged", {
@@ -151,7 +161,7 @@ test(
 )
 
 test(
-  "a stop during a correction stops the run and leaves no correction edit in the plan checkout",
+  "a stop during a correction stops the run, leaves no correction edit in the plan checkout and spends no correction",
   async () => {
     const h: Harness = await failingPlanTier("plan-gate-stop", {
       integrationFix: async () => {
@@ -166,6 +176,7 @@ test(
     expect(await planBranchSubjects(h)).not.toContainEqual(
       expect.stringContaining("correct the plan tree"),
     )
+    expect(await spentCorrections(h)).toBe(0)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

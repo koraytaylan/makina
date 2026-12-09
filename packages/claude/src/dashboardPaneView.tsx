@@ -121,7 +121,7 @@ function pressableTitle(
     return <Box flexDirection="row">{title}</Box>
   }
   return (
-    <Button key={`task-${task.id}`} onPress={() => openDetail(task)}>
+    <Button key={`task-${task.plan}-${task.id}`} onPress={() => openDetail(task)}>
       <Text>{title}</Text>
     </Button>
   )
@@ -419,7 +419,6 @@ export {
   DEFAULT_PANE_COLUMNS,
   dashboardPaneTree,
   FOOTER_TEXT,
-  LOADING_TEXT,
   PLAN_PRESS_HINT_TEXT,
   PRESS_HINT_TEXT,
 }

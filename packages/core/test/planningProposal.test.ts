@@ -3,6 +3,8 @@ import { MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
 import { discoveryCorrectionPrompt, discoveryPrompt } from "../src/planningPrompts.ts"
 import {
   declaresRejection,
+  MAX_PROPOSED_OBJECTIVE_CHARACTERS,
+  MAX_PROPOSED_PLANS,
   parseDiscoveryProposal,
   proposalFormatIssue,
 } from "../src/planningProposal.ts"
@@ -23,6 +25,9 @@ const decision = {
   options: ["32-bit", "64-bit"],
   recommended: 1,
 }
+
+/** The snake_case spelling of `dependsOn`, which a brief may not carry. */
+const SNAKE_CASE_DEPENDS_ON = "depends_on"
 
 function reply(fields: Record<string, unknown>): string {
   return JSON.stringify({ slug: "math-tools", plans, decisions: [], ...fields })
@@ -121,6 +126,27 @@ test("an invalid slug, plan list or unknown key fails closed", () => {
   ).toThrow("cyclic plan dependencies")
   expect(() => parseDiscoveryProposal(reply({ notes: "x" }))).toThrow(
     "discovery proposal has unknown key(s) notes",
+  )
+})
+
+test("a plan brief with an unknown key, too many plans or a long objective fails closed", () => {
+  expect(() =>
+    parseDiscoveryProposal(reply({ plans: [{ ...plans[0], [SNAKE_CASE_DEPENDS_ON]: ["other"] }] })),
+  ).toThrow("plan 1 has unknown key(s) depends_on")
+  const many = Array.from({ length: MAX_PROPOSED_PLANS + 1 }, (_, index) => ({
+    slug: `plan-${index}`,
+    objective: "Scope",
+    dependsOn: [],
+  }))
+  expect(() => parseDiscoveryProposal(reply({ plans: many }))).toThrow(
+    `plans must list at most ${MAX_PROPOSED_PLANS} entries`,
+  )
+  expect(parseDiscoveryProposal(reply({ plans: many.slice(1) }))).toMatchObject({
+    kind: "proposal",
+  })
+  const objective = "x".repeat(MAX_PROPOSED_OBJECTIVE_CHARACTERS + 1)
+  expect(() => parseDiscoveryProposal(reply({ plans: [{ ...plans[0], objective }] }))).toThrow(
+    `plan math-core objective must be at most ${MAX_PROPOSED_OBJECTIVE_CHARACTERS} characters`,
   )
 })
 

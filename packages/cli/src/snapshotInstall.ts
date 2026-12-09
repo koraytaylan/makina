@@ -24,6 +24,7 @@ import { pathPresent, writeFileAtomic } from "@makina/core/fsPath.ts"
 import {
   GUARD_PLUGIN_FOLDER,
   readPluginDirs,
+  readWritablePluginDirs,
   requireListable,
   writePluginDirs,
 } from "./claudeSettings.ts"
@@ -62,18 +63,18 @@ interface ClaudeSettingsPlan {
  * Builds the snapshot `name` of `source` in its own directory, assembled under a staging name and renamed into place,
  * so a reader never sees a partial snapshot; an existing complete snapshot of the same name is reused, and an
  * incomplete one is built again under a staging name of its own. A failed or interrupted build leaves no snapshot.
- * Returns the snapshot directory.
+ * Returns the snapshot directory, and whether this install built it rather than reusing it.
  */
 async function buildSnapshot(
   paths: SnapshotPaths,
   source: SnapshotSource,
   name: string,
-): Promise<string> {
+): Promise<{ readonly target: string; readonly built: boolean }> {
   const target = join(paths.snapshotHome, name)
   if (await snapshotComplete(paths, target, name)) {
     // Renewed at once, so a concurrent install's prune does not take a snapshot this install is about to name.
     await renewSnapshots(paths, [target])
-    return target
+    return { target, built: false }
   }
   // Each build has its own staging directory, so a concurrent install of the same snapshot never removes this one.
   const staging = join(paths.snapshotHome, `${STAGING_PREFIX}${name}.${randomUUID()}`)
@@ -81,31 +82,30 @@ async function buildSnapshot(
   try {
     await source.fill(staging, name)
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${name}\n`)
-    await placeSnapshot(paths, staging, target, name)
+    return { target, built: await placeSnapshot(paths, staging, target, name) }
   } finally {
     await rm(staging, { recursive: true, force: true })
     await removeBuildDirectory(staging)
   }
-  return target
 }
 
 /**
  * Moves the built `staging` snapshot to `target`. When `target` is taken, a complete snapshot there (another install
  * of the same snapshot placed it meanwhile) is used, never replaced, since hosts may already load it; an incomplete
- * one is removed and the move made again.
+ * one is removed and the move made again. Returns whether `staging` was moved into place.
  */
 async function placeSnapshot(
   paths: SnapshotPaths,
   staging: string,
   target: string,
   name: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await rename(staging, target)
-    return
+    return true
   } catch (error) {
     if (await snapshotComplete(paths, target, name)) {
-      return
+      return false
     }
     if (!(await pathPresent(target))) {
       throw error
@@ -113,6 +113,7 @@ async function placeSnapshot(
   }
   await rm(target, { recursive: true, force: true })
   await rename(staging, target)
+  return true
 }
 
 /**
@@ -132,13 +133,15 @@ async function recordClaudeSnapshot(paths: SnapshotPaths, pluginDir: string): Pr
  * Plans naming `pluginDir` and its guard plugin in the Claude Code settings' plugin folder list in place of every
  * entry of makina's own (a snapshot, this checkout or another folder of either plugin), keeping every other entry:
  * `previous` is every snapshot a replaced entry named, and `write` writes the list. The settings are read again here,
- * after the snapshot was built, so an edit Claude Code made to them since the first check survives the write.
+ * by `readSettings`, after the snapshot was built, so an edit Claude Code made to them since the first check survives
+ * the write.
  */
 async function planClaudeSettings(
   paths: SnapshotPaths,
   pluginDir: string,
+  readSettings = readWritablePluginDirs,
 ): Promise<ClaudeSettingsPlan> {
-  const read = await readPluginDirs(paths.claudeSettings)
+  const read = await readSettings(paths.claudeSettings)
   const judge = await makinaEntryJudge(paths)
   const judged = await Promise.all(read.entries.map(judge))
   const entries = [
@@ -171,7 +174,7 @@ async function claudeSettingsFor(
     return planClaudeSettings(paths, snapshot)
   }
   try {
-    const plan = await planClaudeSettings(paths, snapshot)
+    const plan = await planClaudeSettings(paths, snapshot, readPluginDirs)
     return { previous: plan.previous, write: () => Promise.resolve() }
   } catch {
     return undefined
@@ -181,7 +184,8 @@ async function claudeSettingsFor(
 /**
  * Builds the snapshot of `options.source`, pins the hosts `options.host` names to it and prunes older snapshots.
  * Everything that can refuse (a settings file, a plugin folder the list cannot hold, a snapshot that would not load in
- * Claude Code) is checked before an entry or a setting changes; a refused snapshot no host was handed yet is removed.
+ * Claude Code) is checked before an entry or a setting changes; a refused snapshot this install built and no host was
+ * handed yet is removed.
  */
 async function installSnapshot(
   paths: SnapshotPaths,
@@ -193,22 +197,21 @@ async function installSnapshot(
   if (claude) {
     // Checked first, so a refused settings file leaves the entries and the snapshot home unchanged too.
     requireListable(join(paths.snapshotHome, name))
-    await readPluginDirs(paths.claudeSettings)
+    await readWritablePluginDirs(paths.claudeSettings)
   }
   const previous = await pointedSnapshots(paths)
-  const snapshot = await buildSnapshot(paths, source, name)
+  const { target: snapshot, built } = await buildSnapshot(paths, source, name)
   const settings = await claudeSettingsFor(paths, snapshot, claude)
   const named = [...previous, ...(settings?.previous ?? [])]
   if (claude) {
-    await requireLoadablePlugins(snapshot, paths.snapshotHome, paths.validatePlugin).catch(
-      async (error: unknown) => {
-        // A snapshot no host was handed yet goes with the refusal; one a host may load stays for the prune.
-        if (!named.includes(snapshot)) {
-          await rm(snapshot, { recursive: true, force: true })
-        }
-        throw error
-      },
-    )
+    await requireLoadablePlugins(snapshot, paths.validatePlugin).catch(async (error: unknown) => {
+      // A snapshot this install built for no host goes with the refusal; a reused one or one a host may load stays
+      // for the prune.
+      if (built && !named.includes(snapshot)) {
+        await rm(snapshot, { recursive: true, force: true })
+      }
+      throw error
+    })
   }
   // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
   // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
@@ -227,7 +230,7 @@ async function installSnapshot(
 /** Point the entries and the Claude Code settings back at the checkout, restoring the live-reload behavior. */
 async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   requireListable(paths.repository)
-  await readPluginDirs(paths.claudeSettings)
+  await readWritablePluginDirs(paths.claudeSettings)
   const previous = await pointedSnapshots(paths)
   const settings = await planClaudeSettings(paths, paths.repository)
   // The snapshots a host loaded until now are named as of now, renewed before the entries and settings stop naming them.

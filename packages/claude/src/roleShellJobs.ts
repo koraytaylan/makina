@@ -209,9 +209,6 @@ export {
   MAX_KEPT_SHELL_JOBS,
   ROLE_SHELL_GUIDANCE,
   recordedShellCommand,
-  roleShellGuidance,
-  SHELL_JOB_VARIABLE,
   SHELL_JOBS_DIRECTORY,
-  SHELL_JOBS_VARIABLE,
   shellJobsDirectory,
 }

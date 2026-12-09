@@ -37,7 +37,10 @@ interface LandingSweeps {
   settled: () => Promise<void>
 }
 
-/** The landing sweeps of one run. A sweep's own failure is logged and never fails the run. */
+/**
+ * The landing sweeps of one run. A sweep's own failure is logged, ends the run's landing sweeps and
+ * never fails the run.
+ */
 function createLandingSweeps(deps: FactoryDeps, run: LandingSweepRun): LandingSweeps {
   let queued = false
   let ended = false
@@ -47,9 +50,12 @@ function createLandingSweeps(deps: FactoryDeps, run: LandingSweepRun): LandingSw
     if (ended || run.unlanded() === 0 || (await runStopRequested(deps))) {
       return
     }
+    let sweptAgain = false
     try {
-      ended = !(await sweepLanding(deps, run))
+      sweptAgain = await sweepLanding(deps, run)
     } finally {
+      // A sweep that threw left a failure standing as well.
+      ended = !sweptAgain
       // The plan checkout is at rest again: its card leaves the run views until the next sweep.
       reportTaskStage(deps, INTEGRATION_CARD, "done", { note: LANDING_SWEEP.label })
       await clearRunActivity(deps)

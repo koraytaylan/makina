@@ -24,6 +24,8 @@ import { acquireLock, runLockIsLive } from "../src/checkpointLock.ts"
 import { requestStop } from "../src/checkpointStop.ts"
 import { DEVELOPER_FAILURE_STAGES } from "../src/checkpointTypes.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { InvalidCheckpointError } from "../src/invalidCheckpointError.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import { baseCheckpoint, NONEXISTENT_PID, OLD_LOCK_TIME } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -189,4 +191,25 @@ test("failure history and architect ownership persist, while older task checkpoi
   }
   await saveCheckpoint(root, checkpoint)
   expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
+})
+
+test("an invalid checkpoint rejects with its own error class, and an unreadable one does not", async () => {
+  root = await scratch()
+  const checkpoint = baseCheckpoint(root)
+  await saveCheckpoint(root, checkpoint)
+  const file = join(slugDir(root, checkpoint.slug), CHECKPOINT_FILE)
+  await forEachSequentially(
+    ["broken json", JSON.stringify({ ...checkpoint, phase: 1 })],
+    async (text) => {
+      await writeFile(file, text)
+      await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toBeInstanceOf(
+        InvalidCheckpointError,
+      )
+    },
+  )
+  await rm(file)
+  await mkdir(file)
+  const unreadable = await loadCheckpoint(root, checkpoint.slug).catch((error: unknown) => error)
+  expect(unreadable).toBeInstanceOf(Error)
+  expect(unreadable).not.toBeInstanceOf(InvalidCheckpointError)
 })

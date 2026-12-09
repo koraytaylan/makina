@@ -49,8 +49,6 @@ interface WorkSource {
   readonly comment: (item: WorkItem, text: string, signal?: AbortSignal) => Promise<void>
   /** Apply the mark where the tracker has one configured or built in; otherwise do nothing. */
   readonly mark: (item: WorkItem, mark: ItemMark, signal?: AbortSignal) => Promise<void>
-  /** The text a request's body carries so its forge links the item, and closes it where it can. */
-  readonly reference: (item: WorkItem) => string
 }
 
 export type { ItemMark, WorkItem, WorkItemPart, WorkSource }

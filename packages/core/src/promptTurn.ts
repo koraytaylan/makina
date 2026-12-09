@@ -22,6 +22,7 @@ import {
   type SessionApi,
   TURN_INTERRUPTED_MESSAGE,
 } from "./sessions.ts"
+import { SessionTruncatedError } from "./sessionTruncatedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { SessionUndeliveredError } from "./sessionUndeliveredError.ts"
 import { newMessageTokens, totalTokens } from "./tokenUsage.ts"
@@ -201,7 +202,7 @@ function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["s
       throw new SessionContentFilterError(`assistant reply ended with finish=${reply.finish}`)
     }
     if (reply.finish && TRUNCATED_FINISHES.has(reply.finish)) {
-      throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
+      throw new SessionTruncatedError(`assistant reply ended with finish=${reply.finish}`)
     }
     if (reply.text.trim() !== "") {
       return reply.text

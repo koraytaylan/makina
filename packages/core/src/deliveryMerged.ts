@@ -1,12 +1,14 @@
 /**
  * The settlement of a delivered request that merged: the local base follows the remote base, the run
- * is saved landed, and the plan's local branch and checkouts are removed as a local landing removes them.
+ * is saved landed, and the plan's local branch and checkouts are removed as a local landing removes
+ * them, except a branch that holds commits the merged request never got, which is kept.
  */
 import { type BaseFollow, followRemoteBase } from "./baseFollow.ts"
 import { factoryStateSlugs, saveCheckpoint } from "./checkpoint.ts"
 import { runIsStoppable } from "./checkpointLock.ts"
 import { countOf } from "./countText.ts"
 import {
+  REQUEST_NOUNS,
   type ReviewCheckpoint,
   requestName,
   type Settlement,
@@ -17,12 +19,22 @@ import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { cleanUpLandedPlan } from "./factoryLanding.ts"
 import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { runStopRequested } from "./factoryStop.ts"
-import { shortOid } from "./git.ts"
-import { BRANCH_REF_PREFIX, fetchRemoteCommit } from "./gitRemote.ts"
-import { isAncestor, resolveRevision, revParse } from "./gitRepository.ts"
+import { gitOk, shortOid } from "./git.ts"
+import { fetchRemoteCommit } from "./gitRemote.ts"
+import {
+  BRANCH_REF_PREFIX,
+  branchExists,
+  isAncestor,
+  resolveRevision,
+  revParse,
+} from "./gitRepository.ts"
+import { mergeTree } from "./gitTree.ts"
 import { implementInvocation } from "./permissions.ts"
 import { findSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+
+/** Most commits of the remote base, newest first, searched for the one that took a request's changes. */
+const MAX_MERGE_SEARCH_COMMITS = 200
 
 /** Whether `commit` is a commit present in the repository at `root`. */
 async function commitPresent(root: string, commit: string): Promise<boolean> {
@@ -64,26 +76,78 @@ async function mergedHead(
   return fetched
 }
 
-/** The refusal of a merge commit the fetched remote base does not hold, or undefined. */
+/** The commits a merged settlement judges, each in the object store. */
+interface MergeCommits {
+  /** The remote base branch's commit, as fetched. */
+  readonly remoteBase: string
+  /** The merged request's head. */
+  readonly head: string
+}
+
+/**
+ * Whether the fetched remote base took the changes of the merged head, for a forge that names no
+ * merge commit: the head is its ancestor (a merge commit or a fast-forward), or merging the head
+ * into one of the newest commits on the base's own line (its first parents) changes nothing there,
+ * as holds for the commit a squash or a rebase merge left. A commit that came after the merge, a
+ * revert among them, does not undo the proof, and a base given the same changes again after a
+ * rewind is proven too. A base rewound past the merge is not, nor is a merge more than
+ * {@link MAX_MERGE_SEARCH_COMMITS} commits back.
+ */
+async function holdsChanges(root: string, commits: MergeCommits): Promise<boolean> {
+  const { remoteBase, head } = commits
+  if (await isAncestor(root, head, remoteBase)) {
+    return true
+  }
+  const listing = await gitOk(root, [
+    "log",
+    "--first-parent",
+    `--max-count=${MAX_MERGE_SEARCH_COMMITS}`,
+    "--format=%H %T",
+    remoteBase,
+    "--not",
+    head,
+  ])
+  const holder = await findSequentially(listing.split("\n").filter(Boolean), async (line) => {
+    const [commit = "", tree = ""] = line.split(" ")
+    const merge = await mergeTree(root, commit, head)
+    if (merge.code === 0 && merge.tree === tree) {
+      return commit
+    }
+  })
+  return holder !== undefined
+}
+
+/**
+ * The refusal of a merge the fetched remote base does not hold, or undefined: the merge commit the
+ * forge names must be the base's ancestor, and where it names none the base must hold the head's
+ * changes ({@link holdsChanges}).
+ */
 async function unheldMergeRefusal(
   settlement: Settlement,
   delivery: ReviewCheckpoint["delivery"],
-  remoteBase: string,
+  commits: MergeCommits,
 ): Promise<string | undefined> {
   const { deps, request } = settlement
   const { merged } = request
+  const base = deps.config.baseBranch
+  const remote = `${base} on the remote ${remoteName(settlement)}`
+  const unchanged = `nothing changed, and ${staysInReview(deps.plan.slug)}`
   if (merged === undefined) {
-    return undefined
+    if (await holdsChanges(deps.root, commits)) {
+      return undefined
+    }
+    return refusalOf(
+      `the ${requestName(delivery)} was merged, but ${remote} does not hold its changes: the remote has not caught up, ${base} was rewound after the merge, or the merge lies more than ${MAX_MERGE_SEARCH_COMMITS} commits back; ${unchanged}`,
+    )
   }
   if (
     (await commitPresent(deps.root, merged)) &&
-    (await isAncestor(deps.root, merged, remoteBase))
+    (await isAncestor(deps.root, merged, commits.remoteBase))
   ) {
     return undefined
   }
-  const base = deps.config.baseBranch
   return refusalOf(
-    `the ${requestName(delivery)} was merged as ${shortOid(merged)}, which ${base} on the remote ${remoteName(settlement)} does not hold: it was merged into another branch, or the remote has not caught up; nothing changed, and ${staysInReview(deps.plan.slug)}`,
+    `the ${requestName(delivery)} was merged as ${shortOid(merged)}, which ${remote} does not hold: the remote has not caught up, or ${base} was rewound after the merge; ${unchanged}`,
   )
 }
 
@@ -107,6 +171,14 @@ async function liveRunRefusal(settlement: Settlement): Promise<string | undefine
   )
 }
 
+/** The verb a report says of `count` commits. */
+function wasOrWere(count: number): string {
+  if (count === 1) {
+    return "was"
+  }
+  return "were"
+}
+
 /** How the base followed the remote, as the report's closing parenthesis says it. */
 function followNote(follow: Exclude<BaseFollow, { kind: "refused" }>): string {
   if (follow.kind === "current") {
@@ -115,27 +187,66 @@ function followNote(follow: Exclude<BaseFollow, { kind: "refused" }>): string {
   if (follow.kind === "forwarded") {
     return "fast-forwarded"
   }
-  let verb = "were"
-  if (follow.proven === 1) {
-    verb = "was"
-  }
-  return `moved to the remote base: its ${countOf(follow.proven, "local commit")} ${verb} part of the merged request`
+  return `moved to the remote base: its ${countOf(follow.proven, "local commit")} ${wasOrWere(follow.proven)} part of the merged request`
 }
 
 /**
- * Save the landed phase, then clean up as a local landing does. Nothing here throws: the base
- * already holds the merge, so a later failure is logged and never reported as a failed or stopped run.
+ * How many commits the plan branch holds that none of `held` does, the merged head and the base as
+ * it is now: work added after the delivery, which the merged request never got and which is on that
+ * branch alone. Zero for a branch that is gone.
+ * @throws {Error} When Git cannot count them.
  */
-async function recordLanded(settlement: Settlement, checkpoint: ReviewCheckpoint): Promise<void> {
+async function commitsPastMerge(
+  root: string,
+  planBranch: string,
+  held: readonly string[],
+): Promise<number> {
+  if (!(await branchExists(root, planBranch))) {
+    return 0
+  }
+  const ref = `${BRANCH_REF_PREFIX}${planBranch}`
+  const count = Number(await gitOk(root, ["rev-list", "--count", ref, "--not", ...held]))
+  if (!Number.isSafeInteger(count)) {
+    throw new Error(`git rev-list did not count the commits of ${planBranch}`)
+  }
+  return count
+}
+
+/** What the report says of a plan branch kept for `past` commits; nothing of a branch that was deleted. */
+function keptBranchNote(checkpoint: ReviewCheckpoint, past: number): string {
+  if (past === 0) {
+    return ""
+  }
+  const noun = REQUEST_NOUNS[checkpoint.delivery.forge]
+  return `; ${checkpoint.planBranch} is kept, because ${countOf(past, "commit")} on it ${wasOrWere(past)} not part of the merged ${noun}`
+}
+
+/**
+ * Save the landed phase, then clean up as a local landing does, except that a plan branch holding
+ * commits none of `held` does ({@link commitsPastMerge}) is never deleted: the merge is a fact and
+ * lands the plan, and what the request never got stays on that branch. Resolves with how many such
+ * commits the kept branch holds, zero when it was deleted. Nothing here throws: the base already
+ * holds the merge, so a later failure is logged and never reported as a failed or stopped run, and a
+ * count Git cannot give deletes nothing.
+ */
+async function recordLanded(
+  settlement: Settlement,
+  checkpoint: ReviewCheckpoint,
+  held: readonly string[],
+): Promise<number> {
   const { deps } = settlement
+  const { planBranch, integrationWorktree } = checkpoint
   checkpoint.phase = "landed"
   await saveCheckpoint(deps.root, checkpoint)
+  let past = 0
   try {
-    await announce(
-      settlement,
-      `Plan ${deps.plan.slug} landed; cleaning up its branch and worktree.`,
-    )
-    await cleanUpLandedPlan(deps, checkpoint.planBranch, checkpoint.integrationWorktree)
+    past = await commitsPastMerge(deps.root, planBranch, held)
+    let cleaning = "cleaning up its branch and worktree"
+    if (past > 0) {
+      cleaning = `removing its worktree and keeping ${planBranch}`
+    }
+    await announce(settlement, `Plan ${deps.plan.slug} landed; ${cleaning}.`)
+    await cleanUpLandedPlan(deps, planBranch, integrationWorktree, past > 0)
     if (!(await migrateLocalSettings(deps.root))) {
       deps.log("local settings migration deferred: the base checkout has uncommitted changes")
     }
@@ -144,15 +255,23 @@ async function recordLanded(settlement: Settlement, checkpoint: ReviewCheckpoint
       `cleanup after landing ${deps.plan.slug}'s merged request failed: ${errorMessage(error)}`,
     )
   }
+  return past
 }
 
 /** The commits the merged settlement judges, or the refusal that leaves the run in review. */
 async function mergeTarget(
   settlement: Settlement,
   delivery: ReviewCheckpoint["delivery"],
-): Promise<{ remoteBase: string; head: string } | { refusal: string }> {
-  const { deps, service } = settlement
+): Promise<MergeCommits | { refusal: string }> {
+  const { deps, service, request } = settlement
   const base = deps.config.baseBranch
+  if (request.target !== base) {
+    return {
+      refusal: refusalOf(
+        `the ${requestName(delivery)} was merged into ${request.target}, not into ${base}, the base branch of the settings; nothing changed, and ${staysInReview(deps.plan.slug)}`,
+      ),
+    }
+  }
   await announce(
     settlement,
     `The ${requestName(delivery)} was merged; fetching ${base} from the remote ${remoteName(settlement)}.`,
@@ -163,23 +282,23 @@ async function mergeTarget(
     `${BRANCH_REF_PREFIX}${base}`,
     deps.signal,
   )
-  const head = await mergedHead(settlement, delivery)
+  const commits = { remoteBase, head: await mergedHead(settlement, delivery) }
   const refusal =
-    (await unheldMergeRefusal(settlement, delivery, remoteBase)) ??
-    (await liveRunRefusal(settlement))
+    (await unheldMergeRefusal(settlement, delivery, commits)) ?? (await liveRunRefusal(settlement))
   if (refusal !== undefined) {
     return { refusal }
   }
-  return { remoteBase, head }
+  return commits
 }
 
 /**
  * Land a plan whose delivered request merged, under the run lock its caller holds and with no
- * admission and no role: fetch the remote base by URL (and the request's head from the forge's own
- * ref when it is not the one makina pushed), refuse a merge commit the remote base lacks and any
- * other live run, bring the local base to the remote base ({@link followRemoteBase}), save the phase
- * `landed` with the delivery record kept, then clean up as a local landing does. A refusal leaves the
- * run in review.
+ * admission and no role: refuse a request merged into another branch than the base, fetch the remote
+ * base by URL (and the request's head from the forge's own ref when it is not the one makina
+ * pushed), refuse a merge the remote base does not hold and any other live run, bring the local base
+ * to the remote base ({@link followRemoteBase}), save the phase `landed` with the delivery record
+ * kept, then clean up as a local landing does, keeping a plan branch that holds commits the merged
+ * request never got, which the report then counts. A refusal leaves the run in review.
  * @throws {Error} A fault before the landed checkpoint, which changed nothing the run records.
  */
 async function landMergedRequest(
@@ -210,12 +329,12 @@ async function landMergedRequest(
     )
   }
   const head = await revParse(root, "HEAD")
-  await recordLanded(settlement, checkpoint)
+  const past = await recordLanded(settlement, checkpoint, [target.head, head])
   let mergedAs = ""
   if (request.merged !== undefined) {
     mergedAs = ` as ${shortOid(request.merged)}`
   }
-  return `completed: plan ${plan.slug} — ${requestName(checkpoint.delivery)} was merged${mergedAs}; ${config.baseBranch} is now at ${shortOid(head)} (${followNote(follow)})`
+  return `completed: plan ${plan.slug} — ${requestName(checkpoint.delivery)} was merged${mergedAs}; ${config.baseBranch} is now at ${shortOid(head)} (${followNote(follow)})${keptBranchNote(checkpoint, past)}`
 }
 
-export { landMergedRequest }
+export { landMergedRequest, MAX_MERGE_SEARCH_COMMITS }

@@ -18,6 +18,8 @@ import { PRODUCT_NAME } from "@makina/core/commandText.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { disposeInOrder } from "@makina/core/dispose.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
+import { CLAUDE_CODE_SESSION_ID_KEY, CLAUDE_PROJECT_DIR_KEY } from "@makina/core/externalKeys.ts"
+import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { isPositiveSafeInteger } from "@makina/core/record.ts"
 import { ROLE_EXECUTABLE } from "@makina/core/roleHomeTrees.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
@@ -131,7 +133,7 @@ function loadEngine(
   return startClaudeServer(
     {
       projectDir,
-      sessionId: Bun.env.CLAUDE_CODE_SESSION_ID || undefined,
+      sessionId: hostEnvironment()[CLAUDE_CODE_SESSION_ID_KEY] || undefined,
       endpoint: { socket: endpoint.socket, credential: endpoint.credential },
     },
     createBridgeQueue(),
@@ -167,6 +169,7 @@ async function serveEngine(start: ServerStart, stateRoot: string): Promise<void>
   try {
     engine = await loadEngine(start.projectDir, endpoint, stateRoot)
     listener = await startEngineListener({ endpoint, token, engine, onRelays: lifetime.relays })
+    lifetime.listening()
     start.ready()
     if (!(stopping.signal.aborted || start.stop.aborted)) {
       await new Promise<void>((settle) => {
@@ -233,12 +236,12 @@ async function runServer(argv: readonly string[], root: string = engineRoot()): 
   }
   recordFaults()
   try {
-    const projectDir = Bun.env.CLAUDE_PROJECT_DIR
+    const projectDir = hostEnvironment()[CLAUDE_PROJECT_DIR_KEY]
     if (claudePid === undefined) {
       throw new Error("the Claude Code process id is missing from the arguments")
     }
     if (!projectDir) {
-      throw new Error("CLAUDE_PROJECT_DIR is not set")
+      throw new Error(`${CLAUDE_PROJECT_DIR_KEY} is not set`)
     }
     await serveEngine(
       {
@@ -273,4 +276,4 @@ if (import.meta.main) {
   runServer(process.argv.slice(2)).finally(() => process.exit())
 }
 
-export { PLUGIN_ROOT, READY_LINE, runServer, stopSignalHandler }
+export { PLUGIN_ROOT, READY_LINE, stopSignalHandler }

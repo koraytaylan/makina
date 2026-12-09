@@ -9,7 +9,7 @@ async function seedRepository(scratchDirectory: () => Promise<string>): Promise<
   await initTestRepository(root)
   await writeFile(join(root, ".gitignore"), "out/\n")
   await writeFile(join(root, "input"), "original\n")
-  await commitAll(root, "test: seed the checkout", { withoutHooks: true })
+  await commitAll(root, "test: seed the checkout")
   return root
 }
 

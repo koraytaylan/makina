@@ -157,6 +157,33 @@ test("a status with tasks keeps a cell while an empty cell is left, so it never 
   expect(segments.reduce((sum, segment) => sum + segment.cells, 0)).toBe(BAR_WIDTH)
 })
 
+/** A run one task short of finished on a twenty-cell bar, whose share rounds to a whole bar. */
+const NEARLY_ALL_OF_FORTY = 39
+const WIDE_BAR = 20
+
+test("the bar keeps its last cell empty while a task is unfinished, and fills it once every task is", () => {
+  const segments = progressBar(
+    tally([
+      ["done", NEARLY_ALL_OF_FORTY],
+      ["in_review", 1],
+    ]),
+    WIDE_BAR,
+  )
+  expect(segments).toEqual([
+    { cells: WIDE_BAR - 1, color: "success", empty: false },
+    { cells: 1, color: "subtle", empty: true },
+  ])
+  expect(
+    progressBar(
+      tally([
+        ["done", NEARLY_ALL_OF_FORTY],
+        ["failed", 1],
+      ]),
+      WIDE_BAR,
+    ).some((segment) => segment.empty),
+  ).toBe(false)
+})
+
 test("each stage has the card color the table gives it, and an unknown stage draws in plain text color", () => {
   const colors = [
     ["queued", "subtle"],

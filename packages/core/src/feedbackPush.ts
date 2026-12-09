@@ -7,7 +7,7 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
 import { rememberPosted } from "./deliveryRecord.ts"
-import { type ReviewCheckpoint, requestName } from "./deliverySettlement.ts"
+import { REQUEST_NOUNS, type ReviewCheckpoint, requestName } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { runFinalGates } from "./factoryFinalGates.ts"
@@ -18,6 +18,7 @@ import {
   runStopRequested,
 } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { discardStoppedRound } from "./feedbackRoundState.ts"
 import {
   answeredComment,
   type RoundCount,
@@ -29,6 +30,7 @@ import type { ReviewNote } from "./forge.ts"
 import { shortOid } from "./git.ts"
 import { pushCommit } from "./gitRemote.ts"
 import { branchHead, revParse } from "./gitRepository.ts"
+import { HostConfigurationRefusedError } from "./hostConfigurationRefusedError.ts"
 import { deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
@@ -80,6 +82,31 @@ async function gatesRefused(
 }
 
 /**
+ * Stop the round whose delivered branch holds host configuration, which the final plan gates refuse to
+ * judge: the run stops, never failed, with a cause worded for this state and the round discarded. A person's commit on the plan
+ * branch is refused by the round's own proof of its commits, so the cause does not ask for one; it
+ * names the exits that work, merging the request, which settles as any merged request, or closing it.
+ */
+async function hostConfigurationStopped(
+  answer: RoundAnswer,
+  refusal: HostConfigurationRefusedError,
+): Promise<string> {
+  const { deps, checkpoint, count } = answer
+  const noun = REQUEST_NOUNS[checkpoint.delivery.forge]
+  const cause = `refused: the delivered branch ${refusal.planBranch} changes ${refusal.rule}; no answer was pushed and the request is as it was. No feedback round can be delivered on a request that holds such a change: merge the ${noun} yourself if you want that change, or close it`
+  // The answer was never pushed and never counted: the round is discarded, as a stop before its gates
+  // does, so the run keeps no round and a merge of the request settles it like any merged request.
+  await discardStoppedRound(deps, checkpoint)
+  await saveStopped(answer, cause)
+  return stoppedReport(deps.toolCalling, deps.plan.slug, {
+    situation: ` in ${roundName(count)}`,
+    cause,
+    kept: `the round's answer was discarded, uncounted, and nothing was pushed to the ${requestName(checkpoint.delivery)}; once you have merged the ${noun}, resuming the plan lands it`,
+    planBranch: checkpoint.planBranch,
+  })
+}
+
+/**
  * Judge an accepted answer at `head` with the final plan gates, through the code the end of a run
  * uses, and deliver the head they passed on.
  * @throws {IntegrationReviewStoppedError} When a stop is requested before or after the gates.
@@ -91,7 +118,15 @@ async function gateAndDeliver(answer: RoundAnswer, head: string): Promise<string
     throw new IntegrationReviewStoppedError()
   }
   deps.log(`${roundName(answer.count)}: the final plan gates judge the answer at ${shortOid(head)}`)
-  const outcome = await runFinalGates(deps, checkpoint, integrationWorktree)
+  let outcome: Awaited<ReturnType<typeof runFinalGates>>
+  try {
+    outcome = await runFinalGates(deps, checkpoint, integrationWorktree)
+  } catch (error) {
+    if (!(error instanceof HostConfigurationRefusedError) || (await runStopRequested(deps))) {
+      throw error
+    }
+    return hostConfigurationStopped(answer, error)
+  }
   if (await runStopRequested(deps)) {
     throw new IntegrationReviewStoppedError()
   }

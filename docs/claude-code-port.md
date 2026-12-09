@@ -2,13 +2,11 @@
 
 Status: proposal for review. Nothing here changes behavior until its phase lands.
 
-The paths below predate the workspace split: `src/claude/` is now
-`packages/claude/src/`, `claude-guard/` is `packages/claude-guard/`,
-`src/opencode/` is `packages/opencode/src/`, the OpenCode entries `src/index.ts`
-and `src/tui.ts` are `packages/opencode/index.ts` and
-`packages/opencode/tui.ts`, other `src/` modules are `packages/core/src/`, and
-`test/` files moved to `packages/{core,opencode,claude}/test/` or stayed in
-`test/`.
+Repository paths below are those of the workspace: the Claude Code engine and mod
+are in `packages/claude/src/`, the guard plugin in `packages/claude-guard/`, the
+OpenCode adapter in `packages/opencode/src/` (its entries `packages/opencode/index.ts`
+and `packages/opencode/tui.ts`), the host-neutral modules in `packages/core/src/`, and
+tests in the `test/` of the package that holds them or in the root `test/`.
 
 ## Goal and invariants
 
@@ -28,18 +26,18 @@ verified on Claude Code 2.1.335.
 ## What is host-coupled today
 
 Phase 1 split the host layer out. Of roughly 100 `src` modules, only the two
-entries and the `src/opencode/` adapter touch OpenCode:
+entries and the `packages/opencode/src/` adapter touch OpenCode:
 
 | Module | OpenCode dependency |
 | --- | --- |
-| `src/index.ts`, `src/tui.ts` | server and TUI plugin entries (`Plugin.define`) |
-| `src/opencode/plugin.ts` | binds `MakinaHost`: `command.transform`, `tool.transform`, `event`, `model.list`, `location` |
-| `src/opencode/pluginSessions.ts`, `src/opencode/locationAnchor.ts`, `src/opencode/initSession.ts` | native session domain, `shell` and `session` hooks (env injection, admission evidence, foreground shell), execution holds and location anchors, session move |
-| `src/opencode/tui.ts`, `src/opencode/tuiCommand.ts`, `src/opencode/tuiDashboard.tsx`, `src/opencode/tuiModel.ts`, `src/opencode/tuiStop.ts`, `src/opencode/tuiProgress.ts`, `src/opencode/factoryProgressView.tsx` | OpenTUI/Solid rendering, `ui.dialog`, `ui.toast`, `ui.slot`, panels, tabs, keymaps |
+| `packages/opencode/index.ts`, `packages/opencode/tui.ts` | server and TUI plugin entries (`Plugin.define`) |
+| `packages/opencode/src/plugin.ts` | binds `MakinaHost`: `command.transform`, `tool.transform`, `event`, `model.list`, `location` |
+| `packages/opencode/src/pluginSessions.ts`, `packages/opencode/src/locationAnchor.ts`, `packages/opencode/src/initSession.ts` | native session domain, `shell` and `session` hooks (env injection, admission evidence, foreground shell), execution holds and location anchors, session move |
+| `packages/opencode/src/tui.ts`, `packages/opencode/src/tuiCommand.ts`, `packages/opencode/src/tuiDashboard.tsx`, `packages/opencode/src/tuiModel.ts`, `packages/opencode/src/tuiStop.ts`, `packages/opencode/src/tuiProgress.ts`, `packages/opencode/src/factoryProgressView.tsx` | OpenTUI/Solid rendering, `ui.dialog`, `ui.toast`, `ui.slot`, panels, tabs, keymaps |
 
-Everything else, including the plugin lifetime (`src/plugin.ts`, `MakinaHost`
-and `startMakina`), the `SessionApi` contract (`src/sessions.ts`) and repair
-sessions (`src/repairAgent.ts`), imports no host package or adapter and calls
+Everything else, including the plugin lifetime (`packages/core/src/plugin.ts`, `MakinaHost`
+and `startMakina`), the `SessionApi` contract (`packages/core/src/sessions.ts`) and repair
+sessions (`packages/core/src/repairAgent.ts`), imports no host package or adapter and calls
 the host only through `MakinaHost`, `SessionApi`, `Notifier` and plain files,
 so it is the shared core. Some of its text and shapes are still
 OpenCode-specific (see Known gaps).
@@ -72,7 +70,7 @@ its own, and ends with its Claude Code process.
 ### Decisions
 
 1. **One core with two host adapters (no fork).** Move the host-coupled modules
-   to `src/opencode/` and add `src/claude/`. All other modules stay where they
+   to `packages/opencode/src/` and add `packages/claude/src/`. All other modules stay where they
    are. Biome `noRestrictedImports` overrides (`biome.json`, which also refuse
    relative paths into `node_modules` and, in core, parent or absolute paths,
    the package's own name and the entrypoints), the Biome plugin
@@ -82,7 +80,7 @@ its own, and ends with its Claude Code process.
    and judges every resolution a core module makes, so `@ts-nocheck` cannot
    hide a host, adapter or unloadable import)
    fail if any core module imports from `@opencode/*`, `@opentui/*`,
-   `solid-js`, `src/opencode/` or `src/claude/`; the adapters never import each
+   `solid-js`, `packages/opencode/src/` or `packages/claude/src/`; the adapters never import each
    other. The plugin's patterns are the one deny-list of runtime loaders,
    loader carriers and module escapes core may not use, so a loader name
    assembled at runtime stays with review.
@@ -95,8 +93,8 @@ its own, and ends with its Claude Code process.
    reconnect of the MCP server and `/clear` therefore unload nothing. The
    server's end is the existing *unload*: it aborts runs, saves checkpoints
    and leaves resume markers. It comes when the Claude Code process is gone,
-   when no relay has been connected for 30 seconds, or on a stop signal
-   (`packages/claude/src/engineLifetime.ts`). The server's start is the
+   when no relay has been connected for 30 seconds after it began to listen, or
+   on a stop signal (`packages/claude/src/engineLifetime.ts`). The server's start is the
    existing *load*: it adopts and auto-resumes runs. So the "runs, stops and
    resume" articles hold unchanged. An earlier design ran the engine inside
    the stdio MCP server and had the mod long-poll it from a hook. A reload, a
@@ -104,7 +102,7 @@ its own, and ends with its Claude Code process.
    loop was removed and nothing in the mod runs on a timer.
 3. **Role sessions are background subagents of the session.** The engine decides
    and the mod executes: it registers a content-addressed agent type, spawns, sends,
-   stops and lists (`src/claude/roleAgents.ts`, `src/claude/modRoles.ts`). The
+   stops and lists (`packages/claude/src/roleAgents.ts`, `packages/claude/src/modRoles.ts`). The
    companion `makina-guard` plugin places each agent in its checkout, since
    `$.agent.spawn` takes no `cwd` and a spawner's own hooks are skipped for an agent it
    spawned outside a live frame, and it drops the hand-backs and notifications that
@@ -113,7 +111,7 @@ its own, and ends with its Claude Code process.
 
    Until the process layer is deleted, `MAKINA_ROLE_RUNTIME=process` keeps the route
    this decision first took: each role session is a `claude -p` process that the
-   engine starts through `src/claude/roleProcess.ts`:
+   engine starts through `packages/claude/src/roleProcess.ts`:
 
    ```text
    claude -p --input-format stream-json --output-format stream-json --verbose
@@ -130,15 +128,15 @@ its own, and ends with its Claude Code process.
      stream `init` (session, cwd, permission mode, pinned model, no denied tool,
      every configured MCP server connected). Any mismatch kills the process group.
    - The live cap (`MAX_CONCURRENT_ROLE_PROCESSES`, 20, the host's concurrent
-     subagent ceiling) lives in `src/claude/roleProcessAdmission.ts`, the restart
-     budget (`MAX_ROLE_RESTARTS`, 3) in `src/claude/roleProcessSupervise.ts`, and
-     `src/claude/roleProcesses.ts` owns the drain. A drain refuses every later
+     subagent ceiling) lives in `packages/claude/src/roleProcessAdmission.ts`, the restart
+     budget (`MAX_ROLE_RESTARTS`, 3) in `packages/claude/src/roleProcessSupervise.ts`, and
+     `packages/claude/src/roleProcesses.ts` owns the drain. A drain refuses every later
      start before it takes its snapshot.
    - Each pid record names the engine that started the role. A later engine reaps
      a record only when that owner is dead, so a second session never signals
      another session's live roles.
    - Each role's state directory records its owning engine (`owner.json`,
-     `src/claude/roleStateOwner.ts`). An engine removes its roles' directories
+     `packages/claude/src/roleStateOwner.ts`). An engine removes its roles' directories
      when it unloads, and a later engine removes a directory only after reaping
      its process and only when that owner is dead; a directory whose owner is
      live, unknown or unreadable is kept.
@@ -165,14 +163,14 @@ its own, and ends with its Claude Code process.
      dashboard pane and progress band, not in Claude Code's agent list.
 
 4. **Enforcement lives on each role's agent type.** The type carries the PreToolUse
-   command hook (`src/claude/roleHook.ts`), so it holds with no mod loaded and past
+   command hook (`packages/claude/src/roleHook.ts`), so it holds with no mod loaded and past
    an unload; `onFailure: "block"` and `|| exit 2` make every failure of the hook a
    refusal. The hook finds its role by `agent_id` through a binding file holding the
    rules' digest, and it refuses an agent with no binding, a stopped role and a role
    whose engine is gone. Under `MAKINA_ROLE_RUNTIME=process` the engine instead
    seals the rules file (`rules.json`) with its SHA-256 in the role's
    environment (`MAKINA_ROLE_RULES_SHA256`). The PreToolUse command hook
-   (`src/claude/roleHook.ts`, passed through `--settings`) reads the file only when
+   (`packages/claude/src/roleHook.ts`, passed through `--settings`) reads the file only when
    its digest matches, refuses any other content, and judges each call:
    - the rules and the role's confinement decide file reads, searches and edits;
      an edit is refused outside the role's checkout, and inside the shared Git
@@ -181,7 +179,7 @@ its own, and ends with its Claude Code process.
    - bubblewrap is required for every Claude Code role, and the namespaces and masks
      below are the boundary: a Bash call runs only inside the sandbox they build. A
      role does not start unless bubblewrap, the real binary, creates the sandbox its
-     shell runs in: `src/claude/roleSandboxStart.ts` probes it at every start,
+     shell runs in: `packages/claude/src/roleSandboxStart.ts` probes it at every start,
      before any role state is read or written, and refuses the start with a plain
      message otherwise. A checkout-only role is probed for its checkout-only view.
      The hook refuses a Bash call whose sandbox it cannot create, so no
@@ -190,33 +188,34 @@ its own, and ends with its Claude Code process.
      refuses with `No permissions to create a new namespace` (checked on this host
      with `bwrap ... -- bwrap ... -- /bin/true`). Repository tests therefore run
      host-side through `makina_verify`, whose gates run through the host's
-     `runShell` (`src/gateRun.ts`), and never inside a role shell.
+     `runShell` (`packages/core/src/gateRun.ts`), and never inside a role shell.
    - what the sandbox enforces, and by which mechanism:
-     - read-only root with declared writable trees (`src/roleConfinement.ts`,
-       `src/roleCheckoutOnly.ts`): the shell's root is read-only (`--ro-bind / /`,
+     - read-only root with declared writable trees (`packages/core/src/roleConfinement.ts`,
+       `packages/core/src/roleCheckoutOnly.ts`): the shell's root is read-only (`--ro-bind / /`,
        with a fresh `/dev`), so a Bash call writes only the declared writable trees:
-       the role's checkout, its own Git directory when linked, its build directory,
+       the role's checkout, its own Git directory when linked (but not the three files
+       that decide its Git configuration), its build directory,
        the writable trees of the plan's declared toolchains, the GnuPG home when Git
        signs, and a private tmpfs over its `TMPDIR`. For a main working tree, its
        shared Git directory is writable through the checkout, as before. A pinned
        host program, and a toolchain's bin directory, stay read-only wherever they
        lie inside a writable tree, so the rest of that tree stays writable
        (`held` in `roleWritableScope`). Caches and `/tmp` outside those trees are read-only.
-     - mount masks (`src/roleConfinement.ts`): every protected asset is masked: the
+     - mount masks (`packages/core/src/roleConfinement.ts`): every protected asset is masked: the
        shared role state root (every bridge token and rules file), the state home,
        the engine server's directory and the plugin's code root. A mask is an
        empty tmpfs over a directory or `/dev/null` over a file, applied after the
        role's own binds unless it holds the checkout, so the masked path is not
        reachable.
-     - pid namespace (`src/roleConfinement.ts`): every role shell runs with
+     - pid namespace (`packages/core/src/roleConfinement.ts`): every role shell runs with
        `--unshare-pid --proc /proc`, so no other process's memory, environment,
        descriptors or file tree is reachable through `/proc`, and a process outside
        the namespace cannot be signalled from it.
-     - writable-tree check (`writableTreeRefusal` in `src/claude/roleProcessStart.ts`): a writable tree
+     - writable-tree check (`writableTreeRefusal` in `packages/claude/src/roleProcessStart.ts`): a writable tree
        that is the filesystem root, holds the home directory or holds protected state or the plugin's code
        refuses the start, plainly and before the hard-link walk, since the shell would write that tree itself.
-     - start check over the declared writable trees (`src/claude/roleHardLinks.ts`,
-       run from `src/claude/roleProcessStart.ts`): at role start a device and
+     - start check over the declared writable trees (`packages/claude/src/roleHardLinks.ts`,
+       run from `packages/claude/src/roleProcessStart.ts`): at role start a device and
        inode walk covers every tree the role's shell can write: its checkout, its
        Git directories, the build directory, the writable trees of its declared
        toolchains and the signing home (`roleWritableScope`), and the shared Git
@@ -237,17 +236,20 @@ its own, and ends with its Claude Code process.
        unchecked, never as clear. A role with no declared toolchains (planning, a
        plan approved before toolchains) writes every home toolchain: on the
        development host that is about 1.7 million entries, walked in 9.5 s.
-     - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
+     - the file tools (`packages/claude/src/roleFileUse.ts`) run in the hook process, not in
        the sandbox, and judge their own paths: a path outside the checkout is
-       refused, and protected state is refused by its canonical path.
-   - the static Bash screen (`src/claude/roleShellAccess.ts`) is an early, plain
+       refused, and protected state is refused by its canonical path. An allowed
+       call is answered with the judged absolute paths, so the tool opens what
+       was judged, and a path that cannot be held to one reading (a leading `~`,
+       white space around it, a NUL byte) is refused.
+   - the static Bash screen (`packages/claude/src/roleShellAccess.ts`) is an early, plain
      refusal only, and never a boundary. No protection depends on it: a command it
      misses still runs only inside the sandbox, which masks the same paths, and a
      hard link it cannot resolve is caught by the start check. The screen's misses
      are therefore closed by the enforced mechanisms, not by more matching. Its
      limits are described in that module and are not claims of the design.
    - the Bun install cache (`~/.bun/install`, or `BUN_INSTALL`'s, and the directory `BUN_INSTALL_CACHE_DIR`
-     names) is read-only in every role shell (`readOnlyToolchainCaches` in `src/toolchains.ts`): roles do not install dependencies, and a
+     names) is read-only in every role shell (`readOnlyToolchainCaches` in `packages/core/src/toolchains.ts`): roles do not install dependencies, and a
      write there would change every file hard-linked to it. The start check excludes it, as it does
      every held path.
    - install requirement for role checkouts: Bun's default `hardlink` backend links a checkout's
@@ -276,7 +278,7 @@ its own, and ends with its Claude Code process.
    hook enforces the same rules. The mod is loaded into a role process too, but
    its engine work (the attach stream, the posted facts and the session end settle)
    runs only in the main chat, which a role process is not (the engine seals each
-   role with `MAKINA_ROLE_RULES`; `src/claude/register.ts` fails closed).
+   role with `MAKINA_ROLE_RULES`; `packages/claude/src/register.ts` fails closed).
 
 5. **OpenCode location workarounds are dropped, not ported.** These exist only
    because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
@@ -405,7 +407,7 @@ exports:
   `bun ${CLAUDE_PLUGIN_ROOT}/packages/claude/src/relay.ts`) only, so no version field is
   added; a root `.mcp.json` would also load as a project server in a session
   inside the checkout, so none exists.
-- `hooks/hooks.json` with `{ "modules": ["../src/claude/register.ts"] }`, or a
+- `hooks/hooks.json` with `{ "modules": ["../packages/claude/src/register.ts"] }`, or a
   copy under `claude/` if module paths must stay inside the hooks folder
   (**spike**).
 - No markdown commands: every command, `/makina-plan`, `/makina-implement` and
@@ -413,8 +415,8 @@ exports:
 
 State keeps using `makinaStateHome()`; `${CLAUDE_PLUGIN_DATA}` is not needed.
 `bun run install` names the committed snapshot and its `claude-guard` folder in `env.CLAUDE_CODE_PLUGIN_DIRS` of
-the Claude Code user settings (`scripts/claudeSettings.ts`), and the prune keeps
-every snapshot deployed or named within two weeks (`scripts/snapshotStore.ts`), so a running
+the Claude Code user settings (`packages/cli/src/claudeSettings.ts`), and the prune keeps
+every snapshot deployed or named within two weeks (`packages/cli/src/snapshotStore.ts`), so a running
 session's snapshot outlives later deploys; role processes are given an empty list. Local development uses
 `claude --plugin-dir .` with that list emptied for the session (`README.md`).
 
@@ -428,7 +430,7 @@ session's snapshot outlives later deploys; role processes are given an empty lis
   variant") are restated host-neutrally with both mappings.
 - `README.md` gains a Claude Code install and command section, plus the model
   ref grammar.
-- `AGENTS.md` updates its project map for `src/opencode/` and `src/claude/`.
+- `AGENTS.md` updates its project map for `packages/opencode/src/` and `packages/claude/src/`.
 
 ## Phases
 
@@ -452,15 +454,15 @@ docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS
    - Mod hooks run under `claude -p`.
 
    Any failure is re-scoped with the user before Phase 1.
-1. **Split** host modules into `src/opencode/`, run the core through a
-   `MakinaHost` (`startMakina` in `src/plugin.ts`), confine `holdExecution` to
+1. **Split** host modules into `packages/opencode/src/`, run the core through a
+   `MakinaHost` (`startMakina` in `packages/core/src/plugin.ts`), confine `holdExecution` to
    the OpenCode adapter, and enforce the core import boundary. The
-   `src/index.ts` and `src/tui.ts` entries stay in place. Besides refactoring
+   `packages/opencode/index.ts` and `packages/opencode/tui.ts` entries stay in place. Besides refactoring
    the host layer, it fixes two constitution conflicts: `makina_verify`
    refuses untrusted arguments with `ok: false` instead of throwing, and
    dashboard run admissions live in the reload-safe registry, so they survive
    a TUI plugin reload. The full suite verifies it.
-2. **Engine:** `src/claude/server.ts` registers the existing tools, the bridge
+2. **Engine:** `packages/claude/src/server.ts` registers the existing tools, the bridge
    (then a long-poll, since replaced by the engine server's pushed stream, decision
    6), and load/unload through a second `MakinaHost` passed to `startMakina`.
 3. **Sessions:** `ClaudeSessionApi`, the create-time checkout binding
@@ -471,13 +473,13 @@ docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS
    mapping, kill switch and stop-plan.
 5. **UI:** dashboard pane, progress band, pickers and config editor.
 6. **Docs:** the constitution change, README, AGENTS.md map, and an end-to-end
-   parity suite running `test/factory.e2e.test.ts` and
-   `test/author.e2e.test.ts` scenarios against both adapters.
+   parity suite running the `packages/opencode/test/factory.e2e.*.test.ts` and
+   `packages/opencode/test/author.e2e.test.ts` scenarios against both adapters.
 
 ## Known gaps
 
 Phase 3 closed the items below, which are removed from this list: core shapes
-are host-neutral (`src/sessionShapes.ts`); core text is host-aware; `[models]`
+are host-neutral (`packages/core/src/sessionShapes.ts`); core text is host-aware; `[models]`
 accepts both hosts' shapes and each host's grammar refuses a reference where it
 is used; saved-run adoption is enabled when the engine supervises roles; the role
 runtime is bound at load and unbound before the roles drain; `host_facts` is
@@ -485,8 +487,8 @@ stored on the main bridge; each role is offered only its bridge tools; the role
 session id is one lower-case RFC 4122 v4 check; the main-session prompt and
 notice producer feeds the bridge queue; the kill-switch model, the dashboard run
 refusal, the config diff and the picker data are host-neutral in core
-(`src/stopControl.ts`, `src/dashboard.ts`, `src/configEdit.ts`,
-`src/modelPicker.ts`); `concurrency` above the host's subagent ceiling is refused
+(`packages/core/src/stopControl.ts`, `packages/core/src/dashboard.ts`, `packages/core/src/configEdit.ts`,
+`packages/core/src/modelPicker.ts`); `concurrency` above the host's subagent ceiling is refused
 at config parse; a role's shell and reads cannot reach another role's state or the
 bridge credential, because bubblewrap is required: a role without it does not start; a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late

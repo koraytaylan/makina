@@ -6,11 +6,12 @@
  * signals its group; a normal exit leaves nothing behind to reap.
  */
 
-import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process"
+import { type ChildProcessByStdio, spawn } from "node:child_process"
 import type { Readable, Writable } from "node:stream"
 import { errorMessage } from "./errorMessage.ts"
 import { noop } from "./noop.ts"
 import { signalProcessGroup } from "./processGroup.ts"
+import { exitRun, failed, PROGRAM_DIRECTORY } from "./runProgramSync.ts"
 
 /** What a program came to: its exit status and output, or why it gave no usable answer. */
 type ProgramRun =
@@ -31,25 +32,6 @@ interface ProgramOptions {
   readonly maxBytes: number
   /** What the program reads on its standard input, which is closed after it; none, and the input is empty. */
   readonly input?: string
-}
-
-/** The directory every program runs in, which always exists. */
-const PROGRAM_DIRECTORY = "/"
-
-function failed(reason: string): ProgramRun {
-  return { ended: "failed", reason }
-}
-
-/** The run of a program whose exit `code` and `signal` Node reported, with its collected output. */
-function exitRun(
-  executable: string,
-  status: { code: number | null; signal: NodeJS.Signals | null },
-  output: { stdout: string; stderr: string },
-): ProgramRun {
-  if (status.code === null) {
-    return failed(`${executable} was ended by ${status.signal ?? "an unknown signal"}`)
-  }
-  return { ended: "exited", code: status.code, ...output }
 }
 
 function startProgram(
@@ -151,33 +133,5 @@ function runProgram(
   })
 }
 
-/**
- * {@link runProgram} for a caller that cannot wait, such as a sampler read between two task starts. It blocks
- * until the program ends, so it is only for a program that answers at once; its deadline still bounds the wait.
- */
-function runProgramSync(
-  executable: string,
-  args: readonly string[],
-  options: ProgramOptions,
-): ProgramRun {
-  const result = spawnSync(executable, [...args], {
-    cwd: PROGRAM_DIRECTORY,
-    env: { ...options.variables },
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: options.timeoutMs,
-    maxBuffer: options.maxBytes,
-    killSignal: "SIGKILL",
-  })
-  if (result.error !== undefined) {
-    return failed(`${executable} gave no answer: ${errorMessage(result.error)}`)
-  }
-  return exitRun(
-    executable,
-    { code: result.status, signal: result.signal },
-    { stdout: result.stdout, stderr: result.stderr },
-  )
-}
-
 export type { ProgramOptions, ProgramRun }
-export { runProgram, runProgramSync }
+export { runProgram }

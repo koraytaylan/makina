@@ -135,7 +135,9 @@ test("an answer that is missing, misplaced or malformed is refused naming its fl
   )
   expect(refusal({ concurrency: "two" })).toContain("--concurrency must be a whole number")
   expect(refusal({ ...JIRA_CLOUD, site: "http://insecure.example" })).toContain("https")
-  expect(refusal({ ...JIRA_CLOUD, "token-env": "not a variable" })).toBeDefined()
+  expect(refusal({ ...JIRA_CLOUD, "token-env": "not a variable" })).toContain(
+    "jira.token_env must be the upper-case name of an environment variable",
+  )
 })
 
 test("a table the file writes another way is refused rather than rewritten", () => {

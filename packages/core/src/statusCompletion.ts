@@ -1,12 +1,12 @@
 /** A completed plan's STATUS.md summary lines, which the host rewrites so they stop saying what the plan's status marker no longer does. */
-import { readFile, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import {
   planStatusBulletPattern,
   statusHeadingPattern,
   statusIntegrationBulletPattern,
   statusProgressBulletPattern,
 } from "./patterns.ts"
-import { factoryRunsSections } from "./status.ts"
+import { factoryRunsSections, readRecordOr } from "./status.ts"
 import { ROLLUP_COMPLETE } from "./statusRollup.ts"
 
 /** What a plan's completion record states. */
@@ -36,9 +36,13 @@ function completedSummary(text: string, { landed, skipped }: CompletionFacts): s
   return `${summary}${heading}${runs}${after}`
 }
 
-/** Rewrite the summary lines of the STATUS.md at `path`. */
+/** Rewrite the summary lines of the STATUS.md at `path`; a missing record is left untouched. */
 async function writeCompletionSummary(path: string, facts: CompletionFacts): Promise<void> {
-  await writeFile(path, completedSummary(await readFile(path, "utf8"), facts))
+  const text = await readRecordOr(path, undefined)
+  if (text === undefined) {
+    return
+  }
+  await writeFile(path, completedSummary(text, facts))
 }
 
 export { completedSummary, writeCompletionSummary }

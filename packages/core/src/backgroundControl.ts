@@ -7,9 +7,15 @@
  * aborted signal. Factory runs keep their own markers under `.makina/factory/`.
  */
 import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
-import { controlLockState } from "./controlLockState.ts"
+import { ownerlessLockCause } from "./checkpointLock.ts"
+import {
+  type ControlLock,
+  controlLockState,
+  lockFailureCause,
+  underControlGuard,
+} from "./controlLockState.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import {
   isMissingFileError,
@@ -30,6 +36,8 @@ const STOP_SUFFIX = ".stop"
  * kill switch's reaping) removes it, empty, between its creation and this work's exclusive lock write.
  */
 const LOCK_ATTEMPTS = 3
+/** A lock that is no longer on disk. */
+const VANISHED: ControlLock = { state: "vanished" }
 
 /** One kind of background work: where its locks live and how its stop and its end are worded. */
 interface ControlKind {
@@ -149,10 +157,16 @@ async function startControl(
 
 /**
  * Create `repository`'s directory and exclusively write the lock of `work.token`, naming this
- * process and the work's label. Other work's cleanup removes the directory whenever it is empty, so
- * an ENOENT lock write recreates it, at most {@link LOCK_ATTEMPTS} times in all; any other failure,
- * including an existing lock, is rethrown at once. `afterDirectory` runs between the two steps and
- * exists only so tests can force that race deterministically.
+ * process and the work's label. The write creates the lock and then fills it, so the lock's guard
+ * is held for both: a look that reads the lock between the two finds no owner, judges it again
+ * under the guard, which it gets once the lock is filled, and so never calls it unverifiable. Other
+ * work's cleanup removes the directory whenever it is empty, so an ENOENT lock write recreates it,
+ * at most {@link LOCK_ATTEMPTS} times in all; any other failure, including an existing lock, is
+ * rethrown at once. When no lock is on disk for the token, a stop marker left for it is removed first
+ * (a marker beside a lock that exists may be a stop of live work, and is kept, the create failing
+ * with `EEXIST`). `afterDirectory` runs between the two steps and exists only so tests can force
+ * that race deterministically.
+ * @throws {LockHeldError} When the lock's guard stays held by another process.
  */
 async function writeControlLock(
   kind: ControlKind,
@@ -160,16 +174,18 @@ async function writeControlLock(
   work: { token: string; label: string },
   afterDirectory: () => Promise<void> = noopAsync,
 ): Promise<void> {
+  const directory = controlDir(kind, repository)
+  const lock = lockPath(kind, repository, work.token)
   const attempt = async (attemptsLeft: number): Promise<void> => {
     // Private, so other local users can neither list the work nor plant or remove markers.
-    await mkdir(controlDir(kind, repository), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+    await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
     await afterDirectory()
+    if (!(await pathPresent(lock))) {
+      await rm(controlStopPath(kind, repository, work.token), { force: true })
+    }
     try {
-      await writeFile(
-        lockPath(kind, repository, work.token),
-        `${JSON.stringify({ pid: process.pid, at: Date.now(), label: work.label })}\n`,
-        { flag: "wx", mode: PRIVATE_FILE_MODE },
-      )
+      const owner = { pid: process.pid, at: Date.now(), label: work.label }
+      await writeFile(lock, `${JSON.stringify(owner)}\n`, { flag: "wx", mode: PRIVATE_FILE_MODE })
     } catch (error) {
       if (!isMissingFileError(error) || attemptsLeft <= 1) {
         throw error
@@ -177,7 +193,9 @@ async function writeControlLock(
       await attempt(attemptsLeft - 1)
     }
   }
-  await attempt(LOCK_ATTEMPTS)
+  // The guard is placed beside the per-repository directory, in the one above it, which stays.
+  await mkdir(dirname(directory), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  await underControlGuard(lock, () => attempt(LOCK_ATTEMPTS))
 }
 
 function noopAsync(): Promise<void> {
@@ -188,7 +206,11 @@ function noopAsync(): Promise<void> {
  * The work of one kind whose lock names a live process, or whose lock cannot be judged; an
  * unverifiable lock fails toward stopping, so it never hides live work. A lock whose owner no longer
  * exists is reaped with its stop marker, so crashed work does not accumulate and a later reuse of
- * its pid cannot resurrect it. Work started from any checkout of `checkout`'s repository is listed.
+ * its pid cannot resurrect it. A lock that names a dead owner or none is judged again under its
+ * guard, which waits for another look's reaping and for a registration still filling the lock, so
+ * looks made at once agree; only a lock that holds no owner under the held guard, or a guard that
+ * stays held, leaves the lock unverifiable. Work started from any checkout of `checkout`'s
+ * repository is listed.
  */
 async function liveControls(kind: ControlKind, checkout: string): Promise<ControlTarget[]> {
   const repository = await repositoryIdentity(checkout)
@@ -198,18 +220,21 @@ async function liveControls(kind: ControlKind, checkout: string): Promise<Contro
     .map((entry) => entry.slice(0, -LOCK_SUFFIX.length))
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ControlTarget | undefined> => {
+      const path = lockPath(kind, repository, token)
       try {
-        const lock = await controlLockState(lockPath(kind, repository, token))
-        // Only the owner writes its lock, so a dead owner's lock can never again be live.
-        if (lock.state === "dead") {
-          await releaseControl(kind, repository, token, noop)
+        let lock = await controlLockState(path)
+        if (lock.state === "dead" || lock.state === "ownerless") {
+          lock = await reapDeadControl(kind, repository, token)
         }
         if (lock.state === "live") {
           return { token, label: lock.label }
         }
+        if (lock.state === "ownerless") {
+          return { token, lockError: ownerlessLockCause(path) }
+        }
         return undefined
       } catch (error) {
-        return { token, lockError: plainFailureCause(error) }
+        return { token, lockError: lockFailureCause(error) }
       }
     }),
   )
@@ -264,11 +289,50 @@ async function requestControlStop(
 }
 
 /**
- * Remove `token`'s lock, then its stop marker: the lock goes first (see requestControlStop), and a
- * failed step never skips the next one. The per-repository directory is then pruned when nothing
+ * Judge the lock of `token` again under its guard, remove it with its stop marker when it names a
+ * dead owner, and answer the lock as it then stands. A fixed token's lock path is reused by the
+ * next registration, so the lock is removed only while it still names a dead owner under the guard
+ * every reaper and registration of it holds: a lock registered since the first judgement is never
+ * removed, because no registration can replace a lock still on disk, and is answered as live.
+ * @throws {LockHeldError} When the guard stays held by another process, naming it and what frees it.
+ */
+async function reapDeadControl(
+  kind: ControlKind,
+  repository: string,
+  token: string,
+): Promise<ControlLock> {
+  const lock = lockPath(kind, repository, token)
+  const judged = await underControlGuard(lock, async (): Promise<ControlLock> => {
+    const found = await controlLockState(lock)
+    if (found.state !== "dead") {
+      return found
+    }
+    await removeControlFiles(kind, repository, token, noop)
+    return VANISHED
+  })
+  await pruneControlDirectory(kind, repository)
+  return judged
+}
+
+/**
+ * Remove `token`'s lock, then its stop marker, and prune the per-repository directory when nothing
  * else keeps it.
  */
 async function releaseControl(
+  kind: ControlKind,
+  repository: string,
+  token: string,
+  onCleanupFailure: CleanupFailure,
+): Promise<void> {
+  await removeControlFiles(kind, repository, token, onCleanupFailure)
+  await pruneControlDirectory(kind, repository)
+}
+
+/**
+ * Remove `token`'s lock, then its stop marker: the lock goes first (see requestControlStop), and a
+ * failed step never skips the next one.
+ */
+async function removeControlFiles(
   kind: ControlKind,
   repository: string,
   token: string,
@@ -284,7 +348,6 @@ async function releaseControl(
     ],
     onCleanupFailure,
   )
-  await pruneControlDirectory(kind, repository)
 }
 
 /** Leave no empty per-repository directory behind; other work's lock or record keeps it. */

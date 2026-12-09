@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Packs the publishable `makina` package from this checkout's committed `HEAD` into a directory outside the checkout
- * (see releasePack.ts). It never publishes: it reports what `npm pack` and `npm publish` would be run there.
+ * Packs the `makina` release package from this checkout's committed `HEAD` into a directory outside the checkout
+ * (see releasePack.ts). It never publishes.
  *
  * Usage:
  *   bun scripts/pack-release.ts <directory>

@@ -24,6 +24,9 @@ function gateWorktrees(logs: string[], gate: string): string[] {
     .map((line) => line.slice(line.indexOf("started in ") + "started in ".length))
 }
 
+/** A reviewer's ACCEPT in a block that does not parse, which its format correction then restates. */
+const MALFORMED_ACCEPT = verdictReply("ACCEPT").replace("}", ",}")
+
 /** A reviewer that rejects once, then accepts. */
 const REVIEW_ONCE = ({ ordinal }: { ordinal: number }) =>
   ordinal === 1
@@ -182,13 +185,13 @@ test(
         takeover: ({ prompt }) => devWork(prompt),
         review: ({ ordinal }) => {
           if (ordinal === 1) {
-            return "Invalid verdict"
+            return MALFORMED_ACCEPT
           }
           return verdictReply("ACCEPT")
         },
         integration: ({ ordinal }) => {
           if (ordinal === 1) {
-            return "Invalid verdict"
+            return MALFORMED_ACCEPT
           }
           return verdictReply("ACCEPT")
         },

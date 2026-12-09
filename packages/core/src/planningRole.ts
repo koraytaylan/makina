@@ -97,7 +97,7 @@ async function correctReview(
   const corrected = await correctionTurn(
     session,
     run,
-    `Format correction only, not another audit: ${issue}\nReturn exactly one JSON object with a findings array, bare or in one JSON code fence; each finding has severity medium/high/critical, an assigned plan slug, and a nonempty message. Assigned plans: ${JSON.stringify(review.plans.map((plan) => plan.slug))}. Preserve the decision and ALL existing findings and evidence from your preceding review; do not drop findings, change their severity, select a convenient competing payload, inspect files, call tools, edit, delegate, or repeat the audit. If you cannot faithfully express the same review, report that blocker rather than claiming acceptance. Empty findings means acceptance only when your original review found no blocking issue.`,
+    `Format correction only, not another audit: ${issue}\nReturn exactly one JSON object with a findings array and no other text, bare or in one JSON code fence; each finding has severity medium/high/critical, an assigned plan slug, and a nonempty message. Assigned plans: ${JSON.stringify(review.plans.map((plan) => plan.slug))}. Preserve the decision and ALL existing findings and evidence from your preceding review; do not drop findings, change their severity, select a convenient competing payload, inspect files, call tools, edit, delegate, or repeat the audit. If you cannot faithfully express the same review, report that blocker rather than claiming acceptance. Empty findings means acceptance only when your original review found no blocking issue.`,
   )
   await review.assertUnchanged()
   const remaining = reviewFormatIssue(corrected, review.plans)
@@ -148,6 +148,7 @@ async function role(
         model: run.models[tier],
         // Only plan owners carry `plan`; packet authors and reviewers never delegate.
         permissions: planningPermissions(directory, files, Boolean(plan)),
+        signal: run.controller.signal,
       },
     )
     state.bindings.set(id, binding)

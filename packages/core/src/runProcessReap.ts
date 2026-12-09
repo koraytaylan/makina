@@ -10,12 +10,16 @@
  * directory, through `lsof` (lsofDirectories.ts), and only of this user's processes: `ps` there prints no
  * process's environment, its own user's included. On macOS a sweep by directory is therefore complete, and a sweep
  * by variable reports itself as not done, killing nothing. Any other platform reports every sweep as not done.
- * A sweep never guesses: a process it cannot read is never taken for one of the unit's.
+ * A sweep never guesses: a process of this user that it cannot read is never taken for one of the unit's, and the
+ * sweep reports itself as not done. A process that ended before it was read is absent, and one of another user, as
+ * `/proc/<pid>/status` names it or, where `/proc` hides that, as a refused signal 0 shows, is outside the sweep, as
+ * on macOS: this user's signal could not reach it.
  */
 
 import { readdir, readFile, readlink } from "node:fs/promises"
 import { join, sep } from "node:path"
 import process from "node:process"
+import { countOf } from "./countText.ts"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { hostPlatform } from "./hostPlatform.ts"
@@ -29,6 +33,13 @@ const ALL_DIGITS = /^\d+$/u
 const MAX_SWEEP_ROUNDS = 5
 const SWEEP_PAUSE_MS = 200
 const PROCESS_GONE_CODE = "ESRCH"
+/** The answers of a `/proc` read of a process that ended before it was read. */
+const ENDED_PROCESS_CODES: ReadonlySet<string> = new Set(["ENOENT", PROCESS_GONE_CODE])
+/** The answers of a `/proc` read the kernel does not let this user make. */
+const REFUSED_READ_CODES: ReadonlySet<string> = new Set(["EACCES", "EPERM"])
+const SIGNAL_REFUSED_CODE = "EPERM"
+/** The real user id in `/proc/<pid>/status`, which every user may read where `/proc` is mounted without `hidepid`. */
+const STATUS_REAL_UID = /^Uid:\s+(?<uid>\d+)\s/mu
 /** The byte that separates the entries of `/proc/<pid>/environ`. */
 const ENVIRONMENT_SEPARATOR = "\0"
 
@@ -47,35 +58,95 @@ interface ProcessMatch {
 interface ReapResult {
   /** Processes the sweep signalled, summed over every round. */
   readonly killed: number
-  /** Pids still alive under the match after the last round; empty when the sweep is complete. */
+  /**
+   * Pids the last scan still found under the match. A scan that could not finish finds none, and one that could not
+   * read a process of this user does not count it: either reports through `log` that the sweep was not done.
+   */
   readonly survivors: readonly number[]
 }
 
-/** The directory a process runs in, as `/proc` reports it, without the removed-directory suffix. */
-async function workingDirectory(pid: number): Promise<string | undefined> {
+/** What one scan saw: the pids in the unit, and why each process of this user it could not read was not read. */
+interface ProcessScan {
+  readonly found: readonly number[]
+  readonly unread: readonly string[]
+}
+
+/**
+ * Whether process `pid` is another user's, from the real user id `/proc/<pid>/status` names; undefined once it ended.
+ * A `/proc` mounted with `hidepid` refuses that read for another user's process, and for a process of this user that
+ * cannot be dumped alike; then the process is another user's exactly when this user's signal could not reach it.
+ */
+async function anotherUsers(pid: number): Promise<boolean | undefined> {
+  let status: string
   try {
-    const cwd = await readlink(join(PROC_ROOT, String(pid), "cwd"))
-    if (cwd.endsWith(DELETED_SUFFIX)) {
-      return cwd.slice(0, -DELETED_SUFFIX.length)
+    status = await readFile(join(PROC_ROOT, String(pid), "status"), "utf8")
+  } catch (error) {
+    const code = errorCode(error)
+    if (ENDED_PROCESS_CODES.has(code)) {
+      return undefined
     }
-    return cwd
-  } catch {
-    return undefined
+    if (REFUSED_READ_CODES.has(code)) {
+      return unsignallable(pid)
+    }
+    throw new Error(`process ${pid} could not be read: ${errorMessage(error)}`, { cause: error })
+  }
+  const uid = STATUS_REAL_UID.exec(status)?.groups?.uid
+  if (uid === undefined) {
+    throw new Error(`process ${pid} has no real user id in its status`)
+  }
+  return Number(uid) !== process.getuid?.()
+}
+
+/**
+ * Whether this user's signal cannot reach process `pid`, probed with signal 0; undefined once it ended. Only a refused
+ * signal says so: any other failure answers false, which keeps the process counted as this user's.
+ */
+function unsignallable(pid: number): boolean | undefined {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    if (errorCode(error) === PROCESS_GONE_CODE) {
+      return undefined
+    }
+    return errorCode(error) === SIGNAL_REFUSED_CODE
   }
 }
 
 /**
- * The environment entries of a process. Any failure to read them (the process exited mid-scan, is a kernel thread,
- * or belongs to another user) yields none: a process that cannot be read is not shown to belong to the unit, and
- * one unreadable pid must not stop the sweep of the others.
+ * `read` of a `/proc` entry of process `pid`, or undefined when the process ended first or is another user's, whose
+ * entries the kernel does not show this user. A refused read of this user's own process, or any other failure, throws.
  */
-async function environmentEntries(pid: number): Promise<readonly string[]> {
+async function readOwnProcessEntry<T>(pid: number, read: () => Promise<T>): Promise<T | undefined> {
   try {
-    const text = await readFile(join(PROC_ROOT, String(pid), "environ"), "utf8")
-    return text.split(ENVIRONMENT_SEPARATOR)
-  } catch {
-    return []
+    return await read()
+  } catch (error) {
+    const code = errorCode(error)
+    if (
+      ENDED_PROCESS_CODES.has(code) ||
+      (REFUSED_READ_CODES.has(code) && (await anotherUsers(pid)) !== false)
+    ) {
+      return undefined
+    }
+    throw new Error(`process ${pid} could not be read: ${errorMessage(error)}`, { cause: error })
   }
+}
+
+/** The directory a process runs in, as `/proc` reports it, without the removed-directory suffix. */
+async function workingDirectory(pid: number): Promise<string | undefined> {
+  const cwd = await readOwnProcessEntry(pid, () => readlink(join(PROC_ROOT, String(pid), "cwd")))
+  if (cwd?.endsWith(DELETED_SUFFIX)) {
+    return cwd.slice(0, -DELETED_SUFFIX.length)
+  }
+  return cwd
+}
+
+/** The environment entries of a process; none once it ended or when it is another user's. */
+async function environmentEntries(pid: number): Promise<readonly string[]> {
+  const text = await readOwnProcessEntry(pid, () =>
+    readFile(join(PROC_ROOT, String(pid), "environ"), "utf8"),
+  )
+  return text?.split(ENVIRONMENT_SEPARATOR) ?? []
 }
 
 /** Whether a working directory is `root` or lies beneath it. */
@@ -83,7 +154,7 @@ function liesIn(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(`${root}${sep}`)
 }
 
-/** Whether a process's directory or environment places it in `match`. */
+/** Whether a process's directory or environment places it in `match`; a process of this user it cannot read throws. */
 async function matches(
   pid: number,
   match: ProcessMatch,
@@ -110,14 +181,14 @@ async function macProcessesMatching(
   match: ProcessMatch,
   root: string | undefined,
   self: number,
-): Promise<number[]> {
+): Promise<ProcessScan> {
   if (match.variable !== undefined) {
     throw new Error(
       `macOS shows no process's environment, so the processes carrying ${match.variable.name} cannot be found`,
     )
   }
   if (root === undefined) {
-    return []
+    return { found: [], unread: [] }
   }
   if (!isPlainLsofPath(root)) {
     throw new Error(
@@ -125,17 +196,21 @@ async function macProcessesMatching(
     )
   }
   const directories = await workingDirectories()
-  return [...directories]
+  const found = [...directories]
     .filter(([pid, directory]) => pid !== self && liesIn(directory, root))
     .map(([pid]) => pid)
+  return { found, unread: [] }
 }
 
-/** Live pids, other than `self`, that `match` places in the unit. */
+/**
+ * Live pids, other than `self`, that `match` places in the unit, and the processes of this user it could not read,
+ * which neither stop the scan of the others nor count as outside the unit.
+ */
 async function processesMatching(
   match: ProcessMatch,
   root: string | undefined,
   self: number,
-): Promise<number[]> {
+): Promise<ProcessScan> {
   if (hostPlatform() === "macos") {
     return macProcessesMatching(match, root, self)
   }
@@ -143,8 +218,16 @@ async function processesMatching(
     .filter((entry) => ALL_DIGITS.test(entry))
     .map(Number)
     .filter((pid) => pid !== self)
-  const hits = await Promise.all(pids.map((pid) => matches(pid, match, root)))
-  return pids.filter((_, index) => hits[index])
+  const reads = await Promise.allSettled(pids.map((pid) => matches(pid, match, root)))
+  return {
+    found: pids.filter((_, index) => {
+      const read = reads[index]
+      return read?.status === "fulfilled" && read.value
+    }),
+    unread: reads
+      .filter((read): read is PromiseRejectedResult => read.status === "rejected")
+      .map((read) => errorMessage(read.reason)),
+  }
 }
 
 /** What one sweep scans for and reports to. */
@@ -175,10 +258,14 @@ function pause(milliseconds: number): Promise<void> {
  * One scan of the unit's processes and the kill of each one found, then a rescan after a pause, up to
  * {@link MAX_SWEEP_ROUNDS}. `killed` counts the signals delivered so far.
  */
-async function sweepRound(scan: SweepScan, round: number, killed: number): Promise<ReapResult> {
-  const survivors = await processesMatching(scan.match, scan.root, scan.self)
+async function sweepRound(
+  scan: SweepScan,
+  round: number,
+  killed: number,
+): Promise<ReapResult & Pick<ProcessScan, "unread">> {
+  const { found: survivors, unread } = await processesMatching(scan.match, scan.root, scan.self)
   if (survivors.length === 0 || round >= MAX_SWEEP_ROUNDS) {
-    return { killed, survivors }
+    return { killed, survivors, unread }
   }
   let delivered = killed
   for (const pid of survivors) {
@@ -206,13 +293,19 @@ async function reapProcesses(
 ): Promise<ReapResult> {
   try {
     const root = await matchRoot(match)
-    const result = await sweepRound({ match, root, self, log }, 0, 0)
-    if (result.survivors.length > 0) {
+    const { killed, survivors, unread } = await sweepRound({ match, root, self, log }, 0, 0)
+    if (survivors.length > 0) {
       log(
-        `process sweep of ${label} left ${result.survivors.length} process(es) alive: ${result.survivors.join(", ")}`,
+        `process sweep of ${label} left ${survivors.length} process(es) alive: ${survivors.join(", ")}`,
       )
     }
-    return result
+    const [first] = unread
+    if (first !== undefined) {
+      log(
+        `process sweep of ${label} could not finish: ${countOf(unread.length, "process")} of this user could not be read, first ${first}`,
+      )
+    }
+    return { killed, survivors }
   } catch (error) {
     log(`process sweep of ${label} could not finish: ${errorMessage(error)}`)
     return { killed: 0, survivors: [] }
@@ -227,12 +320,12 @@ function matchRoot(match: ProcessMatch): Promise<string | undefined> {
   return canonicalPath(match.directory)
 }
 
-/** Live pids, other than `self`, that `match` places in the unit, without signalling any of them. */
+/** Live pids, other than `self`, that `match` places in the unit and that could be read, without signalling any. */
 async function matchingProcesses(
   match: ProcessMatch,
   self: number = process.pid,
 ): Promise<number[]> {
-  return processesMatching(match, await matchRoot(match), self)
+  return [...(await processesMatching(match, await matchRoot(match), self)).found]
 }
 
 /** Kill every live process whose working directory is `directory` or lies beneath it. */

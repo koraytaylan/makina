@@ -9,7 +9,7 @@ import { gitOk } from "@makina/core/git.ts"
 import { planStatusError } from "@makina/core/statusDependencies.ts"
 import {
   roleVerification,
-  verificationBound,
+  UNBOUND_VERIFICATION_ERROR,
   verificationShellRestricted,
 } from "@makina/core/verification.ts"
 import {
@@ -121,7 +121,9 @@ test("repair and review architects execute shell and integration gates without s
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(ids).toHaveLength(2)
-  expect(ids.every((id) => !verificationBound(id))).toBe(true)
+  for (const id of ids) {
+    expect(() => roleVerification(id)).toThrow(UNBOUND_VERIFICATION_ERROR)
+  }
   const [architect, reviewer] = h.create.mock.calls.map(([input]) => input?.permissions)
   expect(architect).toEqual(architectRules())
   expect(reviewer).toEqual(reviewRules())

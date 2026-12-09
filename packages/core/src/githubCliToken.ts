@@ -7,7 +7,6 @@
  * way a gate's commands are.
  */
 import { asRefusal } from "./errorMessage.ts"
-import { PUBLIC_API_HOST, PUBLIC_HOST } from "./githubApi.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import {
   credentialProgramOptions,
@@ -20,18 +19,33 @@ import { holdsControlCharacter } from "./serviceToken.ts"
 /** The command line's program name. */
 const GH_PROGRAM = "gh"
 
-/** The host `gh` knows a GitHub by: github.com for its own API, else the host the API is served from. */
+/** The subdomain github.com and GitHub Enterprise Cloud serve their API from: `api.<host>`. */
+const API_SUBDOMAIN = "api."
+
+/**
+ * The GitHub host the API at `api` serves, which a login and a remote name, given as `host` (the
+ * API's host, with or without its port). An API served at the root of an `api.` host belongs to the
+ * host without it: github.com for `https://api.github.com`, `<subdomain>.ghe.com` for
+ * `https://api.<subdomain>.ghe.com`. An API served under a path belongs to its own host: a GitHub
+ * Enterprise Server serves it under `/api/v3`, whatever its name, `api.` included.
+ */
+function githubHost(api: URL, host: string): string {
+  const atRoot = api.pathname === "/" || api.pathname === ""
+  if (atRoot && host.startsWith(API_SUBDOMAIN)) {
+    return host.slice(API_SUBDOMAIN.length)
+  }
+  return host
+}
+
+/** The host `gh` knows a GitHub by: the GitHub host its API address serves. */
 function githubCliHost(apiUrl: string): string {
-  const host = URL.parse(apiUrl)?.hostname.toLowerCase()
-  if (host === undefined) {
+  const api = URL.parse(apiUrl)
+  if (api === null) {
     throw new Error(
       asRefusal(`github.api_url ${apiUrl} is not a URL, so gh cannot be asked for it`),
     )
   }
-  if (host === PUBLIC_API_HOST) {
-    return PUBLIC_HOST
-  }
-  return host
+  return githubHost(api, api.hostname.toLowerCase())
 }
 
 /**
@@ -78,4 +92,4 @@ async function githubCliToken(
   return token
 }
 
-export { githubCliToken }
+export { githubCliToken, githubHost }

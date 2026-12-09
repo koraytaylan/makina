@@ -1,9 +1,15 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { diagnosticsPath } from "@makina/core/diagnostics.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
-import { ORPHAN_LOOK_MS, RELAY_GRACE_MS, watchLifetime } from "../src/engineLifetime.ts"
+import {
+  type EngineLifetime,
+  type LifetimeOptions,
+  ORPHAN_LOOK_MS,
+  RELAY_GRACE_MS,
+  watchLifetime,
+} from "../src/engineLifetime.ts"
 
 /** The Claude Code process a fixture server serves. */
 const CLAUDE_PID = 4242
@@ -20,11 +26,27 @@ const WAIT = { attempts: 400, intervalMs: 2 }
 /** Looks a watch makes before a test reads what it did. */
 const SEVERAL_LOOKS = 5
 
-/** A watch over a process whose life the test sets, with each end and each look recorded. */
+/** Every watch a test started, stopped after it so a failed assertion leaves no look running. */
+const lifetimes: EngineLifetime[] = []
+
+afterEach(() => {
+  for (const lifetime of lifetimes.splice(0)) {
+    lifetime.stop()
+  }
+})
+
+/** Starts a watch and keeps it for the stop after the test. */
+function startedWatch(options: LifetimeOptions): EngineLifetime {
+  const lifetime = watchLifetime(options)
+  lifetimes.push(lifetime)
+  return lifetime
+}
+
+/** A watch of a listening server over a process whose life the test sets, with each end and each look recorded. */
 function watched(graceMs: number, isLive: () => boolean = () => true) {
   const ends: string[] = []
   const looks: number[] = []
-  const lifetime = watchLifetime({
+  const lifetime = startedWatch({
     claudePid: CLAUDE_PID,
     isLive: (pid) => {
       looks.push(pid)
@@ -34,6 +56,7 @@ function watched(graceMs: number, isLive: () => boolean = () => true) {
     lookMs: LOOK_MS,
     graceMs,
   })
+  lifetime.listening()
   return { ends, looks, lifetime }
 }
 
@@ -61,6 +84,29 @@ test("a server no relay returns to ends after the grace period, though its Claud
   const { ends, lifetime } = watched(GRACE_MS)
   expect(await pollUntil(() => ends.length > 0, WAIT)).toBe(true)
   expect(ends).toEqual([NO_RELAY])
+  lifetime.stop()
+})
+
+test("a server that does not listen yet never ends by the grace period, and still ends at once when its Claude Code process is gone", async () => {
+  const claude = { live: true }
+  const ends: string[] = []
+  const looks: number[] = []
+  const lifetime = startedWatch({
+    claudePid: CLAUDE_PID,
+    isLive: (pid) => {
+      looks.push(pid)
+      return claude.live
+    },
+    end: (reason) => ends.push(reason),
+    lookMs: LOOK_MS,
+    graceMs: GRACE_MS,
+  })
+  const since = Date.now()
+  expect(await pollUntil(() => Date.now() - since > GRACE_MS + GRACE_MS, WAIT)).toBe(true)
+  expect({ ends, looked: looks.length >= SEVERAL_LOOKS }).toEqual({ ends: [], looked: true })
+  claude.live = false
+  expect(await pollUntil(() => ends.length > 0, WAIT)).toBe(true)
+  expect(ends).toEqual(["its Claude Code process ended"])
   lifetime.stop()
 })
 
@@ -92,7 +138,7 @@ test("a stopped watch never ends the server, whatever its relays do afterwards",
 test("a look that cannot be made is recorded once and keeps the server until the grace period ends it", async () => {
   await withStateHome("el-", async () => {
     const ends: string[] = []
-    const lifetime = watchLifetime({
+    const lifetime = startedWatch({
       claudePid: CLAUDE_PID,
       isLive: () => {
         throw new Error("the process table is unreadable")
@@ -101,6 +147,7 @@ test("a look that cannot be made is recorded once and keeps the server until the
       lookMs: LOOK_MS,
       graceMs: GRACE_MS,
     })
+    lifetime.listening()
     expect(await pollUntil(() => ends.length > 0, WAIT)).toBe(true)
     lifetime.stop()
     expect(ends).toEqual([NO_RELAY])

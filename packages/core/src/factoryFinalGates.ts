@@ -1,10 +1,19 @@
 /** The final plan gates: the plan tier judged on the completed plan tree before the plan lands. */
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
+import { refusalOf } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
-import { revParse } from "./gitRepository.ts"
+import { shortOid } from "./git.ts"
+import { branchHead, revParse } from "./gitRepository.ts"
+import {
+  hostConfigurationRule,
+  hostConfigurationSince,
+  MAX_NAMED_PATHS,
+  singleMergeBase,
+} from "./hostConfigurationChanges.ts"
+import { HostConfigurationRefusedError } from "./hostConfigurationRefusedError.ts"
 import { finalSweepChecks } from "./planChecks.ts"
 import {
   type FailedSweep,
@@ -47,6 +56,36 @@ async function checkFinalPlanRecord(
 }
 
 /**
+ * Refuse a plan branch that brings a change of host configuration, before any gate runs on it or it is
+ * landed, delivered or pushed: whatever a role committed there never reached a person's judgement.
+ * @throws {HostConfigurationRefusedError} The refusal naming the plan branch, the paths and how a person
+ * takes them out; the run settles it as a stop.
+ */
+async function refuseHostConfiguration(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+): Promise<void> {
+  const base = await branchHead(deps.root, deps.config.baseBranch)
+  const paths = await hostConfigurationSince(integrationWorktree, base, "HEAD")
+  if (paths.length === 0) {
+    return
+  }
+  const mergeBase = shortOid(await singleMergeBase(integrationWorktree, base, "HEAD"))
+  let listing = ""
+  if (paths.length > MAX_NAMED_PATHS) {
+    listing = `; more paths are involved than are named, so list every path the plan branch changed with git diff --no-renames --name-only ${mergeBase} HEAD in the same checkout and take out each host configuration one among them`
+  }
+  const rule = hostConfigurationRule(paths)
+  throw new HostConfigurationRefusedError(
+    refusalOf(
+      `plan branch ${checkpoint.planBranch} changes ${rule}; no gate was run and nothing was landed or delivered, and the plan branch is preserved. To go on, take the change out of the plan branch (in ${integrationWorktree}: for each path, git checkout ${mergeBase} -- <path> when the base has it, git rm -- <path> when it does not; then git commit${listing}), make the change yourself on ${deps.config.baseBranch} if you want it, and run the plan again`,
+    ),
+    { rule, planBranch: checkpoint.planBranch },
+  )
+}
+
+/**
  * Judge the plan tier on the completed plan tree: the repo-wide gates and the plan's own checks
  * run on the plan checkout. No task's own checks run here: every task already passed them in its
  * own sweep before it landed on the plan branch. A gate whose own command fails is corrected in
@@ -60,6 +99,7 @@ async function runFinalGates(
   integrationWorktree: string,
 ): Promise<IntegrationOutcome> {
   await checkFinalPlanRecord(deps, checkpoint, integrationWorktree)
+  await refuseHostConfiguration(deps, checkpoint, integrationWorktree)
   const { gates, repeats } = finalSweepChecks(deps.plan, deps.config)
   if (gates.length === 0) {
     return landWithoutPlanTier(deps, integrationWorktree)

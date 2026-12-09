@@ -2,8 +2,11 @@
 import { loadFactoryConfig } from "./config.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { refuseUnsettledCheckouts } from "./leftCheckouts.ts"
+import { noop } from "./noop.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { repairAdmissionReport } from "./repairCard.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
@@ -22,7 +25,10 @@ import type { SessionApi } from "./sessions.ts"
 const ROLES = ["architect"] as const
 
 /**
- * Settle `run`'s settings, model and scope; the host then drives the repair's stages itself.
+ * Settle `run`'s settings, model and scope; the host then drives the repair's stages itself. A
+ * repair a person started first settles what each target plan's saved run left in its checkouts
+ * ({@link refuseUnsettledCheckouts}); one the host scopes (`run.scope`, the automatic repair of a
+ * failed run) was settled by its supervisor before it started.
  * @throws {Error} When the scope is refused (recorded durably), or the run was cancelled.
  */
 async function admitRepairRun(
@@ -68,6 +74,13 @@ async function admitRepairRun(
     }
     if (run.draft === undefined) {
       await refuseTargetsInReview(run.root, run.targets)
+      if (run.scope === undefined) {
+        await report("is settling what the plans' saved runs left")
+        await refuseUnsettledCheckouts(
+          { api: deps.api, [INVOKING_SESSION_ID_KEY]: parentId, log: noop, root: run.root },
+          run.targets,
+        )
+      }
     }
     await report("is reading the plans' toolchains")
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)

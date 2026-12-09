@@ -2,13 +2,14 @@
  * The pure half of the guard plugin, and the one spelling of what the guard and the engine share: where a role's
  * state lies, how a spawn names its role and what a role record holds. Claude Code refuses a hooks module, or any
  * import of one, outside its plugin's folder, so this module imports nothing and the engine imports it from here.
- * The state home is the one spelling the guard cannot share with the engine's core; a test holds the two together.
+ * The state home and the prefix of the mod's bridge tools are the two spellings the guard cannot share: the engine
+ * builds them from its core and its wire, which the guard may not import. A test holds each of the two together.
  */
 
 /** The name prefix of every agent type a role runs as: the mod's plugin name and the separator Claude Code joins it with. */
 const ROLE_AGENT_TYPE_PREFIX = "makina:"
 /** The bridge tools of the mod, which only the mod calls: the plugin's MCP prefix and the wire's tool stem. */
-const BRIDGE_TOOL_PREFIX = "mcp__plugin_makina_makina__host_"
+const MOD_BRIDGE_TOOL_PREFIX = "mcp__plugin_makina_makina__host_"
 /** The plugin whose bridge calls the guard clears: the guard's companion. */
 const MOD_PLUGIN_NAME = "makina"
 
@@ -68,18 +69,18 @@ function isRoleAgentType(type: string): boolean {
 
 /** Whether a tool name is one of the mod's bridge tools. */
 function isModBridgeTool(tool: string): boolean {
-  return tool.startsWith(BRIDGE_TOOL_PREFIX)
+  return tool.startsWith(MOD_BRIDGE_TOOL_PREFIX)
 }
 
 /**
- * The role state root under the environment's state home, or undefined when neither variable names one. An empty
- * `XDG_STATE_HOME` counts as unset, as the engine's own lookup counts it.
+ * The role state root under the environment's state home, or undefined when neither variable names one. An unset,
+ * empty or relative `XDG_STATE_HOME` gives way to the home's default, as the engine's own lookup counts it.
  */
 function guardStateRoot(
   xdgStateHome: string | undefined,
   home: string | undefined,
 ): string | undefined {
-  if (xdgStateHome) {
+  if (xdgStateHome?.startsWith("/")) {
     return `${xdgStateHome}/${STATE_HOME_DIRECTORY}/${ROLE_STATE_DIRECTORY}`
   }
   if (home) {

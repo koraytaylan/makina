@@ -94,22 +94,29 @@ test("the API version the settings name is the one a GitHub server is asked for"
   })
 })
 
-test("a GitHub whose API is served from the api subdomain of its own host reads the remote's repository", async () => {
+test("a remote on the host of a GitHub whose API is served from that host's api subdomain is accepted for a source and for delivery, and a remote on another host is refused for both", async () => {
   const root = await repositoryWithOrigin(`git@octocorp.ghe.example:${REPOSITORY}.git`)
-  const config = parsedLines(...github("https://api.octocorp.ghe.example"), ...GITHUB_SOURCE)
+  const config = parsedLines(
+    ...github("https://api.octocorp.ghe.example"),
+    ...GITHUB_SOURCE,
+    "[delivery]",
+    'kind = "pull_request"',
+    'forge = "github"',
+  )
   const source = await workSourceOf({ root, config, environment: ENVIRONMENT })
-  const item = { key: "7", title: "t", body: "", url: "u" }
-  expect(source?.reference(item)).toBe(`Closes ${REPOSITORY}#7`)
+  expect(source?.name).toBe("GitHub")
+  const delivery = await deliveryService({ root, config, environment: ENVIRONMENT })
+  expect(delivery.kind).toBe("github")
   const elsewhere = await repositoryWithOrigin(
     `git@api.octocorp.ghe.example.test:${REPOSITORY}.git`,
   )
-  const error = await rejectionOf(
-    workSourceOf({ root: elsewhere, config, environment: ENVIRONMENT }),
-    "a source over another host",
-  )
-  expect((error as Error).message).toBe(
-    "refused: the remote origin does not name a repository on the GitHub that github.api_url reaches, so factory.toml must set github.repository",
-  )
+  const inputs = { root: elsewhere, config, environment: ENVIRONMENT }
+  const refusal =
+    "refused: the remote origin is on api.octocorp.ghe.example.test, not on the GitHub that github.api_url (https://api.octocorp.ghe.example) reaches, so factory.toml must set github.repository"
+  const unread = await rejectionOf(workSourceOf(inputs), "a source over another host")
+  expect((unread as Error).message).toBe(refusal)
+  const undelivered = await rejectionOf(deliveryService(inputs), "a delivery over another host")
+  expect((undelivered as Error).message).toBe(refusal)
 })
 
 test("a GitLab a company hosts is delivered to at its own address once the forge is named", async () => {
@@ -201,5 +208,73 @@ test("a Jira site under a context path serves nothing to a request that leaves t
     })
     const error = await rejectionOf(source?.items() ?? Promise.resolve(), "a listing")
     expect((error as Error).message).toStartWith("Jira refused GET /rest/api/2/search with 404")
+  })
+})
+
+test("a source without a repository is refused over a github.com or gitlab.com remote when its API is a company's server, and asks it nothing", async () => {
+  await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (fake) => {
+    const root = await repositoryWithOrigin("git@github.com:acme/widgets.git")
+    const config = parsedLines(
+      ...github(fake.url),
+      "[source]",
+      'kind = "github"',
+      'approve = "manual"',
+    )
+    const error = await rejectionOf(
+      workSourceOf({ root, config, environment: ENVIRONMENT, limits: FAST_LIMITS }),
+      "source",
+    )
+    expect((error as Error).message).toBe(
+      `refused: the remote origin is on github.com, not on the GitHub that github.api_url (${fake.url}) reaches, so factory.toml must set github.repository`,
+    )
+    expect(fake.requests).toEqual([])
+  })
+  await withFakeGitlab({ project: "group/name", token: TOKEN }, async (fake) => {
+    const root = await repositoryWithOrigin("https://gitlab.com/group/name.git")
+    const config = parsedLines(
+      "[gitlab]",
+      `token_env = "${TOKEN_VARIABLE}"`,
+      `api_url = "${fake.url}"`,
+      "[source]",
+      'kind = "gitlab"',
+      'approve = "manual"',
+    )
+    const error = await rejectionOf(
+      workSourceOf({ root, config, environment: ENVIRONMENT, limits: FAKE_GITLAB_LIMITS }),
+      "source",
+    )
+    expect((error as Error).message).toBe(
+      `refused: the remote origin is on gitlab.com, not on the GitLab that gitlab.api_url (${fake.url}) reaches, so factory.toml must set gitlab.project`,
+    )
+    expect(fake.requests).toEqual([])
+  })
+})
+
+test("a delivery without a repository is refused over a github.com or gitlab.com remote when its API is a company's server, and asks it nothing", async () => {
+  const delivery = ["[delivery]", 'kind = "pull_request"']
+  await withFakeGithub({ repository: REPOSITORY, token: TOKEN }, async (fake) => {
+    const root = await repositoryWithOrigin(`git@github.com:${REPOSITORY}.git`)
+    const config = parsedLines(...github(fake.url), ...delivery)
+    const error = await rejectionOf(
+      deliveryService({ root, config, environment: ENVIRONMENT, limits: FAST_LIMITS }),
+      "delivery",
+    )
+    expect((error as Error).message).toBe(
+      `refused: the remote origin is on github.com, not on the GitHub that github.api_url (${fake.url}) reaches, so factory.toml must set github.repository`,
+    )
+    expect(fake.requests).toEqual([])
+  })
+  await withFakeGitlab({ project: "group/name", token: TOKEN }, async (fake) => {
+    const root = await repositoryWithOrigin("https://gitlab.com/group/name.git")
+    const gitlab = ["[gitlab]", `token_env = "${TOKEN_VARIABLE}"`, `api_url = "${fake.url}"`]
+    const config = parsedLines(...gitlab, ...delivery)
+    const error = await rejectionOf(
+      deliveryService({ root, config, environment: ENVIRONMENT, limits: FAKE_GITLAB_LIMITS }),
+      "delivery",
+    )
+    expect((error as Error).message).toBe(
+      `refused: the remote origin is on gitlab.com, not on the GitLab that gitlab.api_url (${fake.url}) reaches, so factory.toml must set gitlab.project`,
+    )
+    expect(fake.requests).toEqual([])
   })
 })

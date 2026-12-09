@@ -224,11 +224,4 @@ async function applyRequest(
   }
 }
 
-export {
-  applyRequest,
-  COMMAND_RUNS_REGISTRY_NAME,
-  MAX_DROP_REASON_CHARACTERS,
-  MOD_HANDLER,
-  redrawRunViews,
-  whileCommandRuns,
-}
+export { applyRequest, MOD_HANDLER, redrawRunViews, whileCommandRuns }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, stat, writeFile } from "node:fs/promises"
+import { mkdir, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
@@ -7,13 +7,13 @@ import {
   clearFactoryActivity,
   estimateRemainingMs,
   type FactoryActivity,
-  formatClock,
   formatDuration,
   formatRemaining,
   readFactoryActivity,
   writeFactoryActivity,
 } from "../src/progress.ts"
 import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
 
 const SLUG = "0001-progress"
 /** Where the host keeps the activity snapshot, as the TUI reads it. */
@@ -104,13 +104,6 @@ test("durations render seconds, then minutes and seconds, then hours and minutes
   expect(formatDuration(LONG_DURATION_MS)).toBe("1h 1m")
 })
 
-test("a clock label is zero-padded and rounds down, so it keeps its width as it ticks", () => {
-  expect(formatClock(SUB_MINUTE_MS)).toBe("42s")
-  expect(formatClock(MINUTES_DURATION_MS)).toBe("2m 05s")
-  expect(formatClock(LONG_DURATION_MS)).toBe("1h 01m")
-  expect(formatClock(-1)).toBe("0s")
-})
-
 test("completed work reports no remaining time", () => {
   expect(estimateRemainingMs(activity({ completed: 70 }))).toBe(0)
   expect(formatRemaining(activity({ completed: 70 }))).toBe("~0s remaining")
@@ -165,6 +158,39 @@ test.each([
   await writeFile(activityPath(root), raw)
   expect(await readFactoryActivity(root, SLUG)).toEqual(expected)
 })
+
+/** One byte more than an activity snapshot may hold. */
+const OVERSIZED_ACTIVITY_BYTES = 65_537
+
+test.each([
+  ["a directory", (path: string) => mkdir(path)],
+  [
+    "a symbolic link to a valid snapshot",
+    async (path: string) => {
+      const target = `${path}.target`
+      await writeFile(target, JSON.stringify(activity()))
+      await symlink(target, path)
+    },
+  ],
+  [
+    "a FIFO",
+    (path: string) => {
+      Bun.spawnSync(["mkfifo", path])
+      return Promise.resolve()
+    },
+  ],
+  ["an oversized file", (path: string) => writeFile(path, " ".repeat(OVERSIZED_ACTIVITY_BYTES))],
+])(
+  "an activity snapshot that is %s rejects the read promptly instead of reading as absent",
+  async (_case, make) => {
+    const root = await scratch()
+    await mkdir(slugDir(root, SLUG), { recursive: true })
+    await make(activityPath(root))
+    await expect(within(readFactoryActivity(root, SLUG), "the activity read")).rejects.toThrow(
+      activityPath(root),
+    )
+  },
+)
 
 test("writing activity creates a private run directory and activity file", async () => {
   const root = await scratch()

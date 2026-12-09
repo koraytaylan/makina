@@ -171,7 +171,7 @@ async function planningRecordBases(root: string): Promise<PlanningRecordBase[]> 
   const repository = await repositoryIdentity(root)
   const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
   const home = planningHome()
-  const realHome = await realpath(home).catch(() => resolve(home))
+  const realHome = await unlessMissing(realpath(home), resolve(home))
   const bases = new Map<string, string | undefined>([[planningDirectory(repository), repository]])
   const remember = (base: string, identity: string | undefined): void => {
     if (!bases.has(base)) {

@@ -38,7 +38,7 @@ describe("verdict parsing", () => {
     expect(verdict?.findings[0].title).toContain("{ braces }")
   })
 
-  test("missing severity defaults to undefined, findings non-array to empty", () => {
+  test("a verdict with no findings key holds no finding", () => {
     expect(parseVerdict('{"verdict": "ACCEPT"}')?.findings).toEqual([])
   })
 

@@ -18,7 +18,10 @@ import {
   type CheckoutOnlyShellScope,
   type ConfinedShellScope,
   type Confinement,
+  gitConfigurationFiles,
   NO_WRITABLE_SCOPE,
+  sharedGitPathsHeld,
+  sparsePatternsHeld,
 } from "./roleConfinementScope.ts"
 import { ENVIRONMENT_LOADER, environmentFileRedirection } from "./roleShellEnvironment.ts"
 import { type SeatbeltView, type SeatbeltWriteRule, seatbeltProfile } from "./seatbeltProfile.ts"
@@ -55,7 +58,7 @@ const PROBE_VIEW: SeatbeltView = {
   masks: ["/private/var/empty"],
 }
 
-/** The write rules of a role's own trees, as roleTreeBinds orders them for bubblewrap. */
+/** The write rules of a role's own trees, in the order bubblewrap mounts them (roleSandboxBubblewrap.ts). */
 function roleTreeWrites(confinement: Confinement): SeatbeltWriteRule[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
   const rules: SeatbeltWriteRule[] = [{ path: checkout, writable: true }]
@@ -86,7 +89,10 @@ function scopeWrites(scope: ConfinedShellScope): SeatbeltWriteRule[] {
  * The profile of a role's shell whose inputs are canonical. A mask that holds the checkout or its Git directory
  * is a hidden root, so the role's own trees stay reachable inside it; every other mask is denied last, so it
  * hides its path even inside a writable tree. `home`'s keychains are masked on every view. A plain view
- * passes no hidden root: it reads everything but the masks and writes only its own trees and scope.
+ * passes no hidden root: it reads everything but the masks and writes only its own trees and scope. The
+ * files that decide the checkout's Git configuration (gitConfigurationFiles), and what else of the shared
+ * Git directory a main working tree's role does not write (sharedGitPathsHeld), are read-only after every
+ * rule that could allow them, whether they exist or not.
  */
 function roleSeatbeltProfile(
   confinement: Confinement,
@@ -103,10 +109,15 @@ function roleSeatbeltProfile(
   const readable = (scope.readable ?? []).filter(
     (path) => !holding.some((mask) => inPathTree(path, mask)),
   )
+  const held = [
+    ...gitConfigurationFiles(confinement),
+    ...sharedGitPathsHeld(confinement),
+    ...sparsePatternsHeld(confinement),
+  ].map((path) => ({ path, writable: false }))
   return seatbeltProfile({
     hidden: [...scope.hidden, ...holding],
     exposed: [...new Set([commonDirectory, ...writes.map((rule) => rule.path), ...readable])],
-    writes,
+    writes: [...writes, ...held],
     masks: [...masks.filter((mask) => !holdsRoleTree(mask)), join(home, ...KEYCHAINS)],
   })
 }
@@ -182,7 +193,8 @@ function seatbeltCheckoutOnlyCommand(
  * `command` rewritten to run under Seatbelt with everything read-only but the role's checkout, the Git
  * directories bubblewrap leaves writable and the `scope`'s writable trees, and with the protected-state
  * `masks` unreadable. The shell cannot signal or inspect a process outside its sandbox, reach the keychain
- * or the pasteboard, open an application or drive a terminal (seatbeltProfile.ts).
+ * or the pasteboard, have the preferences daemon read or write a file its view does not, open an application
+ * or drive a terminal (seatbeltProfile.ts).
  * @throws {Error} When a path cannot be resolved or named in a profile; the command is then not built.
  */
 function seatbeltConfinedCommand(

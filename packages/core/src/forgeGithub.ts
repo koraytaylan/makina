@@ -32,20 +32,22 @@ function pullState(state: unknown, subject: string): "open" | "closed" {
 function pullRequestBase(value: unknown, subject: string) {
   const record = replyRecord(value, subject, "a pull request")
   const head = replyRecord(record.head, subject, "a head commit")
+  const base = replyRecord(record.base, subject, "a base branch")
   const state = pullState(record.state, subject)
   return {
     record,
     number: replyInteger(record, "number", subject, "a number"),
     url: replyString(record, HTML_URL_KEY, subject, "a web URL"),
     head: replyString(head, "sha", subject, "a head commit"),
+    target: replyString(base, "ref", subject, "a base branch"),
     state,
   }
 }
 
 /** A pull request as the listing gives it, which says nothing of its merge. */
 function listedPullRequest(value: unknown, subject: string): ChangeRequest {
-  const { number, url, head, state } = pullRequestBase(value, subject)
-  return { number, url, head, state }
+  const { number, url, head, target, state } = pullRequestBase(value, subject)
+  return { number, url, head, target, state }
 }
 
 /**
@@ -55,7 +57,7 @@ function listedPullRequest(value: unknown, subject: string): ChangeRequest {
  * request, so github.com names none and nothing may depend on it.
  */
 function pullRequest(value: unknown, subject: string): ChangeRequest {
-  const { record, number, url, head, state } = pullRequestBase(value, subject)
+  const { record, number, url, head, target, state } = pullRequestBase(value, subject)
   if (typeof record.merged !== "boolean") {
     throw malformedReply(subject, "a merged flag")
   }
@@ -67,7 +69,13 @@ function pullRequest(value: unknown, subject: string): ChangeRequest {
     throw malformedReply(subject, "a mergeable flag")
   }
   const mergeCommit = optionalReplyString(record, MERGE_COMMIT_SHA_KEY, subject, "a merge commit")
-  let request: ChangeRequest = { number, url, head, state: requestState(state, record.merged) }
+  let request: ChangeRequest = {
+    number,
+    url,
+    head,
+    target,
+    state: requestState(state, record.merged),
+  }
   if (record.merged && mergeCommit !== undefined) {
     request = { ...request, merged: mergeCommit }
   }

@@ -2,13 +2,17 @@
  * The doctor's findings about role sandboxes and hosts: which host programs are on `PATH`, what makina installed for
  * each and from where, and whether any host can run makina at all.
  */
+import { join } from "node:path"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import type { HostPlatform } from "@makina/core/hostPlatform.ts"
+import { mapSequentially } from "@makina/core/sequential.ts"
+import { entryPath } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
-import { ownPluginDirs } from "./installedHosts.ts"
+import { type OwnPluginDir, ownPluginDirs } from "./installedHosts.ts"
 import { installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
-import type { SnapshotPaths } from "./snapshotStore.ts"
+import { COMPLETE_MARKER, type SnapshotPaths } from "./snapshotStore.ts"
 
 /** One finding: `ok`, `note` (worth knowing, blocks nothing) or `fix` (blocks a run), and what it says. */
 interface DoctorLine {
@@ -66,12 +70,20 @@ function programWhere(program: string, path: string | undefined): string {
 }
 
 /** What makina installed for Claude Code: its folders in the settings, or why they could not be read. */
-async function claudeInstall(paths: SnapshotPaths): Promise<string[] | string> {
+async function claudeInstall(paths: SnapshotPaths): Promise<OwnPluginDir[] | string> {
   try {
     return await ownPluginDirs(paths)
   } catch (error) {
     return errorMessage(error)
   }
+}
+
+/** Whether makina's own plugin folder entry is there to load: a snapshot's carries its marker, any other exists. */
+function loadable({ entry, snapshot }: OwnPluginDir): Promise<boolean> {
+  if (snapshot !== undefined) {
+    return pathPresent(join(snapshot, COMPLETE_MARKER))
+  }
+  return pathPresent(entryPath(entry) ?? entry)
 }
 
 /** Claude Code's finding: it runs makina when its program is on `PATH`, makina is listed and roles can be sandboxed. */
@@ -95,7 +107,18 @@ async function claudeFinding(
       },
     }
   }
-  const from = `loads makina from ${installed.join(", ")}, named in ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings}`
+  const present = await mapSequentially(installed, loadable)
+  const gone = installed.filter((_, index) => !present[index]).map(({ entry }) => entry)
+  if (gone.length > 0) {
+    return {
+      runs: false,
+      line: {
+        mark: "fix",
+        text: `Claude Code (${where}): ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings} names makina folders that no longer exist (${gone.join(", ")}); run makina install claude.`,
+      },
+    }
+  }
+  const from = `loads makina from ${installed.map(({ entry }) => entry).join(", ")}, named in ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings}`
   if (program === undefined) {
     return {
       runs: false,
@@ -117,7 +140,10 @@ async function claudeFinding(
   return { runs: true, line: { mark: "ok", text: `Claude Code (${where}) ${from}.` } }
 }
 
-/** OpenCode's finding: it runs makina when its program is on `PATH` and makina's entries are installed. */
+/**
+ * OpenCode's finding: it runs makina when its program is on `PATH` and makina's entries are installed, snapshot entries
+ * through a pointer that names a complete snapshot.
+ */
 async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promise<HostFinding> {
   const program = await find("opencode")
   const where = programWhere("opencode", program)
@@ -133,7 +159,16 @@ async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promi
   }
   let from = `the checkout the live entries in ${paths.entryDir} name`
   if (kind === "snapshot") {
-    const [snapshot = "a snapshot that no longer exists"] = await pointedSnapshots(paths)
+    const [snapshot] = await pointedSnapshots(paths)
+    if (snapshot === undefined || !(await pathPresent(join(snapshot, COMPLETE_MARKER)))) {
+      return {
+        runs: false,
+        line: {
+          mark: "fix",
+          text: `OpenCode (${where}): the entries in ${paths.entryDir} name no makina snapshot that exists; run makina install opencode.`,
+        },
+      }
+    }
     from = `${snapshot}, through the entries in ${paths.entryDir}`
   }
   if (program === undefined) {

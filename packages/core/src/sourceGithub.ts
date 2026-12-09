@@ -3,7 +3,13 @@
  * sub-issues as its parts.
  */
 import { STATE_REASON_KEY } from "./externalKeys.ts"
-import { type GithubApi, type GithubConnection, githubApi, githubKeyNumber } from "./githubApi.ts"
+import {
+  type GithubApi,
+  type GithubConnection,
+  githubApi,
+  githubKeyNumber,
+  truncatedListing,
+} from "./githubApi.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { mapSequentially } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
@@ -22,6 +28,8 @@ const LISTING = "the open issues the source's filter selects"
  * the labels and the assignee; every condition is checked again on each issue it returns. An issue
  * with sub-issues is read with them, one listing after another, and a selected issue that is a
  * sub-issue of another selected one is that one's part, not an item.
+ * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a milestone
+ * or a title, which are matched only on the issues returned: the selected ones may all lie past it.
  */
 async function selectedIssues(
   api: GithubApi,
@@ -37,7 +45,10 @@ async function selectedIssues(
   if (filter.assignee !== undefined) {
     query.assignee = filter.assignee
   }
-  const { items } = await api.list("/issues", query, LISTING, signal)
+  const { items, truncated } = await api.list("/issues", query, LISTING, signal)
+  if (truncated && (filter.milestone !== undefined || filter.title !== undefined)) {
+    throw truncatedListing(LISTING)
+  }
   const selected = items.flatMap((value) => {
     const issue = repliedIssue(value, LISTING)
     if (issue === undefined || !issueSelected(filter, issue.facts)) {
@@ -75,7 +86,6 @@ function githubSource(
         await api.send("PATCH", `/issues/${number}`, closed, signal)
       }
     },
-    reference: (item) => `Closes ${api.repository}#${githubKeyNumber(item.key, ISSUE_NOUN)}`,
   }
 }
 

@@ -4,9 +4,11 @@ import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { configuredBaseBranch, loadFactoryConfig, writeFactoryConfigText } from "../src/config.ts"
+import { GIT_COMMITTER_NAME_KEY } from "../src/externalKeys.ts"
 import { git, gitOk } from "../src/git.ts"
 import { currentBranch, revParse } from "../src/gitRepository.ts"
 import { expandInitializationPath, initializeMakina } from "../src/init.ts"
+import { withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
 
@@ -248,18 +250,17 @@ test("a rejected scaffold commit leaves nothing behind, so a rerun commits the s
   await initTestRepository(root, "develop")
   await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
   const head = await revParse(root, "HEAD")
-  const hooks = join(root, ".hooks")
-  await mkdir(hooks)
-  await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-  await gitOk(root, ["config", "core.hooksPath", hooks])
   await writeFile(join(root, "staged.txt"), "staged")
   await gitOk(root, ["add", "staged.txt"])
-  await expect(initializeMakina(root, "", "code-mode")).rejects.toThrow()
+  // Git refuses a commit whose committer has no name.
+  const nameless = withEnv({ [GIT_COMMITTER_NAME_KEY]: "" }, () =>
+    initializeMakina(root, "", "code-mode"),
+  )
+  await expect(nameless).rejects.toThrow()
   expect(await revParse(root, "HEAD")).toBe(head)
   await expect(lstat(join(root, "docs/plans/README.md"))).rejects.toThrow()
   await expect(lstat(join(root, ".makina/.gitignore"))).rejects.toThrow()
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
-  await gitOk(root, ["config", "--unset", "core.hooksPath"])
   const { report } = await initializeMakina(root, "", "code-mode")
   expect(report).toContain(
     'committed docs/plans/README.md and .makina/.gitignore on develop as "chore(makina): initialize plan scaffold"',

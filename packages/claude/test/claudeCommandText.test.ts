@@ -64,18 +64,25 @@ test("the shared kill-switch and settings command names keep the spelling both h
 
 test(`the stop-plan description says it needs no confirmation and names the /${STOP_COMMAND_NAME} dialog or ${CONFIRM_FLAG} of the second host`, () => {
   expect(CLAUDE_STOP_PLAN_DESCRIPTION).toBe(
-    `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`,
+    `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every live Makina run, plan approval, auto mode and watch in this checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`,
   )
   expect(CONFIRM_FLAG).toBe("--yes")
 })
 
 test(`the stop-plan description and the /${STOP_COMMAND_NAME} catalog entry state one scope, as rendered`, () => {
   expect(STOP_PLAN_DESCRIPTION).toBe(
-    "Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every live Makina run and plan approval in this checkout, confirmed",
+    "Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every live Makina run, plan approval, auto mode and watch in this checkout, confirmed",
   )
   const stop = CLAUDE_COMMAND_CATALOG.find((entry) => entry.name === STOP_COMMAND_NAME)
   expect(stop?.description).toBe(
-    "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
+    "Stop every live Makina run, plan approval, auto mode and watch in this checkout, and abort this session's turn.",
+  )
+})
+
+test("the init hint says that --setup, a whole setup, needs both --source and --delivery", () => {
+  const init = CLAUDE_COMMAND_CATALOG.find((entry) => entry.name === INIT_COMMAND_TEXT.name)
+  expect(init?.argumentHint).toBe(
+    "[folder] [--source plans|github|gitlab|azure|jira ...] [--delivery local|pull_request ...] [--setup, which needs --source and --delivery]",
   )
 })
 

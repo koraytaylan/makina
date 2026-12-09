@@ -12,6 +12,7 @@ import type { PlanBrief } from "@makina/core/planningTypes.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { neutralView } from "./neutralSession.ts"
 import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
@@ -166,7 +167,7 @@ test(
     api.holdDiscovery = () => hold.promise
     await writeFile(join(root, "README.md"), "# Uncommitted user edit\n")
     const pending = planner.execute("main", { action: "discover", objective: "math" }, signal())
-    await started.promise
+    await within(started.promise, "the discovery's start", STEP_WAIT_MS)
     const directory = api.discoveryDirectory ?? root
     expect(directory).not.toBe(root)
     expect(await readFile(join(directory, "README.md"), "utf8")).toBe("# Fixture\n")

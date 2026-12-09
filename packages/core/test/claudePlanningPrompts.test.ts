@@ -99,3 +99,14 @@ test("planning tells authors and reviewers that a task-scoped check judges its o
     "any task-scoped check the plan expects to fail after its own task lands",
   )
 })
+
+test("the plan owner is told that every readiness issue validate_plan reports is a refusal approval applies", () => {
+  const author = planAuthorPrompt(PROMPT_RECORD, PROMPT_BRIEF, "", {
+    toolCalling: "direct",
+    gates: [],
+  })
+  expect(author).toContain(
+    "Validate your complete plan with validate_plan and fix its structural issues and every readiness issue it reports, each a refusal approval applies, via the appropriate owner before reporting COMPLETE.",
+  )
+  expect(author).not.toContain("baseline-source gaps")
+})

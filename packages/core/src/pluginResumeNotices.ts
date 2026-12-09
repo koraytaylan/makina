@@ -1,5 +1,5 @@
 /** The notices and advice an auto-resume that did not start gives the invoking conversation. */
-import { loadCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint, runLockPath } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { PRODUCT_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -16,15 +16,27 @@ import type { SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**
- * Keep a marker whose run lock never released and tell the invoking
- * conversation, since the log is silent. The checkpoint may still be the
+ * A resume its run lock deferred through the whole bounded wait: `held` by a run that is or may be
+ * live, with the holder as the lock's refusal names it, or `unreadable`, with why its read failed.
+ */
+interface DeferredResume {
+  kind: "held" | "unreadable"
+  message: string
+}
+
+/**
+ * Keep a marker whose run lock never released, or could not be read, and tell
+ * the invoking conversation, since the log is silent. The checkpoint may still be the
  * predecessor's running one, so it names the conversation only when it records
  * one; an ownerless checkpoint leaves no notice. An unreadable checkpoint is
  * logged with its cause, and the marker is kept either way.
  */
-async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
+async function noticeResumeHeld(input: ResumeInput, deferred: DeferredResume): Promise<void> {
   const { log, root, slug } = input
-  const cause = `deferred because the run lock is still held (${message})`
+  let cause = `deferred because the run lock is still held (${deferred.message})`
+  if (deferred.kind === "unreadable") {
+    cause = `deferred because the run lock could not be read (${deferred.message})`
+  }
   let saved: Checkpoint | undefined
   try {
     saved = await loadCheckpoint(root, slug)
@@ -39,11 +51,11 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
     return
   }
   const checkpoint = await reportingCheckpoint(input, saved as ResumableCheckpoint)
-  await noticeResumeNotStarted(
-    { ...input, checkpoint },
-    cause,
-    heldResumeAdvice(input.toolCalling, checkpoint.planDir),
-  )
+  let advice = heldResumeAdvice(input.toolCalling, checkpoint.planDir)
+  if (deferred.kind === "unreadable") {
+    advice = unreadableLockAdvice(input.toolCalling, checkpoint.planDir, runLockPath(root, slug))
+  }
+  await noticeResumeNotStarted({ ...input, checkpoint }, cause, advice)
 }
 
 /**
@@ -54,6 +66,14 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
  */
 function heldResumeAdvice(toolCalling: ToolCalling, planDir: string): string {
   return `The saved run and its automatic resume are preserved; the next host reload retries it, or once the lock is released you can resume it manually with ${implementInvocation(toolCalling, planDir)}.`
+}
+
+/**
+ * Advice for a resume deferred by a run lock that cannot be read: the marker survives, but neither
+ * the next reload nor a manual start gets past such a lock, so the lock to repair or remove is named.
+ */
+function unreadableLockAdvice(toolCalling: ToolCalling, planDir: string, lockPath: string): string {
+  return `The saved run and its automatic resume are preserved, but no start of the plan gets past a lock that cannot be read: if no run is active, repair or remove ${lockPath}; the next host reload then retries the resume, or you can resume it manually with ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /** Advice for a refused resume whose marker is kept: the next load retries it, or the user can start it now. */
@@ -102,10 +122,12 @@ async function noticeResumeNotStarted(
     .catch((error) => log(`makina auto-resume notice failed: ${errorMessage(error)}`))
 }
 
+export type { DeferredResume }
 export {
   clearedResumeAdvice,
   heldResumeAdvice,
   noticeResumeHeld,
   noticeResumeNotStarted,
   retainedResumeAdvice,
+  unreadableLockAdvice,
 }

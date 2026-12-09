@@ -38,6 +38,7 @@ import {
   MAX_LISTED_ROLE_AGENTS,
   MAX_ROLE_REASON_CHARACTERS,
   type RoleAnswer,
+  SESSION_STOPPED_DENIAL,
 } from "./roleWireAnswers.ts"
 
 /** The statuses of an agent that holds one of the host's concurrent slots. */
@@ -52,6 +53,25 @@ const ROLE_DENY_MESSAGE =
   "This agent is a Makina role, driven by the engine; only the mod reaches it."
 /** The refusal of such a call when the check itself failed, so it fails closed. */
 const ROLE_CHECK_FAILED_MESSAGE = "Makina could not check this call's target, so it was refused."
+
+/**
+ * The host's whole sentence for a session a person stopped: it starts no agent and resumes none until someone sends
+ * input. A spawn is denied with it alone and a send with it after the host's own words, so it is looked for in the
+ * text; another sentence of the host shares its first words, so nothing shorter is.
+ */
+const SESSION_STOPPED_SENTENCE = "the session was stopped and nobody has sent input since"
+
+/**
+ * The answer of a request the host denied. Its kind is judged here alone, on the host's whole text, since the
+ * reason an answer carries keeps only the two ends of a long one.
+ */
+function deniedAnswer(text: string): RoleAnswer {
+  const reason = excerpt(text, MAX_ROLE_REASON_CHARACTERS)
+  if (text.includes(SESSION_STOPPED_SENTENCE)) {
+    return { outcome: "denied", reason, kind: SESSION_STOPPED_DENIAL }
+  }
+  return { outcome: "denied", reason }
+}
 
 /** The answer of a request that failed before or without its effect. */
 function failedAnswer(error: unknown): RoleAnswer {
@@ -96,7 +116,7 @@ async function spawnRole(
       subagentType: request.type,
     })
     if (spawned.deny !== undefined) {
-      return { outcome: "denied", reason: excerpt(spawned.deny, MAX_ROLE_REASON_CHARACTERS) }
+      return deniedAnswer(spawned.deny)
     }
     if (spawned.agentId === undefined) {
       return { outcome: "failed", reason: `the host started no agent of type ${request.type}` }
@@ -129,7 +149,7 @@ async function sendToRole($: ModHookContext, request: RoleSendRequest): Promise<
       return { outcome: "delivered" }
     }
     memory.admissions.delete(request.agentId)
-    return { outcome: "denied", reason: excerpt(sent.reason, MAX_ROLE_REASON_CHARACTERS) }
+    return deniedAnswer(sent.reason)
   } catch (error) {
     memory.admissions.delete(request.agentId)
     return failedAnswer(error)

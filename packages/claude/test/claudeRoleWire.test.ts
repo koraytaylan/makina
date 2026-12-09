@@ -146,6 +146,24 @@ test("a mod's answer is read with its handler left aside, and any other shape is
   expect(refused.map(parseRoleAnswer).filter((answer) => answer !== undefined)).toEqual([])
 })
 
+test("a denied answer states the session's stop as its kind or states none, which an older mod's answer does, and any other kind is no answer", () => {
+  const reason = "the session was stopped and nobody has sent input since"
+  expect(parseRoleAnswer({ outcome: "denied", reason })).toEqual({ outcome: "denied", reason })
+  expect(parseRoleAnswer({ outcome: "denied", reason, kind: "session-stopped" })).toEqual({
+    outcome: "denied",
+    reason,
+    kind: "session-stopped",
+  })
+  const refused = [
+    { outcome: "denied", reason, kind: "other" },
+    { outcome: "denied", reason, kind: null },
+    { outcome: "denied", kind: "session-stopped" },
+    { outcome: "denied", reason, kind: "session-stopped", extra: 1 },
+    { outcome: "failed", reason, kind: "session-stopped" },
+  ]
+  expect(refused.map(parseRoleAnswer).filter((answer) => answer !== undefined)).toEqual([])
+})
+
 test("a role event is held to its bounds: a part within its total, a turn end in the host's words", () => {
   expect(isRoleWireEvent(part({}))).toBe(true)
   expect(isRoleWireEvent(END)).toBe(true)

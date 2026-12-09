@@ -10,6 +10,7 @@ import {
   NEW_PATH_KEY,
   SOURCE_PROJECT_ID_KEY,
   SQUASH_COMMIT_SHA_KEY,
+  TARGET_BRANCH_KEY,
   WEB_URL_KEY,
 } from "../src/externalKeys.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
@@ -64,6 +65,8 @@ test("a merge request reply missing or mistyping a field fails naming the reques
       [{ ...valid, state: "reopened" }, read],
       [{ ...valid, sha: null }, read],
       [{ ...valid, sha: "HEAD" }, read],
+      [{ ...valid, [TARGET_BRANCH_KEY]: undefined }, read],
+      [{ ...valid, [TARGET_BRANCH_KEY]: "" }, read],
       [{ ...valid, [HAS_CONFLICTS_KEY]: "no" }, read],
       [{ ...valid, [DETAILED_MERGE_STATUS_KEY]: 3 }, read],
       [{ ...valid, state: "merged", [MERGE_COMMIT_SHA_KEY]: 7 }, read],
@@ -78,6 +81,8 @@ test("a merge request reply missing or mistyping a field fails naming the reques
         "without a known state",
         "without a head commit",
         "without a head commit",
+        "without a target branch",
+        "without a target branch",
         "without a conflict flag",
         "with a detailed merge status that is not text",
         "with a merge commit that is not a commit id",

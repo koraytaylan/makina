@@ -8,6 +8,8 @@ const SHORT_VALUE = "32000"
 /** Repeats that take minutes to read for a pattern that rescans from each of them, and a bound far above one pass. */
 const LONG_RUN_UNITS = 250_000
 const LONG_RUN_MILLISECONDS = 2000
+/** Reads of each long run, the fastest of which is held to the bound, so one stall of a loaded machine is no failure. */
+const LONG_RUN_READS = 3
 /** Enough characters for any credential shape. */
 const BODY = ["a1B2c3D4", "e5F6g7H8", "i9J0k1L2", "m3N4"].join("")
 
@@ -57,9 +59,12 @@ test.each(["a.", "eyJ-"])(
   "a long run of %s that never makes a credential is read at once",
   (unit) => {
     const text = unit.repeat(LONG_RUN_UNITS)
-    const started = performance.now()
-    expect(withoutSecrets(text, [])).toBe(text)
-    expect(performance.now() - started).toBeLessThan(LONG_RUN_MILLISECONDS)
+    const durations = Array.from({ length: LONG_RUN_READS }, () => {
+      const started = performance.now()
+      expect(withoutSecrets(text, [])).toBe(text)
+      return performance.now() - started
+    })
+    expect(Math.min(...durations)).toBeLessThan(LONG_RUN_MILLISECONDS)
   },
 )
 

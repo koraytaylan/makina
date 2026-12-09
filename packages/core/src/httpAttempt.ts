@@ -7,6 +7,7 @@ import {
   MS_PER_SECOND,
   parsedBody,
   primaryLimitSpent,
+  quotedSecrets,
   readBoundedBody,
   serviceMessage,
   serviceWaitMs,
@@ -23,6 +24,8 @@ const FIRST_REDIRECT_STATUS = 300
 const FIRST_CLIENT_ERROR_STATUS = 400
 /** Forbidden: GitHub's answer when its primary rate limit is spent, among others. */
 const FORBIDDEN_STATUS = 403
+/** Not found: a lookup's answer for what the service does not know, which an adapter may read as absence. */
+const NOT_FOUND_STATUS = 404
 /** Too many requests: the service refused the request without acting on it. */
 const TOO_MANY_REQUESTS_STATUS = 429
 /** Bad gateway: a proxy lost the service's answer, and the service may have acted. */
@@ -268,12 +271,6 @@ function successReply(
   }
 }
 
-/** Every value a failure must never quote: each header's value, the query and each of its values. */
-function requestSecrets(request: ServiceRequest): readonly string[] {
-  const url = new URL(request.url)
-  return [...Object.values(request.headers), url.search.slice(1), ...url.searchParams.values()]
-}
-
 function statusFailure(
   request: ServiceRequest,
   label: RequestLabel,
@@ -286,7 +283,7 @@ function statusFailure(
     (status === FORBIDDEN_STATUS && primaryLimitSpent(response.headers))
   const waitMs = serviceWaitMs(response.headers, Date.now())
   let message = `${label.service} refused ${namedRequest(label)} with ${status}`
-  const quoted = serviceMessage(body, requestSecrets(request))
+  const quoted = serviceMessage(body, quotedSecrets(request))
   if (quoted !== undefined) {
     message = `${message}: ${quoted}`
   }
@@ -304,4 +301,4 @@ function statusFailure(
 }
 
 export type { AttemptFailure, RequestLabel }
-export { attemptOnce, namedRequest, requestLabel }
+export { attemptOnce, NOT_FOUND_STATUS, namedRequest, requestLabel }

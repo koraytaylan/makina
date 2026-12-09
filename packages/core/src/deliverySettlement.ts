@@ -5,6 +5,7 @@
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireLock, LockHeldError } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalOf, refusalReason } from "./errorMessage.ts"
 import { runStopRequested, stopCause } from "./factoryStop.ts"
@@ -37,6 +38,37 @@ function requestName(delivery: DeliveryRecord): string {
   return `${REQUEST_NOUNS[delivery.forge]} ${delivery.url}`
 }
 
+/**
+ * What a run stopped on a request closed without a merge says, wherever the close is first seen: a
+ * look at the request, a start of its stopped run or the delivery that would have replaced it. The
+ * stop's cause, and what the stop keeps.
+ */
+function closedRequestStop(delivery: DeliveryRecord): { cause: string; kept: string } {
+  return {
+    cause: `the ${requestName(delivery)} was closed without being merged`,
+    kept: `the plan is not landed and its delivery record is kept; running it again delivers it as a new ${REQUEST_NOUNS[delivery.forge]}`,
+  }
+}
+
+/**
+ * Whether `delivery` says its request's close was seen and keeps no feedback round: the record of a
+ * run a resume delivers as a second request, which only a person who names the plan asks for. A
+ * run that keeps a round is resumed by anyone, since its resume answers the request it has.
+ */
+function closeSeen(delivery: DeliveryRecord | undefined): delivery is DeliveryRecord {
+  return delivery !== undefined && delivery.round === undefined && delivery.closed === true
+}
+
+/**
+ * Why a mode leaves the plan `slug`, whose record says its request's close was seen
+ * ({@link closeSeen}), to a person. It says what is recorded, which was true when makina looked,
+ * and what the person's own start does: that start looks again, so the words also hold for a
+ * request reopened or merged since.
+ */
+function leftForPerson(slug: string, delivery: DeliveryRecord): string {
+  return `${slug} is left for you: its ${requestName(delivery)} was closed without being merged when makina last looked, and /${IMPLEMENT_COMMAND_NAME} ${slug} looks again and, if it is still closed, delivers the plan as a new ${REQUEST_NOUNS[delivery.forge]}`
+}
+
 /** The end of every report of a settlement that changed nothing. */
 function staysInReview(slug: string): string {
   return `plan ${slug} stays in review`
@@ -59,6 +91,9 @@ function stoppedSettlement(deps: FactoryDeps, delivery: DeliveryRecord): string 
 
 /**
  * Run `work` under the plan's run lock, or answer `held` when another run holds it. The lock is
+ * taken as a run's start takes it: a stop marker left by work that ended, such as a stopped
+ * feedback round whose run rests in review, is cleared, because no later start would clear it for
+ * a request that merged, and a stop requested once the lock exists survives. The lock is
  * released whatever `work` does.
  * @throws {Error} What `work` throws, and a lock acquisition failure other than a held lock.
  */
@@ -70,7 +105,7 @@ async function underPlanLock<T>(
   const { root, plan, log } = deps
   let release: () => Promise<void>
   try {
-    release = await acquireLock(root, plan.slug)
+    release = await acquireLock(root, plan.slug, { clearsLeftoverStop: true })
   } catch (error) {
     if (error instanceof LockHeldError) {
       return held(error)
@@ -119,6 +154,9 @@ function underRunLock(
 
 export type { ReviewCheckpoint, Settlement }
 export {
+  closedRequestStop,
+  closeSeen,
+  leftForPerson,
   lookFailure,
   REQUEST_NOUNS,
   requestName,

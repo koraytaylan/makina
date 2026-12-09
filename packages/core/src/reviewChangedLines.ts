@@ -3,12 +3,17 @@ import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { changesSinceRejection } from "./reviewDiff.ts"
 import type { Finding } from "./types.ts"
-import { type DiffHunk, diffFiles, diffFileText } from "./unifiedDiff.ts"
+import { type DiffHunk, diffFiles, diffFileText, wholeFileChanges } from "./unifiedDiff.ts"
+import { findingLines, findingPath } from "./verdict.ts"
 
 /** The new-side line ranges the task's changes since the rejected snapshot touch, by file path. */
 type ChangedLines = Map<string, [number, number][]>
 
-const FILE_LOCATION = /^(?<path>.+?)(?::(?<line>\d+))?$/u
+/** The key of the changes whose file's name the diff does not give readably; no file has an empty name. */
+const UNNAMED_FILE = ""
+
+/** The range of a file changed as a whole: every line it has or had. */
+const WHOLE_FILE: [number, number] = [0, Number.MAX_SAFE_INTEGER]
 
 /** The task's changes since its rejected snapshot: the diff and the new-side lines it touches. */
 interface LaterChanges {
@@ -47,13 +52,24 @@ async function laterChanges(
   }
 }
 
-/** The new-side line ranges of a unified diff's hunks, grouped by the file they change. */
+/**
+ * The new-side line ranges of a unified diff's hunks, grouped by the file they change. A file the diff changes
+ * without a hunk (its mode, its name, binary content, or an empty file added or removed) is changed code all the
+ * same, at every line, and so is the name a rename took a file from. Changes whose file's name cannot be read are
+ * kept under {@link UNNAMED_FILE}, since any finding may be about them.
+ */
 function changedLinesOf(diff: string): ChangedLines {
   const lines: ChangedLines = new Map()
+  const add = (path: string | undefined, ranges: [number, number][]) => {
+    const key = path ?? UNNAMED_FILE
+    lines.set(key, [...(lines.get(key) ?? []), ...ranges])
+  }
   for (const file of diffFiles(diff)) {
-    const { path } = file
-    if (path !== undefined && file.hunks.length > 0) {
-      lines.set(path, [...(lines.get(path) ?? []), ...file.hunks.map(hunkRange)])
+    if (file.hunks.length > 0) {
+      add(file.path, file.hunks.map(hunkRange))
+    }
+    for (const path of wholeFileChanges(file)) {
+      add(path, [WHOLE_FILE])
     }
   }
   return lines
@@ -65,7 +81,7 @@ function changedLinesOf(diff: string): ChangedLines {
  */
 function hunkRange({ newStart, newCount }: DiffHunk): [number, number] {
   if (newCount === 0 && newStart === 0) {
-    return [0, Number.MAX_SAFE_INTEGER]
+    return WHOLE_FILE
   }
   if (newCount === 0) {
     return [newStart, newStart + 1]
@@ -73,16 +89,17 @@ function hunkRange({ newStart, newCount }: DiffHunk): [number, number] {
   return [newStart, newStart + newCount - 1]
 }
 
-/** A finding's location: the path it names and the first line it cites, when it cites one. */
-function findingSite(finding: Finding): { path: string; line?: number } | undefined {
-  const site = FILE_LOCATION.exec((finding.file ?? "").trim())?.groups
-  if (site?.path === undefined || site.path === "") {
+/** A finding's location: the file it names and the lines it cites, when it cites any. */
+function findingSite(finding: Finding): { path: string; lines?: [number, number] } | undefined {
+  const path = findingPath(finding)
+  if (path === "") {
     return undefined
   }
-  if (site.line === undefined) {
-    return { path: site.path }
+  const lines = findingLines(finding)
+  if (lines === undefined) {
+    return { path }
   }
-  return { path: site.path, line: Number(site.line) }
+  return { path, lines }
 }
 
 /** Whether two paths name one file: equal, or one is the tail of the other. */
@@ -173,7 +190,10 @@ function changesByScope(diff: string, scopes: readonly { ranges: ScopeSite[] }[]
   )
 }
 
-/** Whether a finding's cited location lies in the task's changes; a location that cannot be read does. */
+/**
+ * Whether a finding's cited location lies in the task's changes: any line of a cited range does, a location that
+ * cannot be read does, and so does a file no named change matches while a change's own file cannot be named.
+ */
 function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   const site = findingSite(finding)
   if (site === undefined) {
@@ -181,14 +201,16 @@ function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   }
   const paths = [...changed.keys()].filter((path) => sameFile(path, site.path))
   if (paths.length === 0) {
-    return false
+    return changed.has(UNNAMED_FILE)
   }
-  const { line } = site
-  if (line === undefined) {
+  const { lines } = site
+  if (lines === undefined) {
     return true
   }
+  const first = Math.min(...lines)
+  const last = Math.max(...lines)
   return paths.some((path) =>
-    (changed.get(path) ?? []).some(([start, end]) => line >= start && line <= end),
+    (changed.get(path) ?? []).some(([start, end]) => first <= end && start <= last),
   )
 }
 

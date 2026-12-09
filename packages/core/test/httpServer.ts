@@ -1,8 +1,16 @@
 /** A loopback service for the HTTP client's tests: one `Bun.serve` on 127.0.0.1, stopped after its test. */
 import type { HttpLimits } from "../src/httpClient.ts"
 
-/** Limits short enough that no test waits: every deadline and delay is milliseconds. */
-export const FAST_LIMITS: HttpLimits = { timeoutMs: 200, maxBytes: 1024, attempts: 4, backoffMs: 1 }
+/**
+ * Limits under which no test waits: retry delays are milliseconds, and an attempt's deadline is seconds, which no
+ * loopback reply passes even on a loaded machine. A test about a deadline sets its own short `timeoutMs`.
+ */
+export const FAST_LIMITS: HttpLimits = {
+  timeoutMs: 5000,
+  maxBytes: 1024,
+  attempts: 4,
+  backoffMs: 1,
+}
 
 /** The HTTP statuses the tests answer with, by their RFC 9110 names. */
 export const OK = 200

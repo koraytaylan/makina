@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
+import type { BackgroundControl } from "../src/backgroundControl.ts"
 import {
   AUTO_MODE_STOP_REASON,
   liveModes,
@@ -20,22 +20,30 @@ import {
 import { mapSequentially } from "../src/sequential.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { PERMISSION_BITS, scratchDirectories } from "./execution.ts"
-import { rejectionOf } from "./httpServer.ts"
+import { GUARD_TEST_TIMEOUT_MS } from "./lockGuardFixture.ts"
+import {
+  LIVE_WATCH,
+  MODE_ROOT,
+  never,
+  ownerlessLockText,
+  POLL_INTERVAL_MS,
+  POLLING,
+  plantDeadWatch,
+  RECORD,
+  refusalOf,
+  watchFile,
+} from "./modeControlFixtures.ts"
 import { pollUntil } from "./timing.ts"
 
-/** Fast marker polling so a requested stop is observed well inside the test window. */
-const POLL_INTERVAL_MS = 10
-const POLLING = { pollIntervalMs: POLL_INTERVAL_MS }
 /** Bounds how long a test waits for a mode's signal to abort. */
 const ABORT_WAIT = { attempts: 200, intervalMs: POLL_INTERVAL_MS }
-/** Largest Linux pid limit plus one: no process can own it, so its lock is dead. */
-const UNUSED_PID = 4_194_305
 const OWNER_ONLY_FILE = 0o600
-const STARTED_AT = 1_700_000_000_000
+/** Rounds and concurrent starts and looks per round of the reaping race. */
+const REAP_RACE_ROUNDS = 40
+const REAP_RACE_WIDTH = 6
 const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 const scratch = scratchDirectories("makina-mode-")
-const root = "/checkout/mode-control"
-const RECORD = { root, sessionId: "ses_watch", startedAt: STARTED_AT }
+const root = MODE_ROOT
 
 beforeEach(async () => {
   assignEnv("XDG_STATE_HOME", await scratch())
@@ -45,28 +53,10 @@ afterEach(() => {
   restoreEnv()
 })
 
-function never(): AbortSignal {
-  return new AbortController().signal
-}
-
-/** The watch's lock and stop marker, which sit beside its record. */
-function watchFile(name: string): string {
-  return join(dirname(watchRecordPath(root)), name)
-}
-
-async function plantDeadWatch(): Promise<void> {
-  await mkdir(dirname(watchRecordPath(root)), { recursive: true })
-  await writeFile(watchFile("watch.lock"), JSON.stringify({ pid: UNUSED_PID, at: 1 }))
-}
-
-async function refusalOf(work: Promise<unknown>): Promise<string> {
-  return ((await rejectionOf(work, "refusal")) as Error).message
-}
-
 test("a stop request ends the watch, and its release leaves nothing behind", async () => {
   const watch = await startWatchControl(root, never(), POLLING)
   expect(await watchIsLive(root)).toBe(true)
-  expect(await liveModes(root)).toEqual([{ kind: "watch", token: "watch", lockError: undefined }])
+  expect(await liveModes(root)).toEqual([LIVE_WATCH])
   await requestWatchStop(root)
   await pollUntil(() => watch.signal.aborted, ABORT_WAIT)
   expect((watch.signal.reason as Error).message).toBe(WATCH_STOP_REASON)
@@ -91,14 +81,42 @@ test("a watch whose process is gone is reaped, and one whose lock cannot be judg
   await watch.dispose()
   await mkdir(dirname(watchRecordPath(root)), { recursive: true })
   await writeFile(watchFile("watch.lock"), "not json")
+  const noOwner = ownerlessLockText(watchFile("watch.lock"))
   expect(await watchIsLive(root)).toBe(true)
-  expect(await liveModes(root)).toEqual([
-    { kind: "watch", token: "watch", lockError: UNEXPECTED_FAILURE_CAUSE },
-  ])
+  expect(await liveModes(root)).toEqual([{ kind: "watch", token: "watch", lockError: noOwner }])
   expect(await refusalOf(startWatchControl(root, never(), POLLING))).toBe(
-    "refused: a watch is already running for this repository",
+    `refused: a watch may be running for this repository, and its lock cannot be verified: ${noOwner}`,
   )
+  expect(await readdir(dirname(watchRecordPath(root)))).toEqual(["watch.lock"])
 })
+
+test(
+  "reapers racing registrations over a dead watch's lock admit exactly one watch, keep its lock and call no lock unverifiable",
+  async () => {
+    const outcomes = await mapSequentially(Array.from({ length: REAP_RACE_ROUNDS }), async () => {
+      await plantDeadWatch()
+      const starts = Array.from({ length: REAP_RACE_WIDTH }, () =>
+        startWatchControl(root, never(), POLLING),
+      )
+      const looks = Array.from({ length: REAP_RACE_WIDTH }, () => liveModes(root))
+      const settledStarts = await Promise.allSettled(starts)
+      const unverified = (await Promise.all(looks)).flat().filter((mode) => mode.lockError)
+      const registered: BackgroundControl[] = []
+      for (const start of settledStarts) {
+        if (start.status === "fulfilled") {
+          registered.push(start.value)
+        }
+      }
+      const lockKept = await watchIsLive(root)
+      await Promise.all(registered.map((watch) => watch.dispose()))
+      return { registered: registered.length, lockKept, unverified }
+    })
+    expect(outcomes).toEqual(
+      outcomes.map(() => ({ registered: 1, lockKept: true, unverified: [] })),
+    )
+  },
+  GUARD_TEST_TIMEOUT_MS,
+)
 
 test("a watch that cannot be registered for another reason names that reason", async () => {
   const blocked = join(await scratch(), "state-home-is-a-file")

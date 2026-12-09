@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RECORD_FILE } from "@makina/claude-guard/hooks/guardSupport.ts"
-import { spawnRoleProcess } from "@makina/core/runShell.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { TMP_VARIABLE } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -10,7 +10,6 @@ import { within } from "@makina/core/test/timing.ts"
 import { ROLE_RULES_VARIABLE, SCRUBBED_PREFIX } from "../src/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/roleProcess.ts"
 import { ROLE_SETTING_SOURCES } from "../src/roleProcessArguments.ts"
-import { processIdentity } from "../src/roleProcessIdentity.ts"
 import { PID_RECORD_FILE } from "../src/roleProcessRegistry.ts"
 import { AUTO_MEMORY_VARIABLE } from "../src/roleProcessStart.ts"
 import { MAX_ROLE_RECORD_BYTES, RULES_FILE } from "../src/roleProcessStateFiles.ts"
@@ -23,8 +22,9 @@ import {
   exitOf,
   launchRecord,
   NO_SIGNAL,
-  PATH_VARIABLE,
   runTurn,
+  sleeper,
+  sleeperIdentity,
   startRejection,
   startRole,
   startStub,
@@ -32,12 +32,7 @@ import {
   turnEventsOf,
 } from "./claudeRoleProcessHarness.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
-import {
-  LATE_INTERRUPT_ACK_MS,
-  STUB_MODE,
-  STUB_RECORD,
-  STUB_TEXT,
-} from "./fixtures/claudeStubNames.ts"
+import { STUB_MODE, STUB_RECORD, STUB_TEXT } from "./fixtures/claudeStubNames.ts"
 
 const scratch = scratchDirectories("claude-role-process-")
 afterEach(closeStartedRoles)
@@ -139,22 +134,16 @@ test("an oversize role record is refused as unreadable before anything is writte
 test("a start is refused while another live engine supervises the session's recorded process", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
-  const owner = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :"], {
-    cwd: root,
-    env: { [PATH_VARIABLE]: "/usr/bin:/bin" },
-  })
-  const child = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", SESSION_ID], {
-    cwd: root,
-    env: { [PATH_VARIABLE]: "/usr/bin:/bin" },
-  })
+  const owner = sleeper(randomUUID(), root)
+  const child = sleeper(SESSION_ID, root)
   try {
-    const ownerIdentity = await within(processIdentity(owner.pid ?? 0), "owner identity")
-    const childIdentity = await within(processIdentity(child.pid ?? 0), "child identity")
+    const ownerIdentity = await sleeperIdentity(owner)
+    const childIdentity = await sleeperIdentity(child)
     const record = JSON.stringify({
       pid: child.pid ?? 0,
-      startTime: childIdentity?.startTime ?? "",
+      startTime: childIdentity.startTime,
       sessionId: SESSION_ID,
-      owner: { pid: owner.pid ?? 0, startTime: ownerIdentity?.startTime ?? "" },
+      owner: { pid: owner.pid ?? 0, startTime: ownerIdentity.startTime },
     })
     await mkdir(spec.stateDir, { recursive: true })
     await writeFile(join(spec.stateDir, PID_RECORD_FILE), record)
@@ -199,9 +188,9 @@ test("an interrupt whose waiter gave up keeps the process up when its late ackno
   await expect(within(role.interrupt(gaveUp), "abandoned interrupt")).rejects.toThrow()
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
   expect(turn.outcome).toBe("interrupted")
-  await Bun.sleep(LATE_INTERRUPT_ACK_MS * 2)
-  expect(role.events().some((event) => event.kind === "exit")).toBe(false)
+  // Its acknowledgement comes after the late one on the same stream, so the host has read the late one by then.
   await within(role.interrupt(NO_SIGNAL), "usable interrupt")
+  expect(role.events().some((event) => event.kind === "exit")).toBe(false)
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 

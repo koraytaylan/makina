@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { gitOk } from "@makina/core/git.ts"
 import { branchHead } from "@makina/core/gitRepository.ts"
+import { redactUrlCredentials } from "@makina/core/remoteRepository.ts"
+import { mergeOnForge } from "@makina/core/test/deliveryFixtures.ts"
+import { URL_CREDENTIALS } from "@makina/core/test/gitRemoteFixtures.ts"
+import { DELIVERY_TOKEN } from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { verdictReply } from "./factoryE2eScripts.ts"
 import {
@@ -10,10 +15,12 @@ import {
   answeringArchitect,
   checkoutStatus,
   FEEDBACK_BRANCH,
+  FEEDBACK_SLUG,
   type FeedbackHarness,
   feedbackHarness,
   REVIEWER,
   remoteHead,
+  requestFixture,
 } from "./factoryFeedbackE2e.ts"
 
 registerFactoryE2eHooks()
@@ -193,6 +200,37 @@ test(
       expect(h.roles.architects).toHaveLength(0)
       expect(JSON.stringify(await h.saved())).toBe(before)
       expect(h.postedComments()).toHaveLength(0)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a merged request whose landing cannot fetch the remote base leaves the run in review, and no report or log line holds the remote's URL",
+  async () => {
+    const h = await feedbackHarness("feedback-merged-fetch")
+    try {
+      await h.runWithToken()
+      const head = await branchHead(h.root, FEEDBACK_BRANCH)
+      h.github.merge(1, await mergeOnForge(await requestFixture(h, head), "merge"))
+      const url = `https://${URL_CREDENTIALS}@127.0.0.1:1/acme/widgets.git`
+      await gitOk(h.root, ["remote", "set-url", "origin", url])
+      const before = await h.saved()
+      const base = await branchHead(h.root, "main")
+      const report = await h.runWithToken()
+      expect(report).toStartWith(
+        `refused: could not look at pull request ${before?.delivery?.url}: fetch of refs/heads/main from the remote origin failed: `,
+      )
+      expect(report).toEndWith(`; plan ${FEEDBACK_SLUG} stays in review`)
+      const saved = await h.saved()
+      expect(saved?.phase).toBe("review")
+      expect(saved?.delivery).toEqual(before?.delivery)
+      expect(await branchHead(h.root, "main")).toBe(base)
+      const leaks = [URL_CREDENTIALS, url, redactUrlCredentials(url), DELIVERY_TOKEN]
+      const lines = [report, ...h.logs]
+      expect(lines.filter((line) => leaks.some((leak) => line.includes(leak)))).toEqual([])
     } finally {
       await h.github.stop()
     }

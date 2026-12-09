@@ -1,89 +1,39 @@
-/** Marks an opening brace whose object never closes before the end of the text. */
+/** Marks an index from which no closing brace is reached before the end of the text. */
 const UNMATCHED = -1
 
-/** One open brace being scanned; braces and escapes inside JSON strings are ignored. */
-interface BraceFrame {
-  start: number
-  index: number
-  inString: boolean
-  escaped: boolean
-}
-
-/** Advance a frame over one string character, tracking escapes and the closing quote. */
-function scanStringCharacter(frame: BraceFrame, character: string): void {
-  if (frame.escaped) {
-    frame.escaped = false
-  } else if (character === "\\") {
-    frame.escaped = true
-  } else if (character === '"') {
-    frame.inString = false
-  }
-}
-
 /**
- * Scan one frame until it closes, hits an unknown nested brace, or reaches the end.
- * Returns the closing index, {@link UNMATCHED}, or undefined when the nested brace at
- * `frame.index` must be resolved first.
+ * For each index of `text`, and for its end, the index of the brace that closes an object left open
+ * before it, read from there outside any string, or {@link UNMATCHED}; braces and escapes inside JSON
+ * strings are ignored. One pass from the end derives each answer from the ones after it, so the work
+ * is linear in the text however many of its braces never close.
  */
-function scanFrame(
-  text: string,
-  frame: BraceFrame,
-  closes: Map<number, number>,
-): number | undefined {
-  while (frame.index < text.length) {
-    const character = text[frame.index]
-    if (frame.inString) {
-      scanStringCharacter(frame, character)
+function closingBraces(text: string): Int32Array {
+  const outside = new Int32Array(text.length + 1).fill(UNMATCHED)
+  // The same answer for a read that starts inside a string, and for one that starts after a backslash there.
+  let inString = UNMATCHED
+  let escaped = UNMATCHED
+  for (let index = text.length - 1; index >= 0; index -= 1) {
+    const character = text[index]
+    const next = outside[index + 1]
+    const nextInString = inString
+    if (character === "\\") {
+      inString = escaped
     } else if (character === '"') {
-      frame.inString = true
+      inString = next
+    }
+    escaped = nextInString
+    let here = next
+    if (character === '"') {
+      here = nextInString
     } else if (character === "}") {
-      return frame.index
-    } else if (character === "{") {
-      const nested = closes.get(frame.index)
-      if (nested === undefined) {
-        return undefined
-      }
-      if (nested === UNMATCHED) {
-        return UNMATCHED
-      }
-      frame.index = nested
+      here = index
+    } else if (character === "{" && next !== UNMATCHED) {
+      // The nested object closes at `next`; this one closes where a read after it does.
+      here = outside[next + 1]
     }
-    frame.index += 1
+    outside[index] = here
   }
-  return UNMATCHED
-}
-
-/**
- * The index of the brace closing the object opened at `open`, or {@link UNMATCHED}.
- * Nested objects start from the same fresh state as a top-level scan, so their
- * results are memoized in `closes` and every brace is resolved at most once;
- * an explicit stack keeps deeply nested input from exhausting the call stack.
- */
-function closingBrace(text: string, open: number, closes: Map<number, number>): number {
-  const known = closes.get(open)
-  if (known !== undefined) {
-    return known
-  }
-  const stack: BraceFrame[] = []
-  let frame: BraceFrame = { start: open, index: open + 1, inString: false, escaped: false }
-  let outermost: number | undefined
-  while (outermost === undefined) {
-    const close = scanFrame(text, frame, closes)
-    if (close === undefined) {
-      stack.push(frame)
-      frame = { start: frame.index, index: frame.index + 1, inString: false, escaped: false }
-    } else {
-      closes.set(frame.start, close)
-      const parent = stack.pop()
-      if (parent) {
-        // The parent rescans the nested brace and now finds its memoized result.
-        frame = parent
-      } else {
-        outermost = close
-      }
-    }
-  }
-  return outermost
+  return outside
 }
 
 /** A half-open `[start, end)` range of text holding one balanced `{...}` span. */
@@ -96,10 +46,10 @@ export type JsonSpan = readonly [number, number]
  */
 export function jsonSpans(text: string): JsonSpan[] {
   const spans: JsonSpan[] = []
-  const closes = new Map<number, number>()
+  const closes = closingBraces(text)
   let open = text.indexOf("{")
   while (open >= 0) {
-    const close = closingBrace(text, open, closes)
+    const close = closes[open + 1]
     if (close === UNMATCHED) {
       open = text.indexOf("{", open + 1)
     } else {

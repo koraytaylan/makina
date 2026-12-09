@@ -1,6 +1,9 @@
 /** How long {@link within} waits by default before failing the awaiting test. */
 const WITHIN_TIMEOUT_MS = 5000
 
+/** Bound on a wait for a step that runs real Git or file work first: below the suite's 20 s per-test limit, so a hang is named. */
+export const STEP_WAIT_MS = 15_000
+
 /**
  * Settle with `promise`, or reject naming `label` once `timeoutMs` elapses first, so a
  * hung outcome fails the test instead of stalling it; the timer is cleared either way.

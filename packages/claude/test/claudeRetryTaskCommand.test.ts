@@ -118,6 +118,21 @@ test("a live run's unknown or unfailed task is refused, naming it", async () => 
   })
 })
 
+test("a retry its live run refuses is answered with that refusal, and nothing is resumed", async () => {
+  const root = await repositoryWithTask("failed")
+  const starts = bindRecording()
+  const asked = await liveRun(root, {
+    refused: "refused: the host left the checkout as it found it",
+  })
+  expect(await retry(root, `1 ${TASK}`)).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: `Task ${TASK} of ${PLAN_SLUG} was not retried: the host left the checkout as it found it`,
+  })
+  expect(asked).toEqual([TASK])
+  expect(starts).toEqual([])
+})
+
 test("with no run live a failed task resumes the run, which retries every failed task", async () => {
   const root = await repositoryWithTask("failed")
   const starts = bindRecording()

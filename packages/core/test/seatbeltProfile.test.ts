@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { BASH_PROGRAM, shellQuote } from "../src/execution.ts"
+import { hostConfigurationPattern } from "../src/hostConfigurationPaths.ts"
 import {
   checkoutOnlyProbeCommand,
   checkoutOnlySandboxProbeCommand,
@@ -30,7 +31,7 @@ const LINKED: Confinement = {
 /** The rules every profile starts with, before a view's own: what no role shell reaches on any view. */
 const FIXED_RULES = seatbeltProfile({ hidden: [], exposed: [], writes: [], masks: [] })
 
-test("a profile denies processes, the keychain, the pasteboard, opening applications and terminals on every view", () => {
+test("a profile denies processes, the keychain, the pasteboard, the person's preferences, opening applications and terminals on every view", () => {
   expect(FIXED_RULES.startsWith("(version 1) (allow default) (deny signal) ")).toBe(true)
   for (const rule of [
     "(allow signal (target same-sandbox))",
@@ -41,6 +42,8 @@ test("a profile denies processes, the keychain, the pasteboard, opening applicat
     '(global-name "com.apple.pasteboard.1")',
     "(deny lsopen)",
     "(deny appleevent-send)",
+    "(deny user-preference-read)",
+    "(deny user-preference-write)",
     '(deny file-read-data file-write-data file-ioctl (regex #"^/dev/tty"))',
   ]) {
     expect(FIXED_RULES).toContain(rule)
@@ -55,7 +58,7 @@ test("a profile denies processes, the keychain, the pasteboard, opening applicat
   expect(FIXED_RULES).not.toContain("trustd")
 })
 
-test("a view's rules come in the order that decides them: hidden roots, what is shown again, writes, the pinned directories, then masks", () => {
+test("a view's rules come in the order that decides them: hidden roots, what is shown again, writes, the pinned directories, the host configuration names, then masks", () => {
   const profile = seatbeltProfile({
     hidden: ["/Users"],
     exposed: ["/Users/u/repo/checkout"],
@@ -83,6 +86,7 @@ test("a view's rules come in the order that decides them: hidden roots, what is 
       '(allow file-write* (subpath "/Users/u/repo/checkout"))',
       '(deny file-write* (subpath "/Users/u/repo/checkout/bin"))',
       '(deny file-write-unlink (literal "/Users/u/repo/checkout"))',
+      `(deny file-write* (regex #"${hostConfigurationPattern("/Users/u/repo/checkout")}"))`,
       '(deny file-read* file-write* process-exec* (subpath "/Users/u/repo/checkout/state"))',
       '(deny network-outbound (remote unix-socket (subpath "/Users/u/repo/checkout/state")))',
     ].join(" "),
@@ -103,7 +107,7 @@ test("every writable root, and every directory inside one above a read-only path
   })
   // Renaming one of these would carry a protected path out from under the rule that names it.
   expect(profile).toContain(
-    '(deny file-write-unlink (literal "/build") (literal "/tools") (literal "/tools/install") (literal "/build/a/b") (literal "/build/a")) (deny file-read*',
+    '(deny file-write-unlink (literal "/build") (literal "/tools") (literal "/tools/install") (literal "/build/a/b") (literal "/build/a")) (deny file-write* (regex',
   )
   // Nothing outside a writable tree needs a pin: no rename there is allowed in the first place.
   expect(profile).not.toContain('(literal "/outside")')
@@ -186,6 +190,9 @@ test("each platform's probes and messages name its own mechanism", () => {
   expect(seatbeltProbeCommand().endsWith(" /usr/bin/true")).toBe(true)
   // The probe's profile holds every kind of rule a role's profile can, the pin among them.
   expect(seatbeltProbeCommand()).toContain("(deny file-write-unlink (literal ")
+  expect(seatbeltProbeCommand()).toContain(
+    "(deny user-preference-read) (deny user-preference-write)",
+  )
   expect(sandboxMechanism("linux")).toBe("bubblewrap")
   expect(sandboxMechanism("macos")).toBe("Seatbelt")
 })

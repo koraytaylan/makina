@@ -8,7 +8,7 @@ import { TextRenderable } from "@opentui/core"
 
 import {
   type dashboardHarness,
-  MAX_FRAMES,
+  FRAME_WAIT,
   NARROW_WIDTH,
   packet,
   root,
@@ -149,17 +149,21 @@ async function settle(frames = 10, frame = 0): Promise<void> {
 /**
  * Render frames until `done` holds, for actions awaiting real filesystem I/O
  * whose latency a fixed frame count cannot bound under a loaded test run.
+ * An action that never settles within {@link FRAME_WAIT} fails the test.
  */
-async function settleUntil(done: () => boolean, frame = 0): Promise<void> {
+async function settleUntil(
+  done: () => boolean,
+  deadline = performance.now() + FRAME_WAIT.timeoutMs,
+): Promise<void> {
   if (done()) {
     return
   }
-  if (frame >= MAX_FRAMES) {
+  if (performance.now() >= deadline) {
     throw new Error("Dashboard action did not settle")
   }
-  await new Promise<void>((resolve) => setImmediate(resolve))
+  await Bun.sleep(FRAME_WAIT.intervalMs)
   await setup?.renderOnce()
-  return settleUntil(done, frame + 1)
+  return settleUntil(done, deadline)
 }
 
 /** Host services consumed by run admission, recording each command sent to a session. */
@@ -204,17 +208,25 @@ function recordingRunServices(
   return { sent, toasts, created }
 }
 
-/** Serve `plans` (derived from the real fixture snapshot) for every dashboard load. */
+/**
+ * Serve `plans` (derived from the real fixture snapshot) and the fixture's tracker work for every
+ * dashboard load. A load then reads no file, so the frames of {@link settle} cover a whole reload.
+ */
 async function servePlans(
   derive: (
     plans: Awaited<ReturnType<typeof import("@makina/core/dashboard.ts").loadDashboardPlans>>,
   ) => unknown[],
 ) {
   const dashboardModule = await import("@makina/core/dashboard.ts")
-  const plans = await dashboardModule.loadDashboardPlans(root)
+  const workModule = await import("@makina/core/dashboardWork.ts")
+  const [plans, work] = await Promise.all([
+    dashboardModule.loadDashboardPlans(root),
+    workModule.loadDashboardWork(root),
+  ])
   spyOn(dashboardModule, "loadDashboardPlans").mockImplementation(() =>
     Promise.resolve(derive(plans) as typeof plans),
   )
+  spyOn(workModule, "loadDashboardWork").mockImplementation(() => Promise.resolve(work))
 }
 
 const SIDEBAR_GEOMETRY_WIDTHS = [

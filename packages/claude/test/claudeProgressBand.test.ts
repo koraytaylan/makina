@@ -1,6 +1,8 @@
 import { beforeEach, expect, test } from "bun:test"
+import { mkdir } from "node:fs/promises"
 import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import type { FactoryProgressSnapshot } from "@makina/core/factoryProgress.ts"
+import { factoryActivityPath } from "@makina/core/progress.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
@@ -18,6 +20,7 @@ import { progressBandModel, progressBandReply } from "../src/progressBand.ts"
 import { progressBandHolder, refreshProgressBand } from "../src/progressBandHook.ts"
 import { progressBandTree } from "../src/progressBandView.tsx"
 import { captureMod, command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
+import { startIntegratingRun } from "./claudeLiveRunFixture.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 pinHermeticGitIdentity()
@@ -119,6 +122,8 @@ test("a reply that is not a band model is unavailable, never drawn or read as id
     JSON.stringify({ text: 3 }),
     JSON.stringify({ text: "ok", unreadable: 3 }),
     JSON.stringify({ text: overlong }),
+    JSON.stringify({ text: "ok", extra: 1 }),
+    JSON.stringify({ text: "ok", unreadable: "gone", extra: 1 }),
   ]
   for (const text of refused) {
     expect(parseBandReading(text)).toEqual({ kind: "unavailable" })
@@ -140,6 +145,21 @@ test("the band's tree is undefined while idle and unread, and draws the line of 
     "makina: run progress could not be read",
   ])
 })
+
+test("a live run whose activity snapshot cannot be read keeps its band and names the cause beside it", () =>
+  withStateHome("claude-progress-band-activity-", async () => {
+    const root = await repository(scratch)
+    const slug = "0001-unreadable"
+    await startIntegratingRun(root, slug)
+    await mkdir(factoryActivityPath(root, slug))
+    expect(parseBandReading(await progressBandReply(root, "any-session"))).toEqual({
+      kind: "active",
+      model: {
+        text: expect.stringContaining(slug),
+        unreadable: expect.stringContaining(`unreadable: refused: ${root}`),
+      },
+    })
+  }))
 
 test("the engine answers the band request with null when the session has no active run", () =>
   withStateHome("claude-progress-band-idle-", async () => {

@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { inPathTree } from "@makina/core/planPaths.ts"
 import { GLOB_WILDCARD_PATTERN } from "@makina/core/roleCheckoutOnly.ts"
-import { judgePath } from "./roleFilePaths.ts"
+import { judgePath, unpinnedDefect } from "./roleFilePaths.ts"
 import {
   ALLOW,
   type HookInput,
@@ -91,16 +91,41 @@ interface GlobExpansion {
   readonly escapes: HookVerdict
 }
 
-/** Judges one plain pattern of a Glob: it may not climb with '..', and its static prefix must pass the rules. */
+/**
+ * What lets a tool read one plain pattern of a Glob as another pattern than the hook judges: a defect of the
+ * pattern's own text, or of its static prefix as the directory a tool would search.
+ */
+function unpinnedPattern(plain: string, prefix: string, base: string): string | undefined {
+  const defect = unpinnedDefect(plain, base)
+  if (defect !== undefined) {
+    return defect
+  }
+  const directoryDefect = unpinnedDefect(prefix, base)
+  if (directoryDefect !== undefined) {
+    return `has the static directory ${JSON.stringify(prefix)}, which ${directoryDefect}`
+  }
+  return undefined
+}
+
+/**
+ * Judges one plain pattern of a Glob: a tool must read it as the hook does, it may not climb with '..', and its
+ * static prefix must pass the rules.
+ */
 async function judgeExpansion(
   input: HookInput,
   file: RoleRulesFile,
   { base, path, plain, escapes }: GlobExpansion,
 ): Promise<HookVerdict> {
+  const prefix = staticPrefix(plain)
+  const defect = unpinnedPattern(plain, prefix, base)
+  if (defect !== undefined) {
+    return refuse(
+      `Glob pattern ${JSON.stringify(plain)} ${defect}, so a tool could read it as another pattern than the one judged; name the searched directory in path and the pattern relative to it`,
+    )
+  }
   if (plain.split("/").includes("..")) {
     return escapes
   }
-  const prefix = staticPrefix(plain)
   const absolute = resolve(base, prefix)
   const prefixed = await judgePath(input, file, "glob", { absolute, path: prefix || path })
   if (prefixed.decision === "deny") {

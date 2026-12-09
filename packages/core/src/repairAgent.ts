@@ -74,7 +74,8 @@ class RepairAgents {
    * (a stop or unload) cancels the repair. Its sessions record into `tracking`,
    * by default the tracking of the repairs a chat starts. `scope` names the plans to repair,
    * so the request is never read for them; without it the request's own words name them.
-   * @throws {Error} When a repair is already pending in that conversation, or the repair did not close.
+   * @throws {Error} When a repair is already pending in that conversation, or the repair did not
+   *   close; a repair that a failed stage ended carries that stage's error as its `cause`.
    */
   async repairAutomatically(
     root: string,
@@ -174,7 +175,7 @@ class RepairAgents {
       throw await this.cleanupFailure(
         parentId,
         run,
-        new Error(`${result.outcome.detail}${recorded}`),
+        new Error(`${result.outcome.detail}${recorded}`, { cause: run.driver?.endedOn }),
       )
     }
     const verified = `${result.outcome.detail}${recorded}`

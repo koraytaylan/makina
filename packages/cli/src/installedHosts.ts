@@ -8,15 +8,27 @@ import type { HostChoice } from "./hosts.ts"
 import { installedEntryKind } from "./pluginEntries.ts"
 import { makinaEntryJudge, type SnapshotPaths } from "./snapshotStore.ts"
 
+/** One of makina's own entries in the plugin folder list, and the snapshot directory it lies in, if any. */
+interface OwnPluginDir {
+  readonly entry: string
+  readonly snapshot: string | undefined
+}
+
 /**
  * makina's own folders in the Claude Code settings' plugin folder list.
- * @throws {Error} When the settings cannot be read as an install would rewrite them.
+ * @throws {Error} When the settings cannot be read.
  */
-async function ownPluginDirs(paths: SnapshotPaths): Promise<string[]> {
+async function ownPluginDirs(paths: SnapshotPaths): Promise<OwnPluginDir[]> {
   const read = await readPluginDirs(paths.claudeSettings)
   const judge = await makinaEntryJudge(paths)
   const judged = await Promise.all(read.entries.map(judge))
-  return read.entries.filter((_, index) => judged[index]?.ours)
+  return read.entries.flatMap((entry, index) => {
+    const judgement = judged[index]
+    if (!judgement?.ours) {
+      return []
+    }
+    return [{ entry, snapshot: judgement.snapshot }]
+  })
 }
 
 /**
@@ -48,4 +60,5 @@ async function installedHosts(paths: SnapshotPaths): Promise<HostChoice | undefi
   return undefined
 }
 
+export type { OwnPluginDir }
 export { installedHosts, ownPluginDirs }

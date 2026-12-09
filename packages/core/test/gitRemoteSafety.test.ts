@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { git, gitOk, shortOid } from "../src/git.ts"
+import { shellQuote } from "../src/execution.ts"
+import { gitOk, shortOid } from "../src/git.ts"
 import { fetchRemoteCommit, pushCommit, remoteFetchUrl } from "../src/gitRemote.ts"
 import { sharedGitState } from "../src/sharedGitState.ts"
 import { withEnv } from "./env.ts"
-import { EXECUTABLE_MODE } from "./execution.ts"
+import { EXECUTABLE_MODE, sh } from "./execution.ts"
 import { MISSING_OBJECT } from "./gitFixtures.ts"
 import { remoteFixture, remoteRef, URL_CREDENTIALS } from "./gitRemoteFixtures.ts"
 import { within } from "./timing.ts"
@@ -67,11 +68,11 @@ test("a push never runs the repository's pre-push hook", async () => {
   await pushCommit(fixture.root, { url: fixture.remote, commit: fixture.base, branch: "main" })
   expect(await remoteRef(fixture, MAIN)).toBe(fixture.base)
   expect(await Bun.file(marker).exists()).toBe(false)
-  const direct = await git(fixture.root, [
-    "push",
-    fixture.remote,
-    `${fixture.base}:refs/heads/direct`,
-  ])
+  // A person's own push, outside the host's Git runner, still runs it.
+  const direct = await sh(
+    fixture.root,
+    `git push ${shellQuote(fixture.remote)} ${fixture.base}:refs/heads/direct`,
+  )
   expect(direct.code).not.toBe(0)
   expect(await Bun.file(marker).exists()).toBe(true)
 })

@@ -4,6 +4,7 @@
  * rule decides. A denied path is refused ("Operation not permitted"), never shown empty. Seatbelt matches
  * the real path of a file, so every path given here must be canonical (`/private/tmp`, not `/tmp`).
  */
+import { hostConfigurationPattern } from "./hostConfigurationPaths.ts"
 import { ancestorsInside } from "./roleConfinementScope.ts"
 
 /** One write rule of a view: `path` and everything under it is writable, or read-only again. */
@@ -47,7 +48,9 @@ const PROCESS_RULES: readonly string[] = [
  * The services that hand out the person's secrets or act outside the sandbox: the keychain (securityd and
  * its agent, which `security` and every keychain API reach), smart card tokens and the pasteboard. Opening a
  * file or an application through Launch Services and sending an Apple event are denied too, since both make
- * a process outside the sandbox act for the shell. Certificate trust (`trustd`) stays reachable, so TLS works.
+ * a process outside the sandbox act for the shell. So does the preferences daemon, which reads and writes a
+ * named domain's file for its caller: with both preference operations denied it answers only for a file the
+ * view itself reads or writes. Certificate trust (`trustd`) stays reachable, so TLS works.
  */
 const SERVICE_RULES: readonly string[] = [
   `(deny mach-lookup ${[
@@ -68,6 +71,8 @@ const SERVICE_RULES: readonly string[] = [
     .join(" ")})`,
   "(deny lsopen)",
   "(deny appleevent-send)",
+  "(deny user-preference-read)",
+  "(deny user-preference-write)",
 ]
 
 /**
@@ -196,6 +201,20 @@ function pinRules(view: SeatbeltView): string[] {
   return [`(deny file-write-unlink ${literals(pinned)})`]
 }
 
+/**
+ * The rule refusing every write to a path inside a writable tree that has a segment equal to a declared host
+ * configuration name (hostConfigurationPaths.ts), whether the path exists or not: a rule names a path, so it
+ * holds a name no file has yet. It follows the write rules, so none of them undoes it.
+ */
+function hostConfigurationRules(view: SeatbeltView): string[] {
+  const roots = [...new Set(view.writes.filter((rule) => rule.writable).map((rule) => rule.path))]
+  if (roots.length === 0) {
+    return []
+  }
+  const patterns = roots.map((root) => `(regex #"${hostConfigurationPattern(root)}")`)
+  return [`(deny file-write* ${patterns.join(" ")})`]
+}
+
 /** The rules of the masks, which come last so that no earlier rule shows a protected path. */
 function maskRules(view: SeatbeltView): string[] {
   if (view.masks.length === 0) {
@@ -222,6 +241,7 @@ function seatbeltProfile(view: SeatbeltView): string {
     ...hiddenRules(view),
     ...writeRules(view),
     ...pinRules(view),
+    ...hostConfigurationRules(view),
     ...maskRules(view),
   ].join(" ")
 }

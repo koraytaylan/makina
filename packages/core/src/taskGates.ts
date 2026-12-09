@@ -11,6 +11,7 @@ import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
+import { hostConfigurationChanged, taskScopeRefusal } from "./hostConfigurationChanges.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
@@ -48,11 +49,11 @@ const GATE_MUTATION_RESULT: GateResult = {
 }
 
 /**
- * Run every acceptance gate on the task checkout. A failure goes back to the
- * live implementation session, which keeps its context, for an in-place
- * correction within the `gate_corrections` cap, and the gates run again on
- * its next report; only without a live session or correction budget does a
- * failure spend the ordinary retry path.
+ * Run every acceptance gate on the task checkout. A failure goes back to the live implementation
+ * session, which keeps its context, for an in-place correction within the `gate_corrections` cap, and
+ * the gates run again on its next report; only without a live session or correction budget does a
+ * failure spend the ordinary retry path. A later sweep repeats a failure only once that failure was
+ * handed on: one whose correction a stop or a lost session ended is never a repeat.
  */
 function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
   return repeatSequentially(async () => {
@@ -67,45 +68,48 @@ function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
       return taskProgress(state, evidence)
     }
     tstate.gateAttempts += 1
+    const { deps, developerSessionId } = state.context
+    const fingerprint = results.find((result) => !result.passed)?.fingerprint
     const blocker = gateBlocker(results, tstate.gateFailureFingerprint)
-    tstate.gateFailureFingerprint = results.find((result) => !result.passed)?.fingerprint
-    if (blocker) {
-      return escalateTaskBlocker(state, "gate", blocker)
+    const correctionsLeft = deps.config.gateCorrections - (tstate.gateCorrections ?? 0)
+    if (!blocker && developerSessionId && correctionsLeft > 0) {
+      return correctGatesInSession(state, evidence, fingerprint)
     }
-    if (
-      state.context.developerSessionId &&
-      (tstate.gateCorrections ?? 0) < state.context.deps.config.gateCorrections
-    ) {
-      return correctGatesInSession(state, evidence)
-    }
-    return retryTaskImplementation(state, "gate", evidence)
+    const next = await ((blocker && escalateTaskBlocker(state, "gate", blocker)) ||
+      retryTaskImplementation(state, "gate", evidence))
+    tstate.gateFailureFingerprint = fingerprint
+    return next
   })
 }
 
 /**
- * Return failed gate evidence to the live implementation session and, when its
- * corrected report claims success, run the gates again.
+ * Return failed gate evidence to the live implementation session and, when its corrected report claims
+ * success, run the gates again. The correction is a turn of the implementation stage: a session lost
+ * in it restarts that stage in a fresh session, as a resume after a stop does. The correction is
+ * counted, and the failure's `fingerprint` recorded as handed on, once its turn is judged and before
+ * anything that judgement leads to, never for a stop or a lost session in the turn.
  */
 async function correctGatesInSession(
   state: TaskDriveState,
   evidence: string,
+  fingerprint: string | undefined,
 ): Promise<TaskProgress | typeof REPEAT> {
   const { context } = state
-  const { tstate, deps, task } = context
-  tstate.gateCorrections = (tstate.gateCorrections ?? 0) + 1
+  const { tstate, deps, task, worktree } = context
+  const role = implementationRole(context)
+  const correction = `${(tstate.gateCorrections ?? 0) + 1}/${deps.config.gateCorrections}`
   deps.log(
-    `task ${task.id}: gates failed; returning them to the live ${implementationRole(context)} session (correction ${tstate.gateCorrections}/${deps.config.gateCorrections})`,
+    `task ${task.id}: gates failed; returning them to the live ${role} session (correction ${correction})`,
   )
-  const turn = await implementationTurn(
-    state,
-    gateCorrectionPacket(
-      evidence,
-      context.worktree,
-      deps.toolCalling,
-      implementationRole(context) === "architect",
-    ),
-    `gate correction ${tstate.gateCorrections}/${deps.config.gateCorrections}`,
-  )
+  state.stage = (role === "architect" && "architect") || "develop"
+  const packet = gateCorrectionPacket(evidence, worktree, deps.toolCalling, role === "architect")
+  const turn = await implementationTurn(state, packet, {
+    note: `gate correction ${correction}`,
+    judged: () => {
+      tstate.gateCorrections = (tstate.gateCorrections ?? 0) + 1
+      tstate.gateFailureFingerprint = fingerprint
+    },
+  })
   if ("progress" in turn) {
     return turn.progress
   }
@@ -114,30 +118,33 @@ async function correctGatesInSession(
 }
 
 /**
- * Changes a developer made outside its task's exact touches, against the review
- * baseline plus the uncommitted checkout. The plan record, Makina's own state and
- * lockfiles are host-protected and never count. Architect takeover is exempt: an
- * architect owns the implementation it takes over.
+ * Changes a role made outside its task's scope, against the review baseline plus the uncommitted
+ * checkout: host configuration, whoever made it and whatever the touches claim, and a developer's
+ * changes outside its task's exact touches. The plan record, Makina's own state and lockfiles are
+ * host-protected and never count. Architect takeover is exempt from the touches only: an architect
+ * owns the implementation it takes over, but never host configuration.
  */
 async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
   const { deps, checkpoint, task, worktree, tstate } = context
-  if (tstate.architectTakenOver) {
-    return []
-  }
   const { base } = await reviewBaseline(worktree, {
     planBranch: checkpoint.planBranch,
     planPath: deps.plan.relPath,
   })
+  const configuration = await hostConfigurationChanged(worktree, base)
+  if (tstate.architectTakenOver) {
+    return configuration
+  }
   const changed = [
     ...(await diffNameOnly(worktree, [base, "HEAD"])),
     ...(await uncommittedPaths(worktree)),
   ]
-  return unclaimedChanges(
+  const unclaimed = unclaimedChanges(
     changed,
     task.touches,
     (path) =>
       inPathTree(path, deps.plan.relPath) || inPathTree(path, MAKINA_DIR) || isLockfile(path),
   )
+  return [...new Set([...configuration, ...unclaimed])]
 }
 
 /**
@@ -209,7 +216,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (outside.length > 0) {
     results.push({
       passed: false,
-      output: `Changes outside this task's touches are refused: ${outside.join(", ")}. Edit only the exact files in touches (${context.task.touches.join(", ")}); a task that needs another file is under-scoped, so report it as a blocker.`,
+      output: taskScopeRefusal(worktree, outside, context.task.touches),
     })
   }
   // Each executed gate already fails itself on a checkout change; this sweep-wide check only

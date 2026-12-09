@@ -4,6 +4,7 @@
  * module is the one place that splits the reference into OpenCode's record.
  */
 
+import { refusalOf } from "@makina/core/errorMessage.ts"
 import { PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
 import { modelReferencePattern } from "@makina/core/patterns.ts"
 import type { ModelGrammar } from "@makina/core/sessionShapes.ts"
@@ -34,7 +35,9 @@ export function parseModelRef(model: string): ModelRef {
 export const OPENCODE_MODEL_GRAMMAR: ModelGrammar = {
   accepts: (reference) => modelReferencePattern.test(reference),
   invalid: (label, value) =>
-    `refused: ${label} "${value}" is not a provider/model id (optional #variant)`,
+    refusalOf(`${label} "${value}" is not a provider/model id (optional #variant)`),
   unavailable: (role, value) =>
-    `refused: factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`,
+    refusalOf(
+      `factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`,
+    ),
 }

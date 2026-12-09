@@ -5,6 +5,7 @@ import {
   restoreCheckout,
   sameCheckout,
 } from "./checkoutSnapshot.ts"
+import type { LeftCheckoutRecord } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { branchLabel } from "./factoryContext.ts"
 import {
@@ -17,13 +18,17 @@ import { shortOid } from "./git.ts"
 import type { SessionApi, SpawnOptions } from "./sessions.ts"
 
 /**
- * Where a consultation runs and where it records a mutation the host could not undo: the owner
- * refuses every later action while {@link ConsultationSite.slot} names one.
+ * Where a consultation runs and where it records a checkout the host can no longer vouch for, as
+ * the mark of it: the owner saves that mark on the task's checkpoint and refuses every later action
+ * while {@link ConsultationSite.slot} holds one.
  */
 interface ConsultationSite {
   worktree: string
-  slot: { poisoned?: string }
+  slot: { left?: LeftCheckoutRecord }
 }
+
+/** What the refusal of a checkout the host can no longer vouch for ends with. */
+const STOPS_FOR_RECOVERY = "the task stops for authorized recovery"
 
 /** The session one consultation spawns and the turn it runs in it. */
 interface ConsultationSession<T> {
@@ -70,10 +75,11 @@ async function runReadOnlyConsultation<T>(
 /**
  * An architect whose interruption the host could not confirm may still be
  * editing the checkout, so a restore that verifies now proves nothing about
- * later state. The binding is poisoned before the checkout is judged, the
- * judgment still runs (restoring or recording a detected mutation), and the
- * action is always refused with every underlying failure as its cause.
- * @throws {Error} Always; the poisoned binding refuses every later action.
+ * later state. The checkout is marked with that session before it is judged, the
+ * judgment still runs (restoring or recording a detected mutation, whose reason
+ * joins the mark's), and the action is always refused with every underlying
+ * failure as its cause.
+ * @throws {Error} Always; the marked checkout refuses every later action.
  */
 async function refuseUnconfirmedConsultation(
   site: ConsultationSite,
@@ -81,19 +87,19 @@ async function refuseUnconfirmedConsultation(
 ): Promise<never> {
   const { id, before, turnError } = failure
   const cleanup = failure.cleanup ?? new Error("role session cleanup failed without a reason")
-  const unconfirmed = `the read-only architect consultation session ${id} could not be confirmed stopped (${errorMessage(cleanup)}); the task stops for authorized recovery`
-  site.slot.poisoned = unconfirmed
+  const unconfirmed: LeftCheckoutRecord = {
+    head: before.head,
+    reason: `the read-only architect consultation session ${id} could not be confirmed stopped (${errorMessage(cleanup)})`,
+    session: id,
+  }
+  site.slot.left = unconfirmed
   const causes = [cleanup, turnError]
   try {
     await assertReadOnlyConsultation(site, before, turnError)
   } catch (mutation) {
     causes.push(mutation)
   }
-  // An unrestorable mutation re-poisons the binding; keep both reasons, never neither.
-  if (site.slot.poisoned !== unconfirmed) {
-    site.slot.poisoned = `${unconfirmed}; also ${site.slot.poisoned}`
-  }
-  throw new Error(`refused: ${site.slot.poisoned}`, {
+  throw new Error(`refused: ${site.slot.left.reason}; ${STOPS_FOR_RECOVERY}`, {
     cause: new AggregateError(
       causes.filter((cause) => cause !== undefined),
       "architect consultation cleanup failed",
@@ -105,7 +111,9 @@ async function refuseUnconfirmedConsultation(
  * Fail closed when a consultation changed the checkout. A previously clean
  * checkout is restored exactly (branch, HEAD, tracked and non-ignored
  * untracked files) and the action is refused; a mutation the host cannot undo
- * poisons the binding so the task stops instead of building on it.
+ * marks the checkout as left at the commit it was found at, beside the mark of
+ * a session not confirmed stopped when there is one, so the task stops instead
+ * of building on it.
  */
 async function assertReadOnlyConsultation(
   site: ConsultationSite,
@@ -124,8 +132,14 @@ async function assertReadOnlyConsultation(
       { cause },
     )
   }
-  site.slot.poisoned = `${detail} and the host could not restore it; the task stops for authorized recovery`
-  throw new Error(`refused: ${site.slot.poisoned}`, { cause })
+  const reason = `${detail} and the host could not restore it`
+  const unconfirmed = site.slot.left
+  if (unconfirmed === undefined) {
+    site.slot.left = { head: before.head, reason }
+  } else {
+    site.slot.left = { ...unconfirmed, reason: `${unconfirmed.reason}; also ${reason}` }
+  }
+  throw new Error(`refused: ${reason}; ${STOPS_FOR_RECOVERY}`, { cause })
 }
 
 export type { ConsultationSite }

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { validCheckpoint } from "../src/checkpointValidate.ts"
 import type { TaskRunContext } from "../src/factoryTypes.ts"
-import { deliveredVerdicts, roundInputsKey } from "../src/taskReviewRound.ts"
+import { deliveredVerdicts, reusableVerdict, roundInputsKey } from "../src/taskReviewRound.ts"
+import type { Verdict } from "../src/types.ts"
 import { removeFixtures } from "./execution.ts"
 import { fixture, recoveryDirectories } from "./recoverFixture.ts"
 
@@ -28,9 +29,17 @@ describe("the verdicts a review round delivered", () => {
     const context = contextWith(tstate)
     const key = roundInputsKey(INPUTS)
     const first = deliveredVerdicts(context, key)
-    first.S1 = { findings: [] }
-    expect(deliveredVerdicts(context, key).S1).toEqual({ findings: [] })
+    first.S1 = { verdict: "ACCEPT", findings: [] }
+    expect(deliveredVerdicts(context, key).S1).toEqual({ verdict: "ACCEPT", findings: [] })
     expect(deliveredVerdicts(context, roundInputsKey({ ...INPUTS, diff: "+b" }))).toEqual({})
+  })
+
+  test("a delivered verdict is reused with its reviewer's word, and one saved without the word is judged again", () => {
+    const rejected: Verdict = { verdict: "REJECT", findings: [], resolved: ["L1"] }
+    expect(reusableVerdict({ [SCOPE]: { ...rejected } }, SCOPE)).toEqual(rejected)
+    // A checkpoint saved before the word was kept: nothing says its reviewer accepted.
+    expect(reusableVerdict({ [SCOPE]: { findings: [] } }, SCOPE)).toBeUndefined()
+    expect(reusableVerdict({}, SCOPE)).toBeUndefined()
   })
 
   test("the key changes with the material a reviewer is shown, and only with it", () => {
@@ -69,5 +78,29 @@ describe("the checkpoint's stored review round", () => {
       verdicts: { [SCOPE]: { findings: "none" } },
     } as never
     expect(validCheckpoint(malformed, "0004-recovery")).toBe(false)
+  })
+
+  test("a stored verdict keeps its reviewer's word, ACCEPT or REJECT and nothing else", async () => {
+    const h = await fixture()
+    const stored = (verdict: unknown) => {
+      const checkpoint = structuredClone(h.checkpoint)
+      checkpoint.tasks = {
+        t: {
+          stage: "review",
+          worktree: "/tmp/task",
+          branch: "makina/0004-recovery/task",
+          transientRetries: 0,
+          gateAttempts: 0,
+          reviewAttempts: 1,
+          mergeAttempts: 0,
+          reviewRound: { key: "k", verdicts: { [SCOPE]: { verdict, findings: [] } } },
+        },
+      } as unknown as typeof checkpoint.tasks
+      return validCheckpoint(checkpoint, "0004-recovery")
+    }
+    expect(stored("ACCEPT")).toBe(true)
+    expect(stored("REJECT")).toBe(true)
+    expect(stored("MAYBE")).toBe(false)
+    expect(stored(true)).toBe(false)
   })
 })

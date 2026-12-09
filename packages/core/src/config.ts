@@ -1,6 +1,6 @@
-import { mkdir, readFile, realpath } from "node:fs/promises"
+import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { parse } from "smol-toml"
+import { parse, TomlError } from "smol-toml"
 import { applyBasicSettings, baseBranchProblem } from "./configBasic.ts"
 import { applyCaps } from "./configCaps.ts"
 import { applyDelivery, applyWatch } from "./configDelivery.ts"
@@ -9,23 +9,42 @@ import { applyJournal, DEFAULT_JOURNAL_MEGABYTES } from "./configJournal.ts"
 import { applyModels } from "./configModels.ts"
 import { applyServices } from "./configServices.ts"
 import { applySource } from "./configSource.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing, writeFileKeepingMode } from "./fsPath.ts"
+import { errorCode, errorMessage } from "./errorMessage.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import { canonicalPath } from "./fsCanonicalPath.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  unlessMissing,
+  writeFileAtomic,
+  writeFileKeepingMode,
+} from "./fsPath.ts"
 import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { registerServiceSecrets } from "./serviceSecrets.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
+/** Longest factory.toml the host reads. */
+const MAX_FACTORY_SETTINGS_BYTES = 1_048_576
+
 /**
  * Read the local factory settings and whether the file exists, so a present
  * empty file is never mistaken for a missing one. Only a missing config reads
- * as empty text with `exists: false`.
- * @throws {Error} Any read failure other than a missing file; an unreadable
- *   file is never treated as empty.
+ * as empty text with `exists: false`. A settings link is read where it leads,
+ * as it is written there; what is read is a regular file of at most
+ * {@link MAX_FACTORY_SETTINGS_BYTES}, so a FIFO is never waited on.
+ * @throws {Error} Any read failure other than a missing file, naming the file
+ *   and the failure's code; an unreadable file is never treated as empty.
  */
 async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
-  const text = await unlessMissing(readFile(factoryConfigPath(root), "utf8"))
+  const path = factoryConfigPath(root)
+  let text: string | undefined
+  try {
+    text = await readBoundedStateFile(await canonicalPath(path), MAX_FACTORY_SETTINGS_BYTES)
+  } catch (error) {
+    throw new Error(`${path} is unreadable (${errorCode(error)})`, { cause: error })
+  }
   if (text === undefined) {
     return { text: "", exists: false }
   }
@@ -93,23 +112,27 @@ function factoryConfigPath(root: string): string {
  * Replace the factory settings with `text`, terminated by exactly one trailing
  * newline when it lacks one. The file is written to a unique sibling and renamed
  * over the target (through a symlinked settings file to its real target), so a
- * crash or a concurrent reader never observes a torn or truncated file, and an
- * existing file keeps its permission mode. Atomic replacement does not serialize
+ * crash or a concurrent reader never observes a torn or truncated file. An
+ * existing file keeps its permission mode; a new file is private to its owner,
+ * and so is a new `.makina` directory. Atomic replacement does not serialize
  * concurrent read-modify-write editors: the last rename wins.
  * @throws {Error} When the directory, temporary file or rename fails.
  */
 async function writeFactoryConfigText(root: string, text: string): Promise<void> {
   const path = factoryConfigPath(root)
-  await mkdir(dirname(path), { recursive: true })
-  const target = await unlessMissing(realpath(path), path)
+  await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const target = await unlessMissing(realpath(path))
   let choice: string
   if (text.endsWith("\n")) {
     choice = text
   } else {
     choice = `${text}\n`
   }
-  // An existing file keeps its exact permissions; a new one gets the default creation mode.
-  await writeFileKeepingMode(target, choice)
+  if (target === undefined) {
+    await writeFileAtomic(path, choice, { mode: PRIVATE_FILE_MODE })
+  } else {
+    await writeFileKeepingMode(target, choice)
+  }
 }
 
 /**
@@ -164,14 +187,34 @@ function initialConfig(): FactoryConfig {
   }
 }
 
+/** What the parser says before the lines of the file it quotes, so a token written there is never repeated. */
+const TOML_ERROR_PREFIX = "Invalid TOML document: "
+
+/**
+ * The parsed text of a factory.toml.
+ * @throws {Error} When it is not valid TOML: the line, the column and the parser's reason, and nothing of the file's
+ *   text, which may hold a token written where a variable's name belongs.
+ */
 function parseToml(text: string): Record<string, unknown> {
   try {
     return parse(text) as Record<string, unknown>
   } catch (error) {
-    throw new Error(`factory.toml is not valid TOML: ${errorMessage(error)}`, {
-      cause: error,
-    })
+    throw invalidTomlError(error)
   }
+}
+
+/** The refusal of text the parser could not read: where, and why, without the parser's error or its quoted lines. */
+function invalidTomlError(error: unknown): Error {
+  const [reason = ""] = errorMessage(error).split("\n", 1)
+  let where = ""
+  if (error instanceof TomlError) {
+    where = `line ${error.line}, column ${error.column}: `
+  }
+  let stated = reason
+  if (reason.startsWith(TOML_ERROR_PREFIX)) {
+    stated = reason.slice(TOML_ERROR_PREFIX.length)
+  }
+  return new Error(`factory.toml is not valid TOML: ${where}${stated}`)
 }
 
 export {
@@ -179,7 +222,9 @@ export {
   factoryConfigPath,
   loadFactoryConfig,
   loadJournalByteLimit,
+  MAX_FACTORY_SETTINGS_BYTES,
   parseFactoryConfig,
+  parseToml,
   readFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,

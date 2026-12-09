@@ -22,6 +22,10 @@ export class PlanningApiState {
   earlyRequests?: (sessionId: string) => Promise<void>
   /** Runs when a packet author session is prompted, before it writes or replies. */
   packetStarted?: (sessionId: string) => Promise<void>
+  /** Runs when a session is read, before it is answered: a role's spawn reads its parent just before the host creates the role's session. */
+  sessionLookedUp?: (sessionId: string) => Promise<void>
+  /** How each packet request a fake architect made settled, in the order they settled. */
+  readonly packetOutcomes: PromiseSettledResult<unknown>[] = []
   duplicatePacketResults: PromiseSettledResult<unknown>[] = []
   holdDiscovery?: () => Promise<void>
   /** Replies the next discovery turns give, in order, before the default prose decomposition. */

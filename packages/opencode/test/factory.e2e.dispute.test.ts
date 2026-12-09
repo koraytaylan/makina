@@ -72,9 +72,13 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test(
-  "work rejected again after its dispute fails the task without another amendment architect",
-  async () => {
+test.each([
+  ["rejected again", "rejected-work-resubmitted", REJECTION],
+  // The fresh reviewers keep the disputed finding by rejecting without retiring or restating it.
+  ["rejected again without a restated finding", "rejected-work-kept-open", verdictReply("REJECT")],
+])(
+  "work %s after its dispute fails the task without another amendment architect",
+  async (_case, name, again) => {
     let reviews = 0
     let amendments = 0
     const script: Script = {
@@ -87,14 +91,17 @@ test(
       },
       review: () => {
         reviews += 1
-        return REJECTION
+        if (reviews === 1) {
+          return REJECTION
+        }
+        return again
       },
       amendment: () => {
         amendments += 1
         return RULING
       },
     }
-    const h = await harness("rejected-work-resubmitted", "true", script)
+    const h = await harness(name, "true", script)
     expect(await h.run()).toStartWith("failed:")
     const task = await savedTask(h.root)
     expect(task?.stage).toBe("failed")

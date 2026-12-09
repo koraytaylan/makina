@@ -51,7 +51,7 @@ type InitAnswerKey = (typeof INIT_ANSWER_KEYS)[number]
 /** What `/makina-init` was told, each answer a text; a key left out was not answered. */
 type InitAnswers = Readonly<Partial<Record<InitAnswerKey, string>>>
 
-/** The flag the wizard once needed to ask again for a repository that already has settings; it is still accepted, takes no value and does nothing, since the wizard is asked on every run. */
+/** The flag that says the answers are a whole setup, as a wizard gives them, so what they do not state is not kept from the settings; it takes no value. */
 const SETUP_FLAG = "setup"
 
 /** The flag that saves answers whose check failed, or that was not made; it takes no value. */
@@ -60,7 +60,7 @@ const SKIP_CHECK_FLAG = "skip-check"
 /** The flags that take no value. */
 const VALUELESS_FLAGS = [SETUP_FLAG, SKIP_CHECK_FLAG] as const
 
-/** What the command's argument said: a folder, answers, and whether the wizard was asked for. */
+/** What the command's argument said: a folder, answers, whether they are a whole setup, and whether the check is skipped. */
 interface InitArguments {
   /** The folder, empty when none was named. */
   readonly folder: string
@@ -89,15 +89,29 @@ function isAnswerKey(name: string): name is InitAnswerKey {
   return (INIT_ANSWER_KEYS as readonly string[]).includes(name)
 }
 
-/** The words of a flags text, each with its escapes resolved. */
-function flagWords(text: string): string[] {
+/** One word of the flags, with its escapes resolved, and whether it was quoted, which makes it a value. */
+interface FlagWord {
+  readonly text: string
+  readonly quoted: boolean
+}
+
+/** The words of a flags text. */
+function flagWords(text: string): FlagWord[] {
   return [...text.matchAll(FLAG_WORD)].map((match) => {
     const { quoted, bare } = match.groups as { quoted?: string; bare?: string }
     if (quoted === undefined) {
-      return bare as string
+      return { text: bare as string, quoted: false }
     }
-    return quoted.replace(ESCAPED_CHARACTER, (_whole, escaped: string) => escaped)
+    return {
+      text: quoted.replace(ESCAPED_CHARACTER, (_whole, escaped: string) => escaped),
+      quoted: true,
+    }
   })
+}
+
+/** Whether a word names a flag: unquoted, and beginning with `--`. */
+function isFlag(word: FlagWord): boolean {
+  return !word.quoted && word.text.startsWith(FLAG_PREFIX)
 }
 
 /**
@@ -106,27 +120,27 @@ function flagWords(text: string): string[] {
  */
 function flagValue(
   name: string,
-  value: string | undefined,
+  value: FlagWord | undefined,
   answers: Partial<Record<InitAnswerKey, string>>,
 ): [InitAnswerKey, string] {
   if (!isAnswerKey(name)) {
     const known = [...INIT_ANSWER_KEYS, ...VALUELESS_FLAGS].map((key) => `--${key}`).join(", ")
     throw new Error(refusalOf(`unknown flag --${name}; the init command takes ${known}`))
   }
-  if (value === undefined || value.startsWith(FLAG_PREFIX)) {
+  if (value === undefined || isFlag(value)) {
     throw new Error(refusalOf(`--${name} needs a value`))
   }
   if (answers[name] !== undefined) {
     throw new Error(refusalOf(`--${name} is given twice`))
   }
-  return [name, value]
+  return [name, value.text]
 }
 
 /**
  * Reads the flags words into answers.
  * @throws {Error} A refusal naming an unknown flag, a flag without a value, a repeated flag or a stray word.
  */
-function parseFlagWords(words: readonly string[]): {
+function parseFlagWords(words: readonly FlagWord[]): {
   answers: InitAnswers
   setup: boolean
   skipCheck: boolean
@@ -136,11 +150,13 @@ function parseFlagWords(words: readonly string[]): {
   let skipCheck = false
   let index = 0
   while (index < words.length) {
-    const word = words[index] as string
-    if (!word.startsWith(FLAG_PREFIX)) {
-      throw new Error(refusalOf(`unexpected word "${word}" after the flags of the init command`))
+    const word = words[index] as FlagWord
+    if (!isFlag(word)) {
+      throw new Error(
+        refusalOf(`unexpected word "${word.text}" after the flags of the init command`),
+      )
     }
-    const name = word.slice(FLAG_PREFIX.length)
+    const name = word.text.slice(FLAG_PREFIX.length)
     index += 1
     if (name === SETUP_FLAG) {
       setup = true

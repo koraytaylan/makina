@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import {
   asRefusal,
+  CAUSE_CHAIN_STEPS,
   errorCode,
   errorMessage,
   isRefusal,
@@ -65,6 +66,35 @@ test("plainFailureCause names an errno code in words and never returns the raw m
     "an unexpected error occurred",
   )
   expect(plainFailureCause("thrown text")).toBe("an unexpected error occurred")
+})
+
+/** An error whose cause is `cause`, as a read failure wrapped with its path is. */
+const wrapping = (cause: unknown): Error => new Error("/x/factory.toml is unreadable", { cause })
+
+/** The errno error a failed read throws. */
+const errno = (code: string): Error => Object.assign(new Error(`${code}: failed`), { code })
+
+test("plainFailureCause takes the errno code from the cause chain when the error has none, and its own code first", () => {
+  expect(plainFailureCause(wrapping(errno("ENOTDIR")))).toBe("a state path is not a directory")
+  expect(plainFailureCause(wrapping(wrapping(errno("EACCES"))))).toBe("permission was denied")
+  expect(plainFailureCause(Object.assign(wrapping(errno("ENOTDIR")), { code: "EACCES" }))).toBe(
+    "permission was denied",
+  )
+  expect(plainFailureCause(Object.assign(wrapping(errno("ENOTDIR")), { code: "EWHATEVER" }))).toBe(
+    "an unexpected error occurred",
+  )
+  expect(plainFailureCause(wrapping("thrown text"))).toBe("an unexpected error occurred")
+})
+
+test("plainFailureCause reads the cause chain only a few steps deep, and ends on a cyclic one", () => {
+  let deep: Error = errno("ENOTDIR")
+  for (let step = 0; step <= CAUSE_CHAIN_STEPS; step += 1) {
+    deep = wrapping(deep)
+  }
+  expect(plainFailureCause(deep)).toBe("an unexpected error occurred")
+  const cyclic = new Error("loop")
+  cyclic.cause = cyclic
+  expect(plainFailureCause(cyclic)).toBe("an unexpected error occurred")
 })
 
 /** A message far past what a reply shows. */

@@ -4,8 +4,9 @@
 #   curl -fsSL https://github.com/koraytaylan/makina/releases/latest/download/install.sh | sh
 #   curl -fsSL <the same> | sh -s -- install all    # or any other makina command
 #
-# It downloads the release's tarball into a temporary folder, checks it against the release's checksum, runs the
-# makina command line from it, and removes the folder. With no words it runs `makina install`.
+# It downloads the release's tarball into a temporary folder, checks it against the release's checksum, installs the
+# release's dependencies there from the lockfile it ships, runs the makina command line from it, and removes the
+# folder. With no words it runs `makina install`.
 #
 # MAKINA_VERSION     `latest` (the default: the newest release), `develop` (the newest pre-release of the
 #                    development branch), or a version such as 0.1.0 or v0.1.0
@@ -71,6 +72,17 @@ console.log(hash.digest("hex"))') || fail "could not check the download; nothing
     fail "the download does not match the release's checksum; nothing was changed. Run the command again."
 }
 
+# Installs the dependencies of the unpacked release in $1 inside it, from the lockfile it ships, as an install does for
+# a snapshot: Bun reads the release's workspace manifest, which the lockfile was made from, in place of the release's
+# own manifest, which goes back once the install is done.
+install_dependencies() {
+  mv "$1/package.json" "$1/release-package.json" &&
+    cp "$1/makina-workspace.json" "$1/package.json" &&
+    (cd "$1" && bun install --frozen-lockfile --production --ignore-scripts) &&
+    mv "$1/release-package.json" "$1/package.json" ||
+    fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
+}
+
 main() {
   require bun " (install it from https://bun.sh)"
   require curl ""
@@ -92,6 +104,8 @@ main() {
   download "$url/$tarball.sha256" "$work/$tarball.sha256"
   check_download "$work/$tarball" "$work/$tarball.sha256"
   tar -xzf "$work/$tarball" -C "$work/release" || fail "could not unpack the download; nothing was changed."
+  say "installing makina's dependencies from the release's lockfile"
+  install_dependencies "$work/release"
 
   say "running makina $*"
   launcher=$work/release/packages/cli/bin/makina.mjs

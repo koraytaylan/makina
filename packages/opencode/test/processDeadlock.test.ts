@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { type ChildProcess, spawn } from "node:child_process"
 import { open, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -15,6 +15,7 @@ import {
 import { promptAndExtract } from "@makina/core/promptTurn.ts"
 import { finishRoleSession } from "@makina/core/roleFinish.ts"
 import { spawnSession } from "@makina/core/roleSpawn.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import type { SessionInfo } from "@makina/core/sessionShapes.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
@@ -76,6 +77,15 @@ interface Fixture {
   readonly exited: Promise<void>
 }
 
+/** Every fixture the running test started, ended after it whatever its outcome. */
+const fixtures: Fixture[] = []
+
+afterEach(async () => {
+  await forEachSequentially(fixtures.splice(0), (fixture) =>
+    within(end(fixture), "a fixture's exit"),
+  )
+})
+
 /** `code` run by Python with `variables` added, its output in a file, after a moment to reach its wait. */
 async function python(code: string, variables: Record<string, string>): Promise<Fixture> {
   const output = join(await scratch(), "output")
@@ -90,8 +100,10 @@ async function python(code: string, variables: Record<string, string>): Promise<
     throw new Error("python did not start")
   }
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+  const fixture = { child, pid, output, exited }
+  fixtures.push(fixture)
   await waitForWait(pid)
-  return { child, pid, output, exited }
+  return fixture
 }
 
 /** Resolve once the main thread of `pid` is inside a system call, or when the budget runs out. */
@@ -125,7 +137,6 @@ async function everyThreadWaitsForGood(pid: number): Promise<boolean> {
 async function stuck(code: string, variables: Record<string, string>): Promise<Fixture> {
   const fixture = await python(code, variables)
   if (!(await pollUntil(() => everyThreadWaitsForGood(fixture.pid), WAIT_BUDGET))) {
-    await end(fixture)
     throw new Error("the fixture never reached its deadlock")
   }
   return fixture
@@ -175,17 +186,13 @@ describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system cal
   test("a process every thread of which waits for good is deadlocked at the second look, not the first", async () => {
     const value = crypto.randomUUID()
     const fixture = await stuck(TWO_THREAD_DEADLOCK, { [MARK]: value })
-    try {
-      const watch = watchOf(value)
-      expect(await watch.look()).toEqual([])
-      const [found, ...others] = await watch.look()
-      expect(others).toEqual([])
-      expect(found?.pid).toBe(fixture.pid)
-      expect(found?.threads).toBe(2)
-      expect(found?.command).toContain("python3 -c")
-    } finally {
-      await end(fixture)
-    }
+    const watch = watchOf(value)
+    expect(await watch.look()).toEqual([])
+    const [found, ...others] = await watch.look()
+    expect(others).toEqual([])
+    expect(found?.pid).toBe(fixture.pid)
+    expect(found?.threads).toBe(2)
+    expect(found?.command).toContain("python3 -c")
   })
 
   test("a deadlocked process is told why in its output and killed", async () => {
@@ -195,7 +202,6 @@ describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system cal
     await watch.look()
     const [found] = await watch.look()
     if (found === undefined) {
-      await end(fixture)
       throw new Error("the deadlock was not found")
     }
     const report = await stopDeadlocked(found)
@@ -210,17 +216,13 @@ describe.skipIf(!READS_SYSTEM_CALLS)("where /proc shows each thread's system cal
 
   test("a timed wait, a sleep and a process of another unit are never deadlocked", async () => {
     const value = crypto.randomUUID()
-    const timed = await python(TIMED_WAIT, { [MARK]: value })
-    const sleeping = await python(SLEEP, { [MARK]: value })
-    const elsewhere = await stuck(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
-    try {
-      const watch = watchOf(value)
-      await watch.look()
-      expect(await watch.look()).toEqual([])
-      expect(await watch.look()).toEqual([])
-    } finally {
-      await Promise.all([end(timed), end(sleeping), end(elsewhere)])
-    }
+    await python(TIMED_WAIT, { [MARK]: value })
+    await python(SLEEP, { [MARK]: value })
+    await stuck(SELF_DEADLOCK, { [MARK]: crypto.randomUUID() })
+    const watch = watchOf(value)
+    await watch.look()
+    expect(await watch.look()).toEqual([])
+    expect(await watch.look()).toEqual([])
   })
 })
 

@@ -1,9 +1,11 @@
 import { createHash, type Hash } from "node:crypto"
 import type { Stats } from "node:fs"
-import { open, readlink } from "node:fs/promises"
+import { open, readdir, readlink } from "node:fs/promises"
 import { join } from "node:path"
+import { compareCodeUnits } from "./compare.ts"
 import { BOUNDED_READ_FLAGS } from "./fsBoundedRead.ts"
-import { isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
+import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
+import { forEachSequentially, mapSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
@@ -56,6 +58,34 @@ async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry>
     return { path, kind: "special", mode: info.mode }
   }
   return regularFileEntry(file, path)
+}
+
+/** Every path under `directory`, relative to it, without entering a link; a directory that vanished holds none. */
+async function treePaths(directory: string, prefix = ""): Promise<string[]> {
+  const entries = await unlessAbsent(readdir(join(directory, prefix), { withFileTypes: true }), [])
+  const below = await mapSequentially(entries, async (entry) => {
+    const path = join(prefix, entry.name)
+    if (entry.isDirectory()) {
+      return [path, ...(await treePaths(directory, path))]
+    }
+    return [path]
+  })
+  return below.flat()
+}
+
+/**
+ * Frame everything under `directory` as plain files: the count of its paths, then each path's entry in
+ * sorted order, read as {@link snapshotEntry} reads it. Nothing under it is run or followed, so a
+ * repository there is read without Git: its own Git directory is files like any other, and none of its
+ * files is left out as ignored.
+ */
+async function frameTree(hash: HashSink, directory: string): Promise<void> {
+  const paths = (await treePaths(directory)).sort(compareCodeUnits)
+  frameRecord(hash, String(paths.length))
+  // Entries feed one running hash, so they are recorded strictly in sorted order.
+  await forEachSequentially(paths, async (path) => {
+    frameRecord(hash, JSON.stringify(await snapshotEntry(directory, path)))
+  })
 }
 
 async function regularFileEntry(file: string, path: string): Promise<SnapshotEntry> {
@@ -133,4 +163,4 @@ async function hashRegularFile(
 }
 
 export type { HashSink, SnapshotEntry }
-export { frameRecord, hashRegularFile, RegularFileMismatchError, snapshotEntry }
+export { frameRecord, frameTree, hashRegularFile, RegularFileMismatchError, snapshotEntry }

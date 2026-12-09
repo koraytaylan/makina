@@ -13,7 +13,7 @@ import { withEnv } from "./env.ts"
 /**
  * Process Git settings pinning a test identity and disabling commit signing, for
  * repositories `/makina-init` creates itself, where no local config can be set first.
- * Global configuration stays visible, so hooks and other settings still apply.
+ * Global configuration stays visible, so its other settings still apply.
  */
 const HERMETIC_GIT_ENV = {
   [GIT_AUTHOR_NAME_KEY]: "test",

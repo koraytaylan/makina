@@ -18,11 +18,11 @@
  * - `github.url` is the API URL (`http://127.0.0.1:<port>`) and `github.connection` a ready
  *   `GithubConnection` for it.
  * - It serves exactly the endpoints the adapters call, under `/repos/<owner>/<name>`: list, create and
- *   read pull requests; list a pull request's reviews and review comments; list repository issues; update
- *   an issue; list and create an issue's (or pull request's) comments. Listings honor `state`, `head`,
- *   `labels`, `assignee` (a login, `*` or `none`), `since` (by update time), `direction` (`created`
- *   order only) and `per_page`/`page`, with a `Link: <...>; rel="next"` header; `pageSize` caps a page
- *   so a test exercises paging.
+ *   read pull requests; list a pull request's reviews and review comments; read what an account may do
+ *   in the repository; list repository issues; update an issue; list and create an issue's (or pull
+ *   request's) comments. Listings honor `state`, `head`, `labels`, `assignee` (a login, `*` or
+ *   `none`), `since` (by update time), `direction` (`created` order only) and `per_page`/`page`, with
+ *   a `Link: <...>; rel="next"` header; `pageSize` caps a page so a test exercises paging.
  * - An issue carries its `assignees` and its `milestone` (null without one), as `addIssue` sets them.
  * - An issue added with `parent` is that issue's sub-issue: `GET /issues/<n>/sub_issues` lists an
  *   issue's sub-issues, open and closed, and every issue carries its `url`, `repository_url`,
@@ -33,7 +33,13 @@
  *   repository or an unknown endpoint 404. Every request that arrived is in `github.requests`.
  * - The clock stamps each event one minute after the previous one from 2026-01-01T00:00:00Z, unless the
  *   test passes `at`. People default to the `MEMBER` association; `null` is a deleted account.
- * - What the adapters post is authored by `viewer` (default `{ login: "makina-bot" }`).
+ * - `GET /collaborators/<login>/permission` answers a person's `permission`, for the token's account
+ *   and for whoever authored a review or a comment; 404 for any other login. It defaults to `read`,
+ *   so a test names `write` or `admin` on each person whose review is to count.
+ * - A line comment's update time is the time it was drafted. Whether GitHub raises it when the
+ *   comment's review is submitted is not known, so the fake does not: a test that needs it raised
+ *   passes `updatedAt` to `addReviewComment`.
+ * - What the adapters post is authored by `viewer` (default `makina-bot`, who may write).
  * - With `bareRepository`, the branches of that bare repository (a path) are read before every
  *   request and set as a push would set them, so a run that pushes there needs no `pushBranch`.
  */
@@ -46,11 +52,11 @@ import {
 import { gitOk } from "../src/git.ts"
 import type { GithubConnection } from "../src/githubApi.ts"
 import { issueControls, pullControls, reviewControls } from "./fakeGithubControls.ts"
+import { type FakePerson, remember } from "./fakeGithubPeople.ts"
 import { answer, notFound, type PullDraft, type RouteContext } from "./fakeGithubRoutes.ts"
 import {
   type FakeComment,
   type FakeIssue,
-  type FakePerson,
   type FakePullRequest,
   type FakeReviewState,
   fakeStore,
@@ -105,7 +111,10 @@ interface FakeGithub {
   /** Open a pull request as a person would, outside the adapters. */
   readonly openPullRequest: (draft: PullDraft) => number
   readonly pullRequest: (number: number) => FakePullRequest
-  readonly merge: (number: number, commit: string) => void
+  /** Merge the pull request; without `commit` the reply names no merge commit, as github.com's does. */
+  readonly merge: (number: number, commit?: string) => void
+  /** Change the branch the pull request merges into, as a person does on its page. */
+  readonly retarget: (number: number, base: string) => void
   readonly close: (number: number) => void
   /** Set GitHub's `mergeable`: false is a conflict, null not computed yet. */
   readonly setMergeable: (number: number, mergeable: boolean | null) => void
@@ -119,7 +128,12 @@ interface FakeGithub {
       readonly at?: string
     },
   ) => number
-  /** `line: null` is an outdated comment. */
+  /**
+   * `line: null` is an outdated comment. With `review`, the id `submitReview` answered, the comment
+   * was submitted with that review, and `at` is when it was drafted. Its update time stays at `at`,
+   * which is all that is certain: whether GitHub raises it when the review is submitted is not known,
+   * so a test that needs it raised passes `updatedAt`.
+   */
   readonly addReviewComment: (
     number: number,
     comment: {
@@ -127,7 +141,9 @@ interface FakeGithub {
       readonly body: string
       readonly path: string
       readonly line: number | null
+      readonly review?: number
       readonly at?: string
+      readonly updatedAt?: string
     },
   ) => number
   readonly addComment: (
@@ -141,7 +157,8 @@ interface FakeGithub {
 
 /** GitHub's maximum `per_page`. */
 const MAX_PAGE_SIZE = 100
-const DEFAULT_VIEWER: FakePerson = { login: "makina-bot" }
+/** The token's account pushes the branches it delivers, so it may write. */
+const DEFAULT_VIEWER: FakePerson = { login: "makina-bot", permission: "write" }
 
 function unauthorized(): Response {
   return jsonReply({ message: "Requires authentication" }, UNAUTHORIZED)
@@ -227,12 +244,14 @@ function fakeGithub(options: FakeGithubOptions): Promise<FakeGithub> {
   })
   const url = `http://127.0.0.1:${server.port}`
   const [owner = ""] = options.repository.split("/")
+  const viewer = options.viewer ?? DEFAULT_VIEWER
+  remember(store.people, viewer)
   context = {
     store,
     site: { origin: url, repository: options.repository },
     owner,
     pageSize: options.pageSize ?? MAX_PAGE_SIZE,
-    viewer: options.viewer ?? DEFAULT_VIEWER,
+    viewer,
   }
   return Promise.resolve({
     url,

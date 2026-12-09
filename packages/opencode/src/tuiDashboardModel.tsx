@@ -27,17 +27,13 @@ function fileMarkdown(file: DashboardPlan["files"][number]): string {
   return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
 }
 
-/**
- * The TUI's selected model as a session-create model ref, or undefined when
- * nothing is selected. Sessions makina creates are pinned to it: a model-less
- * session is resolved by the host to an arbitrary catalog default the user
- * never chose.
- */
 /** Repository and owning session context for a full-screen dashboard panel. */
 interface MakinaDashboardProps {
   root: string
   [SESSION_ID_FIELD]: string
   panelWidth: number
+  /** Whether the host's session panel holds keyboard focus; the dashboard's keys are live only then. */
+  focused: boolean
   onClose: () => void
   context: TuiContext
 }

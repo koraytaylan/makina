@@ -7,12 +7,13 @@
  * plan records into the user's main working tree, which the next run then
  * refused. A checkout-only role is confined further (see roleCheckoutOnly.ts).
  */
-import { realpath } from "node:fs/promises"
-import { resolve } from "node:path"
-import { errorMessage, refusalOf } from "./errorMessage.ts"
+import { realpath, writeFile } from "node:fs/promises"
+import { isAbsolute, join, resolve, sep } from "node:path"
+import { errorCode, errorMessage, refusalOf } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import { canonicalPath } from "./fsCanonicalPath.ts"
+import { canonicalPaths } from "./fsCanonicalPath.ts"
 import { gitOk } from "./git.ts"
+import { WORKTREE_CONFIGURATION } from "./gitDirectoryNames.ts"
 import { commonDirectoryAndOwner } from "./gitRepository.ts"
 import { type HostPlatform, hostPlatform } from "./hostPlatform.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -22,6 +23,7 @@ import {
   type CheckoutOnlyShellScope,
   type ConfinedShellScope,
   type Confinement,
+  gitConfigurationFiles,
   NO_WRITABLE_SCOPE,
 } from "./roleConfinementScope.ts"
 import {
@@ -57,6 +59,17 @@ const PROBE_START_FAILURE_CODES: ReadonlySet<string> = new Set([
   "ENOSPC",
   "EDQUOT",
 ])
+
+/** Make an empty `config.worktree` in `gitDirectory` unless anything has that name already, a link included. */
+async function makeWorktreeConfiguration(gitDirectory: string): Promise<void> {
+  try {
+    await writeFile(join(gitDirectory, WORKTREE_CONFIGURATION), "", { flag: "wx" })
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") {
+      throw error
+    }
+  }
+}
 
 /**
  * `command` rewritten to run in the plain role sandbox of the host's platform: the whole repository read-only, the
@@ -181,9 +194,9 @@ export type {
 export { USER_RUNTIME_ROOT }
 
 /**
- * The role's own trees the shell binds writable (roleTreeBinds): its checkout, the shared Git directory when a main
- * working tree's role writes it, and a linked worktree's own Git directory. A linked role's shared directory is
- * bound read-only, so it is not listed.
+ * The role's own trees its sandboxed shell writes: its checkout, the shared Git directory when a main working
+ * tree's role writes it, and a linked worktree's own Git directory. A linked role's shared directory is
+ * read-only there, so it is not listed.
  */
 export function ownWritableTrees(confinement: Confinement): string[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
@@ -202,7 +215,12 @@ export interface SandboxProbe {
   probe?: Promise<boolean>
 }
 
-/** Resolve the confinement of a role working in `checkout`. */
+/**
+ * Resolve the confinement of a role working in `checkout`. A linked checkout's Git directory is given an
+ * empty `config.worktree` when it has none: bubblewrap holds a file read-only only where one exists, and a
+ * role that could make that file would write configuration the host's Git reads (gitConfigurationFiles).
+ * Git reads an empty one as no setting at all.
+ */
 export async function roleConfinement(checkout: string): Promise<Confinement> {
   const [resolved, gitDirectory, { common, owner }] = await Promise.all([
     realpath(checkout),
@@ -210,27 +228,74 @@ export async function roleConfinement(checkout: string): Promise<Confinement> {
     commonDirectoryAndOwner(checkout),
   ])
   const [repository, commonDirectory] = await Promise.all([realpath(owner), realpath(common)])
-  return { checkout: resolved, repository, gitDirectory, commonDirectory }
+  const confinement = { checkout: resolved, repository, gitDirectory, commonDirectory }
+  if (!bashWritesSharedGit(confinement)) {
+    await makeWorktreeConfiguration(gitDirectory)
+  }
+  return confinement
 }
 
 /**
- * The refusal a file-tool write to `path`, resolved against `cwd`, gets under `confinement`, or undefined when
+ * Where the kernel may open the `path` a file tool names against `cwd`: the path with every `..` taken as text,
+ * as `resolve` gives it, and the path as named, in which a `..` after a link steps from the link's target. A
+ * host's tool may hand the kernel either one, so a path is allowed only where both are.
+ */
+export function namedPathTargets(path: string, cwd: string): Promise<string[]> {
+  let named = path
+  if (!isAbsolute(path)) {
+    named = `${cwd}${sep}${path}`
+  }
+  return canonicalPaths([resolve(cwd, path), named])
+}
+
+/**
+ * The refusal a file-tool write to `path`, named against `cwd`, gets under `confinement`, or undefined when
  * the write may proceed. The shared Git directory is refused wherever it lies, even outside the repository when
- * it is separate; otherwise a path outside the repository or inside the role's checkout is allowed.
+ * it is separate, and so is a file that decides the checkout's Git configuration ({@link gitConfigurationRefusal});
+ * otherwise a path outside the repository or inside the role's checkout is allowed. The path is
+ * judged at each place the kernel may open it ({@link namedPathTargets}) and refused when either is.
  */
 export async function confinedWriteRefusal(
   path: string,
   cwd: string,
   confinement: Confinement,
 ): Promise<string | undefined> {
-  const target = await canonicalPath(resolve(cwd, path))
-  if (inPathTree(target, confinement.commonDirectory)) {
+  const targets = await namedPathTargets(path, cwd)
+  if (targets.some((target) => inPathTree(target, confinement.commonDirectory))) {
     return sharedGitRefusal(path, confinement)
   }
-  if (inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)) {
+  const refusal = gitConfigurationRefusal(path, targets, confinement)
+  if (refusal !== undefined) {
+    return refusal
+  }
+  if (
+    targets.every(
+      (target) =>
+        inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository),
+    )
+  ) {
     return undefined
   }
   return confinementRefusal(path, confinement)
+}
+
+/**
+ * The refusal a file-tool write to `path` gets when one of the places it may be opened (`targets`, canonical)
+ * is a file that decides which Git configuration is read in the role's checkout (gitConfigurationFiles), or
+ * lies under one: in a linked checkout, its `.git` entry, which lies inside the checkout. Undefined otherwise.
+ */
+export function gitConfigurationRefusal(
+  path: string,
+  targets: readonly string[],
+  confinement: Confinement,
+): string | undefined {
+  const held = gitConfigurationFiles(confinement)
+  if (!targets.some((target) => held.some((file) => inPathTree(target, file)))) {
+    return undefined
+  }
+  return refusalOf(
+    `${path} decides which Git configuration is read in your checkout ${confinement.checkout}, which edit and write tools never change`,
+  )
 }
 
 /** The refusal a confined role receives for a write outside its checkout. */

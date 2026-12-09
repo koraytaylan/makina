@@ -49,6 +49,23 @@ test("a ps row in the zombie state is a zombie", () => {
   })
 })
 
+test("a ps row whose arguments ps could not read, shown as the process's name in parentheses, has no command line", () => {
+  // What ps answers for a process that replaces its program, and for one that exits.
+  expect(parsePsRecord(psReply("S", "(sh)"), PID)).toEqual({
+    processGroup: GROUP,
+    zombie: false,
+    startTime: START_SECONDS,
+    commandLine: "",
+  })
+  expect(parsePsRecord(psReply("?E", "(perl)"), PID)?.commandLine).toBe("")
+  expect(psRunRecord(exited(psReply("S", "(Google Chrome He)")), PID)?.commandLine).toBe("")
+  // Parentheses around a part of the arguments are the arguments' own.
+  expect(parsePsRecord(psReply("S", "sh -c (exit 0)"), PID)?.commandLine).toBe("sh -c (exit 0)")
+  expect(parsePsRecord(psReply("S", "(cd /tmp) && true"), PID)?.commandLine).toBe(
+    "(cd /tmp) && true",
+  )
+})
+
 test("a ps row for another pid, or with a start time that names no real time, does not parse", () => {
   expect(parsePsRecord(psReply("S", "sleep 4"), PID + 1)).toBeUndefined()
   expect(parsePsRecord(`${PID} ${GROUP} S Wed Foo  2 21:22:03 2026 sleep\n`, PID)).toBeUndefined()

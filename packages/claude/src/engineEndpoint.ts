@@ -157,6 +157,5 @@ export {
   endpointsFor,
   engineRoot,
   MAX_SOCKET_PATH_BYTES,
-  pruneDeadEndpoints,
   releaseEndpoint,
 }

@@ -2,7 +2,7 @@
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { git, gitOk, LITERAL_PATHSPECS, WITHOUT_HOOKS } from "./git.ts"
+import { git, gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { hasStagedChanges } from "./gitStatus.ts"
 import { loadPlan } from "./plan.ts"
 import { amendmentBoundary, movedCheckout } from "./planAmendmentBoundary.ts"
@@ -12,7 +12,7 @@ import { pendingTasks } from "./planChecks.ts"
 import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import { planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import { juniorTaskIssues } from "./planTaskGrain.ts"
+import { hostConfigurationTouchIssues, juniorTaskIssues } from "./planTaskGrain.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { toolchainIssues } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
@@ -144,6 +144,17 @@ async function loadAmendedPlan(
       rejected: `the amended plan leaves a pending task past the junior-task bounds a resume of this run is admitted against (${outgrown.join("; ")}); an amendment cannot split a task, so state the amendment within the bounds or leave the record unchanged and report that the task needs a stopped-run repair to split it; the amendment was discarded uncommitted`,
     }
   }
+  // No role changes host configuration, so an amendment may not hand a pending task such a touch; one the
+  // approved task already had is not the amendment's.
+  const configured = new Set(hostConfigurationTouchIssues(pendingTasks(previous)))
+  const unchangeable = hostConfigurationTouchIssues(pendingTasks(amended)).filter(
+    (issue) => !configured.has(issue),
+  )
+  if (unchangeable.length > 0) {
+    return {
+      rejected: `the amended plan gives a pending task host configuration to change (${unchangeable.join("; ")}); no factory role changes it, so leave it out of the amendment or report that a person must make that change; the amendment was discarded uncommitted`,
+    }
+  }
   return { plan: amended }
 }
 
@@ -226,16 +237,7 @@ async function commitPlanAmendment(
   paths: string[],
   message: string,
 ): Promise<void> {
-  await gitOk(worktree, [
-    ...WITHOUT_HOOKS,
-    LITERAL_PATHSPECS,
-    "commit",
-    "--only",
-    "-m",
-    message,
-    "--",
-    ...paths,
-  ])
+  await gitOk(worktree, [LITERAL_PATHSPECS, "commit", "--only", "-m", message, "--", ...paths])
 }
 
 export { commitPlanAmendment, correctableRejection, judgeStagedAmendment }

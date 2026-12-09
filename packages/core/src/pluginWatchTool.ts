@@ -6,7 +6,7 @@
  * only that proof. No answer quotes a tracker's text, which reaches a model only as the framed
  * quotation intake builds: the selected items are named by key, and so is every item in a status.
  */
-import { WATCH_COMMAND_TEXT, WATCH_STOP_ARGUMENT } from "./commandText.ts"
+import { STOP_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STOP_ARGUMENT } from "./commandText.ts"
 import {
   factoryConfigPath,
   parseFactoryConfig,
@@ -22,7 +22,7 @@ import {
 } from "./configSourceEdit.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { asRefusal, errorMessage, refusalOf } from "./errorMessage.ts"
-import { watchIsLive } from "./modeControl.ts"
+import { readWatchRecord, registeredWatchOf, unverifiedWatchText } from "./modeControl.ts"
 import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import type { Log, MakinaTool, MakinaToolResult, ToolExecution } from "./pluginContract.ts"
 import { isPlainRecord } from "./record.ts"
@@ -30,6 +30,7 @@ import { workSourceOf } from "./services.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
+import { itemRunName } from "./watchSession.ts"
 import { watchStatusText } from "./watchStatus.ts"
 
 /** What one call asks for; `check` proves a source and changes nothing. */
@@ -202,8 +203,28 @@ function settingsState(proposal: ProposedSettings, saved: boolean): string {
 }
 
 /**
+ * The refusal of a start while the run of one tracker item holds the watch's registration, or
+ * undefined when none does: that run is not the watch, and a source saved under it would be read by
+ * a run it was never meant for.
+ */
+async function itemRunRefusal(root: string, running: boolean): Promise<string | undefined> {
+  if (!running) {
+    return undefined
+  }
+  const item = (await readWatchRecord(root))?.item
+  if (item === undefined) {
+    return undefined
+  }
+  return refusalOf(
+    `${itemRunName(item)} runs for this repository, not the watch: nothing was saved and no watch was started. Let it finish or end it with /${STOP_COMMAND_NAME}, then start the watch again`,
+  )
+}
+
+/**
  * Prove the settings' source, then for a start save a changed source and start the watch. A watch
- * that already runs reads the settings at each pass, so a saved source needs no restart.
+ * that already runs reads the settings at each pass, so a saved source needs no restart. A start
+ * beside the run of one tracker item, or beside a registration whose lock cannot be verified, is
+ * refused before anything is saved.
  */
 async function startOrCheck(
   dependencies: WatchToolDependencies,
@@ -216,7 +237,17 @@ async function startOrCheck(
   if (input.action === "check") {
     return toolResult({ ok: true, settings: settingsState(proposal, false), ...answer })
   }
-  const running = await watchIsLive(root)
+  const registered = await registeredWatchOf(root)
+  const unverified = unverifiedWatchText(registered?.lockError)
+  if (unverified !== undefined) {
+    // Whose registration it is cannot be told, so nothing is saved for a run it may not be meant for.
+    return refusedCall(refusalOf(`nothing was saved and no watch was started: ${unverified}`))
+  }
+  const running = registered !== undefined
+  const itemRun = await itemRunRefusal(root, running)
+  if (itemRun !== undefined) {
+    return refusedCall(itemRun)
+  }
   if (proposal.changed) {
     await writeFactoryConfigText(root, proposal.text)
     dependencies.log(`source updated in ${factoryConfigPath(root)}`)

@@ -3,6 +3,7 @@ import { LIVE_RUN_STATES, REASON_RUN_STATES } from "@makina/core/dashboardRun.ts
 import { metricsLabel } from "@makina/core/dashboardTaskStatus.ts"
 import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
+import { plainFailureCause } from "@makina/core/errorMessage.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,
@@ -67,9 +68,14 @@ function progressColor(
   return accent
 }
 
-/** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
+/**
+ * Poll local session-owned state without letting overlapping or obsolete reads replace the display.
+ * A read that fails keeps the last snapshot and records the failure's plain cause, since state that
+ * cannot be read may belong to a live run; only a completed read finds no run.
+ */
 function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
+  const [unreadable, setUnreadable] = createSignal<string>()
 
   createEffect(() => {
     const { sessionId } = props
@@ -84,12 +90,17 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
     let disposed = false
     let loading = false
     setProgress(undefined)
+    setUnreadable(undefined)
     if (!sessionId) {
       return
     }
 
-    const publish = (next: FactoryProgressSnapshot | undefined): void => {
-      if (!disposed) {
+    const publish = (next: FactoryProgressSnapshot | undefined, cause?: string): void => {
+      if (disposed) {
+        return
+      }
+      setUnreadable(cause)
+      if (cause === undefined) {
         setProgress(next)
       }
     }
@@ -104,8 +115,8 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
       try {
         root ??= checkoutRoot(directory).catch(() => directory)
         publish(await loadFactoryProgress(await root, sessionId))
-      } catch {
-        publish(undefined)
+      } catch (error) {
+        publish(undefined, plainFailureCause(error))
       } finally {
         loading = false
       }
@@ -117,12 +128,18 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
       clearInterval(timer)
     })
   })
-  return progress
+  return { progress, unreadable }
 }
 
 /** The footer's progress bar for a session's run, which opens the wide run panel on the run's first live poll. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const progress = useFactoryProgress(props)
+  const { progress, unreadable } = useFactoryProgress(props)
+  const palette = (): ProgressPalette => ({
+    error: props.context.theme.text.feedback.error.base,
+    warning: props.context.theme.text.feedback.warning.base,
+    success: props.context.theme.text.feedback.success.base,
+    info: props.context.theme.text.feedback.info.base,
+  })
 
   // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
   // A session shown again after the host closed the panel on leaving it gets it back first.
@@ -147,17 +164,26 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   }, false)
 
   return (
-    <Show when={progress()}>
+    <Show
+      when={progress()}
+      fallback={
+        <Show when={unreadable()}>
+          {(cause) => (
+            <box paddingX={1}>
+              <text fg={palette().warning}>
+                {`makina: run state unreadable: ${truncateReason(cause())}`}
+              </text>
+            </box>
+          )}
+        </Show>
+      }
+    >
       {(value) => (
         <TaskProgressBar
           progress={value()}
+          unreadable={unreadable()}
           accent={props.context.theme.hue.accent[400]}
-          palette={{
-            error: props.context.theme.text.feedback.error.base,
-            warning: props.context.theme.text.feedback.warning.base,
-            success: props.context.theme.text.feedback.success.base,
-            info: props.context.theme.text.feedback.info.base,
-          }}
+          palette={palette()}
           onTogglePanel={() => toggleRunPanel(props.context)}
         />
       )}
@@ -167,19 +193,32 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 
 /**
  * Render current progress with a lifecycle label for stop and terminal states, colored by
- * phase. With `onTogglePanel` a left click on the bar toggles the run panel.
+ * phase. `unreadable` marks the snapshot as the last one read, in the warning color. With
+ * `onTogglePanel` a left click on the bar toggles the run panel.
  */
 function TaskProgressBar(props: {
   progress: FactoryProgressSnapshot
+  unreadable?: string | undefined
   accent: Color
   palette: ProgressPalette
   onTogglePanel?: () => void
 }) {
   return (
     <box flexDirection="row" paddingX={1} {...leftClickProps(props.onTogglePanel)}>
-      <text fg={progressColor(props.progress, props.accent, props.palette)}>
-        {progressLabel(props.progress)}
-      </text>
+      <Show
+        when={props.unreadable}
+        fallback={
+          <text fg={progressColor(props.progress, props.accent, props.palette)}>
+            {progressLabel(props.progress)}
+          </text>
+        }
+      >
+        {(cause) => (
+          <text fg={props.palette.warning}>
+            {`${progressLabel(props.progress)} · state unreadable: ${truncateReason(cause())}`}
+          </text>
+        )}
+      </Show>
     </box>
   )
 }

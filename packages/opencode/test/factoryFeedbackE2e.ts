@@ -34,7 +34,7 @@ export const FEEDBACK_SLUG = "0001-add-math-module"
 export const FEEDBACK_BRANCH = planBranchName(FEEDBACK_SLUG)
 
 /** A reviewer with write access on the fake GitHub. */
-export const REVIEWER = { login: "ana" }
+export const REVIEWER = { login: "ana", permission: "write" } as const
 
 /** The file a round's architect writes to answer the feedback. */
 export const ANSWER_FILE = "FEEDBACK-ANSWER.md"

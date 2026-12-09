@@ -1,8 +1,11 @@
-/** The plan approval command, which proves and lands a reviewed plan as host-owned background work. */
+/** The plan approval command, which lands a reviewed plan as host-owned background work. */
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
-import { APPROVE_COMMAND_TEXT, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
+import {
+  APPROVAL_STOP_TEXT,
+  APPROVE_COMMAND_TEXT,
+  LEGACY_APPROVAL_PREFIX,
+} from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft } from "./author.ts"
-import { STOP_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -27,7 +30,7 @@ function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCo
  * Admit an explicitly selected approval as host-owned background work: the
  * command returns once the checkout is resolved, a planning branch or, behind
  * the explicit legacy prefix, a staged draft is selected read-only, and the
- * approval is registered with the kill switch; the proof run continues under
+ * approval is registered with the kill switch; the approval continues under
  * the plugin lifetime and that control, and the verified report is delivered
  * to the invoking conversation when it settles. Registration precedes the
  * "started" notice, so a `/makina-stop` prompted by that notice always finds
@@ -75,7 +78,7 @@ async function approvalCommand(
   }
   const started = notify
     .progress(
-      `Makina plan approval started${choice3}; /${STOP_COMMAND_NAME} cancels it before anything lands, and the report will arrive in this conversation when it settles.`,
+      `Makina plan approval started${choice3}; ${APPROVAL_STOP_TEXT}, and the report will arrive in this conversation when it settles.`,
     )
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(

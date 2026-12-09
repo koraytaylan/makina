@@ -170,3 +170,120 @@ describe("a command that only passes near protected state", () => {
     expect((await bash(f, "cat /proc/$$/environ")).decision).toBe("deny")
   })
 })
+
+/** More letters than one file name may hold on the systems makina runs on. */
+const OVERLONG_NAME_LETTERS = 300
+const OVERLONG_NAME = "x".repeat(OVERLONG_NAME_LETTERS)
+/** More two-character segments than one path may hold on any of those systems. */
+const OVERLONG_PATH_SEGMENTS = 3000
+const OVERLONG_PATH = "a/".repeat(OVERLONG_PATH_SEGMENTS)
+
+/** Commands that hold a word no path can be: too long for a file name or a path. */
+const UNNAMEABLE_WORD_COMMANDS: readonly [string, string][] = [
+  ["a word longer than a file name may be", `echo ${OVERLONG_NAME}`],
+  [
+    "a quoted token longer than a file name may be, piped on",
+    `printf '%s' "${OVERLONG_NAME}" | base64 -d > fixture.bin`,
+  ],
+  ["a word longer than a path may be", `echo ${OVERLONG_PATH}`],
+]
+
+describe("a word of a Bash command that can name no path", () => {
+  test.each(UNNAMEABLE_WORD_COMMANDS)(
+    "%s is passed over, and the command is left to the sandbox",
+    async (_name, command) => {
+      const f = await fixture(ALLOW_ALL)
+      expect(await bash(f, command)).toMatchObject({ decision: "allow", reason: undefined })
+    },
+  )
+
+  test("protected state named in front of such a word is still refused, by the search of the command's text", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, `cat ${f.stateDir}/${OVERLONG_NAME}`)
+    expect(verdict.decision).toBe("deny")
+    expect(String(verdict.reason)).toContain("holds role state")
+    expect(verdict.input).toBeUndefined()
+  })
+})
+
+/** Where the NUL tests cut the state root's name, counted from its end. */
+const NUL_SPLIT_AT = 4
+
+/**
+ * The spellings of a NUL inside an ANSI-C quote that the system bash of macOS (3.2) and a current bash (5.2) both
+ * read as one, each followed by text bash drops with it.
+ */
+const NUL_SPELLINGS: readonly string[] = [
+  "\\0",
+  "\\00",
+  "\\000",
+  "\\400",
+  "\\x0",
+  "\\x00",
+  "\\x{}",
+  "\\x{0}",
+  "\\x{100}",
+  "\\c@",
+  "\\c`",
+  "\\c ",
+]
+
+/** The spellings of a NUL only a bash from 4.2 on reads as one; an older bash keeps the text as written. */
+const LATER_NUL_SPELLINGS: readonly string[] = ["\\u0", "\\u0000", "\\U0", "\\U00000000"]
+
+/**
+ * `cat` of the fixture's rules file by its path from the checkout, the state root's name split by an ANSI-C quote
+ * holding `body`, so the path reaches protected state only where the quote adds nothing to the name.
+ */
+function splitByQuote(f: Fixture, body: string): string {
+  const root = relative(f.checkout, f.stateRoot)
+  const rest = relative(f.stateRoot, f.rulesPath)
+  return `cat ${root.slice(0, -NUL_SPLIT_AT)}$'${body}'${root.slice(-NUL_SPLIT_AT)}/${rest}`
+}
+
+describe("a NUL in an ANSI-C quote is read as bash reads it: the rest of the quote is dropped and the word kept", () => {
+  test.each([...NUL_SPELLINGS, ...LATER_NUL_SPELLINGS])(
+    "a relative path to protected state whose name is split by %s is refused",
+    async (spelling) => {
+      const f = await fixture(ALLOW_ALL)
+      const before = await Bun.file(f.rulesPath).text()
+      const verdict = await bash(f, splitByQuote(f, `${spelling}rest \\' of the quote`))
+      expect(verdict.decision).toBe("deny")
+      expect(String(verdict.reason)).toContain("holds role state")
+      expect(verdict.input).toBeUndefined()
+      expect(await Bun.file(f.rulesPath).text()).toBe(before)
+    },
+  )
+
+  test.each(LATER_NUL_SPELLINGS)(
+    "a link to protected state whose name holds %s as written is refused, as an older bash reads the quote",
+    async (spelling) => {
+      const f = await fixture(ALLOW_ALL)
+      await symlink(f.stateDir, join(f.checkout, `link${spelling}rest`))
+      const verdict = await bash(f, `cat link$'${spelling}rest'/${ruleName(f)}`)
+      expect(verdict.decision).toBe("deny")
+      expect(String(verdict.reason)).toContain("holds role state")
+      expect(verdict.input).toBeUndefined()
+    },
+  )
+
+  test.each([
+    [
+      "the NUL delimiter of a read loop",
+      `find . -print0 | while IFS= read -r -d $'\\0' f; do echo "$f"; done`,
+    ],
+    ["a quote that holds a NUL alone", "echo $'\\x00'"],
+    ["a path in the checkout split by a NUL", "cat READ$'\\0 dropped'ME.md"],
+  ])("%s names no protected state and is allowed", async (_name, command) => {
+    const f = await fixture(ALLOW_ALL)
+    expect(await bash(f, command)).toMatchObject({ decision: "allow", reason: undefined })
+  })
+
+  test("a command that holds a NUL itself is refused unjudged", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, "cat READ\0ME.md")
+    expect(verdict.decision).toBe("deny")
+    expect(String(verdict.reason)).toStartWith("refused: role enforcement failed:")
+    expect(verdict.input).toBeUndefined()
+  })
+})

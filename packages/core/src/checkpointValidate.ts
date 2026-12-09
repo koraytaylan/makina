@@ -54,6 +54,37 @@ function optionalSessionId(value: unknown): boolean {
 }
 
 /**
+ * An optional record of a plan gate correction or a gate's approved fix under way: absent, or
+ * exactly the full object ID it keeps and, for a fix, that it is one.
+ */
+function optionalPlanCorrection(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isPlainRecord(value) &&
+      Object.keys(value).every((key) => key === "kept" || key === "fix") &&
+      typeof value.kept === "string" &&
+      OBJECT_ID_PATTERN.test(value.kept) &&
+      (value.fix === undefined || value.fix === true))
+  )
+}
+
+/**
+ * An optional mark of a task checkout left as found: absent, or exactly its commit, its reason and,
+ * when the host could not confirm a session stopped, that session's id.
+ */
+function optionalLeftCheckout(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isPlainRecord(value) &&
+      Object.keys(value).every((key) => key === "head" || key === "reason" || key === "session") &&
+      typeof value.head === "string" &&
+      OBJECT_ID_PATTERN.test(value.head) &&
+      typeof value.reason === "string" &&
+      optionalSessionId(value.session))
+  )
+}
+
+/**
  * Why a checkpoint's delivery record is unsound, or undefined when it is: an absent record is sound
  * in every phase but `review`, which nothing could follow without one.
  */
@@ -94,6 +125,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&
     optionalCount(record.planGateCorrections) &&
+    optionalPlanCorrection(record.planCorrection) &&
     optionalCount(record.planTierMs) &&
     optionalSessionId(record.invokingSessionID) &&
     checkpointDeliveryIssue(record) === undefined &&
@@ -122,6 +154,9 @@ function validReviewRound(value: unknown): boolean {
   return Object.values(value.verdicts).every(
     (verdict) =>
       isPlainRecord(verdict) &&
+      (verdict.verdict === undefined ||
+        verdict.verdict === "ACCEPT" ||
+        verdict.verdict === "REJECT") &&
       Array.isArray(verdict.findings) &&
       verdict.findings.every(validCheckpointFinding) &&
       (verdict.resolved === undefined ||
@@ -157,6 +192,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     optionalCount(record.reviewRecoveries) &&
     optionalCount(record.minorCorrections) &&
     optionalOid(record.reviewRejectedHead) &&
+    optionalLeftCheckout(record.checkoutLeft) &&
     (record.reviewRejectedWhole === undefined || typeof record.reviewRejectedWhole === "boolean") &&
     isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&

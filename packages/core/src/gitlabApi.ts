@@ -13,6 +13,7 @@ import {
   PROJECT_ID_KEY,
   SOURCE_PROJECT_ID_KEY,
   SQUASH_COMMIT_SHA_KEY,
+  TARGET_BRANCH_KEY,
   USER_AGENT_HEADER,
   WEB_URL_KEY,
 } from "./externalKeys.ts"
@@ -230,14 +231,18 @@ function parseMergeRequest(value: unknown, subject: string): ChangeRequest {
   if (typeof head !== "string" || !OBJECT_ID_PATTERN.test(head)) {
     throw replyFailure(subject, "without a head commit")
   }
+  const target = reply[TARGET_BRANCH_KEY]
+  if (typeof target !== "string" || target === "") {
+    throw replyFailure(subject, "without a target branch")
+  }
   const conflicted = reportsConflict(reply, subject)
   if (state === "merged") {
-    return { number, url, state, head, merged: mergedCommit(reply, subject, head) }
+    return { number, url, state, head, target, merged: mergedCommit(reply, subject, head) }
   }
   if (state === "open" && conflicted) {
-    return { number, url, state, head, conflicted: true }
+    return { number, url, state, head, target, conflicted: true }
   }
-  return { number, url, state, head }
+  return { number, url, state, head, target }
 }
 
 /** Whether a listed merge request's source branch lives in the project itself rather than a fork. */

@@ -10,9 +10,13 @@ import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import {
   type DeliveredRequest,
+  FAULT_STOP,
   findOrOpenRequest,
+  recordedRequest,
   requestDraft,
   requestItem,
+  type Unpublished,
+  unpublished,
 } from "./deliveryRequest.ts"
 import { type ActivityInput, publishProgress } from "./factoryActivity.ts"
 import { assertAcceptedPlanHead, assertLandingBase } from "./factoryLanding.ts"
@@ -20,7 +24,8 @@ import { stoppedReport } from "./factoryReport.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
 import { gitOk, shortOid } from "./git.ts"
-import { BRANCH_REF_PREFIX, fetchRemoteCommit, pushCommit } from "./gitRemote.ts"
+import { fetchRemoteCommit, pushCommit } from "./gitRemote.ts"
+import { BRANCH_REF_PREFIX } from "./gitRepository.ts"
 import { planDeliveredText, planFollowers } from "./planFollowers.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -29,10 +34,6 @@ import type { DeliverySettings } from "./types.ts"
 
 /** The first word of a delivered run's report: a success that is not a landing. */
 const DELIVERED_REPORT_PREFIX = "delivered: "
-
-/** What a stop during delivery keeps, so a person knows nothing was merged and nothing is lost. */
-const STOPPED_UNDELIVERED =
-  "the plan's completion is recorded on its branch and nothing was merged; running the plan again repeats the delivery"
 
 /** What a delivery published: the service it used, the request, and the base commits it carried. */
 interface PublishedDelivery {
@@ -83,13 +84,16 @@ async function commitsAhead(root: string, remoteBase: string, base: string): Pro
 
 /**
  * Steps 3 to 6 of a delivery, each a {@link DeliveryFaultError} when it fails: build the service,
- * fetch the remote base, push the completion commit as the plan branch, and find or open the request.
+ * fetch the remote base, push the completion commit as the plan branch, and find or open the
+ * request. The request the run records is read before anything is fetched or pushed: when it is
+ * merged, or closed with no one told yet ({@link unpublished}), the delivery ends there, so a
+ * branch the forge removed with its request is never pushed again and no second request is opened.
  */
 async function publishPlan(
   deps: FactoryDeps,
   state: FactoryExecutionState,
   head: string,
-): Promise<PublishedDelivery> {
+): Promise<PublishedDelivery | Unpublished> {
   const { root, config, plan, signal } = deps
   const { checkpoint, planBranch } = state
   const scene: FaultScene = {
@@ -106,6 +110,13 @@ async function publishPlan(
     urls: [service.pushUrl, service.fetchUrl],
     forge: { name: forge.name, noun: forge.requestNoun, settings: service.kind },
   }
+  const recorded = await deliveryStep("request", known, () =>
+    recordedRequest(forge, checkpoint, signal),
+  )
+  const stopped = unpublished(forge, recorded, checkpoint.delivery)
+  if (stopped !== undefined) {
+    return stopped
+  }
   const carried = await deliveryStep("fetch", known, async () => {
     const baseRef = `${BRANCH_REF_PREFIX}${config.baseBranch}`
     const remoteBase = await fetchRemoteCommit(root, service.fetchUrl, baseRef, signal)
@@ -116,14 +127,15 @@ async function publishPlan(
   )
   const draft = await requestDraft({ root, plan, config, state, item: await requestItem(deps) })
   const delivered = await deliveryStep("request", known, () =>
-    findOrOpenRequest(forge, checkpoint, draft, signal),
+    findOrOpenRequest(forge, recorded, draft, signal),
   )
   return { service, delivered, carried, remote: scene.remote }
 }
 
 /**
- * The record the checkpoint keeps of the delivered request; the rounds spent, the feedback cursor
- * and the notes posted stay with the request they belong to, so a new request starts from none.
+ * The record the checkpoint keeps of the delivered request, which is open; the rounds spent, the
+ * feedback cursor and the notes posted stay with the request they belong to, so a new request
+ * starts from none.
  */
 function deliveryRecordOf(
   published: PublishedDelivery,
@@ -139,6 +151,7 @@ function deliveryRecordOf(
     branch: pushed.branch,
     head: pushed.head,
     rounds: 0,
+    closed: false,
   }
   if (previous?.forge !== forge || previous.number !== request.number) {
     return record
@@ -182,13 +195,17 @@ function deliveredReport(
 /**
  * Settle a delivery that threw: a {@link DeliveryFaultError} is persisted as the run's stop with
  * its cause and reported as a stopped run, so no automatic repair starts for a network, a
- * permission or a reviewer. A stop a person requested, and any other error, propagate to the
- * run's own settlement, which records the person's stop or the failure.
+ * permission or a reviewer. `stop` says what the stop leaves and what the next start does, which
+ * differs by cause. A stop a person requested, and any other error, propagate to the run's own
+ * settlement, which records the person's stop or the failure; the record then says nothing new of
+ * its request, so the next delivery stops on a close again. Any other stop that saw the recorded
+ * request closed or merged makes the record say what it saw (`stop.closed`).
  */
 async function deliveryStopped(
   deps: FactoryDeps,
   state: FactoryExecutionState,
   error: unknown,
+  stop = FAULT_STOP,
 ): Promise<string> {
   if (!(error instanceof DeliveryFaultError) || (await runStopRequested(deps))) {
     throw error
@@ -197,13 +214,16 @@ async function deliveryStopped(
   const cause = error.message
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
+  if (stop.closed !== undefined && checkpoint.delivery !== undefined) {
+    checkpoint.delivery.closed = stop.closed
+  }
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(`delivery stopped: ${cause}`)
   reportTaskStage(deps, INTEGRATION_CARD, "stopped", { note: "delivery" })
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
-    situation: " while delivering the plan",
+    situation: stop.situation,
     cause,
-    kept: STOPPED_UNDELIVERED,
+    kept: stop.kept,
     planBranch,
   })
 }
@@ -259,11 +279,15 @@ async function deliverCompletedPlan(
     deps,
     `Delivering plan ${plan.slug}: pushing ${planBranch} to the remote ${deliverySettings(deps).remote} and opening its request.`,
   )
-  let published: PublishedDelivery
+  let published: PublishedDelivery | Unpublished
   try {
     published = await publishPlan(deps, state, head)
   } catch (error) {
     return await deliveryStopped(deps, state, error)
+  }
+  if ("cause" in published) {
+    const fault = new DeliveryFaultError(published.cause)
+    return await deliveryStopped(deps, state, fault, published.stop)
   }
   checkpoint.delivery = deliveryRecordOf(published, checkpoint.delivery, {
     branch: planBranch,
@@ -280,5 +304,4 @@ async function deliverCompletedPlan(
   return report
 }
 
-export type { PublishedDelivery }
 export { DELIVERED_REPORT_PREFIX, deliverCompletedPlan }

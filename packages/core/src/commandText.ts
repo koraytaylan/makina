@@ -85,7 +85,7 @@ const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
  * What /makina-stop stops: its catalog description, its confirmation dialog and the scope clause of
  * the stop-plan description all state it.
  */
-const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkout"
+const STOP_SCOPE_TEXT = "every live Makina run, plan approval, auto mode and watch in this checkout"
 
 /**
  * `/makina-stop-plan`, which the core registers and the mod catalog lists. Each host shows only its own

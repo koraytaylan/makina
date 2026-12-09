@@ -8,9 +8,8 @@ import {
   notBlank,
   pick,
   type Session,
-  tokenSourceChoices,
 } from "./initWizardAsk.ts"
-import { TOKEN_SUGGESTIONS, tokenQuestion } from "./initWizardServices.ts"
+import { TOKEN_SUGGESTIONS, tokenQuestion, tokenSourceChoices } from "./initWizardServices.ts"
 
 /** The Jira product the settings reach; a table that names none is Cloud's. */
 function currentDeployment(session: Session): string | undefined {

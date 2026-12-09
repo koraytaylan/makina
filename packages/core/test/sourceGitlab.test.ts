@@ -22,8 +22,6 @@ const SMALL_PAGE = 2
 /** Fast limits with room for a long description in one reply. */
 const LIMITS = { ...FAKE_GITLAB_LIMITS, maxBytes: 1_048_576 }
 const MAKINA = { labels: ["makina"] }
-/** An issue iid of the project. */
-const ISSUE = 12
 
 function withGitlab<T>(body: (gitlab: FakeGitlab) => Promise<T>): Promise<T> {
   return withFakeGitlab({ project: PROJECT, token: TOKEN, pageSize: SMALL_PAGE }, body)
@@ -155,9 +153,8 @@ test("comment posts the text as one note, with nothing added; mark started sends
   })
 })
 
-test("reference closes the issue by the project's full path, and the source is named GitLab", async () => {
+test("the source is named GitLab", async () => {
   await withGitlab((gitlab) => {
-    expect(sourceOf(gitlab).reference(itemOf(ISSUE))).toBe(`Closes ${PROJECT}#${ISSUE}`)
     expect(sourceOf(gitlab).name).toBe("GitLab")
     return Promise.resolve()
   })
@@ -173,19 +170,13 @@ test("an item key that is not an issue number is refused and nothing is sent", a
         return [
           errorMessage(await rejectionOf(source.comment(item, "x"), "comment")),
           errorMessage(await rejectionOf(source.mark(item, "done"), "mark")),
-          errorMessage(
-            await rejectionOf(
-              Promise.resolve().then(() => source.reference(item)),
-              "reference",
-            ),
-          ),
         ]
       }),
     )
     expect(failures).toEqual(
       keys.map((key) => {
         const refusal = `refused: the GitLab issue key "${key}" is not an issue number`
-        return [refusal, refusal, refusal]
+        return [refusal, refusal]
       }),
     )
     expect(gitlab.requests).toEqual([])

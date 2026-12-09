@@ -3,8 +3,8 @@
  * load, which resumes only the watch whose record names this location's conversation.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import {
@@ -12,8 +12,14 @@ import {
   startAutoModeControl,
   startWatchControl,
   watchIsLive,
+  watchRecordPath,
   writeWatchRecord,
 } from "@makina/core/modeControl.ts"
+import { repositoryIdentity } from "@makina/core/stateHome.ts"
+import {
+  plantUnverifiableAutoMode,
+  plantUnverifiableWatch,
+} from "@makina/core/test/modeControlFixtures.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -30,6 +36,8 @@ afterEach(cleanUpCommandFixtures)
 
 /** Polls a watch is given to end: its control looks for its stop marker every half second. */
 const STOP_POLLS = { attempts: 300, intervalMs: 10 }
+/** Polls that outlast a watch's first look for a stop marker, half a second after its start. */
+const AFTER_FIRST_POLL = { attempts: 80, intervalMs: 10 }
 const RESUMED = "Makina watch resumed after a host plugin reload"
 /** How every wait notice of a running watch ends. */
 const WAIT_ENDING = "; it looks again every "
@@ -94,6 +102,47 @@ test("the watch starts, refuses a second start in another conversation, says its
   expect(await watch(api, commands, "status")).toBe(
     "Makina watch: off.\nPlans in review: none.\nWork: the approved plans.",
   )
+})
+
+test("a watch whose lock cannot be verified is never called running: a start is refused and the status says so, both with the cause", async () => {
+  await idleRepository()
+  const api = new CommandSessions(() => root)
+  const { commands } = await command(api)
+  const unverified = await plantUnverifiableWatch(root)
+  expect(await watch(api, commands)).toBe(`Makina watch refused: ${unverified}`)
+  expect(await watch(api, commands, "status")).toBe(
+    `Makina watch: ${unverified}.\nPlans in review: none.\nWork: the approved plans.`,
+  )
+  expect(await readWatchRecord(root)).toBeUndefined()
+})
+
+test("an auto mode whose lock cannot be verified is never called running: a watch start is refused with the cause", async () => {
+  await idleRepository()
+  const api = new CommandSessions(() => root)
+  const { commands } = await command(api)
+  const unverified = await plantUnverifiableAutoMode(root)
+  expect(await watch(api, commands)).toBe(`Makina watch refused: ${unverified}`)
+  expect(await watchIsLive(root)).toBe(false)
+  expect(await readWatchRecord(root)).toBeUndefined()
+})
+
+test("a stop over a watch lock that cannot be verified names the cause and says a stop was requested in case one runs, and leaves no stop for the next watch", async () => {
+  await idleRepository()
+  const api = new CommandSessions(() => root)
+  const { commands } = await command(api)
+  const unverified = await plantUnverifiableWatch(root)
+  expect(await watch(api, commands, "stop")).toBe(
+    `Makina watch: ${unverified}. A stop was requested in case one runs: a running watch ends at once and stops the run it started; landed work is preserved.`,
+  )
+  // The person does what the cause says: removes the lock, then starts a watch.
+  await rm(join(dirname(watchRecordPath(await repositoryIdentity(root))), "watch.lock"))
+  expect((await watch(api, commands)).startsWith("Makina watch started")).toBe(true)
+  // Its first look for a stop marker is the half second after its start.
+  expect(await pollUntil(async () => !(await watchIsLive(root)), AFTER_FIRST_POLL)).toBe(false)
+  expect(await watch(api, commands, "stop")).toBe(
+    "Stop requested for the watch: it ends at once and stops the run it started; landed work is preserved.",
+  )
+  expect(await pollUntil(async () => !(await watchIsLive(root)), STOP_POLLS)).toBe(true)
 })
 
 test("an argument the command does not take, settings that do not parse and a live auto mode are refused", async () => {

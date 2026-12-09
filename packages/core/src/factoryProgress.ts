@@ -18,6 +18,7 @@ import {
   type RunState,
   type TaskCompletionCounts,
 } from "./dashboardTypes.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
@@ -230,9 +231,11 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
  * Select the run the footer shows: the checkout's first live run (this session's own leads), else
  * this session's newest run, and verify local run liveness. Tasks are read tolerantly for display,
  * so a plan that stops validating mid-run still reports progress instead of hiding the footer. A
- * checkpoint that cannot be read rejects the read, since only a missing one is absent. A poll
- * re-reads checkpoints, packets and activity only when their file identities change; the run
- * lock and stop markers are probed on every poll.
+ * checkpoint that cannot be read rejects the read, since only a missing one is absent. A live
+ * run's activity snapshot that cannot be read keeps the run shown without its activity and names
+ * the cause in `readError`, beside the packets' own. A poll re-reads checkpoints, packets and
+ * activity only when their file identities change; the run lock and stop markers are probed on
+ * every poll.
  */
 export async function loadFactoryProgress(
   root: string,
@@ -258,11 +261,16 @@ export async function loadFactoryProgress(
   }
   const { checkpoint, observed } = selected
   const tasksRead = await memoizedTasks(memo, join(root, checkpoint.planDir))
-  const { tasks, readError } = tasksRead
+  const { tasks } = tasksRead
+  let { readError } = tasksRead
   const phase = observed.state
   let activity: FactoryActivity | undefined
   if (LIVE_RUN_STATES.has(phase)) {
-    activity = await memoizedActivity(memo, root, checkpoint.slug)
+    try {
+      activity = await memoizedActivity(memo, root, checkpoint.slug)
+    } catch (error) {
+      readError = [readError, errorMessage(error)].filter((cause) => cause !== undefined).join("; ")
+    }
   }
   // An unreadable packet is never silent, but it is reported on its own rather than
   // folded into the run cause, so a live run never resurfaces a stale stop reason.

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test"
+import { errorMessage } from "../src/errorMessage.ts"
 import { HTML_URL_KEY, PER_PAGE_KEY } from "../src/externalKeys.ts"
+import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import type { IssueFilter } from "../src/types.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
-import { FAST_LIMITS, jsonReply, withService } from "./httpServer.ts"
+import { FAST_LIMITS, jsonReply, rejectionOf, withService } from "./httpServer.ts"
 
 const REPOSITORY = "octo/widgets"
 const TOKEN = "test-token"
@@ -97,6 +99,44 @@ test("every condition combined must hold, across pages, and a pull request is st
     }
     expect(await titles(github, filter)).toEqual(["billing one", "billing three"])
     expect(github.requests.map((request) => request.query.page)).toEqual([undefined, "2", "3"])
+  })
+})
+
+/** Run `body` with one more open labelled issue than the page cap reads, the newest alone in a milestone. */
+function withIssuesPastTheCap<T>(body: (github: FakeGithub) => Promise<T>): Promise<T> {
+  return withFakeGithub({ repository: REPOSITORY, token: TOKEN, pageSize: 1 }, (github) => {
+    for (const page of Array.from({ length: MAX_SERVICE_PAGES }, (_unused, index) => index)) {
+      github.addIssue({ title: `Old ${page}`, labels: ["makina"] })
+    }
+    github.addIssue({ title: "billing, new", labels: ["makina"], milestone: "v2" })
+    return body(github)
+  })
+}
+
+test("a listing cut at the page cap fails closed when a milestone or a title is matched only on what was returned", async () => {
+  await withIssuesPastTheCap(async (github) => {
+    const filters = [
+      { labels: [], milestone: "v2" },
+      { labels: ["makina"], milestone: "v2" },
+      { labels: ["makina"], title: "billing" },
+    ]
+    const failures = await Promise.all(
+      filters.map(async (filter) =>
+        errorMessage(
+          await rejectionOf(githubSource(github.connection, filter, LIMITS).items(), "items"),
+        ),
+      ),
+    )
+    const cut = `GitHub listed more than ${MAX_SERVICE_PAGES} pages of the open issues the source's filter selects, so they cannot all be read`
+    expect(failures).toEqual([cut, cut, cut])
+    expect(new Set(github.requests.map((request) => request.method))).toEqual(new Set(["GET"]))
+  })
+})
+
+test("a listing cut at the page cap answers its oldest issues when GitHub was asked for every condition", async () => {
+  await withIssuesPastTheCap(async (github) => {
+    const oldest = Array.from({ length: MAX_SERVICE_PAGES }, (_unused, index) => `Old ${index}`)
+    expect(await titles(github, { labels: ["makina"] })).toEqual(oldest)
   })
 })
 

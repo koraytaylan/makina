@@ -14,8 +14,10 @@ import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { AmbiguousReviewBaseline, restartTaskBranch, reviewBaseline } from "./reviewDiff.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { assertCheckoutNotLeft } from "./taskCheckoutLeft.ts"
 import { contractDriftWarning } from "./taskContractDrift.ts"
 import { landedDependenciesMissing, mergeLandedDependencies } from "./taskDependencies.ts"
+import { failureToRetry, recordRetry } from "./taskRetryHistory.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
@@ -23,7 +25,7 @@ import { tokenRecorder } from "./tokenUsage.ts"
 const SETUP_STEPS: readonly (readonly [string, (context: TaskRunContext) => Promise<void>])[] = [
   ["ownership", assertOwnedTaskPaths],
   ["checkpoint", recordTaskStart],
-  ["worktree", attachTaskWorktree],
+  ["worktree", attachUsableWorktree],
   ["baseline", ensureReviewableBaseline],
   ["dependencies", carryLandedDependencies],
   ["claim", claimTask],
@@ -89,6 +91,7 @@ function taskRunContext(deps: FactoryDeps, options: TaskRunOptions): TaskRunCont
     taskBranch,
     developed: false,
     instructions: { agreements: [], readmes: [] },
+    retried: failureToRetry(tstate),
   }
 }
 
@@ -201,6 +204,12 @@ async function carryLandedDependencies(context: TaskRunContext): Promise<void> {
   deps.log(`task ${task.id}: merged ${shortOid(planTip)} to carry landed ${missing.join(", ")}`)
 }
 
+/** Attach the task's worktree, then refuse one the host left as found. */
+async function attachUsableWorktree(context: TaskRunContext): Promise<void> {
+  await attachTaskWorktree(context)
+  assertCheckoutNotLeft(context)
+}
+
 /**
  * Preserve an existing task checkout or reattach its branch before creating a
  * new task branch. Worktree registration runs only under the process-wide
@@ -235,9 +244,13 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   log(`task ${task.id}: worktree on ${taskBranch}`)
 }
 
-/** Restore the host-owned packet before claiming work; failed tasks receive fresh retry budgets. */
+/**
+ * Restore the host-owned packet before claiming work; failed tasks receive fresh retry budgets. A
+ * granted retry is recorded here, with those budgets, so a setup that refused before the claim
+ * spent none.
+ */
 async function claimTask(context: TaskRunContext): Promise<void> {
-  const { plan, log } = context.deps
+  const { plan, log, root } = context.deps
   const { task, worktree, tstate } = context
   await restorePlanRecord(worktree, plan.relPath)
   if (task.status === "todo") {
@@ -251,6 +264,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   if (task.status !== "failed") {
     return
   }
+  recordRetry(tstate, context.retried)
   tstate.gateAttempts = 0
   tstate.gateFailureFingerprint = undefined
   tstate.gateCorrections = 0
@@ -274,6 +288,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   if (!(await statusClean(worktree))) {
     await commitAll(worktree, `chore: retry task ${task.id}`)
   }
+  await saveCheckpoint(root, context.checkpoint)
   log(`task ${task.id}: retrying with a fresh budget`)
 }
 

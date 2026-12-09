@@ -8,7 +8,7 @@ import {
   WATCH_COMMAND_TEXT,
   WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
-import { isMissingFileError, writeFileAtomic } from "./fsPath.ts"
+import { isMissingFileError, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 
@@ -58,6 +58,7 @@ async function requestStop(root: string, slug: string, source: StopSource): Prom
   await writeFileAtomic(
     stopRequestPath(root, slug),
     `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+    { mode: PRIVATE_FILE_MODE },
   )
 }
 

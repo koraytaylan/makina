@@ -8,9 +8,13 @@
  */
 
 import { basename } from "node:path"
-import { APPROVAL_LANDING, LEGACY_APPROVAL_PREFIX } from "@makina/core/approvalWording.ts"
+import {
+  APPROVAL_LANDING,
+  APPROVAL_STOP_TEXT,
+  LEGACY_APPROVAL_PREFIX,
+} from "@makina/core/approvalWording.ts"
 import { preselectLegacyDraft } from "@makina/core/author.ts"
-import { APPROVE_COMMAND_NAME, CONFIRM_FLAG, STOP_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { APPROVE_COMMAND_NAME, CONFIRM_FLAG } from "@makina/core/commandText.ts"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { printableText } from "@makina/core/excerpt.ts"
@@ -68,7 +72,7 @@ async function runApprove(args: string, context: CommandContext): Promise<string
     [SESSION_ID_FIELD]: context.sessionId,
     prompt: { text: approvalPrompt(rest) },
   })
-  return `Approval of ${label} submitted: /${STOP_COMMAND_NAME} cancels it before anything lands, and the report arrives in this conversation when it settles.`
+  return `Approval of ${label} submitted: ${APPROVAL_STOP_TEXT}, and the report arrives in this conversation when it settles.`
 }
 
-export { NO_APPROVAL_COMMAND_TEXT, NO_REPORT_SESSION_TEXT, runApprove }
+export { NO_REPORT_SESSION_TEXT, runApprove }

@@ -11,6 +11,7 @@ import { LAND_STRATEGIES } from "@makina/core/types.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
 import plugin from "../tui.ts"
+import { outcome } from "./tuiModelHarness.ts"
 
 const EXPECTED_CONCURRENCY = 3
 const EDITED_CONCURRENCY = 5
@@ -112,7 +113,7 @@ async function fixture(
 test("config picker rejects fractional and partially numeric concurrency", async () => {
   const h = await fixture(["main", "2.5", "2junk", "3"], true)
   h.commands.get("makina.config")?.run()
-  await h.completion
+  await outcome(h)
   expect(h.alerts).toHaveLength(2)
   expect(parseFactoryConfig(await readFactoryConfigText(root)).concurrency).toBe(
     EXPECTED_CONCURRENCY,
@@ -122,7 +123,7 @@ test("config picker rejects fractional and partially numeric concurrency", async
 test("config picker writes nothing after every concurrency attempt is invalid", async () => {
   const h = await fixture(["develop", "0", "x", "-1", "4"])
   h.commands.get("makina.config")?.run()
-  expect(await h.completion).toMatchObject({ message: "Cancelled — nothing written" })
+  expect(await outcome(h)).toMatchObject({ message: "Cancelled — nothing written" })
   expect(h.alerts).toHaveLength(EXPECTED_CONCURRENCY)
   expect(h.alerts.at(-1)).toMatchObject({
     message: expect.stringContaining("nothing will be written"),
@@ -139,7 +140,7 @@ test("config picker preserves edits made to factory.toml while its dialogs were 
     )
   })
   h.commands.get("makina.config")?.run()
-  expect(await h.completion).toMatchObject({ title: "Factory settings written" })
+  expect(await outcome(h)).toMatchObject({ title: "Factory settings written" })
   const config = parseFactoryConfig(await readFactoryConfigText(root))
   expect(config.models.reviewer).toBe("provider/model")
   expect(config.baseBranch).toBe("develop")
@@ -185,7 +186,7 @@ test("config picker refuses to write over a factory.toml broken while its dialog
 test("config picker offers exactly the supported land strategies, each described", async () => {
   const h = await fixture(["main", "3"])
   h.commands.get("makina.config")?.run()
-  await h.completion
+  await outcome(h)
   expect(h.selects).toHaveLength(1)
   const { options } = h.selects[0] as {
     options: Array<{ title: string; value: string; description: string }>
@@ -200,7 +201,7 @@ test("config picker offers exactly the supported land strategies, each described
 test("dashboard creation refuses to silently use the catalog default model", async () => {
   const h = await fixture()
   h.commands.get("makina.dashboard.open")?.run()
-  expect(await h.completion).toMatchObject({
+  expect(await outcome(h)).toMatchObject({
     title: "Select a model first",
     variant: "error",
     duration: READABLE_TOAST_DURATION_MS,
@@ -283,7 +284,7 @@ test("config picker writes only the confirmed changes and summarizes each settin
   const defaults = parseFactoryConfig("")
   const h = await fixture(["release", String(EDITED_CONCURRENCY)])
   h.commands.get("makina.config")?.run()
-  expect(await h.completion).toEqual({
+  expect(await outcome(h)).toEqual({
     title: "Factory settings written",
     message: `base_branch: ${defaults.baseBranch} → release · land_strategy: ${defaults.landStrategy} · concurrency: ${defaults.concurrency} → ${EDITED_CONCURRENCY}`,
     variant: "success",
@@ -302,14 +303,14 @@ test("config picker reports unchanged settings without writing a file", async ()
   const defaults = parseFactoryConfig("")
   const h = await fixture(["", String(defaults.concurrency)])
   h.commands.get("makina.config")?.run()
-  expect(await h.completion).toMatchObject({ message: "Nothing to change — settings untouched" })
+  expect(await outcome(h)).toMatchObject({ message: "Nothing to change — settings untouched" })
   expect(await readFactoryConfigText(root)).toBe("")
 })
 
 test("config picker refuses a directory outside a git repository before any dialog", async () => {
   const h = await fixture(["develop", "4"], false, undefined, false)
   h.commands.get("makina.config")?.run()
-  expect(await h.completion).toMatchObject({
+  expect(await outcome(h)).toMatchObject({
     title: "Makina config refused",
     message: expect.stringContaining("is not a git repository"),
     variant: "error",

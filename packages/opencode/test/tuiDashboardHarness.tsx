@@ -8,9 +8,15 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
 import { MakinaDashboard } from "../src/tuiDashboard.tsx"
 
-const MAX_FRAMES = 2000
+/**
+ * How long a frame or an action's effect is waited for, and the pause between two frames. The dashboard draws
+ * what file reads return, and frames rendered in a row give those no time. The wait ends before the shortest
+ * test timeout, and is read on the monotonic clock, which a test that moves the system time leaves alone.
+ */
+const FRAME_WAIT = { timeoutMs: 4000, intervalMs: 5 }
 
 const POLL_INTERVAL_MS = 2000
 
@@ -41,12 +47,11 @@ function visibleFrame(frame: string): string {
     .join("\n")
 }
 
-/** Render bounded settling frames until every needle is present and the absent one is not. */
+/** Render frames until one holds every needle and not the absent one, or fail the test with the last frame drawn. */
 async function waitFrame(
   needle: string | string[],
   absent = "",
-  diagnostic = "",
-  attempt = 0,
+  deadline = performance.now() + FRAME_WAIT.timeoutMs,
 ): Promise<string> {
   if (!setup) {
     throw new Error("Missing renderer")
@@ -62,11 +67,11 @@ async function waitFrame(
   if (needles.every((value) => frame.includes(value)) && !(absent && frame.includes(absent))) {
     return visibleFrame(frame)
   }
-  if (attempt >= MAX_FRAMES) {
-    throw new Error(`Dashboard ${diagnostic} did not show ${needle}: ${visibleFrame(frame)}`)
+  if (performance.now() >= deadline) {
+    throw new Error(`Dashboard did not show ${needle}: ${visibleFrame(frame)}`)
   }
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  return waitFrame(needle, absent, diagnostic, attempt + 1)
+  await Bun.sleep(FRAME_WAIT.intervalMs)
+  return waitFrame(needle, absent, deadline)
 }
 
 function dashboardTokens() {
@@ -129,12 +134,15 @@ function captureDashboardPoll(): { run: () => void } {
   return poll
 }
 
-function dashboardHarness(running = false) {
-  const poll = captureDashboardPoll()
+/** A host keymap that records each command's run, `enabled` and layer mode, and whether its layer is enabled. */
+function capturedKeymap() {
   const commands = new Map<string, { run: () => unknown; enabled?: boolean | (() => boolean) }>()
   const modes = new Map<string, string | undefined>()
+  let layerLive = () => true
   const layer: TuiContext["keymap"]["layer"] = (factory) => {
     const declared = factory()
+    const { enabled = true } = declared
+    layerLive = () => enabled === true || (typeof enabled === "function" && enabled())
     for (const command of declared.commands ?? []) {
       // Inline commands without ids cannot be captured or run by id.
       if (command.id && command.run) {
@@ -144,6 +152,14 @@ function dashboardHarness(running = false) {
     }
     return noop
   }
+  return { commands, modes, layer, layerLive: () => layerLive() }
+}
+
+function dashboardHarness(running = false) {
+  const poll = captureDashboardPoll()
+  const { commands, modes, layer, layerLive } = capturedKeymap()
+  // The host panel's focus, which the dashboard is given as its slot's `focused` input.
+  const [focused, setFocused] = createSignal(true)
   // Only unused host services are omitted; every consumed theme token is checked above.
   const context = {
     theme: dashboardTokens(),
@@ -164,10 +180,12 @@ function dashboardHarness(running = false) {
     context,
     onClose: mock(noop),
     tick: () => poll.run(),
+    focused,
+    setFocused,
     /**
      * Whether the host keymap would dispatch a command while `active` is the
      * current input mode: a layer without a mode belongs to the base mode and
-     * only "global" opts out of mode filtering.
+     * only "global" opts out of mode filtering, and a disabled layer reaches nothing.
      */
     reachable(id: string, active: string) {
       const command = `makina.dashboard.${id}`
@@ -175,7 +193,7 @@ function dashboardHarness(running = false) {
         throw new Error(`Missing command ${id}`)
       }
       const mode = modes.get(command) ?? "base"
-      return mode === "global" || mode === active
+      return layerLive() && (mode === "global" || mode === active)
     },
     run(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
@@ -253,6 +271,7 @@ async function renderDashboard(
         root={root}
         sessionID="dashboard"
         panelWidth={panelWidth()}
+        focused={harness.focused()}
         onClose={harness.onClose}
         context={harness.context}
       />
@@ -266,8 +285,8 @@ async function renderDashboard(
 export {
   addPlan,
   dashboardHarness,
+  FRAME_WAIT,
   fixture,
-  MAX_FRAMES,
   NARROW_WIDTH,
   packet,
   renderDashboard,

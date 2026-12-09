@@ -3,8 +3,10 @@
  * checkout-only view and of their probes. Every function here is pure text, so the wording is tested on
  * any system; roleConfinement.ts chooses this mechanism or Seatbelt (roleSandboxSeatbelt.ts) by platform.
  */
+import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { shellQuote } from "./execution.ts"
+import { HOST_CONFIGURATION_NAMES } from "./hostConfigurationPaths.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   ancestorsInside,
@@ -13,7 +15,10 @@ import {
   type ConfinedShellScope,
   type Confinement,
   type ConfinementMask,
+  gitConfigurationFiles,
   NO_WRITABLE_SCOPE,
+  sharedGitPathsHeld,
+  sparsePatternsHeld,
   type WritableScope,
 } from "./roleConfinementScope.ts"
 import { environmentFileOption, environmentFileRedirection } from "./roleShellEnvironment.ts"
@@ -26,6 +31,8 @@ interface ViewMount {
   readonly path: string
   readonly kind: "private" | "protected" | "writable"
   readonly words: readonly string[]
+  /** Whether the path may not exist, so a directory pinned only for it may not either. */
+  readonly optional?: boolean
 }
 
 /** A host tree bound back writable. */
@@ -38,12 +45,22 @@ function readOnlyMount(path: string): ViewMount {
   return { path, kind: "protected", words: ["--ro-bind", path, path] }
 }
 
+/** A path bound read-only again when it exists; one that does not is left as it is, since bubblewrap binds only what exists. */
+function readOnlyWherePresentMount(path: string): ViewMount {
+  return { path, kind: "protected", words: ["--ro-bind-try", path, path], optional: true }
+}
+
 /** The mount hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
 function maskMount(mask: ConfinementMask): ViewMount {
   if (mask.kind === "directory") {
     return { path: mask.path, kind: "protected", words: ["--tmpfs", mask.path] }
   }
   return { path: mask.path, kind: "protected", words: ["--ro-bind", "/dev/null", mask.path] }
+}
+
+/** A directory pinned in place only when it exists, for the path of an optional mount that may not. */
+function pinnedWherePresentMount(path: string): ViewMount {
+  return { path, kind: "writable", words: ["--bind-try", path, path] }
 }
 
 /** The index of the last writable mount of `mounts` that holds `path`, or -1. */
@@ -57,18 +74,29 @@ function lastHolder(mounts: readonly ViewMount[], path: string): number {
  * it the role could move the directory away and build its own tree at the old path, where the host would
  * read the role's files in place of the protected ones. Each pin follows the last writable bind that holds
  * it, since a later bind of a tree covers the mounts inside it, and so precedes the protected mount below
- * it. Renames and hard links across a pinned directory fail as across any mount.
+ * it. Renames and hard links across a pinned directory fail as across any mount. A directory pinned only for
+ * optional mounts (those bound where present) is itself pinned only where it exists, since bubblewrap
+ * refuses a bind whose source does not.
  */
 function withPinnedDirectories(mounts: readonly ViewMount[]): ViewMount[] {
   const writable = mounts.filter((mount) => mount.kind === "writable").map((mount) => mount.path)
   const mounted = new Set(mounts.map((mount) => mount.path))
   const guarded = mounts.filter((mount) => mount.kind === "protected")
-  const pins = [...new Set(guarded.flatMap((mount) => ancestorsInside(mount.path, writable)))]
+  const pinsOf = (some: readonly ViewMount[]) =>
+    new Set(some.flatMap((mount) => ancestorsInside(mount.path, writable)))
+  const required = pinsOf(guarded.filter((mount) => mount.optional !== true))
+  const pins = [...new Set([...required, ...pinsOf(guarded)])]
     .filter((path) => !mounted.has(path))
     .sort(compareCodeUnits)
+  const pin = (path: string): ViewMount => {
+    if (required.has(path)) {
+      return writableMount(path)
+    }
+    return pinnedWherePresentMount(path)
+  }
   return mounts.flatMap((mount, index) => [
     mount,
-    ...pins.filter((path) => lastHolder(mounts, path) === index).map(writableMount),
+    ...pins.filter((path) => lastHolder(mounts, path) === index).map(pin),
   ])
 }
 
@@ -131,12 +159,37 @@ function confinementMaskMounts(
 }
 
 /**
+ * The names of host configuration (hostConfigurationPaths.ts) at the root of the checkout, read-only wherever
+ * they exist: the role can neither change, remove, move nor add to one. Bubblewrap binds only what exists, so a
+ * name absent at the root when the shell starts can still be made there, and nothing below the root is held:
+ * a host looks a name up in the directory a session is located in and the directories above it, never below,
+ * and the host judges a task's changed paths, at any depth, before they land.
+ */
+function hostConfigurationMounts(confinement: Confinement): ViewMount[] {
+  return HOST_CONFIGURATION_NAMES.map((name) =>
+    readOnlyWherePresentMount(join(confinement.checkout, name)),
+  )
+}
+
+/**
  * The mounts of a role's view in the order they must be applied: the masks that hold its own trees, those
- * trees, the scope's writable, held and scratch parts, then every other mask.
+ * trees, the scope's writable, held and scratch parts, every other mask, then the files that decide the
+ * checkout's Git configuration (gitConfigurationFiles) and, for a main working tree's role, what else of
+ * the shared Git directory it does not write (sharedGitPathsHeld), and last the host configuration at the
+ * checkout's root (hostConfigurationMounts), read-only after every bind that could hold them.
  */
 function roleViewMounts(confinement: Confinement, scope: ConfinedShellScope): ViewMount[] {
   const { before, after } = confinementMaskMounts(confinement, scope.masks ?? [])
-  return [...before, ...roleTreeMounts(confinement), ...writableScopeMounts(scope), ...after]
+  return [
+    ...before,
+    ...roleTreeMounts(confinement),
+    ...writableScopeMounts(scope),
+    ...after,
+    ...gitConfigurationFiles(confinement).map(readOnlyMount),
+    ...sharedGitPathsHeld(confinement).map(readOnlyWherePresentMount),
+    ...sparsePatternsHeld(confinement).map(readOnlyWherePresentMount),
+    ...hostConfigurationMounts(confinement),
+  ]
 }
 
 /**
@@ -168,7 +221,9 @@ function writableScopeMounts(scope: WritableScope): ViewMount[] {
  * writable again and the shared Git directory read-only, so no ref, object or config is writable from a
  * linked role. A role whose worktree has its own Git directory may write that directory alone. For a main
  * working tree the shared directory stays writable: through its checkout when it lies inside it, else bound
- * on its own (see bashWritesSharedGit). The `scope` binds back the build directory and toolchains and gives
+ * on its own (see bashWritesSharedGit). The files that decide the checkout's Git configuration are bound
+ * read-only last and must exist (gitConfigurationFiles); what else of the shared directory a main working
+ * tree's role does not write is bound read-only where it exists (sharedGitPathsHeld). The `scope` binds back the build directory and toolchains and gives
  * the process temporary directory a private tmpfs; everything else outside the role's trees is read-only.
  * A mask that holds the checkout or its Git directory is applied before their binds, so the role still
  * reaches its own checkout through it; every other mask is applied after the binds, so it hides its path

@@ -4,8 +4,8 @@
  * The one place a token is looked up for a request; a token is read each time a service is built.
  */
 
-import { PUBLIC_API_HOST, PUBLIC_HOST } from "./githubApi.ts"
-import { githubCliToken } from "./githubCliToken.ts"
+import { PUBLIC_HOST } from "./githubApi.ts"
+import { githubCliToken, githubHost } from "./githubCliToken.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import {
   type KeychainPorts,
@@ -24,13 +24,17 @@ const DEFAULT_KEYCHAIN_HOSTS: Readonly<Partial<Record<KeychainService, string>>>
 }
 
 /**
- * The host the keychain item of a service table is filed under: the host of its address, with
- * github.com for the API address of github.com.
+ * The host the keychain item of a service table is filed under: the host of its address, and for
+ * GitHub the GitHub host its API address serves (`githubHost`), the one a login names.
  */
-function keychainHost(address: string): string {
-  const host = URL.parse(address)?.host.toLowerCase() ?? address.toLowerCase()
-  if (host === PUBLIC_API_HOST) {
-    return PUBLIC_HOST
+function keychainHost(service: KeychainService, address: string): string {
+  const parsed = URL.parse(address)
+  if (parsed === null) {
+    return address.toLowerCase()
+  }
+  const host = parsed.host.toLowerCase()
+  if (service === "github") {
+    return githubHost(parsed, host)
   }
   return host
 }
@@ -68,7 +72,11 @@ async function configuredToken(
   if (settings.tokenSource === "gh") {
     return await githubCliToken(address, environment, ports)
   }
-  return await keychainToken(keychainAccount(service, keychainHost(address)), environment, ports)
+  return await keychainToken(
+    keychainAccount(service, keychainHost(service, address)),
+    environment,
+    ports,
+  )
 }
 
 export type { TokenAccess }

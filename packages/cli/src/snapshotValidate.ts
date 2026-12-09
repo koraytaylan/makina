@@ -5,11 +5,10 @@
  * refuses would otherwise reach every new session as a plugin that does not load.
  */
 
-import { randomUUID } from "node:crypto"
-import { readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { refusalOf } from "@makina/core/errorMessage.ts"
-import { shellQuote } from "@makina/core/execution.ts"
+import { executionEnvironment, removeBuildDirectory, shellQuote } from "@makina/core/execution.ts"
 import { parseJsonTextOrError } from "@makina/core/jsonSpans.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import { runShell } from "@makina/core/runShell.ts"
@@ -18,7 +17,7 @@ import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 import { findProgram, type ProgramFinder } from "./hosts.ts"
 
 /** The load errors Claude Code reports for one plugin folder; none means it loads. */
-type PluginValidator = (pluginDir: string, scratchDir: string) => Promise<readonly string[]>
+type PluginValidator = (pluginDir: string) => Promise<readonly string[]>
 
 /** The longest a validation may take; it reads the manifest and compiles the hooks modules. */
 const VALIDATE_TIMEOUT_MS = 120_000
@@ -59,14 +58,14 @@ function reportErrors(text: string): string[] {
 const CLAUDE_PROGRAM = "claude"
 
 /**
- * The load errors Claude Code reports for `pluginDir`. The report is written to a file in `scratchDir`,
- * since a shell's captured output is bounded and the report is not.
+ * The load errors Claude Code reports for `pluginDir`. The report is written to a file in a private scratch directory,
+ * since a shell's captured output is bounded and the report is not; the scratch directory and the plugin folder's
+ * build directory that holds it are removed afterwards.
  * @throws {Error} A refusal when no `claude` program is found (by `find`, on makina's search path by default), so
  *   a machine without Claude Code is told so rather than given an unreadable report.
  */
 async function claudePluginErrors(
   pluginDir: string,
-  scratchDir: string,
   find: ProgramFinder = findProgram,
 ): Promise<string[]> {
   const claude = await find(CLAUDE_PROGRAM)
@@ -77,10 +76,11 @@ async function claudePluginErrors(
       ),
     )
   }
-  const report = join(scratchDir, `validate-${randomUUID()}.json`)
+  const scratch = await executionEnvironment(pluginDir)
+  const report = join(scratch.scratch, "validate.json")
   try {
     await runShell(
-      scratchDir,
+      pluginDir,
       `${shellQuote(claude)} plugin validate --json ${shellQuote(pluginDir)} > ${shellQuote(report)}`,
       undefined,
       VALIDATE_TIMEOUT_MS,
@@ -88,7 +88,8 @@ async function claudePluginErrors(
     const text = await readFile(report, "utf8").catch(() => "")
     return reportErrors(text)
   } finally {
-    await rm(report, { force: true })
+    await scratch.dispose()
+    await removeBuildDirectory(pluginDir)
   }
 }
 
@@ -99,11 +100,10 @@ async function claudePluginErrors(
  */
 async function requireLoadablePlugins(
   snapshot: string,
-  scratchDir: string,
-  validate: PluginValidator = claudePluginErrors,
+  validate: PluginValidator = (pluginDir) => claudePluginErrors(pluginDir),
 ): Promise<void> {
   await forEachSequentially([snapshot, join(snapshot, GUARD_PLUGIN_FOLDER)], async (pluginDir) => {
-    const errors = await validate(pluginDir, scratchDir)
+    const errors = await validate(pluginDir)
     if (errors.length > 0) {
       throw new Error(
         `refused: Claude Code would not load ${pluginDir}, so nothing was deployed: ${errors.join("; ")}`,

@@ -13,7 +13,7 @@ import {
 } from "../src/runControl.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { scratchDirectories } from "./execution.ts"
-import { within } from "./timing.ts"
+import { pollUntil, within } from "./timing.ts"
 
 const SLUG = "0001-a"
 const scratch = scratchDirectories("makina-run-control-")
@@ -115,18 +115,21 @@ test("disposing a settled run stops observing new stop markers", async () => {
   const root = await fixture()
   const interrupts: string[] = []
   const { controller, dispose } = monitor(root, { api: fakeApi(interrupts) })
+  // A monitor armed just after it with the same interval: each of its looks follows one the disposed monitor would take.
+  const control = monitor(root)
   dispose()
   await writeFile(stopRequestPath(root, SLUG), "now\n")
-  const observationWindowMs = 700
-  await new Promise((resolve) => setTimeout(resolve, observationWindowMs))
+  await within(aborted(control.controller.signal), "the control monitor's stop")
+  // A monitor armed now stops one interval later, once the disposed monitor's look at that time would have settled.
+  await within(aborted(monitor(root).controller.signal), "a later monitor's stop")
   expect(controller.signal.aborted).toBe(false)
   expect(interrupts).toEqual([])
 })
 
 /** Short interrupt bound so a hung host request settles inside the test window. */
 const HUNG_INTERRUPT_TIMEOUT_MS = 50
-/** Observation window long enough for every bounded interrupt to time out. */
-const HUNG_INTERRUPT_SETTLE_MS = 200
+/** How long a test looks for every bounded interrupt to time out, however late a loaded machine runs its timers. */
+const SETTLE_POLL = { attempts: 500, intervalMs: 10 }
 
 test("a refused host interrupt is logged and never throws, so a stop continues past it", async () => {
   const logged: string[] = []
@@ -180,7 +183,8 @@ test("a hung host interrupt never defers aborting the run signal", async () => {
   expect(controller.signal.aborted).toBe(true)
   expect((controller.signal.reason as Error).message).toBe("plugin unloaded")
   expect(interrupts.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
-  await new Promise((resolve) => setTimeout(resolve, HUNG_INTERRUPT_SETTLE_MS))
+  const timedOut = () => logs.filter((line) => line.includes("timed out")).length
+  expect(await pollUntil(() => cancelled.length >= 2 && timedOut() >= 2, SETTLE_POLL)).toBe(true)
   expect(cancelled.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
   expect(logs.filter((line) => line.includes("timed out"))).toHaveLength(2)
 })

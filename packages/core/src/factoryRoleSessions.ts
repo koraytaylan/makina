@@ -13,18 +13,15 @@ import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
+import { correctionDiscardsRejection } from "./verdictCorrection.ts"
 
 /**
  * Task-level budget of fresh-session restarts for lost or silent role sessions:
  * it accumulates across stages and survives checkpoint
  * resumes (persisted as `transientRetries`), and only an explicit retry of a
  * failed task resets it. A lost host session is not a code failure.
- * `factoryIntegration.ts` reuses the same value for the run-level integration
- * `sessionRecoveries` budget, which is persisted in the checkpoint's
- * integration progress but bounds only consecutive session losses within one
- * invocation: a successful round resets it, and so does each fresh invocation
- * (`initializeCheckpoint` in `factoryCheckpoint.ts`). A repair its host drives
- * spends the same value per repair driver, in `repairLedger.ts`.
+ * A repair its host drives spends the same value per repair driver, in
+ * `repairLedger.ts`.
  */
 const MAX_ROLE_SESSION_RECOVERIES = 3
 
@@ -111,8 +108,11 @@ function roleSessionLossLabel(error: unknown): string {
  * One review conversation's verdict with its single bounded format correction:
  * prompt `packet` and parse the reply; when it does not parse, prompt
  * `retryPacket` once in the same session and parse that reply. A parsed
- * verdict, from either reply, is passed through `announce`.
- * @returns The announced verdict, or null when neither reply parses.
+ * verdict, from either reply, is passed through `announce`. A correction that
+ * reverses the first reply's decision is no verdict, since it may only restate
+ * it: `reverses` judges that, and is a review's rule (an ACCEPT the first reply
+ * did not itself give) when not given.
+ * @returns The announced verdict, or null when neither reply gives one.
  * @throws Any prompt failure unchanged, including {@link SessionNoReplyError}
  *   and {@link SessionLostError}, so the caller keeps its session recovery.
  */
@@ -125,18 +125,23 @@ async function promptVerdictWithFormatRetry<T>(
     options: PromptOptions
     parse: (text: string) => T | null
     announce: (verdict: T) => Promise<T>
+    /** Whether the corrected reply reverses the decision of the reply it corrects. */
+    reverses?: (original: string, corrected: string) => boolean
     /** Told just before the format correction is prompted. */
     onFormatRetry?: () => void
   },
 ): Promise<T | null> {
   const { packet, retryPacket, options, parse, announce, onFormatRetry } = turn
-  const first = parse(await promptAndExtract(api, sessionId, packet, options))
+  const { reverses = correctionDiscardsRejection } = turn
+  const original = await promptAndExtract(api, sessionId, packet, options)
+  const first = parse(original)
   if (first !== null) {
     return announce(first)
   }
   onFormatRetry?.()
-  const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
-  if (retried === null) {
+  const corrected = await promptAndExtract(api, sessionId, retryPacket, options)
+  const retried = parse(corrected)
+  if (retried === null || reverses(original, corrected)) {
     return null
   }
   return announce(retried)

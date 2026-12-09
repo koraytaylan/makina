@@ -7,6 +7,7 @@
 
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
 import { isPlainRecord } from "../../core/src/record.ts"
+import { hasOnlyKeys } from "./paneFields.ts"
 
 /** The argument the mod sends its internal request command to get the band reading; a typed /makina refuses it. */
 const BAND_REQUEST_ARGUMENT = "--band"
@@ -34,6 +35,9 @@ function encodeBandModel(model: BandModel | undefined): string {
   return JSON.stringify(model ?? null)
 }
 
+/** A band model's fields; `unreadable` may be absent. */
+const BAND_KEYS: ReadonlySet<string> = new Set(["text", "unreadable"])
+
 /** Whether a value is one line of band text the model may carry. */
 function isBandText(value: unknown): value is string {
   return typeof value === "string" && value.length <= BAND_TEXT_CHARACTERS
@@ -41,7 +45,7 @@ function isBandText(value: unknown): value is string {
 
 /**
  * Reads the engine's reply as a band reading. Null is the idle reading; any text that is not a band
- * model, or carries a line over its bound, is unavailable rather than drawn.
+ * model, carries a key it does not have or a line over its bound, is unavailable rather than drawn.
  */
 function parseBandReading(text: string): BandReading {
   const parsed = parseJsonTextOrError(text)
@@ -51,7 +55,7 @@ function parseBandReading(text: string): BandReading {
   if (parsed.value === null) {
     return { kind: "idle" }
   }
-  if (!isPlainRecord(parsed.value)) {
+  if (!(isPlainRecord(parsed.value) && hasOnlyKeys(parsed.value, BAND_KEYS))) {
     return { kind: "unavailable" }
   }
   const { text: line, unreadable } = parsed.value

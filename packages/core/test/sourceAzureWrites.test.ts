@@ -18,8 +18,6 @@ import {
 const JSON_PATCH = "application/json-patch+json"
 /** The requests the marks of the first test send in all. */
 const MARK_REQUESTS = 6
-/** A work item number the reference is written for. */
-const REFERENCED = 42
 
 test("comment adds one history entry, escaped, as a JSON Patch, with nothing added to the text", async () => {
   await withAzure(async (azure) => {
@@ -103,9 +101,8 @@ test("a wrong token fails the listing, and a comment is not applied", async () =
   })
 })
 
-test("reference is the work item's number, and the source is named Azure DevOps", async () => {
+test("the source is named Azure DevOps", async () => {
   await withAzure((azure) => {
-    expect(sourceOf(azure).reference(itemOf(REFERENCED))).toBe(`#${REFERENCED}`)
     expect(sourceOf(azure).name).toBe("Azure DevOps")
     return Promise.resolve()
   })
@@ -118,18 +115,16 @@ test("an item key that is not a work item id is refused and nothing is sent", as
     const failures = await Promise.all(
       keys.map(async (key) => {
         const item = { ...itemOf(1), key }
-        const reference = Promise.resolve().then(() => source.reference(item))
         return [
           errorMessage(await rejectionOf(source.comment(item, "x"), "comment")),
           errorMessage(await rejectionOf(source.mark(item, "started"), "mark")),
-          errorMessage(await rejectionOf(reference, "reference")),
         ]
       }),
     )
     expect(failures).toEqual(
       keys.map((key) => {
         const refusal = `refused: the Azure DevOps work item key "${key}" is not a work item id`
-        return [refusal, refusal, refusal]
+        return [refusal, refusal]
       }),
     )
     expect(azure.requests).toEqual([])

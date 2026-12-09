@@ -10,6 +10,7 @@ import {
   type BackgroundControl,
   type ControlKind,
   type ControlOptions,
+  type ControlTarget,
   controlDir,
   controlStopPath,
   liveControls,
@@ -17,6 +18,9 @@ import {
   requestControlStop,
   startControl,
 } from "./backgroundControl.ts"
+import { LockHeldError } from "./checkpointLock.ts"
+import { WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
+import { unverifiedModeText } from "./controlLockState.ts"
 import { asRefusal, errorCode } from "./errorMessage.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import {
@@ -89,12 +93,26 @@ function startAutoModeControl(
   return startControl(AUTO_MODE, checkout, parent, { ...options, label: MODE_LABELS.auto })
 }
 
+/** What every surface says of a registered watch whose lock could not be judged ({@link unverifiedModeText}). */
+function unverifiedWatchText(lockError: string | undefined): string | undefined {
+  return unverifiedModeText("watch", lockError)
+}
+
+/**
+ * Why no watch is started or resumed over the registered watch `listed`: it runs, or its lock cannot
+ * be judged, and then the cause is named.
+ */
+function registeredWatch(listed: Pick<ControlTarget, "lockError">): string {
+  return unverifiedWatchText(listed.lockError) ?? "a watch is already running for this repository"
+}
+
 /**
  * Register the watch of `checkout`'s repository. A lock already there is judged before the watch is
  * refused: the lock of a watch whose process no longer exists is reaped and the registration tried
  * once more, so a crashed watch never keeps the next one out.
  * @throws {Error} A refusal when a watch of the repository is already registered: by a live
- * process, or by a lock that cannot be judged, which is treated as live.
+ * process, or by a lock that cannot be judged, which is treated as live and named with its cause,
+ * as is a lock whose guard stayed held, so that it could be neither registered nor judged.
  */
 function startWatchControl(
   checkout: string,
@@ -109,14 +127,19 @@ function startWatchControl(
         token: WATCH_TOKEN,
       })
     } catch (error) {
+      if (error instanceof LockHeldError) {
+        throw new Error(asRefusal(registeredWatch({ lockError: error.message })), { cause: error })
+      }
       if (errorCode(error) !== FILE_EXISTS_CODE) {
         throw error
       }
+      if (!reaping) {
+        throw new Error(asRefusal(registeredWatch({})), { cause: error })
+      }
       // Listing reaps a dead owner's lock; whatever is still listed is live or unjudgeable.
-      if (!reaping || (await liveControls(WATCH, checkout)).length > 0) {
-        throw new Error(asRefusal("a watch is already running for this repository"), {
-          cause: error,
-        })
+      const [listed] = await liveControls(WATCH, checkout)
+      if (listed !== undefined) {
+        throw new Error(asRefusal(registeredWatch(listed)), { cause: error })
       }
       return register(false)
     }
@@ -150,9 +173,37 @@ function requestModeStop(
   return requestControlStop(AUTO_MODE, checkout, target.token)
 }
 
+/**
+ * The watch registered for `checkout`'s repository, or undefined when none is. `lockError` marks a
+ * lock that could not be judged: a watch may be running, which is said with that cause
+ * ({@link unverifiedWatchText}) and never as a watch that runs.
+ */
+async function registeredWatchOf(
+  checkout: string,
+): Promise<Pick<ModeTarget, "lockError"> | undefined> {
+  const [listed] = await liveControls(WATCH, checkout)
+  return listed
+}
+
+/** What a bare implement is told while the watch runs: the watch already does auto mode's work. */
+const WATCH_IMPLEMENTS = `the watch is running for this repository and already implements every plan that is ready; /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT} shows what it is doing`
+
+/**
+ * Why auto mode is not started over the watch of `checkout`'s repository, which would start the same
+ * plans, or undefined when no watch is registered: the watch runs, or it may be running under a lock
+ * that cannot be judged, which is said with its cause.
+ */
+async function autoModeKeptOut(checkout: string): Promise<string | undefined> {
+  const watch = await registeredWatchOf(checkout)
+  if (watch === undefined) {
+    return undefined
+  }
+  return unverifiedWatchText(watch.lockError) ?? WATCH_IMPLEMENTS
+}
+
 /** Whether a watch of `checkout`'s repository is registered by a live process or an unjudgeable lock. */
 async function watchIsLive(checkout: string): Promise<boolean> {
-  return (await liveControls(WATCH, checkout)).length > 0
+  return (await registeredWatchOf(checkout)) !== undefined
 }
 
 /**
@@ -235,6 +286,8 @@ async function removeWatchRecord(checkout: string): Promise<void> {
  * registered by no live process, and was not asked to stop. A stop marker left by a process that
  * died before it could obey still counts: the watch is turned off, never resumed. The marker is
  * read before the dead lock is reaped, because reaping removes both.
+ * @throws {Error} When the watch's lock cannot be judged: a watch may be running, so none is
+ * resumed, the record is kept and the cause is named.
  */
 async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
   const record = await readWatchRecord(root)
@@ -243,7 +296,11 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
   }
   const repository = await repositoryIdentity(root)
   const stopRequested = await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))
-  if (await watchIsLive(root)) {
+  const [listed] = await liveControls(WATCH, root)
+  if (listed?.lockError !== undefined) {
+    throw new Error(registeredWatch(listed))
+  }
+  if (listed !== undefined) {
     return undefined
   }
   if (stopRequested) {
@@ -256,15 +313,18 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
 export type { ModeTarget, WatchRecord }
 export {
   AUTO_MODE_STOP_REASON,
+  autoModeKeptOut,
   liveModes,
   MODE_LABELS,
   readWatchRecord,
+  registeredWatchOf,
   removeWatchRecord,
   requestModeStop,
   requestWatchStop,
   resumableWatch,
   startAutoModeControl,
   startWatchControl,
+  unverifiedWatchText,
   WATCH_STOP_REASON,
   watchIsLive,
   watchRecordPath,

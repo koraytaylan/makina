@@ -8,9 +8,15 @@ import { MAKINA_ROLE_RUNTIME_KEY, XDG_STATE_HOME_KEY } from "@makina/core/extern
 import { unlessMissing } from "@makina/core/fsPath.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { claimEndpoint, endpointsFor, engineRoot } from "../src/engineEndpoint.ts"
-import { engineStream, RELAY_CHUNK_BYTES, relayTraffic, serverReady } from "../src/relay.ts"
+import {
+  engineStream,
+  MAX_READY_CHARACTERS,
+  RELAY_CHUNK_BYTES,
+  relayTraffic,
+  serverReady,
+} from "../src/relay.ts"
 import { ROLE_RUNTIME_PROCESS } from "../src/roleRuntimeSetting.ts"
 import { PLUGIN_ROOT, READY_LINE } from "../src/server.ts"
 import { closeListeners, echoingServe, listening } from "./claudeEngineListenerHarness.ts"
@@ -167,6 +173,19 @@ test("a server that reports a failure fails the start with that sentence, and on
   )
 })
 
+test("a failure report longer than the bound is cut there, never inside a character", async () => {
+  const kept = "x".repeat(MAX_READY_CHARACTERS - 1)
+  const child = reporting(
+    `require("node:fs").writeSync(${READY_FD}, "${kept}" + String.fromCodePoint(0x1f600) + "\\n")`,
+  )
+  const failure = await serverReady(child, LONG_START_MS).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toBe(kept)
+})
+
 test("a server that reports nothing within the bound fails the start by that bound, and is ended", async () => {
   const child = reporting("setTimeout(() => undefined, 60000)")
   await expect(serverReady(child, SHORT_START_MS)).rejects.toThrow(
@@ -182,7 +201,9 @@ test("a relay that reaches its input's end closes the stream and exits 0, with e
   const { echo, stream } = await relayedListener(await scratch(), lines)
   const long = "x".repeat(RELAY_CHUNK_BYTES + RELAY_CHUNK_BYTES + 1)
   const input = ending([bytesOf(`first\n${long}`), bytesOf("\nlast\n")])
-  expect(await relayTraffic(stream, input, new AbortController().signal)).toBe(0)
+  expect(
+    await within(relayTraffic(stream, input, new AbortController().signal), "the relay's end"),
+  ).toBe(0)
   expect(await pollUntil(() => echo.ended.length > 0, WAIT)).toBe(true)
   expect(echo.lines).toEqual(["first", long, "last"])
 })
@@ -193,7 +214,13 @@ test("a stop signal ends a relay whose input stays open, with exit 0", async () 
   const relayed = relayTraffic(stream, staying([bytesOf("held\n")]), stop.signal)
   expect(await pollUntil(() => echo.lines.length > 0, WAIT)).toBe(true)
   stop.abort()
-  expect(await relayed).toBe(0)
+  expect(await within(relayed, "the relay's end")).toBe(0)
+})
+
+test("a stop signal that came before the stream opened ends the relay at once, with exit 0", async () => {
+  const { stream } = await relayedListener(await scratch(), [])
+  const relayed = relayTraffic(stream, staying([]), AbortSignal.abort())
+  expect(await within(relayed, "the relay's end")).toBe(0)
 })
 
 test("a server that closes the stream ends its relay with exit 1, so Claude Code sees its MCP server end", async () => {
@@ -201,5 +228,5 @@ test("a server that closes the stream ends its relay with exit 1, so Claude Code
   const relayed = relayTraffic(stream, staying([bytesOf("held\n")]), new AbortController().signal)
   expect(await pollUntil(() => echo.lines.length > 0, WAIT)).toBe(true)
   await served.listener.close()
-  expect(await relayed).toBe(1)
+  expect(await within(relayed, "the relay's end")).toBe(1)
 })

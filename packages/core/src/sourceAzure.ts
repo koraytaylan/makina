@@ -274,7 +274,6 @@ function azureSource(
       const operation = { op: "add", path: `/fields/${SYSTEM_STATE_KEY}`, value: wanted }
       await azurePatch(call, azureUrl(connection, `/wit/workitems/${id}`), [operation])
     },
-    reference: (item) => `#${workItemId(item.key)}`,
   }
 }
 

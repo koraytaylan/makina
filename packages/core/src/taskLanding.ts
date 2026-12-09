@@ -2,9 +2,11 @@
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
+import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
+import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskLandingOptions } from "./factoryTypes.ts"
 import { git, gitOk, shortOid } from "./git.ts"
 import { type MergeResult, mergeBranch } from "./gitMerge.ts"
@@ -12,6 +14,7 @@ import { branchHead, resolveRevision, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
+import { hostConfigurationRule, hostConfigurationSince } from "./hostConfigurationChanges.ts"
 import { ignoreRejection, noop } from "./noop.ts"
 import { landedTaskUpdates } from "./planFrontmatter.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -103,7 +106,9 @@ function mergeTaskRevision(
  * Merge the task branch into the plan branch, replaying conflicts into the task
  * worktree, within the persisted {@link MAX_MERGE_ATTEMPTS} budget. An exhausted
  * budget, including one spent before a resume, fails closed before any further
- * stage update, merge or conflict-resolution spend.
+ * stage update, merge or conflict-resolution spend. An attempt a stop ended, or
+ * whose conflict worker's session was lost, was not judged: it is given back
+ * before its failure propagates.
  * @returns The landed task revision's short OID, or undefined once the budget is spent.
  */
 function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | undefined> {
@@ -120,7 +125,13 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
     // Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
     await taskStage(deps, "land")
-    const outcome = await attemptTaskLanding(deps, options)
+    const outcome = await attemptTaskLanding(deps, options).catch(async (error: unknown) => {
+      if (isRecoverableRoleSession(error) || (await runStopRequested(deps))) {
+        tstate.mergeAttempts = attempt - 1
+        await saveCheckpoint(root, checkpoint)
+      }
+      throw error
+    })
     if (outcome.kind === "retry") {
       return REPEAT
     }
@@ -145,14 +156,15 @@ async function attemptTaskLanding(
   const { worktree } = checkpoint.tasks[task.id]
   const oid = await serialized(async () => {
     const taskOid = await verifiedTaskRevision(deps, options)
+    await refuseHostConfiguration(deps, options, taskOid)
     // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
     const result = await mergeTaskRevision(deps, integrationWorktree, taskOid, task.id)
     if (result.code === 0) {
       return finishTaskLanding(deps, options, taskOid)
     }
     if (result.conflicts.length === 0) {
-      // A merge Git started but refused to commit (a rejecting pre-merge-commit
-      // or commit-msg hook) leaves MERGE_HEAD and a staged merge behind; abandon
+      // A merge Git started but could not commit (a signature it cannot make)
+      // leaves MERGE_HEAD and a staged merge behind; abandon
       // it so every later landing and integration step sees a clean plan checkout.
       await git(integrationWorktree, ["merge", "--abort"]).catch(noop)
       throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
@@ -175,8 +187,8 @@ async function attemptTaskLanding(
     return { kind: "retry" }
   }
   if (replay.code !== 0) {
-    // A merge refused before it started (dirty or untracked paths, a bad ref, a
-    // failing hook) is not a conflict a worker can resolve: fail closed on Git's
+    // A merge refused before it started (dirty or untracked paths, a bad ref)
+    // is not a conflict a worker can resolve: fail closed on Git's
     // own cause, abandoning any merge state it left so the checkout stays clean.
     await git(worktree, ["merge", "--abort"]).catch(noop)
     throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
@@ -210,6 +222,28 @@ async function verifiedTaskRevision(
     )
   }
   return tip
+}
+
+/**
+ * Refuse a task revision that brings a change of host configuration into the plan branch, whatever
+ * its gates and review judged: nothing is merged and the plan branch is unchanged.
+ * @throws {Error} A refusal naming the task, its branch and the paths.
+ */
+async function refuseHostConfiguration(
+  deps: FactoryDeps,
+  options: TaskLandingOptions,
+  taskOid: string,
+): Promise<void> {
+  const { checkpoint, task } = options
+  const planHead = await branchHead(deps.root, checkpoint.planBranch)
+  const paths = await hostConfigurationSince(checkpoint.integrationWorktree, planHead, taskOid)
+  if (paths.length > 0) {
+    throw new Error(
+      refusalOf(
+        `task ${task.id} branch ${checkpoint.tasks[task.id].branch} at ${shortOid(taskOid)} changes ${hostConfigurationRule(paths)}; refusing to land the task; the plan branch is unchanged`,
+      ),
+    )
+  }
 }
 
 /**

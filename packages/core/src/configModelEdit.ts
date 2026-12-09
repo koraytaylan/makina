@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { parse } from "smol-toml"
-import { parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig, parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import { MODEL_ROLES, type ModelRole, RETIRED_MODEL_ROLE } from "./configModels.ts"
 import {
@@ -32,7 +31,7 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
   const split = splitTomlLines(text)
   const header = split.lines.findIndex((line) => modelsHeaderPattern.test(line))
   if (header === -1) {
-    if (parse(text).models !== undefined) {
+    if (parseToml(text).models !== undefined) {
       throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
     }
     // A removal reaches here only with no override to remove; the early return covers it.
@@ -63,7 +62,7 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
 
 /** Parsed settings without one role override: everything an edit of it must keep. */
 function withoutRoleModel(text: string, role: string): Record<string, unknown> {
-  const { models, ...settings } = parse(text) as Record<string, unknown>
+  const { models, ...settings } = parseToml(text)
   if (!isPlainRecord(models)) {
     if (models === undefined) {
       return settings
@@ -122,7 +121,7 @@ function editModelTable(
  * representation it cannot edit line by line, and any result that changes another setting.
  */
 function withoutRetiredModel(text: string): string {
-  const { models } = parse(text)
+  const { models } = parseToml(text)
   if (!isPlainRecord(models) || models[RETIRED_MODEL_ROLE] === undefined) {
     return text
   }
@@ -135,7 +134,7 @@ function withoutRetiredModel(text: string): string {
   }
   editModelTable(split, header, RETIRED_MODEL_ROLE, null)
   const next = joinTomlLines(split)
-  const after = parse(next).models
+  const after = parseToml(next).models
   if (
     (isPlainRecord(after) && after[RETIRED_MODEL_ROLE] !== undefined) ||
     !isDeepStrictEqual(

@@ -82,4 +82,4 @@ function watchTurns(state: AgentState): void {
   state.watch.unref()
 }
 
-export { probeTurns, watchTurns }
+export { watchTurns }

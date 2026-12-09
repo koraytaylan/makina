@@ -4,6 +4,8 @@
  * hidden mark. An adapter sends a text as it is given; its own tests prove that it adds nothing.
  */
 import { expect, test } from "bun:test"
+import { requestDraft } from "../src/deliveryRequest.ts"
+import type { FactoryExecutionState } from "../src/factoryTypes.ts"
 import { answeredComment, budgetSpentComment, unansweredComment } from "../src/feedbackText.ts"
 import {
   approvedComment,
@@ -13,7 +15,9 @@ import {
   TAKEN_COMMENT,
 } from "../src/intakeComments.ts"
 import { planDeliveredText, taskLandedText } from "../src/planFollowers.ts"
+import type { Plan, Task } from "../src/types.ts"
 import { COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
+import { parsedLines } from "./configRefusal.ts"
 
 /** The tool's name in any case, which also finds its commands and its settings directory. */
 const NAMES_THE_TOOL = /makina/iu
@@ -65,6 +69,35 @@ test("no comment on a request names the tool or hides a mark", () => {
     budgetSpentComment(SLUG, ROUND.budget),
   ]
   expect(signed(comments)).toEqual([])
+})
+
+test("no request's title or body names the tool or hides a mark, with a tracker item or without one", async () => {
+  const task = { id: "add-flag", title: "Add the flag" } as Task
+  const inputs = {
+    root: ROOT,
+    plan: { slug: SLUG, relPath: `docs/plans/${SLUG}`, checks: [] } as unknown as Plan,
+    config: parsedLines('base_branch = "main"'),
+    state: {
+      checkpoint: { tasks: {} },
+      runnable: [task],
+      statuses: new Map([[task.id, "done"]]),
+      skipped: ["later-flag"],
+      // No checkout is read: a plan whose title cannot be read is named by its slug.
+      integrationWorktree: `${ROOT}/absent`,
+      planBranch: `plan/${SLUG}`,
+    } as unknown as FactoryExecutionState,
+  }
+  const item = {
+    source: "jira" as const,
+    key: "ABC-12",
+    url: "https://example.atlassian.net/browse/ABC-12",
+  }
+  const drafts = [await requestDraft(inputs), await requestDraft({ ...inputs, item })]
+  expect(signed(drafts.flatMap((draft) => [draft.title, draft.body]))).toEqual([])
+  expect(drafts.map((draft) => draft.body)).toEqual([
+    `Plan ${SLUG}: ${SLUG}\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- \`true\`: \`true\`\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
+    `Plan ${SLUG}: ${SLUG}\n\nTracker item: ABC-12 https://example.atlassian.net/browse/ABC-12\n\nTasks landed:\n- add-flag: Add the flag\n\nGated tasks skipped:\n- later-flag\n\nFinal plan gates passed:\n- \`true\`: \`true\`\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.`,
+  ])
 })
 
 test("a request whose rounds are spent says so for one round and for several", () => {

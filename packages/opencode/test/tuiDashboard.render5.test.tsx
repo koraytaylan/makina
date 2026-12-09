@@ -57,6 +57,19 @@ test("dashboard keys are base-mode bindings that go quiet while a host dialog is
     expect(harness.reachable(id, "modal")).toBe(false)
   }
 })
+test("dashboard keys reach the dashboard only while its panel holds keyboard focus", async () => {
+  await fixture([packet("a", "Ash")])
+  const harness = await renderDashboard()
+  const ids = ["run", "stop", "retry-task", "refresh", "close.q", "pane", "work"]
+  harness.setFocused(false)
+  for (const id of ids) {
+    expect(harness.reachable(id, "base")).toBe(false)
+  }
+  harness.setFocused(true)
+  for (const id of ids) {
+    expect(harness.reachable(id, "base")).toBe(true)
+  }
+})
 test("two quick run presses create exactly one run session", async () => {
   await fixture([packet("a", "Ash")])
   const harness = await renderDashboard()

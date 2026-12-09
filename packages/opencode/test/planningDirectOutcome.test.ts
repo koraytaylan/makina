@@ -1,8 +1,10 @@
 /** Host-driven planning resolves with how it ended, the same ending its one report tells the conversation. */
+
 import { expect, test } from "bun:test"
 import { noop } from "@makina/core/noop.ts"
 import type { DirectPlanningOutcome } from "@makina/core/planningDirectEnding.ts"
 import { listPlanningRecords } from "@makina/core/planningRecords.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import {
   plan,
   plannerFor,
@@ -91,7 +93,7 @@ test(
       return new Promise(noop)
     }
     const run = plan(planner, { signal: controller.signal })
-    await started.promise
+    await within(started.promise, "the authoring packet's start", STEP_WAIT_MS)
     controller.abort(new Error("stop requested"))
     expect(await run.settled).toEqual({
       kind: "stopped",

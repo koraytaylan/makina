@@ -8,10 +8,15 @@ import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
+import { excerpt, printableLines } from "@makina/core/excerpt.ts"
 import type { TaskLogKind } from "@makina/core/taskLog.ts"
 import { taskLogPath } from "@makina/core/taskLogFile.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
+import { within } from "@makina/core/test/timing.ts"
+import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
+import { runHostCommand } from "../src/commands.ts"
 import {
   closeTaskDetail,
   openTaskDetail,
@@ -27,8 +32,7 @@ import { paneLogPageReply } from "../src/paneTaskLog.ts"
 import {
   encodePaneLogPage,
   PANE_LOG_LINE_CHARACTERS,
-  PANE_LOG_PAGE_BYTES,
-  pageLines,
+  PANE_LOG_PAGE_CHARACTERS,
   paneLogRequest,
   parsePaneLogPage,
   parsePaneLogRequest,
@@ -45,28 +49,44 @@ const LONG_LINE = "x".repeat(PANE_LOG_LINE_CHARACTERS)
 
 const LINE_COUNT = 120
 
+/** Control characters and a lone surrogate gate output can carry. */
+const ESCAPE = "\u001b"
+const BELL = "\u0007"
+const LONE_SURROGATE = "\ud800"
+
 /** A digest of the lines, as the engine computes it. */
 function digestOf(lines: readonly unknown[]): string {
   return createHash("sha256").update(JSON.stringify(lines)).digest("hex")
 }
 
-/** Writes a task log file with `count` lines of {@link LONG_LINE}, each numbered. */
-async function writeLog(root: string, count: number): Promise<void> {
-  const lines = Array.from({ length: count }, (_, index) => ({
-    kind: "output",
-    text: `${index} ${LONG_LINE}`,
-    at: index,
-  }))
+/** Writes a task log file holding `texts` as its output lines. */
+async function writeLogTexts(root: string, texts: readonly string[]): Promise<void> {
+  const lines = texts.map((text, index) => ({ kind: "output", text, at: index }))
   const path = taskLogPath(root, PLAN, TASK)
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, JSON.stringify({ task: TASK, lines }))
 }
 
-/** The request outcome a page answer makes, served from the checkout `root`. */
+/** Writes a task log file with `count` lines of {@link LONG_LINE}, each numbered. */
+function writeLog(root: string, count: number): Promise<void> {
+  return writeLogTexts(
+    root,
+    Array.from({ length: count }, (_, index) => `${index} ${LONG_LINE}`),
+  )
+}
+
+/** The request outcome a page answer makes, served from the checkout `root` through the command reply and its cut. */
 function engineRequest(root: string) {
   return async (args: string) => {
-    const text = await paneLogPageReply(args, root)
-    return { ok: text !== undefined, text: text ?? "refused" }
+    const result = await runHostCommand(
+      { projectDir: root, sessionId: "pane-task-log" },
+      MOD_REQUEST_COMMAND_NAME,
+      args,
+    )
+    if (result.ok) {
+      return result
+    }
+    return { ok: false, text: result.message }
   }
 }
 
@@ -77,6 +97,12 @@ test("a request has one exact form, and a page names its line index as a whole n
   expect(parsePaneLogRequest(`--pane-log ${PLAN} ${TASK} 01`)).toBeUndefined()
   expect(parsePaneLogRequest(`--pane-log ${PLAN} ${TASK}`)).toBeUndefined()
   expect(parsePaneLogRequest(`--pane-plans ${PLAN} ${TASK} 0`)).toBeUndefined()
+})
+
+test("a request names its plan by a plan slug, never a path", () => {
+  for (const plan of ["..", "a/b", "../0001-add-widget", "0001-Add"]) {
+    expect(parsePaneLogRequest(`--pane-log ${plan} ${TASK} 0`)).toBeUndefined()
+  }
 })
 
 test("a page parses back to what was encoded, and a page with a line refused is refused whole", () => {
@@ -91,21 +117,65 @@ test("a page parses back to what was encoded, and a page with a line refused is 
   expect(parsePaneLogPage(extraKey)).toBeUndefined()
 })
 
-test("a page holds lines from its start that fit one reply, and always at least one", () => {
+test("every page the engine serves fits a page's bound under one command reply, a line of the largest size included", async () => {
+  await withStateHome("pane-task-log-largest-", async () => {
+    const root = await scratch()
+    await initTestRepository(root)
+    const largest = '"'.repeat(PANE_LOG_LINE_CHARACTERS * 2)
+    await writeLogTexts(root, [largest, largest, largest])
+    const pages = await Promise.all(
+      [0, 1, 2].map((start) =>
+        paneLogPageReply(paneLogRequest({ plan: PLAN, task: TASK, start }), root),
+      ),
+    )
+    for (const [start, text] of pages.entries()) {
+      expect(text?.length).toBeLessThanOrEqual(PANE_LOG_PAGE_CHARACTERS)
+      expect(parsePaneLogPage(text ?? "")?.lines[0]).toEqual({ kind: "output", text: largest })
+      expect(parsePaneLogPage(text ?? "")?.start).toBe(start)
+    }
+  })
+})
+
+test("a page the command reply cut is refused, never read as a page with fewer lines", () => {
   const lines = Array.from({ length: LINE_COUNT }, (_, index) => ({
     kind: "output" as const,
     text: `${index} ${LONG_LINE}`,
   }))
-  const first = pageLines(lines, 0)
-  expect(first.length).toBeGreaterThan(0)
-  expect(first.length).toBeLessThan(LINE_COUNT)
-  expect(first[0]).toEqual(lines[0])
-  expect(
-    new TextEncoder().encode(
-      encodePaneLogPage({ digest: digestOf([]), total: LINE_COUNT, start: 0, lines: first }),
-    ).byteLength,
-  ).toBeLessThanOrEqual(PANE_LOG_PAGE_BYTES)
-  expect(pageLines(lines, LINE_COUNT)).toEqual([])
+  const page = encodePaneLogPage({ digest: digestOf(lines), total: LINE_COUNT, start: 0, lines })
+  expect(parsePaneLogPage(excerpt(printableLines(page), MAX_COMMAND_TEXT_CHARS))).toBeUndefined()
+})
+
+test("a page whose lines run past the log's total is refused", () => {
+  const lines = [
+    { kind: "output" as const, text: "a" },
+    { kind: "output" as const, text: "b" },
+  ]
+  const page = { digest: digestOf(lines), total: 3, start: 1, lines }
+  expect(parsePaneLogPage(encodePaneLogPage(page))).toEqual(page)
+  expect(parsePaneLogPage(encodePaneLogPage({ ...page, start: 2 }))).toBeUndefined()
+})
+
+test("the engine serves each log line printable and well formed, and a page with a line that is not is refused", async () => {
+  await withStateHome("pane-task-log-printable-", async () => {
+    const root = await scratch()
+    await initTestRepository(root)
+    await writeLogTexts(root, [
+      `${ESCAPE}[31mFAIL${ESCAPE}[0m${BELL} x`,
+      "50%\r100%",
+      `half ${LONE_SURROGATE} pair`,
+    ])
+    const answer = await paneLogPageReply(
+      paneLogRequest({ plan: PLAN, task: TASK, start: 0 }),
+      root,
+    )
+    const texts = parsePaneLogPage(answer ?? "")?.lines.map((line) => line.text)
+    expect(texts).toEqual([" [31mFAIL [0m  x", "50% 100%", "half \ufffd pair"])
+    for (const text of [`${ESCAPE}[31m`, BELL, "a\rb", LONE_SURROGATE, "a\u2028b"]) {
+      const lines = [{ kind: "output" as const, text }]
+      const page = { digest: digestOf(lines), total: 1, start: 0, lines }
+      expect(parsePaneLogPage(encodePaneLogPage(page))).toBeUndefined()
+    }
+  })
 })
 
 test("the engine answers a page from the log file, naming the whole log's digest and total", async () => {
@@ -132,7 +202,7 @@ async function loadLines(root: string): Promise<PaneLogLine[]> {
   return lines.map(({ kind, text: lineText }) => ({ kind, text: lineText }))
 }
 
-test("the mod reads a whole log page by page, holds it under its digest, and reads nothing again while it is unchanged", async () => {
+test("the mod reads a whole log page by page through the command reply, holds exactly the file's lines under its digest, and reads nothing again while it is unchanged", async () => {
   await withStateHome("pane-task-log-mod-", async () => {
     const root = await scratch()
     await initTestRepository(root)
@@ -191,4 +261,33 @@ test("tabs open once per task, focus when reopened, and closing the active one r
   closeTaskDetail(key)
   expect(paneLogState().tabs).toEqual([])
   expect(paneLogState().active).toBe(PANE_OVERVIEW_TAB)
+})
+
+test("of two overlapping reads of an open log, the one started later is held, whichever ends last", async () => {
+  await withStateHome("pane-task-log-overlap-", async () => {
+    const root = await scratch()
+    await initTestRepository(root)
+    await writeLogTexts(root, ["old"])
+    const served = engineRequest(root)
+    const { promise: olderServed, resolve: markServed } = Promise.withResolvers<void>()
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>()
+    const held = async (args: string) => {
+      const outcome = await served(args)
+      markServed()
+      await gate
+      return outcome
+    }
+    const ref = { plan: PLAN, task: TASK }
+    openTaskDetail(ref)
+    const older = readOpenTaskLogs(held)
+    await within(olderServed, "the older read's page")
+    await writeLogTexts(root, ["new"])
+    await readOpenTaskLogs(served)
+    release()
+    await within(older, "the older read")
+    expect(paneLogState().logs.get(paneTaskKey(ref))).toMatchObject({
+      lines: [{ kind: "output", text: "new" }],
+    })
+    closeTaskDetail(paneTaskKey(ref))
+  })
 })

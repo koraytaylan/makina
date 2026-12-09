@@ -21,7 +21,7 @@ import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { RUN_VIEW_PADDING } from "../src/runViewLayout.ts"
+import { RUN_VIEW_PADDING, runViewContentWidth } from "../src/runViewLayout.ts"
 import { registerRunSidebar } from "../src/tuiSidebarRun.tsx"
 import { sidebarClaim, sidebarContext, waitForFrame } from "./tuiSidebarFixture.ts"
 
@@ -55,9 +55,8 @@ const ELLIPSIS = "\u2026"
 
 const FOCUS_POLL = { attempts: 50, intervalMs: 5 }
 
-const MAX_SETTLE_FRAMES = 200
-
-const SETTLE_DELAY_MS = 5
+/** The two corner cells of a card's top edge. */
+const CARD_CORNERS = 2
 
 let setup: TestRendererSetup | undefined
 
@@ -89,21 +88,15 @@ async function seedTotals(root: string, runDir: string): Promise<void> {
   })
 }
 
-/** Render until two frames in a row match, since the view re-fits itself after its first measure. */
-async function settle(previous: string, attempt: number): Promise<string[]> {
-  if (!setup) {
-    throw new Error("Missing renderer")
-  }
-  await setup.renderOnce()
-  const frame = setup.captureCharFrame()
-  if ((frame === previous && attempt > 1) || attempt >= MAX_SETTLE_FRAMES) {
-    return frame.split("\n")
-  }
-  await new Promise<void>((resolve) => setTimeout(resolve, SETTLE_DELAY_MS))
-  return settle(frame, attempt + 1)
+/**
+ * The top edge of a card in a view fitted to `width` columns. The view draws at a fallback width until it
+ * has measured itself, so a card as wide as the content says the frame is the fitted one.
+ */
+function fittedCardEdge(width: number): string {
+  return `\u256d${"\u2500".repeat(runViewContentWidth(width) - CARD_CORNERS)}\u256e`
 }
 
-/** Render the run view `width` columns wide and return its settled frame's lines. */
+/** Render the run view `width` columns wide and return the lines of the frame fitted to that width. */
 async function settledLines(root: string, width: number): Promise<string[]> {
   await setup?.dispose()
   const claim = sidebarClaim(sidebarContext(root))
@@ -111,8 +104,8 @@ async function settledLines(root: string, width: number): Promise<string[]> {
     width,
     height: HEIGHT,
   })
-  await waitForFrame(setup, ["Build widget", "Finish earlier"])
-  return settle("", 0)
+  const frame = await waitForFrame(setup, ["Build widget", "Finish earlier", fittedCardEdge(width)])
+  return frame.split("\n")
 }
 
 /** The lines of `lines` from the first one holding `needle` on. */
@@ -193,8 +186,8 @@ test("the run panel names the empty state instead of drawing nothing, and ignore
       () => claim({ name: "someone.else", sessionID: "sidebar" } as never) as never,
       { width: PANEL_WIDTH, height: HEIGHT },
     )
-    await setup.renderOnce()
-    expect(setup.captureCharFrame()).not.toContain("No Makina run is live.")
+    // Another panel mounts nothing at all, which no later read of the plans could change.
+    expect(setup.renderer.root.getChildrenCount()).toBe(0)
   })
 })
 

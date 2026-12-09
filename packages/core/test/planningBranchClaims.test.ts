@@ -17,7 +17,7 @@ import {
   planningDirectory,
 } from "../src/planningRecords.ts"
 import { assignEnv } from "./env.ts"
-import { scratchInto } from "./execution.ts"
+import { scratchInto, sh } from "./execution.ts"
 import { reviewedBatch } from "./planFixture.ts"
 
 import {
@@ -30,6 +30,9 @@ import {
 } from "./planningBranchFixture.ts"
 
 registerPlanningBranchFixtures()
+
+/** The mode that lets a test remove a directory it made read-only. */
+const WRITABLE_DIRECTORY_MODE = 0o755
 
 test(
   "approval commits without repository hooks and lands exactly the reviewed plan trees",
@@ -58,8 +61,37 @@ test(
     expect(await revParse(root, `HEAD:${path}`)).toBe(
       await revParse(root, `${record.readyOid}:${path}`),
     )
-    // The same hook does run on an ordinary commit, so the approval really bypassed it.
-    await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "chore: hooked"])
+    // The same hook does run on a person's own commit, so the approval really bypassed it.
+    await sh(root, "git commit -q --allow-empty -m 'chore: hooked'")
+    expect(await Bun.file(marker).exists()).toBe(true)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval's squash and fast-forward run no post-merge hook",
+  async () => {
+    const root = await fixture()
+    const record = await reviewedBatch(
+      await createPlanningBranch(root, "math-tools", "main", [mathCore]),
+    )
+    const marker = join(root, "..", `merge-hook-ran-${crypto.randomUUID()}`)
+    cleanup.push(marker)
+    const hooks = join(root, ".git", "hooks")
+    await mkdir(hooks, { recursive: true })
+    const hook = join(hooks, "post-merge")
+    await writeFile(hook, `#!/bin/sh\ntouch '${marker}'\n`)
+    await chmod(hook, EXECUTABLE_HOOK_MODE)
+    await gitOk(root, ["config", "core.hooksPath", hooks])
+
+    const report = await approvePlanningBranch(root, record.branch)
+    expect(report).toContain("squash-merged 1 plan(s) into main")
+    expect(await Bun.file(marker).exists()).toBe(false)
+    // The same hook does run on a person's own fast-forward.
+    await sh(
+      root,
+      "git checkout -q -b ahead && git commit -q --allow-empty -m 'chore: ahead' && git checkout -q main && git merge -q --ff-only ahead",
+    )
     expect(await Bun.file(marker).exists()).toBe(true)
   },
   TEST_TIMEOUT_MS,
@@ -157,6 +189,68 @@ test("a failed record write removes the unrecorded branch and worktree so a retr
   expect((await listPlanningRecords(root)).map((record) => record.branch)).toEqual([
     "plans/math-tools",
   ])
+})
+
+test("a failed cleanup of an unrecorded branch is reported beside the record write's failure", async () => {
+  const root = await fixture()
+  const worktree = join(planningDirectory(root), "math-tools")
+  // As above the smudge filter blocks the record file, and it also leaves a file in a read-only
+  // directory of the new worktree, so the cleanup's forced removal of the worktree fails as well.
+  await writeFile(join(root, ".gitattributes"), "README.md filter=block-record\n")
+  await gitOk(root, ["add", ".gitattributes"])
+  await gitOk(root, ["commit", "-qm", "chore: filter"])
+  await gitOk(root, [
+    "config",
+    "filter.block-record.smudge",
+    `mkdir "$(pwd)${PLANNING_RECORD_EXTENSION}"; mkdir held; touch held/file; chmod 555 held; cat`,
+  ])
+  const failure = await createPlanningBranch(root, "math-tools", "main", [mathCore]).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await gitOk(root, ["config", "--unset", "filter.block-record.smudge"])
+  await chmod(join(worktree, "held"), WRITABLE_DIRECTORY_MODE)
+  expect(failure).toBeInstanceOf(AggregateError)
+  const [original, cleanupFailure] = (failure as AggregateError).errors
+  expect((failure as AggregateError).cause).toBe(original)
+  expect((failure as Error).message).toBe((original as Error).message)
+  expect((original as NodeJS.ErrnoException).code).toBe("EISDIR")
+  expect((cleanupFailure as Error).message).toContain(
+    "planning branch plans/math-tools cleanup failed",
+  )
+  expect((cleanupFailure as Error).message).toContain(worktree)
+  // The failed removal skipped no later step: the unrecorded branch is still deleted.
+  expect(await gitOk(root, ["branch", "--list", "plans/*"])).toBe("")
+})
+
+test("a batch whose plan numbers another process reserved while it was created is refused before authoring", async () => {
+  const root = await fixture()
+  const rival = await createPlanningBranch(root, "rival", "main", [
+    { ...mathCore, slug: "math-other" },
+  ])
+  const rivalRecord = `${rival.directory}${PLANNING_RECORD_EXTENSION}`
+  const held = `${rivalRecord}.held`
+  cleanup.push(held)
+  // The rival's record is out of sight while this batch numbers its plans, and the smudge filter
+  // that runs while this batch's worktree is checked out saves it again, as another process
+  // saving its own record between this batch's numbering and its save would.
+  await rename(rivalRecord, held)
+  await writeFile(join(root, ".gitattributes"), "README.md filter=rival-record\n")
+  await gitOk(root, ["add", ".gitattributes"])
+  await gitOk(root, ["commit", "-qm", "chore: filter"])
+  await gitOk(root, ["config", "filter.rival-record.smudge", `mv '${held}' '${rivalRecord}'; cat`])
+  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow(
+    "plan number 0001 was reserved by planning batch plans/rival while plans/math-tools was created",
+  )
+  await gitOk(root, ["config", "--unset", "filter.rival-record.smudge"])
+  // Nothing of the refused batch is left: no record, no worktree and no branch.
+  expect((await listPlanningRecords(root)).map((record) => record.branch)).toEqual(["plans/rival"])
+  expect(
+    await gitOk(root, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/plans/"]),
+  ).toBe("plans/rival\n")
+  expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain(
+    join(planningDirectory(root), "math-tools"),
+  )
 })
 
 test("an existing branch is detected even when a tag shares its name", async () => {

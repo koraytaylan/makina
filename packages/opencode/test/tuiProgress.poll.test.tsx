@@ -5,6 +5,9 @@ import { createSignal, Show } from "solid-js"
 import { FactoryProgress } from "../src/factoryProgressView.tsx"
 import { deferredProgress, footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
 
+/** A state read failing with an errno code, as a state directory the footer cannot list does. */
+const errnoError = (code: string): Error => Object.assign(new Error(`simulated ${code}`), { code })
+
 let setup: TestRendererSetup | undefined
 
 afterEach(async () => {
@@ -105,7 +108,7 @@ test("reloads when the session directory changes and ignores the old directory's
   expect(setup.captureCharFrame()).not.toContain("3/8")
 })
 
-test("hides unavailable state after a completed read and recovers on the next poll", async () => {
+test("hides a run that is gone, names unreadable state as possibly live, and recovers on the next poll", async () => {
   const harness = footerHarness()
   setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
     width: 80,
@@ -113,17 +116,26 @@ test("hides unavailable state after a completed read and recovers on the next po
   })
   await setup.renderOnce()
   expect(setup.captureCharFrame()).toContain("3/8")
+  harness.load.mockRejectedValueOnce(errnoError("EACCES"))
+  harness.tick()
+  await setup.renderOnce()
+  // The last snapshot stays, marked as unreadable, so a possibly live run never reads as gone.
+  expect(setup.captureCharFrame()).toContain("3/8 · state unreadable: permission was denied")
   harness.load.mockResolvedValueOnce(undefined)
   harness.tick()
   await setup.renderOnce()
   expect(setup.captureCharFrame()).not.toContain("3/8")
-  harness.load.mockRejectedValueOnce(new Error("unavailable checkpoint"))
+  expect(setup.captureCharFrame()).not.toContain("unreadable")
+  harness.load.mockRejectedValueOnce(errnoError("ENOTDIR"))
   harness.tick()
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("3/8")
+  expect(setup.captureCharFrame()).toContain(
+    "makina: run state unreadable: a state path is not a directory",
+  )
   harness.tick()
   await setup.renderOnce()
   expect(setup.captureCharFrame()).toContain("3/8")
+  expect(setup.captureCharFrame()).not.toContain("unreadable")
 })
 
 test("disposes polling on unmount and ignores an outstanding rejected read", async () => {

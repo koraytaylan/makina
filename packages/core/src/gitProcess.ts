@@ -1,11 +1,22 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { type FileHandle, open, unlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeSync } from "node:fs"
+import { type FileHandle, mkdir, open, unlink } from "node:fs/promises"
 import { join } from "node:path"
-import type { Writable } from "node:stream"
+import { cacheRoot } from "./execution.ts"
 import { GIT_INDEX_FILE_KEY, GIT_OPTIONAL_LOCKS_KEY } from "./externalKeys.ts"
-import { PRIVATE_FILE_MODE } from "./fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
+import {
+  HOOK_LISTING,
+  hookNames,
+  NO_MATCH_EXIT,
+  recalledHookNames,
+  rememberHookNames,
+  withoutConfiguredHooks,
+} from "./gitConfiguredHooks.ts"
+import { refuseRedirectedGitDirectory } from "./gitDirectoryGuard.ts"
+import { hostArguments } from "./gitHostArguments.ts"
+import { exitStatus, feedInput, killAfter } from "./gitProcessSettle.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
@@ -79,12 +90,26 @@ interface GitOptions {
   indexFile?: string
 }
 
+/** The name every Git output file starts with for as long as it has a name. */
+const GIT_OUTPUT_PREFIX = "makina-git-"
+
 /**
- * A private read-write file for one Git output stream, unlinked at once so it
- * leaves nothing behind even if the host dies mid-call.
+ * The directory, under the Makina cache, in which Git output files are opened. A host killed between
+ * opening one and unlinking it leaves the file there, which a load's sweep removes (journalSweep.ts).
+ */
+function gitOutputDirectory(): string {
+  return join(cacheRoot(), "git-output")
+}
+
+/**
+ * A private read-write file for one Git output stream, made under the Makina cache rather than the
+ * system temporary directory and unlinked at once, so it leaves nothing behind unless the host dies
+ * between the two.
  */
 async function outputFile(): Promise<FileHandle> {
-  const path = join(tmpdir(), `makina-git-${randomUUID()}`)
+  const directory = gitOutputDirectory()
+  await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const path = join(directory, `${GIT_OUTPUT_PREFIX}${randomUUID()}`)
   const file = await open(path, "wx+", PRIVATE_FILE_MODE)
   try {
     await unlink(path)
@@ -131,21 +156,81 @@ interface GitLaunch {
 }
 
 /**
- * How long a successful exit waits for standard input's own completion events;
- * Git exits 0 only after reading what it needs, so this only bounds notification.
+ * Spawn Git as the host runs it ({@link hostArguments}), whatever its arguments, and resolve its
+ * numeric exit status once the process is reaped. No Git is started under a `.git` directory that
+ * names another one as its own ({@link refuseRedirectedGitDirectory}), and none with a hook that
+ * configuration defines enabled ({@link configuredHooks}); a call whose hooks cannot be listed is not
+ * run and answers the listing's exit status. Standard input is a pipe only for a call
+ * that has input to give; every other call reads a closed one, so no host Git process waits for input.
  */
-const INPUT_SETTLE_GRACE_MS = 1000
+async function runGit(launch: GitLaunch): Promise<number> {
+  await refuseRedirectedGitDirectory(launch.cwd)
+  const hooks = await configuredHooks(launch)
+  if ("failure" in hooks) {
+    const { code, stderr } = hooks.failure
+    writeSync(launch.stderr, `${HOOKS_NOT_LISTED}${stderr.trim()}`)
+    return code
+  }
+  return await spawnGit(launch, hooks.names)
+}
 
-/** Spawn Git and resolve its numeric exit status once the process is reaped. */
-function runGit(launch: GitLaunch): Promise<number> {
+/** What a call that was not run says before the listing's own stderr. */
+const HOOKS_NOT_LISTED = "its configured hooks could not be listed, so it was not run: "
+
+/**
+ * The names of the hooks that the configuration Git reads where `launch` runs defines, which the process
+ * is given disabled. They are listed before it starts, and remembered for HOOK_LISTING_TTL_MS: a hook
+ * configured less than that before a host command may run once. A listing that cannot run or is cut
+ * short fails as `launch` itself would. A listing Git answers with a failure is returned as that
+ * failure, and no Git is started: the caller gets the listing's exit status under its own command.
+ */
+async function configuredHooks({
+  cwd,
+  command,
+  options,
+}: GitLaunch): Promise<{ names: readonly string[] } | { failure: RunResult }> {
+  const recalled = recalledHookNames(cwd, Date.now())
+  if (recalled !== undefined) {
+    return { names: recalled }
+  }
+  const files: FileHandle[] = []
+  try {
+    const stdout = await outputFile()
+    files.push(stdout)
+    const stderr = await outputFile()
+    files.push(stderr)
+    const listing = {
+      cwd,
+      args: [...HOOK_LISTING],
+      command,
+      options: { timeoutMs: options.timeoutMs },
+    }
+    const code = await spawnGit({ ...listing, stdout: stdout.fd, stderr: stderr.fd }, [])
+    const [out, err] = await Promise.all(files.map((file) => readOutput(file, command, cwd)))
+    if (code !== 0 && !(code === NO_MATCH_EXIT && out === "")) {
+      return { failure: { code, stdout: out, stderr: err } }
+    }
+    const names = hookNames(out)
+    rememberHookNames(cwd, names, Date.now())
+    return { names }
+  } finally {
+    await Promise.allSettled(files.map((file) => file.close()))
+  }
+}
+
+function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<number> {
   const { cwd, args, command, options, stdout, stderr } = launch
-  const child = spawn("git", args, {
+  let standardInput: "ignore" | "pipe" = "ignore"
+  if (options.input !== undefined) {
+    standardInput = "pipe"
+  }
+  const child = spawn("git", hostArguments(args), {
     cwd,
-    env: invocationEnvironment(options),
-    stdio: ["pipe", stdout, stderr],
+    env: withoutConfiguredHooks(invocationEnvironment(options), disabledHooks),
+    stdio: [standardInput, stdout, stderr],
   })
   const { stdin } = child
-  if (!stdin) {
+  if (options.input !== undefined && !stdin) {
     child.kill()
     return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
   }
@@ -177,97 +262,8 @@ function runGit(launch: GitLaunch): Promise<number> {
     })
   }).finally(() => {
     deadline.cancel()
-    stdin.destroy()
+    stdin?.destroy()
   })
-}
-
-/** Progress of the input written to one Git process. */
-interface InputFeed {
-  /** Settles once the write finished, failed or closed, or after {@link INPUT_SETTLE_GRACE_MS}. */
-  settled: Promise<void>
-  error: () => NodeJS.ErrnoException | undefined
-  /** Input was supplied but its write has not finished. */
-  pending: () => boolean
-}
-
-/**
- * Write `input` to Git's standard input and close it. Without input, standard
- * input stays open as before: a command that would wait for it is bounded only
- * by its timeout rather than silently reading an empty stream.
- */
-function feedInput(stdin: Writable, input: string | undefined): InputFeed {
-  let failure: NodeJS.ErrnoException | undefined
-  stdin.on("error", (error: NodeJS.ErrnoException) => {
-    failure ??= error
-  })
-  if (input === undefined) {
-    return { settled: Promise.resolve(), error: () => failure, pending: () => false }
-  }
-  const settled = new Promise<void>((resolve) => {
-    const done = (): void => {
-      clearTimeout(grace)
-      resolve()
-    }
-    const grace = setTimeout(done, INPUT_SETTLE_GRACE_MS)
-    stdin.once("finish", done)
-    stdin.once("error", done)
-    stdin.once("close", done)
-  })
-  stdin.end(input)
-  return { settled, error: () => failure, pending: () => !stdin.writableFinished }
-}
-
-/** Kill `child` after `timeoutMs`, if bounded, remembering whether the deadline fired. */
-function killAfter(
-  child: { kill: () => boolean },
-  timeoutMs: number | undefined,
-): { expired: () => boolean; cancel: () => void } {
-  let expired = false
-  let timer: NodeJS.Timeout | undefined
-  if (timeoutMs !== undefined) {
-    timer = setTimeout(() => {
-      expired = true
-      child.kill()
-    }, timeoutMs)
-  }
-  return { expired: () => expired, cancel: () => clearTimeout(timer) }
-}
-
-/**
- * Classify a reaped Git process: a numeric exit is the result unless a
- * successful exit hides an input failure; a kill is the timeout when the host
- * killed it, and any other signal a failure.
- */
-function exitStatus(outcome: {
-  command: string
-  cwd: string
-  code: number | null
-  signal: NodeJS.Signals | null
-  timedOut: boolean
-  timeoutMs?: number
-  inputError?: NodeJS.ErrnoException
-  /** Input was supplied but its write had not finished when Git exited. */
-  inputPending: boolean
-}): number {
-  const { command, cwd, code, signal, timedOut, timeoutMs, inputError, inputPending } = outcome
-  if (code === null) {
-    if (timedOut) {
-      throw new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
-    }
-    throw new Error(`${command} failed in ${cwd}: terminated by ${signal ?? "an unknown signal"}`)
-  }
-  if (code !== 0) {
-    return code
-  }
-  if (inputError && inputError.code !== "EPIPE") {
-    throw new Error(`${command} could not read its input in ${cwd}: ${inputError.message}`, {
-      cause: inputError,
-    })
-  }
-  if (inputPending && !inputError) {
-    throw new Error(`${command} could not read its input in ${cwd}: input was not delivered`)
-  }
-  return code
 }
 
 /**
@@ -280,4 +276,12 @@ function exitFailure(args: string[], cwd: string, result: RunResult): Error {
 }
 
 export type { GitOptions, RunResult }
-export { exitFailure, outputFile, readOutput, runGit, withoutGitOverrides }
+export {
+  exitFailure,
+  GIT_OUTPUT_PREFIX,
+  gitOutputDirectory,
+  outputFile,
+  readOutput,
+  runGit,
+  withoutGitOverrides,
+}

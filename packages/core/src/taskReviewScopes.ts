@@ -3,6 +3,7 @@
  * strict contract's defect classes are enumerated completely instead of sampled from a whole diff.
  */
 import { REVIEW_ID_KEY } from "./externalKeys.ts"
+import { higherSeverity } from "./findingSeverity.ts"
 import type { Finding } from "./types.ts"
 import { type DiffHunk, diffFiles } from "./unifiedDiff.ts"
 
@@ -21,13 +22,24 @@ const MAX_SCOPE_CHANGED_LINES = 120
  */
 const MAX_REVIEW_SCOPES = 24
 
-/** One changed line: the file it is in, its new-file line number, and its text. */
-interface ChangedRow {
+/** A line the change added: the file it is in, its new-file line number, and its text. */
+interface AddedRow {
   file: string
-  /** The new-file line the change added, or none when the line was removed. */
-  line?: number
+  line: number
   text: string
 }
+
+/** A line the change removed, which has no new-file line of its own. */
+interface RemovedRow {
+  file: string
+  line?: undefined
+  /** The new-file line it was removed at: the line that took its place, or the one before the gap it left. */
+  removedAt: number
+  text: string
+}
+
+/** One changed line. */
+type ChangedRow = AddedRow | RemovedRow
 
 /** One bounded scope of a task's changed content, judged by its own fresh reviewer. */
 interface TaskReviewScope {
@@ -57,7 +69,7 @@ interface ScopeReceipt {
   matches: (reviewId: unknown) => boolean
 }
 
-/** The changed rows of one hunk of `file`. */
+/** The changed rows of one hunk of `file`; Git's note of a missing final newline is no row. */
 function hunkRows(file: string, hunk: DiffHunk): ChangedRow[] {
   const rows: ChangedRow[] = []
   let line = hunk.newStart
@@ -65,8 +77,8 @@ function hunkRows(file: string, hunk: DiffHunk): ChangedRow[] {
     if (text.startsWith("+")) {
       rows.push({ file, line, text: text.slice(1) })
       line += 1
-    } else if (text.startsWith("-") || text.startsWith("\\")) {
-      rows.push({ file, text: text.slice(1) })
+    } else if (text.startsWith("-")) {
+      rows.push({ file, removedAt: line, text: text.slice(1) })
     }
   }
   return rows
@@ -102,16 +114,25 @@ function taskReviewScopes(diff: string): TaskReviewScope[] {
   return scopes
 }
 
-/** The ranges of the files a scope's rows cover. */
+/** The new-file line a row sits at. */
+function rowPlace(row: ChangedRow): number {
+  if ("removedAt" in row) {
+    return row.removedAt
+  }
+  return row.line
+}
+
+/** The ranges of the files a scope's rows cover: each from the first to the last new-file line its rows sit at. */
 function scopeRanges(rows: readonly ChangedRow[]): ScopeRange[] {
   const ranges: ScopeRange[] = []
   for (const row of rows) {
+    const at = rowPlace(row)
     const known = ranges.find((range) => range.file === row.file)
     if (known === undefined) {
-      ranges.push({ file: row.file, start: row.line ?? 0, end: row.line ?? 0 })
-    } else if (row.line !== undefined) {
-      known.start = Math.min(known.start, row.line)
-      known.end = Math.max(known.end, row.line)
+      ranges.push({ file: row.file, start: at, end: at })
+    } else {
+      known.start = Math.min(known.start, at)
+      known.end = Math.max(known.end, at)
     }
   }
   return ranges
@@ -158,8 +179,9 @@ function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): Find
   return classes
 }
 
-/** Folds a later scope's report of a class into the class's first report, keeping every site. */
+/** Folds a later scope's report of a class into the class's first report, keeping every site and the higher severity. */
 function mergeScopeFinding(known: Finding, finding: Finding): void {
+  known.severity = higherSeverity(known.severity, finding.severity)
   const notes = [known.note, finding.note].filter((note) => note !== undefined)
   if (notes.length > 0) {
     known.note = notes.join("\n")
@@ -232,7 +254,6 @@ export {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
-  crossCuttingReceiptInstructions,
   MAX_REVIEW_SCOPES,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,

@@ -28,7 +28,12 @@ import type {
 } from "./pluginContract.ts"
 import { abortableDelay } from "./pluginLifetime.ts"
 import { hostsResume } from "./pluginResumeInput.ts"
-import { noticeResumeHeld, noticeResumeNotStarted } from "./pluginResumeNotices.ts"
+import {
+  type DeferredResume,
+  noticeResumeHeld,
+  noticeResumeNotStarted,
+  retainedResumeAdvice,
+} from "./pluginResumeNotices.ts"
 import { resumeReleasedRun } from "./pluginResumeStart.ts"
 import {
   isRetainableRefusal,
@@ -179,8 +184,8 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
   }
   try {
     const result = await startWhenLockReleases(input, loaded)
-    if (result.kind === "held") {
-      await noticeResumeHeld(input, result.message)
+    if ("message" in result) {
+      await noticeResumeHeld(input, result)
       return
     }
     if (result.kind === "started") {
@@ -195,22 +200,28 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
       return
     }
     // A refusal keeps the marker for a later load; every other failure is not retryable.
-    if (isRetainableRefusal(errorMessage(error))) {
+    const retained = isRetainableRefusal(error)
+    if (retained) {
       retainRefusedMarker(root, slug)
     } else {
       clearAutoResumeMarker(root, slug)
     }
     const cause = resumeFailureCause(errorMessage(error))
     const { checkpoint } = loaded
-    if (checkpoint) {
-      await noticeResumeNotStarted({ ...input, checkpoint }, cause)
-    } else {
+    if (!checkpoint) {
       log(`makina auto-resume for ${slug} ${cause}`)
+      return
     }
+    let advice: string | undefined
+    if (retained) {
+      const attempts = readAutoResumeMarker(root, slug)?.attempts
+      advice = retainedResumeAdvice(input.toolCalling, checkpoint.planDir, attempts)
+    }
+    await noticeResumeNotStarted({ ...input, checkpoint }, cause, advice)
   }
 }
 
-type LockWaitResult = { kind: ResumeOutcome } | { kind: "held"; message: string }
+type LockWaitResult = { kind: ResumeOutcome } | DeferredResume
 
 /**
  * Start the resumed run once the unloaded predecessor releases its run lock.
@@ -219,9 +230,12 @@ type LockWaitResult = { kind: ResumeOutcome } | { kind: "held"; message: string 
  * config loading per attempt and the marker is kept. If the lock is contested
  * between that liveness probe and startFactory's acquireLock, the resulting
  * LockHeldError is thrown before any preflight runs and spends the same retry
- * budget. It abandons without starting when the plugin unloads or another run
- * claimed the marker; an unloaded predecessor still draining in this process is
- * awaited within that budget. Lock retries never spend the host-reload attempt budget.
+ * budget. A lock that cannot be read is waited for in the same way and then
+ * answered as unreadable, not held, since nothing is known to hold it and
+ * nothing releases it. It abandons without starting when the plugin unloads
+ * or another run claimed the marker; an unloaded predecessor still draining in
+ * this process is awaited within that budget. Lock retries never spend the
+ * host-reload attempt budget.
  */
 async function startWhenLockReleases(
   input: ResumeInput,
@@ -255,20 +269,31 @@ async function startWhenLockReleases(
     }
     return startWhenLockReleases(input, loaded, attempt + 1)
   }
-  let message = `a makina run appears active for plan '${slug}'`
+  let deferred: DeferredResume = {
+    kind: "held",
+    message: `a makina run appears active for plan '${slug}'`,
+  }
   try {
-    // An indeterminate lock owner is held, not a failure: retry and keep the marker.
-    if (!(await runLockIsLive(root, slug))) {
+    // A lock whose owner is indeterminate is held, and one that cannot be read may be: neither is a
+    // failure, so retry and keep the marker.
+    const live = await runLockIsLive(root, slug).catch((error: unknown) => {
+      if (error instanceof LockHeldError) {
+        throw error
+      }
+      deferred = { kind: "unreadable", message: errorMessage(error) }
+      return true
+    })
+    if (!live) {
       return { kind: await resumeReleasedRun(input, loaded) }
     }
   } catch (error) {
     if (!(error instanceof LockHeldError)) {
       throw error
     }
-    message = errorMessage(error)
+    deferred = { kind: "held", message: errorMessage(error) }
   }
   if (attempt >= input.lockWait.retries) {
-    return { kind: "held", message }
+    return deferred
   }
   return startWhenLockReleases(input, loaded, attempt + 1)
 }

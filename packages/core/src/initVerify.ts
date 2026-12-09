@@ -19,7 +19,7 @@ const MAX_CHECKED_KEYS = 5
 /** The branch the delivery check looks for an open request of, which no run opens. */
 const CHECK_BRANCH = "makina-check"
 
-/** The longest the whole check may take, for a caller that has no abort signal of its own. */
+/** The longest one service's reach may take, for a caller that has no abort signal of its own. */
 const INIT_CHECK_TIMEOUT_MS = 60_000
 
 /** The reason a refusal gives, or the plain message of any other failure. */
@@ -144,4 +144,4 @@ async function checkInitSettings(
   }
 }
 
-export { checkInitSettings, INIT_CHECK_TIMEOUT_MS }
+export { checkInitSettings }

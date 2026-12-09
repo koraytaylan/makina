@@ -5,14 +5,14 @@
  */
 import { environmentName, serviceUrl } from "./configTable.ts"
 import { errorMessage } from "./errorMessage.ts"
-import {
-  GH_LOGIN_ANSWER,
-  type InitAnswerKey,
-  type InitAnswers,
-  KEYCHAIN_ANSWER,
-} from "./initAnswers.ts"
+import { codePointPrefix, excerpt } from "./excerpt.ts"
+import type { InitAnswerKey, InitAnswers } from "./initAnswers.ts"
 import { sectionOf } from "./initCurrent.ts"
-import type { PlanningQuestion } from "./planningQuestion.ts"
+import {
+  MAX_DECISION_OPTION_CHARACTERS,
+  MAX_DECISION_QUESTION_CHARACTERS,
+  type PlanningQuestion,
+} from "./planningQuestion.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { ForgeKind } from "./types.ts"
 
@@ -38,8 +38,6 @@ interface InitWizardContext {
   readonly check?: ((answers: InitAnswers) => Promise<InitCheck>) | undefined
   /** The forge the repository's remote is on, when its host names one. */
   readonly remoteForge?: ForgeKind | undefined
-  /** The model names this host offers, for the role model questions; none, and they are not asked. */
-  readonly roleModels?: readonly string[] | undefined
 }
 
 /** The wizard's answers so far, filled in step by step. */
@@ -77,9 +75,6 @@ interface Picked {
 /** How often a typed answer that cannot be a setting is asked again before the wizard gives up. */
 const MAX_TYPED_ATTEMPTS = 3
 
-/** The longest question a dialog shows. */
-const MAX_QUESTION_CHARACTERS = 400
-
 /** The settings' own refusals begin with this; a person in a dialog reads only the reason. */
 const SETTINGS_PREFIX = "factory.toml: "
 
@@ -116,11 +111,28 @@ async function pick(session: Session, prompt: Prompt): Promise<Picked | undefine
   if (answer === undefined || answer === "") {
     return undefined
   }
-  const chosen = choices.find((choice) => choice.label === answer)
+  const chosen = choices.find((choice) => choice.label.trim() === answer)
   if (chosen === undefined) {
     return { value: answer, typed: true }
   }
   return { value: chosen.value, typed: false }
+}
+
+/** What the option that keeps a current answer begins with. */
+const KEEP_PREFIX = "Keep "
+
+/** The option that keeps an empty current answer, such as a source with no label. */
+const KEEP_NONE_LABEL = `${KEEP_PREFIX}none`
+
+/** The option that keeps `current`: its text, cut to a dialog's option bound, while its value stays whole. */
+function keepChoice(current: string): Choice {
+  if (current === "") {
+    return { label: KEEP_NONE_LABEL, value: current }
+  }
+  return {
+    label: `${KEEP_PREFIX}${excerpt(current, MAX_DECISION_OPTION_CHARACTERS - KEEP_PREFIX.length)}`,
+    value: current,
+  }
 }
 
 /**
@@ -140,7 +152,7 @@ function withCurrent(choices: readonly Choice[], current: string | undefined): r
       MAX_CHOICES,
     )
   }
-  return [{ label: `Keep ${current}`, value: current }, ...choices].slice(0, MAX_CHOICES)
+  return [keepChoice(current), ...choices].slice(0, MAX_CHOICES)
 }
 
 /**
@@ -185,7 +197,8 @@ function refusalOfSetting(check: () => unknown): string | undefined {
 
 /**
  * Asks until the answer passes `validate` or the attempts are spent; a refusal is put in front of
- * the question each time it is asked again.
+ * the question each time it is asked again. Picking the current setting keeps it, and picking
+ * `Cancel setup` ends the question.
  */
 function pickValid(
   session: Session,
@@ -198,36 +211,20 @@ function pickValid(
       return
     }
     const answer = await pick(session, { ...prompt, question: asked })
-    if (answer === undefined) {
+    if (answer === undefined || (!answer.typed && answer.value === CANCEL_LABEL)) {
       return
+    }
+    // The setting the file already holds is kept as it is.
+    if (!answer.typed && answer.value === prompt.current) {
+      return answer.value
     }
     const problem = validate(answer.value)
     if (problem === undefined) {
       return answer.value
     }
-    asked = `${problem}. ${prompt.question}`.slice(0, MAX_QUESTION_CHARACTERS)
+    asked = codePointPrefix(`${problem}. ${prompt.question}`, MAX_DECISION_QUESTION_CHARACTERS)
     return REPEAT
   })
-}
-
-/** The option that signs in with the `gh` login in place of a token variable. */
-const GH_LOGIN_CHOICE: Choice = {
-  label: "Sign in with the gh command line (no token variable)",
-  value: GH_LOGIN_ANSWER,
-}
-
-/** The option that keeps the token in the system keychain, asked for in the system's own hidden-input prompt at the check. */
-const KEYCHAIN_CHOICE: Choice = {
-  label: "Use the system keychain (asked for in a secure prompt)",
-  value: KEYCHAIN_ANSWER,
-}
-
-/** The options beside a variable's name for a service's token: GitHub also signs in with `gh`; each has the keychain. */
-function tokenSourceChoices(service: string): readonly Choice[] {
-  if (service === "github") {
-    return [GH_LOGIN_CHOICE, KEYCHAIN_CHOICE]
-  }
-  return [KEYCHAIN_CHOICE]
 }
 
 /**
@@ -267,12 +264,7 @@ function askText(
   const question = `${prompt.question} Type yours under Other.`
   const choices = [plain(prompt.example), plain(CANCEL_LABEL)]
   const { header, current } = prompt
-  return pickValid(session, { header, question, choices, current }, (value) => {
-    if (value === CANCEL_LABEL) {
-      return "Setup was cancelled"
-    }
-    return validate(value)
-  })
+  return pickValid(session, { header, question, choices, current }, validate)
 }
 
 function notBlank(value: string): string | undefined {
@@ -294,15 +286,4 @@ function wholeNumber(value: string): string | undefined {
 }
 
 export type { Choice, InitAsk, InitCheck, InitWizardContext, Session }
-export {
-  address,
-  askText,
-  askVariable,
-  currentFor,
-  notBlank,
-  pick,
-  pickValid,
-  plain,
-  tokenSourceChoices,
-  wholeNumber,
-}
+export { address, askText, askVariable, currentFor, notBlank, pick, pickValid, plain, wholeNumber }

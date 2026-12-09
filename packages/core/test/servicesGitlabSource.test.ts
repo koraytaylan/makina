@@ -68,7 +68,7 @@ test("a GitLab source without a project is refused over a remote on another serv
   const root = await repositoryWithOrigin("git@github.com:acme/widgets.git")
   const config = parsedLines(...gitlab("https://gitlab.com/api/v4"), ...SOURCE)
   expect(await sourceRefusal(root, config)).toBe(
-    "refused: the remote origin does not name a repository on the GitLab that gitlab.api_url reaches, so factory.toml must set gitlab.project",
+    "refused: the remote origin is on github.com, not on the GitLab that gitlab.api_url (https://gitlab.com/api/v4) reaches, so factory.toml must set gitlab.project",
   )
 })
 

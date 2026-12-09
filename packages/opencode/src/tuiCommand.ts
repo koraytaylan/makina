@@ -5,7 +5,7 @@ import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 
 /** The host location a TUI command acts on. */
-export type TuiLocation = ReturnType<TuiContext["data"]["location"]["default"]>
+type TuiLocation = ReturnType<TuiContext["data"]["location"]["default"]>
 
 /** Palette and slash entry for one Makina TUI command whose failure becomes an error toast. */
 export interface MakinaCommandSpec {

@@ -1,7 +1,7 @@
 /** Carries a run's in-run amendment into the published plan record when a repair left its files alone. */
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { gitOk, LITERAL_PATHSPECS, WITHOUT_HOOKS } from "./git.ts"
+import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { planAuthorizationRelPath } from "./planPaths.ts"
@@ -161,7 +161,6 @@ async function carryUntouchedAmendment(
   })
   await gitOk(root, [LITERAL_PATHSPECS, "add", "--", ...paths])
   await gitOk(root, [
-    ...WITHOUT_HOOKS,
     LITERAL_PATHSPECS,
     "commit",
     "--only",

@@ -15,7 +15,7 @@ interface RoleEnvironment {
   variables: Record<string, string>
   /** Where the role may write; absent for an environment registered before confinement existed. */
   confinement?: Confinement
-  /** Whether its shell commands run in a bubblewrap sandbox enforcing the confinement. */
+  /** Whether its shell commands run in the platform's sandbox enforcing the confinement. */
   sandboxed?: boolean
   /** What a sandboxed shell of a role not confined to its checkout may write beyond its own trees. */
   writable?: WritableScope

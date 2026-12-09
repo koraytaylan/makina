@@ -1,6 +1,6 @@
 /** Preserves a stopped run's interrupted integration edits as unaccepted history under the run lock. */
 import { gitOk } from "./git.ts"
-import { revParse } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll, commitTree } from "./gitTree.ts"
 import {
@@ -8,6 +8,7 @@ import {
   integrationEditsSnapshot,
   protectedPlanRecordsDirty,
 } from "./integrationEdits.ts"
+import { uncommittableRefusal } from "./planCorrectionRecord.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { integrationOverlay, verifyFactoryRunAdmission } from "./recoverAdmission.ts"
@@ -17,6 +18,9 @@ import type { FactoryConfig, Plan } from "./types.ts"
 /**
  * Under the factory run lock, commit interrupted integration edits as UNACCEPTED
  * Git history before fresh gates/review; the saved checkpoint is not changed.
+ * @throws {Error} A refusal while the checkpoint records a plan gate correction or a gate's approved
+ *   fix under way: what the checkout holds may be that work's, which nothing accepted, so it is
+ *   never committed.
  */
 async function preserveIntegrationEdits(
   root: string,
@@ -29,6 +33,11 @@ async function preserveIntegrationEdits(
     return
   }
   const { checkpoint } = admission
+  if (checkpoint.planCorrection !== undefined) {
+    throw new Error(
+      uncommittableRefusal(checkpoint, checkpoint.planCorrection, admission.integration.path),
+    )
+  }
   await assertBaselineCheckout(
     root,
     config.baseBranch,
@@ -95,7 +104,7 @@ async function preserveIntegrationIndex(checkout: CheckoutPath, snapshot: string
   if ((await integrationEditsSnapshot(checkout.path)) !== snapshot) {
     throw new Error("Interrupted integration index changed before preserving")
   }
-  await gitOk(checkout.path, ["update-ref", `refs/heads/${checkout.branch}`, staged, head])
+  await gitOk(checkout.path, ["update-ref", `${BRANCH_REF_PREFIX}${checkout.branch}`, staged, head])
 }
 
 export { preserveIntegrationEdits }

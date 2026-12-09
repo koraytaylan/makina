@@ -2,6 +2,7 @@
 import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
+import { higherSeverity } from "./findingSeverity.ts"
 import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
@@ -28,10 +29,14 @@ function restatedEntries(finding: Finding, ids: ReadonlySet<string>): string[] {
   return (finding.restates ?? "").split(RESTATED_ID_SEPARATOR).filter((id) => ids.has(id))
 }
 
-/** Folds a further report of a class into the entry that already holds it, keeping every site named. */
+/** Folds a further report of a class into the entry that already holds it, keeping every site named and the higher severity. */
 function foldRestatement(entry: Finding, finding: Finding): Finding {
   const notes = [entry.note, finding.note].filter((note) => note !== undefined)
-  return { ...entry, ...(notes.length > 0 && { note: notes.join("\n") }) }
+  return {
+    ...entry,
+    severity: higherSeverity(entry.severity, finding.severity),
+    ...(notes.length > 0 && { note: notes.join("\n") }),
+  }
 }
 
 /**

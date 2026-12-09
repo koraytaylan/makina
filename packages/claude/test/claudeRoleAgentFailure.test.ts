@@ -9,7 +9,7 @@ import { SessionNoReplyError } from "@makina/core/sessionNoReplyError.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { SessionTurnError } from "@makina/core/sessionTurnError.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { within } from "@makina/core/test/timing.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { lostProviderConnection } from "../src/roleAgentFailure.ts"
 import { FakeMod, type FakeTurnEnd, PLAIN_USAGE } from "./claudeFakeMod.ts"
@@ -35,6 +35,8 @@ const ANSWERED_STATUSES = [
 const LONG_REPLY_UNITS = 100_000
 /** Long enough for the list to be read a few times. */
 const LOOKS_MS = 40
+/** How long a test waits for another look at the list: about five seconds. */
+const LOOK_POLL = { attempts: 500, intervalMs: 10 }
 /** More failed reads of the list than `LOOKS_MS` can spend. */
 const FAILED_LOOKS = 200
 
@@ -211,8 +213,7 @@ test("an agent gone from the list is lost, and one still running is left alone",
   await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
   const agent = await spawnedAgent(h)
   const lists = h.mod.requestsOf("role.list").length
-  await Bun.sleep(LOOKS_MS)
-  expect(h.mod.requestsOf("role.list").length).toBeGreaterThan(lists)
+  expect(await pollUntil(() => h.mod.requestsOf("role.list").length > lists, LOOK_POLL)).toBe(true)
   h.mod.agents.splice(h.mod.agents.indexOf(agent), 1)
   const wait = h.api.wait({ [SESSION_ID_FIELD]: sessionId })
   await expect(within(wait, "the lost turn")).rejects.toBeInstanceOf(SessionLostError)

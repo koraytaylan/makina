@@ -33,10 +33,7 @@ import type { ModHookContext } from "./modTypes.js"
 /** Refusal shown to the model when it calls the mod's own tool directly. */
 const BRIDGE_DENY_MESSAGE = `This ${PRODUCT_NAME} tool is used only by the ${PRODUCT_NAME} mod itself.`
 
-/**
- * Most characters of a command result or a notice the toast shows. Exported so the tests bound the
- * toast by the production cap.
- */
+/** Most characters of a command result or a notice the toast shows. */
 const TOAST_CHARACTERS = 200
 
 /** A toast's text: printable, and cut at its end to TOAST_CHARACTERS, since a toast is read from its start. */
@@ -318,6 +315,5 @@ export {
   runCommandInEngine,
   serverName,
   sleepFor,
-  TOAST_CHARACTERS,
   toastText,
 }

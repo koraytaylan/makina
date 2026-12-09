@@ -1,9 +1,13 @@
 /**
- * A watch run against the fixture repository with recording ports: every start, intake step and
- * source read is counted, every notice and log line kept, and the stop marker polled fast, so a
- * test proves what each pass did without a real model, tracker or timer of seconds.
+ * A watch run against the fixture repository with recording ports: every start, intake step,
+ * source read and poll wait is counted, every notice and log line kept, and the stop marker
+ * polled fast, so a test proves what each pass did without a real model, tracker or timer of
+ * seconds. `deliveredRun` saves a fixture plan's run as a delivery left it.
  */
+import { join } from "node:path"
+import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
 import type { IntakeInputs, IntakeStep } from "@makina/core/intakeTypes.ts"
 import { readWatchRecord, requestWatchStop } from "@makina/core/modeControl.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
@@ -14,8 +18,13 @@ import { pollUntil } from "@makina/core/test/timing.ts"
 import { beginWatch } from "@makina/core/watch.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
 import type { WorkItem, WorkSource } from "@makina/core/workSource.ts"
+import { RESULT_SLUG } from "./commandSessions.ts"
 import { root } from "./pluginImplementationHarness.ts"
 
+/** The request a delivered run of a fixture plan names. */
+const REQUEST_URL = "https://github.com/owner/name/pull/7"
+/** Hex digits of a full SHA-1 object id. */
+const SHA1_HEX_LENGTH = 40
 /** The conversation the watch reports to. */
 const WATCH_SESSION = "parent"
 /** When the watch was started, in milliseconds since the epoch. */
@@ -40,6 +49,8 @@ interface WatchProbe {
   readonly starts: string[]
   readonly intakes: IntakeInputs[]
   sourceReads: number
+  /** How many poll waits the watch began, each after a pass that found nothing to do or failed. */
+  waits: number
 }
 
 /** A start whose run is admitted and settles as `ending` settles. */
@@ -62,7 +73,6 @@ function fakeSource(): WorkSource {
     items: () => Promise.resolve([]),
     comment: () => Promise.resolve(),
     mark: () => Promise.resolve(),
-    reference: (item) => `Closes #${item.key}`,
   }
 }
 
@@ -84,6 +94,7 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
     starts: [],
     intakes: [],
     sourceReads: 0,
+    waits: 0,
   }
   const notice = (text: string): Promise<void> => {
     probe.notices.push(text)
@@ -118,6 +129,10 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
       probe.sourceReads += 1
       return given.source(repository, config)
     },
+    pollMs: (config) => {
+      probe.waits += 1
+      return given.pollMs(config)
+    },
   }
   await beginWatch(
     {
@@ -132,6 +147,40 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
     parseFactoryConfig(""),
   )
   return probe
+}
+
+/**
+ * Saves the run of plan `slug` in `phase`, with the record of its delivered request after `rounds`.
+ * `closed` is what the record says of a closed request: true as a look that found it closed leaves
+ * it, false as a delivery writes it, and absent as a record written before either did.
+ */
+async function deliveredRun(
+  phase: "review" | "stopped",
+  rounds = 0,
+  slug = RESULT_SLUG,
+  closed?: boolean,
+): Promise<void> {
+  await saveCheckpoint(root, {
+    slug,
+    planDir: `docs/plans/${slug}`,
+    baseBranch: "main",
+    base: await revParse(root, "HEAD"),
+    phase,
+    planBranch: `plan/${slug}`,
+    integrationWorktree: join(root, ".makina/factory", slug, "integration"),
+    startedAt: 0,
+    updatedAt: 0,
+    tasks: {},
+    delivery: {
+      forge: "github",
+      number: 7,
+      url: REQUEST_URL,
+      branch: `plan/${slug}`,
+      head: "a".repeat(SHA1_HEX_LENGTH),
+      rounds,
+      ...(closed !== undefined && { closed }),
+    },
+  })
 }
 
 /** Whether the watch said `text` in time. */
@@ -161,9 +210,11 @@ function watchRecord() {
 
 export type { WatchProbe }
 export {
+  deliveredRun,
   fakeSource,
   HOLD_MS,
   ITEM,
+  REQUEST_URL,
   refusedStart,
   SHORT_POLL_MS,
   STARTED_AT,

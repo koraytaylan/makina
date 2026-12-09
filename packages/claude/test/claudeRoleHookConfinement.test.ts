@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -15,13 +16,13 @@ import type { PermissionRule } from "@makina/core/types.ts"
 import { readOnlyArchitectRules } from "@makina/core/verification.ts"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/roleRules.ts"
 import { roleFlags } from "../src/roleSettings.ts"
+import { noProcessCarries, runCommand } from "./claudeRoleCommand.ts"
 import {
   ask,
   type Fixture,
   fixture,
   removeRoleHookFixtures,
   roleSpec,
-  runCommand,
   withoutBubblewrap,
 } from "./claudeRoleHarness.ts"
 
@@ -95,20 +96,19 @@ const HOST_FILE = bySandbox("/etc/hostname", "/private/etc/hosts")
 /** The end of that file's name, which the command below adds at run time. */
 const HOST_FILE_ENDING = bySandbox("name", "s")
 
-/** How long after the command returns a process it started still gets to write before the test looks. */
-const LATE_WRITE_WINDOW_MS = 2000
-/** How long the background process waits before it writes, inside that window. */
+/** How long the background process waits before it writes, so it would write after its command returned. */
 const BACKGROUND_DELAY_SECONDS = 1
-/** How long an interrupted command gets to write before the test looks, past its two-second sleep. */
-const INTERRUPTED_WRITE_WINDOW_MS = 3000
 /** How long a sandboxed shell gets to reach its command; the two-second sleep starts only after that. */
 const COMMAND_START_POLL = { attempts: 400, intervalMs: 25 }
-/** Longest a signalled-shell test may take: the shell's start under load, then the whole write window. */
+/** How long a command's process gets to end, writing first if it may, before the test looks: about four seconds. */
+const WRITER_END_POLL = { attempts: 160, intervalMs: 25 }
+/** Longest a signalled-shell test may take: the shell's start under load, then the command's end. */
 const SIGNALLED_SHELL_TEST_MS = 20_000
 
 /**
  * Runs a command that writes `name` two seconds after it starts, in the role's sandboxed shell and a process group
- * of its own, sends that group `signal` once the command itself runs, and tells whether the command still wrote.
+ * of its own, sends that group `signal` once the command itself runs, and tells whether the command still wrote, once
+ * no process of it remains.
  * The signal waits for the command, never for a fixed time after the shell started: under load a fixed time falls
  * inside the shell's own startup, which forks through the moment the signal is delivered, and a process forked in
  * that moment may not be among those the signal reaches.
@@ -116,7 +116,8 @@ const SIGNALLED_SHELL_TEST_MS = 20_000
 async function wroteAfterSignal(f: Fixture, name: string, signal: "SIGTERM" | "SIGKILL") {
   const late = join(f.checkout, name)
   const started = join(f.checkout, `started-${name}`)
-  const command = `echo started > ${started}; sleep 2; echo late > ${late}`
+  const marker = `makina-signalled-${randomUUID()}`
+  const command = `: ${marker}; echo started > ${started}; sleep 2; echo late > ${late}`
   const verdict = await ask(f, "Bash", { command })
   const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
     cwd: f.checkout,
@@ -130,7 +131,9 @@ async function wroteAfterSignal(f: Fixture, name: string, signal: "SIGTERM" | "S
   // The shell's own group is its process group, which is the only group this test created.
   process.kill(-(shell.pid ?? 0), signal)
   await within(exited, "signalled shell exit")
-  await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
+  if (!(await pollUntil(() => noProcessCarries(marker), WRITER_END_POLL))) {
+    throw new Error("a process of the signalled command never ended")
+  }
   return existsSync(late)
 }
 
@@ -194,13 +197,14 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap, group 2", () => {
   test("a background process the role starts cannot write the main working tree after its command returns", async () => {
     const f = await fixture(PLAIN_SHELL_RULES)
     const late = join(f.confinement.repository, "late.txt")
+    const marker = `makina-background-${randomUUID()}`
     const run = await runBash(
       f,
-      `(sleep ${BACKGROUND_DELAY_SECONDS}; echo late > ${late}) > /dev/null 2>&1 & echo ran`,
+      `: ${marker}; (sleep ${BACKGROUND_DELAY_SECONDS}; echo late > ${late}) > /dev/null 2>&1 & echo ran`,
     )
     expect(run.code).toBe(0)
     expect(run.stdout).toBe("ran\n")
-    await Bun.sleep(LATE_WRITE_WINDOW_MS)
+    expect(await pollUntil(() => noProcessCarries(marker), WRITER_END_POLL)).toBe(true)
     expect(existsSync(late)).toBe(false)
   })
   test("a Bash call that writes nothing outside its checkout still returns its output", async () => {

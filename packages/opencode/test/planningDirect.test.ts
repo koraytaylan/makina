@@ -3,6 +3,7 @@ import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { noop } from "@makina/core/noop.ts"
 import { listPlanningRecords } from "@makina/core/planningRecords.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { signal } from "./planningApiState.ts"
 import {
   core,
@@ -150,7 +151,7 @@ test("an abort while the user decides stops the planning even when the dialog ne
       return new Promise(noop)
     },
   })
-  await asking.promise
+  await within(asking.promise, "the planning's first question", STEP_WAIT_MS)
   controller.abort(new Error("stop requested"))
   await run.settled
   expect(reports(api)).toEqual([
@@ -186,7 +187,7 @@ test("a conversation already planning refuses direct planning at once", async ()
       return answer.promise
     },
   })
-  await asking.promise
+  await within(asking.promise, "the planning's first question", STEP_WAIT_MS)
   expect(() => plan(planner, { sessionId })).toThrow(
     "refused: planning is already active in this conversation",
   )
@@ -206,7 +207,7 @@ test("a tool-driven discovery in the same repository is refused while direct dis
   api.holdDiscovery = () => release.promise
   api.discoveryReplies.push(JSON.stringify({ rejected: "held" }))
   const run = plan(planner)
-  await started.promise
+  await within(started.promise, "the direct discovery's start", STEP_WAIT_MS)
   await expect(
     planner.execute(crypto.randomUUID(), { action: "discover", objective: "Other" }, signal()),
   ).rejects.toThrow("another planning workflow is active in this repository")

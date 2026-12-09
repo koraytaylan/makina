@@ -144,6 +144,35 @@ test("a role's words are posted without a local path, a URL credential or a name
   expect(long.split("\n")[0]?.length).toBeLessThan(MAX_UPDATE_CHARACTERS)
 })
 
+test("a landed task's title is posted as every text on a tracker is: no local path, the repository's own made relative, and no linked issue", () => {
+  const landed = { slug: SLUG, done: 1, total: 2 }
+  const lead = `A task of plan ${SLUG} is done (1 of 2): `
+  const loaded = "Load /Users/ana/.config/app.toml into /repo/src/config.ts"
+  expect(taskLandedText("/repo", { ...landed, title: loaded })).toStartWith(
+    `${lead}Load <local path> into src/config.ts\n\n`,
+  )
+  // A route reads as a local path does: the cost of showing a tracker no path of the machine.
+  expect(taskLandedText("/repo", { ...landed, title: "Serve GET /api/v1/widgets" })).toStartWith(
+    `${lead}Serve GET <local path>\n\n`,
+  )
+  expect(taskLandedText("/repo", { ...landed, title: "Fix #12 for @ana" })).toStartWith(
+    `${lead}Fix #${ZERO_WIDTH_SPACE}12 for @${ZERO_WIDTH_SPACE}ana\n\n`,
+  )
+})
+
+test("an implementer's note links no issue or request", () => {
+  const text = taskLandedText("/repo", {
+    slug: SLUG,
+    title: "Add a widget",
+    done: 1,
+    total: 1,
+    update: "This also covers #12 and !7.",
+  })
+  expect(text).toEndWith(
+    `Its implementer's note: This also covers #${ZERO_WIDTH_SPACE}12 and !${ZERO_WIDTH_SPACE}7.`,
+  )
+})
+
 test("a delivered plan is told with its request's link and when it lands", () => {
   const url = "https://github.example/acme/widgets/pull/4"
   expect(planDeliveredText({ slug: SLUG, noun: "pull request", url, baseBranch: "main" })).toBe(

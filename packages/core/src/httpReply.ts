@@ -3,10 +3,12 @@ import { Buffer } from "node:buffer"
 import { printableExcerpt } from "./excerpt.ts"
 import {
   CONTENT_LENGTH_HEADER,
+  PRIVATE_TOKEN_HEADER,
   RETRY_AFTER_HEADER,
   X_RATELIMIT_REMAINING_HEADER,
   X_RATELIMIT_RESET_HEADER,
 } from "./externalKeys.ts"
+import type { ServiceRequest } from "./httpClient.ts"
 import { ignoreRejection } from "./noop.ts"
 import { isPlainRecord } from "./record.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -17,8 +19,23 @@ const MAX_SERVICE_MESSAGE_CHARACTERS = 300
 /** Milliseconds in one second, for the services' second-valued headers. */
 const MS_PER_SECOND = 1000
 
-/** The shortest header or query value scrubbed from a quoted service message; shorter ones are ordinary words. */
+/**
+ * The shortest secret value removed from a quoted service message. A shorter header or query value is
+ * an ordinary word (`asc`, `100`) and stays; a shorter credential cannot be removed without removing
+ * every such word too, so it withholds the service's message instead.
+ */
 const MIN_SCRUBBED_LENGTH = 4
+
+/** The values a quoted service message must never hold. */
+interface QuotedSecrets {
+  /** Values removed when at least MIN_SCRUBBED_LENGTH long: header values, the query and its values. */
+  readonly values: readonly string[]
+  /** The credentials a request carries, each removed, or the message withheld when one is too short. */
+  readonly credentials: readonly string[]
+}
+
+/** An `Authorization` value of the two schemes the services are sent: its scheme and its credential. */
+const AUTHORIZATION_CREDENTIAL = /^(?<scheme>Bearer|Basic) +(?<credential>\S+)$/iu
 
 /** A header value that is a whole number of seconds, or of epoch seconds. */
 const WHOLE_SECONDS = /^\d+$/u
@@ -97,10 +114,47 @@ function firstFieldMessage(value: unknown): string | undefined {
   return firstString(Object.values(value))
 }
 
-/** Every value of `values` long enough to be a secret, removed from `text` by splitting on it. */
-function scrubbed(text: string, values: readonly string[]): string {
-  return values
+/**
+ * Every value a failure must never quote: each header's value, the query and each of its values, and the
+ * credential a header carries. That is the value of GitLab's `PRIVATE-TOKEN`, the token after `Bearer `,
+ * and of a `Basic` pair its encoded form and, decoded, the password; its user name too when it is not an
+ * e-mail address, since a token may be sent in its place, while an e-mail address names an account and an
+ * empty name is nothing.
+ */
+function quotedSecrets(request: ServiceRequest): QuotedSecrets {
+  const url = new URL(request.url)
+  const headers = Object.entries(request.headers)
+  const values = [
+    ...headers.map(([, value]) => value),
+    url.search.slice(1),
+    ...url.searchParams.values(),
+  ]
+  const credentials: string[] = []
+  for (const [name, header] of headers) {
+    const { scheme, credential = "" } = AUTHORIZATION_CREDENTIAL.exec(header)?.groups ?? {}
+    if (name.toLowerCase() === PRIVATE_TOKEN_HEADER) {
+      credentials.push(header)
+    } else if (scheme?.toLowerCase() === "bearer") {
+      credentials.push(credential)
+    } else if (scheme !== undefined) {
+      values.push(credential)
+      const pair = Buffer.from(credential, "base64").toString("utf8")
+      const separator = pair.indexOf(":")
+      const user = pair.slice(0, Math.max(separator, 0))
+      credentials.push(pair.slice(separator + 1))
+      if (!user.includes("@")) {
+        values.push(user)
+      }
+    }
+  }
+  return { values, credentials }
+}
+
+/** Every secret of `secrets` long enough to be one, removed from `text` by splitting on it. */
+function scrubbed(text: string, secrets: QuotedSecrets): string {
+  return [...secrets.credentials, ...secrets.values]
     .filter((value) => value.length >= MIN_SCRUBBED_LENGTH)
+    .sort((left, right) => right.length - left.length)
     .reduce((kept, value) => kept.split(value).join("[redacted]"), text)
 }
 
@@ -108,10 +162,14 @@ function scrubbed(text: string, values: readonly string[]): string {
  * The service's own message in a failed reply's body, printable and bounded: a top-level string
  * `message` (GitHub, GitLab), or the first string of a top-level `errorMessages` (Jira), `error`, or
  * the values of `errors` (Jira, when it refuses a field and leaves `errorMessages` empty).
- * Every value in `secrets` is removed first, so a service that echoes a token or query does not leak it.
+ * Every secret is removed first, so a service that echoes a token or query does not leak it; no message
+ * is quoted when a credential is too short to remove.
  */
-function serviceMessage(body: BoundedBody, secrets: readonly string[]): string | undefined {
-  if (body === "oversize") {
+function serviceMessage(body: BoundedBody, secrets: QuotedSecrets): string | undefined {
+  if (
+    body === "oversize" ||
+    secrets.credentials.some((credential) => credential.length < MIN_SCRUBBED_LENGTH)
+  ) {
     return undefined
   }
   const parsed = parsedBody(body)
@@ -153,10 +211,10 @@ function primaryLimitSpent(headers: Headers): boolean {
 export type { BoundedBody }
 export {
   MALFORMED,
-  MAX_SERVICE_MESSAGE_CHARACTERS,
   MS_PER_SECOND,
   parsedBody,
   primaryLimitSpent,
+  quotedSecrets,
   readBoundedBody,
   serviceMessage,
   serviceWaitMs,

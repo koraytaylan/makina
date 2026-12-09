@@ -115,7 +115,7 @@ export async function restartTaskBranch(input: {
 }): Promise<string> {
   const { root, worktree, planTip } = input
   if (!(await statusClean(worktree))) {
-    await commitAll(worktree, input.message, { withoutHooks: true })
+    await commitAll(worktree, input.message)
   }
   const prior = await revParse(worktree, "HEAD")
   await gitOk(root, ["update-ref", input.preservedRef(prior), prior])

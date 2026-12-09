@@ -87,8 +87,9 @@ async function preselectLegacyDraft(root: string, arg: string): Promise<string> 
  * @throws {Error} With the refusal text, unchanged, when nothing is staged, the
  * selection matches no single draft, the draft or its copy breaks the authoring
  * contract, its number was taken while proofs ran, or HEAD or the staged draft moved
- * away from what the proofs ran on; nothing is committed then. A commit a user hook
- * changed is undone when it sits directly on the baseline, and reported otherwise.
+ * away from what the proofs ran on; nothing is committed then. A commit that does not
+ * carry exactly the validated plan is undone when it sits directly on the baseline, and
+ * reported otherwise.
  */
 async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log, signal, progress } = deps

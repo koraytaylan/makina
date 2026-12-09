@@ -9,13 +9,9 @@ import {
   stopRequestPath,
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import {
-  PRIVATE_DIRECTORY_MODE,
-  PRIVATE_FILE_MODE,
-  unlessMissing,
-  writeFileAtomic,
-} from "./fsPath.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, unlessMissing } from "./fsPath.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
+import { GUARD_SUFFIX, underGuard } from "./lockGuard.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 
 const LOCK_STALE_MINUTES = 30
@@ -24,8 +20,26 @@ const MILLISECONDS_PER_MINUTE = 60_000
 
 const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 
-/** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
-class LockHeldError extends Error {}
+/**
+ * Signals an active lock owner or competing lock acquisition; callers must not start a run.
+ * `guard` names the guard directory that stayed held, when that and no lock's owner is the cause;
+ * `owner` is the pid of the live process the lock names, when it names one.
+ */
+class LockHeldError extends Error {
+  readonly guard?: string
+  readonly owner?: number
+
+  constructor(message: string, options: ErrorOptions & { guard?: string; owner?: number } = {}) {
+    super(message, options)
+    this.guard = options.guard
+    this.owner = options.owner
+  }
+}
+
+/** Why a lock that holds no owner cannot be verified, and what frees it. */
+function ownerlessLockCause(lock: string): string {
+  return `the lock ${lock} holds no owner; remove it if no makina process is at work on it`
+}
 
 /** Remove a previous stop marker before resuming; a missing marker is harmless. */
 async function clearStopRequest(root: string, slug: string): Promise<void> {
@@ -34,55 +48,86 @@ async function clearStopRequest(root: string, slug: string): Promise<void> {
 
 /**
  * Acquire a token-owned run lock, refusing live owners or competing acquisitions.
+ * `clearsLeftoverStop` is set by new work a stop can be meant for, a run's start or a delivery
+ * settlement, and clears a stop marker no live work is the target of. A recovery or a continuation
+ * proof of a saved run leaves it unset: the marker it finds, a person's stop or an exhausted
+ * automatic repair's, stays and keeps a later load from adopting the run.
  * The returned asynchronous release is idempotent and never removes another owner's lock.
  * @throws {LockHeldError} When a run or lock acquisition already appears active.
  */
-async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
+async function acquireLock(
+  root: string,
+  slug: string,
+  options: { clearsLeftoverStop?: boolean } = {},
+): Promise<() => Promise<void>> {
   const dir = slugDir(root, slug)
   await mkdir(dir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const lockPath = runLockPath(root, slug)
-  const guard = join(dir, "lock.guard")
-  await mkdir(guard).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "EEXIST") {
-      throw new LockHeldError(
-        `lock acquisition is active for '${slug}'; if it crashed, remove ${guard}`,
-      )
-    }
-    throw error
-  })
   const token = crypto.randomUUID()
-  try {
-    if (await runLockIsLive(root, slug)) {
-      throw new LockHeldError(
-        `a makina run appears active for plan '${slug}'; if it crashed, remove ${lockPath}`,
-      )
-    }
-    // No live run owns the lock, so any marker is a leftover unless an automatic
-    // repair or a start being admitted, which take this lock for their recovery and
-    // run, is the marker's target (an admission cleared leftovers when it began);
-    // clear it before the lock becomes visible so a stop requested against this
-    // run always survives.
-    if (!(await markerHasLiveTarget(root, slug))) {
-      await clearStopRequest(root, slug)
-    }
-    await rm(lockPath, { force: true })
-    await writeFile(lockPath, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
-      flag: "wx",
-      mode: PRIVATE_FILE_MODE,
-    })
-  } finally {
-    await rm(guard, { recursive: true })
-  }
+  await underLockGuard(
+    join(dir, "lock.guard"),
+    `lock acquisition is active for '${slug}'`,
+    async () => {
+      if (await runLockIsLive(root, slug)) {
+        throw new LockHeldError(
+          `a makina run appears active for plan '${slug}'; if it crashed, remove ${lockPath}`,
+          { owner: await liveLockOwner(lockPath) },
+        )
+      }
+      // No live run owns the lock, so for new work any marker is a leftover unless an
+      // automatic repair or a start being admitted, which take this lock for their recovery
+      // and run, is the marker's target (an admission cleared leftovers when it began);
+      // clear it before the lock becomes visible so a stop requested against this
+      // work always survives.
+      if (options.clearsLeftoverStop && !(await markerHasLiveTarget(root, slug))) {
+        await clearStopRequest(root, slug)
+      }
+      await replaceDeadLock(lockPath, token)
+    },
+  )
+  return ownedLockRelease(lockPath, token)
+}
+
+/**
+ * Run `step` while this process holds the guard directory `guard` (see `lockGuard.ts`), so no
+ * other acquisition or reaping that takes the same guard interleaves with it. A guard whose
+ * process no longer exists is taken over.
+ * @throws {LockHeldError} When the guard stays held, naming `busy`, the guard, its holder and how to free it.
+ */
+function underLockGuard<T>(guard: string, busy: string, step: () => Promise<T>): Promise<T> {
+  const refusal = (holder: string): LockHeldError =>
+    new LockHeldError(
+      `${busy}; ${guard} stayed held by ${holder}; remove it if no makina process is at work on it`,
+      { guard },
+    )
+  return underGuard(guard, { isLive: pidIsLive, refusal }, step)
+}
+
+/** Replace the lock at `path`, judged not live under its guard, with this process's `token`, created exclusively. */
+async function replaceDeadLock(path: string, token: string): Promise<void> {
+  await rm(path, { force: true })
+  await writeFile(path, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`, {
+    flag: "wx",
+    mode: PRIVATE_FILE_MODE,
+  })
+}
+
+/**
+ * The idempotent release of the lock `token` holds at `path`: it removes the lock only while the
+ * lock still names `token`, and a lock already gone is released.
+ * @throws {Error} When the lock exists but cannot be read or removed; the release can be tried again.
+ */
+function ownedLockRelease(path: string, token: string): () => Promise<void> {
   let released = false
   return async () => {
     if (released) {
       return
     }
-    released = true
-    const owner = await readFile(lockPath, "utf8").catch(() => "")
+    const owner = await unlessMissing(readFile(path, "utf8"), "")
     if (owner.includes(token)) {
-      await rm(lockPath, { force: true })
+      await rm(path, { force: true })
     }
+    released = true
   }
 }
 
@@ -193,7 +238,10 @@ async function acquireSelfRepairLock(root: string, slug: string): Promise<() => 
   )
 }
 
-/** Write a pid- and token-owned lock at `path` unless `isLive` finds one; the release removes only this holder's lock. */
+/**
+ * Create a pid- and token-owned lock at `path` exclusively unless `isLive` finds one, judged under
+ * the lock's own guard as the run lock is; the release removes only this holder's lock.
+ */
 async function acquireOwnedLock(
   path: string,
   where: { root: string; slug: string },
@@ -201,18 +249,32 @@ async function acquireOwnedLock(
 ): Promise<() => Promise<void>> {
   const { root, slug } = where
   const heldMessage = held.message
-  if (await held.isLive(root, slug)) {
-    throw new LockHeldError(`${heldMessage}; if it crashed, remove ${path}`)
-  }
   const token = crypto.randomUUID()
   await mkdir(slugDir(root, slug), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  await writeFileAtomic(path, `${JSON.stringify({ pid: process.pid, at: Date.now(), token })}\n`)
-  return async () => {
-    const owner = await readFile(path, "utf8").catch(() => "")
-    if (owner.includes(token)) {
-      await rm(path, { force: true })
+  await underLockGuard(`${path}${GUARD_SUFFIX}`, heldMessage, async () => {
+    if (await held.isLive(root, slug)) {
+      const owner = await liveLockOwner(path)
+      if (owner === undefined) {
+        throw new LockHeldError(ownerlessLockCause(path))
+      }
+      throw new LockHeldError(`${heldMessage}; if it crashed, remove ${path}`, { owner })
     }
+    await replaceDeadLock(path, token)
+  })
+  return ownedLockRelease(path, token)
+}
+
+/** The pid the lock at `path` names, when that process exists; undefined when the lock names none or a process gone. */
+async function liveLockOwner(path: string): Promise<number | undefined> {
+  const text = await unlessMissing(readFile(path, "utf8"))
+  if (text === undefined) {
+    return undefined
   }
+  const owner = parseLockOwner(text)
+  if ("pid" in owner && pidIsLive(owner.pid)) {
+    return owner.pid
+  }
+  return undefined
 }
 
 async function lockIsLive(path: string): Promise<boolean> {
@@ -271,9 +333,11 @@ export {
   clearStopRequest,
   LOCK_STALE_MS,
   LockHeldError,
+  ownerlessLockCause,
   parseLockOwner,
   pidIsLive,
   runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,
+  underLockGuard,
 }

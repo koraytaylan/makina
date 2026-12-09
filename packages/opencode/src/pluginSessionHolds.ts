@@ -1,4 +1,5 @@
 import { clearOldContext } from "@makina/core/contextBudget.ts"
+import { refusalOf } from "@makina/core/errorMessage.ts"
 import { noop } from "@makina/core/noop.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -22,7 +23,7 @@ function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
       return hold.held
     }
     if (isAnchorTranscript(event.messages)) {
-      throw new Error("refused: this location anchor's background run is no longer active")
+      throw new Error(refusalOf("this location anchor's background run is no longer active"))
     }
     const role = registry.sessions.get(event.sessionID)
     if (role) {

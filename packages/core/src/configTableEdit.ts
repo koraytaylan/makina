@@ -5,7 +5,7 @@
  * dotted keys) is refused rather than rewritten.
  */
 import { isDeepStrictEqual } from "node:util"
-import { parse } from "smol-toml"
+import { parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import {
   insertionBeforeTrailingBlanks,
@@ -57,7 +57,7 @@ function replacedTable(text: string, name: string, entries: TableEntries): strin
   const split = splitTomlLines(text)
   const header = split.lines.findIndex((line) => headerPattern(name).test(line))
   if (header === -1) {
-    if ((parse(text) as Record<string, unknown>)[name] !== undefined) {
+    if (parseToml(text)[name] !== undefined) {
       throw new ConfigEditError(
         `Write ${name} as a [${name}] table in .makina/factory.toml before changing it here.`,
       )
@@ -103,7 +103,7 @@ function replacedTableKeeping(
       wanted.set(key, value)
     }
   }
-  const existing = (parse(text) as Record<string, unknown>)[name]
+  const existing = parseToml(text)[name]
   if (isPlainRecord(existing)) {
     for (const key of keep) {
       const value = writableValue(existing[key])
@@ -119,4 +119,4 @@ function replacedTableKeeping(
 }
 
 export type { TableEntries, TableValue }
-export { replacedTable, replacedTableKeeping }
+export { replacedTableKeeping }

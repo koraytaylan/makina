@@ -65,4 +65,4 @@ function createLoadScaler(
 }
 
 export type { ConcurrencyScaler }
-export { createLoadScaler, MIN_CONCURRENCY, SCALE_INTERVAL_MS }
+export { createLoadScaler }

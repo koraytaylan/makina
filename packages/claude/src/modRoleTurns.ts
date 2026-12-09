@@ -272,7 +272,6 @@ export type { HeardTurn }
 export {
   dispatchTurn,
   MAX_AGENT_TRANSCRIPTS,
-  MAX_EARLY_TURN_ENDS,
   ROLE_EVENT_ATTEMPTS,
   ROLE_MEMORY_REGISTRY_NAME,
   rememberAgentTranscript,

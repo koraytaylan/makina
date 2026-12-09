@@ -14,6 +14,7 @@ import {
 import { gitOk } from "../src/git.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { ownerlessLockText } from "./modeControlFixtures.ts"
 import { pollUntil } from "./timing.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
@@ -100,11 +101,10 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
     "null",
     "ownerless",
   ])
-  expect(live[0]?.lockError).toBe("an unexpected error occurred")
-  // Every lock without a valid owner pid shares the run-lock owner rule.
-  for (const ownerless of live.slice(1)) {
-    expect(ownerless.lockError).toBe("an unexpected error occurred")
-  }
+  // Every lock without a valid owner pid shares the run-lock owner rule, and each is named with what frees it.
+  expect(live.map((approval) => approval.lockError)).toEqual(
+    live.map((approval) => ownerlessLockText(join(directory, `${approval.token}.lock`))),
+  )
   // The dead owner's lock and marker are reaped; unverifiable locks and unrelated files stay.
   expect((await readdir(directory)).toSorted()).toEqual([
     "corrupt.lock",

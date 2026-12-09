@@ -59,10 +59,28 @@ test("a press on a task row opens its detail, and the footer names the press", (
     columns: COLUMNS,
     openDetail: (task) => opened.push(task.id),
   })
-  const press = drawnForm(tree, "task-T1").onPress as () => void
+  const press = drawnForm(tree, `task-${PLAN}-T1`).onPress as () => void
   press()
   expect(opened).toEqual(["T1"])
   expect(drawnText(tree)).toContain(`${PRESS_HINT_TEXT} · ${FOOTER_TEXT}`)
+})
+
+test("two plans' tasks of one id draw buttons of different keys", () => {
+  const model = runningCardModel()
+  const [running] = model.tasks.rows
+  if (running === undefined) {
+    throw new Error("the model must hold its running card")
+  }
+  const other = { ...running, plan: "0002-other-plan" }
+  const tree = dashboardPaneTree(
+    RECORDING_PRESSABLE_ELEMENTS,
+    { ...model, tasks: { rows: [running, other] } },
+    { frame: 0, columns: COLUMNS, openDetail: () => undefined },
+  )
+  expect(drawnForms(tree).map((props) => props.key)).toEqual([
+    `task-${PLAN}-T1`,
+    "task-0002-other-plan-T1",
+  ])
 })
 
 test("a task with no plan, a surface with no buttons, or a drawing with no handler, draws a plain row and no press hint", () => {

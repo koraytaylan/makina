@@ -109,21 +109,69 @@ test("a dismissed question or a cancelled confirmation ends the wizard with noth
   expect(await runInitWizard(ask, SIGNAL)).toBeUndefined()
 })
 
-test("role models are asked only when the host offers models, inheriting by default", async () => {
+test("Cancel setup on a typed question ends the wizard at once", async () => {
+  const { ask, asked } = scripted([
+    ["Source", "Jira issues or Azure Boards work items"],
+    ["Tracker", "Jira issues"],
+    ["Jira", "Jira Cloud"],
+    ["Site", "Cancel setup"],
+  ])
+  expect(await runInitWizard(ask, SIGNAL)).toBeUndefined()
+  expect(asked.filter((question) => question.header === "Site")).toHaveLength(1)
+})
+
+test("a check that keeps failing is still put to the person, without changing the answers once the rounds are spent", async () => {
+  const change: Script = [
+    ["Check", "Change the answers"],
+    ["Source", "Plans written in this repository (current)"],
+    ["Delivery", "Land it on the base branch here (current)"],
+    ["Landing", "As one squashed commit (current)"],
+    ["Concurrency", "1 (current)"],
+    ["Guide", "No, commit nothing (current)"],
+    ["Confirm", "Write them"],
+  ]
   const { ask, asked } = scripted([
     ...PLANS,
-    ["Guide", "Yes, as docs/plans/README.md in one commit"],
-    ["architect", "opus#high"],
-    ["developer", "The main chat's model"],
-    ["reviewer", "sonnet"],
+    ["Guide", "No, commit nothing"],
+    ["Confirm", "Write them"],
+    ...change,
+    ...change,
+    ...change,
+    ["Check", "Cancel, change nothing"],
+  ])
+  const failed = () => Promise.resolve({ ok: false, lines: ["GitHub said no."] })
+  expect(await runInitWizard(ask, SIGNAL, { check: failed })).toBeUndefined()
+  const checks = asked.filter((question) => question.header === "Check")
+  expect(checks).toHaveLength(ATTEMPTS + 1)
+  expect(checks.at(-1)?.options).toEqual([
+    "Save them anyway, I will fix it",
+    "Cancel, change nothing",
+  ])
+  expect(dialogViolations(asked)).toEqual([])
+})
+
+test("a declined guide stays declined when a failed check sends the person back to change the delivery", async () => {
+  const { ask } = scripted([
+    ["Source", "Plans written in this repository"],
+    ["Delivery", "Open a pull request on GitHub"],
+    ["Token", "GITHUB_TOKEN"],
+    ["Draft", "Ready for review"],
+    ["Concurrency", "1"],
+    ["Guide", "No, commit nothing"],
+    ["Confirm", "Write them"],
+    ["Check", "Change the answers"],
+    ["Setup", "How a finished plan is delivered"],
+    ["Delivery", "Open a pull request on GitHub (current)"],
+    ["Token", "GITHUB_TOKEN (current)"],
+    ["Draft", "Ready for review (current)"],
     ["Confirm", "Write them"],
   ])
+  const checks = [
+    { ok: false, lines: ["GitHub said no."] },
+    { ok: true, lines: [] },
+  ]
   const answers = await runInitWizard(ask, SIGNAL, {
-    roleModels: ["opus#high", "sonnet", "haiku", "fourth"],
+    check: () => Promise.resolve(checks.shift() ?? { ok: true, lines: [] }),
   })
-  expect(answers?.["architect-model"]).toBe("opus#high")
-  expect(answers?.["reviewer-model"]).toBe("sonnet")
-  expect(answers?.["developer-model"]).toBeUndefined()
-  const architect = asked.find((question) => question.header === "architect")
-  expect(architect?.options).toEqual(["The main chat's model", "opus#high", "sonnet", "haiku"])
+  expect(answers?.guide).toBe("no")
 })

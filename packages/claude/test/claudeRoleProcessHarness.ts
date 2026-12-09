@@ -5,6 +5,7 @@
 
 import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { readdir, readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { settleAll } from "@makina/core/dispose.ts"
@@ -16,6 +17,7 @@ import { TMP_VARIABLE } from "@makina/core/test/env.ts"
 import { within } from "@makina/core/test/timing.ts"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/roleContract.ts"
 import { createRoleProcessFactory } from "../src/roleProcess.ts"
+import { type ProcessIdentity, processIdentity } from "../src/roleProcessIdentity.ts"
 import type { GroupSignal } from "../src/roleSession.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 
@@ -150,12 +152,30 @@ const FLOOD_TEST_TIMEOUT_MS = 60_000
 
 const ESCALATION_TEST_TIMEOUT_MS = 20_000
 
-/** A sleeping process whose command line carries `sessionId`, spawned through the production spawner. */
+/**
+ * A sleeping process whose command line carries `sessionId`, spawned through the production spawner. Its
+ * shell writes a line once it has started the sleep, which {@link sleeperIdentity} waits for, then reads a
+ * line that never comes: only a signal ends it, also where a signal to its group ends the sleep first.
+ */
 function sleeper(sessionId: string, cwd: string) {
-  return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
+  return spawnRoleProcess("/bin/sh", ["-c", "sleep 30 & echo started; read _; :", sessionId], {
     cwd,
     env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
   })
+}
+
+/**
+ * The identity of a {@link sleeper} that has finished starting, for a test that writes its pid record.
+ * Before that its shell still replaces its program, so a reader finds a command line it cannot read and
+ * judges the record by its start time alone, and a signal to its group can miss the sleep being started.
+ */
+async function sleeperIdentity(child: ReturnType<typeof sleeper>): Promise<ProcessIdentity> {
+  await within(once(child.stdout, "data"), "the sleeper's start")
+  const identity = await within(processIdentity(child.pid ?? 0), "the sleeper's identity")
+  if (identity === undefined) {
+    throw new Error(`sleeper ${child.pid} has no identity`)
+  }
+  return identity
 }
 
 export {
@@ -178,6 +198,7 @@ export {
   runTurn,
   SHORT_GRACE_MS,
   sleeper,
+  sleeperIdentity,
   startRejection,
   startRole,
   startStub,

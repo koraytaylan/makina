@@ -1,7 +1,7 @@
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import type { PermissionRule, Plan, Task } from "./types.ts"
-import { architectVerificationRules } from "./verification.ts"
+import { ACTIONS_PAST_THE_ROLE_SESSION, architectVerificationRules } from "./verification.ts"
 
 /**
  * Developer and reviewer tool rules: raw shell is denied entirely, so git
@@ -70,12 +70,14 @@ function reviewerRules(plan: Plan): PermissionRule[] {
 }
 
 /**
- * Lifecycle tools an implementing factory architect (task takeover, integration
- * fixer, plan amender) must never call: a nested task, implementation, repair or
+ * Tools an implementing factory architect (task takeover, integration fixer,
+ * plan amender) must never call: every action of ACTIONS_PAST_THE_ROLE_SESSION,
+ * and the lifecycle tools, since a nested task, implementation, repair or
  * planning run would mutate host-owned Git and run state from inside a role, and
  * the watch tool would start runs and choose which tracker items become work.
  */
 const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
+  ...ACTIONS_PAST_THE_ROLE_SESSION,
   MAKINA_PERMISSIONS.implement,
   MAKINA_PERMISSIONS.repair,
   MAKINA_PERMISSIONS.repairFeedback,
@@ -85,8 +87,9 @@ const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
 
 /**
  * Implementing architects keep the unrestricted verification and edit
- * authority their work needs, while nested lifecycle runs are denied after the
- * allow rule. Repair architects reuse these rules (see `repairPermissions` in
+ * authority their work needs, while nested lifecycle runs and every action that
+ * reaches past the role's own session are denied after the allow rule. Repair
+ * architects reuse these rules (see `repairPermissions` in
  * repairRoles.ts) with only the makina_repair denial dropped, for the locked
  * recovery path the repair packet requires. Like every factory role, they reach
  * nothing outside their own checkout (CHECKOUT_ONLY_RULE).

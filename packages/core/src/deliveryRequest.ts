@@ -1,30 +1,42 @@
 /**
  * The pull or merge request a finished plan is delivered as: its title and body, the tracker item it
- * names, and finding or opening it.
+ * names, finding or opening it, and why nothing is published over a request the run already records.
  */
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
+import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { closedRequestStop } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { landedTaskLines } from "./factoryLanding.ts"
-import { gateLines, landingSubject } from "./factoryMerge.ts"
+import { landingSubject } from "./factoryMerge.ts"
 import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
 import type { ChangeRequest, Forge, RequestDraft } from "./forge.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { type PlanItem, planItem } from "./intakeStatus.ts"
-import { postableText } from "./intakeText.ts"
+import { postableText, postedCode, postedTitle } from "./intakeText.ts"
 import { isIssueKey } from "./jiraApi.ts"
 import { planTitlePattern } from "./patterns.ts"
 import { finalSweepChecks } from "./planChecks.ts"
 import { planStatusPath } from "./planPaths.ts"
-import type { FactoryConfig, Plan } from "./types.ts"
+import type { FactoryConfig, Gate, Plan } from "./types.ts"
 
 /**
  * Longest request body sent, in characters: below GitHub's limit of 65,536 for a pull request's
  * body, so a plan with very many tasks still opens its request, its middle cut.
  */
 const MAX_REQUEST_BODY_CHARACTERS = 60_000
+
+/**
+ * Longest list of the final gates a body holds, in characters: half the body, so the gates and the
+ * closing line are never part of what a long body loses.
+ */
+const MAX_GATE_LINES_CHARACTERS = MAX_REQUEST_BODY_CHARACTERS / 2
+
+/** What separates the sections of a body. */
+const SECTION_BREAK = "\n\n"
 
 /** The last line of every request body; like every comment, it does not name the tool. */
 const OPENED_BY_RUN =
@@ -84,27 +96,68 @@ interface RequestInputs {
   readonly item?: RequestItem | undefined
 }
 
+/** The tasks the plan landed, one line each, their titles in the form a title is posted in. */
+function landedTasksSection(state: RequestInputs["state"]): string {
+  const lines = landedTaskLines(state)
+  if (lines === "") {
+    return "- none"
+  }
+  return lines.split("\n").map(postedTitle).join("\n")
+}
+
+/**
+ * The final gates that passed, one line each, a gate's name and its command each as code: a
+ * command names packages, people and paths as a shell reads them, and inside a code span no forge
+ * takes one for a name to notify or an issue to link. A command of several lines is posted as one.
+ * Only whole lines are listed: past {@link MAX_GATE_LINES_CHARACTERS} the rest are counted, so no
+ * cut ever opens a code span that nothing closes.
+ */
+function passedGateLines(root: string, gates: readonly Gate[]): string {
+  if (gates.length === 0) {
+    return "- none declared"
+  }
+  const lines = gates.map(
+    (gate) => `- ${postedCode(root, gate.name)}: ${postedCode(root, gate.command)}`,
+  )
+  const kept: string[] = []
+  let length = 0
+  for (const line of lines) {
+    length += line.length + 1
+    if (length > MAX_GATE_LINES_CHARACTERS) {
+      kept.push(`- and ${countOf(lines.length - kept.length, "more gate")}`)
+      break
+    }
+    kept.push(line)
+  }
+  return kept.join("\n")
+}
+
 /**
  * The body of the request: the plan's title and slug, the tracker item it came from, the tasks it
  * landed, the gated tasks it skipped, the gates that passed, and who opened it, bounded by
- * {@link MAX_REQUEST_BODY_CHARACTERS}. The item is named by its key and URL, never by its title,
- * and without a closing keyword: its tracker is told when every plan of the item is complete.
+ * {@link MAX_REQUEST_BODY_CHARACTERS}: a body too long loses the middle of what stands before the
+ * gates. The plan's title and its tasks' are words a planning role wrote, so no name in them
+ * notifies anyone and no reference in them links or closes anything. The item is named by its key
+ * and URL, never by its title, and without a closing keyword: its tracker is told when every plan
+ * of the item is complete.
  */
 async function requestBody(inputs: RequestInputs): Promise<string> {
   const { root, plan, config, state, item } = inputs
   const title = await planTitle(state.integrationWorktree, plan)
-  const sections = [`Plan ${plan.slug}: ${title}`]
+  const sections = [`Plan ${plan.slug}: ${postedTitle(title)}`]
   if (item !== undefined) {
     sections.push(postableText(root, `Tracker item: ${item.key} ${item.url}`))
   }
-  sections.push(`Tasks landed:\n${landedTaskLines(state) || "- none"}`)
+  sections.push(`Tasks landed:\n${landedTasksSection(state)}`)
   if (state.skipped.length > 0) {
     sections.push(`Gated tasks skipped:\n${state.skipped.map((id) => `- ${id}`).join("\n")}`)
   }
   const { gates } = finalSweepChecks(plan, config)
-  sections.push(`Final plan gates passed:\n${gateLines(gates) || "- none declared"}`)
-  sections.push(OPENED_BY_RUN)
-  return excerpt(sections.join("\n\n"), MAX_REQUEST_BODY_CHARACTERS)
+  const ending = [`Final plan gates passed:\n${passedGateLines(root, gates)}`, OPENED_BY_RUN].join(
+    SECTION_BREAK,
+  )
+  const room = MAX_REQUEST_BODY_CHARACTERS - ending.length - SECTION_BREAK.length
+  return [excerpt(sections.join(SECTION_BREAK), room), ending].join(SECTION_BREAK)
 }
 
 /** The request a delivery opens: the plan branch against the base, titled and described as above. */
@@ -126,22 +179,105 @@ interface DeliveredRequest {
 }
 
 /**
- * The open request of the plan branch: the one the checkpoint records while it is still open, else
- * the open one the forge has for the branch, else a new one. A recorded request that was closed
- * or merged is never reused.
+ * The request the checkpoint records, as the forge has it now, or undefined when it records none.
+ * A delivery reads it before it pushes anything: one that merged is never delivered a second time,
+ * and one that was closed is replaced only after its close was told.
+ */
+function recordedRequest(
+  forge: Forge,
+  checkpoint: Pick<Checkpoint, "delivery">,
+  signal: AbortSignal | undefined,
+): Promise<ChangeRequest | undefined> {
+  const recorded = checkpoint.delivery
+  if (recorded === undefined) {
+    return Promise.resolve(undefined)
+  }
+  return forge.readRequest(recorded.number, signal)
+}
+
+/** What a stopped delivery's report says besides its cause, and what the stop records. */
+interface DeliveryStop {
+  /** Where the run stopped, as the report's first words go on. */
+  readonly situation: string
+  /** What the stop leaves and what the next start does. */
+  readonly kept: string
+  /**
+   * What the stop saw of the recorded request, which the record then says: true for the first sight
+   * of its close, false for a merge, which a request closed before may have reached since. Absent
+   * when the stop saw nothing of it.
+   */
+  readonly closed?: boolean
+}
+
+/** The words every stop during a delivery but a closed request's begins its report with. */
+const WHILE_DELIVERING = " while delivering the plan"
+
+/** The stop of a delivery a fault stopped, so a person knows nothing was merged and nothing is lost. */
+const FAULT_STOP: DeliveryStop = {
+  situation: WHILE_DELIVERING,
+  kept: "the plan's completion is recorded on its branch and nothing was merged; running the plan again repeats the delivery",
+}
+
+/** The stop of a delivery whose recorded request is merged: the next start lands the plan. */
+const MERGED_STOP: DeliveryStop = {
+  closed: false,
+  situation: WHILE_DELIVERING,
+  kept: "the plan's completion is recorded on its branch and its delivery record is kept; the next start of the plan looks at that request and lands the plan from its merge",
+}
+
+/**
+ * A delivery that published nothing because of what became of the request the run records: it is
+ * merged, or it was closed and the record does not yet say that close was seen. The stop's cause
+ * and its wording.
+ */
+interface Unpublished {
+  readonly cause: string
+  readonly stop: DeliveryStop
+}
+
+/**
+ * Why nothing is published over the request the run records (`recorded`, as the forge has it now),
+ * or undefined when the delivery goes on. A merged request is never delivered a second time. A
+ * request closed without a merge is replaced by a new one only once the record says its close was
+ * seen, which a look, a start of the stopped run and this stop each record: the first time the
+ * close is seen the run stops and says so, whoever started it, so nobody gets a second request
+ * they were not told about. A record an older version wrote does not say, which counts as not seen.
+ */
+function unpublished(
+  forge: Forge,
+  recorded: ChangeRequest | undefined,
+  delivery: DeliveryRecord | undefined,
+): Unpublished | undefined {
+  if (recorded?.state === "merged") {
+    return {
+      cause: `this plan was delivered as ${forge.requestNoun} ${recorded.number}, which is merged, so nothing was pushed and no second request was opened`,
+      stop: MERGED_STOP,
+    }
+  }
+  if (recorded?.state !== "closed" || delivery === undefined || delivery.closed === true) {
+    return undefined
+  }
+  // The report of the look that finds a request closed, word for word.
+  const { cause, kept } = closedRequestStop(delivery)
+  return { cause, stop: { situation: "", kept, closed: true } }
+}
+
+/**
+ * The open request of the plan branch: `recorded`, the one the checkpoint records as
+ * {@link recordedRequest} read it, while it is open, else the open one the forge has for the
+ * branch, else a new one. A recorded request that was closed is never reused. The caller stops
+ * before it pushes when the recorded request merged, so none is opened beside a merged one, and
+ * when it was closed and its record does not say that close was seen, so none replaces a closed
+ * request before anyone was told.
  */
 async function findOrOpenRequest(
   forge: Forge,
-  checkpoint: Pick<Checkpoint, "delivery">,
+  recorded: ChangeRequest | undefined,
   draft: RequestDraft,
   signal: AbortSignal | undefined,
 ): Promise<DeliveredRequest> {
-  const recorded = checkpoint.delivery
-  if (recorded !== undefined) {
-    const request = await forge.readRequest(recorded.number, signal)
-    if (request.state === "open") {
-      return { request, existed: true }
-    }
+  if (recorded?.state === "open") {
+    return { request: recorded, existed: true }
   }
   const found = await forge.findRequest(draft.branch, signal)
   if (found !== undefined) {
@@ -150,5 +286,13 @@ async function findOrOpenRequest(
   return { request: await forge.openRequest(draft, signal), existed: false }
 }
 
-export type { DeliveredRequest }
-export { findOrOpenRequest, MAX_REQUEST_BODY_CHARACTERS, requestDraft, requestItem }
+export type { DeliveredRequest, DeliveryStop, Unpublished }
+export {
+  FAULT_STOP,
+  findOrOpenRequest,
+  MAX_REQUEST_BODY_CHARACTERS,
+  recordedRequest,
+  requestDraft,
+  requestItem,
+  unpublished,
+}

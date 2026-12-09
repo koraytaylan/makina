@@ -52,7 +52,7 @@ test("a record round-trips through a private file in a private directory", async
   await saveIntakeRecord(root, RECORD)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(RECORD)
   expect(await listIntakeRecords(root, "jira")).toEqual([RECORD])
-  const withParts = { ...RECORD, parts: TOO_MANY_PARTS.slice(1) }
+  const withParts = { ...RECORD, parts: TOO_MANY_PARTS.slice(1), completionPosted: true as const }
   await saveIntakeRecord(root, withParts)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withParts)
   await saveIntakeRecord(root, RECORD)
@@ -103,6 +103,7 @@ test.each([
   [{ ...RECORD, parts: [OVERLONG_PART] }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, parts: TOO_MANY_PARTS }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, cause: 1 }, "intake record.cause is not a non-empty string"],
+  [{ ...RECORD, completionPosted: false }, "intake record.completionPosted is not true"],
   [{ ...RECORD, state: "blocked" }, "intake record is blocked but has no cause"],
   [{ ...RECORD, state: "ready", branch: undefined }, "intake record is ready but has no branch"],
   [{ ...RECORD, plans: undefined }, "intake record is approved but has no plans"],

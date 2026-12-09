@@ -84,7 +84,7 @@ test(`/${APPROVE_COMMAND_NAME} ${CONFIRM_FLAG} runs the core's approval for this
     const result = await approve(root, `${branch} ${CONFIRM_FLAG}`, approval)
     expect(result).toEqual({
       ok: true,
-      text: `Approval of ${branch} submitted: /${STOP_COMMAND_NAME} cancels it before anything lands, and the report arrives in this conversation when it settles.`,
+      text: `Approval of ${branch} submitted: /${STOP_COMMAND_NAME} cancels it before anything more lands, and the report arrives in this conversation when it settles.`,
     })
     expect(requests).toEqual([
       { [SESSION_ID_FIELD]: SESSION_ID, prompt: { text: `/${APPROVE_COMMAND_NAME} ${branch}` } },

@@ -100,6 +100,7 @@ Run these before submitting a code change:
 bun run check
 bun run test
 bunx --no-install tsc --noEmit
+bunx --no-install tsc --noEmit -p tsconfig.core.json
 ```
 
 - A documentation-only change instead requires checking the diff and verifying
@@ -264,7 +265,8 @@ bunx --no-install tsc --noEmit
   store (`gh auth token`, the macOS `security` program, `secret-tool`) or asks the person for a secret
   (`osascript`, `zenity`, `kdialog`): it runs
   through `runProgram`
-  (`packages/core/src/runProgram.ts`), by absolute path, without a shell, with a
+  (`packages/core/src/runProgram.ts`) or its synchronous form `runProgramSync`
+  (`packages/core/src/runProgramSync.ts`), by absolute path, without a shell, with a
   deadline, a byte bound and only the environment it states.
 - Name the work the settings select in any notice through `sourceSelection`
   (`packages/core/src/sourceSelection.ts`), and decide whether an issue or a
@@ -586,8 +588,65 @@ reviewers must check these manually:
   `AUTHORIZATION.md` entries that record lacks.
 - Plan-record cleanliness checks and restores include ignored and untracked
   files, so a self-ignoring `.gitignore` cannot hide a forged record.
-- Host commits, merges, squash landings and `worktree add` use `WITHOUT_HOOKS`
-  and land exactly the reviewed tree.
+- Every Git process the host runs is started by the one runner (`runGit` in
+  `packages/core/src/gitProcess.ts`) under the host's own configuration words
+  (`HOST_CONFIGURATION` in `packages/core/src/gitHostArguments.ts`), never by a
+  call site: without repository hooks, without a file monitor, without entering
+  a submodule for `submodule.recurse`, `diff.submodule` or a `commit`'s own look
+  at it, and with standard input closed unless the call gives one, so host
+  commits, merges, squash landings and `worktree add` land exactly the reviewed
+  tree. The runner starts no Git in a working tree whose `.git` directory holds
+  a `commondir` file (`packages/core/src/gitDirectoryGuard.ts`). Hooks that Git
+  configuration defines (`hook.<name>.command` with `hook.<name>.event`) are
+  covered as well as a hooks directory's: before it starts a Git process the
+  runner lists the configured hook names in that directory and starts the
+  process with `hook.<name>.enabled=false` for each
+  (`packages/core/src/gitConfiguredHooks.ts`). The listing is remembered for two
+  seconds per directory, so a hook configured less than two seconds before a
+  host command may run once. A call whose configured hooks cannot be listed is
+  not run: it fails as that call's own command, with the listing's exit status
+  and the reason (`its configured hooks could not be listed, so it was not run:
+  <Git's own error>`).
+- The host keeps its own Git processes out of a repository a checkout holds by
+  these means: a status or working-tree diff passes `--ignore-submodules=dirty`,
+  a checkout snapshot reads such a repository as plain files, a whole working
+  tree is staged around each checked-out repository its index records
+  (`stageAll` in `packages/core/src/git.ts`), and every other `add` over one is
+  refused before Git starts.
+- The host judges no checkout it made for a role by a mark in its index: in a
+  linked checkout a status, a diff and an `add` refuse an index that marks a
+  path assume-unchanged, or skip-worktree outside a sparse checkout in force,
+  naming the path and the command that clears the mark (`inLinkedCheckout` in
+  `packages/core/src/gitDirectoryGuard.ts`; a working tree whose kind cannot be
+  told is judged). In a person's own working tree their marks stand as Git reads
+  them. A status reads the working tree itself, never an untracked cache. In a
+  linked checkout whose sparse checkout is in force, a skip-worktree mark on a
+  path the sparse patterns include is refused too, because it hides that file's
+  deletion; Git itself answers which paths the patterns include (`git
+  sparse-checkout check-rules`, Git 2.41 and newer). On an older Git this one
+  state is not seen.
+- A linked checkout's role writes none of the files that decide which Git
+  configuration is read there: its `.git` file, and `commondir` and
+  `config.worktree` in its own Git directory (`gitConfigurationFiles` in
+  `packages/core/src/roleConfinementScope.ts`), and its `info/sparse-checkout`
+  patterns file (`sparsePatternsHeld`; bubblewrap holds it where it exists),
+  held read-only by both sandbox mechanisms and refused by the file tools. A
+  main working tree's role is kept from the shared `config`, and from
+  `commondir`, `config.worktree` and `hooks` in the shared directory
+  (`sharedGitPathsHeld`): on macOS whether or not they exist; on Linux the host
+  makes an empty `config.worktree` and an empty `hooks` there when they are
+  missing, so both are held, and `commondir` is held only where it exists (the
+  runner starts no Git under one that appears).
+- These close what they name and no more: a filter, a driver, a signing
+  program, a credential helper or a transport command that the repository's or
+  the person's configuration names still runs; a `commit` that finds nothing to
+  commit enters a submodule whose `.gitmodules` entry sets `ignore` to `none` or
+  `untracked`; a repository checked out between the host's look at the index and
+  an `add` it allows is entered, and so is one that another command enters, such
+  as an `rm` of a submodule without `--force`; a main working tree's role writes
+  the Git directories of the repository's other checkouts; a main working tree's
+  role can mark a path in that tree's index, which hides its change there; and
+  an index entry rewritten by hand to match a changed file hides that change.
 - Gates get `withoutGitOverrides`, and evidence diffs use `SNAPSHOT_DIFF`
   (`--no-ext-diff --no-textconv`) with `-z` listings.
 - `makina_*` arguments are untrusted: narrow them to typed scalars, resolve paths
@@ -605,8 +664,8 @@ reviewers must check these manually:
   (all services) or, for GitHub alone, the login of the `gh` command line. The
   settings hold that variable's upper-case name or the word `keychain` or `gh`,
   never the token, and the token is read when the service is built:
-  `packages/core/src/serviceCredential.ts` asks `gh auth token` for the host
-  the API is served from (`packages/core/src/githubCliToken.ts`) or the
+  `packages/core/src/serviceCredential.ts` asks `gh auth token` for the GitHub
+  host the API address serves (`packages/core/src/githubCliToken.ts`) or the
   keychain, under the service and host (`packages/core/src/keychainToken.ts`:
   `security` on macOS, `secret-tool` on Linux), keeps the answer in memory only
   and stores it nowhere else. Only `makina auth login`, run by a person in a
@@ -639,8 +698,10 @@ reviewers must check these manually:
   pull or merge request and never deletes a remote branch.
 - A delivery pushes exactly the commit the final plan gates accepted, after the
   base checks a local landing makes (`assertLandingBase`,
-  `assertAcceptedPlanHead`) and before any request is opened; it finds a
-  request before it opens one, so a repeated delivery never opens a second.
+  `assertAcceptedPlanHead`) and before any request is opened; it reads the
+  request its run already records before any fetch or push, so one found merged
+  is neither pushed to nor opened again, and it finds a request before it opens
+  one, so a repeated delivery never opens a second.
 - A request names the tracker item its plan was planned from only by key and
   link, read from the intake records alone (`planItem`,
   `packages/core/src/intakeStatus.ts`): never the item's title, never a
@@ -652,19 +713,30 @@ reviewers must check these manually:
   (`packages/core/src/feedbackPush.ts`). The plan branch never keeps work of
   a round that independent review did not accept. Every round is counted
   against `caps.review_rounds`, except one a stop discarded before its gates
-  passed.
+  passed. Discarding a round, carrying one on and settling a recorded correction
+  remove from the plan branch only commits the host recognises as its own of
+  that round or of that work: single-parent commits under the subjects the host
+  commits them with (the answer, a plan record repair, a gate's approved fix, a
+  plan gate correction); a commit a person made under such a subject is not told
+  apart from them; when the branch holds any other commit, such as a person's,
+  the run stops with that commit and the commands that return the branch, and
+  nothing is changed (`packages/core/src/feedbackRoundState.ts`).
 - A stopped run of a delivered plan is saved in review again only by
   `answerDeliveredPlan` (`packages/core/src/deliveryStart.ts`): when its
   request merged, under the run lock, on the checkpoint read there, and never
   while it keeps a feedback round's unpushed answer. A resume never delivers
-  a merged request a second time.
+  a merged request a second time, and never replaces a request that was closed
+  without a merge before that close was seen and told: the first sighting stops
+  the run on it, and only a record that says so (`closed`) lets a delivery open
+  a new request (`unpublished`, `packages/core/src/deliveryRequest.ts`).
 - The host moves a person's base branch to the remote's only through
   `followRemoteBase` (`packages/core/src/baseFollow.ts`): by a fast-forward, or
   by a move past local commits each proven to be held by the merged request,
   and only on a clean checkout of that branch, after the merge is proven on
-  the fetched remote base, with no other run live and no stop requested. In
-  every other case it changes nothing and reports why. It never merges the
-  remote base into the local one.
+  the fetched remote base, with no other run live and no stop requested, and
+  only from the commit it judged on that branch: a move that finds the checkout
+  elsewhere is undone. In every other case it changes nothing and reports why.
+  It never merges the remote base into the local one.
 - Intake approves in code only under `source.approve = "automatic"`, and only
   its item's own planning branch, selected by name (`selectApprovalBatches`)
   and landed by `approvePlanningBatches` under an approval control, exactly
@@ -680,11 +752,16 @@ reviewers must check these manually:
 - A role's own words reach a tracker or a forge only where the host posts
   them: an implementation report's `update`, posted on the plan's item once
   the task has passed its gates and review and has landed
-  (`packages/core/src/taskUpdate.ts`), and a feedback round's report. They
-  pass through `postedRoleText` (`packages/core/src/intakeText.ts`), which
-  bounds them and lets no name in them notify anyone. No packet tells a role
-  which tracker its work came from or where an update is shown, and no role
-  is given a tool or a token that reaches one.
+  (`packages/core/src/taskUpdate.ts`), a feedback round's report, the questions
+  and answers of planning's decisions in an item's ready comment, the cause of
+  a blocked item when it holds a planning role's words, and the plan and task
+  titles of a request's body. They pass through `postedRoleText`
+  (`packages/core/src/intakeText.ts`), which bounds them, lets no name in them
+  notify anyone and lets no reference in them link an issue or a request; a
+  request's titles pass through `postedTitle`, the same form with their paths
+  kept, since the request publishes the branch they are committed on. No packet
+  tells a role which tracker its work came from or where an update is shown,
+  and no role is given a tool or a token that reaches one.
 - Telling a plan's followers never holds a run back: `planFollowers`
   (`packages/core/src/planFollowers.ts`) never throws, a comment is tried
   once, and a task is recorded as told before anything is posted, so a
@@ -706,7 +783,10 @@ reviewers must check these manually:
   before the tracker is told, and an unreadable or invalid record fails
   closed, naming its file, never as an item not yet taken. The one
   exception is the close: an item is saved `done` only after the tracker
-  accepted the close, so a refused close is tried again.
+  accepted the close, so a refused close is tried again. The comment that
+  says its plans are complete is recorded as posted before it is posted
+  (`completionPosted`), so a retried close never posts it twice and a comment
+  the tracker refused is lost.
 - A sub-item is part of its item only when the source trusts it by its own
   conditions: an open GitHub sub-issue must meet the source's label, assignee
   and milestone conditions itself, lie in the item's repository and have no
@@ -769,6 +849,17 @@ reviewers must check these manually:
   checkpointed budget of `caps.gate_corrections` per run, which a repair gives
   back; a timeout, a failed setup, a refused fix and a host-detected violation
   are never corrected, and a spent budget fails the plan to its repair.
+- Work in the plan checkout that nothing has accepted, a plan gate correction
+  or a gate's approved fix, is recorded on the run's checkpoint before it
+  starts (`recordPlanCorrection`, `packages/core/src/planCorrectionRecord.ts`)
+  and cleared only once the work is recorded as accepted or the checkout is
+  proven back at the recorded commit. A run that ended in between leaves the
+  record, and the next locked start, an admission or a recovery, returns the
+  plan checkout to the recorded commit before it does anything else there; a
+  plan branch that holds anything but the one commit the host recognises as its
+  own of that work refuses the start and changes nothing, and while the record
+  stands nothing is committed in that checkout. A feedback round keeps a record
+  of its own.
 - A review round that leaves only minor findings still rejects, and its
   findings are fixed before any acceptance, but the correction it buys spends
   none of the task's retry budget, at most twice per attempt of the task; a
@@ -788,7 +879,13 @@ reviewers must check these manually:
   `packages/core/src/verdict.ts`), an unknown severity blocks as major, and
   findings force REJECT.
 - A format-correction turn may only re-serialize the original payload, never add
-  keys, flip REJECT to ACCEPT or excuse a failure.
+  keys, flip REJECT to ACCEPT or excuse a failure: a review's ACCEPT it gives
+  stands only after a first reply that itself gave ACCEPT and named no other
+  verdict and no finding, and after any other first reply it is no verdict
+  (`correctionDiscardsRejection`, `packages/core/src/verdictCorrection.ts`); a
+  consultation's VIABLE it gives stands only after a first reply that itself
+  gave VIABLE and named no other verdict, with no condition on findings
+  (`correctionDiscardsBlocked`, `packages/core/src/consultVerdict.ts`).
 - Hash-check evidence and checkout state between review sessions; never truncate
   logs/diffs, omit collateral edits, reuse partial acceptance or treat batch
   acceptance as whole-plan acceptance; synthesis must also be bounded.
@@ -839,7 +936,16 @@ reviewers must check these manually:
   denies for every `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry) and task
   reviewers use `reviewerRules()` (`packages/core/src/factoryRoles.ts`); key
   every mutating tool in `MAKINA_PERMISSIONS`; a snapshot only detects
-  violations, whose edits are restored and fail the step, never committed.
+  violations, whose edits are restored and fail the step, never committed. Where
+  the host cannot restore them it commits nothing in that checkout and refuses
+  every later claim of it, in that run and in every later one, until it is clean
+  at the commit the host recorded (`packages/core/src/taskCheckoutLeft.ts`).
+- Every architect is denied the host actions that reach past its own session
+  (`ACTIONS_PAST_THE_ROLE_SESSION` in `packages/core/src/verification.ts`: a
+  native subagent, a session move, a scheduled prompt, a new worktree, a
+  generated image, the terminal UI's terminal tools), and the OpenCode adapter
+  refuses those tools and a worktree removal for every registered role; no role
+  starts a session that is not a registered role.
 - Preserve native terminal provider diagnostics and prompt alignment; do not
   retry permanent request failures as missing assistant text, leak raw response
   bodies, resubmit admitted work (including merely because waiting or extraction
@@ -909,7 +1015,8 @@ reviewers must check these manually:
   refused, and a refused fix is a blocker for an architect, never a correction
   or retry charged to a developer.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
-  refuse a path elsewhere in the repository, and its shell runs in the
+  (`edit`, `write` and `patch`) refuse a path elsewhere in the
+  repository, and its shell runs in the
   platform's sandbox (bubblewrap on Linux, Seatbelt on macOS) with the
   repository read-only except that checkout and its own Git directory; where no
   sandbox is available, a shell command that changed the repository's main
@@ -944,7 +1051,9 @@ reviewers must check these manually:
   mechanisms build that one view from one scope
   (`packages/core/src/roleConfinementScope.ts`). Seatbelt refuses a masked path
   where bubblewrap shows it empty, also keeps the shell from the keychain, the
-  pasteboard and every terminal device, and has no process namespace: the shell
+  pasteboard and every terminal device, lets the preferences daemon read or
+  write a preference domain for the shell only where the view itself reads or
+  writes the domain's file, and has no process namespace: the shell
   can neither list, inspect nor signal a process outside its sandbox. A path
   Seatbelt cannot name in a profile refuses the command; it never runs
   unsandboxed. Both mechanisms hold in place every directory inside a writable
@@ -969,6 +1078,41 @@ reviewers must check these manually:
   package cache) does not refuse the start. A repair's roles keep the
   toolchains its target plans declare. The static screen of Bash commands is an early, plain
   refusal only and never a boundary; no protection depends on it.
+- No role creates, changes, removes or renames host configuration: a path of
+  its checkout from which OpenCode or Claude Code loads settings, programs or
+  code (the names of `HOST_CONFIGURATION_NAMES` in
+  `packages/core/src/hostConfigurationPaths.ts`, a file by its name and a
+  directory with everything under it, at any depth, case folded). The one list
+  is read by every hold: a plan whose pending task names such a path is refused
+  at validation, admission and amendment; both hosts' file tools refuse it; a
+  role's sandbox refuses it, on macOS at any depth whether or not the path
+  exists, on Linux at the checkout's root, where each of the names that exists
+  is bound read-only and, in a checkout the host made, empty entries of
+  `.opencode`, `.claude` and `.agents` (and, on OpenCode, of `opencode.json` and
+  `opencode.jsonc` while a command runs) keep those names, as spelled, from
+  being made (`packages/core/src/hostConfigurationHold.ts`); and the host takes
+  in no
+  change of it: not at a task's gates, not when a task lands, not in a
+  correction, not on the plan branch before it is judged, landed or delivered,
+  not in a repair's commits (`packages/core/src/hostConfigurationChanges.ts`).
+- These hold what they name and no more: on Linux a role's shell can create a
+  `.mcp.json` or a `.worktreeinclude` that does not exist at its checkout's
+  root, and can create, change, remove or rename any of the names below the
+  root, whether or not it exists, which the host's judgement then refuses to
+  take in; on Linux a name at the root spelled in another case (`.OpenCode`,
+  `OPENCODE.JSON`) is not held by the sandbox on a file system that tells the
+  two apart, and the host's judgement, which folds case, refuses to take it in;
+  in a person's own working tree on Linux the host makes no entry, so a name
+  that does not exist there is held by the file tools alone; on macOS a role's
+  shell can rename or move a plain directory that holds host configuration below
+  it, never onto one of the names, and the host's judgement refuses to take that
+  in; where OpenCode has no sandbox the file tools and that judgement alone
+  hold it; under Claude Code on Linux no entry is made for `opencode.json` and
+  `opencode.jsonc`, so a role's shell can create them at its checkout's root
+  where the screen of its command does not read the name (the screen refuses a
+  name only in a command it sees write one: by redirection or by a program it
+  knows writes), which the host's judgement then refuses to take in; and a file
+  Git ignores is never judged.
 - A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
   a name that resolves to no program on the login `PATH` and a check whose
   program is installed under the home but undeclared, and an amendment that
@@ -1053,7 +1197,10 @@ reviewers must check these manually:
   (the watch then asks for the look alone),
   and a step of the watch that fails is a notice and a wait of the poll
   interval, never an immediate retry. A start that another plan in flight
-  would refuse is a wait too and never spends the plan's attempt. One watch
+  would refuse is a wait too and never spends the plan's attempt. A mode never
+  resumes or delivers again a plan whose delivery record says its request was
+  closed without a merge: it names the plan once and leaves it for a person
+  (`plansLeftForPerson`, `packages/core/src/modeRuns.ts`). One watch
   runs per repository (`startWatchControl`), and the watch and auto mode
   refuse to start while the other runs.
 - A run that settles failed is not final: while holding the plan's self-repair
@@ -1072,8 +1219,10 @@ reviewers must check these manually:
   with counts, line numbers and object ids masked. The repair's blocker quotes the failing checks' own bounded
   output the run recorded, never only a gate's name
   (a repair lost to a role delivery
-  failure spends nothing, but one the provider rejects permanently, such as
-  an exhausted credit balance, is judged and spends one). The host then
+  failure that waiting can end spends nothing; one the provider rejects
+  permanently, such as an exhausted credit balance, one whose reply the
+  provider cut at its token limit and one its content filter blocked are
+  judged and spend one). The host then
   writes the run's stop marker and reports the blocker: the run waits for a
   person. A run whose thrown failure
   is a role turn's delivery failure (a turn deadline, compaction or provider
@@ -1086,6 +1235,15 @@ reviewers must check these manually:
   plugin load adopts a failed run that no live run or repair holds and no stop
   marker declines, so a failure no instance supervised is repaired too; a
   supervisor that finds the self-repair lock held yields without reporting.
+- Before an automatic repair starts, and before a repair a person starts, the
+  host settles what the failed run left in its checkouts, as a start does
+  (`repairHold`, `refuseUnsettledCheckouts` in
+  `packages/core/src/leftCheckouts.ts`), and no role runs first. When only a
+  person can clear what is left (a plan branch that holds more than the
+  recorded work, a plan checkout the host could not return, a task checkout the
+  host left as it found it that is not proven returned), no repair is started:
+  the report names the refusal and the commands that return the checkout, and
+  the run waits for the person.
 - A run whose plan was delivered as a request rests in the phase `review`: it
   is settled, not stopped and not failed. No stop or failure path rewrites a
   checkpoint in `review` or `landed` (`keepsSettledPhase`), a plugin load never
@@ -1144,7 +1302,15 @@ reviewers must check these manually:
   possibly-live error that never aborts other targets; multi-target commands
   report each target's settled result.
 - Lock liveness comes only from `runLockIsLive`; an indeterminate lock is
-  unknown, so callers defer and keep the resume marker.
+  unknown, so callers defer and keep the resume marker. A lock is taken, and
+  removed on a judgement that its process is gone, only while the process holds
+  the guard directory beside it (`packages/core/src/lockGuard.ts`): a guard has
+  an owner file, a guard whose owner no longer exists is taken over, and a guard
+  that stays held, or a lock that names no owner under its guard, leaves the
+  lock unjudged, which is indeterminate and never absent. A watch whose lock is
+  unjudged is never reported as running or as absent: no watch is started or
+  resumed over it, and its cause is named (`unverifiedWatchText`,
+  `packages/core/src/modeControl.ts`).
 - A start that has acquired the run lock records a checkpoint still in an active
   phase (`running`, `stopping`, `integrating`) as stopped with the
   abandoned-run cause before admission, since its owner's host process ended

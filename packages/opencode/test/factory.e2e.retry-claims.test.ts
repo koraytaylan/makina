@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
-import { STOP_POLL_INTERVAL_MS } from "@makina/core/runControl.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { INTERRUPT_WAIT } from "./factoryE2eConflictHelpers.ts"
 import { dependencyHarness } from "./factoryE2eDependencyHelpers.ts"
 import {
   CANCELLATION_POLL_INTERVAL_MS,
@@ -71,11 +72,12 @@ test("safe stops preserve landed tasks and resume the remaining work", async () 
         const reply = await devWork(prompt)
         // The stop comes during the dependent task, once the first has landed, after its work is
         // written, as an interrupted role writes nothing more; the developer then stays until the
-        // stop poll has surely seen it, so the dependent task is interrupted.
+        // host has interrupted it, so the dependent task is interrupted.
         if (control.stopsLeft > 0 && prompt.includes(DEPENDENT_TASK_HEADING)) {
           control.stopsLeft -= 1
+          const interrupted = h.api.interrupted.length
           await requestStop(control.root, "0001-add-math-module", "dashboard")
-          await Bun.sleep(2 * STOP_POLL_INTERVAL_MS)
+          await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
         }
         return reply
       },

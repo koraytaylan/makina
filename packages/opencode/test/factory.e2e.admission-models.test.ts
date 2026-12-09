@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "@makina/core/checkpoint.ts"
 import { PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
@@ -66,17 +65,16 @@ test("a dashboard stop written after admission but before the run begins names i
     develop: DEVELOP,
     review: ACCEPT,
   })
-  // The fresh run's local settings migration commits on the base after
-  // admission; a post-commit hook writes the dashboard's marker right then.
+  // The admitted run announces its role models before the locked run begins;
+  // the dashboard's marker is written right then.
   const marker = stopRequestPath(h.root, "0001-add-math-module")
-  const hooks = join(h.root, ".git", "makina-test-hooks")
-  await mkdir(hooks, { recursive: true })
-  await writeFile(
-    join(hooks, "post-commit"),
-    `#!/bin/sh\nif [ "$(git log -1 --format=%s)" = "chore: ignore makina factory settings" ]; then\n  printf '{"source":"dashboard","requestedAt":1}\\n' > '${marker}'\nfi\n`,
-    { mode: 0o755 },
-  )
-  await gitOk(h.root, ["config", "core.hooksPath", hooks])
+  h.api.synthetic = (input) => {
+    if (String(input.text).includes("Models: developer ")) {
+      writeFileSync(marker, '{"source":"dashboard","requestedAt":1}\n')
+    }
+    h.api.activity.push(input)
+    return Promise.resolve({})
+  }
   const report = await h.run()
   expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toBe(
     "chore: ignore makina factory settings\n",

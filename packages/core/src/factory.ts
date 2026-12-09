@@ -2,7 +2,7 @@ import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import {
   type AdmissionRefusal,
@@ -20,6 +20,7 @@ import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { feedbackAdmission, isFeedbackRun } from "./feedbackAdmission.ts"
 import { journalFailure } from "./journal.ts"
+import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
@@ -34,6 +35,14 @@ const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
 type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<string> }
+
+/**
+ * Kill every process still running in the plan's state directory: nothing a run starts may outlive it, whether it
+ * settles, is stopped, or its host ends. Called under the run's lock, so no other live run shares those checkouts.
+ */
+function reapRunLeftovers(deps: FactoryDeps): Promise<ReapResult> {
+  return reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
+}
 
 /**
  * Lock, preflight, and begin a run without waiting for task or integration work.
@@ -51,19 +60,11 @@ type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<strin
  * @throws {LockHeldError} When the plan's run lock is live or contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
-/**
- * Kill every process still running in the plan's state directory: nothing a run starts may outlive it, whether it
- * settles, is stopped, or its host ends. Called under the run's lock, so no other live run shares those checkouts.
- */
-function reapRunLeftovers(deps: FactoryDeps): Promise<ReapResult> {
-  return reapRunProcesses(slugDir(deps.root, deps.plan.slug), deps.log)
-}
-
 async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
-  const release = await acquireLock(deps.root, deps.plan.slug)
+  const release = await acquireLock(deps.root, deps.plan.slug, { clearsLeftoverStop: true })
   await reapRunLeftovers(deps)
   // The admission lock (or acquireLock, for a start without one) already cleared any leftover
   // stop marker, so a marker written from here on targets this run and must survive.
@@ -124,14 +125,38 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
 
 /**
  * Under the run lock, settle an abandoned run, then admit the run: a feedback round on its own
- * rules ({@link feedbackAdmission}), any other run through the full admission.
+ * rules ({@link feedbackAdmission}), any other run through the full admission, once the checkouts
+ * its saved run left holding work nothing accepted are settled, so the readiness proof judges the
+ * tree the run goes on from.
  */
 async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleModelResolution> {
   await settleAbandonedRun(deps)
-  if (isFeedbackRun(await loadCheckpoint(deps.root, deps.plan.slug))) {
+  const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+  if (isFeedbackRun(saved)) {
     return feedbackAdmission(deps, signal)
   }
-  return admissionDecision(deps, signal)
+  return (await leftCheckoutsRefusal(deps, saved)) ?? admissionDecision(deps, signal)
+}
+
+/**
+ * Settle the checkouts the saved run left holding work nothing accepted and tell what was settled
+ * ({@link settleAndTell}).
+ * @returns The refusal of a checkout the host could not settle, which only a person can return, so
+ *   no plan repair corrects it; undefined once every record is settled.
+ */
+async function leftCheckoutsRefusal(
+  deps: FactoryDeps,
+  saved: Checkpoint | undefined,
+): Promise<AdmissionRefusal | undefined> {
+  if (saved === undefined) {
+    return undefined
+  }
+  try {
+    await settleAndTell(deps, saved)
+    return undefined
+  } catch (error) {
+    return unrepairable(asRefusal(errorMessage(error)))
+  }
 }
 
 /**

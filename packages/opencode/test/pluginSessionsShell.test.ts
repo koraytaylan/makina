@@ -1,13 +1,15 @@
 import { afterEach, expect, test } from "bun:test"
-import { access } from "node:fs/promises"
+import { access, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "@makina/core/config.ts"
 import { buildDirectory } from "@makina/core/execution.ts"
 import { CARGO_TARGET_DIR_KEY, SESSION_ID_FIELD, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
+import { gitOk } from "@makina/core/git.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { finishRoleSession } from "@makina/core/roleFinish.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { required } from "@makina/core/test/required.ts"
+import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { Gate } from "@makina/core/types.ts"
 import { unapprovedGateError } from "@makina/core/verification.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -162,4 +164,22 @@ test("failed admission-hook registration disposes the existing shell hook", asyn
   } as unknown as PluginContext
   await expect(pluginSessions(context)).rejects.toThrow("admission hook unavailable")
   expect(disposed).toBe(true)
+})
+
+test("a role in a linked checkout finds host configuration held where its sandbox cannot hold an absent name, and nothing left behind once its command ends", async () => {
+  const h = await fixture()
+  const checkout = join(h.root, "linked-role")
+  await gitOk(h.root, ["worktree", "add", "-q", "--detach", checkout])
+  const id = await h.spawn(checkout)
+  const seen = await h.hooks.shell(id, "ls -A", checkout)
+  const names = seen.content.split("\n")
+  // Bubblewrap binds only what exists, so the host makes the directories before the role's session exists and the
+  // two settings files for the command; Seatbelt names a path and needs neither.
+  for (const name of [".opencode", ".claude", ".agents", "opencode.json", "opencode.jsonc"]) {
+    expect(names.includes(name)).toBe(bySandbox(true, false))
+  }
+  const after = await readdir(checkout)
+  expect(after).not.toContain("opencode.json")
+  expect(after).not.toContain("opencode.jsonc")
+  expect(after.includes(".opencode")).toBe(bySandbox(true, false))
 })

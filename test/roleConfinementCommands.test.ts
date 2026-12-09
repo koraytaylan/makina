@@ -8,6 +8,7 @@ import {
   removeRoleHookFixtures,
 } from "@makina/claude/test/claudeRoleHarness.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
+import { HOST_CONFIGURATION_NAMES } from "@makina/core/hostConfigurationPaths.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { outsideCheckoutRefusal } from "@makina/core/roleCheckoutOnly.ts"
 import {
@@ -38,16 +39,19 @@ afterEach(async () => {
 
 const fixture = () => pluginSessionsFixture(cleanups)
 
-test("the named Bash rule binds a main working tree's shared .git through its writable checkout, and no other", () => {
+test("the named Bash rule binds a main working tree's shared .git through its writable checkout, held in place with its config read-only and its commondir, worktree configuration and hooks where they exist, and no other", () => {
   const mainTree = {
     checkout: "/repo",
     repository: "/repo",
     gitDirectory: "/repo/.git",
     commonDirectory: "/repo/.git",
   }
+  const repositoryConfiguration = HOST_CONFIGURATION_NAMES.map(
+    (name) => `'--ro-bind-try' '/repo/${name}' '/repo/${name}'`,
+  ).join(" ")
   expect(bashWritesSharedGit(mainTree)).toBe(true)
   expect(confinedCommand(COMMAND, BASH_PROGRAM, mainTree)).toBe(
-    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
+    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' '--bind' '/repo/.git' '/repo/.git' '--ro-bind' '/repo/.git/config' '/repo/.git/config' '--ro-bind-try' '/repo/.git/commondir' '/repo/.git/commondir' '--ro-bind-try' '/repo/.git/config.worktree' '/repo/.git/config.worktree' '--ro-bind-try' '/repo/.git/hooks' '/repo/.git/hooks' ${repositoryConfiguration} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
   expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
 })
@@ -91,7 +95,7 @@ test("without a sandbox, a separate-Git-directory role's write to its main worki
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
+    `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' ${ROLE_TREES} ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 
@@ -100,13 +104,19 @@ const COMMAND = "echo hi"
 const EXIT = "; exit $?"
 /** The namespace words every plain role sandbox gives its shell: its own process namespace and `/proc`. */
 const NAMESPACE = "'--unshare-pid' '--proc' '/proc'"
-const ROLE_TREES = `'--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+const ROLE_TREES = `'--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind-try' '/repo/.git/wt/info' '/repo/.git/wt/info'`
+/** The words that end a linked role's mounts: the files that decide its checkout's Git configuration, read-only, and its sparse patterns where they exist. */
+const GIT_CONFIGURATION = `'--ro-bind' '${CHECKOUT}/.git' '${CHECKOUT}/.git' '--ro-bind' '/repo/.git/wt/commondir' '/repo/.git/wt/commondir' '--ro-bind' '/repo/.git/wt/config.worktree' '/repo/.git/wt/config.worktree' '--ro-bind-try' '/repo/.git/wt/info/sparse-checkout' '/repo/.git/wt/info/sparse-checkout'`
+/** The words that end every view: each name of host configuration at the checkout's root, read-only where it exists. */
+const HOST_CONFIGURATION = HOST_CONFIGURATION_NAMES.map(
+  (name) => `'--ro-bind-try' '${CHECKOUT}/${name}' '${CHECKOUT}/${name}'`,
+).join(" ")
 const BIND_PREFIX = `${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' ${ROLE_TREES}`
 const CHECKOUT_ONLY_PREFIX = `${BWRAP_PREFIX} ${NAMESPACE} '--tmpfs' '/home' ${ROLE_TREES}`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
-    `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
+    `${BIND_PREFIX} ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 
@@ -114,19 +124,21 @@ test("an environment file adds only its words: bubblewrap reads it through --arg
   const environmentFile = "/state/role/shell-environment"
   const scope = { writable: [], environmentFile }
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, scope)).toBe(
-    `${BIND_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
+    `${BIND_PREFIX} ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
   )
   expect(
     checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { ...scope, hidden: ["/home"] }),
   ).toBe(
-    `${CHECKOUT_ONLY_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
+    `${CHECKOUT_ONLY_PREFIX} ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'${EXIT}`,
   )
 })
 
 test("without an environment file the checkout-only command keeps the OpenCode form exactly", () => {
   expect(
     checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], hidden: ["/home"] }),
-  ).toBe(`${CHECKOUT_ONLY_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`)
+  ).toBe(
+    `${CHECKOUT_ONLY_PREFIX} ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
+  )
 })
 
 test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
@@ -135,7 +147,7 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
     { path: "/state/role/bridge-token", kind: "file" as const },
   ]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
+    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' ${GIT_CONFIGURATION} ${HOST_CONFIGURATION} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'${EXIT}`,
   )
 })
 

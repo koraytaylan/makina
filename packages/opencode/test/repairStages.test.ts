@@ -4,11 +4,16 @@ import { PARENT_ID_KEY } from "@makina/core/externalKeys.ts"
 import { MAX_ROLE_SESSION_RECOVERIES } from "@makina/core/factoryRoleSessions.ts"
 import { statusClean } from "@makina/core/gitStatus.ts"
 import { noop } from "@makina/core/noop.ts"
-import { RepairAgents } from "@makina/core/repairAgent.ts"
 import type { RepairRole } from "@makina/core/repairRoles.ts"
 import { SessionLostError } from "@makina/core/sessionLostError.ts"
 import { completeReport, failedReport } from "@makina/core/test/developerReport.ts"
-import { closeRepairFixtures, FAST_RETRIES, fixture } from "./repairCommandFixture.ts"
+import { within } from "@makina/core/test/timing.ts"
+import {
+  closeRepairFixtures,
+  FAST_RETRIES,
+  fixture,
+  hostDrivenRepairs,
+} from "./repairCommandFixture.ts"
 import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
 
 afterEach(closeRepairFixtures)
@@ -21,19 +26,6 @@ const ARCHITECT_MODEL = "test/architect"
 const RETIRED_MODEL = "test/orchestrator"
 const NO_FEEDBACK = "refused: this conversation has no admitted repair"
 const TWO_PASSES = 2
-
-/** Repair agents of a direct-calling host, over the fixture's sessions. */
-function hostDrivenRepairs(
-  h: Awaited<ReturnType<typeof fixture>>,
-  modelExists: (model: string) => Promise<boolean> = () => Promise.resolve(true),
-) {
-  const api = {
-    ...h.api,
-    environment: () => Promise.resolve(),
-    clearEnvironment: () => Promise.resolve(),
-  }
-  return new RepairAgents({ api, modelExists, toolCalling: "direct" }, {})
-}
 
 /** The titles and parents of every session a repair created. */
 function created(h: Awaited<ReturnType<typeof fixture>>) {
@@ -210,7 +202,7 @@ test("host-driven feedback needs an admitted repair and refuses a second driver"
     return failedReport("proof fails", ["probe"], ["proof fails"])
   })
   const running = repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, { signal })
-  await working.promise
+  await within(working.promise, "the repair worker's turn")
   await expect(repairs.feedback(CONVERSATION, signal)).rejects.toThrow(
     "refused: repair feedback is already being awaited",
   )

@@ -1,6 +1,6 @@
 /** Discovery of a planning run: its checkout, the disposable discovery session and the operation that serializes planning work. */
 import { loadFactoryConfig } from "./config.ts"
-import { gitCommonDir, revParse } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, gitCommonDir, revParse } from "./gitRepository.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { PlanningPool } from "./planningPool.ts"
@@ -105,7 +105,7 @@ async function prepareRun(
       directory: root,
       branch: "",
       baseBranch: config.baseBranch,
-      baseOid: await revParse(root, `refs/heads/${config.baseBranch}`),
+      baseOid: await revParse(root, `${BRANCH_REF_PREFIX}${config.baseBranch}`),
       plans: [],
     },
     config,

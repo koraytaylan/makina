@@ -3,12 +3,14 @@ import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { TMPDIR_KEY } from "../src/externalKeys.ts"
 import { acquireAll, git, gitOk } from "../src/git.ts"
 import { branchHead, gitCommonDir, revParse } from "../src/gitRepository.ts"
 import { diffNameOnly, hasStagedChanges, uncommittedPaths } from "../src/gitStatus.ts"
 import { commitAll, showIfPresent, writeBlob } from "../src/gitTree.ts"
 import { runCleanupSteps } from "../src/gitWorktree.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { withEnv } from "./env.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import {
   DESCENDANT_HOLD_SECONDS,
@@ -35,6 +37,16 @@ test("repeated Git calls keep their output across garbage collection", async () 
     expect(await gitOk(root, ["rev-parse", "HEAD"])).toMatch(OBJECT_ID_LINE)
     Bun.gc(true)
   })
+})
+
+test("a Git call keeps its output out of the system temporary directory", async () => {
+  const { root } = await repository()
+  const fileAsDirectory = join(await scratchDirectory(), "not-a-directory")
+  await writeFile(fileAsDirectory, "")
+  const head = await withEnv({ [TMPDIR_KEY]: fileAsDirectory }, () =>
+    gitOk(root, ["rev-parse", "HEAD"]),
+  )
+  expect(head).toMatch(OBJECT_ID_LINE)
 })
 
 test("a Git invocation failure names its arguments and directory", async () => {
@@ -75,11 +87,22 @@ test("a Git call settles on its own exit even while a descendant still holds its
   expect(result).toEqual({ code: 0, stdout: "done", stderr: "" })
 })
 
-test("a bounded git invocation rejects with a timeout instead of waiting for its input", async () => {
+test("a bounded git invocation rejects with a timeout instead of waiting for a held lock", async () => {
   const { root } = await repository()
-  await expect(
-    git(root, ["cat-file", "--batch"], { timeoutMs: SHORT_GIT_TIMEOUT_MS }),
-  ).rejects.toThrow(`git cat-file --batch timed out after ${SHORT_GIT_TIMEOUT_MS}ms in ${root}`)
+  // Git waits for this ref's lock without limit, in its own process and on nothing it reads.
+  await writeFile(join(root, ".git", "refs", "heads", "held.lock"), "")
+  const waiting = ["-c", "core.filesRefLockTimeout=-1", "update-ref", "refs/heads/held", "HEAD"]
+  await expect(git(root, waiting, { timeoutMs: SHORT_GIT_TIMEOUT_MS })).rejects.toThrow(
+    `git ${waiting.join(" ")} timed out after ${SHORT_GIT_TIMEOUT_MS}ms in ${root}`,
+  )
+})
+
+test("a Git call given no input reads a closed standard input, so a command that reads one ends at once", async () => {
+  const { root } = await repository()
+  const started = performance.now()
+  const result = await git(root, ["cat-file", "--batch"], { timeoutMs: SETTLE_BOUND_MS })
+  expect(performance.now() - started).toBeLessThan(SETTLE_BOUND_MS)
+  expect(result).toEqual({ code: 0, stdout: "", stderr: "" })
 })
 
 test("every linked worktree reports one absolute common Git directory, refused outside a repository", async () => {

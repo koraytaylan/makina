@@ -10,6 +10,7 @@ import { commitAll } from "@makina/core/gitTree.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
 import { itemDigest } from "@makina/core/intakeText.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
+import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -19,6 +20,7 @@ import {
   root,
 } from "./pluginImplementationHarness.ts"
 import {
+  deliveredRun,
   fakeSource,
   HOLD_MS,
   ITEM,
@@ -162,6 +164,47 @@ test("a run scoped to an item that intake finds nothing for ends instead of poll
   const reads = probe.intakes.length
   await new Promise((resolve) => setTimeout(resolve, HOLD_MS))
   expect(probe.intakes).toHaveLength(reads)
+})
+
+test("a run scoped to an item answers the request of its own plan and only looks at another plan's", async () => {
+  await repository()
+  await trackerSettings()
+  await publishOtherPlan()
+  await takenItem([RESULT_SLUG])
+  await deliveredRun("review")
+  await deliveredRun("review", 0, OTHER_SLUG)
+  const looks: [string, boolean | undefined][] = []
+  const probe = await startWatch(
+    {
+      source: () => Promise.resolve(fakeSource()),
+      start: (slug, _signal, lookOnly) => {
+        looks.push([slug, lookOnly])
+        return Promise.resolve({
+          result: { content: `nothing to run: plan ${slug} is in review` },
+          settled: Promise.resolve<RunEnding>("unfinished"),
+        })
+      },
+    },
+    ITEM.key,
+  )
+  expect(await ending(probe)).toContain("found nothing to do")
+  expect(looks).toEqual([
+    [RESULT_SLUG, false],
+    [OTHER_SLUG, true],
+  ])
+})
+
+test("a run scoped to an item ends with one notice once the settings name no tracker", async () => {
+  await repository()
+  const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, ITEM.key)
+  expect(await ending(probe)).toBe(
+    `${NAME} ended: the settings no longer name a tracker as the source of work, so item ${ITEM.key} can be neither continued nor closed. Name the tracker in [source] again, then run /makina-implement ${ITEM.key} again.`,
+  )
+  expect(probe.outcomes).toHaveLength(1)
+  expect(probe.waits).toBe(0)
+  expect(probe.starts).toEqual([])
+  expect(probe.intakes).toEqual([])
+  expect(await watchRecord()).toBeUndefined()
 })
 
 test("a scoped run is recorded with its item while it works, so a reload resumes it scoped", async () => {

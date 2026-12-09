@@ -69,7 +69,7 @@ test(
 )
 
 test(
-  "a lost conflict worker restarts the landing on the session budget without a developer retry",
+  "a lost conflict worker restarts the landing on the session budget without a developer retry or a merge attempt",
   async () => {
     const h = await conflictingReadmeHarness(
       "conflict-lost-worker",
@@ -84,6 +84,8 @@ test(
     expect(await h.run()).toStartWith("completed:")
     const tasks = Object.values((await loadCheckpoint(h.root, PLAN_SLUG))?.tasks ?? {})
     expect(tasks.map((task) => task.transientRetries).sort()).toEqual([0, 1])
+    // One landing that conflicted and the one that landed, as without the loss.
+    expect(tasks.map((task) => task.mergeAttempts).sort()).toEqual([1, 2])
     expect(tasks.every((task) => (task.developerFailureCount ?? 0) === 0)).toBe(true)
     expect(tasks.every((task) => task.stage === "done")).toBe(true)
     expect(h.logs.some((line) => line.includes("Task checkout changed after review"))).toBe(false)

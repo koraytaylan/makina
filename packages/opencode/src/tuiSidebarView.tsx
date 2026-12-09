@@ -8,34 +8,18 @@
  * (`../runTaskView.ts`), so a task reads the same as in the second host's pane.
  */
 
-import { countOf } from "@makina/core/countText.ts"
 import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { restingRun } from "@makina/core/runPhase.ts"
-import {
-  RUN_TASK_BAR_EMPTY_CELL,
-  RUN_TASK_BAR_FILLED_CELL,
-  RUN_TASK_GROUPS,
-  RUN_TASK_TALLY_ORDER,
-  runTaskProgressText,
-  runTaskSpinnerFrame,
-  runTaskTally,
-  runTaskTallyCount,
-} from "@makina/core/runTaskView.ts"
+import { RUN_TASK_GROUPS, runTaskTally } from "@makina/core/runTaskView.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { TextAttributes } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { recentStageLines } from "./runStageNotes.ts"
-import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
-import {
-  type LiveTask,
-  progressBar,
-  type SidebarPalette,
-  spanProps,
-  taskStyles,
-} from "./taskStageDraw.ts"
+import { RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
+import type { LiveTask, SidebarPalette } from "./taskStageDraw.ts"
 import { type DetailTabs, useDetailTabs } from "./tuiDetailTabs.ts"
+import { ProgressRows, RunHeader } from "./tuiSidebarHeader.tsx"
 import {
   detailEntry,
   type LiveRecords,
@@ -44,7 +28,7 @@ import {
   taskDetailKey,
   useLivePlans,
 } from "./tuiSidebarLive.ts"
-import { PhaseBlocks, RecentBlock } from "./tuiSidebarPhase.tsx"
+import { PhaseBlocks, ReadFailures, RecentBlock } from "./tuiSidebarPhase.tsx"
 import { TaskGroup } from "./tuiSidebarTasks.tsx"
 import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 
@@ -62,12 +46,25 @@ function sidebarPalette(context: TuiContext): SidebarPalette {
   }
 }
 
-/** The text the view shows at rest or for a failed read: the error, else the rest message. */
-function restTextOf(error: string, restMessage: string | undefined): string {
+/** What the panel says until its first poll has settled, so it never denies a run it has not read. */
+const LOADING_MESSAGE = "Loading Makina runs…"
+
+/**
+ * The text the view shows when no run may be live: the error of a failed read, else the loading
+ * text before the first poll has settled, else the rest message. A view without a rest message
+ * shows nothing at rest.
+ */
+function restTextOf(error: string, loaded: boolean, restMessage: string | undefined): string {
   if (error !== "") {
     return `makina: ${error}`
   }
-  return restMessage ?? ""
+  if (restMessage === undefined) {
+    return ""
+  }
+  if (!loaded) {
+    return LOADING_MESSAGE
+  }
+  return restMessage
 }
 
 /**
@@ -78,23 +75,22 @@ function restTextOf(error: string, restMessage: string | undefined): string {
 function RunSidebarView(props: { context: TuiContext; sessionID: string; restMessage?: string }) {
   const { context } = props
   const detail = useDetailTabs()
-  const { plans, live, frame, error, reload } = useLivePlans(context, props.sessionID, detail.refs)
+  const { plans, live, frame, error, loaded, reload } = useLivePlans(
+    context,
+    props.sessionID,
+    detail.refs,
+  )
   const [measured, setMeasured] = createSignal(0)
   const width = createMemo(() => runViewContentWidth(measured()))
   const palette = sidebarPalette(context)
   const tasks = createMemo(() => liveRuns(plans(), live()))
+  const restText = () => restTextOf(error(), loaded(), props.restMessage)
   const openDetail = (entry: LiveTask) => {
     detail.open({ plan: entry.plan, task: entry.task.id })
     ignoreRejection(reload())
   }
   return (
-    <Show
-      when={
-        tasks().length > 0 ||
-        restTextOf(error(), props.restMessage) !== "" ||
-        detail.refs().length > 0
-      }
-    >
+    <Show when={liveCount(plans()) > 0 || restText() !== "" || detail.refs().length > 0}>
       <box
         flexDirection="column"
         width="100%"
@@ -109,8 +105,8 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string; restMes
           plans={plans()}
           live={live()}
           frame={frame()}
-          restText={restTextOf(error(), props.restMessage)}
-          restFailed={error() !== ""}
+          restText={restText()}
+          error={error()}
           width={width()}
           palette={palette}
           theme={context.theme}
@@ -129,7 +125,7 @@ function RunPanelBody(props: {
   live: LiveRecords
   frame: number
   restText: string
-  restFailed: boolean
+  error: string
   width: number
   palette: SidebarPalette
   theme: TuiContext["theme"]
@@ -173,7 +169,7 @@ function RunPanelBody(props: {
           live={props.live}
           frame={props.frame}
           restText={props.restText}
-          restFailed={props.restFailed}
+          error={props.error}
           width={props.width}
           palette={props.palette}
           theme={props.theme}
@@ -184,14 +180,17 @@ function RunPanelBody(props: {
   )
 }
 
-/** The run tab: the live runs' header, bar, phases and task groups, or the rest text when no task is live. */
+/**
+ * The run tab: while a run may be live, its header, what could not be read, its bar, phases and
+ * task groups; otherwise the rest text and the run that last came to rest.
+ */
 function RunOverview(props: {
   tasks: readonly LiveTask[]
   plans: readonly DashboardPlan[]
   live: LiveRecords
   frame: number
   restText: string
-  restFailed: boolean
+  error: string
   width: number
   palette: SidebarPalette
   theme: TuiContext["theme"]
@@ -205,14 +204,14 @@ function RunOverview(props: {
   })
   const recent = createMemo(() => recentStageLines([...props.live.records.values()], props.live.at))
   const restColor = () => {
-    if (props.restFailed) {
+    if (props.error !== "") {
       return theme.text.feedback.error.base
     }
     return theme.text.muted
   }
   return (
     <Show
-      when={props.tasks.length > 0}
+      when={liveCount(props.plans) > 0}
       fallback={
         <box flexDirection="column">
           <text fg={restColor()}>{props.restText}</text>
@@ -232,7 +231,15 @@ function RunOverview(props: {
         frame={props.frame}
         theme={theme}
       />
-      <ProgressRows tally={tally()} width={props.width} palette={props.palette} theme={theme} />
+      <ReadFailures
+        error={props.error}
+        recordErrors={props.live.recordErrors}
+        width={props.width}
+        theme={theme}
+      />
+      <Show when={props.tasks.length > 0}>
+        <ProgressRows tally={tally()} width={props.width} palette={props.palette} theme={theme} />
+      </Show>
       <PhaseBlocks
         phases={props.live.phases}
         width={props.width}
@@ -269,89 +276,6 @@ function liveCount(plans: readonly DashboardPlan[]): number {
 function liveState(plans: readonly DashboardPlan[]): RunStateLabel {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
   return (live.find((plan) => plan.execution === "running") ?? live[0])?.execution ?? "running"
-}
-
-/** The header: the panel's name and the run state, then the line naming the runs and plans. */
-function RunHeader(props: {
-  state: RunStateLabel
-  runs: number
-  plans: number
-  frame: number
-  theme: TuiContext["theme"]
-}) {
-  const { theme } = props
-  return (
-    <box flexDirection="column">
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          ⬢ Makina
-        </text>
-        <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          {`${runTaskSpinnerFrame(props.frame)} ${props.state}`}
-        </text>
-      </box>
-      <text fg={theme.text.muted}>
-        {`${countOf(props.runs, "run")} live; ${countOf(props.plans, "plan")}.`}
-      </text>
-    </box>
-  )
-}
-
-/** The progress bar with its counter and percentage, then the tally of every status. */
-function ProgressRows(props: {
-  tally: ReturnType<typeof runTaskTally>
-  width: number
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const { palette, theme } = props
-  const styles = taskStyles(palette)
-  const progress = () => runTaskProgressText(props.tally)
-  const barWidth = () =>
-    progressBarWidth(props.width, ` ${progress().counter} ${progress().percent}`)
-  const segments = () =>
-    progressBar(props.tally, barWidth(), palette).map((segment) => {
-      const cell = segment.empty ? RUN_TASK_BAR_EMPTY_CELL : RUN_TASK_BAR_FILLED_CELL
-      return (
-        <text
-          fg={segment.color}
-          attributes={segment.empty ? TextAttributes.DIM : TextAttributes.NONE}
-        >
-          {cell.repeat(segment.cells)}
-        </text>
-      )
-    })
-  const tallyRows = () =>
-    RUN_TASK_TALLY_ORDER.filter((status) => runTaskTallyCount(props.tally, status) > 0).map(
-      (status) => ({
-        color: styles[status].color,
-        icon: styles[status].icon,
-        label: styles[status].label,
-        count: runTaskTallyCount(props.tally, status),
-      }),
-    )
-  return (
-    <box flexDirection="column" marginTop={1}>
-      <box flexDirection="row">
-        {segments()}
-        <text
-          fg={theme.text.base}
-          attributes={TextAttributes.BOLD}
-        >{` ${progress().counter}`}</text>
-        <text fg={theme.text.muted}>{` ${progress().percent}`}</text>
-      </box>
-      <box flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <For each={tallyRows()}>
-          {(row) => (
-            <text fg={row.color}>
-              {`${row.icon} ${row.count} `}
-              <span {...spanProps(theme.text.muted)}>{row.label}</span>
-            </text>
-          )}
-        </For>
-      </box>
-    </box>
-  )
 }
 
 export { RunSidebarView }

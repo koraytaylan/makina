@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
-import { intakeStatus, itemReference } from "../src/intakeStatus.ts"
+import { intakeStatus, planItem } from "../src/intakeStatus.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
 import type { WorkSource } from "../src/workSource.ts"
@@ -16,6 +16,8 @@ import { board, publishPlan } from "./statusHarness.ts"
 registerPlanningBranchFixtures()
 
 const GITHUB = { repository: "acme/widgets", token: TOKEN }
+/** The path of the fake GitHub's issues, as a refused request names it. */
+const ISSUES = `/repos/${GITHUB.repository}/issues`
 const PLAN = "0001-add"
 const COMPLETED = "---\nstatus: completed\n---\n"
 const COMPLETE_ROW = `| 0001 | Add | ${ROLLUP_COMPLETE} | 1/1 | ok | [status](${PLAN}/STATUS.md) |`
@@ -75,7 +77,7 @@ test("a plan complete in only one record keeps the item in progress and the queu
   })
 })
 
-test("a close the tracker refused leaves the item approved, is noticed once and is retried", async () => {
+test("a close the tracker refused leaves the item approved, says each refusal once and is retried without the comment it refused", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const harness = await intakeHarness(github, { source: intakeSource(github, "wrong-token") })
@@ -85,7 +87,12 @@ test("a close the tracker refused leaves the item approved, is noticed once and 
     const failed = await intakeStep(harness.inputs)
     expect(failed).toMatchObject({ kind: "in-progress", cause: expect.stringContaining("401") })
     expect(await intakeStep(harness.inputs)).toEqual(failed)
-    expect(harness.notices.filter((notice) => notice.includes("closing"))).toHaveLength(1)
+    expect(await intakeStep(harness.inputs)).toEqual(failed)
+    const closing = `Intake: closing GitHub item ${issue} "Add math" failed: could not`
+    expect(harness.notices).toEqual([
+      `${closing} post that its plans are complete: GitHub refused POST ${ISSUES}/${issue}/comments with 401: Requires authentication`,
+      `${closing} mark it done: GitHub refused PATCH ${ISSUES}/${issue} with 401: Requires authentication`,
+    ])
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
       state: "approved",
     })
@@ -93,6 +100,7 @@ test("a close the tracker refused leaves the item approved, is noticed once and 
     const retried = await intakeStep({ ...harness.inputs, source: intakeSource(github) })
     expect(retried.kind).toBe("closed")
     expect(github.issue(issue).state).toBe("closed")
+    expect(github.comments(issue)).toEqual([])
     expect(harness.notices.some((notice) => notice.includes(TOKEN))).toBe(false)
   })
 })
@@ -163,8 +171,7 @@ test("a sub-issue the tracker refuses to close leaves the item open and uncommen
     })
     expect(requestsOf(github)).toEqual([])
     expect(harness.notices).toEqual([
-      `Intake: could not close its sub-item ${sub} on GitHub item ${issue} "Add math": the tracker keeps this one open`,
-      `Intake: closing GitHub item ${issue} "Add math" failed: the tracker keeps this one open`,
+      `Intake: closing GitHub item ${issue} "Add math" failed: could not close its sub-item ${sub}: the tracker keeps this one open`,
     ])
     expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
       state: "approved",
@@ -172,6 +179,41 @@ test("a sub-issue the tracker refuses to close leaves the item open and uncommen
     expect((await intakeStep({ ...harness.inputs, source: real })).kind).toBe("closed")
     expect([sub, issue].map((number) => github.issue(number).state)).toEqual(["closed", "closed"])
     expect(github.comments(issue).at(-1)?.body).toContain("Its 1 sub-item was closed with it.")
+  })
+})
+
+test("a close whose mark the tracker refuses posts the completion comment once and says its cause once", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const real = intakeSource(github)
+    const refusing: WorkSource = {
+      ...real,
+      mark: () => Promise.reject(new Error("the workflow offers no such transition")),
+    }
+    const harness = await intakeHarness(github, { source: refusing })
+    await saveIntakeRecord(harness.root, approvedRecord(issue))
+    await publishPlan(harness.root, PLAN, COMPLETED)
+    await board(harness.root, COMPLETE_ROW)
+    const failed = await intakeStep(harness.inputs)
+    expect(failed).toMatchObject({
+      kind: "in-progress",
+      cause: "the workflow offers no such transition",
+    })
+    expect(await intakeStep(harness.inputs)).toEqual(failed)
+    expect(await intakeStep(harness.inputs)).toEqual(failed)
+    expect(github.comments(issue).map((comment) => comment.body)).toEqual([
+      `Every plan of this item is complete: ${PLAN}.`,
+    ])
+    expect(harness.notices).toEqual([
+      `Intake: closing GitHub item ${issue} "Add math" failed: could not mark it done: the workflow offers no such transition`,
+    ])
+    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      state: "approved",
+      completionPosted: true,
+    })
+    expect((await intakeStep({ ...harness.inputs, source: real })).kind).toBe("closed")
+    expect(github.comments(issue)).toHaveLength(1)
+    expect(github.issue(issue).state).toBe("closed")
   })
 })
 
@@ -192,10 +234,13 @@ test("the status lists every taken item, and a plan names the item it came from"
         plans: [PLAN],
       },
     ])
-    expect(await itemReference(root, inputs.config, inputs.source, PLAN)).toBe(
-      `Closes acme/widgets#${issue}`,
-    )
-    expect(await itemReference(root, inputs.config, inputs.source, "0002-other")).toBeUndefined()
+    expect(await planItem(root, inputs.config, PLAN)).toEqual({
+      source: "github",
+      key: String(issue),
+      url: approvedRecord(issue).url,
+      title: "Add math",
+    })
+    expect(await planItem(root, inputs.config, "0002-other")).toBeUndefined()
     expect(github.requests).toEqual([])
   })
 })
@@ -206,8 +251,8 @@ test("without a tracker source the views list nothing and name no item", async (
     const harness = await intakeHarness(github)
     await saveIntakeRecord(harness.root, approvedRecord(issue))
     const config = parsedLines('base_branch = "main"')
-    const { root, inputs } = harness
+    const { root } = harness
     expect(await intakeStatus(root, config)).toEqual([])
-    expect(await itemReference(root, config, inputs.source, PLAN)).toBeUndefined()
+    expect(await planItem(root, config, PLAN)).toBeUndefined()
   })
 })

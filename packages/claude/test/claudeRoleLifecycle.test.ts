@@ -8,7 +8,6 @@ import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { setsidWords } from "@makina/core/test/newSession.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
-import type { Subprocess } from "bun"
 import { reapOrphanRoles } from "../src/lifecycle.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/roleProcessAdmission.ts"
 import { processIdentity } from "../src/roleProcessIdentity.ts"
@@ -205,29 +204,27 @@ test("a record whose pid now belongs to another process is removed without signa
   expect(process.exitCode).toBeUndefined()
 })
 
-/**
- * Whether `pid` leads its own process group. `setsid` makes the child its group leader only after it
- * has exec'd, so a record written earlier would name a group that does not exist yet.
- */
-async function leadsOwnGroup(pid: number): Promise<boolean> {
-  return (await processGroupOf(pid)) === pid
-}
+/** What the role's shell says once it has started its child. */
+const GROUP_STARTED = "started"
 
 test(
   "a live role group whose record matches is killed and its record removed",
   async () => {
     const root = await scratchRoot()
-    const child: Subprocess = Bun.spawn(
-      [...setsidWords(), "sh", "-c", `sleep 30; : ${SESSION_ID}`],
-      {
-        stdout: "ignore",
-        stderr: "ignore",
-      },
+    // The shell then reads a line that never comes, so only a signal ends it. A group's members are signalled
+    // one after another, and a shell that waited for its child would end by itself where the child ended first.
+    const child = Bun.spawn(
+      [...setsidWords(), "sh", "-c", `sleep 30 & echo ${GROUP_STARTED}; read _; : ${SESSION_ID}`],
+      { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
     )
     try {
       const { pid } = child
-      const started = await pollUntil(() => leadsOwnGroup(pid), POLL)
-      expect(started).toBe(true)
+      // The shell speaks once it leads its group, runs under the command line that names the session and
+      // has started its child. A record written earlier names a process that still replaces its program,
+      // whose command line cannot be read, and a signal sent then can miss the child being started.
+      const said = await within(child.stdout.getReader().read(), LABEL)
+      expect(new TextDecoder().decode(said.value)).toBe(`${GROUP_STARTED}\n`)
+      expect(await processGroupOf(pid)).toBe(pid)
       const identity = await within(processIdentity(pid), LABEL)
       expect(identity?.startTime).toBeDefined()
       const path = await writePidRecord(
@@ -237,7 +234,7 @@ test(
       )
       await within(reapOrphanRoles(root), LABEL, REAP_TEST_TIMEOUT_MS)
       expect(existsSync(path)).toBe(false)
-      await within(child.exited, LABEL, REAP_TEST_TIMEOUT_MS)
+      await within(child.exited, LABEL)
       expect(child.signalCode).toBe("SIGKILL")
     } finally {
       child.kill()

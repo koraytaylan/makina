@@ -15,6 +15,8 @@ interface ChangeRequest {
   readonly state: RequestState
   /** The commit at the tip of the request's head branch, as the forge has it. */
   readonly head: string
+  /** The branch the request merges into, as the forge has it now: a person may change it. */
+  readonly target: string
   /** The commit the merge put on the base branch, once merged and when the forge names it. */
   readonly merged?: string
   /** Set when the forge reports that the request cannot merge into its base as it stands. */
@@ -52,7 +54,10 @@ interface ReviewFeedback {
   readonly changesRequested: boolean
   /** Every trusted note after the cursor, oldest first. */
   readonly notes: readonly ReviewNote[]
-  /** The cursor that leaves out everything read here, or the one given when nothing was read. */
+  /**
+   * The cursor that leaves out everything judged here: all that was read, or only what came before
+   * the first feedback by a person the read could not ask about. The one given when nothing was.
+   */
   readonly cursor: string | undefined
 }
 

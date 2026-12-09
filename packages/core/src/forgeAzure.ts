@@ -15,7 +15,7 @@ import { azureFeedback, postedCommentId, trustedReviewers } from "./azureFeedbac
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import type { ChangeRequest, Forge, RequestDraft, RequestState } from "./forge.ts"
-import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -26,8 +26,6 @@ const CONFLICT_STATUS = 409
 const MAX_TITLE_CHARACTERS = 400
 /** Azure DevOps' limit on a pull request's description, in characters. */
 const MAX_DESCRIPTION_CHARACTERS = 4000
-/** The prefix of a branch's full ref name, which is how Azure DevOps names a pull request's branches. */
-const BRANCH_REF_PREFIX = "refs/heads/"
 /** The `mergeStatus` Azure DevOps reports when the source and target branches conflict. */
 const CONFLICTS_MERGE_STATUS = "conflicts"
 /** The query parameters of the pull request listing. */
@@ -51,6 +49,7 @@ interface DescribedRequest {
   readonly url: string
   readonly state: RequestState
   readonly head: string | undefined
+  readonly target: string
   readonly merged: string | undefined
   readonly conflicted: boolean
   /** The source branch's full ref name, or undefined when the reply names none. */
@@ -70,6 +69,18 @@ function optionalCommit(value: unknown, subject: string, field: string): string 
     throw replyFailure(subject, `with a ${field} that is not a commit id`)
   }
   return commit
+}
+
+/** The branch a pull request reply names as its target, or the failure of a reply that names none. */
+function targetBranch(value: unknown, subject: string): string {
+  if (
+    typeof value === "string" &&
+    value.startsWith(BRANCH_REF_PREFIX) &&
+    value.length > BRANCH_REF_PREFIX.length
+  ) {
+    return value.slice(BRANCH_REF_PREFIX.length)
+  }
+  throw replyFailure(subject, "without a target branch (targetRefName)")
 }
 
 /** Whether Azure DevOps positively reports that the pull request conflicts with its target branch. */
@@ -110,6 +121,7 @@ function describeRequest(
     url: `${repositoryAddress(connection)}/pullrequest/${number}`,
     state,
     head: optionalCommit(value.lastMergeSourceCommit, subject, "source commit"),
+    target: targetBranch(value.targetRefName, subject),
     merged: optionalCommit(value.lastMergeCommit, subject, "merge commit"),
     conflicted: reportsConflict(value, subject),
     sourceRef,
@@ -144,15 +156,15 @@ async function completed(
   described: DescribedRequest,
   subject: string,
 ): Promise<ChangeRequest> {
-  const { number, url, state } = described
+  const { number, url, state, target } = described
   const head = described.head ?? (await branchTip(call, described.sourceRef, subject))
   if (state === "merged") {
-    return { number, url, state, head, merged: described.merged ?? head }
+    return { number, url, state, head, target, merged: described.merged ?? head }
   }
   if (state === "open" && described.conflicted) {
-    return { number, url, state, head, conflicted: true }
+    return { number, url, state, head, target, conflicted: true }
   }
-  return { number, url, state, head }
+  return { number, url, state, head, target }
 }
 
 /** Whether a listed pull request's source branch lives in a fork rather than the repository itself. */

@@ -8,12 +8,14 @@ import { compareCodeUnits } from "./compare.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
+import { closeSeen, leftForPerson } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
+import { forEachSequentially } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { planSelected } from "./sourceFilter.ts"
 import type { PlanFilter } from "./types.ts"
@@ -59,26 +61,99 @@ interface ModeRun {
  */
 const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
 
+/** A plan a mode does not run, and why, in words that say what a person can do. */
+interface LeftPlan {
+  readonly slug: string
+  readonly reason: string
+}
+
+/** The plans the dashboard would offer among those `filter` selects, in plan-number order. */
+async function offeredPlans(
+  root: string,
+  filter: PlanFilter | undefined,
+): Promise<DashboardPlan[]> {
+  const plans = await loadDashboardPlans(root)
+  return plans
+    .filter(offeredForImplementation)
+    .filter((plan) => planSelected(filter, plan))
+    .sort((left, right) => compareCodeUnits(left.slug, right.slug))
+}
+
+/**
+ * Why a mode leaves the saved run of `plan` to a person, or undefined when it resumes it. A run
+ * whose delivery record says its request's close was seen is delivered as a second request by a
+ * resume, which only a person who names the plan asks for: the mode decides from the record alone,
+ * here and again in its own start, which reads the record fresh ({@link planStart}). A record that
+ * does not say so is resumed: the start's own look at the request, and the delivery after it, stop
+ * on a close nobody was told of before anything is pushed or opened, and record it. A run that
+ * keeps a feedback round is resumed too, since its resume answers the request it has.
+ */
+function leftReason(plan: DashboardPlan): string | undefined {
+  const delivery = plan.checkpoint?.delivery
+  if (!closeSeen(delivery)) {
+    return undefined
+  }
+  return leftForPerson(plan.slug, delivery)
+}
+
 /**
  * The plans a mode runs, in the order it runs them: the plans whose run stopped, failed or was
  * interrupted first, then the plans with no run of their own, each group in plan-number order. A
  * plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a
  * live or stopping run, an unverified lock, a plan behind its dependencies and a plan whose own
- * record states it completed. With `filter`, only the plans it selects are run.
+ * record states it completed. Nor is a plan left for a person ({@link plansLeftForPerson}). With
+ * `filter`, only the plans it selects are run.
  */
 async function autoImplementTargets(root: string, filter?: PlanFilter): Promise<AutoTarget[]> {
-  const plans = await loadDashboardPlans(root)
-  const offered = plans
-    .filter(offeredForImplementation)
-    .filter((plan) => planSelected(filter, plan))
-  const bySlug = (left: DashboardPlan, right: DashboardPlan): number =>
-    compareCodeUnits(left.slug, right.slug)
-  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
-  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
+  const offered = (await offeredPlans(root, filter)).filter(
+    (plan) => leftReason(plan) === undefined,
+  )
+  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution))
+  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution))
   return [...resumed, ...fresh].map((plan) => ({
     slug: plan.slug,
     resumed: RESUMED_EXECUTIONS.has(plan.execution),
   }))
+}
+
+/**
+ * The plans a mode would run but leaves for a person, each with why, in plan-number order: a
+ * delivered plan whose request was closed without a merge, once that close was told. With `filter`
+ * and `only`, among the plans they select, as for {@link nextTarget}.
+ */
+async function plansLeftForPerson(
+  root: string,
+  filter?: PlanFilter,
+  only?: ReadonlySet<string>,
+): Promise<LeftPlan[]> {
+  const offered = await offeredPlans(root, filter)
+  return offered.flatMap((plan) => {
+    const reason = leftReason(plan)
+    if (reason === undefined || (only !== undefined && !only.has(plan.slug))) {
+      return []
+    }
+    return [{ slug: plan.slug, reason }]
+  })
+}
+
+/**
+ * Tell, through `tell`, why each plan a mode would run is left for a person
+ * ({@link plansLeftForPerson}), once per plan: `told` holds the plans already named.
+ */
+async function tellLeftPlans(
+  root: string,
+  filter: PlanFilter | undefined,
+  told: Set<string>,
+  tell: (reason: string) => Promise<unknown>,
+): Promise<void> {
+  const left = await plansLeftForPerson(root, filter)
+  await forEachSequentially(
+    left.filter((plan) => !told.has(plan.slug)),
+    async (plan) => {
+      told.add(plan.slug)
+      await tell(plan.reason)
+    },
+  )
 }
 
 /**
@@ -114,9 +189,11 @@ async function plansLeftOut(root: string, filter: PlanFilter | undefined): Promi
 }
 
 /**
- * The start of a plan in `input`'s checkout for its conversation: the plan is loaded and checked,
- * then started as `/makina-implement <plan>` starts it. `auto` marks a run auto mode starts, so a
- * plugin reload's resume marker carries auto mode on.
+ * The start of a plan in `input`'s checkout for its conversation, by a mode: the plan is loaded and
+ * checked, then started as `/makina-implement <plan>` starts it, except that a run whose record
+ * says its request's close was seen is left for a person, also when the record said so only after
+ * the mode chose the plan. `auto` marks a run auto mode starts, so a plugin reload's resume marker
+ * carries auto mode on.
  */
 function planStart(
   dependencies: ImplementDependencies,
@@ -140,7 +217,7 @@ function planStart(
       dependencies,
       deps,
       { [SESSION_ID_FIELD]: input.sessionId, signal },
-      { auto, withoutRound },
+      { auto, withoutRound, byMode: true },
     )
   }
 }
@@ -251,8 +328,10 @@ export {
   nextTarget,
   personStop,
   planStart,
+  plansLeftForPerson,
   plansLeftOut,
   runModeTarget,
   settleStopping,
   targetNotice,
+  tellLeftPlans,
 }

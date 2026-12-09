@@ -64,6 +64,24 @@ test("enqueue: a ui.refresh still unacked coalesces into its id, and a refresh a
   expect(after).toMatchObject({ status: "queued" })
 })
 
+test("enqueue: a ui.refresh that coalesces into one already pushed is pushed once more when that one is acked", () => {
+  const queue = openProducer()
+  const { pushed, subscriber } = recordingSubscriber()
+  queue.subscribe(subscriber)
+  const firstId = acceptedId(queue.enqueue({ kind: "ui.refresh" }))
+  const burst = [queue.enqueue({ kind: "ui.refresh" }), queue.enqueue({ kind: "ui.refresh" })]
+  for (const result of burst) {
+    expect(result).toMatchObject({ id: firstId, status: "coalesced" })
+  }
+  expect(pushed.map(({ id }) => id)).toEqual([firstId])
+  queue.reply({ id: firstId, payload: null })
+  expect(pushed).toHaveLength(2)
+  expect(pushed[1]).toMatchObject({ payload: { kind: "ui.refresh" } })
+  expect(pushed[1]?.id).not.toBe(firstId)
+  queue.reply({ id: pushed[1]?.id ?? "", payload: null })
+  expect({ pushed: pushed.length, queued: queuedCount() }).toEqual({ pushed: 2, queued: 0 })
+})
+
 test("enqueue: other kinds never coalesce, and each queued request gets its own valid id", () => {
   const queue = openProducer()
   const ids = [

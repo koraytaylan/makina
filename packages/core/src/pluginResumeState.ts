@@ -6,11 +6,13 @@ import {
   UNLOAD_REASON,
   writeAutoResumeMarker,
 } from "./backgroundRun.ts"
-import { INVALID_CHECKPOINT_REFUSAL, loadCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { asRefusal, isRefusal } from "./errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal } from "./errorMessage.ts"
 import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryStop.ts"
+import { InvalidCheckpointError } from "./invalidCheckpointError.ts"
 import type { ResumableCheckpoint } from "./pluginContract.ts"
+import { someWrappedError } from "./selfRepair.ts"
 
 /** Leading word of a failed run's report. */
 const FAILED_REPORT_PREFIX = "failed: "
@@ -33,21 +35,31 @@ function resumeFailureCause(message: string): string {
   return `${FAILED_REPORT_PREFIX}${message}`
 }
 
-/**
- * Keep a refused resume's marker for the next makina load, spending one reload
- * attempt, so a corrected plan or configuration resumes without manual action
- * while MAX_AUTO_RESUME_ATTEMPTS still bounds the retries.
- */
-function isRetainableRefusal(message: string): boolean {
-  return isRefusal(message) && !message.startsWith(INVALID_CHECKPOINT_REFUSAL)
+/** Whether `error` is a saved checkpoint found invalid on disk, thrown as it is or carried as a `cause`. */
+function isInvalidCheckpoint(error: unknown): boolean {
+  return someWrappedError(error, (inner) => inner instanceof InvalidCheckpointError)
 }
 
+/**
+ * Whether a resume's thrown failure keeps its marker for a later load: a refusal, except an
+ * invalid checkpoint ({@link isInvalidCheckpoint}), which no later load repairs.
+ */
+function isRetainableRefusal(error: unknown): boolean {
+  return isRefusal(errorMessage(error)) && !isInvalidCheckpoint(error)
+}
+
+/**
+ * Keep a refused resume's marker for the next makina load, spending one reload
+ * attempt and keeping its reason, so a corrected plan or configuration resumes
+ * the run, or the repair of its failure, without manual action while
+ * MAX_AUTO_RESUME_ATTEMPTS still bounds the retries.
+ */
 function retainRefusedMarker(root: string, slug: string): void {
   const prior = readAutoResumeMarker(root, slug)
   writeAutoResumeMarker(root, slug, {
     at: Date.now(),
     attempts: (prior?.attempts ?? 0) + 1,
-    reason: UNLOAD_REASON,
+    reason: prior?.reason ?? UNLOAD_REASON,
     ...autoModeField(prior?.auto),
   })
 }
@@ -111,6 +123,7 @@ function isUnloadStopCause(stopReason: string | undefined): boolean {
 
 export {
   failedRunReport,
+  isInvalidCheckpoint,
   isRetainableRefusal,
   resumableCheckpoint,
   resumeFailureCause,

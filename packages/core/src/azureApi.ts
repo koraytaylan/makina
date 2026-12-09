@@ -4,7 +4,11 @@
  * item id.
  */
 import { asRefusal } from "./errorMessage.ts"
-import { AUTHORIZATION_HEADER, USER_AGENT_HEADER } from "./externalKeys.ts"
+import {
+  AUTHORIZATION_HEADER,
+  USER_AGENT_HEADER,
+  X_TFS_FEDAUTHREDIRECT_HEADER,
+} from "./externalKeys.ts"
 import {
   type HttpLimits,
   MAX_SERVICE_PAGES,
@@ -12,7 +16,6 @@ import {
   servicePages,
   serviceRequest,
 } from "./httpClient.ts"
-import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { basicAuthorization } from "./serviceToken.ts"
 
@@ -56,10 +59,13 @@ const PAGE_SIZE = 100
 /** The query parameters a listing pages by. */
 const TOP_PARAMETER = "$top"
 const SKIP_PARAMETER = "$skip"
+/**
+ * The `X-TFS-FedAuthRedirect` value that has dev.azure.com answer a refused token with its 401 rather
+ * than a 302 to its sign-in page, which the client refuses as a redirect; a server ignores it.
+ */
+const SUPPRESS_SIGN_IN = "Suppress"
 /** The media type of a JSON Patch document, which a work item update is sent as. */
 const JSON_PATCH_MEDIA_TYPE = "application/json-patch+json"
-/** What replaces the token in a failure's message. */
-const REDACTED = "[redacted]"
 /** Trailing slashes of a collection address. */
 const TRAILING_SLASHES = /\/+$/u
 /** A work item id as a work item key holds it: digits only, no leading zero, within a safe integer. */
@@ -129,50 +135,23 @@ function azureRequest(
   const headers = {
     [AUTHORIZATION_HEADER]: basicAuthorization("", call.connection.token),
     [USER_AGENT_HEADER]: USER_AGENT,
+    [X_TFS_FEDAUTHREDIRECT_HEADER]: SUPPRESS_SIGN_IN,
   }
   return { service: AZURE_SERVICE, method, url, headers, ...payload, signal: call.signal }
 }
 
-/**
- * The result of `run`, with the token removed from a failure's message. The client removes every header
- * value from the service's own words, but the header holds the token only encoded, so a service that
- * quotes the token as it was given would not be caught there.
- */
-async function withoutToken<T>(call: AzureCall, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run()
-  } catch (error) {
-    throw redactedFailure(error, call.connection.token)
-  }
-}
-
-/** `error` itself, or a copy of it without `token` in its message when it is a service failure that quotes it. */
-function redactedFailure(error: unknown, token: string): unknown {
-  if (!(error instanceof HttpRequestError && token !== "" && error.message.includes(token))) {
-    return error
-  }
-  const message = error.message.split(token).join(REDACTED)
-  return new HttpRequestError(error.service, error.kind, message, error.status)
-}
-
 /** The JSON body of `GET url`. */
-function azureGet(call: AzureCall, url: string): Promise<unknown> {
-  return withoutToken(
-    call,
-    async () => (await serviceRequest(azureRequest(call, "GET", url), call.limits)).body,
-  )
+async function azureGet(call: AzureCall, url: string): Promise<unknown> {
+  return (await serviceRequest(azureRequest(call, "GET", url), call.limits)).body
 }
 
 /** The JSON body of `POST url` with `body`. */
-function azurePost(call: AzureCall, url: string, body: unknown): Promise<unknown> {
-  return withoutToken(
-    call,
-    async () => (await serviceRequest(azureRequest(call, "POST", url, { body }), call.limits)).body,
-  )
+async function azurePost(call: AzureCall, url: string, body: unknown): Promise<unknown> {
+  return (await serviceRequest(azureRequest(call, "POST", url, { body }), call.limits)).body
 }
 
 /** The JSON body of `PATCH url` with the JSON Patch document `operations`. */
-function azurePatch(
+async function azurePatch(
   call: AzureCall,
   url: string,
   operations: readonly unknown[],
@@ -181,7 +160,7 @@ function azurePatch(
     body: operations,
     contentType: JSON_PATCH_MEDIA_TYPE,
   })
-  return withoutToken(call, async () => (await serviceRequest(request, call.limits)).body)
+  return (await serviceRequest(request, call.limits)).body
 }
 
 /** The failure of a reply about `subject` that lacks what `missing` names. */
@@ -210,20 +189,18 @@ async function azureList(
   const first = new URL(url)
   first.searchParams.set(TOP_PARAMETER, String(PAGE_SIZE))
   first.searchParams.set(SKIP_PARAMETER, "0")
-  const { pages, truncated } = await withoutToken(call, () =>
-    servicePages(
-      azureRequest(call, "GET", first.href),
-      (reply, request) => {
-        if (pageEntries(reply.body, listing).length < PAGE_SIZE) {
-          return
-        }
-        const next = new URL(request.url)
-        const skipped = Number(next.searchParams.get(SKIP_PARAMETER)) + PAGE_SIZE
-        next.searchParams.set(SKIP_PARAMETER, String(skipped))
-        return { ...request, url: next.href }
-      },
-      call.limits,
-    ),
+  const { pages, truncated } = await servicePages(
+    azureRequest(call, "GET", first.href),
+    (reply, request) => {
+      if (pageEntries(reply.body, listing).length < PAGE_SIZE) {
+        return
+      }
+      const next = new URL(request.url)
+      const skipped = Number(next.searchParams.get(SKIP_PARAMETER)) + PAGE_SIZE
+      next.searchParams.set(SKIP_PARAMETER, String(skipped))
+      return { ...request, url: next.href }
+    },
+    call.limits,
   )
   if (truncated) {
     throw new Error(`${AZURE_SERVICE} listed ${listing} on more than ${MAX_SERVICE_PAGES} pages`)

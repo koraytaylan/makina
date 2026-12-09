@@ -50,18 +50,29 @@ const PLAIN_FAILURE_CAUSES: ReadonlyMap<string, string> = new Map([
 /** The cause for a failure whose code and refusal words do not say what went wrong. */
 const UNEXPECTED_FAILURE_CAUSE = "an unexpected error occurred"
 
+/** How many `cause` links of a failure are followed for an errno code, which also ends a cyclic chain. */
+const CAUSE_CHAIN_STEPS = 4
+
+/** The first string errno code on `error` or, within {@link CAUSE_CHAIN_STEPS} links, on its causes. */
+const chainedCode = (error: unknown, steps = CAUSE_CHAIN_STEPS): string | undefined => {
+  const failure = error as NodeJS.ErrnoException | null | undefined
+  if (typeof failure?.code === "string") {
+    return failure.code
+  }
+  if (steps === 0) {
+    return undefined
+  }
+  return chainedCode(failure?.cause, steps - 1)
+}
+
 /**
  * A failure's cause in plain words for a person to read in a stop or lock line: the words for its
- * errno code, or a generic cause. The raw message is never returned, because it can carry a random
+ * errno code, taken from the failure itself or else from its cause chain (a read failure wrapped with
+ * its path), or a generic cause. The raw message is never returned, because it can carry a random
  * identifier, a state path or a parser's text.
  */
-const plainFailureCause = (error: unknown): string => {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
-  if (typeof code !== "string") {
-    return UNEXPECTED_FAILURE_CAUSE
-  }
-  return PLAIN_FAILURE_CAUSES.get(code) ?? UNEXPECTED_FAILURE_CAUSE
-}
+const plainFailureCause = (error: unknown): string =>
+  PLAIN_FAILURE_CAUSES.get(chainedCode(error) ?? "") ?? UNEXPECTED_FAILURE_CAUSE
 
 /**
  * A failure's cause in plain words for a person: a host refusal's own reason (its `refused:` word
@@ -99,6 +110,7 @@ const shownCause = (error: unknown, secrets: readonly string[] = []): string => 
 
 export {
   asRefusal,
+  CAUSE_CHAIN_STEPS,
   errorCode,
   errorMessage,
   isRefusal,

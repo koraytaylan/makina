@@ -100,6 +100,56 @@ test("spawns a child session with the parsed model ref", async () => {
   await expect(access(variables.TMPDIR)).rejects.toThrow()
 })
 
+/** A host that records each session it is asked to create and places it where it is moved. */
+function recordingHost(created: string[]): SessionApi {
+  let directory = "/parent"
+  return {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    create: () => {
+      created.push("child-1")
+      return Promise.resolve({ id: "child-1" })
+    },
+    move: (input: { directory: string }) => {
+      ;({ directory } = input)
+      return Promise.resolve(undefined)
+    },
+    wait: () => Promise.resolve(undefined),
+    get: () => Promise.resolve({ directory }),
+    interrupt: () => Promise.resolve(undefined),
+    environment: () => Promise.resolve(),
+  } as unknown as SessionApi
+}
+
+const SIGNALLED_SPAWN = {
+  [PARENT_ID_KEY]: "s1",
+  title: "dev",
+  directory: "/wt",
+  permissions: [],
+  model: "test/m#high",
+}
+
+test("a spawn whose signal is already aborted rejects with its reason and creates no session", async () => {
+  const created: string[] = []
+  const reason = new Error("batch aborted")
+  await expect(
+    spawnSession(recordingHost(created), {
+      ...SIGNALLED_SPAWN,
+      signal: AbortSignal.abort(reason),
+    }),
+  ).rejects.toBe(reason)
+  expect(created).toEqual([])
+})
+
+test("a spawn whose signal is not aborted creates its session", async () => {
+  const created: string[] = []
+  const id = await spawnSession(recordingHost(created), {
+    ...SIGNALLED_SPAWN,
+    signal: new AbortController().signal,
+  })
+  expect(id).toBe("child-1")
+  expect(created).toEqual(["child-1"])
+})
+
 test("a deleted parent session yields a durable parentless replacement child", async () => {
   const created: Record<string, unknown>[] = []
   let directory = ""

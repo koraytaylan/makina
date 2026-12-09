@@ -11,7 +11,7 @@ import { confinesToCheckout } from "@makina/core/roleCheckoutOnly.ts"
 import { assignEnv, captureEnv } from "@makina/core/test/env.ts"
 import { removeFixtures } from "@makina/core/test/execution.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
+import { pollUntil, STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import { neutralView } from "./neutralSession.ts"
 import { BLOCKED_PACKET_REPLY, PlanningApi } from "./planningApi.ts"
@@ -136,28 +136,62 @@ test(
 test(
   "a failed packet author aborts the batch before its architect queues behind another role's session",
   async () => {
-    const root = await fixture()
+    const root = await fixture(2)
     const { planner, api } = plannerFor(root)
     api.controls.add("blockedPacket")
-    let firstPacket = ""
-    let queuedPacket = ""
-    // Concurrency one: whichever plan's packet author starts second was queued while the
-    // first ran, so it takes the slot the failed first author frees and stands in for a
-    // whole queued role session, which the batch abort must interrupt rather than outlast.
+    const started: string[] = []
+    // Both plans' packet authors hold a slot at once: the first to start fails only once the
+    // other is working, so the failure always finds a running role, which the batch abort must
+    // interrupt rather than outlast.
     api.packetStarted = async (sessionId) => {
-      if (!firstPacket) {
-        firstPacket = sessionId
+      started.push(sessionId)
+      if (started.length === 1) {
+        await waitFor(() => started.length === 2)
         return
       }
-      queuedPacket = sessionId
       await waitFor(() => api.interrupted.includes(sessionId), QUEUED_ROLE_WAIT_ATTEMPTS)
-      throw new Error("queued packet author interrupted")
+      throw new Error("running packet author interrupted")
     }
     await expect(author(planner)).rejects.toThrow(
       `/tasks/0101-addition.md: ${BLOCKED_PACKET_REPLY}`,
     )
-    expect(queuedPacket).not.toBe("")
-    expect(api.interrupted).toContain(queuedPacket)
+    expect(started).toHaveLength(2)
+    expect(api.interrupted).toContain(started[1])
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a batch abort that reaches a queued packet author before its session exists creates no session for it",
+  async () => {
+    const root = await fixture()
+    const { planner, api } = plannerFor(root)
+    api.controls.add("blockedPacket")
+    const architectInterrupted = (): boolean =>
+      api.interrupted.some((id) => api.sessions.get(id)?.title.startsWith("Architect: 000"))
+    const hasPacketAuthor = (): boolean =>
+      [...api.sessions.values()].some((session) =>
+        session.title.startsWith("Reviewer packet author:"),
+      )
+    // Concurrency one: the plan whose packet author starts second was queued behind the first and
+    // is granted the slot the failed first author frees. Its spawn reads its architect just before
+    // the host would create its session; that read is held until the abort has reached the
+    // architects, so the abort always arrives while that spawn is still under way.
+    api.sessionLookedUp = async (sessionId) => {
+      if (hasPacketAuthor() && api.sessions.get(sessionId)?.title.startsWith("Architect: 000")) {
+        await waitFor(architectInterrupted, QUEUED_ROLE_WAIT_ATTEMPTS)
+      }
+    }
+    await expect(author(planner)).rejects.toThrow(
+      `/tasks/0101-addition.md: ${BLOCKED_PACKET_REPLY}`,
+    )
+    await waitFor(() => api.packetOutcomes.length === 2)
+    expect(api.packetOutcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"])
+    const packetAuthors = [...api.sessions.values()].filter((session) =>
+      session.title.startsWith("Reviewer packet author:"),
+    )
+    expect(packetAuthors).toHaveLength(1)
+    expect(api.prompts.filter((text) => text.includes("ONLY docs/plans/"))).toHaveLength(1)
   },
   TEST_TIMEOUT_MS,
 )
@@ -210,7 +244,7 @@ test(
       { action: "discover", objective: "math" },
       controller.signal,
     )
-    await started.promise
+    await within(started.promise, "the discovery's start", STEP_WAIT_MS)
     expect(() => planner.begin("main")).toThrow("already active")
     const other = plannerFor(root)
     await expect(

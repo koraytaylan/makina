@@ -38,7 +38,10 @@ type PlanProofs = Pick<Plan, "checks" | "preflightChecks" | "setupChecks" | "exe
 /** Parsed plan-level metadata plus diagnostics; fallback values do not imply validity. */
 interface PlanDocument {
   status: PlanStatus
+  /** The `depends_on` entries that are plan slugs; {@link PlanDocument.dependencyIssues} says why any other is not. */
   dependsOn: string[]
+  /** The refusals of `depends_on`, also listed in `issues`, so a reader can hold the plan back on them. */
+  dependencyIssues: string[]
   issues: string[]
   /** Spread into the Plan whole, so a new proof field needs no second copy step. */
   proofs: PlanProofs
@@ -46,16 +49,18 @@ interface PlanDocument {
 }
 
 function emptyPlanDocument(issues: string[] = []): PlanDocument {
-  return { status: "todo", dependsOn: [], issues, proofs: {} }
+  return { status: "todo", dependsOn: [], dependencyIssues: [], issues, proofs: {} }
+}
+
+/** Whether a `depends_on` entry names a plan directory. */
+function isPlanSlug(dep: unknown): dep is string {
+  return typeof dep === "string" && planDirectoryPattern.test(dep)
 }
 
 /** The refusals of a plan's `depends_on`: a list of plan slugs, each named once. Both checks report independently. */
 function dependsOnIssues(dependsOn: unknown): string[] {
   const issues: string[] = []
-  if (
-    !Array.isArray(dependsOn) ||
-    dependsOn.some((dep) => typeof dep !== "string" || !planDirectoryPattern.test(dep))
-  ) {
+  if (!(Array.isArray(dependsOn) && dependsOn.every(isPlanSlug))) {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on must be a list of plan slugs`)
   }
   if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
@@ -92,8 +97,9 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   if (!status) {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: status must be one of ${PLAN_STATUSES.join(", ")}`)
   }
-  const dependsOn = meta.depends_on ?? []
-  issues.push(...dependsOnIssues(dependsOn))
+  const dependsOn: unknown = meta.depends_on ?? []
+  const dependencyIssues = dependsOnIssues(dependsOn)
+  issues.push(...dependencyIssues)
   const { toolchains, issues: toolchainRefusals } = parseToolchains(meta.toolchains)
   issues.push(...toolchainRefusals)
   if (authoring) {
@@ -101,13 +107,14 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   }
   let choice: string[]
   if (Array.isArray(dependsOn)) {
-    choice = dependsOn as string[]
+    choice = dependsOn.filter(isPlanSlug)
   } else {
     choice = []
   }
   return {
     status: status ?? "todo",
     dependsOn: choice,
+    dependencyIssues,
     issues,
     proofs,
     toolchains,

@@ -92,8 +92,6 @@ test("a release holds the served sources of the commit, the lockfile and its gen
   const commit = await revParse(checkout, "HEAD")
   expect(await packRelease(checkout, target)).toEqual([
     `Packed makina from commit ${commit} into ${target}.`,
-    `To see what npm would publish: cd ${target} && npm pack --dry-run`,
-    `To publish it (this script never does): cd ${target} && npm publish`,
   ])
   expect(await filesUnder(target)).toEqual(
     [

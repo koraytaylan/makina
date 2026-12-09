@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { approvePlan } from "@makina/core/author.ts"
 import { listDrafts } from "@makina/core/drafts.ts"
@@ -14,7 +14,6 @@ import {
   ARCHITECTURE,
   AUTHORING_TEST_TIMEOUT_MS,
   declarePreflight,
-  EXECUTABLE_HOOK_MODE,
   READ_ONLY_DIRECTORY_MODE,
   refusal,
   registerAuthorFixtures,
@@ -32,12 +31,9 @@ test(
     const root = await buildRepo("approve-hook")
     await writeFile(join(root, "notes.txt"), "user work\n")
     await gitOk(root, ["add", "notes.txt"])
-    const hooks = join(root, ".git", "hooks")
-    await mkdir(hooks, { recursive: true })
-    await gitOk(root, ["config", "core.hooksPath", hooks])
-    const hook = join(hooks, "pre-commit")
-    await writeFile(hook, "#!/bin/sh\necho rejected by hook >&2\nexit 1\n")
-    await chmod(hook, EXECUTABLE_HOOK_MODE)
+    // A signing program that fails makes Git refuse the publication commit.
+    await gitOk(root, ["config", "gpg.program", "false"])
+    await gitOk(root, ["config", "commit.gpgsign", "true"])
     await stageDraft(root, "0004-add-math-functions")
 
     await expect(approvePlan({ root, arg: "0004", log: noop })).rejects.toThrow()
@@ -48,11 +44,45 @@ test(
     const log = await sh(root, "git log --oneline")
     expect(log.output.trim().split("\n")).toHaveLength(1)
 
-    // The number stays free, so a retry after fixing the hook publishes without renumbering.
-    await rm(hook)
+    // The number stays free, so a retry once Git can commit publishes without renumbering.
+    await gitOk(root, ["config", "commit.gpgsign", "false"])
     const report = await approvePlan({ root, arg: "0004", log: noop })
     expect(report).toContain("approved: plan 0004-add-math-functions")
     expect(report).not.toContain("renumbered")
+  },
+  AUTHORING_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a failed removal of the copied plan is reported beside the failed commit, never in its place",
+  async () => {
+    stagingFor()
+    const root = await buildRepo("approve-discard")
+    await gitOk(root, ["config", "gpg.program", "false"])
+    await gitOk(root, ["config", "commit.gpgsign", "true"])
+    const name = "0004-add-math-functions"
+    const draft = await stageDraft(root, name)
+    // The copy keeps the read-only tasks directory, so its removal fails after the commit does.
+    await chmod(join(draft, "tasks"), READ_ONLY_DIRECTORY_MODE)
+    const copied = join(root, "docs", "plans", name, "tasks")
+    let failure: unknown
+    try {
+      failure = await approvePlan({ root, arg: "0004", log: noop }).then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+    } finally {
+      await chmod(join(draft, "tasks"), WRITABLE_DIRECTORY_MODE)
+      await chmod(copied, WRITABLE_DIRECTORY_MODE)
+    }
+    expect(failure).toBeInstanceOf(AggregateError)
+    const [original, cleanupFailure] = (failure as AggregateError).errors
+    expect((failure as Error).message).toBe((original as Error).message)
+    expect((original as Error).message).toContain("gpg failed to sign")
+    expect((cleanupFailure as Error).message).toContain(`publication of ${name} cleanup failed`)
+    // The failed removal skipped nothing before it: the plan path is unstaged.
+    expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("")
+    expect(await listDrafts(root)).toEqual([name])
   },
   AUTHORING_TEST_TIMEOUT_MS,
 )

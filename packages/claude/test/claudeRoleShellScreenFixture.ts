@@ -8,6 +8,9 @@ import { rulesFileDigest } from "../src/roleRules.ts"
 import { HOOK_PROGRAM, roleFlags } from "../src/roleSettings.ts"
 import { ask, type Fixture, roleSpec } from "./claudeRoleHarness.ts"
 
+/** How long the hook program may run: below the suite's 20 s per-test limit, so its own error names a hang. */
+const HOOK_DEADLINE_MS = 15_000
+
 /** Rules that allow every tool, so a refusal can only come from the Bash screen or the confinement. */
 export const ALLOW_ALL: PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
 
@@ -35,7 +38,10 @@ export async function withRoleVariables(
   return { ...f, digest: rulesFileDigest(rulesFile) }
 }
 
-/** Runs the real hook program on one stdin, as Claude Code does from the code root, with `variables` added. */
+/**
+ * Runs the real hook program on one stdin, as Claude Code does from the code root, with `variables` added. Past
+ * {@link HOOK_DEADLINE_MS} it is killed and the run fails.
+ */
 export async function runHookProgram(
   input: string,
   variables: Readonly<Record<string, string>> = {},
@@ -47,6 +53,19 @@ export async function runHookProgram(
     stdout: "pipe",
     stderr: "inherit",
   })
-  const stdout = await new Response(child.stdout).text()
-  return { code: await child.exited, stdout }
+  let timedOut = false
+  const deadline = setTimeout(() => {
+    timedOut = true
+    child.kill("SIGKILL")
+  }, HOOK_DEADLINE_MS)
+  try {
+    const stdout = await new Response(child.stdout).text()
+    const code = await child.exited
+    if (timedOut) {
+      throw new Error(`the hook program ran past ${HOOK_DEADLINE_MS} ms and was killed`)
+    }
+    return { code, stdout }
+  } finally {
+    clearTimeout(deadline)
+  }
 }

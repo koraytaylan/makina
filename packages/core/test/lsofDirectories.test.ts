@@ -13,6 +13,10 @@ import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-lsof-")
 
+/** How long a listing of every process may take on a loaded machine. */
+const LSOF_LISTING_BOUND_MS = 15_000
+/** The listing's bound and the fixture's start and end. */
+const LSOF_TEST_TIMEOUT_MS = 20_000
 /** The pids of the listing fixture. */
 const PIDS = { work: 41, root: 7, spaced: 903 } as const
 
@@ -61,16 +65,24 @@ test("only a printable ASCII path without a backslash or caret is compared with 
 })
 
 describe.skipIf(hostPlatform() !== "macos")("on macOS", () => {
-  test("lsof lists the working directory of a process of this user", async () => {
-    const directory = await realpath(await scratch())
-    const child = spawn("/bin/sleep", ["30"], { cwd: directory, stdio: "ignore" })
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-    try {
-      const directories = await within(workingDirectories(), "the lsof listing")
-      expect(directories.get(child.pid ?? 0)).toBe(directory)
-    } finally {
-      child.kill("SIGKILL")
-      await exited
-    }
-  })
+  test(
+    "lsof lists the working directory of a process of this user",
+    async () => {
+      const directory = await realpath(await scratch())
+      const child = spawn("/bin/sleep", ["30"], { cwd: directory, stdio: "ignore" })
+      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+      try {
+        const directories = await within(
+          workingDirectories(),
+          "the lsof listing",
+          LSOF_LISTING_BOUND_MS,
+        )
+        expect(directories.get(child.pid ?? 0)).toBe(directory)
+      } finally {
+        child.kill("SIGKILL")
+        await within(exited, "the sleeper to exit")
+      }
+    },
+    LSOF_TEST_TIMEOUT_MS,
+  )
 })

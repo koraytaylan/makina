@@ -1,7 +1,7 @@
 /** Validates a planning batch's plans against its agreed scope, and the static issues a newly authored plan must not have. */
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { executionBaselineIssues } from "./executionBaseline.ts"
+import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
 import { diffNameOnly } from "./gitStatus.ts"
@@ -74,9 +74,8 @@ async function validatePlanningRecord(record: PlanningRecord, stagedSquash = fal
 
 /**
  * Authoring cannot fabricate execution progress or pre-complete future
- * implementation. When the checkout is supplied, also reject execution-witness
- * sources and fixtures that do not exist at the baseline they claim to prove,
- * returning every static issue in one pass instead of one per authoring round.
+ * implementation: a new plan's state must be untouched, and it must have none of
+ * the {@link authoredPlanIssues}, returned in one pass instead of one per authoring round.
  */
 async function initialPlanningIssues(
   plan: Plan,
@@ -93,8 +92,26 @@ async function initialPlanningIssues(
   if ((await readPlanStatusMarker(plan.dir)) !== "todo") {
     issues.push(`new plan ${plan.slug} STATUS.md must declare status: todo`)
   }
+  issues.push(...(await authoredPlanIssues(plan, config, root)))
+  return [...new Set(issues)]
+}
+
+/**
+ * The static issues approval refuses an authored plan for whatever its progress, shared with
+ * `makina_validate_plan`: declared plan and task checks, no gated task, the feasibility section,
+ * the execution route, verification authority and the toolchains on the login `PATH`. When the
+ * checkout is supplied, also reject execution-witness sources and fixtures that do not exist at
+ * the baseline they claim to prove.
+ */
+async function authoredPlanIssues(
+  plan: Plan,
+  config?: FactoryConfig,
+  root?: string,
+  baseline: Pick<ExecutionBaselineOptions, "allowPlanWorkingTree"> = {},
+): Promise<string[]> {
+  const issues: string[] = []
   if (!plan.checks?.length) {
-    issues.push(`new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`)
+    issues.push(`plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`)
   }
   const gated = gatedTaskIssue(plan)
   if (gated) {
@@ -122,7 +139,7 @@ async function initialPlanningIssues(
     issues.push(execution)
   }
   if (root) {
-    issues.push(...(await executionBaselineIssues(root, plan)))
+    issues.push(...(await executionBaselineIssues(root, plan, baseline)))
   }
   let verification: string | undefined
   if (config) {
@@ -138,4 +155,10 @@ async function initialPlanningIssues(
   return [...new Set(issues)]
 }
 
-export { confinedToBatchPlans, initialPlanningIssues, sameDependencies, validatePlanningRecord }
+export {
+  authoredPlanIssues,
+  confinedToBatchPlans,
+  initialPlanningIssues,
+  sameDependencies,
+  validatePlanningRecord,
+}

@@ -17,6 +17,9 @@ import {
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, devWork } from "./factoryE2eScripts.ts"
 
+/** A shell test that the hook runs in the plan checkout. */
+const IN_PLAN_CHECKOUT = `case "$(git rev-parse --show-toplevel)" in */wt/plan) true ;; *) false ;; esac`
+
 export const PLAN_SLUG = "0001-add-math-module"
 
 /** Two independent tasks whose lockfile edits conflict when the second one lands. */
@@ -125,8 +128,10 @@ export const stagesPath = (path: string): string =>
 
 /**
  * Shell conditions selecting the one host commit a rewriting test hook targets:
- * the base landing, a task's gated review snapshot, or the plan's completion
- * records (the only commit that stages the cross-plan roll-up).
+ * the base landing, a task's gated review snapshot, the plan's completion
+ * records (the only commit that stages the cross-plan roll-up), a task's landing
+ * (the only merge commit made in the plan checkout), or the record of a landing
+ * (a commit in the plan checkout that leaves the roll-up alone).
  */
 export const HOOK_TARGETS = {
   base: (root: string) =>
@@ -134,6 +139,10 @@ export const HOOK_TARGETS = {
   task: () =>
     `case "$(git rev-parse --show-toplevel)" in */wt/plan) false ;; */wt/*) true ;; *) false ;; esac && ${stagesPath("src/mathmod.ts")}`,
   completion: () => stagesPath(PLAN_ROLLUP_RECORD),
+  "task landing": () =>
+    `case "$0" in */pre-merge-commit) true ;; *) false ;; esac && ${IN_PLAN_CHECKOUT}`,
+  "landing record": () =>
+    `case "$0" in */pre-commit) true ;; *) false ;; esac && ${IN_PLAN_CHECKOUT} && ! ${stagesPath(PLAN_ROLLUP_RECORD)}`,
 }
 
 export const tamper: ScriptHandler = async ({ prompt }) => {

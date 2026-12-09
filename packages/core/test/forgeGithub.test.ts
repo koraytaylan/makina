@@ -53,6 +53,7 @@ test("openRequest creates the pull request from the draft and answers it open", 
       url: `${github.url}/${REPOSITORY}/pull/1`,
       state: "open",
       head: HEAD,
+      target: "main",
     })
     const [sent] = github.requests
     expect(sent?.method).toBe("POST")
@@ -106,6 +107,7 @@ test("findRequest answers undefined with no open pull request, and the lowest nu
     expect(found?.number).toBe(first)
     expect(found?.state).toBe("open")
     expect(found?.head).toBe(HEAD)
+    expect(found?.target).toBe("main")
   })
 })
 
@@ -119,6 +121,7 @@ test("readRequest reads open, conflicted, closed and merged pull requests", asyn
       url: `${github.url}/${REPOSITORY}/pull/${number}`,
       state: "open",
       head: HEAD,
+      target: "main",
     })
     github.setMergeable(number, false)
     expect((await forge.readRequest(number)).conflicted).toBe(true)
@@ -130,6 +133,23 @@ test("readRequest reads open, conflicted, closed and merged pull requests", asyn
     const merged = await forge.readRequest(number)
     expect(merged.state).toBe("merged")
     expect(merged.merged).toBe(MERGE)
+  })
+})
+
+test("readRequest names the branch a pull request merges into, and no merge commit GitHub does not name", async () => {
+  await withGithub(async (github) => {
+    const forge = forgeOf(github)
+    github.pushBranch(BRANCH, HEAD)
+    const number = github.openPullRequest({ branch: BRANCH })
+    github.retarget(number, "release")
+    github.merge(number)
+    expect(await forge.readRequest(number)).toEqual({
+      number,
+      url: `${github.url}/${REPOSITORY}/pull/${number}`,
+      state: "merged",
+      head: HEAD,
+      target: "release",
+    })
   })
 })
 

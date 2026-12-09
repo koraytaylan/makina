@@ -1,20 +1,36 @@
 /** Host-verified repair acceptance: invalid reviews, host proofs and the host-required targets. */
-import { afterEach, expect, test } from "bun:test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { attemptRecordDirectory } from "@makina/core/attemptRecord.ts"
 import {
   loadCheckpoint,
   planBranchName,
   saveCheckpoint,
   slugDir,
   stopRequestPath,
+  taskBranchName,
   taskWorktreePath,
 } from "@makina/core/checkpoint.ts"
+import { stopRequested } from "@makina/core/checkpointStop.ts"
 import { failureFingerprint } from "@makina/core/gateFingerprint.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { commitAll } from "@makina/core/gitTree.ts"
+import { PLAN_GATE_CORRECTION_SUBJECT } from "@makina/core/planCorrectionRecord.ts"
+import { returnCommands } from "@makina/core/taskCheckoutLeft.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
-import { closeRepairFixtures, FAST_RETRIES, fixture, REJECT } from "./repairCommandFixture.ts"
+import { LIFECYCLE_TEST_TIMEOUT_MS } from "@makina/core/test/lifecycleFixtures.ts"
+import { required } from "@makina/core/test/required.ts"
+import {
+  closeRepairFixtures,
+  FAST_RETRIES,
+  fixture,
+  lastNotice,
+  REJECT,
+} from "./repairCommandFixture.ts"
 import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
+
+const repairBlockers = await import("@makina/core/repairBlockers.ts")
 
 afterEach(closeRepairFixtures)
 
@@ -289,58 +305,102 @@ test("a healthy sibling plan is accepted when the review covers every required t
   expect(verified("0004-target")).toBe(verified("0003-healthy"))
 })
 
+/**
+ * Repair the target plan's failed run, which carries a stop marker from `source`, with a reviewer
+ * that answers `verdict`: whether the repair was accepted, its error, and whether the marker is held.
+ */
+async function repairMarkedRun(source: string, verdict: string) {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  await deferredDependentRun(h.root, "failed")
+  const marker = stopRequestPath(h.root, "0004-target")
+  await writeFile(marker, `${JSON.stringify({ source, requestedAt: Date.now() })}\n`)
+  h.setWorker((role) => {
+    if (role === "reviewer") {
+      return Promise.resolve(verdict)
+    }
+    return Promise.resolve(completeReport("Verified repair committed"))
+  })
+  await h.invoke("repair 0004-target")
+  const result = JSON.parse((await h.feedback()).content)
+  return { accepted: result.ok, error: result.error, held: await Bun.file(marker).exists() }
+}
+
 test.each([
-  ["accepted", true, false],
-  ["rejected", false, true],
+  ["accepted", ACCEPT_REPAIR, { accepted: true, held: false }],
+  ["rejected", REJECT, { accepted: false, held: true }],
 ])(
   "a %s repair settles the automatic repair's exhausted stop marker",
-  async (_name, accepted, held) => {
-    const h = await fixture()
-    await h.configure(FAST_RETRIES)
-    const marker = stopRequestPath(h.root, "0004-target")
-    await mkdir(slugDir(h.root, "0004-target"), { recursive: true })
-    await writeFile(
-      marker,
-      `${JSON.stringify({ source: "automatic-repair", requestedAt: Date.now() })}\n`,
-    )
-    h.setWorker((role) => {
-      if (role !== "reviewer") {
-        return Promise.resolve(completeReport("Verified repair committed"))
-      }
-      if (accepted) {
-        return Promise.resolve(ACCEPT_REPAIR)
-      }
-      return Promise.resolve(REJECT)
-    })
-    await h.configure(FAST_RETRIES)
-    await h.invoke("repair 0004-target")
-    const result = JSON.parse((await h.feedback()).content)
-    expect(result.ok).toBe(accepted)
-    expect(await Bun.file(marker).exists()).toBe(held)
+  async (_name, verdict, settled) => {
+    expect(await repairMarkedRun("automatic-repair", verdict)).toMatchObject(settled)
   },
 )
 
-test("a repair the reviewer accepts is not accepted while a failed task would be refused again on resume", async () => {
-  const h = await fixture()
-  await h.configure(FAST_RETRIES)
-  const base = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
+test.each([
+  ["an accepted", ACCEPT_REPAIR, true],
+  ["a rejected", REJECT, false],
+])("%s repair keeps a stop a person requested", async (_name, verdict, accepted) => {
+  expect(await repairMarkedRun("chat", verdict)).toMatchObject({ accepted, held: true })
+})
+
+test.each([
+  [
+    "would still stop on a blocker",
+    () => Promise.resolve(["0004-target proof: its plan-amendment budget is spent"]),
+    "The repaired run would stop on a blocker that repair did not clear: 0004-target proof: its plan-amendment budget is spent",
+  ],
+  [
+    "cannot be checked for blockers",
+    () => Promise.reject(new Error("ENOSPC: no space left on device")),
+    "Host could not check the blockers the repaired run would stop on: ENOSPC: no space left on device",
+  ],
+])(
+  "a repair the reviewer accepts whose run %s is the host's refusal and lifts no stop marker",
+  async (_name, blockers, refusal) => {
+    const checked = spyOn(repairBlockers, "repairResumeBlockers").mockImplementation(blockers)
+    try {
+      const { accepted, error, held } = await repairMarkedRun("automatic-repair", ACCEPT_REPAIR)
+      expect([accepted, held]).toEqual([false, true])
+      expect(error).toContain(refusal)
+      expect(error).not.toContain("Role execution failed")
+    } finally {
+      checked.mockRestore()
+    }
+  },
+)
+
+/** The branch the target plan's one task saves its work on. */
+const PROOF_BRANCH = taskBranchName("0004-target", "proof")
+
+/** A configured task gate that fails wherever it runs: the gate the saved failure names, still red. */
+const FAILING_UNIT_GATE = '[[gates]]\nname = "unit"\nscope = "task"\ncommand = "false"\n'
+
+/**
+ * A stopped run of the ready plan whose one task, `proof`, failed and has already been retried twice
+ * for that failure. Its plan and task branches are saved at the base, so its real gates replay there.
+ */
+async function retriedFailedRun(repository: string): Promise<void> {
+  const base = await declareReadyPlan(repository, ["proof"], "test: make the plan ready to resume")
+  const planBranch = planBranchName("0004-target")
+  await gitOk(repository, ["branch", planBranch, base])
+  await gitOk(repository, ["branch", PROOF_BRANCH, base])
   const reason = "gate unit failed: assertion A"
   const fingerprint = failureFingerprint(reason)
-  await saveCheckpoint(h.root, {
+  await saveCheckpoint(repository, {
     slug: "0004-target",
     planDir: "docs/plans/0004-target",
     baseBranch: "main",
     base,
     phase: "stopped",
-    planBranch: planBranchName("0004-target"),
-    integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
+    planBranch,
+    integrationWorktree: join(repository, ".makina/factory/0004-target/wt/plan"),
     startedAt: Date.now(),
     updatedAt: Date.now(),
     tasks: {
       proof: {
         stage: "failed",
-        worktree: join(h.root, ".makina/factory/0004-target/wt/proof"),
-        branch: "makina/0004-target/proof",
+        worktree: taskWorktreePath(repository, "0004-target", "proof"),
+        branch: PROOF_BRANCH,
         transientRetries: 0,
         gateAttempts: 0,
         reviewAttempts: 0,
@@ -350,11 +410,75 @@ test("a repair the reviewer accepts is not accepted while a failed task would be
       },
     },
   })
-  await h.invoke("repair 0004-target")
-  const result = JSON.parse((await h.feedback()).content)
-  expect(result.ok).toBe(false)
-  expect(result.error).toContain("not accepted")
-})
+}
+
+test(
+  "a repair the reviewer accepts is not accepted while a failed task's original blocker still fails on its saved branch",
+  async () => {
+    const h = await fixture()
+    await h.configure(`${FAST_RETRIES}${FAILING_UNIT_GATE}`)
+    await retriedFailedRun(h.root)
+    await h.invoke("repair 0004-target")
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain(
+      `Host continuation proof failed after independent ACCEPT: Original plan blocker 'proof' (branch ${PROOF_BRANCH})`,
+    )
+    expect(result.error).toContain("gate 'unit' (false) -> exit 1")
+    // A blocker that did not replay clean keeps the retries its task has used.
+    const saved = await loadCheckpoint(h.root, "0004-target")
+    expect(saved?.tasks.proof.retryFailures).toHaveLength(2)
+  },
+  LIFECYCLE_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a repair whose failed task's original blocker replays clean is accepted, and that task's retry history restarts",
+  async () => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    await retriedFailedRun(h.root)
+    await h.invoke("repair 0004-target")
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(true)
+    const saved = await loadCheckpoint(h.root, "0004-target")
+    expect(saved?.tasks.proof.retryFailures).toEqual([])
+  },
+  LIFECYCLE_TEST_TIMEOUT_MS,
+)
+
+/** The Feasibility row of one task, whose compatibility witness is the plan's baseline preflight check. */
+const feasibilityRow = (task: string): string =>
+  `| ${task} | none | git diff --check | baseline |\n`
+
+/**
+ * Make the target plan ready to resume and commit it: the baseline preflight check a ready plan
+ * declares and a Feasibility row for each of `tasks`.
+ * @returns The commit.
+ */
+async function declareReadyPlan(
+  repository: string,
+  tasks: readonly string[],
+  message: string,
+): Promise<string> {
+  const root = join(repository, "docs/plans/0004-target")
+  const planFile = join(root, "PLAN.md")
+  await writeFile(
+    planFile,
+    (await readFile(planFile, "utf8")).replace(
+      "toolchains: [bun, git]\n",
+      'toolchains: [bun, git]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n',
+    ),
+  )
+  const architecture = join(root, "ARCHITECTURE.md")
+  await writeFile(
+    architecture,
+    `${await readFile(architecture, "utf8")}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n| --- | --- | --- | --- |\n${tasks.map(feasibilityRow).join("")}`,
+  )
+  await gitOk(repository, ["add", "--", "docs/plans/0004-target"])
+  await gitOk(repository, ["commit", "-qm", message])
+  return (await gitOk(repository, ["rev-parse", "HEAD"])).trim()
+}
 
 /**
  * A stopped run with two unfinished tasks: `proof` still to develop, and `dependent`, which waits on
@@ -367,29 +491,24 @@ async function declareDependentPlan(repository: string): Promise<string> {
   const execution = await readFile(planFile, "utf8")
   await writeFile(
     planFile,
-    execution
-      .replace(
-        "toolchains: [bun, git]\n",
-        'toolchains: [bun, git]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n',
-      )
-      .replace("tasks: [proof], role", "tasks: [proof, dependent], role"),
+    execution.replace("tasks: [proof], role", "tasks: [proof, dependent], role"),
   )
   await writeFile(
     join(root, "tasks/0102-dependent.md"),
     "---\nid: dependent\ntitle: Dependent\nworkstream: '0100'\nkind: task\ndepends_on: [proof]\ngated: false\ntouches: [src/dependent.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'git diff --check'}]\n---\n# Dependent\n\n**Steps:**\n1. Implement the dependent.\n\n- **Done when:** `git diff --check` succeeds.\n",
   )
-  const architecture = join(root, "ARCHITECTURE.md")
-  await writeFile(
-    architecture,
-    `${await readFile(architecture, "utf8")}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n| --- | --- | --- | --- |\n| proof | none | git diff --check | baseline |\n| dependent | none | git diff --check | baseline |\n`,
+  return declareReadyPlan(
+    repository,
+    ["proof", "dependent"],
+    "test: declare a deferred dependent task",
   )
-  await gitOk(repository, ["add", "--", "docs/plans/0004-target"])
-  await gitOk(repository, ["commit", "-qm", "test: declare a deferred dependent task"])
-  return (await gitOk(repository, ["rev-parse", "HEAD"])).trim()
 }
 
-/** A stopped checkpoint for the declared plan, in which `dependent` has used its retries of one failure. */
-async function deferredDependentRun(repository: string): Promise<void> {
+/** A saved run of the declared plan, stopped unless `phase` says failed, in which `dependent` has used its retries of one failure. */
+async function deferredDependentRun(
+  repository: string,
+  phase: "stopped" | "failed" = "stopped",
+): Promise<void> {
   const base = await declareDependentPlan(repository)
   const reason = "gate unit failed: assertion A"
   const fingerprint = failureFingerprint(reason)
@@ -404,7 +523,7 @@ async function deferredDependentRun(repository: string): Promise<void> {
     planDir: "docs/plans/0004-target",
     baseBranch: "main",
     base,
-    phase: "stopped",
+    phase,
     planBranch: planBranchName("0004-target"),
     integrationWorktree: join(repository, ".makina/factory/0004-target/wt/plan"),
     startedAt: Date.now(),
@@ -438,3 +557,89 @@ test("a repair is accepted while a failed task waits for unlanded work, its retr
   const saved = await loadCheckpoint(h.root, "0004-target")
   expect(saved?.tasks.dependent.retryFailures).toHaveLength(2)
 })
+
+/** The saved run of {@link retriedFailedRun}, edited by `edit` and saved again. */
+async function editSavedRun(
+  repository: string,
+  edit: (checkpoint: NonNullable<Awaited<ReturnType<typeof loadCheckpoint>>>) => void,
+): Promise<void> {
+  const checkpoint = required(await loadCheckpoint(repository, "0004-target"), "the saved run")
+  edit(checkpoint)
+  await saveCheckpoint(repository, checkpoint)
+}
+
+test("a repair of a plan whose task checkout the host left as found and holds a stray file is refused before any architect turn, with the checkout and its commands", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  await retriedFailedRun(h.root)
+  const path = taskWorktreePath(h.root, "0004-target", "proof")
+  const head = (await gitOk(h.root, ["rev-parse", PROOF_BRANCH])).trim()
+  await gitOk(h.root, ["worktree", "add", "-q", path, PROOF_BRANCH])
+  await writeFile(join(path, "stray.txt"), "an edit a read-only role must not make\n")
+  const reason = "its reviewer changed it and the host could not restore the reviewed snapshot"
+  await editSavedRun(h.root, (saved) => {
+    saved.tasks.proof.checkoutLeft = { head, reason }
+  })
+  await h.invoke("repair 0004-target")
+  expect(lastNotice(h)).toContain(
+    `refused: the host left the checkout ${path} of ${PROOF_BRANCH} as it found it and commits nothing in it: ${reason}`,
+  )
+  expect(lastNotice(h)).toContain(`(in that checkout: ${returnCommands(PROOF_BRANCH, head)})`)
+  expect(h.create).not.toHaveBeenCalled()
+  expect(await stopRequested(h.root, "0004-target")).toBe(false)
+  expect((await loadCheckpoint(h.root, "0004-target"))?.tasks.proof.checkoutLeft).toEqual({
+    head,
+    reason,
+  })
+  const directory = attemptRecordDirectory(h.root, "repairs")
+  const records = await readdir(directory)
+  expect(records).toHaveLength(1)
+  expect(JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))).toMatchObject({
+    phase: "refused",
+  })
+})
+
+test("a repair of a plan whose task checkout names a session not confirmed stopped is refused with that mark's text, even when the checkout is clean", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  await retriedFailedRun(h.root)
+  const head = (await gitOk(h.root, ["rev-parse", PROOF_BRANCH])).trim()
+  const left = {
+    head,
+    reason: "its reviewer session ses_unconfirmed could not be confirmed stopped",
+    session: "ses_unconfirmed",
+  }
+  await editSavedRun(h.root, (saved) => {
+    saved.tasks.proof.checkoutLeft = left
+  })
+  await h.invoke("repair 0004-target")
+  expect(lastNotice(h)).toContain(
+    `commits nothing in it: ${left.reason}. That session may still write there`,
+  )
+  expect(h.create).not.toHaveBeenCalled()
+  expect((await loadCheckpoint(h.root, "0004-target"))?.tasks.proof.checkoutLeft).toEqual(left)
+})
+
+test(
+  "a repair of a plan whose plan checkout holds a correction no review accepted returns it first, then repairs",
+  async () => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    await retriedFailedRun(h.root)
+    const planBranch = planBranchName("0004-target")
+    const path = join(h.root, ".makina/factory/0004-target/wt/plan")
+    const kept = (await gitOk(h.root, ["rev-parse", planBranch])).trim()
+    await gitOk(h.root, ["worktree", "add", "-q", path, planBranch])
+    await writeFile(join(path, "corrected.txt"), "a plan gate correction\n")
+    await commitAll(path, PLAN_GATE_CORRECTION_SUBJECT)
+    await editSavedRun(h.root, (saved) => {
+      saved.planCorrection = { kept }
+    })
+    await h.invoke("repair 0004-target")
+    expect((await gitOk(h.root, ["rev-parse", planBranch])).trim()).toBe(kept)
+    expect((await loadCheckpoint(h.root, "0004-target"))?.planCorrection).toBeUndefined()
+    expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+    expect(h.create).toHaveBeenCalled()
+  },
+  LIFECYCLE_TEST_TIMEOUT_MS,
+)

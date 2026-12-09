@@ -18,7 +18,9 @@ const { repository, scratchDirectory } = registerCheckoutFixtures()
 
 /** Control paths mirrored from the implementation for an independent digest. */
 const CONTROL_PATHS = [
+  "commondir",
   "config",
+  "config.worktree",
   "hooks",
   "info",
   "objects/info/alternates",
@@ -112,12 +114,34 @@ test("routine repack output leaves the control digest unchanged while info edits
   const excluded = await sharedControlDigest(root)
   expect(excluded).not.toBe(bare)
   await writeFile(join(root, "input"), "repacked\n")
-  await commitAll(root, "test: add objects to repack", { withoutHooks: true })
+  await commitAll(root, "test: add objects to repack")
   await gitOk(root, ["repack", "-d", "-l"])
   expect(await sharedControlDigest(root)).toBe(excluded)
   expect(await sharedControlDigest(root)).toBe(await referenceControlDigest(commonDir))
   await writeNested(commonDir, "info/exclude", "# changed\n")
   expect(await sharedControlDigest(root)).not.toBe(excluded)
+})
+
+test("a config.worktree or a commondir written into the shared Git directory changes the control digest", async () => {
+  const root = await repository()
+  const commonDir = join(root, ".git")
+  const linked = join(await scratchDirectory(), "linked")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
+  const bare = await sharedControlDigest(linked)
+  await writeNested(commonDir, "config.worktree", "[core]\n\tfsmonitor = /usr/bin/true\n")
+  const configured = await sharedControlDigest(linked)
+  expect(configured).not.toBe(bare)
+  expect(configured).toBe(await sharedControlDigest(root))
+  expect(configured).toBe(await referenceControlDigest(commonDir))
+  await rm(join(commonDir, "config.worktree"))
+  expect(await sharedControlDigest(linked)).toBe(bare)
+  // A commondir naming the directory itself leaves Git reading the same repository.
+  await writeNested(commonDir, "commondir", ".\n")
+  const redirected = await sharedControlDigest(linked)
+  expect(redirected).not.toBe(bare)
+  expect(redirected).toBe(await referenceControlDigest(commonDir))
+  // In the main working tree itself no Git is started under that file, so no digest is read there.
+  await expect(sharedControlDigest(root)).rejects.toThrow("names another directory")
 })
 
 test("shared Git state records detached and stale worktrees and reports their changes", async () => {

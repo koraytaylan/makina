@@ -23,6 +23,13 @@ interface QueueSubscriber {
   readonly end: (reason: SubscriptionEnd) => void
 }
 
+/** The one ui.refresh the queue holds: whether a subscriber was pushed it, and whether a refresh coalesced into it since. */
+interface PendingRefresh {
+  readonly id: string
+  pushed: boolean
+  again: boolean
+}
+
 /** Process-wide queue state, registered once so a reloaded module reuses it. */
 interface QueueState {
   closed: boolean
@@ -33,6 +40,8 @@ interface QueueState {
   readonly settled: Set<string>
   /** The one subscriber the queue pushes to; a newer one supersedes it. */
   subscriber: QueueSubscriber | undefined
+  /** The last ui.refresh queued; it is pending while its id is still unacked. */
+  refresh: PendingRefresh | undefined
 }
 
 /** Builds an empty, open queue. */
@@ -43,6 +52,7 @@ function createState(): QueueState {
     waiters: new Map(),
     settled: new Set(),
     subscriber: undefined,
+    refresh: undefined,
   }
 }
 
@@ -58,5 +68,5 @@ function detach(state: QueueState, id: string): HostRequest | undefined {
   return request
 }
 
-export type { QueueState, QueueSubscriber, ReplyWaiter, SubscriptionEnd }
+export type { PendingRefresh, QueueState, QueueSubscriber, ReplyWaiter, SubscriptionEnd }
 export { createState, detach }

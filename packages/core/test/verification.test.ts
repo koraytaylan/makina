@@ -11,7 +11,6 @@ import {
   bindVerification,
   clearVerification,
   roleVerification,
-  verificationBound,
   verificationShellRestricted,
 } from "../src/verification.ts"
 import { withEnv } from "./env.ts"
@@ -26,7 +25,6 @@ test("architect verification authority allows all gates and imposes no tool rest
   const gates: Gate[] = [{ name: "heavy", command: "true", scope: "integration" }]
   bindVerification("exempt-architect", "/repo", gates, true)
   try {
-    expect(verificationBound("exempt-architect")).toBe(true)
     expect(verificationShellRestricted("exempt-architect")).toBe(false)
     expect(roleVerification("exempt-architect", "heavy").gates).toEqual(gates)
     expect(architectVerificationRules()).toEqual([{ action: "*", resource: "*", effect: "allow" }])
@@ -72,7 +70,6 @@ test("developers, host gates, and reviewers share one proof for identical inputs
   } finally {
     clearVerification("cache-developer")
   }
-  expect(verificationBound("cache-developer")).toBe(false)
   expect(() => roleVerification("cache-developer")).toThrow("only to active")
 })
 
@@ -135,8 +132,10 @@ test("host environment changes invalidate proofs and timeouts never enter the ca
   h.gate.command = "printf x >> runs; sleep 60"
   h.gate.timeoutMs = SHORT_PROOF_TIMEOUT_MS
   expect((await h.run())[0]?.timedOut).toBe(true)
-  expect((await h.run())[0]?.timedOut).toBe(true)
-  expect(await h.count()).toBe("xxxx")
+  // The deadline may end the command before it writes `runs`, so the repeat proves it executed by not being reused.
+  const [repeated] = await h.run()
+  expect(repeated?.timedOut).toBe(true)
+  expect(repeated?.reused).toBeUndefined()
 })
 
 test("concurrent requests coalesce, while input changes during a proof invalidate acceptance", async () => {

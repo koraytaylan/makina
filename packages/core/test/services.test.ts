@@ -38,10 +38,11 @@ async function deliveryRefusal(root: string, config: FactoryConfig): Promise<str
   return (error as Error).message
 }
 
-test("a github.com remote delivers to the repository its URL names, with the token its variable holds", async () => {
+test("a remote on the GitHub its API serves delivers to the repository its URL names, with the token its variable holds", async () => {
   await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (fake) => {
-    const root = await repositoryWithOrigin("git@github.com:acme/widgets.git")
-    const config = parsedLines(...github(fake.url), ...PULL_REQUEST)
+    const url = `git@${new URL(fake.url).hostname}:acme/widgets.git`
+    const root = await repositoryWithOrigin(url)
+    const config = parsedLines(...github(fake.url), ...PULL_REQUEST, 'forge = "github"')
     const service = await deliveryService({
       root,
       config,
@@ -49,17 +50,38 @@ test("a github.com remote delivers to the repository its URL names, with the tok
       limits: FAST_LIMITS,
     })
     expect(service.kind).toBe("github")
-    expect(service.pushUrl).toBe("git@github.com:acme/widgets.git")
-    expect(service.fetchUrl).toBe("git@github.com:acme/widgets.git")
+    expect(service.pushUrl).toBe(url)
+    expect(service.fetchUrl).toBe(url)
     expect(await service.forge.findRequest("makina/one")).toBeUndefined()
     expect(fake.requests.map((request) => request.path)).toEqual(["/repos/acme/widgets/pulls"])
   })
 })
 
-test("a gitlab.com remote delivers to the nested project its URL names", async () => {
+test("a github.com or gitlab.com remote tells its forge, which is asked nothing to tell it", async () => {
+  const onGithub = await repositoryWithOrigin("git@github.com:acme/widgets.git")
+  const toGithub = await deliveryService({
+    root: onGithub,
+    config: parsedLines("[github]", `token_env = "${TOKEN_VARIABLE}"`, ...PULL_REQUEST),
+    environment: ENVIRONMENT,
+  })
+  expect(toGithub.kind).toBe("github")
+  expect(toGithub.pushUrl).toBe("git@github.com:acme/widgets.git")
+  expect(toGithub.fetchUrl).toBe("git@github.com:acme/widgets.git")
+  const onGitlab = await repositoryWithOrigin("https://gitlab.com/group/sub/name.git")
+  const toGitlab = await deliveryService({
+    root: onGitlab,
+    config: parsedLines("[gitlab]", `token_env = "${TOKEN_VARIABLE}"`, ...PULL_REQUEST),
+    environment: ENVIRONMENT,
+  })
+  expect(toGitlab.kind).toBe("gitlab")
+  expect(toGitlab.forge.requestNoun).toBe("merge request")
+})
+
+test("a remote on the GitLab its API serves delivers to the nested project its URL names", async () => {
   await withFakeGitlab({ project: "group/sub/name", token: TOKEN }, async (fake) => {
-    const root = await repositoryWithOrigin("https://gitlab.com/group/sub/name.git")
-    const config = parsedLines(...gitlab(fake.url), ...PULL_REQUEST)
+    const host = new URL(fake.url).hostname
+    const root = await repositoryWithOrigin(`https://${host}/group/sub/name.git`)
+    const config = parsedLines(...gitlab(fake.url), ...PULL_REQUEST, 'forge = "gitlab"')
     const service = await deliveryService({
       root,
       config,
@@ -218,7 +240,19 @@ test("a GitHub source without a repository is refused over a remote on another s
     "source",
   )
   expect((error as Error).message).toBe(
-    "refused: the remote origin does not name a repository on the GitHub that github.api_url reaches, so factory.toml must set github.repository",
+    "refused: the remote origin is on gitlab.com, not on the GitHub that github.api_url (https://api.github.com) reaches, so factory.toml must set github.repository",
+  )
+})
+
+test("a delivery whose forge is named is refused without a repository over a remote on another service", async () => {
+  const root = await repositoryWithOrigin("git@gitlab.com:acme/widgets.git")
+  const config = parsedLines(
+    ...github("https://api.github.com"),
+    ...PULL_REQUEST,
+    'forge = "github"',
+  )
+  expect(await deliveryRefusal(root, config)).toBe(
+    "refused: the remote origin is on gitlab.com, not on the GitHub that github.api_url (https://api.github.com) reaches, so factory.toml must set github.repository",
   )
 })
 

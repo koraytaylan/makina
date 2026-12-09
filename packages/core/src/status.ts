@@ -1,8 +1,9 @@
 /** A plan's own STATUS.md record: its factory runs section, run notes, status marker and status reading. */
-import { readFile, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { errorCode } from "./errorMessage.ts"
-import { isAbsentPathError, unlessAbsent } from "./fsPath.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import { isAbsentPathError } from "./fsPath.ts"
 import {
   completeStatusPattern,
   factoryRunsHeadingPattern,
@@ -16,6 +17,9 @@ import { frontmatterFailure, readFrontmatter, withFrontmatterBlock } from "./pla
 import { PLAN_STATUS_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { normalizePlanStatus } from "./planStatus.ts"
 import type { PlanStatus, TaskStatus } from "./types.ts"
+
+/** Longest plan record the host reads from a checkout: a plan document or the roll-up board. */
+const MAX_PLAN_RECORD_BYTES = 1_048_576
 
 function stamp(): string {
   return new Date().toISOString().replace("T", " ").replace(timestampMillisecondsPattern, "Z")
@@ -56,11 +60,13 @@ function frontmatter(
 /**
  * Read a record file, `undefined` only when the path is provably absent
  * (ENOENT/ENOTDIR); any other failure (EACCES, EISDIR, EIO, ...) yields its
- * code, so an unreadable record is never reported as a missing one.
+ * code, so an unreadable record is never reported as a missing one. A record
+ * is a regular file of at most {@link MAX_PLAN_RECORD_BYTES}: a symbolic link
+ * is not followed and a FIFO is not waited on, each a failure with its code.
  */
 async function readRecordText(path: string): Promise<string | undefined | { unreadable: string }> {
   try {
-    return await readFile(path, "utf8")
+    return await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)
   } catch (error) {
     if (isAbsentPathError(error)) {
       return undefined
@@ -71,12 +77,20 @@ async function readRecordText(path: string): Promise<string | undefined | { unre
 
 /**
  * Read a record a writer is about to update, `fallback` only when the path is
- * provably absent (ENOENT/ENOTDIR, the same policy as `readRecordText`); any
- * other failure (EACCES, EISDIR, EIO, ...) is rethrown so a writer never
- * overwrites a record it could not read.
+ * provably absent (ENOENT/ENOTDIR, the same policy as `readRecordText`).
+ * @throws {Error} Any other failure of that read, naming the record and the
+ *   failure's code, so a writer never overwrites a record it could not read
+ *   and never writes through a symbolic link.
  */
-function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
-  return unlessAbsent(readFile(path, "utf8"), fallback)
+async function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
+  try {
+    return (await readBoundedStateFile(path, MAX_PLAN_RECORD_BYTES)) ?? fallback
+  } catch (error) {
+    if (isAbsentPathError(error)) {
+      return fallback
+    }
+    throw new Error(`${path} is unreadable (${errorCode(error)})`, { cause: error })
+  }
 }
 
 /**
@@ -154,7 +168,8 @@ async function writeStatusMarker(path: string, status: PlanStatus | TaskStatus):
 
 /**
  * What a plan's own STATUS.md records: no file, a file that cannot be read
- * (`code` is its errno code), a file whose status is empty, missing or
+ * (`code` is its errno code, or the code of the bounded read's refusal), a
+ * file whose status is empty, missing or
  * unrecognized (`raw` is the authored value, absent when there is none;
  * `invalid` describes a frontmatter block that is not a YAML mapping, such as
  * `frontmatter must be a mapping` or `frontmatter is not valid YAML: ...`), or
@@ -263,6 +278,7 @@ export type { FactoryRunsSections, PlanStatusRecord }
 export {
   documentLineEnding,
   factoryRunsSections,
+  MAX_PLAN_RECORD_BYTES,
   planStatusRecordFromText,
   planStatusRecordProblem,
   readPlanStatusMarker,

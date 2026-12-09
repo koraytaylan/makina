@@ -4,8 +4,9 @@
  * silently drifting. Shared outcomes live in `test/parity.e2e.test.ts`.
  */
 import { describe, expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { symlink, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join, relative } from "node:path"
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
@@ -14,7 +15,10 @@ import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
 import {
   ask,
   CONFINEMENT,
+  FILE_PATH,
   fixture,
+  NEW_STRING,
+  OLD_STRING,
   removeRoleHookFixtures,
 } from "@makina/claude/test/claudeRoleHarness.ts"
 import {
@@ -34,12 +38,15 @@ import {
   SECOND_HOST,
 } from "@makina/claude/test/parityFixtures.ts"
 import { startPlanAuthor } from "@makina/core/author.ts"
+import { taskWorktreePath } from "@makina/core/checkpoint.ts"
 import { IMPLEMENT_COMMAND_NAME, MODEL_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
+import { gitOk } from "@makina/core/git.ts"
 import { branchExists } from "@makina/core/gitRepository.ts"
 import { ROLE_LABELS } from "@makina/core/modelPicker.ts"
 import { noop } from "@makina/core/noop.ts"
@@ -56,7 +63,10 @@ import { neutralView } from "@makina/opencode/test/neutralSession.ts"
 import { PlanningApi } from "@makina/opencode/test/planningApi.ts"
 import { signal } from "@makina/opencode/test/planningApiState.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
-import { holdingAdapter } from "@makina/opencode/test/pluginSessionsFixture.ts"
+import {
+  holdingAdapter,
+  pluginSessionsFixture,
+} from "@makina/opencode/test/pluginSessionsFixture.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journaledSessionDifference } from "./parityJournal.ts"
 import { bareImplementNotices } from "./parityStages.ts"
@@ -361,6 +371,94 @@ function stepLimitDifference(): void {
   })
 }
 
+/** The name, in a role's checkout, of a link to the repository's main working tree. */
+const LINK_OUT = "escape"
+
+/** A role's patch: OpenCode reads its text for paths; the second host has no such tool and judges each file call. */
+function rolePatchDifference(): void {
+  test("a role's patch: OpenCode judges every path its text names; the second host has no patch tool and judges Write and Edit", async () => {
+    const outside = (path: string, worktree: string): string =>
+      `refused: ${path} is outside your checkout ${worktree};`
+    const cleanups: Array<() => Promise<void>> = []
+    try {
+      const opencode = await pluginSessionsFixture(cleanups)
+      const worktree = taskWorktreePath(opencode.root, "plan", "task")
+      await gitOk(opencode.root, ["worktree", "add", "-q", "--detach", worktree])
+      await symlink(opencode.root, join(worktree, LINK_OUT))
+      const role = await opencode.spawn(worktree, [], true, implementingArchitectRules())
+      const stray = join(worktree, LINK_OUT, "stray")
+      const patchText = [
+        "*** Begin Patch",
+        `*** Add File: ${join(worktree, "first")}`,
+        "+ok",
+        `*** Add File: ${stray}`,
+        "+stray",
+        "*** End Patch",
+      ].join("\n")
+      await expect(opencode.hooks.tool(role, "patch", { patchText })).rejects.toThrow(
+        outside(stray, worktree),
+      )
+      expect(await pathPresent(join(worktree, "first"))).toBe(false)
+      expect(await pathPresent(join(opencode.root, "stray"))).toBe(false)
+    } finally {
+      await Promise.all(cleanups.map((close) => close()))
+    }
+
+    try {
+      const second = await fixture(implementingArchitectRules())
+      await symlink(second.root, join(second.checkout, LINK_OUT))
+      const stray = join(second.checkout, LINK_OUT, "stray")
+      expect((await ask(second, "patch", { patchText: "*** Begin Patch" })).reason).toBe(
+        "refused: patch is not a tool of this role",
+      )
+      const write = await ask(second, "Write", { [FILE_PATH]: stray, content: "stray" })
+      expect(String(write.reason)).toStartWith(outside(stray, second.confinement.checkout))
+      const edit = { [FILE_PATH]: stray, [OLD_STRING]: "", [NEW_STRING]: "stray" }
+      expect(String((await ask(second, "Edit", edit)).reason)).toStartWith(
+        outside(stray, second.confinement.checkout),
+      )
+      expect(await pathPresent(join(second.root, "stray"))).toBe(false)
+    } finally {
+      await removeRoleHookFixtures()
+    }
+  })
+}
+
+/** A path under the home directory, spelled with the `~` shorthand. */
+function homeShorthand(path: string): string {
+  return join("~", relative(homedir(), path))
+}
+
+/** A `~` path of a role's file tool: OpenCode's tools expand it, so it is judged there; the second host cannot hold a tool to it. */
+function homeShorthandDifference(): void {
+  test("a role's file path that starts with ~: OpenCode judges it where its tools expand it; the second host refuses it by name", async () => {
+    const cleanups: Array<() => Promise<void>> = []
+    try {
+      const opencode = await pluginSessionsFixture(cleanups)
+      const worktree = taskWorktreePath(opencode.root, "plan", "task")
+      await gitOk(opencode.root, ["worktree", "add", "-q", "--detach", worktree])
+      const role = await opencode.spawn(worktree, [], true, implementingArchitectRules())
+      const stray = join(opencode.root, "stray")
+      await expect(opencode.hooks.write(role, homeShorthand(stray), "stray")).rejects.toThrow(
+        `refused: ${stray} is outside your checkout ${worktree};`,
+      )
+      expect(await pathPresent(stray)).toBe(false)
+    } finally {
+      await Promise.all(cleanups.map((close) => close()))
+    }
+
+    try {
+      const second = await fixture(implementingArchitectRules())
+      const named = homeShorthand(join(second.checkout, "inside"))
+      expect((await ask(second, "Write", { [FILE_PATH]: named, content: "inside" })).reason).toBe(
+        `refused: Write path ${JSON.stringify(named)} starts with ~, so a tool could read it as another path than the one judged; name it by its exact path, starting with ./ or /`,
+      )
+    } finally {
+      await removeRoleHookFixtures()
+    }
+  })
+}
+
 /** A role's turn: OpenCode prompts its native child session; the second host runs a background agent. */
 function roleAgentDifference(): void {
   test(
@@ -383,6 +481,8 @@ describe("documented differences between the two hosts", () => {
   failedBatchDifference()
   shellEnvironmentDifference()
   stepLimitDifference()
+  rolePatchDifference()
+  homeShorthandDifference()
   roleAgentDifference()
   journaledSessionDifference(hostFor)
 })

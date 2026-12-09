@@ -30,11 +30,11 @@ async function pipedSecret(input: SecretInput): Promise<string> {
   return text.split(LINE_BREAK)[0] ?? ""
 }
 
-/** What the keys typed so far come to once `keys` are applied: still typing, done, or cancelled. */
+/** What the keys typed so far come to once `keys` are applied: still typing, done, cancelled, or too long. */
 function typedSoFar(
   typed: string,
   keys: string,
-): { readonly state: "typing" | "done" | "cancelled"; readonly typed: string } {
+): { readonly state: "typing" | "done" | "cancelled" | "too long"; readonly typed: string } {
   let text = typed
   for (const key of keys) {
     if (key === CANCEL_KEY) {
@@ -47,6 +47,8 @@ function typedSoFar(
       text = text.slice(0, -1)
     } else if (text.length < MAX_SECRET_CHARACTERS) {
       text += key
+    } else {
+      return { state: "too long", typed: "" }
     }
   }
   return { state: "typing", typed: text }
@@ -69,6 +71,10 @@ function typedSecret(input: SecretInput): Promise<string> {
         reject(new Error(refusalOf("cancelled; nothing was stored")))
         return
       }
+      if (state === "too long") {
+        reject(new Error(refusalOf("what was typed is too long to be a token")))
+        return
+      }
       resolve(typed)
     }
     input.setEncoding("utf8")
@@ -81,7 +87,7 @@ function typedSecret(input: SecretInput): Promise<string> {
 /**
  * The secret a person gives, after `prompt` on `output` when it is typed. A terminal is read without
  * echo; anything else is read as a pipe's first line.
- * @throws {Error} A refusal when the person cancels or a pipe holds more than a token can.
+ * @throws {Error} A refusal when the person cancels or types, or a pipe holds, more than a token can.
  */
 async function readSecret(
   prompt: string,

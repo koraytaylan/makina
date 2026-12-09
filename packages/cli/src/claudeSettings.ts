@@ -87,8 +87,8 @@ function claudeSettingsPath(environment: HostEnvironment): string {
 /**
  * Reads the settings at `path` and checks them before anything changes. A missing
  * file reads as empty settings; one that is not a JSON object, whose `env` is not an
- * object, or whose plugin folder list is not a string, is refused unchanged, and so
- * is one that cannot be replaced (see requireWritable).
+ * object, or whose plugin folder list is not a string, is refused unchanged. Whether
+ * the file can be rewritten is not judged here (see readWritablePluginDirs).
  */
 async function readPluginDirs(path: string): Promise<PluginDirsSettings> {
   // A linked settings file, its target present or not, is read and written through its link.
@@ -116,7 +116,6 @@ async function readPluginDirs(path: string): Promise<PluginDirsSettings> {
       `${file} has a ${CLAUDE_CODE_PLUGIN_DIRS_KEY} that is not a string; makina left it unchanged`,
     )
   }
-  await requireWritable(file)
   // Claude Code trims each entry before it loads the folder, so the entries are judged trimmed too.
   return {
     file,
@@ -125,6 +124,16 @@ async function readPluginDirs(path: string): Promise<PluginDirsSettings> {
     entries: pluginDirEntries(listed),
     declared: declared !== undefined,
   }
+}
+
+/**
+ * {@link readPluginDirs} for a command that rewrites the list: a file that cannot be replaced is refused too (see
+ * requireWritable).
+ */
+async function readWritablePluginDirs(path: string): Promise<PluginDirsSettings> {
+  const read = await readPluginDirs(path)
+  await requireWritable(read.file)
+  return read
 }
 
 /**
@@ -244,6 +253,7 @@ export {
   PLUGIN_MANIFEST,
   pluginName,
   readPluginDirs,
+  readWritablePluginDirs,
   requireListable,
   writePluginDirs,
 }

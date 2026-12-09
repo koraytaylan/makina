@@ -1,12 +1,24 @@
 import { expect, test } from "bun:test"
-import { integrationWorktreePath, loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
+import {
+  integrationWorktreePath,
+  loadCheckpoint,
+  planBranchName,
+  saveCheckpoint,
+} from "@makina/core/checkpoint.ts"
 import { buildDirectory } from "@makina/core/execution.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { branchHead, revParse } from "@makina/core/gitRepository.ts"
+import { autoImplementTargets, plansLeftForPerson } from "@makina/core/modeRuns.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { remoteRef } from "@makina/core/test/gitRemoteFixtures.ts"
-import { DELIVERY_TOKEN, DELIVERY_TOKEN_VARIABLE, deliveryHarness } from "./factoryDeliveryE2e.ts"
+import { required } from "@makina/core/test/required.ts"
+import {
+  DELIVERY_TOKEN,
+  DELIVERY_TOKEN_VARIABLE,
+  type DeliveryHarness,
+  deliveryHarness,
+} from "./factoryDeliveryE2e.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 
 registerFactoryE2eHooks()
@@ -21,8 +33,37 @@ async function completionCommits(root: string, tip = BRANCH): Promise<string[]> 
   return subjects.split("\n").filter((subject) => subject === `chore: record completion of ${SLUG}`)
 }
 
+/**
+ * Save the delivered run of `h` stopped, close its request on the forge, remove the request's branch
+ * from the remote and run the plan again: the report, the cause a first sight of the close stops
+ * with, and what the run left: itself, the count of requests ever opened and the branch on the remote.
+ */
+async function resumedAfterClose(h: DeliveryHarness, run: () => Promise<string>) {
+  const delivered = required(await loadCheckpoint(h.root, SLUG), "the delivered run")
+  const delivery = required(delivered.delivery, "its delivery record")
+  await saveCheckpoint(h.root, { ...delivered, phase: "stopped", stopReason: "stopped by hand" })
+  h.github.close(delivery.number)
+  const branchRef = `refs/heads/${BRANCH}`
+  await gitOk(h.remote, ["update-ref", "-d", branchRef])
+  const report = await run()
+  const saved = await loadCheckpoint(h.root, SLUG)
+  const opened = h.github.requests.filter(
+    (request) => request.method === "POST" && request.path.endsWith("/pulls"),
+  ).length
+  const remote = { parent: "", root: h.root, remote: h.remote, base: delivered.base }
+  return {
+    report,
+    cause: `the pull request ${delivery.url} was closed without being merged`,
+    left: {
+      run: [saved?.phase, saved?.delivery?.number, saved?.delivery?.closed],
+      opened,
+      pushed: await remoteRef(remote, branchRef),
+    },
+  }
+}
+
 test(
-  "a plan with request delivery runs to review with its branch on the remote and one pull request open, keeps no checkout, and a request closed without a merge is delivered again from its branch",
+  "a plan with request delivery runs to review with its branch on the remote and one pull request open, keeps no checkout, and a request closed without a merge is delivered again from its branch only after its close was told",
   async () => {
     const h = await deliveryHarness("delivery-closed", {}, { secondTask: true })
     try {
@@ -49,8 +90,15 @@ test(
       expect(h.logs.join("\n")).toContain(`removed the plan checkout ${checkout}`)
       h.github.close(1)
       expect(await run()).toContain("was closed without being merged")
-      expect(await loadCheckpoint(h.root, SLUG)).toMatchObject({ phase: "stopped" })
-      // Running the plan again attaches a fresh checkout to the kept branch and redoes no task.
+      expect(await loadCheckpoint(h.root, SLUG)).toMatchObject({
+        phase: "stopped",
+        delivery: { number: 1, closed: true },
+      })
+      // The record says the request was closed, so no mode resumes the run into a second request.
+      expect(await autoImplementTargets(h.root)).toEqual([])
+      expect((await plansLeftForPerson(h.root)).map((plan) => plan.slug)).toEqual([SLUG])
+      // A person who names the plan does: running it again attaches a fresh checkout to the kept
+      // branch and redoes no task.
       const before = h.logs.length
       const report = await run()
       expect(report, h.logs.join("\n")).toStartWith(`delivered: plan ${SLUG} — 2/2 task(s) landed`)
@@ -59,9 +107,15 @@ test(
       expect(h.github.pullRequest(2)).toMatchObject({ branch: BRANCH, head })
       expect(await loadCheckpoint(h.root, SLUG)).toMatchObject({
         phase: "review",
-        delivery: { number: 2, head },
+        delivery: { number: 2, head, closed: false },
       })
+      expect(await plansLeftForPerson(h.root)).toEqual([])
       expect(await pathPresent(checkout)).toBe(false)
+      // A run stopped after that delivery, whose request is closed while it is stopped: no look saw
+      // the close, so the resumed run's own delivery stops on it before it pushes or opens anything.
+      const unseen = await resumedAfterClose(h, run)
+      expect(unseen.report).toStartWith(`stopped safely; reason: ${unseen.cause}; `)
+      expect(unseen.left).toEqual({ run: ["stopped", 2, true], opened: 2, pushed: "" })
     } finally {
       await h.github.stop()
     }

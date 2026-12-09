@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { DeliveryRecord } from "../src/deliveryRecord.ts"
 import { gitOk } from "../src/git.ts"
 import { withEnv } from "./env.ts"
 import {
@@ -15,10 +16,19 @@ import {
 } from "./factoryDeliveryFixture.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { commitChange, foreignCommit, remoteRef, URL_CREDENTIALS } from "./gitRemoteFixtures.ts"
+import { required } from "./required.ts"
 
 const STOPPED_PREFIX = "stopped safely while delivering the plan; reason: "
 const KEPT =
   "; the plan's completion is recorded on its branch and nothing was merged; running the plan again repeats the delivery"
+/** What a stop keeps when the plan's recorded request is merged: the record, for the start that lands it. */
+const KEPT_MERGED =
+  "; the plan's completion is recorded on its branch and its delivery record is kept; the next start of the plan looks at that request and lands the plan from its merge"
+/** How the stop on a closed request begins, as the look that finds a request closed begins it. */
+const CLOSED_PREFIX = "stopped safely; reason: "
+/** What a stop keeps when the plan's recorded request was closed: the record, which now says so. */
+const KEPT_CLOSED =
+  "; the plan is not landed and its delivery record is kept; running it again delivers it as a new pull request"
 const MOVED_BASE = /^refused: main moved from the run's base /u
 const DIRTY_BASE = /^refused: base checkout .* has uncommitted changes/u
 const RESUME = `the plan branch ${DELIVERY_BRANCH} is preserved; resume with /makina-implement ${DELIVERY_SLUG}`
@@ -182,6 +192,103 @@ test(
     expect(await fixture.saved()).toBeUndefined()
     expect(github.requests).toEqual([])
     expect(await remoteRef(fixture.remote, `refs/heads/${DELIVERY_BRANCH}`)).toBe("")
+  }),
+)
+
+/** The requests the fake GitHub was asked to open. */
+function openings(github: FakeGithub) {
+  return github.requests.filter(
+    (request) => request.method === "POST" && request.path.endsWith("/pulls"),
+  )
+}
+
+test(
+  "a recorded request that was merged is never delivered again: the run stops before any push, naming it, and no request is opened",
+  withFault(TOKEN, async (fixture, github) => {
+    const config = githubDelivery(github.url)
+    await fixture.deliver(config)
+    github.merge(1)
+    // The forge removed the merged request's branch, as a repository set to do so does.
+    const branchRef = `refs/heads/${DELIVERY_BRANCH}`
+    await gitOk(fixture.remote.remote, ["update-ref", "-d", branchRef])
+    const report = await fixture.deliver(config)
+    // Nothing was pushed: the branch the forge removed stays removed.
+    expect(await remoteRef(fixture.remote, branchRef)).toBe("")
+    // The report states what is true of a merged request: nothing is delivered, the next start lands it.
+    expect(report).toBe(
+      `${STOPPED_PREFIX}this plan was delivered as pull request 1, which is merged, so nothing was pushed and no second request was opened${KEPT_MERGED}; ${RESUME}`,
+    )
+    expect(openings(github)).toHaveLength(1)
+    expect(() => github.pullRequest(2)).toThrow()
+    expect(await fixture.saved()).toMatchObject({ phase: "stopped", delivery: { number: 1 } })
+  }),
+)
+
+/**
+ * Deliver the fixture's plan, close its request on the forge, remove the request's branch from the
+ * remote and deliver again, with `record` deciding what the delivery record says before that second
+ * delivery; its report, the cause a first sight of the close stops with, and the branch on the remote.
+ */
+async function deliveredAfterClose(
+  fixture: DeliveryFixture,
+  github: FakeGithub,
+  record: (delivery: DeliveryRecord) => DeliveryRecord,
+) {
+  const config = githubDelivery(github.url)
+  await fixture.deliver(config)
+  const delivery = required(fixture.checkpoint.delivery, "the first delivery's record")
+  fixture.checkpoint.delivery = record(delivery)
+  github.close(1)
+  const branchRef = `refs/heads/${DELIVERY_BRANCH}`
+  await gitOk(fixture.remote.remote, ["update-ref", "-d", branchRef])
+  const report = await fixture.deliver(config)
+  return {
+    config,
+    report,
+    cause: `the pull request ${delivery.url} was closed without being merged`,
+    remoteBranch: await remoteRef(fixture.remote, branchRef),
+  }
+}
+
+test(
+  "a recorded request first found closed by a delivery is not replaced: the run stops before any push and says so, and only the delivery after that opens a new request",
+  withFault(TOKEN, async (fixture, github) => {
+    // The record a delivery writes says the request was not closed: the close was seen by no look.
+    const { config, report, cause, remoteBranch } = await deliveredAfterClose(
+      fixture,
+      github,
+      (delivery) => delivery,
+    )
+    expect(report).toBe(`${CLOSED_PREFIX}${cause}${KEPT_CLOSED}; ${RESUME}`)
+    // Nothing was pushed and nothing opened: the close is told first.
+    expect(remoteBranch).toBe("")
+    expect(openings(github)).toHaveLength(1)
+    expect(await fixture.saved()).toMatchObject({
+      phase: "stopped",
+      stopReason: cause,
+      delivery: { number: 1, closed: true },
+    })
+    // The close was told, so running the plan again delivers it as a new request.
+    const again = await fixture.deliver(config)
+    expect(again).toContain(`pull request ${github.url}/${REPOSITORY}/pull/2 opened`)
+    expect(await fixture.saved()).toMatchObject({
+      phase: "review",
+      delivery: { number: 2, closed: false },
+    })
+  }),
+)
+
+test(
+  "a record an older version wrote counts as a close not yet seen: the delivery stops on it and opens nothing",
+  withFault(TOKEN, async (fixture, github) => {
+    const { report, cause, remoteBranch } = await deliveredAfterClose(
+      fixture,
+      github,
+      ({ closed: _closed, ...older }) => older,
+    )
+    expect(report).toBe(`${CLOSED_PREFIX}${cause}${KEPT_CLOSED}; ${RESUME}`)
+    expect([remoteBranch, openings(github).length]).toEqual(["", 1])
+    expect(await fixture.saved()).toMatchObject({ phase: "stopped", delivery: { closed: true } })
   }),
 )
 

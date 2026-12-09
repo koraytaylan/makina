@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
+import { editedConfig } from "../src/configEdit.ts"
 import { parseGate } from "../src/configGates.ts"
+import { editedInitSettings } from "../src/configInitEdit.ts"
+import { editedAllRoleModels, editedRoleModel } from "../src/configModelEdit.ts"
+import { editedSource } from "../src/configSourceEdit.ts"
+import { declarationLength, splitTomlLines } from "../src/configTomlLines.ts"
+import { currentAnswers } from "../src/initCurrent.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
 
 const emptyGatesRefusal = /\[\[gates\]\] must be a non-empty array/u
@@ -73,18 +79,75 @@ test("fails closed on invalid TOML", () => {
   expect(() => parseFactoryConfig("not [ valid toml")).toThrow(invalidTomlRefusal)
 })
 
-test("an invalid TOML refusal keeps the parser error as its cause without a name prefix", () => {
-  let thrown: unknown
+/** How often the made-up token repeats its letters: the length of a real token's shape. */
+const TOKEN_REPEATS = 13
+
+/** A made-up token shape, written where a variable's name belongs. */
+const MADE_UP_TOKEN = "abcd".repeat(TOKEN_REPEATS)
+
+/** Where the parser finds the fault: the token's line, and the column of the token or of the line's end. */
+const FAULT_LINE = 2
+const TOKEN_KEY = "token_env = "
+const UNQUOTED_COLUMN = TOKEN_KEY.length + 1
+const OPEN_QUOTE_COLUMN = `${TOKEN_KEY}"${MADE_UP_TOKEN}`.length + 1
+
+/** What `read` threw for `text`. */
+function thrownBy(read: (text: string) => unknown, text: string): Error {
   try {
-    parseFactoryConfig("not [ valid toml")
+    read(text)
   } catch (error) {
-    thrown = error
+    return error as Error
   }
-  expect(thrown).toBeInstanceOf(Error)
-  const { message, cause } = thrown as Error
-  expect(cause).toBeInstanceOf(Error)
-  expect(message).toBe(`factory.toml is not valid TOML: ${(cause as Error).message}`)
-})
+  throw new Error("nothing was thrown")
+}
+
+test.each([
+  [
+    "a value without quotes",
+    `[azure]\n${TOKEN_KEY}${MADE_UP_TOKEN}\n`,
+    FAULT_LINE,
+    UNQUOTED_COLUMN,
+  ],
+  ["a quote left open", `[azure]\n${TOKEN_KEY}"${MADE_UP_TOKEN}\n`, FAULT_LINE, OPEN_QUOTE_COLUMN],
+])(
+  "an invalid TOML refusal names the line and column of the fault and quotes nothing of the file: %s",
+  (_name, text, line, column) => {
+    const readers: ((text: string) => unknown)[] = [
+      parseFactoryConfig,
+      currentAnswers,
+      (settings) => editedInitSettings(settings, { concurrency: "2" }),
+      (settings) => editedSource(settings, { kind: "plans" }),
+      (settings) => editedConfig(settings, { concurrency: 2 }),
+      (settings) => editedRoleModel(settings, "architect", "provider/model"),
+      (settings) => editedRoleModel(settings, "architect", null),
+      editedAllRoleModels,
+    ]
+    for (const read of readers) {
+      const { message, cause } = thrownBy(read, text)
+      expect(message).toStartWith(
+        `factory.toml is not valid TOML: line ${line}, column ${column}: `,
+      )
+      expect(message).not.toContain(MADE_UP_TOKEN)
+      expect(message).not.toContain("\n")
+      expect(cause).toBeUndefined()
+    }
+  },
+)
+
+test.each([
+  ["a value without quotes", `${TOKEN_KEY}${MADE_UP_TOKEN}`],
+  ["a quote left open", `${TOKEN_KEY}"${MADE_UP_TOKEN}`],
+])(
+  "the line editor's refusal of a declaration it cannot read names the declaration and quotes nothing of it: %s",
+  (_name, declaration) => {
+    const { lines } = splitTomlLines(`[azure]\n${declaration}\n`)
+    const { message } = thrownBy(
+      () => declarationLength(lines, FAULT_LINE - 1, lines.length, "token_env"),
+      "",
+    )
+    expect(message).toBe("Cannot safely edit this token_env declaration.")
+  },
+)
 
 test("an array gate is refused as a non-table, not as a nameless gate", () => {
   expect(() => parseFactoryConfig('gates = [["a", "b"]]')).toThrow(gateTableRefusal)

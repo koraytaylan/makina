@@ -23,7 +23,6 @@ import {
   runName,
   sayOnce,
   WAIT_SUBJECT,
-  WATCH_NAME,
   type WatchHost,
   type WatchPorts,
   type WatchSession,

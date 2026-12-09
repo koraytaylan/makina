@@ -5,6 +5,7 @@ import type { ModelRole } from "@makina/core/configModels.ts"
 import { MODEL_ID_KEY, PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { removeFixtures, scratchInto } from "@makina/core/test/execution.ts"
+import { within } from "@makina/core/test/timing.ts"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { registerRoleModelPickers } from "../src/tuiModel.ts"
@@ -60,6 +61,12 @@ async function fixtureLocation(options: FixtureOptions) {
   const location = { directory }
   return { root, path, location }
 }
+
+/**
+ * Bound on a wait for a command's outcome, which reads and writes the settings first: below the suite's 20 s per-test
+ * limit, so a hang is named.
+ */
+const OUTCOME_WAIT_MS = 15_000
 
 /** The capitalized role name every picker title and toast shows. */
 export const roleLabel = (role: ModelRole) => role.charAt(0).toUpperCase() + role.slice(1)
@@ -143,12 +150,17 @@ export async function fixture(options: FixtureOptions = {}) {
   }
 }
 
+/** The toast `h`'s command ends with, bounded by {@link OUTCOME_WAIT_MS}. */
+export function outcome<Outcome>(h: { completion: Promise<Outcome> }): Promise<Outcome> {
+  return within(h.completion, "the command's outcome", OUTCOME_WAIT_MS)
+}
+
 export function run(
   h: Awaited<ReturnType<typeof fixture>>,
   role: ModelRole = "architect",
 ): Promise<ToastOptions> {
   h.commands.get(`makina.${role}-model`)?.run()
-  return h.completion
+  return outcome(h)
 }
 
 /** Removes the picker fixtures a test file created, once that file's test has finished. */

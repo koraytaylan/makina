@@ -16,7 +16,7 @@ async function forkedBranch(): Promise<string> {
   await initTestRepository(root)
   await mkdir(join(root, PLAN), { recursive: true })
   await writeFile(join(root, RECORD), "approved\n")
-  await commitAll(root, "base", { withoutHooks: true })
+  await commitAll(root, "base")
   await gitOk(root, ["branch", "plan"])
   await gitOk(root, ["checkout", "-q", "-b", "task"])
   return root
@@ -27,7 +27,7 @@ async function commitFiles(root: string, message: string, files: Record<string, 
   await Promise.all(
     Object.entries(files).map(([path, content]) => writeFile(join(root, path), content)),
   )
-  await commitAll(root, message, { withoutHooks: true })
+  await commitAll(root, message)
 }
 
 test("a branch whose work never touched the authorization record has no drift", async () => {

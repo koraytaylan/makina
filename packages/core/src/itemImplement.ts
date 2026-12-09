@@ -10,6 +10,7 @@
 
 import { IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { listIntakeRecords } from "./intakeRecord.ts"
 import { liveModes } from "./modeControl.ts"
@@ -106,11 +107,18 @@ function modeDescription(kind: "auto" | "watch"): string {
   return "auto mode"
 }
 
-/** The refusal of a start while another mode of the repository runs, or undefined when none does. */
+/**
+ * The refusal of a start while another mode of the repository runs, or undefined when none does. A
+ * mode whose lock cannot be verified is refused with that cause, never as a mode that runs.
+ */
 async function modeRefusal(root: string): Promise<string | undefined> {
   const live = await liveModes(root)
   if (live.length === 0) {
     return undefined
+  }
+  const unverified = live.find((mode) => mode.lockError !== undefined)
+  if (unverified !== undefined) {
+    return unverifiedModeText(unverified.kind, unverified.lockError)
   }
   const kinds = live.map((mode) => modeDescription(mode.kind))
   return `${kinds.join(" and ")} already runs for this repository and would start the same plans; let it finish or end it with /${STOP_COMMAND_NAME}, then run the command again`
@@ -193,5 +201,4 @@ async function startItemIfNamed(
   return await startItemImplement(workflows, { sessionId, root, item })
 }
 
-export type { ItemRequest }
-export { itemKeyAt, itemKeyOf, startItemIfNamed, startItemImplement }
+export { itemKeyOf, startItemIfNamed }

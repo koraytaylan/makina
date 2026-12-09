@@ -1,19 +1,24 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { loadCheckpoint } from "@makina/core/checkpoint.ts"
-import { gitOk } from "@makina/core/git.ts"
+import { loadCheckpoint, slugDir } from "@makina/core/checkpoint.ts"
+import { gitOk, shortOid } from "@makina/core/git.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
 import { statusClean } from "@makina/core/gitStatus.ts"
 import { GATE_CORRECTION_LEAD } from "@makina/core/prompts.ts"
 import { INTEGRATION_WORKTREE_PATH, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
+import { everCommitted, PLAN_BRANCH, runWithoutRestore } from "./factoryE2eUnrestored.ts"
 
 registerFactoryE2eHooks()
 
 /** The closing line the style gates require, which a developer never writes. */
 const FORMATTED = "// formatted"
+
+/** The file a failed fix leaves behind in the checkout it ran in. */
+const LEFTOVER = "fix-leftover.txt"
 
 /** A style check on `file` with the fix that appends the line it requires. */
 function styleGate(file: string) {
@@ -95,6 +100,67 @@ test(
       await readFile(join(integration, "docs", "plans", PLAN_SLUG, "STATUS.md"), "utf8"),
     ).not.toContain("forged")
     expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("failed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "what a refused final plan gate fix left in a plan checkout the host cannot clean is recorded before the fix runs and committed by no run: the next run removes it before it judges the plan",
+  async () => {
+    const h = await harness(
+      "plan-gate-fix-leftovers",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
+    // Only the final sweep judges the plan tree, and its gate passes on what its own failed fix leaves:
+    // the run's saved state as the fix found it.
+    h.config.planGateSeconds = 0
+    h.config.gates.push({
+      name: "plan-style",
+      command: `test -f ${LEFTOVER}`,
+      fix: `cp '${join(slugDir(h.root, PLAN_SLUG), "state.json")}' ${LEFTOVER} && false`,
+    })
+    const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+    expect(await runWithoutRestore(h)).toStartWith("failed: final plan gates did not pass")
+    const record = { kept: await revParse(integration, "HEAD"), fix: true as const }
+    expect((await Bun.file(join(integration, LEFTOVER)).json()).planCorrection).toEqual(record)
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planCorrection).toEqual(record)
+    expect(await h.run(), h.logs.join("\n")).toStartWith("failed: final plan gates did not pass")
+    expect(h.logs).toContainEqual(
+      expect.stringContaining(
+        `${PLAN_BRANCH} is back at ${shortOid(record.kept)}, the commit the host ran a gate's approved fix on`,
+      ),
+    )
+    expect(await everCommitted(h, PLAN_BRANCH)).not.toContain(LEFTOVER)
+    expect(await everCommitted(h, "main")).not.toContain(LEFTOVER)
+    expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planCorrection).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a refused fix that left nothing, on a gate that passes when run again, leaves no record of a fix under way",
+  async () => {
+    const h = await harness(
+      "plan-gate-fix-unstable",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
+    h.config.planGateSeconds = 0
+    const marker = join(slugDir(h.root, PLAN_SLUG), "ran-once")
+    h.config.gates.push({
+      name: "plan-style",
+      command: `test -f '${marker}' || { touch '${marker}'; false; }`,
+      fix: "false",
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("gate 'plan-style': passed when run again on the same tree"),
+    )
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planCorrection).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

@@ -234,7 +234,7 @@ class RunStatus {
   }
 }
 
-export interface RunStatusOptions extends Omit<LocationAnchorOptions, "title"> {
+interface RunStatusOptions extends Omit<LocationAnchorOptions, "title"> {
   root: string
   slug: string
   /** Told about a status session operation that failed; status never fails the run. */

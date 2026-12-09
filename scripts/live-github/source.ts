@@ -75,7 +75,6 @@ async function intakeRound(live: LiveCheck): Promise<void> {
   const comments = await api.list(`/issues/${first.key}/comments`, {}, "the comments", undefined)
   const last = record(comments.items.at(-1), "the issue's comments")
   check(last.body === LIVE_COMMENT, "the comment the source posts is the text alone, nothing added")
-  check(source.reference(first).includes(`#${first.key}`), "the reference names the issue")
   await source.mark(first, "done")
   const closed = record(
     await api.send("GET", `/issues/${first.key}`, undefined, undefined),

@@ -1,5 +1,5 @@
-import { env as processEnvironment } from "node:process"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import {
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
@@ -27,17 +27,25 @@ const OPENCODE_ROLE_AGENT = "build"
 async function checkoutOnlyScope(
   confinement: Confinement,
   variables: Record<string, string>,
+  environment: HostEnvironment,
 ): Promise<CheckoutOnlyScope> {
   const [sandboxed, scope] = await Promise.all([
     checkoutOnlySandboxAvailable(confinement.checkout),
     // The shell inherits the host's environment under the role's variables, agent sockets included.
-    checkoutOnlyShellScope(confinement, { ...processEnvironment, ...variables }),
+    checkoutOnlyShellScope(confinement, { ...environment, ...variables }),
   ])
   return { sandboxed, ...scope }
 }
 
-/** The role-environment members: a role's variables and confinement bound to its checkout, and their clearing. */
-function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
+/**
+ * The role-environment members: a role's variables and confinement bound to its checkout, and their clearing.
+ * A role's shell scope is derived from `environment`, the host's, under the role's own variables.
+ */
+function roleEnvironmentMembers(
+  registry: EnvironmentRegistry,
+  owner: symbol,
+  environment: HostEnvironment = hostEnvironment(),
+) {
   return {
     environment: async (
       input: {
@@ -57,12 +65,11 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
       let checkoutOnly: CheckoutOnlyScope | undefined
       let writable: WritableScope | undefined
       if (input.checkoutOnly === true) {
-        checkoutOnly = await checkoutOnlyScope(confinement, input.variables)
+        checkoutOnly = await checkoutOnlyScope(confinement, input.variables, environment)
       } else {
         // The shell inherits the host's environment under the role's variables, as checkoutOnlyScope does.
-        writable = (
-          await roleWritableScope(confinement, { ...processEnvironment, ...input.variables })
-        ).scope
+        writable = (await roleWritableScope(confinement, { ...environment, ...input.variables }))
+          .scope
       }
       options?.signal?.throwIfAborted()
       registry.sessions.set(input.sessionID, {

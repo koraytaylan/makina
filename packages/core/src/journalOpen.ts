@@ -53,7 +53,8 @@ async function checkoutFacts(directory: string): Promise<Record<string, unknown>
 
 /**
  * The journal of the instance loaded for `directory`, counted as loaded until it is unregistered. A host that loads
- * for no directory records among the shared journals.
+ * for no directory records among the shared journals, and a directory whose repository cannot be learned keeps its
+ * journals under its own key.
  */
 async function openJournal(directory: string | undefined): Promise<Journal> {
   const name = journalName(new Date())
@@ -67,7 +68,7 @@ async function openJournal(directory: string | undefined): Promise<Journal> {
   const shared = createJournal(join(journalRoot(), SHARED_JOURNALS, name), process_)
   let journal = shared
   if (directory !== undefined) {
-    const key = repoKey(await repositoryIdentity(directory))
+    const key = repoKey(await repositoryIdentity(directory).catch(() => directory))
     journal = createJournal(join(journalRoot(), key, name), {
       ...process_,
       ...(await checkoutFacts(directory)),

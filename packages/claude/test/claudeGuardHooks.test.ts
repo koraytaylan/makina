@@ -134,12 +134,18 @@ test("a skipped compaction, the main conversation's and another agent's leave no
   expect(outcomes.map(({ written }) => written.size)).toEqual([0, 0, 0])
 })
 
-test("the mod's bridge tool and a tool named as any bridge call read as bridge tools, and no other tool does", () => {
+test("the mod's bridge tool and a tool named as any bridge call read as bridge tools, and no other tool does: the guard's own spelling of their prefix is the engine's", () => {
   const names = [BRIDGE_HELLO_TOOL, ...BRIDGE_CALL_NAMES].map((name) =>
     pluginMcpToolName(MOD_PLUGIN_NAME, name),
   )
   expect(names.filter((name) => !isModBridgeTool(name))).toEqual([])
-  expect(isModBridgeTool(pluginMcpToolName(MOD_PLUGIN_NAME, "verify"))).toBe(false)
+  const others = [
+    pluginMcpToolName(MOD_PLUGIN_NAME, "verify"),
+    pluginMcpToolName(MOD_PLUGIN_NAME, "hostile"),
+    pluginMcpToolName("another", BRIDGE_HELLO_TOOL),
+    BRIDGE_HELLO_TOOL,
+  ]
+  expect(others.filter(isModBridgeTool)).toEqual([])
 })
 
 test("the mod's own bridge call needs no person's answer, and nothing else is cleared", async () => {

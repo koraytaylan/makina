@@ -9,7 +9,6 @@ import { join } from "node:path"
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
-import type { DeliveryLook } from "./deliveryLook.ts"
 import { settleLookedRequest, withRequestLook } from "./deliverySettle.ts"
 import {
   type ReviewCheckpoint,
@@ -34,7 +33,6 @@ import { budgetSpentComment, type RoundCount, roundName } from "./feedbackText.t
 import type { ReviewFeedback } from "./forge.ts"
 import { loadPlan } from "./plan.ts"
 import { correctionStart } from "./reviewedCorrection.ts"
-import type { DeliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
@@ -150,25 +148,28 @@ async function announceRound(
   )
 }
 
-/** Act on a look taken under the lock: settle any answer but changes, which a round answers. */
-async function actOnLook(
-  deps: FactoryDeps,
-  checkpoint: ReviewCheckpoint,
-  service: DeliveryService,
-  look: DeliveryLook,
-): Promise<string> {
-  if (look.kind !== "changes") {
-    const settlement = { deps, checkpoint, service, request: look.request }
-    return settleLookedRequest(settlement, look, checkpoint)
-  }
-  if (checkpoint.delivery.rounds >= deps.config.reviewRounds) {
-    return stopSpentBudget(deps, checkpoint)
-  }
-  return answerChanges(await roundDependencies(deps, checkpoint), checkpoint, look.feedback)
-}
+/** What a look taken under the lock came to: a report, or the changes a round answers. */
+type LookTaken = { report: string } | { feedback: ReviewFeedback }
 
-/** A look taken under the lock, or the report of one that could not be taken. */
-type LookTaken = { report: string } | { service: DeliveryService; look: DeliveryLook }
+/**
+ * Look at the request under the lock and settle there any answer but changes, which a round
+ * answers: a fault of the settlement is then reported as a fault of the look is, with the run left
+ * in review and the remote named, never its URL.
+ */
+function lookUnderLock(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<LookTaken> {
+  return withRequestLook<LookTaken>(
+    deps,
+    checkpoint,
+    async (service, look) => {
+      if (look.kind === "changes") {
+        return { feedback: look.feedback }
+      }
+      const settlement = { deps, checkpoint, service, request: look.request }
+      return { report: await settleLookedRequest(settlement, look, checkpoint) }
+    },
+    (report) => ({ report }),
+  )
+}
 
 /** Carry on from where the run found the round: look at the request again, gate or deliver. */
 async function continueRound(
@@ -178,16 +179,14 @@ async function continueRound(
 ): Promise<string> {
   if (resume.kind === "look") {
     // The feedback may have changed while admission ran: only the look under the lock decides.
-    const looked = await withRequestLook<LookTaken>(
-      deps,
-      checkpoint,
-      (service, look) => Promise.resolve({ service, look }),
-      (report) => ({ report }),
-    )
+    const looked = await lookUnderLock(deps, checkpoint)
     if ("report" in looked) {
       return looked.report
     }
-    return actOnLook(deps, checkpoint, looked.service, looked.look)
+    if (checkpoint.delivery.rounds >= deps.config.reviewRounds) {
+      return stopSpentBudget(deps, checkpoint)
+    }
+    return answerChanges(await roundDependencies(deps, checkpoint), checkpoint, looked.feedback)
   }
   const roundDeps = await roundDependencies(deps, checkpoint)
   const answer = { deps: roundDeps, checkpoint, count: nextRound(deps, checkpoint) }

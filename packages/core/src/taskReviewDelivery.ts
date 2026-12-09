@@ -1,14 +1,17 @@
 /**
- * A review round that delivered no usable verdict: a scope that judged nothing, or a verdict that
- * cites lines the reviewed snapshot does not have. Both are judged again by fresh reviewers of the
- * same snapshot, a bounded number of times, before any architect is asked to resolve the review.
+ * A review round that delivered no usable verdict: a scope that judged nothing, a rejection that
+ * leaves no finding to fix, or a verdict that cites lines the reviewed snapshot does not have. Each
+ * is judged again by fresh reviewers of the same snapshot, a bounded number of times, before any
+ * architect is asked to resolve the review.
  */
 import { resolve } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { relativeInside } from "./planPaths.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { escalateTaskBlocker } from "./taskRetry.ts"
+import { advanceLedger } from "./taskReviewLedger.ts"
 import type { TaskReviewRound } from "./taskReviewRound.ts"
 import { type TaskDriveState, taskProgress } from "./taskRunState.ts"
 import type { Finding } from "./types.ts"
@@ -30,14 +33,21 @@ interface LocatedFinding {
 
 /**
  * The progress a round that delivered no usable verdict routes to, or undefined when its verdicts
- * stand. A scope that judged nothing is reviewed again; a verdict that cites lines the reviewed
- * snapshot lacks is discarded and reviewed again, never handed to an architect.
+ * stand. A scope that judged nothing is reviewed again; a rejection that leaves no finding to fix,
+ * and a verdict that cites lines the reviewed snapshot lacks, are discarded and reviewed again,
+ * never accepted and never handed to a fixer. Only once the fresh rounds are spent is an architect
+ * asked to resolve the review, with a cause that names the findings the host `dropped` from the round.
  */
 async function unusableRound(
   state: TaskDriveState,
   round: TaskReviewRound,
   reviewedHead: string,
+  dropped: readonly Finding[],
 ): Promise<TaskProgress | undefined> {
+  const empty = emptyRejections(state.context.tstate, round)
+  if (empty.length > 0) {
+    return discardEmptyRejections(state, empty, dropped)
+  }
   if (round.uncovered.length > 0 && round.findings.length === 0) {
     // No scope judged its range, so the review established no coverage and named no defect.
     return retryReviewDelivery(state, `of ${round.uncovered.join(", ")} delivered no valid verdict`)
@@ -47,6 +57,48 @@ async function unusableRound(
     return discardMisplacedRound(state, beyond)
   }
   return undefined
+}
+
+/**
+ * The scopes whose rejection gives the round nothing to act on: the round keeps no finding, and
+ * what its scopes resolved leaves no ledger entry open. Such a round cannot accept the work, since
+ * a reviewer rejected it, and names no defect a fixer could close.
+ */
+function emptyRejections(
+  tstate: Pick<TaskCheckpoint, "reviewLedger">,
+  round: TaskReviewRound,
+): string[] {
+  if (round.rejected.length === 0 || round.findings.length > 0) {
+    return []
+  }
+  const open = advanceLedger(tstate.reviewLedger ?? [], { resolved: round.resolved, findings: [] })
+  if (open.length > 0) {
+    return []
+  }
+  return round.rejected
+}
+
+/**
+ * Discard the verdicts of the scopes whose rejection left nothing to fix, and review the same
+ * snapshot again: fresh reviewers judge those scopes, and the other scopes' verdicts are reused.
+ * Findings the host `dropped` are named as the host's drop, never as a reviewer that found nothing.
+ */
+function discardEmptyRejections(
+  state: TaskDriveState,
+  scopes: string[],
+  dropped: readonly Finding[],
+): Promise<TaskProgress> {
+  for (const scope of scopes) {
+    delete state.context.tstate.reviewRound?.verdicts[scope]
+  }
+  let left = " but left no finding to fix"
+  if (dropped.length > 0) {
+    const named = dropped.map((finding) =>
+      [finding.title, finding.file].filter(Boolean).join(", at "),
+    )
+    left = `, but the host dropped every finding as about code the task did not change since the rejected snapshot (${named.join("; ")})`
+  }
+  return retryReviewDelivery(state, `of ${scopes.join(", ")} rejected the work${left}`)
 }
 
 /**
@@ -139,4 +191,4 @@ async function retryReviewDelivery(state: TaskDriveState, detail: string): Promi
   )
 }
 
-export { findingsBeyondSnapshot, unusableRound }
+export { findingsBeyondSnapshot, MAX_REVIEW_DELIVERY_RETRIES, unusableRound }

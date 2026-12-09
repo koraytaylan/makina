@@ -6,7 +6,8 @@
  *
  * `ps` prints the start time (`lstart`) to the second, read here in UTC so every engine reads the same value
  * whatever its time zone, and recorded as seconds since the epoch: digits, as the Linux clock-tick count is. The
- * command line is the arguments joined by spaces, where Linux separates them with NUL; a zombie's is `<defunct>`.
+ * command line is the arguments joined by spaces, where Linux separates them with NUL; a zombie's is `<defunct>`,
+ * and arguments `ps` could not read are no command line.
  */
 
 import { asRefusal } from "@makina/core/errorMessage.ts"
@@ -38,6 +39,11 @@ const PS_ROW =
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 /** The state letter `ps` gives a zombie, first in its `stat` column. */
 const ZOMBIE_STATE = "Z"
+/**
+ * What `ps` prints in place of arguments it could not read, as while a process replaces its program or
+ * exits: the process's name in parentheses.
+ */
+const UNREAD_ARGUMENTS = /^\(.+\)$/u
 
 /** One process as `ps` reports it. */
 interface PsRecord {
@@ -74,6 +80,17 @@ function lstartSeconds(fields: Record<string, string | undefined>): string | und
   return String(date.getTime() / MILLISECONDS_PER_SECOND)
 }
 
+/**
+ * The command line a `ps` command column gives: none for arguments `ps` could not read, so the process is
+ * told from another by its start time, as a zombie is, and never taken for another for want of its arguments.
+ */
+function commandLineOf(command: string): string {
+  if (UNREAD_ARGUMENTS.test(command)) {
+    return ""
+  }
+  return command
+}
+
 /** The record a `ps` reply of {@link PS_COLUMNS} gives for `pid`, or undefined when it does not parse as one. */
 function parsePsRecord(text: string, pid: number): PsRecord | undefined {
   const fields = PS_ROW.exec(text)?.groups
@@ -88,7 +105,7 @@ function parsePsRecord(text: string, pid: number): PsRecord | undefined {
     processGroup: Number(fields.group),
     zombie: (fields.state ?? "").startsWith(ZOMBIE_STATE),
     startTime,
-    commandLine: fields.command ?? "",
+    commandLine: commandLineOf(fields.command ?? ""),
   }
 }
 
@@ -126,5 +143,4 @@ async function readPsRecord(pid: number): Promise<PsRecord | undefined> {
   return psRunRecord(run, pid)
 }
 
-export type { PsRecord }
 export { parsePsRecord, psRunRecord, readPsRecord }

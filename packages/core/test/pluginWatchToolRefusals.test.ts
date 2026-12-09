@@ -6,9 +6,13 @@ import type { SessionApi } from "../src/sessions.ts"
 import { watchStatusText } from "../src/watchStatus.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { withFakeJira } from "./fakeJira.ts"
+import { plantUnverifiableWatch } from "./modeControlFixtures.ts"
+import { jiraOptions } from "./sourceJiraFixture.ts"
 import {
   execution,
   JIRA_SOURCE,
+  jiraTable,
   SESSION,
   savedSettings,
   watchTool,
@@ -147,6 +151,28 @@ test.each([
   expect(result.value).toEqual({ ok: false, error })
   expect(result.failed).toBe(true)
   expect(requests).toEqual([])
+})
+
+test("a watch whose lock cannot be verified is never called running to a model: a start is refused with the cause before anything is saved, and the status says so", async () => {
+  await withFakeJira(jiraOptions("datacenter"), async (jira) => {
+    const before = await writeSettings(root, ...jiraTable(jira))
+    const unverified = await plantUnverifiableWatch(root)
+    const { call, requests } = watchTool(root)
+    const refusal = {
+      ok: false,
+      error: `refused: nothing was saved and no watch was started: ${unverified}`,
+    }
+    const changed = await call({ action: "start", source: JIRA_SOURCE })
+    expect(changed.value).toEqual(refusal)
+    expect(changed.failed).toBe(true)
+    expect((await call({ action: "start" })).value).toEqual(refusal)
+    expect(await savedSettings(root)).toBe(before)
+    expect(requests).toEqual([])
+    expect((await call({ action: "status" })).value).toEqual({
+      ok: true,
+      watch: `Makina watch: ${unverified}.\nPlans in review: none.\nWork: the approved plans.`,
+    })
+  })
 })
 
 test("a session that is in no repository is refused", async () => {

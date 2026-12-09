@@ -3,7 +3,8 @@
  * host_reply. The queue pushes each request to the one attached subscriber as it is queued, and
  * delivery is at-least-once: a subscriber that attaches is first pushed every request still
  * unacked, so a request whose push was lost with a connection is pushed again. The main-session
- * producer enqueues requests and coalesces ui.refresh while one is unacked. The state lives in
+ * producer enqueues requests and coalesces ui.refresh while one is unacked; a refresh that coalesced
+ * into one already pushed is queued once more when that one is acked. The state lives in
  * reloadSafeRegistry; close() marks that shared state closed and discards its queued items.
  */
 
@@ -20,7 +21,13 @@ import {
   MAX_UNACKED_REQUESTS,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
-import { createState, detach, type QueueState, type QueueSubscriber } from "./bridgeQueueState.ts"
+import {
+  createState,
+  detach,
+  type PendingRefresh,
+  type QueueState,
+  type QueueSubscriber,
+} from "./bridgeQueueState.ts"
 import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import type { BridgeQueue } from "./contract.ts"
 
@@ -55,11 +62,18 @@ interface BridgeProducer extends BridgeQueue {
 /** The refusal of a request that waits on a closed queue. */
 const CLOSED_QUEUE_MESSAGE = "the connection to Claude Code is closed"
 
-/** Acks an unacked item and hands its payload to a waiting producer, or classifies an id that already left the queue. */
+/**
+ * Acks an unacked item and hands its payload to a waiting producer, or classifies an id that already
+ * left the queue. The ack of a refresh that a later one coalesced into after its push queues one more,
+ * since the mod may have read the run view before that later change.
+ */
 function settleReply(state: QueueState, { id, payload }: ReplyRequest): HostReplyResult {
   if (detach(state, id) !== undefined) {
     state.waiters.get(id)?.resolve(payload)
     state.waiters.delete(id)
+    if (state.refresh?.id === id && state.refresh.again) {
+      enqueue(state, { kind: "ui.refresh" })
+    }
     return { ok: true, id, status: "acked" }
   }
   if (state.settled.has(id)) {
@@ -90,14 +104,13 @@ function closeState(state: QueueState): void {
   state.settled.clear()
 }
 
-/** The id of the unacked ui.refresh request, when one is still waiting to be acked. */
-function pendingRefreshId(state: QueueState): string | undefined {
-  for (const request of state.unacked.values()) {
-    if (isHostRequestPayload(request.payload) && request.payload.kind === "ui.refresh") {
-      return request.id
-    }
+/** The ui.refresh still waiting to be acked, when there is one. */
+function pendingRefresh(state: QueueState): PendingRefresh | undefined {
+  const { refresh } = state
+  if (refresh === undefined || !state.unacked.has(refresh.id)) {
+    return undefined
   }
-  return undefined
+  return refresh
 }
 
 /** Issues the next queue id: the prefix, a hyphen and a sequence that never repeats in this process. */
@@ -110,15 +123,21 @@ function nextRequestId(): string {
 
 /**
  * Keeps the queue within MAX_UNACKED_REQUESTS by dropping the oldest requests no producer waits on:
- * notices, summaries and redraws that no mod took. A request a producer waits on is never dropped;
- * its producer's own bound or cancellation takes it off the queue.
+ * notices, summaries and redraws that no mod took. A request a producer waits on is never dropped,
+ * the one just queued included when it is `waited`, before its waiter is registered; its producer's
+ * own bound or cancellation takes it off the queue.
  */
-function dropOverBound(state: QueueState): void {
+function dropOverBound(
+  state: QueueState,
+  queued: { readonly id: string; readonly waited: boolean },
+): void {
   const excess = state.unacked.size - MAX_UNACKED_REQUESTS
   if (excess <= 0) {
     return
   }
-  const unwaited = [...state.unacked.keys()].filter((id) => !state.waiters.has(id))
+  const unwaited = [...state.unacked.keys()].filter(
+    (id) => !(state.waiters.has(id) || (queued.waited && id === queued.id)),
+  )
   for (const id of unwaited.slice(0, excess)) {
     state.unacked.delete(id)
   }
@@ -127,8 +146,9 @@ function dropOverBound(state: QueueState): void {
 /**
  * Queues one request and pushes it to the attached subscriber at once. A ui.refresh repeats the one
  * still unacked, so it coalesces instead of queueing again. Every refusal leaves the queue unchanged.
+ * A `waited` request is one a producer is about to wait on, so the bound never drops it.
  */
-function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult {
+function enqueue(state: QueueState, payload: HostRequestPayload, waited = false): EnqueueResult {
   if (state.closed) {
     return bridgeRefusal("closed", CLOSED_QUEUE_MESSAGE)
   }
@@ -142,14 +162,18 @@ function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult 
     )
   }
   if (payload.kind === "ui.refresh") {
-    const pending = pendingRefreshId(state)
+    const pending = pendingRefresh(state)
     if (pending !== undefined) {
-      return { ok: true, id: pending, status: "coalesced" }
+      pending.again ||= pending.pushed
+      return { ok: true, id: pending.id, status: "coalesced" }
     }
   }
   const request = { id: nextRequestId(), payload }
   state.unacked.set(request.id, request)
-  dropOverBound(state)
+  dropOverBound(state, { id: request.id, waited })
+  if (payload.kind === "ui.refresh") {
+    state.refresh = { id: request.id, pushed: state.subscriber !== undefined, again: false }
+  }
   state.subscriber?.push(request)
   return { ok: true, id: request.id, status: "queued" }
 }
@@ -165,7 +189,7 @@ function requestReply(
       reject(new Error(asRefusal("the request was cancelled before it was queued")))
       return
     }
-    const accepted = enqueue(state, payload)
+    const accepted = enqueue(state, payload, true)
     if (!accepted.ok) {
       reject(new Error(asRefusal(accepted.message)))
       return
@@ -204,6 +228,10 @@ function subscribe(state: QueueState, subscriber: QueueSubscriber): () => void {
   const earlier = state.subscriber
   state.subscriber = subscriber
   earlier?.end("superseded")
+  const refresh = pendingRefresh(state)
+  if (refresh !== undefined) {
+    refresh.pushed = true
+  }
   for (const request of state.unacked.values()) {
     subscriber.push(request)
   }

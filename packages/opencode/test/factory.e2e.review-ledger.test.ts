@@ -2,8 +2,9 @@ import { expect, test } from "bun:test"
 import { appendFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
-import { retryLiveTask } from "@makina/core/liveTaskRetry.ts"
+import { type LiveTaskRetryOutcome, retryLiveTask } from "@makina/core/liveTaskRetry.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
+import type { ScriptHandler } from "./factoryE2eFakeSession.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { checkoutOf, devWork, verdictReply } from "./factoryE2eScripts.ts"
@@ -56,6 +57,9 @@ const CLASSES = [
 const RETIRING_ROUND = 3
 const RETIRED_CLASS_ID = "L1"
 
+/** The rounds of a run whose second round does not accept: two rejections and the acceptance. */
+const KEPT_OPEN_REVIEWS = 3
+
 /** One developer retry, so the architect takeover follows the second rejection. */
 const CONFIG_TEXT = `base_branch = "main"
 concurrency = 1
@@ -74,7 +78,7 @@ interface Seen {
   fixes: string[]
   reviewAfterRetry: string
   retried: boolean
-  retryOutcome: string
+  retryOutcome: LiveTaskRetryOutcome | ""
 }
 
 /** A run whose task is rejected until its budgets run out, then retried inside the live run. */
@@ -157,6 +161,96 @@ test(
     expect(failure).toContain(CLASSES[1].title)
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)
     expect(saved?.tasks[TASK]?.reviewLedger).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a later round that rejects and names no finding keeps the classes it did not retire open, and they go to the fixer",
+  async () => {
+    const fixes: string[] = []
+    const ledgers: (string[] | undefined)[] = []
+    let reviews = 0
+    const fix: ScriptHandler = async ({ prompt }) => {
+      if (!prompt.includes("Reviewer notes:")) {
+        return devWork(prompt)
+      }
+      fixes.push(prompt)
+      const saved = await loadCheckpoint(h.root, PLAN_SLUG)
+      ledgers.push(saved?.tasks[TASK]?.reviewLedger?.map((finding) => finding.title))
+      const work = await devWork(prompt)
+      await appendFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "// fixed\n")
+      return work
+    }
+    const h = await harness("review-ledger-kept-open", "true", {
+      develop: fix,
+      takeover: fix,
+      review: () => {
+        reviews += 1
+        if (reviews === 1) {
+          return verdictReply("REJECT", [CLASSES[0], CLASSES[1]])
+        }
+        if (reviews === 2) {
+          // The first class is resolved; the second is neither retired nor raised again.
+          return verdictReply("REJECT", [], [RETIRED_CLASS_ID])
+        }
+        return verdictReply("ACCEPT")
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    // The second round did not accept the task: its open class went to the fixer, alone.
+    expect(reviews).toBe(KEPT_OPEN_REVIEWS)
+    expect(ledgers).toEqual([[CLASSES[0].title, CLASSES[1].title], [CLASSES[1].title]])
+    // The packet keeps the earlier failure; the checklist of the latest names the open class only.
+    const latest = fixes[1]?.slice(fixes[1].lastIndexOf("## Failure")) ?? ""
+    expect(latest).toContain(CLASSES[1].title)
+    expect(latest).not.toContain(CLASSES[0].title)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a later round that rejects only over code the task did not change is judged again by a fresh reviewer, not accepted",
+  async () => {
+    let fixes = 0
+    let reviews = 0
+    const fix: ScriptHandler = async ({ prompt }) => {
+      if (!prompt.includes("Reviewer notes:")) {
+        return devWork(prompt)
+      }
+      fixes += 1
+      const work = await devWork(prompt)
+      await appendFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "// fixed\n")
+      return work
+    }
+    const h = await harness("review-ledger-untouched-code", "true", {
+      develop: fix,
+      takeover: fix,
+      review: () => {
+        reviews += 1
+        if (reviews === 1) {
+          return verdictReply("REJECT", [CLASSES[0]])
+        }
+        if (reviews === 2) {
+          // The open class is resolved; the one finding cites a line the fix did not touch.
+          return verdictReply("REJECT", [CLASSES[1]], [RETIRED_CLASS_ID])
+        }
+        return verdictReply("ACCEPT")
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    expect(reviews).toBe(KEPT_OPEN_REVIEWS)
+    // The dropped finding was never a fix request, and the rejection it came with never an acceptance.
+    expect(fixes).toBe(1)
+    const logged = (text: string) => h.logs.some((line) => line.includes(text))
+    expect(logged("review dropped 1 finding(s) about code the task did not change")).toBe(true)
+    // The fresh round is said to follow the host's own drop, with the finding named, not a reviewer that found nothing.
+    expect(
+      logged(
+        `rejected the work, but the host dropped every finding as about code the task did not change since the rejected snapshot (${CLASSES[1].title}, at ${CLASSES[1].file}); the host reviews the same snapshot again with fresh reviewers (1/2)`,
+      ),
+    ).toBe(true)
+    expect(logged("left no finding to fix")).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

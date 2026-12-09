@@ -192,8 +192,9 @@ function routerContext(
 
 /**
  * The host's stage listener, followed by a request that the mod redraw: the run views show each
- * stage. The queue repeats a redraw it has not been answered for, and one it refuses, as a closed
- * queue does, has no one left to draw for.
+ * stage. The queue coalesces a burst of redraws into one, and queues one more after a redraw already
+ * pushed, so a redraw that starts after the last stage always follows it. A redraw it refuses, as a
+ * closed queue does, has no one left to draw for.
  */
 function redrawingStageListener(
   listener: MakinaHost["onTaskStage"],

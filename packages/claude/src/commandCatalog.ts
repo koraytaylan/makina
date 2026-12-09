@@ -41,7 +41,7 @@ interface ClaudeCommandSpec {
 }
 
 /** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
-const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
+const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops ${STOP_SCOPE_TEXT}, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
 
 /** The name of the command that retries one failed task, which a failed task row's button runs. */
 const RETRY_TASK_COMMAND_NAME = "makina-retry-task"
@@ -57,7 +57,8 @@ const MOD_REQUEST_COMMAND_NAME = "makina-mod-request"
 const CLAUDE_COMMAND_CATALOG = [
   {
     ...INIT_COMMAND_TEXT,
-    argumentHint: "[folder] [--setup] [--source plans|github|gitlab|azure|jira ...]",
+    argumentHint:
+      "[folder] [--source plans|github|gitlab|azure|jira ...] [--delivery local|pull_request ...] [--setup, which needs --source and --delivery]",
   },
   {
     name: STOP_COMMAND_NAME,

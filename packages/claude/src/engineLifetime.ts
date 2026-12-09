@@ -3,7 +3,8 @@
  * relay, and while a relay is connected it stays. With none connected it looks at the Claude Code
  * process at a fixed pace: once that process is gone the server ends at once, and while it lives
  * the server waits a grace period for a relay to return, which a reconnect of the MCP server takes,
- * before it ends as well. Nothing looks at anything while a relay is connected.
+ * before it ends as well. The grace counts from the moment the server listens, since no relay can
+ * connect before. Nothing looks at anything while a relay is connected.
  */
 
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
@@ -30,6 +31,8 @@ interface LifetimeOptions {
 
 /** A server's lifetime watch. */
 interface EngineLifetime {
+  /** Says the server listens: the grace period starts now, unless a relay is already connected. */
+  readonly listening: () => void
   /** Takes the number of connected relays each time it changes. */
   readonly relays: (count: number) => void
   /** Ends the watch without ending the server; the server is stopping by other means. */
@@ -54,12 +57,15 @@ function knownGone(options: LifetimeOptions, failures: { reported: boolean }): b
   }
 }
 
-/** Starts the watch of a server that has no relay yet: the relay that started it is about to connect. */
+/**
+ * Starts the watch of a server that does not listen yet: it looks at the Claude Code process at once,
+ * and counts the grace period only from {@link EngineLifetime.listening}.
+ */
 function watchLifetime(options: LifetimeOptions): EngineLifetime {
   const { end, lookMs = ORPHAN_LOOK_MS, graceMs = RELAY_GRACE_MS } = options
   const failures = { reported: false }
   let timer: ReturnType<typeof setInterval> | undefined
-  let orphanedAt = 0
+  let orphanedAt: number | undefined
   let ended = false
   const unwatch = (): void => {
     clearInterval(timer)
@@ -73,24 +79,29 @@ function watchLifetime(options: LifetimeOptions): EngineLifetime {
   const look = (): void => {
     if (knownGone(options, failures)) {
       finish("its Claude Code process ended")
-    } else if (Date.now() - orphanedAt >= graceMs) {
+    } else if (orphanedAt !== undefined && Date.now() - orphanedAt >= graceMs) {
       finish(`no connection from Claude Code for ${graceMs / MS_PER_SECOND} seconds`)
     }
   }
-  const watch = (): void => {
+  const watch = (since: number | undefined): void => {
     if (timer === undefined) {
-      orphanedAt = Date.now()
+      orphanedAt = since
       timer = setInterval(look, lookMs)
     }
   }
-  watch()
+  watch(undefined)
   return {
+    listening: () => {
+      if (timer !== undefined) {
+        orphanedAt = Date.now()
+      }
+    },
     relays: (count) => {
       if (ended) {
         return
       }
       if (count === 0) {
-        watch()
+        watch(Date.now())
       } else {
         unwatch()
       }

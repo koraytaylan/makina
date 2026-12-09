@@ -12,6 +12,7 @@ import { currentBranch, isAncestor, repositoryRoot, revParse } from "./gitReposi
 import { statusClean } from "./gitStatus.ts"
 import { commitTree } from "./gitTree.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
+import { settleLeftCheckouts } from "./leftCheckouts.ts"
 import { loadPlan } from "./plan.ts"
 import {
   PLAN_AUTHORIZATION_RECORD,
@@ -44,6 +45,11 @@ interface RecoveryOptions {
    * instead of refusing as drift.
    */
   repairSupersedesAmendment?: boolean
+  /**
+   * Set only by the host's own recovery after a repair pass: every unfinished task gets its
+   * plan-amendment budget back, on the checkpoint read under the run lock.
+   */
+  refreshAmendments?: boolean
 }
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
@@ -77,8 +83,10 @@ async function recoverRepairedRun(root: string, slug: string): Promise<string | 
   if (!(checkpoint && recoverablePhase(checkpoint))) {
     return undefined
   }
-  await refreshAmendmentBudgets(root, checkpoint)
-  return await recoverFactoryRun(root, slug, { repairSupersedesAmendment: true })
+  return await recoverFactoryRun(root, slug, {
+    repairSupersedesAmendment: true,
+    refreshAmendments: true,
+  })
 }
 
 /**
@@ -226,6 +234,16 @@ function amendmentNotes(superseded: boolean, carried: readonly string[]): string
 }
 
 /**
+ * The base's HEAD once the base is proven recoverable, and then the settlement of every checkout
+ * the run left holding work nothing accepted, so no checkout is advanced on top of that work.
+ * @throws {Error} The refusal of the base, or of a checkout that holds more than its record accounts for.
+ */
+async function settledBase(root: string, plan: Plan, checkpoint: Checkpoint) {
+  const head = await assertRecoverableBase(root, plan, checkpoint)
+  return { head, settled: await settleLeftCheckouts(root, checkpoint) }
+}
+
+/**
  * Advance every owned checkout onto the current base under the run lock. The
  * `recovery-<uuid>.json` backup is deliberately kept: it is the pre-recovery
  * evidence named in the returned report, which also names every checkout
@@ -242,7 +260,10 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
         `refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`,
     )
   }
-  const head = await assertRecoverableBase(root, plan, checkpoint)
+  if (options.refreshAmendments) {
+    await refreshAmendmentBudgets(root, checkpoint)
+  }
+  const { head, settled } = await settledBase(root, plan, checkpoint)
   const saved = structuredClone(checkpoint)
   const baseMoved = checkpoint.base !== head
   await assertAmendmentOnDeletedBase(root, checkpoint, head, options)
@@ -257,7 +278,7 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
     base,
     mode: "recover",
   })
-  actions.unshift(...rewritten.notes, ...amendmentNotes(superseded, carried))
+  actions.unshift(...settled, ...rewritten.notes, ...amendmentNotes(superseded, carried))
   const mutations = actions.map((action) => `; ${action}`).join("")
   if (
     !(superseded || rewritten.changed || baseMoved) &&

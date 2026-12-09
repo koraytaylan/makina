@@ -2,10 +2,11 @@ import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
 import { INIT_COMMAND_TEXT } from "./commandText.ts"
-import { configuredBaseBranch, parseFactoryConfig, readFactoryConfigText } from "./config.ts"
+import { configuredBaseBranch, parseFactoryConfig, readFactoryConfig } from "./config.ts"
 import { editedInitSettings } from "./configInitEdit.ts"
 import { refusalOf } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
+import { PRIVATE_DIRECTORY_MODE, pathPresent } from "./fsPath.ts"
 import { git, gitOk } from "./git.ts"
 import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitRepository.ts"
 import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
@@ -14,6 +15,7 @@ import type { InitAnswers } from "./initAnswers.ts"
 import { SKIP_CHECK_FLAG } from "./initAnswers.ts"
 import {
   answersFor,
+  guidePresent,
   type InitAnswered,
   type InitOptions,
   PLAN_GUIDE_FILE,
@@ -56,7 +58,7 @@ async function initializeMakina(
   toolCalling: ToolCalling,
   options: InitOptions = {},
 ): Promise<{ directory: string; report: string }> {
-  const { root, isRoot } = await initializationDirectory(directory, folder ?? "")
+  const { root, isRoot, present } = await initializationDirectory(directory, folder ?? "")
   // Refusals that need no answer come before the first question.
   let existing: Awaited<ReturnType<typeof baseBranchOf>> | undefined
   if (isRoot) {
@@ -71,12 +73,17 @@ async function initializeMakina(
   const { answers } = answered
   // The answers are proven against the settings the folder has, and the services they name are
   // reached once, before anything is created.
-  const settingsText = await readFactoryConfigText(root)
-  let { config } = editedInitSettings(settingsText, answers, { remoteForge })
+  const settings = await readFactoryConfig(root)
+  let config: FactoryConfig
   if (Object.keys(answers).length === 0) {
-    config = parseFactoryConfig(settingsText)
+    config = parseFactoryConfig(settings.text)
+  } else {
+    ;({ config } = editedInitSettings(settings.text, answers, { remoteForge }))
   }
   const check = await checkedSettings({ root, config, answered, skipCheck: options.skipCheck })
+  if (!present) {
+    await mkdir(root, { recursive: true })
+  }
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) {
     await gitOk(root, ["init", "-q"])
@@ -85,12 +92,16 @@ async function initializeMakina(
   if ((await resolveRevision(root, "HEAD")) === undefined) {
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
   }
-  await ensureDirectory(join(root, MAKINA_DIR))
-  const scaffold = await commitPlanScaffold(root, toolCalling, answers)
-  const settings = await saveSettings(root, { branch, saveBranch }, answers, remoteForge)
+  await ensureDirectory(join(root, MAKINA_DIR), PRIVATE_DIRECTORY_MODE)
+  const scaffold = await commitPlanScaffold(
+    root,
+    toolCalling,
+    await addsScaffold(root, config, answers, settings.exists),
+  )
+  const saved = await saveSettings(root, { branch, saveBranch }, answers, remoteForge)
   return {
     directory: root,
-    report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${settings}${checkReport(check)}`,
+    report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${saved}${checkReport(check)}`,
   }
 }
 
@@ -131,15 +142,32 @@ function checkReport(check: InitCheck | undefined): string {
 }
 
 /**
- * Creates and commits the plan guide and the ignore rules, or nothing when the work does not come
- * from plans in the repository or the person declined the guide: then the settings are all there is.
+ * Whether the plan scaffold is added: only when the settings the run ends with take work from plans in
+ * the repository and the guide is not declined. A folder already set up gets it only when this run asks
+ * for the guide, or already has it; an unasked guide leaves its repository as it is.
+ */
+async function addsScaffold(
+  root: string,
+  config: FactoryConfig,
+  answers: InitAnswers,
+  setUp: boolean,
+): Promise<boolean> {
+  if ((config.source?.kind ?? "plans") !== "plans" || answers.guide === "no") {
+    return false
+  }
+  return answers.guide === "yes" || !setUp || (await guidePresent(root))
+}
+
+/**
+ * Creates and commits the plan guide and the ignore rules when `adds`, or nothing: then the settings
+ * are all there is.
  */
 async function commitPlanScaffold(
   root: string,
   toolCalling: ToolCalling,
-  answers: InitAnswers,
+  adds: boolean,
 ): Promise<{ created: string; committed: (branch: string) => string }> {
-  if ((answers.source ?? "plans") !== "plans" || answers.guide === "no") {
+  if (!adds) {
     return { created: "no plan guide added", committed: () => "; nothing committed" }
   }
   await ensureDirectory(join(root, "docs"))
@@ -191,7 +219,7 @@ async function baseBranchOf(root: string): Promise<{ branch: string; saveBranch:
 
 /**
  * Commit exactly the scaffold files this call created. A failed commit (no
- * identity, rejecting hook) unstages and removes those files before rethrowing,
+ * identity, a failed signature) unstages and removes those files before rethrowing,
  * so a rerun recreates and commits them instead of reporting them as preserved.
  */
 async function commitScaffold(root: string, paths: string[]): Promise<void> {
@@ -212,13 +240,15 @@ async function commitScaffold(root: string, paths: string[]): Promise<void> {
  * Resolve the canonical directory to initialize and whether it is already a
  * checkout root, with a single Git probe. Without a folder an enclosing
  * checkout's root is used; an explicit folder is initialized itself, so an
- * enclosing repository leaves `isRoot` false.
- * @throws {Error} When the path is unsafe, lies inside `.git`, or lies where makina does not work (hostSupport.ts).
+ * enclosing repository leaves `isRoot` false. A folder that does not exist yet is not created here,
+ * so a later refusal leaves nothing behind.
+ * @throws {Error} When the path is unsafe, lies inside `.git`, lies where makina does not work (hostSupport.ts),
+ * or is not a directory.
  */
 async function initializationDirectory(
   directory: string,
   folder: string,
-): Promise<{ root: string; isRoot: boolean }> {
+): Promise<{ root: string; isRoot: boolean; present: boolean }> {
   if (UNSAFE_PATH.test(folder) || folder.split(sep).includes(".git")) {
     throw new Error(
       "refused: initialization path contains control characters, backslashes, or .git",
@@ -234,6 +264,10 @@ async function initializationDirectory(
   if (host !== undefined) {
     throw new Error(host)
   }
+  if (!(await pathPresent(root))) {
+    return { root, isRoot: false, present: false }
+  }
+  // An existing path that is not a directory is refused here.
   await mkdir(root, { recursive: true })
   const found = await tryRepositoryRoot(root)
   let target: string
@@ -242,12 +276,12 @@ async function initializationDirectory(
   } else {
     target = root
   }
-  return { root: target, isRoot: found === target }
+  return { root: target, isRoot: found === target, present: true }
 }
 
-async function ensureDirectory(path: string): Promise<void> {
+async function ensureDirectory(path: string, mode?: number): Promise<void> {
   try {
-    await mkdir(path)
+    await mkdir(path, { mode })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
       throw error

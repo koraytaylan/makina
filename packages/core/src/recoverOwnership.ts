@@ -5,6 +5,7 @@ import { countOf } from "./countText.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import {
+  BRANCH_REF_PREFIX,
   branchExists,
   branchHead,
   checkoutAt,
@@ -19,9 +20,10 @@ import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { integrationEditsFingerprint } from "./integrationEdits.ts"
 import { planRecordDir } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { assertLeftCheckoutReturned, type TaskCheckoutPath } from "./taskCheckoutLeft.ts"
 import type { Plan, Task } from "./types.ts"
 
-type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
+type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch"> & Pick<TaskCheckoutPath, "left">
 
 /** A pending task's owned checkout, carrying the published task it was derived from. */
 interface PendingCheckoutPath {
@@ -97,6 +99,11 @@ async function assertBaselineCheckout(
   }
 }
 
+/**
+ * Whether uncommitted changes in `checkout` are a settled run's own to resume from: the plan
+ * checkout of a run whose tasks have all landed, or, whatever tasks remain, the plan checkout a
+ * recorded plan gate correction left, which the next run returns under its lock.
+ */
 function resumableIntegrationEdits(
   plan: Plan,
   checkpoint: Checkpoint,
@@ -106,9 +113,10 @@ function resumableIntegrationEdits(
     recoverablePhase(checkpoint) &&
     checkout.path === checkpoint.integrationWorktree &&
     checkout.branch === checkpoint.planBranch &&
-    plan.tasks.some((task) => !task.gated) &&
-    plan.tasks.every((task) => task.gated || checkpoint.tasks[task.id]?.stage === "done") &&
-    Object.values(checkpoint.tasks).every((task) => task.stage === "done")
+    (checkpoint.planCorrection !== undefined ||
+      (plan.tasks.some((task) => !task.gated) &&
+        plan.tasks.every((task) => task.gated || checkpoint.tasks[task.id]?.stage === "done") &&
+        Object.values(checkpoint.tasks).every((task) => task.stage === "done")))
   )
 }
 
@@ -155,7 +163,7 @@ async function assertWorktreeUnregistered(root: string, checkout: CheckoutPath):
       `refused: checkout is missing but still registered with Git; prune the stale worktree before repair: ${checkout.path}`,
     )
   }
-  if (records.some((record) => record.branch === `refs/heads/${checkout.branch}`)) {
+  if (records.some((record) => record.branch === `${BRANCH_REF_PREFIX}${checkout.branch}`)) {
     throw new Error(
       `refused: owned branch ${checkout.branch} is checked out outside its factory checkout`,
     )
@@ -192,7 +200,7 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
         if (progress.worktree !== expected.path || progress.branch !== expected.branch) {
           throw new Error(`refused: saved task ${task.id} is outside factory ownership`)
         }
-        return { task, checkout: expected }
+        return { task, checkout: { ...expected, left: progress.checkoutLeft } }
       }),
   }
 }
@@ -222,6 +230,12 @@ async function checkoutsCurrent(
   return current.every(Boolean)
 }
 
+/**
+ * Prove a present checkout is the run's own, with no Git operation under way, and clean.
+ * @returns The fingerprint of its uncommitted edits when `allowIntegrationEdits` admits them.
+ * @throws {Error} A refusal of a checkout that is missing, not owned, dirty, or left as found by the
+ *   host and not proven returned.
+ */
 async function assertOwnedCheckout(
   root: string,
   checkout: CheckoutPath,
@@ -230,6 +244,8 @@ async function assertOwnedCheckout(
   if (!(await pathPresent(checkout.path))) {
     throw new Error(`refused: checkout is missing: ${checkout.path}`)
   }
+  // A mark the host left judges first, wherever the checkout was left, and names what returns it.
+  await assertLeftCheckoutReturned(root, checkout)
   if (
     (await repositoryRoot(checkout.path)) !== checkout.path ||
     (await currentBranch(checkout.path)) !== checkout.branch ||

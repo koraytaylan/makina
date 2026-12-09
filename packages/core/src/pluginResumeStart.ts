@@ -6,8 +6,9 @@ import {
   clearAutoResumeMarker,
   readAutoResumeMarker,
 } from "./backgroundRun.ts"
-import { stopRequested } from "./checkpointStop.ts"
-import { asRefusal } from "./errorMessage.ts"
+import { acquireSelfRepairLock } from "./checkpointLock.ts"
+import { requestStop, stopRequested } from "./checkpointStop.ts"
+import { asRefusal, errorMessage, isRefusal } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
@@ -26,23 +27,11 @@ import {
   noticeResumeNotStarted,
   retainedResumeAdvice,
 } from "./pluginResumeNotices.ts"
-import {
-  failedRunReport,
-  isRetainableRefusal,
-  resumableCheckpoint,
-  retainRefusedMarker,
-} from "./pluginResumeState.ts"
+import { failedRunReport, resumableCheckpoint, retainRefusedMarker } from "./pluginResumeState.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
 
-/**
- * Judge and start a marked run once no live lock guards its checkpoint: a
- * checkpoint that a host unload did not stop clears the marker, a kill-switch
- * marker left by a stop requested while the unloaded predecessor drained clears
- * it and tells the conversation, an exhausted reload budget does the same, and
- * otherwise the run is admitted with the attempts its freshly read marker records.
- */
 /** Show that a resumed run is being loaded, in the chat it reports to, before its plan is read. */
 function announceResume(api: SessionApi, sessionId: string, slug: string): Promise<void> {
   return roleMilestone(
@@ -55,6 +44,41 @@ function announceResume(api: SessionApi, sessionId: string, slug: string): Promi
   )
 }
 
+/**
+ * Write the stop marker that keeps a later load from adopting a failed run whose repair spent its
+ * reload budget, under the self-repair lock the marker needs a live target for, as an exhausted
+ * repair budget does. A marker a person wrote once that lock made the plan stoppable holds the run
+ * back as well, and stays theirs.
+ * @returns Whether a marker holds the run back; a failure is logged.
+ */
+async function holdBackRepair(input: ResumeInput): Promise<boolean> {
+  const { log, root, slug } = input
+  try {
+    const release = await acquireSelfRepairLock(root, slug)
+    try {
+      if (!(await stopRequested(root, slug))) {
+        await requestStop(root, slug, "automatic-repair")
+      }
+    } finally {
+      await release()
+    }
+    return true
+  } catch (error) {
+    log(
+      `makina could not hold back the repair of ${slug}, so its automatic resume is kept: ${errorMessage(error)}`,
+    )
+    return false
+  }
+}
+
+/**
+ * Judge and start a marked run once no live lock guards its checkpoint: a
+ * checkpoint that a host unload did not stop clears the marker, a kill-switch
+ * marker left by a stop requested while the unloaded predecessor drained clears
+ * it and tells the conversation, an exhausted reload budget does the same (and
+ * holds a failed run back with its stop marker), and otherwise the run is
+ * admitted with the attempts its freshly read marker records.
+ */
 async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Promise<ResumeOutcome> {
   const { root, slug } = input
   const saved = await resumableCheckpoint(root, slug)
@@ -64,9 +88,9 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
     clearAutoResumeMarker(root, slug)
     return "not-resumable"
   }
-  // The predecessor's acquireLock cleared older markers and its stop monitor was
+  // The predecessor's start cleared older markers and its stop monitor was
   // already stopping for the unload, so a present marker is a user or dashboard
-  // stop that its checkpoint could not record; the next acquireLock clears it.
+  // stop that its checkpoint could not record; the next start clears it.
   if (await stopRequested(root, slug)) {
     clearAutoResumeMarker(root, slug)
     await noticeResumeNotStarted(
@@ -80,6 +104,9 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
     return "abandoned"
   }
   if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+    if (checkpoint.phase === "failed" && !(await holdBackRepair(input))) {
+      return "skipped"
+    }
     clearAutoResumeMarker(root, slug)
     await noticeResumeNotStarted(
       { ...input, checkpoint },
@@ -130,9 +157,10 @@ function resumeFailedRepair(
 
 /**
  * Admit a resumed factory run and deliver its final report to the invoking
- * conversation. A refusal clears the marker and tells the conversation; an
- * unload during admission abandons the attempt and keeps the marker (a run
- * admitted mid-unload is aborted with a fresh marker instead).
+ * conversation. A refusal keeps the marker for a later load, spending one
+ * reload attempt, and tells the conversation; a stop during preflight clears
+ * it; an unload during admission abandons the attempt and keeps the marker (a
+ * run admitted mid-unload is aborted with a fresh marker instead).
  */
 async function startResumedRun(
   input: ResumeInput,
@@ -177,7 +205,7 @@ async function startResumedRun(
   }
   if (admission.kind === "refused") {
     // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
-    const refused = isRetainableRefusal(admission.message)
+    const refused = isRefusal(admission.message)
     if (refused) {
       retainRefusedMarker(root, slug)
     } else {

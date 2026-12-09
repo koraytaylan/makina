@@ -257,7 +257,7 @@ test(
     await mkdir(dirname(join(checkout, "src/weakened.ts")), { recursive: true })
     await writeFile(join(checkout, "src/weakened.ts"), "export const BOUND = 1\n")
     await writeFile(authorization, "# A correction nobody approved\n")
-    await commitAll(checkout, "relax the bound", { withoutHooks: true })
+    await commitAll(checkout, "relax the bound")
     const developers = () => sessionsOf(h.api, "Developer")
     const developersBefore = developers()
     expect(await h.run()).toStartWith("completed:")

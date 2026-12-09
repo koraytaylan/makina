@@ -97,6 +97,41 @@ test("only a plan's own defect makes an admission refusal repairable", async () 
   })
 })
 
+const SETTINGS_ISSUE =
+  "task 'proof' touch '.claude/settings.json' is host configuration (.claude): OpenCode or Claude Code loads settings, programs or code from it, so no factory role changes it; a person makes that change"
+
+test.each(["task", "chore"] as const)(
+  "admission refuses a pending %s that touches host configuration, before any witness",
+  async (kind) => {
+    const { root, plan } = await fixture()
+    const config = parseFactoryConfig('base_branch="main"')
+    const configured = {
+      ...plan,
+      tasks: plan.tasks.map((task) => ({ ...task, kind, touches: [".claude/settings.json"] })),
+    }
+    expect(await implementationPrecheck(root, configured, config)).toEqual({
+      kind: "refused",
+      reason: `refused: pending tasks touch host configuration: ${SETTINGS_ISSUE}; take those paths out of the tasks, since a person makes those changes`,
+      repairable: true,
+    })
+  },
+)
+
+test("a task past a junior bound that also touches host configuration gets the junior-bound refusal", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig('base_branch="main"')
+  const both = {
+    ...plan,
+    tasks: plan.tasks.map((task) => ({ ...task, touches: [".claude/settings.json", "src/*.ts"] })),
+  }
+  expect(await implementationPrecheck(root, both, config)).toEqual({
+    kind: "refused",
+    reason:
+      "refused: pending tasks exceed the junior-task bounds: task 'proof' touch 'src/*.ts' is not one exact file; name each file the task edits; re-plan them as smaller tasks with exact file touches",
+    repairable: true,
+  })
+})
+
 test("the structural precheck refuses, finds nothing, or proceeds without any witness", async () => {
   const { root, plan } = await fixture()
   const config = parseFactoryConfig('base_branch="main"')

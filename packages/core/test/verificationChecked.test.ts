@@ -6,6 +6,7 @@ import { noop } from "../src/noop.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
 import { journalOfType, testJournal } from "./journalFixture.ts"
+import { within } from "./timing.ts"
 import {
   checkoutFixture,
   execution,
@@ -73,7 +74,7 @@ test("a checked caller waits for a pending unchecked proof, then proves the gate
       complete = (result) => resolve(execution(result))
     })
   })
-  await active
+  await within(active, "the first proof to start")
   const strict = verifiedGate(
     h.gate,
     h.root,
@@ -112,7 +113,7 @@ test("an unchecked caller never adopts a pending checked proof's failure, and pr
     },
     { checked: true },
   )
-  await active
+  await within(active, "the first proof to start")
   const loose = verifiedGate(h.gate, h.root, () => {
     order.push("loose")
     return Promise.resolve(execution({ passed: true, output: "loose proof", fingerprint: "loose" }))
@@ -146,7 +147,7 @@ test("an unchecked caller reuses a pending checked proof once it passes", async 
     },
     { checked: true },
   )
-  await active
+  await within(active, "the first proof to start")
   const loose = verifiedGate(h.gate, h.root, () =>
     Promise.reject(new Error("must reuse the checked proof")),
   )

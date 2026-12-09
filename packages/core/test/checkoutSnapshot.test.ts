@@ -28,7 +28,7 @@ const UNIQUE_SNAPSHOTS = 6
 /** Commit an edit, leave an untracked file and ignored output behind. */
 async function mutate(root: string): Promise<void> {
   await writeFile(join(root, "input"), "changed\n")
-  await commitAll(root, "test: mutate the checkout", { withoutHooks: true })
+  await commitAll(root, "test: mutate the checkout")
   await writeFile(join(root, "stray"), "untracked\n")
   await gitOk(root, ["checkout", "-q", "-b", "elsewhere"])
 }
@@ -190,15 +190,15 @@ test("content identity follows the work, not its commits or the excluded tree", 
   const root = await repository()
   await mkdir(join(root, "record"))
   await writeFile(join(root, "record/status"), "todo\n")
-  await commitAll(root, "test: add a record", { withoutHooks: true })
+  await commitAll(root, "test: add a record")
   const clean = await contentIdentity(root, "record")
   await writeFile(join(root, "record/status"), "done\n")
-  await commitAll(root, "test: move the record", { withoutHooks: true })
+  await commitAll(root, "test: move the record")
   expect(await contentIdentity(root, "record")).toBe(clean)
   await writeFile(join(root, "input"), "edited\n")
   const dirty = await contentIdentity(root, "record")
   expect(dirty).not.toBe(clean)
-  await commitAll(root, "test: commit the edit", { withoutHooks: true })
+  await commitAll(root, "test: commit the edit")
   expect(await contentIdentity(root, "record")).toBe(dirty)
   await writeFile(join(root, "untracked"), "new\n")
   expect(await contentIdentity(root, "record")).not.toBe(dirty)

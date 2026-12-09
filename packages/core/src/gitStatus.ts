@@ -84,7 +84,14 @@ function hostLocalState({ code, paths }: PorcelainEntry): boolean {
  * Require no staged, unstaged, or untracked changes; host-local settings and
  * untracked host run state never dirty the tree (see {@link hostLocalState}).
  * Untracked files are listed individually, so an unignored settings file is not
- * hidden behind a collapsed `.makina/` directory entry.
+ * hidden behind a collapsed `.makina/` directory entry. A submodule checked out
+ * at another commit than the recorded one is a change; uncommitted content inside
+ * a checked-out submodule is not counted, here or by any other status this module
+ * reads, since Git would run inside that repository to find it
+ * (WITHOUT_SUBMODULE_CONTENT in gitHostArguments.ts). A checkout snapshot reads
+ * that content as plain files (checkoutSnapshot.ts).
+ * @throws {Error} A refusal when the index hides a path from Git's status, as it does
+ * for every status and diff the host reads (refuseMarks in git.ts).
  */
 async function statusClean(cwd: string): Promise<boolean> {
   return (await dirtyPaths(cwd)).length === 0

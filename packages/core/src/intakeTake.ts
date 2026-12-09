@@ -19,6 +19,7 @@ import {
   intakeReference,
   itemDigest,
   postableText,
+  postedRoleText,
   quotationRefusal,
 } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
@@ -73,7 +74,24 @@ async function planItem(
   }
 }
 
-/** Record the ready branch, tell the item what was decided and what follows, then go on to approval. */
+/**
+ * `answered` as a comment holds it: each decision's question and its answer are a planning role's
+ * words, so each is put in the form that lets no name in it notify anyone and no reference in it
+ * link another item.
+ */
+function postedDecisions(root: string, answered: readonly AnsweredDecision[]): AnsweredDecision[] {
+  return answered.map(({ question, answer }) => ({
+    question: { ...question, question: postedRoleText(root, question.question) },
+    answer: postedRoleText(root, answer),
+  }))
+}
+
+/**
+ * Record the ready branch, tell the item what was decided and what follows, then go on to approval.
+ * Only the role's words in the comment take the role's form ({@link postedDecisions}): the branch
+ * and the plans are names the host made and a person copies, so they are posted byte for byte, in
+ * the host's own form.
+ */
 async function recordReady(
   context: IntakeContext,
   record: IntakeRecord,
@@ -87,9 +105,10 @@ async function recordReady(
   )
   const plans = planning?.plans.map((plan) => plan.slug) ?? []
   const item = { key: record.key, title: record.title }
+  const decisions = postedDecisions(context.root, answered)
   const comment = postableText(
     context.root,
-    readyComment(branch, plans, answered, context.automatic),
+    readyComment(branch, plans, decisions, context.automatic),
   )
   await toldTracker(context, item, "post its plan", (signal) =>
     context.source.comment({ ...item, body: "", url: record.url }, comment, signal),
@@ -116,7 +135,8 @@ async function planClaimed(
     context.signal.throwIfAborted()
     throw new Error(`intake planning of item ${item.key} stopped: ${outcome.cause}`)
   }
-  return await blockItem(context, record, `planning ${outcome.kind}: ${outcome.cause}`)
+  // The cause of a planning that made no branch may be a planning role's own words.
+  return await blockItem(context, record, `planning ${outcome.kind}: ${outcome.cause}`, "role")
 }
 
 /**

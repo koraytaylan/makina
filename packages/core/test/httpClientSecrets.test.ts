@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { Buffer } from "node:buffer"
+import { PRIVATE_TOKEN_HEADER } from "../src/externalKeys.ts"
 import {
   type HttpMethod,
   nextPageUrl,
@@ -7,6 +9,7 @@ import {
   serviceRequest,
 } from "../src/httpClient.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
+import { basicAuthorization, bearerAuthorization } from "../src/serviceToken.ts"
 import {
   BAD_REQUEST,
   FAST_LIMITS,
@@ -172,4 +175,83 @@ test("an echoed token is redacted from the quoted service message, which is stil
       "GitHub refused GET /status with 401: token [redacted] query ?[redacted]",
     )
   })
+})
+
+const BARE_TOKEN = "bare-token-1234567890"
+const ACCOUNT = "ada@example.com"
+
+/** A handler that refuses every request and quotes the credential bare, as a gateway may, beside its account. */
+function bareQuotingHandler(request: Request): Response {
+  const [scheme, credential = ""] = (request.headers.get("authorization") ?? "").split(" ")
+  let account = ""
+  let token = request.headers.get(PRIVATE_TOKEN_HEADER) ?? credential
+  if (scheme === "Basic") {
+    const pair = Buffer.from(credential, "base64").toString("utf8")
+    account = pair.slice(0, pair.indexOf(":"))
+    token = pair.slice(pair.indexOf(":") + 1)
+  }
+  return jsonReply({ message: `token ${token} of '${account}' is expired` }, UNAUTHORIZED)
+}
+
+/** A handler that refuses every request and quotes its `Authorization` credential as sent, without the scheme. */
+function encodedQuotingHandler(request: Request): Response {
+  const [, credential = ""] = (request.headers.get("authorization") ?? "").split(" ")
+  return jsonReply({ message: `credential ${credential} is rejected` }, UNAUTHORIZED)
+}
+
+function refusalWith(
+  headers: Readonly<Record<string, string>>,
+  handler: (request: Request) => Response = bareQuotingHandler,
+): Promise<unknown> {
+  return withService(handler, (service) =>
+    rejectionOf(
+      serviceRequest(
+        { service: "Jira", method: "GET", url: service.url("/bare"), headers },
+        FAST_LIMITS,
+      ),
+      "bare",
+    ),
+  )
+}
+
+function refusalOf(authorization: string): Promise<unknown> {
+  return refusalWith({ authorization })
+}
+
+test("a token the service quotes bare is redacted, whether it was sent as a Bearer or a Basic credential", async () => {
+  const bearer = await refusalOf(bearerAuthorization(BARE_TOKEN))
+  expect((bearer as Error).message).toBe(
+    "Jira refused GET /bare with 401: token [redacted] of '' is expired",
+  )
+  const basic = await refusalOf(basicAuthorization(ACCOUNT, BARE_TOKEN))
+  expect((basic as Error).message).toBe(
+    `Jira refused GET /bare with 401: token [redacted] of '${ACCOUNT}' is expired`,
+  )
+  const encoded = await refusalWith(
+    { authorization: basicAuthorization(ACCOUNT, BARE_TOKEN) },
+    encodedQuotingHandler,
+  )
+  expect((encoded as Error).message).toBe(
+    "Jira refused GET /bare with 401: credential [redacted] is rejected",
+  )
+  const header = await refusalWith({ [PRIVATE_TOKEN_HEADER]: BARE_TOKEN })
+  expect((header as Error).message).toBe(
+    "Jira refused GET /bare with 401: token [redacted] of '' is expired",
+  )
+})
+
+test("a Basic credential's user name that is no e-mail address is redacted too, as a token sent in its place would be", async () => {
+  const error = await refusalOf(basicAuthorization(BARE_TOKEN, "x-oauth-basic"))
+  expect((error as Error).message).toBe(
+    "Jira refused GET /bare with 401: token [redacted] of '[redacted]' is expired",
+  )
+})
+
+test("a credential too short to remove without removing ordinary words withholds the service's message", async () => {
+  const bearer = await refusalOf(bearerAuthorization("e"))
+  expect((bearer as Error).message).toBe("Jira refused GET /bare with 401")
+  const basic = await refusalOf(basicAuthorization("", "e"))
+  expect((basic as Error).message).toBe("Jira refused GET /bare with 401")
+  const header = await refusalWith({ [PRIVATE_TOKEN_HEADER]: "abc" })
+  expect((header as Error).message).toBe("Jira refused GET /bare with 401")
 })

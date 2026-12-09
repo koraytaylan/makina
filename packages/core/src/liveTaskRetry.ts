@@ -9,10 +9,16 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 
 /**
  * What a retry came to: the task was queued again with a fresh budget; the run knows no such task; the
- * task has not failed in this run (it is queued, running or landed); or no live task pool can take it,
- * since the run is stopping, past its task stage or not running.
+ * task has not failed in this run (it is queued, running or landed); no live task pool can take it,
+ * since the run is stopping, past its task stage or not running; or the run refused it and stays as
+ * it was, with the refusal a person reads.
  */
-type LiveTaskRetryOutcome = "retried" | "unknown-task" | "not-failed" | "not-live"
+type LiveTaskRetryOutcome =
+  | "retried"
+  | "unknown-task"
+  | "not-failed"
+  | "not-live"
+  | { refused: string }
 
 /** How a live task pool takes one failed task back. */
 type LiveTaskRetry = (taskId: string) => Promise<LiveTaskRetryOutcome>

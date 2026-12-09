@@ -1,15 +1,21 @@
 /** Creates a planning batch's dedicated branch and worktree without touching the user's checkout, claiming a free branch name atomically. */
-import { mkdir } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { git, gitOk, WITHOUT_HOOKS } from "./git.ts"
-import { branchExists, revParse } from "./gitRepository.ts"
+import { git, gitOk } from "./git.ts"
+import { BRANCH_REF_PREFIX, branchExists, revParse } from "./gitRepository.ts"
 import { serializedWorktree } from "./gitWorktree.ts"
-import { noop } from "./noop.ts"
 import { planDirectoryPattern } from "./patterns.ts"
+import { formatPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import { numberPlanBriefs, reservedPlanNames, validatePlanningSlug } from "./planningBriefs.ts"
-import { listPlanningRecords, planningDirectory, savePlanningRecord } from "./planningRecords.ts"
+import {
+  listPlanningRecords,
+  PLANNING_RECORD_EXTENSION,
+  planningDirectory,
+  savePlanningRecord,
+} from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
@@ -28,7 +34,7 @@ async function createPlanningBranch(
 ): Promise<PlanningRecord> {
   validatePlanningSlug(slug)
   const repository = await repositoryIdentity(root)
-  const baseOid = await revParse(root, `refs/heads/${baseBranch}`)
+  const baseOid = await revParse(root, `${BRANCH_REF_PREFIX}${baseBranch}`)
   await validateBaseTree(root, baseOid)
   const published = await publishedPlans(root, baseOid)
   const records = await listPlanningRecords(root)
@@ -47,21 +53,45 @@ async function createPlanningBranch(
     baseOid,
     plans,
   }
-  let attached = false
+  const made: MadeParts = { attached: false, saved: false }
   try {
     await mkdir(dirname(directory), { recursive: true })
     // Hooks are disabled so a post-checkout hook cannot dirty the host-owned planning checkout.
-    await serializedWorktree(() =>
-      gitOk(root, [...WITHOUT_HOOKS, "worktree", "add", directory, branch]),
-    )
-    attached = true
+    await serializedWorktree(() => gitOk(root, ["worktree", "add", directory, branch]))
+    made.attached = true
     await safePlanningParents(directory, PLAN_RECORDS_ROOT)
     await savePlanningRecord(record)
+    made.saved = true
+    await assertNumbersStillFree(root, record)
   } catch (error) {
-    await discardUnrecordedBranch(root, record, attached)
-    throw error
+    await discardUnrecordedBranch(error, root, record, made)
   }
   return record
+}
+
+/** What a failed creation already made: its worktree attached, its record saved. */
+interface MadeParts {
+  attached: boolean
+  saved: boolean
+}
+
+/**
+ * Refuse a batch whose numbers another batch reserved while it was created. Numbering read the
+ * records before this one was saved, so a batch another process saved in between can hold the
+ * same numbers; read again once both are saved, at least one of the two sees the other.
+ * @throws {Error} Naming the number and the batch that reserved it.
+ */
+async function assertNumbersStillFree(root: string, record: PlanningRecord): Promise<void> {
+  const numbers = new Set(record.plans.map((plan) => parsePlanNumber(plan.slug)))
+  const rival = reservedPlanNames(await listPlanningRecords(root)).find(
+    (reserved) => reserved.branch !== record.branch && numbers.has(parsePlanNumber(reserved.name)),
+  )
+  if (rival) {
+    const number = formatPlanNumber(parsePlanNumber(rival.name) ?? 0)
+    throw new Error(
+      `plan number ${number} was reserved by planning batch ${rival.branch} while ${record.branch} was created; nothing was authored, so plan again to number the batch anew`,
+    )
+  }
 }
 
 /**
@@ -93,7 +123,7 @@ async function claimPlanningBranch(
     if (snapshot.has(branch)) {
       return REPEAT
     }
-    const claim = await git(root, ["update-ref", `refs/heads/${branch}`, baseOid, absent])
+    const claim = await git(root, ["update-ref", `${BRANCH_REF_PREFIX}${branch}`, baseOid, absent])
     if (claim.code === 0) {
       return branch
     }
@@ -115,7 +145,7 @@ async function planningBranchNames(root: string): Promise<Set<string>> {
       await gitOk(root, [
         "for-each-ref",
         "--format=%(refname:strip=2)",
-        `refs/heads/${PLANNING_BRANCH_PREFIX}`,
+        `${BRANCH_REF_PREFIX}${PLANNING_BRANCH_PREFIX}`,
       ])
     )
       .trim()
@@ -124,27 +154,36 @@ async function planningBranchNames(root: string): Promise<Set<string>> {
 }
 
 /**
- * Best-effort removal of a planning branch and worktree whose record was never
- * published: nothing could list, approve or clean them up, and a retry would
+ * Remove a planning branch and worktree, with the record a refused creation saved, then
+ * rethrow `error`: nothing could list, approve or clean them up, and a retry would
  * otherwise take a suffixed name. Only a branch this attempt claimed with
  * {@link claimPlanningBranch} reaches here, so a concurrent process's branch of
  * the same name is never a candidate. The worktree is removed only when this
  * attempt attached it, and the branch is deleted only while it still points at
  * the planning baseline (an atomic compare-and-delete), so no planning commit is
- * lost. Cleanup failures never replace the original error.
+ * lost. A failed step never skips a later one, and is thrown beside `error`
+ * through {@link failAfterCleanup}, never in its place.
  */
 async function discardUnrecordedBranch(
+  error: unknown,
   root: string,
   record: PlanningRecord,
-  attached: boolean,
-): Promise<void> {
-  await serializedWorktree(async () => {
-    if (attached) {
-      await gitOk(root, ["worktree", "remove", "--force", record.directory]).catch(noop)
-    }
-    await gitOk(root, ["worktree", "prune"]).catch(noop)
-  })
-  await gitOk(root, ["update-ref", "-d", `refs/heads/${record.branch}`, record.baseOid]).catch(noop)
+  made: MadeParts,
+): Promise<never> {
+  const label = `planning branch ${record.branch}`
+  const worktreeSteps = [() => gitOk(root, ["worktree", "prune"])]
+  if (made.attached) {
+    worktreeSteps.unshift(() => gitOk(root, ["worktree", "remove", "--force", record.directory]))
+  }
+  const steps = [
+    () => serializedWorktree(() => disposeInOrder(worktreeSteps, label)),
+    () => gitOk(root, ["update-ref", "-d", `${BRANCH_REF_PREFIX}${record.branch}`, record.baseOid]),
+  ]
+  if (made.saved) {
+    // The record goes first, so no listing finds a batch whose checkout is being removed.
+    steps.unshift(() => rm(`${record.directory}${PLANNING_RECORD_EXTENSION}`))
+  }
+  return await failAfterCleanup(error, steps, label)
 }
 
 /**

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { gitOk } from "@makina/core/git.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { required } from "@makina/core/test/required.ts"
+import { within } from "@makina/core/test/timing.ts"
 import type { KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import {
@@ -65,7 +66,7 @@ test("a Makina command passes its context to the body", async () => {
       return Promise.resolve()
     },
   }).run()
-  expect(await received.promise).toBe(context)
+  expect(await within(received.promise, "the command's run")).toBe(context)
 })
 
 test("Makina commands register as one global layer of grouped commands that toast failures", async () => {

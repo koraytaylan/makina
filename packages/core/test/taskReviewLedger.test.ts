@@ -5,7 +5,7 @@ import {
   rejectionChecklist,
   reviewLedgerSection,
 } from "../src/taskReviewLedger.ts"
-import type { Finding } from "../src/types.ts"
+import { DEFAULT_FINDING_SEVERITY, type Finding } from "../src/types.ts"
 
 /** One defect class as a reviewer reported it. */
 function defect(title: string): Finding {
@@ -71,6 +71,22 @@ test("several findings restating one entry leave one entry holding every site", 
   })
   expect(ledger.map((entry) => entry.title)).toEqual(["A in scope one", "B"])
   expect(ledger[0]?.note).toBe("site one\nsite two")
+})
+
+test("several findings restating one entry leave it with the highest severity any of them gave", () => {
+  const restated = (severity?: Finding["severity"]): Finding => ({
+    title: "A restated",
+    restates: "L1",
+    ...(severity !== undefined && { severity }),
+  })
+  const severityOf = (first?: Finding["severity"], second?: Finding["severity"]) =>
+    advanceLedger([defect("A")], { findings: [restated(first), restated(second)] })[0]?.severity ??
+    DEFAULT_FINDING_SEVERITY
+  expect(severityOf("minor", "blocker")).toBe("blocker")
+  expect(severityOf("blocker", "minor")).toBe("blocker")
+  // A restatement with no severity blocks as the default, which outranks a minor one.
+  expect(severityOf("minor", undefined)).toBe(DEFAULT_FINDING_SEVERITY)
+  expect(severityOf(undefined, "minor")).toBe(DEFAULT_FINDING_SEVERITY)
 })
 
 test("a finding restating several entries replaces the first and closes the others into it", () => {

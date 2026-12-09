@@ -16,7 +16,7 @@ import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
-import { juniorTaskIssues } from "./planTaskGrain.ts"
+import { hostConfigurationTouchIssues, juniorTaskIssues } from "./planTaskGrain.ts"
 import { provenReadiness, type ReadinessInputs, recordReadiness } from "./readinessProof.ts"
 import { verifiedExecutionBaseline } from "./recoverAdmission.ts"
 import { inReviewNote } from "./runInReview.ts"
@@ -116,6 +116,14 @@ async function implementationPrecheck(
     return {
       kind: "refused",
       reason: `refused: pending tasks exceed the junior-task bounds: ${bounds.join("; ")}; re-plan them as smaller tasks with exact file touches`,
+      repairable: true,
+    }
+  }
+  const configured = hostConfigurationTouchIssues(pendingTasks(plan))
+  if (configured.length > 0) {
+    return {
+      kind: "refused",
+      reason: `refused: pending tasks touch host configuration: ${configured.join("; ")}; take those paths out of the tasks, since a person makes those changes`,
       repairable: true,
     }
   }

@@ -80,6 +80,21 @@ async function foreignChange(clone: string): Promise<string> {
   return commit
 }
 
+/**
+ * Commit `content` as `file` on the remote base from the clone {@link mergeOnForge} made: a later
+ * change by someone else; the new remote base.
+ */
+async function changeOnForge(
+  fixture: RemoteFixture,
+  file: string,
+  content: string,
+): Promise<string> {
+  const clone = join(fixture.parent, "forge")
+  const commit = await commitFile(clone, file, content)
+  await gitOk(clone, ["push", "-q", "origin", `HEAD:refs/heads/${BASE}`])
+  return commit
+}
+
 /** Merge the plan branch (or `ref` on the remote) into the remote base by `method`; the new remote base. */
 async function mergeOnForge(
   fixture: DeliveredPlan,
@@ -138,9 +153,11 @@ async function reaches(root: string, descendant: string, ancestor: string): Prom
 export type { DeliveredPlan, MergeMethod }
 export {
   BASE,
+  changeOnForge,
   commitFile,
   DELIVERED_SLUG,
   deliveredPlan,
+  foreignChange,
   forgeClone,
   mergeOnForge,
   pushToRequest,

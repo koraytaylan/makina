@@ -27,6 +27,15 @@ interface DeliveryRecord {
   posted?: string[]
   /** The feedback round under way, from its start until its outcome is saved. */
   round?: FeedbackRoundRecord
+  /**
+   * Whether the request's close without a merge was seen, and so told, when makina last looked:
+   * false as every delivery writes it, true once a look, a start of the stopped run or a delivery
+   * stopped the run on it, and false again once one of them found the request merged after all.
+   * Only while it says true does a delivery open a new request in place of the closed one, and only
+   * for a person who names the plan: no mode resumes a stopped run whose record says true. Absent
+   * in a record an older version wrote, which counts as not yet seen.
+   */
+  closed?: boolean
 }
 
 /**
@@ -79,7 +88,12 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
   { key: "rounds", valid: isNonNegativeSafeInteger, expected: "a whole number of at least 0" },
 ]
 
-const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = ["feedbackCursor", "round", "posted"]
+const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
+  "feedbackCursor",
+  "round",
+  "posted",
+  "closed",
+]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
 const ROUND_KEYS: ReadonlySet<string> = new Set(["cursor", "kept", "gated"])
@@ -179,6 +193,9 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   }
   if (value.feedbackCursor !== undefined && !nonEmptyString(value.feedbackCursor)) {
     return `${DELIVERY_FIELD}.feedbackCursor is not a non-empty string`
+  }
+  if (value.closed !== undefined && typeof value.closed !== "boolean") {
+    return `${DELIVERY_FIELD}.closed is not true or false`
   }
   return roundIssue(value.round) ?? postedIssue(value.posted) ?? urlIssue(String(value.url))
 }

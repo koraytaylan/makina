@@ -31,11 +31,15 @@ interface HeldLog {
   readonly lines: readonly PaneLogLine[]
 }
 
-/** The detail tabs, the active tab and each open task's log: its lines, or the reason it could not be read. */
+/**
+ * The detail tabs, the active tab and each open task's log: its lines, or the reason it could not be
+ * read. `reading` numbers the reads of the open logs, so a read a newer one overtook changes nothing.
+ */
 interface PaneLogState {
   tabs: PaneTaskRef[]
   active: string
   logs: Map<string, HeldLog | string>
+  reading: number
 }
 
 /** The key of a task's detail tab, unique per task. */
@@ -43,11 +47,14 @@ function paneTaskKey(ref: PaneTaskRef): string {
   return JSON.stringify([ref.plan, ref.task])
 }
 
-/** The state the dashboard pane's render hook and its presses share; a reload keeps the tabs open. */
+/**
+ * The state the dashboard pane's render hook and its presses share; a reload keeps the tabs open. A
+ * state of an earlier shape stays behind under its own name, so this name changes with the shape.
+ */
 function paneLogState(): PaneLogState {
   return reloadSafeRegistry(
-    "claudeDashboardPaneLogs",
-    (): PaneLogState => ({ tabs: [], active: PANE_OVERVIEW_TAB, logs: new Map() }),
+    "claude-pane-task-logs",
+    (): PaneLogState => ({ tabs: [], active: PANE_OVERVIEW_TAB, logs: new Map(), reading: 0 }),
   )
 }
 
@@ -132,15 +139,18 @@ async function readTaskLog(
 }
 
 /**
- * Reads every open detail tab's log. A tab closed while its log was read keeps no log, and a failed
- * read is held as its text, so the pane shows the failure beside the tab rather than a stale log.
+ * Reads every open detail tab's log. A tab closed while its log was read keeps no log, a read a newer
+ * one overtook keeps nothing, and a failed read is held as its text, so the pane shows the failure
+ * beside the tab rather than a stale log.
  */
 async function readOpenTaskLogs(request: (args: string) => Promise<CommandOutcome>): Promise<void> {
   const state = paneLogState()
+  state.reading += 1
+  const { reading } = state
   await forEachSequentially(state.tabs, async (ref) => {
     const key = paneTaskKey(ref)
     const read = await readTaskLog(request, ref, state.logs.get(key))
-    if (state.tabs.some((open) => paneTaskKey(open) === key)) {
+    if (state.reading === reading && state.tabs.some((open) => paneTaskKey(open) === key)) {
       state.logs.set(key, read)
     }
   })
@@ -151,7 +161,6 @@ export {
   closeTaskDetail,
   openTaskDetail,
   PANE_LOG_CHANGED_TEXT,
-  PANE_LOG_UNREADABLE_TEXT,
   paneLogState,
   paneTaskKey,
   readOpenTaskLogs,

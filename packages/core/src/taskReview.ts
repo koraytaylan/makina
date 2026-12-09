@@ -61,8 +61,8 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
     )
   }
   const { reviewedHead } = review
-  const round = settleRound(state, review.round, review.changed)
-  const unusable = await unusableRound(state, round, reviewedHead)
+  const { round, dropped } = settleRound(state, review.round, review.changed)
+  const unusable = await unusableRound(state, round, reviewedHead, dropped)
   if (unusable !== undefined) {
     return unusable
   }
@@ -122,14 +122,15 @@ function minorCorrection(context: TaskRunContext, ledger: Finding[]): { unbudget
 }
 
 /**
- * The round with the findings a later round may block the task with. A finding about code the
- * task did not change since its rejected snapshot is dropped and logged, never a rejection.
+ * The round with the findings a later round may block the task with, and the findings dropped from
+ * it. A finding about code the task did not change since its rejected snapshot is dropped and logged:
+ * it is never a fix request, while the REJECT of the scope that reported it stands.
  */
 function settleRound(
   state: TaskDriveState,
   round: TaskReviewRound,
   changed: ChangedLines | undefined,
-): TaskReviewRound {
+): { round: TaskReviewRound; dropped: Finding[] } {
   const { kept, dropped } = settleLaterFindings(
     round.findings,
     state.context.tstate.reviewLedger ?? [],
@@ -140,12 +141,16 @@ function settleRound(
       `task ${state.context.task.id}: review dropped ${dropped.length} finding(s) about code the task did not change since the rejected snapshot: ${dropped.map((finding) => finding.title).join("; ")}`,
     )
   }
-  return { ...round, findings: kept }
+  return { round: { ...round, findings: kept }, dropped }
 }
 
-/** The round's verdict: findings force a rejection, and an accepted scope closes what it resolved. */
+/**
+ * The round's verdict: it accepts only when every delivered scope said ACCEPT and no finding is kept.
+ * A rejection without a finding rests on the ledger entries its scopes left open; either verdict
+ * closes what the scopes resolved.
+ */
 function roundVerdict(round: TaskReviewRound): Verdict {
-  if (round.findings.length > 0) {
+  if (round.findings.length > 0 || round.rejected.length > 0) {
     return { verdict: "REJECT", findings: round.findings, ...resolvedOf(round) }
   }
   return { verdict: "ACCEPT", findings: round.findings, ...resolvedOf(round) }
@@ -229,7 +234,7 @@ async function commitReviewSnapshot(context: TaskRunContext): Promise<void> {
     `Task ${task.id}: committing its changes for review.`,
     { stage: "review" },
   )
-  await commitAll(worktree, `chore: submit task ${task.id} for review`, { withoutHooks: true })
+  await commitAll(worktree, `chore: submit task ${task.id} for review`)
 }
 
 /**

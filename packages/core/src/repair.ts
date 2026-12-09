@@ -1,8 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import { branchHead, isAncestor, revParse } from "./gitRepository.ts"
 import { hasStagedChanges } from "./gitStatus.ts"
@@ -20,6 +19,7 @@ import { progressDocument, taskPacketDocument } from "./planRecordDocuments.ts"
 import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { normalizeTaskStatus, packetFilenameId } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { readRecordText } from "./status.ts"
 import type { Plan, Task } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
@@ -87,7 +87,7 @@ async function inspectRunPlanRecord(
       checkpoint,
       head,
     })
-    const working = await unlessMissing(readFile(join(worktree, path), "utf8"))
+    const working = await readRecordText(join(worktree, path))
     documents.push({ path, text, changed: text !== working })
   })
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
@@ -269,6 +269,11 @@ async function recoveredTaskProgress(options: {
   return recovered
 }
 
+/** The subject of the commit that repairs the record of the plan `slug`. */
+function planRepairSubject(slug: string): string {
+  return `fix(plan): repair ${slug} record`
+}
+
 async function commitRunPlanRepair(
   worktree: string,
   plan: Pick<Plan, "relPath" | "slug">,
@@ -281,7 +286,7 @@ async function commitRunPlanRepair(
     "commit",
     "--only",
     "-m",
-    `fix(plan): repair ${plan.slug} record`,
+    planRepairSubject(plan.slug),
     "--",
     plan.relPath,
   ])
@@ -316,4 +321,4 @@ async function repairRunPlanRecord(
   return { changes, commit }
 }
 
-export { committedTaskLanding, inspectRunPlanRecord, repairRunPlanRecord }
+export { committedTaskLanding, inspectRunPlanRecord, planRepairSubject, repairRunPlanRecord }

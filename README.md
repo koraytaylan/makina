@@ -78,7 +78,7 @@ is wrong and what to do).
 ```text
 /makina-init                       # a short wizard that writes your settings; run it again to change them
 /makina-plan <what you want built> # plan it; you answer only the choices that matter
-/makina-approve <branch or N>     # approve the reviewed plans (a bare /makina-approve works on Claude Code)
+/makina-approve [branch or N]    # approve the reviewed plans; bare, it approves every pending batch in dependency order
 /makina-implement                  # build them, task by task, each one reviewed
 ```
 
@@ -103,18 +103,18 @@ hosts makina is already installed for. **Remove:** run the script with
 
 | command | what it does |
 | --- | --- |
-| `/makina-init [path] [--skip-check] [--flag value ...]` | Sets up the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. **The wizard.** Where there is a dialog to ask in (the OpenCode TUI, or Claude Code's main chat), asks one question at a time, each with options or a typed answer: where work comes from (plans written in this repository, GitHub or GitLab issues, Jira issues or Azure Boards work items, the last two behind one "Jira or Azure" option and a second question, with the server, the name of the environment variable that holds the token and never the token itself, and the label, query or approval each needs), how a finished plan is delivered (landed locally, or as a pull or merge request, on Azure DevOps too; for Azure DevOps it asks whether you use the hosted service or a server your company hosts, the collection and project when the remote does not name them, the repository for a delivery, the token's variable (`AZURE_DEVOPS_TOKEN` or `MAKINA_AZURE_DEVOPS_TOKEN`), the tag work items carry, and the people whose pull request comments count as feedback), the land strategy, how many tasks run at once, whether to add the plan guide, and a last confirmation. A typed answer that cannot be a setting (a token written where its variable's name belongs, an address that is not https) is asked again with the reason. Dismissing any dialog changes nothing. The wizard does not ask for role models: set them with `/makina-model`. **Run it again whenever you like.** A folder that already has settings is asked again, and every question offers what the settings already say first, marked `(current)` or `Keep …`, so confirming each answer changes nothing and a changed answer is one pick or one typed value. The first question of a rerun states the settings in a line and asks which part to change: nothing (just check them), where work comes from, how a finished plan is delivered, or everything else; only the questions of that part are asked. Settings the wizard has no question for (an `api_version`, a source's `title` condition, a self-hosted server's address, Azure DevOps reviewers, the role models) are kept as they are, and a table whose answers did not change is left exactly as written, comments included. Choosing another source or another service drops the old one's own settings and offers nothing stale as a default. `--setup` is accepted and does nothing now. **The check.** The wizard never asks for a token: the tokens stay in your environment, and init asks for the name of the variable that holds each personal access token (`JIRA_API_TOKEN`, `AZURE_DEVOPS_TOKEN`, `GITHUB_TOKEN`, …); for GitHub it also offers the login of the `gh` command line, and every service the system keychain, which need no variable: choose the keychain and the check at the end asks for the token in a secure prompt of your system (a macOS dialog, or `zenity` or `kdialog` on a Linux desktop) that hides what you type and is never shown in the chat, stores it, and goes on, so the setup needs no second step. Where no such prompt can be shown, or you cancel it, nothing is stored and the check says to run `makina auth login`. Before it writes, init proves the answers against the services they name, with the variables as the host sees them: for the work source it lists what the settings select (a Jira query Jira refuses, a tag or state Azure Boards does not know, a repository or project the token cannot reach, a token variable that is not set, a rejected token), and for a delivery it asks the forge for a pull request on a branch no request uses, a read that writes nothing. It reports what each service said, with the tracker's own words and never a token or a remote's address. A failed check in the wizard offers to change the answers (they become the defaults), to save them anyway, or to cancel; flags whose check fails are refused with nothing written, unless `--skip-check` saves them, and a successful or skipped run says which in its report.  **Flags.** Where no dialog exists (a script, headless use) or the answers are already known, state them as flags: `--source plans\|github\|gitlab\|azure\|jira`, `--approve manual\|automatic`, `--labels`, `--assignee`, `--milestone`, `--jql`, `--started`, `--done`, `--site`, `--deployment`, `--email-env`, `--token-env` (`keychain` instead of a variable's name reads the token from the system keychain and writes `token_source = "keychain"`; for GitHub, `gh` signs in with the `gh` command line's login and writes `token_source = "gh"`), `--forge-token-env` takes the same two words, `--api-url`, `--repository`, `--project`, `--delivery local\|pull_request`, `--forge github\|gitlab\|azure`, `--forge-token-env`, `--reviewers` (Azure DevOps: comma-separated sign-in names whose pull request comments are feedback), `--remote`, `--draft`, `--land-strategy`, `--concurrency`, `--architect-model`, `--developer-model`, `--reviewer-model`, `--guide yes\|no`; any flag skips the wizard, and what no flag states keeps what the settings already say (the defaults for a first setup: plans kept in the repository). `--skip-check` skips the check of the services; naming another source, delivery or forge replaces that section's settings and keeps the rest. For Azure DevOps, `--labels` are Boards tags, `--assignee` a sign-in name, `--milestone` the exact iteration path, `--started` and `--done` Boards states, `--api-url` the collection's address, and `--project` and `--repository` its names; with a plans or Jira source that delivers to Azure DevOps they fill `[azure]` and `--forge-token-env` names its token. A flag that belongs to another source, a repeated or unknown flag, or a value that is not a valid setting is refused before anything is created. **What it writes.** The settings go to the local `.makina/factory.toml`, which Git ignores; every other setting and comment in the file is kept. The first run commits the ignore rules, as it always did. **What it commits.** Only plans kept in the repository, with the guide not declined, add a commit: `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore`, as `chore(makina): initialize plan scaffold` on the branch you are on; existing scaffold files are never overwritten, and a rerun with no new files creates no commit. A tracker source commits nothing: no guide, no scaffold. If the commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. makina names no branch of yours. A new or unborn repository keeps the branch Git gives it (`init.defaultBranch`) and gets an empty `chore: initial commit` on it; an existing repository is initialized on the branch it is on, so a detached HEAD is refused. That branch becomes the base branch: unless it is `develop` (the default), init saves it as `base_branch` and says so. When `factory.toml` already sets `base_branch`, the checkout must be on that branch, or init refuses and names it. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. |
-| `/makina-plan <objective>` | **On Claude Code** it admits one prompt to this chat that restates the goal, resolving every reference such as "option 2" or "that" from the conversation, and prints one start line; the chat's `plan` call with `action=direct` and the restated goal then starts a structured discovery, which proposes the plans, its open decisions are asked one by one in dialogs, each with its header chip and the recommended option listed first and marked `(Recommended)`, nothing is authored until they are answered, and a dismissed dialog (or a non-interactive session, where no dialog can be asked) ends the planning with a summary listing the unanswered decisions, never a guessed answer; a malformed proposal or revision gets exactly one format correction in its own session, and a reply still malformed fails the planning with the parse error; the ready planning branch is reported as a summary. A planning that fails or stops after its branch exists keeps the unreviewed batch, as on OpenCode, and its summary names the branch, checkout, record and reserved plans, then the `/makina-repair planning:<branch-slug>/<NNNN-slug>` that continues it and the Git commands that discard it; a later `/makina-plan` is told such a batch covers no goal, so the same objective is planned beside it under the next free numbers and a suffixed branch. The main chat can still call the `plan` tool (`mcp__plugin_makina_makina__plan`). **On OpenCode** it records the request and planning role in this chat, returning after admission; the main chat acknowledges, resolves every reference in the goal from this conversation, performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
-| `/makina-approve <branch or N>` | On Claude Code it runs in this session without a model turn: a bare or targeted `/makina-approve` in an interactive session asks in a dialog first (its `Approve it ✓` choice or Cancel; only the picked confirm choice approves, so typed text never does, and cancelling admits nothing), and otherwise it only names the batch it would land and approves with `--yes`. Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, approves every pending (unapproved) planning batch, one after another in dependency order (a batch whose plan depends on another pending batch lands after it), since approved branches stay listed after approval; each batch is validated exactly as an explicit approval. The run stops at the first batch that is refused after an earlier one landed, reporting that batch and leaving it and every later batch unapproved; a refusal of the first batch fails the command as an explicit approval would. When none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The approval runs as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when it settles, and `/makina-stop` or a plugin unload cancels it before anything lands. |
+| `/makina-init [path] [--skip-check] [--flag value ...]` | Sets up the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created; a refused or dismissed init of a new folder leaves no folder behind). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. **The wizard.** Where there is a dialog to ask in (the OpenCode TUI, or Claude Code's main chat), asks one question at a time, each with options or a typed answer: where work comes from (plans written in this repository, GitHub or GitLab issues, Jira issues or Azure Boards work items, the last two behind one "Jira or Azure" option and a second question, with the server, the name of the environment variable that holds the token and never the token itself, and the label, query or approval each needs), how a finished plan is delivered (landed locally, or as a pull or merge request, on Azure DevOps too; for Azure DevOps it asks whether you use the hosted service or a server your company hosts, the collection and project when the remote does not name them, the repository for a delivery, the token's variable (`AZURE_DEVOPS_TOKEN` or `MAKINA_AZURE_DEVOPS_TOKEN`), the tag work items carry, and the people whose pull request comments count as feedback), the land strategy, how many tasks run at once, whether to add the plan guide, and a last confirmation. A typed answer that cannot be a setting (a token written where its variable's name belongs, an address that is not https) is asked again with the reason. Dismissing any dialog changes nothing. The wizard does not ask for role models: set them with `/makina-config` or `/makina-model`. **Run it again whenever you like.** A folder that already has settings is asked again, and every question offers what the settings already say first, marked `(current)` or `Keep …`, so confirming each answer changes nothing and a changed answer is one pick or one typed value. The first question of a rerun states the settings in a line and asks which part to change: nothing (just check them), where work comes from, how a finished plan is delivered, or everything else; only the questions of that part are asked. Settings the wizard has no question for (an `api_version`, a source's `title` condition and the role models) are kept as they are, and a table whose answers did not change is left exactly as written, comments included. Choosing another source or another service drops the old one's own settings and offers nothing stale as a default. `--setup` marks the answers as a whole setup, so it needs both `--source` and `--delivery`: they are written as stated, and settings they do not state are not kept from the current file; without either flag it is refused before anything is written. The OpenCode dialogs send it with their answers. **The check.** The wizard never asks for a token: the tokens stay in your environment, and init asks for the name of the variable that holds each personal access token (`JIRA_API_TOKEN`, `AZURE_DEVOPS_TOKEN`, `GITHUB_TOKEN`, …); for GitHub it also offers the login of the `gh` command line, and every service the system keychain, which need no variable: choose the keychain and the check at the end asks for the token in a secure prompt of your system (a macOS dialog, or `zenity` or `kdialog` on a Linux desktop) that hides what you type and is never shown in the chat, stores it, and goes on, so the setup needs no second step. Where no such prompt can be shown, or you cancel it, nothing is stored and the check says to run `makina auth login`. Before it writes, init proves the answers against the services they name, with the variables as the host sees them: for the work source it lists what the settings select (a Jira query Jira refuses, a tag or state Azure Boards does not know, a repository or project the token cannot reach, a token variable that is not set, a rejected token), and for a delivery it asks the forge for a pull request on a branch no request uses, a read that writes nothing. It reports what each service said, with the tracker's own words and never a token or a remote's address. A failed check in the wizard offers to change the answers (they become the defaults), to save them anyway, or to cancel; flags whose check fails are refused with nothing written, unless `--skip-check` saves them, and a successful or skipped run says which in its report.  **Flags.** Where no dialog exists (a script, headless use) or the answers are already known, state them as flags: `--source plans\|github\|gitlab\|azure\|jira`, `--approve manual\|automatic`, `--labels`, `--assignee`, `--milestone`, `--jql`, `--started`, `--done`, `--site`, `--deployment`, `--email-env`, `--token-env` (`keychain` instead of a variable's name reads the token from the system keychain and writes `token_source = "keychain"`; for GitHub, `gh` signs in with the `gh` command line's login and writes `token_source = "gh"`), `--forge-token-env` takes the same two words, `--api-url`, `--repository`, `--project`, `--delivery local\|pull_request`, `--forge github\|gitlab\|azure`, `--forge-token-env`, `--reviewers` (Azure DevOps: comma-separated sign-in names whose pull request comments are feedback), `--remote`, `--draft`, `--land-strategy`, `--concurrency`, `--architect-model`, `--developer-model`, `--reviewer-model`, `--guide yes\|no`; any flag skips the wizard, and what no flag states keeps what the settings already say (the defaults for a first setup: plans kept in the repository). `--skip-check` skips the check of the services; naming another source or delivery replaces that section's settings and keeps the rest; naming another forge alone moves the request there and keeps its `remote` and `draft`. For Azure DevOps, `--labels` are Boards tags, `--assignee` a sign-in name, `--milestone` the exact iteration path, `--started` and `--done` Boards states, `--api-url` the collection's address, and `--project` and `--repository` its names; with a plans or Jira source that delivers to Azure DevOps they fill `[azure]` and `--forge-token-env` names its token. `--forge`, `--forge-token-env`, `--remote` and `--draft` apply only to `--delivery pull_request`; with a local delivery they are refused. A delivery that already names no forge keeps naming none when no `--forge` is given; the forge is then the one the remote's host names. A flag that belongs to another source, a repeated or unknown flag, or a value that is not a valid setting is refused before anything is created. **What it writes.** The settings go to the local `.makina/factory.toml`, which Git ignores; every other setting and comment in the file is kept. A new `.makina/factory.toml` is created readable by you alone (0600) and a new `.makina` folder 0700; an existing file keeps its mode. When the answers change nothing, init says `Settings kept as they are in .makina/factory.toml: ...` instead of `Settings written to ...`. A settings file that is not valid TOML is refused with the line and column of the fault, and nothing of the file is quoted. The first run commits the ignore rules, as it always did. **What it commits.** Only plans kept in the repository, with the guide not declined, add a commit: `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore`, as `chore(makina): initialize plan scaffold` on the branch you are on; existing scaffold files are never overwritten, and a rerun with no new files creates no commit. When a rerun moves the work to plans kept in the repository, the plan guide is added only when asked for (`--guide yes`, or Yes in the dialog); on a first setup it is added unless declined. A tracker source commits nothing: no guide, no scaffold. Your repository's Git hooks do not run on this commit. If the commit fails (for example Git has no identity to commit with), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. makina names no branch of yours. A new or unborn repository keeps the branch Git gives it (`init.defaultBranch`) and gets an empty `chore: initial commit` on it; an existing repository is initialized on the branch it is on, so a detached HEAD is refused. That branch becomes the base branch: unless it is `develop` (the default), init saves it as `base_branch` and says so. When `factory.toml` already sets `base_branch`, the checkout must be on that branch, or init refuses and names it. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. |
+| `/makina-plan <objective>` | **On Claude Code** it admits one prompt to this chat that restates the goal, resolving every reference such as "option 2" or "that" from the conversation, and prints one start line; the chat's `plan` call with `action=direct` and the restated goal then starts a structured discovery, which proposes the plans, its open decisions are asked one by one in dialogs, each with its header chip and the recommended option listed first and marked `(Recommended)`, nothing is authored until they are answered, and a dismissed dialog (or a non-interactive session, where no dialog can be asked) ends the planning with a summary listing the unanswered decisions, never a guessed answer; a malformed proposal or revision (a proposal lists at most 20 plans, each objective at most 4,000 characters) gets exactly one format correction in its own session, and a reply still malformed fails the planning with the parse error; the ready planning branch is reported as a summary. A planning that fails or stops after its branch exists keeps the unreviewed batch, as on OpenCode, and its summary names the branch, checkout, record and reserved plans, then the `/makina-repair planning:<branch-slug>/<NNNN-slug>` that continues it and the Git commands that discard it; a later `/makina-plan` is told such a batch covers no goal, so the same objective is planned beside it under the next free numbers and a suffixed branch. The main chat can still call the `plan` tool (`mcp__plugin_makina_makina__plan`). **On OpenCode** it records the request and planning role in this chat, returning after admission; the main chat acknowledges, resolves every reference in the goal from this conversation, performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. When another planning batch reserves one of a new batch's plan numbers while the batch is being created, the new batch is refused before any architect runs, with nothing left behind, and planning again numbers it anew. Results return through the main chat's tool, never an idle child-only conversation. |
+| `/makina-approve <branch or N>` | On Claude Code it runs in this session without a model turn: a bare or targeted `/makina-approve` in an interactive session asks in a dialog first (its `Approve it ✓` choice or Cancel; only the picked confirm choice approves, so typed text never does, and cancelling admits nothing), and otherwise it only names the batch it would land and approves with `--yes`. Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it; no Git hook of the repository runs on either step. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, approves every pending (unapproved) planning batch, one after another in dependency order (a batch whose plan depends on another pending batch lands after it), since approved branches stay listed after approval; each batch is validated exactly as an explicit approval. The run stops at the first batch that is refused, or stopped by `/makina-stop`, after an earlier one landed, reporting the batches that landed and that batch, and leaving it and every later batch unapproved; a refusal of the first batch fails the command as an explicit approval would. When none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The approval runs as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when it settles, and `/makina-stop` or a plugin unload cancels it before anything more lands; batches that already landed stay landed and are named in the report. |
 | `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval; a planning batch without an independent review yet shows a `· unreviewed` suffix, and no approval command, until a repair reviews it (`/makina-repair planning:<branch-slug>/<plan>`); a plan whose `depends_on` dependencies are not yet complete shows a `· blocked` suffix, a `Blocked:` line on its detail page, and is refused on `i` with each blocker named, exactly as a run's admission judges it. A plan delivered as a pull or merge request shows `in review` with `Awaiting the merge of <url>` until the request is merged: its run is not live, failed or complete, so nothing repairs, resumes or stops it, its dependents stay blocked, and `i` only says `in review: awaiting the merge of <url>`. In the dashboard, `i` runs or resumes the selected plan, `s` stops its live run after a confirmation, and `t` retries the selected failed task after a `Retry it ✓` confirmation: a live run takes the task back at once, and with no run live the run resumes through `/makina-implement`, which retries every failed task. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs, pressing a running task's card opens its role's agent in the main view, a plan row's `start`, `resume` or `stop` button runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` after a confirmation dialog, a `blocked` button says which dependencies keep its plan from starting, and a failed task's `retry` button runs `/makina-retry-task <plan> <task>` after its `Retry it ✓` dialog; where no pane is drawn, it prints the text summary below. **The work from your tracker.** When the settings name a tracker (Jira, GitHub or GitLab issues, Azure Boards), both dashboards also list the open items its source selects, read from the tracker itself with the token from its variable and kept for 30 seconds (10 after a failed look) so the poll never becomes a request each time: each item shows where makina has it (`available` to take, then `planning`, `ready` for your approval, `blocked` with its cause, `approved` with its plans, `done`), items makina took that the tracker no longer lists stay in the list, and a tracker that cannot be read says why in the list while the plans stay. The OpenCode header names the tracker and its item count, and `w` switches the detail pane between the tracker's work and the selected row; the Claude Code pane draws a `WORK` section, and the text summary lists the items after the plans. A tracker's text is shown as plain words. | **Dependencies between plans.** A plan whose `PLAN.md` has `depends_on` shows what it needs, each need marked `✓` complete, `○` still to do or `✗` missing or unreadable (a need is complete exactly when admission would accept it: marked complete in both its own `STATUS.md` and the roll-up board), and a plan shows the plans still waiting on it as `unblocks`, which is empty once they are released. OpenCode adds `needs 0001 ✓ · 0003 ○` and `unblocks 0005` to the plan's row and, on its detail page, a `Needs:` list with the reason each unfinished need blocks and an `Unblocks:` line; Claude Code draws the same two parts as a line under the plan's row, and the text summary appends them to the plan's line. Plans are named by their number. A proposal not yet approved has none, since it is judged at its own run. |
-| dashboard pane (Claude Code) | Not a command: the pane `/makina` opens in an interactive session, titled `Makina`. Its header names the state (a spinner and `running` while a run is live or this conversation's planning is under way, `◼ stopping` once every live run was asked to stop, `✗ error` when nothing is live and a plan's run failed or cannot be read, else `○ idle`), and the summary header line; then a progress bar and tally of the live runs' tasks; the tasks in `RUNNING`, `WAITING` and `DONE` sections (at most 16, running first, then `+N more`); a `PHASE` section above them names what each live run's host does when no task is working, such as `Readiness proof`, `Final plan gates`, `Automatic repair` or `Stopping`; `PLANNING` with this conversation's planning phase, the branches awaiting approval, and any batch without an independent review yet as `unreviewed`; the newest run events under `RECENT`; `PLANS` with every plan of the checkout; and a footer naming `/makina-stop`. `PLANS` comes right under the header at rest, and last, below the work, while a run or this conversation's planning works or stops. It lists every plan, live runs included, newest first, its heading counting them, as one table row per plan: a mark in the plan's color (`●` running, `◼` stopping, `✓` done, `✗` failed, `⏸` stopped, `○` waiting, `◇` awaiting approval, `◎` in review, `?` unknown, for unreadable state or an unverified run lock), the slug in bold and its title dim, then its status and progress in aligned columns, with its run time and token spend in a last column while every row still keeps half the width for its name. Where the terminal draws buttons, a row ends in its button, right-aligned in a column of its own: `start` for a plan auto mode would offer that has no run yet, `resume` for one whose run stopped, failed or was interrupted, and `stop` for a live run, a run under its automatic repair or a run behind an unverified lock; a plan that would show `start` or `resume` shows `blocked` instead while a plan its `depends_on` names is missing, unreadable or not yet complete in both its own `STATUS.md` and the roll-up, exactly as a run's admission judges it; a stopping, landed, completed, proposed, in-review or unreadable plan has none. A `blocked` press asks nothing and runs nothing: it shows `<plan> cannot start yet:` followed by each blocking dependency, as a toast and on the transcript. A press asks first in a dialog (`Start implementing <plan>?`, `Resume implementing <plan>?` or `Stop <plan>? Active work is interrupted and landed work is preserved.`), and only its `Start it ✓`, `Resume it ✓` or `Stop it ✓` option runs anything: it runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` exactly as typed, with the same refusals, and shows the result, a refusal included, as a toast and on the transcript; a cancel, a dismissal or typed text runs nothing and says so. A press of a plan whose earlier press is still running does nothing. While a row draws a button, the footer leads with `Press start or stop on a plan`. Under `DONE`, a failed task whose id and plan name are shown whole ends in a `retry` button: a press asks `Retry task <task> of <plan> with a fresh budget?`, and only its `Retry it ✓` option runs `/makina-retry-task <plan> <task>`, shown the same way; while its press is still running a second press does nothing, and the footer then also says `Press retry on a failed task`. The cause of a stopped, failed or interrupted run, the request a plan in review awaits (`Awaiting the merge of <url>`), or what cannot be read, sits dim under its row. Until its rows arrive the section reads `Loading plans...`, and an empty checkout shows the no-plans text; a list taller than the pane scrolls. Under `RUNNING` each task is a card with a dim round border in its stage's color: a spinner with the task's id and title; the stage in bold with its note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or `replay`), the role's model and the time in that stage; then a track of six cells (setup, develop, gates, review, land, teardown), done cells green, the current one in the stage's color and the rest faint, with the task's total run time and token spend after `Σ`. Under the track, each card lists up to five of its newest log lines, each opening with a colored glyph: `›` a stage change with its note, `$` a gate's live output, `⧗` a gate queued for a free gate slot; the card grows to fit them and has no log lines before its task reports one. A press on a task's row opens its detail tab beside the `Run` tab, with the task's header, its full log and an `agent` button, as the OpenCode run panel does; the detail's log is read a page at a time from the task's log file (`.makina/factory/<plan>/task-logs/`), so it is not limited to a card's five lines. The stages and their colors: `setup` subtle, `develop` suggestion, `architect` claude, `amend` remember, `gates` plan-mode, `review` auto-accept, `land` warning, `teardown` success; a gate correction or conflict replay moves back to its real cell. After a plugin reload a running task shows the stage its checkpoint holds, and its stage clock restarts. `WAITING` rows are dim. `DONE` rows show `✓` done, `✗` failed or `⏸` stopped with the run time and spend at right, and a failed or stopped task's cause under its row. Sections with nothing to show are left out. It redraws when the engine reports something new (a task's stage or log line, a role milestone, a notice or a report) and after each press, never on a timer. Where the terminal is too narrow to draw it, `/makina` prints the text summary instead. |
+| dashboard pane (Claude Code) | Not a command: the pane `/makina` opens in an interactive session, titled `Makina`. Its header names the state (a spinner and `running` while a run is live or this conversation's planning is under way, `◼ stopping` once every live run was asked to stop, `✗ error` when nothing is live and a plan's run failed or cannot be read, else `○ idle`), and the summary header line; then a progress bar and tally of the live runs' tasks; the tasks in `RUNNING`, `WAITING` and `DONE` sections (at most 16, running first, then `+N more`); a `PHASE` section above them names what each live run's host does when no task is working, such as `Readiness proof`, `Final plan gates`, `Automatic repair` or `Stopping`; `PLANNING` with this conversation's planning phase, the branches awaiting approval, and any batch without an independent review yet as `unreviewed`; the newest run events under `RECENT`; `PLANS` with every plan of the checkout; and a footer naming `/makina-stop`. `PLANS` comes right under the header at rest, and last, below the work, while a run or this conversation's planning works or stops. It lists every plan, live runs included, newest first, its heading counting them, as one table row per plan: a mark in the plan's color (`●` running, `◼` stopping, `✓` done, `✗` failed, `⏸` stopped, `○` waiting, `◇` awaiting approval, `◎` in review, `?` unknown, for unreadable state or an unverified run lock), the slug in bold and its title dim, then its status and progress in aligned columns, with its run time and token spend in a last column while every row still keeps half the width for its name. Where the terminal draws buttons, a row ends in its button, right-aligned in a column of its own: `start` for a plan auto mode would offer that has no run yet, `resume` for one whose run stopped, failed or was interrupted, and `stop` for a live run, a run under its automatic repair or a run behind an unverified lock; a plan that would show `start` or `resume` shows `blocked` instead while a plan its `depends_on` names is missing, unreadable or not yet complete in both its own `STATUS.md` and the roll-up, exactly as a run's admission judges it; a stopping, landed, completed, proposed, in-review or unreadable plan has none. A `blocked` press asks nothing and runs nothing: it shows `<plan> cannot start yet:` followed by each blocking dependency, as a toast and on the transcript. A press asks first in a dialog (`Start implementing <plan>?`, `Resume implementing <plan>?` or `Stop <plan>? Active work is interrupted and landed work is preserved.`), and only its `Start it ✓`, `Resume it ✓` or `Stop it ✓` option runs anything: it runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` exactly as typed, with the same refusals, and shows the result, a refusal included, as a toast and on the transcript; a cancel, a dismissal or typed text runs nothing and says so. A press of a plan whose earlier press is still running does nothing. While a row draws a button, the footer leads with `Press start or stop on a plan`. Under `DONE`, a failed task whose id and plan name are shown whole ends in a `retry` button: a press asks `Retry task <task> of <plan> with a fresh budget?`, and only its `Retry it ✓` option runs `/makina-retry-task <plan> <task>`, shown the same way; while its press is still running a second press does nothing, and the footer then also says `Press retry on a failed task`. The cause of a stopped, failed or interrupted run, the request a plan in review awaits (`Awaiting the merge of <url>`), or what cannot be read, sits dim under its row. Until its rows arrive the section reads `Loading plans...`, and an empty checkout shows the no-plans text; a list taller than the pane scrolls. Under `RUNNING` each task is a card with a dim round border in its stage's color: a spinner with the task's id and title; the stage in bold with its note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or `replay`), the role's model and the time in that stage; then a track of six cells (setup, develop, gates, review, land, teardown), done cells green, the current one in the stage's color and the rest faint, with the task's total run time and token spend after `Σ`. Under the track, each card lists up to five of its newest log lines, each opening with a colored glyph: `›` a stage change with its note, `$` a gate's live output, `⧗` a gate queued for a free gate slot; the card grows to fit them and has no log lines before its task reports one. A press on a task's row opens its detail tab beside the `Run` tab, with the task's header, its full log and an `agent` button, as the OpenCode run panel does; the detail's log is read a page at a time from the task's log file (`.makina/factory/<plan>/task-logs/`), so it is not limited to a card's five lines. The stages and their colors: `setup` subtle, `develop` suggestion, `architect` claude, `amend` remember, `gates` plan-mode, `review` auto-accept, `land` warning, `teardown` success; `queued` subtle, `fix` and `repair` claude, `deliver` warning; a gate correction or conflict replay moves back to its real cell. After a plugin reload a running task shows the stage its checkpoint holds, and its stage clock restarts. `WAITING` rows are dim. `DONE` rows show `✓` done, `✗` failed or `⏸` stopped with the run time and spend at right, and a failed or stopped task's cause under its row. Sections with nothing to show are left out. It redraws when the engine reports something new (a task's stage or log line, a role milestone, a notice or a report) and after each press, never on a timer. Where the terminal is too narrow to draw it, `/makina` prints the text summary instead. |
 | progress band (Claude Code) | Not a command: while a run may be live, an interactive session shows a band above the prompt with the run's plan, phase and task counts, for example `0001-add-widget · running · ████░░░░░░ 2/5`. It draws nothing when no run is live, and shows `makina: run progress could not be read` when the run progress cannot be read. It redraws when the dashboard pane does: when the engine reports something new, never on a timer. |
-| run panel (OpenCode) | Not a command: the wide session panel shows the same view the Claude Code dashboard pane shows, while any run may be live: a header naming the run state (a spinner and the live state, `running`, or `repairing` for a plan whose automatic repair holds its run), then a progress bar that fills all the width its counter leaves, with the counter and percentage and a tally of every task status, then what the host itself is doing for a run that works no task, as one `◆` block per run with the plan's name: `Final plan gates 57/129` with the gate under way, the time spent and the time left (`Landing the plan` once they passed), `Automatic repair` with how long it has run and the `Blocker:` it repairs, `Readiness proof` with the gate under way, its time spent, while a start proves readiness, and `Stopping` once a stop was requested; then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, a dim line with the stage's note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or a setup step), the role's model and the time in that stage, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. Under the track, each card lists up to five of its newest log lines, each opening with a colored glyph: `›` a stage change with its note, `$` a gate's live output, `⧗` a gate queued for a free gate slot; the card grows to fit them and has no log lines before its task reports one. A press on a task (its card, `WAITING` row or `DONE` row) opens that task's detail in a tab beside the `Run` tab: its header with the id, title, stage, plan, status, note, run time, spend and cause, then every line its stage events reported, oldest first, read from its full log file (`.makina/factory/<plan>/task-logs/`, newest 1000 lines), so the log is not limited to a card's five; the tab's `×` closes it, and a tab whose task has left its plan says so. An automatic repair's block names its current pass the same way, and under the tasks `RECENT` lists the six newest stage events of the live runs, newest first, with how long ago each happened. The note, model and events come from the run's stage record (`.makina/factory/<plan>/stages.json`), which the host writes as it drives each stage. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right, and a failed task's cause dim under its row. The panel renders `No Makina run is live.` at rest and refreshes every two seconds; under it, the most recently saved run that failed, stopped or was interrupted is named (`Run failed`, `Run stopped` or `Run interrupted` with its plan), with its cause and the `/makina-implement <plan>` that resumes it, so a run whose automatic repairs were spent says so there. The view measures the width it is given and fits itself to it: a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in a narrow panel. The palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens and closes the panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size). The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
-| `/makina-implement <plan-dir or N>` | **With a tracker as the source** (`[source]` names GitHub, GitLab, Azure Boards or Jira) a number, a `#number` or a ticket key is a tracker item, not a plan: `/makina-implement 335` implements issue 335 and its open sub-issues end to end, with no model turn, on either host. It is the watch scoped to that one item: makina takes the item, plans it, approves the plans as `source.approve` says, implements its plans in dependency order, delivers each as `[delivery]` says, and closes the item with its sub-issues when its plans are complete; one notice ends it when the item is closed, blocked, waiting for your `/makina-approve` or left with plans that cannot start, and running the command again carries on. It is refused, starting nothing, for an item the source does not select, one an earlier run already closed, and while a watch or auto mode runs; `/makina-stop` ends it and a plugin reload resumes it. A plan path or slug still names a plan, and a bare `/makina-implement` is unchanged. The rest of this row describes a plan target. **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left, a plan in review among them until its request is merged. `/makina-stop` ends the mode as well as its run, with a notice that says how many plans it attempted, and a bare `/makina-implement` is refused while the watch runs, since both would start the same plans. A start an automatic repair takes over is not unfinished until that repair ends: the mode waits for the repair and the run it hands over before it moves on. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main chat acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; the host drives each ready task's stages itself, up to `concurrency`, through developer, reviewer and architect subagents titled with their role and task ID, without plan slugs; each stage and task result reaches the conversation as a milestone. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
-| `/makina-watch`, `/makina-watch stop`, `/makina-watch status` | Continuous mode, on both hosts and without a model turn: `/makina-watch` starts the watch of this repository, which implements the plans that are ready, follows every request in review to its merge and takes new work from the configured source, pass after pass, until it is stopped; `stop` ends it at once and `status` says what it is doing. It answers in the conversation that ran it, and any other argument is refused with the usage. The main chat's model starts, stops and inspects the same watch through the `watch` tool, which also saves the source you describe in words ("watch project ABC, label makina") as the `[source]` table. See [Continuous mode](#continuous-mode). |
-| `/makina-stop` | **TUI only on OpenCode**: lists every relevant running session — the current conversation's sessions plus the sessions of live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also requests stops for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. It also ends auto mode and the watch of this repository, each named in the confirmation: a stopped mode starts no further plan, and the watch does not resume. Unrelated sessions and their subagents are excluded. No model turn is started. On Claude Code, a bare `/makina-stop` in an interactive session asks in a dialog first (its `Stop runs ✓` choice or Cancel; only the picked confirm choice stops, so typed text never does, and cancelling requests no stop and aborts nothing), and otherwise runs only with `--yes`. |
-| `/makina-retry-task <plan> <task>` | **Claude Code only** as a typed command, without a model turn; the dashboard pane's `retry` button on a failed task runs it. On OpenCode the dashboard's `t` key on a selected failed task does the same after its confirmation. While the plan's run is live and still claiming tasks, the failed task joins its queue again at once and retries with a fresh budget, keeping its failure history, the defect classes its review has not closed and any architect takeover (`Retrying <task> of <plan> in its live run with a fresh budget.`); with no run live, the run resumes, which retries every failed task. A task the run does not know, one that has not failed, and a run that holds its lock but can no longer take a task back (it is stopping, under automatic repair or past its task stage) are refused, retrying nothing. |
-| `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host requests the stop, interrupts active work, and preserves landed work. Pass the plan explicitly; use `/makina-stop` to stop every run and plan approval in the checkout: on OpenCode it asks for confirmation in a dialog, and on Claude Code it asks in a dialog in an interactive session and otherwise runs only with `--yes`. |
+| run panel (OpenCode) | Not a command: the wide session panel shows the same view the Claude Code dashboard pane shows, while any run may be live: a header naming the run state (a spinner and the live state, `running`, or `repairing` for a plan whose automatic repair holds its run), then a progress bar that fills all the width its counter leaves, with the counter and percentage and a tally of every task status, then what the host itself is doing for a run that works no task, as one `◆` block per run with the plan's name: `Final plan gates 57/129` with the gate under way, the time spent and the time left (`Landing the plan` once they passed), `Automatic repair` with how long it has run and the `Blocker:` it repairs, `Readiness proof` with the gate under way, its time spent, while a start proves readiness, and `Stopping` once a stop was requested; then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, a dim line with the stage's note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or a setup step), the role's model and the time in that stage, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. Under the track, each card lists up to five of its newest log lines, each opening with a colored glyph: `›` a stage change with its note, `$` a gate's live output, `⧗` a gate queued for a free gate slot; the card grows to fit them and has no log lines before its task reports one. A press on a task (its card, `WAITING` row or `DONE` row) opens that task's detail in a tab beside the `Run` tab: its header with the id, title, stage, plan, status, note, run time, spend and cause, then every line its stage events reported, oldest first, read from its full log file (`.makina/factory/<plan>/task-logs/`, newest 1000 lines), so the log is not limited to a card's five; the tab's `×` closes it, and a tab whose task has left its plan says so. An automatic repair's block names its current pass the same way, and under the tasks `RECENT` lists the six newest stage events of the live runs, newest first, with how long ago each happened. The note, model and events come from the run's stage record (`.makina/factory/<plan>/stages.json`), which the host writes as it drives each stage. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right, and a failed task's cause dim under its row. Until its first poll has settled the panel reads `Loading Makina runs…`, not a denial that a run is live; it then renders `No Makina run is live.` at rest (a live run without task rows draws its header and phase, never the rest text) and refreshes every two seconds. When a poll fails and no run is drawn, the panel reads `makina: <cause>`; when one fails under a drawn run, the previous snapshot stays and a line under the header reads `makina: refresh failed: <cause>`, and each live plan whose stage record could not be read adds `makina: <plan>: <cause>`, each fitted to the width by cutting the middle of the cause. At rest, the most recently saved run that failed, stopped or was interrupted is named (`Run failed`, `Run stopped` or `Run interrupted` with its plan), with its cause and the `/makina-implement <plan>` that resumes it, so a run whose automatic repairs were spent says so there. The view measures the width it is given and fits itself to it: a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in a narrow panel. The palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens and closes the panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size). The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
+| `/makina-implement <plan-dir or N>` | **With a tracker as the source** (`[source]` names GitHub, GitLab, Azure Boards or Jira) a number, a `#number` or a ticket key is a tracker item, not a plan: `/makina-implement 335` implements issue 335 and its open sub-issues end to end, with no model turn, on either host. It is the watch scoped to that one item: makina takes the item, plans it, approves the plans as `source.approve` says, implements its plans in dependency order, delivers each as `[delivery]` says, and closes the item with its sub-issues when its plans are complete; one notice ends it when the item is closed, blocked, waiting for your `/makina-approve` or left with plans that cannot start, or when the settings no longer name a tracker, and running the command again carries on. It only looks at the requests of other plans in review: a merged or closed one is settled, and no feedback round is started for them. It is refused, starting nothing, for an item the source does not select, one an earlier run already closed, and while a watch or auto mode runs; `/makina-stop` ends it and a plugin reload resumes it. A plan path or slug still names a plan, and a bare `/makina-implement` is unchanged. The rest of this row describes a plan target. **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left, a plan in review among them until its request is merged. `/makina-stop` ends the mode as well as its run, with a notice that says how many plans it attempted, and a bare `/makina-implement` is refused while the watch runs, since both would start the same plans. A start an automatic repair takes over is not unfinished until that repair ends: the mode waits for the repair and the run it hands over before it moves on. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main chat acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; the host drives each ready task's stages itself, up to `concurrency`, through developer, reviewer and architect subagents titled with their role and task ID, without plan slugs; each stage and task result reaches the conversation as a milestone. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
+| `/makina-watch`, `/makina-watch stop`, `/makina-watch status` | Continuous mode, on both hosts and without a model turn: `/makina-watch` starts the watch of this repository, which implements the plans that are ready, follows every request in review to its merge and takes new work from the configured source, pass after pass, until it is stopped; `stop` ends it at once (when the watch's lock cannot be verified, because it holds no owner or its guard stays held, `stop` still requests a stop in case a watch runs and says so with the cause, and a start is refused with that cause) and `status` says what it is doing. A bare `/makina-implement` is refused the same way while a watch's lock cannot be verified (`a watch may be running for this repository, and its lock cannot be verified: ...`), and `/makina-implement <item>` and `/makina-watch` name an auto mode whose lock cannot be verified in the same form (`auto mode may be running for this repository, and its lock cannot be verified: ...`). It answers in the conversation that ran it, and any other argument is refused with the usage. The main chat's model starts, stops and inspects the same watch through the `watch` tool, which also saves the source you describe in words ("watch project ABC, label makina") as the `[source]` table. See [Continuous mode](#continuous-mode). |
+| `/makina-stop` | **TUI only on OpenCode**: lists every relevant running session — the current conversation's sessions plus the sessions of live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, reads them again once you confirm, then interrupts all of them immediately, including a session or run that started while the confirmation was open, through the host cancellation API; it also requests stops for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. It also ends auto mode and the watch of this repository, each named in the confirmation: a stopped mode starts no further plan, and the watch does not resume. Unrelated sessions and their subagents are excluded. No model turn is started. On Claude Code, a bare `/makina-stop` in an interactive session asks in a dialog first (its `Stop runs ✓` choice or Cancel; only the picked confirm choice stops, so typed text never does, and cancelling requests no stop and aborts nothing), and otherwise runs only with `--yes`. |
+| `/makina-retry-task <plan> <task>` | **Claude Code only** as a typed command, without a model turn; the dashboard pane's `retry` button on a failed task runs it. On OpenCode the dashboard's `t` key on a selected failed task does the same after its confirmation. While the plan's run is live and still claiming tasks, the failed task joins its queue again at once and retries with a fresh budget, keeping its failure history, the defect classes its review has not closed and any architect takeover (`Retrying <task> of <plan> in its live run with a fresh budget.`); with no run live, the run resumes, which retries every failed task. A task the run does not know, one that has not failed, one whose checkout the host left as it found it (`Task <task> of <plan> was not retried: <why, with the checkout and the commands that return it>`; the live run goes on as it was, and the retry is taken once that checkout is clean at its recorded commit), and a run that holds its lock but can no longer take a task back (it is stopping, under automatic repair or past its task stage) are refused, retrying nothing. |
+| `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host requests the stop, interrupts active work, and preserves landed work. Pass the plan explicitly; use `/makina-stop` to stop every run, plan approval, auto mode and watch in the checkout: on OpenCode it asks for confirmation in a dialog, and on Claude Code it asks in a dialog in an interactive session and otherwise runs only with `--yes`. |
 | `/makina-config` | **TUI only on OpenCode**: a short guided editor — base branch prompt, land strategy select, concurrency prompt — applied through the validated config editor. Zero model spend. On Claude Code it runs in this session without a model turn as `/makina-config [<setting> <value>]`; a bare `/makina-config` in an interactive session opens the focused `Makina settings` panel (Escape closes it): the base branch, land strategy and concurrency as text fields saved with Enter, the `[caps]` read-only (they change only in the settings file), and one picker per role model (architect, developer and reviewer) offering `inherit`, every `<alias>#<effort>` and the role's own current model. Each save runs the typed `/makina-config` or `/makina-model` and shows its answer, a refusal included, on the panel's message line; settings too long for the panel are refused there with a pointer to the typed commands. A surface without text fields or pickers shows the values and the typed commands instead, and a panel that cannot open leaves the bare command to print the settings. In other headless clients, ask the agent to change settings with the `makina_config` tool instead. |
 | `/makina-model <role> <model#effort>` or `inherit` | **Claude Code only**: sets one role's model override directly, with `<role>` one of `architect`, `developer` or `reviewer`, validated as the picker validates it. `/makina-model orchestrator` is refused with `the host drives every stage itself, so the orchestrator role is retired and takes no model` and changes nothing. A bare `/makina-model` in an interactive session opens the `Makina settings` panel (see `/makina-config`) with the keyboard on the role pickers, where a pick saves that role's model. A non-interactive session prints the usage text. |
 | `/makina-model` | **TUI only on OpenCode** (on Claude Code, a bare `/makina-model` opens the `Makina settings` panel above): a dialog listing every role (architect, developer and reviewer) with its selected model, or **Use main chat model** when it inherits. Picking a role opens the same model and variant selector as its `/makina-<role>-model` command; the dialog then reopens with that role focused, so several roles can be changed in one visit. **Done** or Escape closes it. Writes only the role picked, and never changes the main chat's model. |
@@ -123,9 +123,9 @@ hosts makina is already installed for. **Remove:** run the script with
 | `/makina-reviewer-model` | **TUI only** (Claude Code: `/makina-model reviewer`): the same model/variant selector, saving only `models.reviewer`; supports cancellation and **Use main chat model** without changing other roles or the main chat. |
 | `/makina-model-reset` | **TUI only on OpenCode**; on Claude Code it asks in a dialog first in an interactive session (dismissing it changes nothing) and otherwise runs in this session without a model turn and acts only with `--yes`. It removes every role model override (`developer`, `reviewer`, `architect`) in one edit, so all roles inherit the main chat's selected model; preserves other settings and never changes the chat model. |
 | `/makina-repair planning:<branch-slug>/<NNNN-slug>` | Repairs an unapproved planning batch in its own checkout, as approval proves it: every plan must validate, and a `PLAN.md` link to a `tasks/` packet that was never written fails the proof until the repair drops or writes it; an independent ACCEPT marks the repaired commit reviewed. |
-| `/makina-repair [what to check and how]` | **On Claude Code** `/makina-repair [plan]` runs in this session without a model turn: a repair of a plan whose run or automatic repair is live is refused, otherwise one start line is printed (`Repairing 0001-add-widget; its verified outcome arrives as a summary.`, or `Repairing every plan with an unfinished run; ...` when none is named) and the verified outcome arrives as a summary; the host advances the repair itself; the `repair` tool (`mcp__plugin_makina_makina__repair`) is served and `repair_feedback` is not. **On OpenCode** it preserves the request in the main conversation and admits the repair, which the host drives itself: an architect repairs and another architect validates independently and read-only; the main chat announces the workflow, waits on `makina_repair_feedback` and relays the verified outcome. The host-verified repair targets are the plans the request names explicitly as `NNNN-slug` or `docs/plans/<slug>` (bare plan numbers and dates are not bound, and a named plan that does not exist is refused); if none are named, the targets are every published plan with an unlanded saved run. An unapproved planning batch is repaired by naming it as `planning:<branch-slug>/<NNNN-slug>` (for example `planning:minimal-theme-reviewed/0002-minimal-theme-workspace`): the repair runs in that batch's planning checkout, every plan of the batch must pass the same proofs approval requires, and an independent ACCEPT records the repaired commit as reviewed so `/makina-approve` can land it; a request cannot name a batch together with published plans. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
+| `/makina-repair [what to check and how]` | **On Claude Code** `/makina-repair [plan]` runs in this session without a model turn: a repair of a plan whose run or automatic repair is live is refused, and so is a repair of a plan whose saved run left a checkout only you can return (named with the commands that return it), otherwise one start line is printed (`Repairing 0001-add-widget; its verified outcome arrives as a summary.`, or `Repairing every plan with an unfinished run; ...` when none is named) and the verified outcome arrives as a summary; the host advances the repair itself; the `repair` tool (`mcp__plugin_makina_makina__repair`) is served and `repair_feedback` is not. **On OpenCode** it preserves the request in the main conversation and admits the repair (refused as above for a plan whose saved run left a checkout only you can return), which the host drives itself: an architect repairs and another architect validates independently and read-only; the main chat announces the workflow, waits on `makina_repair_feedback` and relays the verified outcome. The host-verified repair targets are the plans the request names explicitly as `NNNN-slug` or `docs/plans/<slug>` (bare plan numbers and dates are not bound, and a named plan that does not exist is refused); if none are named, the targets are every published plan with an unlanded saved run. An unapproved planning batch is repaired by naming it as `planning:<branch-slug>/<NNNN-slug>` (for example `planning:minimal-theme-reviewed/0002-minimal-theme-workspace`): the repair runs in that batch's planning checkout, every plan of the batch must pass the same proofs approval requires, and an independent ACCEPT records the repaired commit as reviewed so `/makina-approve` can land it; a request cannot name a batch together with published plans. Missing implementation remains an explicit blocker, never fabricated completion; no implementation factory run is started. |
 
-On Claude Code the plugin's commands `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`, `/makina-model <role> <model#effort|inherit>`, `/makina-model-reset`, `/makina-approve`, `/makina`, `/makina-implement`, `/makina-repair`, `/makina-retry-task` and `/makina-watch` run in this session and print their result as text, without a model turn; `/makina-plan` admits its restating prompt to this chat. `/makina-plan`, `/makina-implement`, `/makina-repair`, `/makina-watch` and `/makina-retry-task` need the main chat's session id and refuse, starting nothing, when Claude Code did not report one. In an interactive session, a `/makina-plan`, `/makina-implement` or `/makina-repair` that starts also opens the dashboard pane, and its start line stays the command's only output. A final report of a run, repair or planning is shown on the transcript line by line (up to 200 lines, the rest counted on its last line), with a toast of its first line, and starts no model turn, whichever way the work was started; a final report that arrives while a Makina command runs is shown after that command's reply. A role milestone is kept only for the dashboard pane's recent events, not the transcript, and a command notice is a toast and a recent event. An interactive session's bare `/makina` opens the dashboard pane instead, titled `Makina`, as the dashboard pane row above describes; it lists every plan, reading the list in pages of one 4096-character reply each, and when the rest of the pane would not fit one such reply, rows are left out and counted, the oldest run events first, then tasks and planning. The pane redraws when the engine reports something new, as its row above says. A non-interactive session, a pane the terminal is too narrow to draw, or a `/makina [page]` prints the text summary instead, which is the `/makina` text described here: a header that says whether a run is live (`makina: idle; no run is live; N plans.` or `makina: N runs live; ...`), then one line per plan with its status, run state, progress, run time, token spend, the cause of a stopped, failed or interrupted run or the request a run `in review` awaits, and any unreadable state. A checkout with no plans prints only `No Makina plans in this checkout yet.`, with no header line. A plan title longer than 120 characters is shortened with an omission marker so every plan keeps its line. A summary too long for one 4096-character reply is paged on whole plan lines: each page repeats the header and ends with a footer naming the plans it shows and, when more follow, `run /makina N for the next page.` with N the next page number, so every plan appears on exactly one page and none is dropped. `/makina 2` shows the second page, a page the summary does not have is refused, and any other argument is refused with the usage line. A command's argument text has no length limit. Claude Code records a plugin command's name but not its arguments, so before a command does anything else, including any refusal, the plugin writes the command as you typed it on the transcript, `/name` and its whole argument text, one row per line and a line longer than 2000 characters continued on the next row, so nothing you send is lost. Control characters in a command's reply or refusal, whether they come from argument text or stored state, show as spaces, so each line stays on one line; a reply keeps its own line breaks. On Claude Code in an interactive session, a bare `/makina-stop` or `/makina-model-reset` first asks in a dialog, and cancelling it changes nothing; otherwise they act only with `--yes`, and without it they name what they would change. A confirmed `/makina-stop` that requests at least one stop also aborts the session's current turn; a stop that requests none (nothing running, or every request failed) is refused with its reason and aborts nothing. `/makina-init` sets up the folder, then asks you to restart Claude Code in the new folder, because a session cannot move itself. On Claude Code nothing is pinned under the prompt: Claude Code draws a plugin status as a pinned notice, so the plugin shows none and clears a line an earlier version pinned when the session starts. While a run is live, a progress band sits above the prompt with the run's plan, phase and task counts (for example `0001-add-widget · running · ████░░░░░░ 2/5`); it draws nothing when no run is live, names unreadable plan state beside its counts, and shows `makina: run progress could not be read` when it cannot be read. Each command result and notice also appears as a toast of at most 200 characters, cut at its end with `…`; each summary line on the transcript keeps up to 2000 characters, shortened with an omission marker. Routine mod failures, such as a dashboard pane or progress band that could not be refreshed, go to the debug log (`claude --debug`), not the transcript. A bare `/makina-config` or `/makina-model` in an interactive session opens the `Makina settings` panel the command table describes; a non-interactive session prints the settings or the usage text instead, and the typed forms run as before. The Claude Code plugin is tested against Claude Code 2.1.335.
+On Claude Code the plugin's commands `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`, `/makina-model <role> <model#effort|inherit>`, `/makina-model-reset`, `/makina-approve`, `/makina`, `/makina-implement`, `/makina-repair`, `/makina-retry-task` and `/makina-watch` run in this session and print their result as text, without a model turn; `/makina-plan` admits its restating prompt to this chat. `/makina-plan`, `/makina-implement`, `/makina-repair`, `/makina-watch` and `/makina-retry-task` need the main chat's session id and refuse, starting nothing, when Claude Code did not report one. In an interactive session, a `/makina-plan`, `/makina-implement` or `/makina-repair` that starts also opens the dashboard pane, and its start line stays the command's only output. A final report of a run, repair or planning is shown on the transcript line by line (up to 200 lines, the rest counted on its last line), with a toast of its first line, and starts no model turn, whichever way the work was started; a final report that arrives while a Makina command runs is shown after that command's reply. A role milestone is kept only for the dashboard pane's recent events, not the transcript, and a command notice is a toast and a recent event. An interactive session's bare `/makina` opens the dashboard pane instead, titled `Makina`, as the dashboard pane row above describes; it lists every plan, reading the list in pages of one 4096-character reply each, and when the rest of the pane would not fit one such reply, rows are left out and counted, the oldest run events first, then tasks and planning. The pane redraws when the engine reports something new, as its row above says. A non-interactive session, a pane the terminal is too narrow to draw, or a `/makina [page]` prints the text summary instead, which is the `/makina` text described here: a header that says whether a run is live (`makina: idle; no run is live; N plans.`, `makina: planning; no run is live; N plans.` while this conversation's planning works, or `makina: N runs live; ...`), then one line per plan with its status, run state, progress, run time, token spend, the cause of a stopped, failed or interrupted run or the request a run `in review` awaits, and any unreadable state. A checkout with no plans prints only `No Makina plans in this checkout yet.`, with no header line. A plan title longer than 120 characters is shortened with an omission marker so every plan keeps its line. A summary too long for one 4096-character reply is paged on whole plan lines: each page repeats the header and ends with a footer naming the plans it shows and, when more follow, `run /makina N for the next page.` with N the next page number, so every plan appears on exactly one page and none is dropped. `/makina 2` shows the second page, a page the summary does not have is refused, and any other argument is refused with the usage line. A command's argument text has no length limit. Claude Code records a plugin command's name but not its arguments, so before a command does anything else, including any refusal, the plugin writes the command as you typed it on the transcript, `/name` and its whole argument text, one row per line and a line longer than 2000 characters continued on the next row, so nothing you send is lost. Control characters in a command's reply or refusal, whether they come from argument text or stored state, show as spaces, so each line stays on one line; a reply keeps its own line breaks. On Claude Code in an interactive session, a bare `/makina-stop` or `/makina-model-reset` first asks in a dialog, and cancelling it changes nothing; otherwise they act only with `--yes`, and without it they name what they would change. A confirmed `/makina-stop` that requests at least one stop also aborts the session's current turn; a stop that requests none (nothing running, or every request failed) is refused with its reason and aborts nothing. `/makina-init` sets up the folder, then asks you to restart Claude Code in the new folder, because a session cannot move itself. On Claude Code nothing is pinned under the prompt: Claude Code draws a plugin status as a pinned notice, so the plugin shows none and clears a line an earlier version pinned when the session starts. While a run is live, a progress band sits above the prompt with the run's plan, phase and task counts (for example `0001-add-widget · running · ████░░░░░░ 2/5`); it draws nothing when no run is live, names unreadable plan state beside its counts, and shows `makina: run progress could not be read` when it cannot be read. Each command result and notice also appears as a toast of at most 200 characters, cut at its end with `…`; each summary line on the transcript keeps up to 2000 characters, shortened with an omission marker. Routine mod failures, such as a dashboard pane or progress band that could not be refreshed, go to the debug log (`claude --debug`), not the transcript. A bare `/makina-config` or `/makina-model` in an interactive session opens the `Makina settings` panel the command table describes; a non-interactive session prints the settings or the usage text instead, and the typed forms run as before. The Claude Code plugin is tested against Claude Code 2.1.335.
 
 On Claude Code the engine serves the core tools `plan`, `implement`, `repair`,
 `watch`, `verify`, `validate_plan` and `config` as MCP tools named
@@ -189,9 +189,10 @@ into that command only, not every future acceptance gate.
 
 Structural parsing/`makina_validate_plan` is separate from readiness, so older
 records can be read and recovered before their execution evidence is repaired.
-The validator also reports static baseline-source gaps in execution witnesses
-(missing or non-regular constraint and fixture sources) without executing the
-proofs, so authors can fix them before spending a full authoring/review pass.
+The validator also reports, under readiness, every static refusal approval
+applies (checks, gated tasks, feasibility, execution routes and witness
+sources, verification and toolchains) without executing the proofs, so authors
+can fix them before spending a full authoring/review pass.
 Saved-run readiness verifies owned clean integration history, landing OIDs and
 matching completion records, then excludes accepted tasks only in an in-memory
 view and uses the pinned integration revision for fresh-checkout witnesses;
@@ -219,6 +220,19 @@ when a proof fails.
   and corrective passes focus on affected findings rather than repeating the audit.
   Review replies may wrap one JSON object in a code fence or prose; malformed,
   ambiguous or multiple payloads fail closed without discarding blocking findings.
+  A reply with no blocking finding is an acceptance unless the reviewer rejects
+  elsewhere in it. A decision field (`decision`, `verdict`, `approved`,
+  `accepted`, or the reply's own `status`) must accept, as `true` or in a word
+  such as ACCEPT, approved, ok, pass, LGTM or yes; any other value fails closed
+  as a rejection that names no finding. In the words around the JSON, only a
+  rejecting decision does that, and only where a decision stands: a line or
+  sentence that is one ("REJECT", "Rejected.", "Not approved yet", "Changes
+  requested: ...", "Status: rejected", "This plan is not ready."), a verdict,
+  decision or final-answer line that holds one ("Verdict: needs work"), "I
+  reject" or "I cannot approve", or a line that opens with a finding's severity,
+  such as "High: no rollback step". A verdict line that rejects nothing
+  ("Verdict: no blocking issues.") and what the words say about the plan ("the
+  parser rejects unknown keys", "Critical: 0") are not read as a decision.
   Symbolic braces in explanatory prose are not extra JSON payloads; other format
   errors get one correction in the same reviewer session, without a new audit or
   consuming review iterations, and existing decisions/findings cannot be rewritten.
@@ -262,11 +276,12 @@ when a proof fails.
   failure or cancellation; no reject command or automatic branch deletion exists.
 
 Planning checkouts and host review records live under
-`~/.local/state/makina/planning/<repo>-<hash>/` (respecting `XDG_STATE_HOME`).
+`~/.local/state/makina/planning/<repo>-<hash>/` (respecting `XDG_STATE_HOME` when it names an absolute path; a relative value is ignored, as the XDG specification says).
 Existing external drafts are never migrated or deleted by the new flow;
 the `/makina` dashboard displays them alongside pending batches, and
 `/makina-approve legacy/<N>` retains their publication behavior explicitly;
 approval always targets a branch unless `legacy/` is explicitly requested.
+The commit that publishes a legacy draft runs no Git hook of the repository.
 
 ### Implementation ownership
 
@@ -334,7 +349,10 @@ failure's output, and an architect's sweeps only these same gates, its broader
 integration checks being marked `requestOnly` and run by name. When a developer
 reports `COMPLETE`, the host runs the same sweep, and a failure goes back into the same developer conversation, which
 keeps everything it already read, for an in-place correction
-(`caps.gate_corrections`, default three) before it spends a fresh retry. Every
+(`caps.gate_corrections`, default three) before it spends a fresh retry. A
+session lost during that correction restarts the implementation in a fresh
+session within the task's session recovery budget, and neither it nor a stop
+counts as a correction. Every
 failure in that sweep is charged to the task: the task tier is the task's own
 contract, so a gate that was already red before the task is a plan-level fact
 the plan's repo-wide gates record at the plan tier, not a task finding. Proof
@@ -356,10 +374,18 @@ returns the task to a fresh developer that carries the direction in its failure
 history; the retry spends the shared `caps.developer_retries` budget, and a task
 gets at most two such consultations, kept across resumes and refreshed by an
 explicit retry of the failed task. A `BLOCKED` answer, a consultation that
-delivered no verdict (a failed session, a reply that is no verdict, a checkout it
+delivered no verdict (a failed session, a reply that is no verdict, a corrected
+reply that finds a viable path its first reply did not itself give, a checkout it
 changed and the host restored), no consultation left, or no developer retry left
 to buy hands the task to the takeover with the architect's reason in its history;
-a checkout the host cannot restore refuses the task instead. Failures the host
+a checkout the host cannot restore fails the task instead and is recorded on the
+run: the host commits nothing in it, and the next run, or a retry of the task, is
+refused with the checkout and the commands that return it until it is clean at
+the commit the refusal names. When the consultation's session could not be
+confirmed stopped, no retry in that run uses the checkout, whatever it holds; a
+later run uses it once it is clean. A format correction may only restate the
+consultation's answer: a corrected `VIABLE` stands only after a first reply that
+itself stated VIABLE as a JSON verdict and named no other verdict. Failures the host
 detects itself (repeated or deadline gate failures, exhausted review delivery) and
 a conflict resolution's are never consulted. A turn the provider's content filter
 blocked spends a developer retry like any other failure.
@@ -396,7 +422,9 @@ corrected contract, by reviewers told that the contract moved after the open
 findings were raised and that a finding an amendment supersedes is retired.
 That round is bounded like any later one: it judges the open findings, the
 scopes they cite and whatever changed since the rejection, never a fresh sample
-of code no round rejected.
+of code no round rejected. A file changed without a changed line (its mode, its
+name, binary content, or an empty file added or removed) counts as changed, as
+does the name a rename took a file from.
 When the amendment architect leaves the contract as it stands, the review and
 the architect still disagree, so the same work goes once to fresh gates and a
 fresh review of the whole change, whose reviewers are told the findings are
@@ -411,6 +439,8 @@ signature and the Done when, quoting the requirements that contradict; helpers,
 constructors and encodings the contract leaves open are its own to decide, not a
 blocker. A `blocker: plan` report is exempt, because an amendment changes the contract;
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
+A retry is counted when its task is claimed, so a retry whose setup is refused
+spends none.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.
 Task review combines all best common ancestors into a disposable virtual base,
@@ -483,16 +513,27 @@ gate that checks in layers is cleared in one correction), the host refuses a
 correction that moved the branch, changed a plan record or changed nothing, a
 fresh read-only reviewer judges the correction's diff, and only an accepted
 correction is kept on the plan branch, where every plan gate runs again. A
-rejected correction is discarded and its findings reach the next architect; a
-run spends at most `caps.gate_corrections` corrections, and a repair gives them
-back. Only then does a
+rejected correction is discarded and its findings reach the next architect. A
+correction whose run ended before its acceptance was recorded (the run stopped,
+the host ended, or the host could not return the plan checkout) is discarded by
+the next run or recovery before anything else is judged; when the plan branch
+then holds anything but that one correction commit, the run is refused with the
+commit to return the branch to, and nothing is changed. A run spends at most
+`caps.gate_corrections` corrections, less one given back each time the plan tier
+then passes on the corrected tree, and a repair gives them back. A correction a
+stop ended spends none. A reviewer whose session was lost, or that gave no
+verdict, judged nothing: a fresh reviewer judges the same correction, up to
+three times. If makina cannot remove a discarded correction, or what its
+reviewer changed, from the plan checkout, the run fails there: the checkout is
+left as found and nothing more is committed in it. Only then does a
 failure fail the plan closed, with nothing merged to the base branch. The same
 sweep, fixes and correction also run after landings while the run's other tasks
 still run, as long as one whole sweep stays within `caps.plan_gate_seconds`:
 one sweep serves every landing since the last one began, so the plan branch is
 corrected when a landing breaks it and later tasks fork from a tree that
-passes. A failure a landing sweep leaves standing never fails the run; it ends
-the run's landing sweeps and the final plan gates judge the plan. There is
+passes. A failure a landing sweep leaves standing, or a sweep that itself fails,
+never fails the run; it ends the run's landing sweeps and the final plan gates
+judge the plan. There is
 no integration review of the whole plan and no plan-record amendment at the plan level.
 A developer's `FAILED` report, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
@@ -570,6 +611,7 @@ one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
 an identical gate failure after one corrective pass escalates the task to its
 architect (or spends a correction pass of an architect already implementing it);
+a correction that a stop or a lost session ended is no corrective pass;
 the plan's final gates still stop without waiving the required proof.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
@@ -599,9 +641,9 @@ current scope completes. The estimate is recomputed from completed units, elapse
 work and time since the last completion on every poll. The footer also shows the
 run's elapsed wall-clock time since it first started (frozen at its last save once
 it stops) and, once any role turn has reported usage, the tokens the run's roles
-spent. On OpenCode a left click on the footer bar toggles the wide run panel (the run panel row above): the panel opens by itself the first time a run started from the session is seen live, with keyboard focus handed straight back to the prompt, and is never reopened for that run once you close it. OpenCode closes a panel whenever you leave its session, such as into a subagent's session, so the panel opens again when you return to that session while its run is live, unless you closed it yourself before leaving. It is offered again to the plan's next run after the run is seen at rest, and it never replaces the dashboard when that is open. Interactive `/makina-stop` is a kill
+spent. When the run state cannot be read, the footer keeps the last progress it read and adds `state unreadable: <cause>` in the warning color, or shows `makina: run state unreadable: <cause>` when it has read none, since such a run may still be live. On OpenCode a left click on the footer bar toggles the wide run panel (the run panel row above): the panel opens by itself the first time a run started from the session is seen live, with keyboard focus handed straight back to the prompt, and is never reopened for that run once you close it. OpenCode closes a panel whenever you leave its session, such as into a subagent's session, so the panel opens again when you return to that session while its run is live, unless you closed it yourself before leaving. It is offered again to the plan's next run after the run is seen at rest, and it never replaces the dashboard when that is open. Interactive `/makina-stop` is a kill
 switch: it confirms the named running sessions (the current conversation's
-sessions plus the sessions of live runs), then interrupts every one immediately through the host
+sessions plus the sessions of live runs), reads them again once you confirm, then interrupts every one immediately, including a session or run that started while the confirmation was open, through the host
 cancellation API, cancels in-flight gates and aborts prompts rather than
 waiting for a scheduler boundary. The dashboard's s key shows a per-plan
 confirmation and requests that plan's stop; the run then interrupts its
@@ -680,10 +722,12 @@ Loads that find no automatic resume request leave saved runs alone without loggi
 is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the
 reload cap is reached — the invoking session receives a report naming the
-actual cause and the manual `/makina-implement` command; when that session
+actual cause and the manual `/makina-implement` command; a refused resume
+keeps its automatic resume request, and its report says that the next load
+retries it, with the reload attempts used; when that session
 was deleted (ended, or from an earlier Claude Code session) the report goes to the
 conversation the run was reloaded into, and a session lookup that fails for any
-other reason keeps the saved run and its automatic resume request for the next load; a malformed saved
+other reason keeps the saved run and its automatic resume request for the next load; a run lock that cannot be read defers the resume and keeps that request, as a lock still held does, and its notice says the lock could not be read and names the lock file to repair or remove, since no start of the plan gets past it; a malformed saved
 checkpoint clears its automatic resume request instead of being retried on every load. A user
 or dashboard stop never auto-resumes, even when an unload also leaves an automatic resume request:
 only a checkpoint whose stop cause is exactly `interrupted: plugin unloaded`, optionally followed by a `; concurrent failure: …` suffix, qualifies; repeated host reloads are capped at three
@@ -721,7 +765,9 @@ commit that changed the plan's `AUTHORIZATION.md` without reaching the plan bran
 goes to an architect before any role runs, and that architect and the reviewer are
 told which commits and files the approved contract does not authorize.
 A run that failed only because a role turn failed in delivery (a turn deadline,
-a compaction or provider failure) is first admitted again directly, without a
+a failed compaction, or a provider failure that waiting can end; a reply cut at
+the token limit, a reply the content filter blocked and a permanent rejection are
+repaired instead) is first admitted again directly, without a
 repair, since no plan correction addresses it; if it fails that way again right
 after, it is repaired as above.
 When a repair's architect passes are spent without an accepted review and an
@@ -744,13 +790,18 @@ each attempt, and the location anchor stays held throughout. A fatal host fault
 (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS` or `ENOMEM`) or an unreadable checkpoint
 ends the run as failed instead. `/makina-stop-plan`, the dashboard stop and the
 `/makina-stop` kill switch reach a run under repair through its self-repair lock
-and end the repair, reporting the failure and the stop. A plugin unload during a
+and end the repair, reporting the failure and the stop. An automatic repair steps
+aside only for a live process its lock names; a repair lock that names no owner
+stops the repair with `the lock <path> holds no owner; remove it if no makina
+process is at work on it`. A plugin unload during a
 repair leaves an automatic resume request, and the next plugin instance for the
 invoking conversation's location continues the repair rather than rerunning the
 failed run. A failed run that no makina instance is repairing — one that failed
 while its host was closed, or before automatic repair existed — is adopted the
 same way when makina next loads for that conversation's location, unless a stop
-ended its earlier repair.
+ended its earlier repair or host reloads interrupted that repair three times: then its
+automatic resume is skipped with a notice and its stop marker is written, so no later load
+repairs it again until you run `/makina-implement` or `/makina-repair`.
 A start refused for a defect of the plan itself — a task outside the
 junior-task bounds, a reserved task id, a missing feasibility row, proof or
 execution witness, or a failing preflight or witness — is repaired the same way
@@ -807,6 +858,8 @@ whose first line happens to carry a plan-blocker label.
 Authorized stopped-run repair may correct a demonstrably erroneous derived bound
 while preserving user intent and documenting the contradiction, units and proof;
 material behavior/scope changes still require explicit user approval.
+A repair architect changes no host configuration either: a pass whose commits do
+is rejected, as [Host configuration](#host-configuration) says.
 The automatic repair also covers a plan whose tasks cannot reach one of its own
 approved bounds, such as a proof that fails because the shipped code no longer
 meets a bound it met before and no pending task delivers the fix: it adds a
@@ -823,6 +876,18 @@ being hidden behind a successful partial edit; user feedback explains whether
 implementation can continue without asking the user to manage internal run state.
 Replay judges the failed task's saved branch, so a correction that changes what
 the task's own proof states is committed there by the repair, exactly that change.
+Before an automatic repair starts, the host settles what the failed run left in
+its checkouts, as a start does. When that leaves something only you can clear (a
+task checkout the host left as it found it that is not yet clean at its recorded
+commit, a plan branch that holds more than the recorded correction or fix, or a
+plan checkout the host could not return), no repair is started and no role runs:
+the report ends `Automatic repair stopped: a repair cannot clear this, so none
+was started: <the refusal>`, with the checkout and the commands that return it,
+and the run waits for you. When you start the plan again while an automatic
+repair is about to begin, the repair yields to your run: it stops nothing and
+starts no role. A task checkout marked with a session the host could not confirm
+stopped is never cleared by an automatic repair; a start you make clears it once
+the checkout is clean.
 After three repairs that leave the run no closer to done, the host stops repairing
 that run and reports the blocker, how many of its latest failures stopped on
 that same blocker, and the two commands that continue it (`/makina-repair
@@ -840,9 +905,17 @@ been retried twice, or once the task has been retried five times in all. A
 failed task that waits for work a repair added is retried only after that work
 lands, on a tree no failure of it judged: its earlier retries never refuse the
 repair, and they stop counting when its retry starts. A repair lost to a
-provider outage does not count, but one the provider rejects permanently (an
-invalid request or any other 4xx status but a timeout or rate limit, such as an
-exhausted credit balance) does, since waiting cannot fix it.
+A repair is lost, and does not count, when one of its role turns fails in
+delivery in a way that waiting can end: a provider outage or overload (a 5xx
+status, a timeout or a rate limit), a lost provider connection, a turn
+deadline, a failed compaction, a session the host lost, a turn that brought no
+reply, or host requests that kept failing through their retries. A repair
+counts when waiting cannot change what ended it: a reply the provider cut at
+its output token limit, a reply its content filter blocked, or a request the
+provider rejects permanently (an invalid request or any other 4xx status but a
+timeout or rate limit, such as an exhausted credit balance, which a turn first
+waits on before it gives up). A repair that a stop or an unload ended does not
+count either.
 An automatic repair repairs exactly the plan whose run failed: the blocker it
 quotes (reviewer and provider text included) is never read for plan names or
 numbers, so words such as `lines 121 onward` in it can neither refuse the repair
@@ -866,10 +939,11 @@ Both repair and review use
 agent used by implementation roles and no substitution; developer/reviewer
 overrides are not used for repair.
 Repair architects keep shell diagnostics, all configured gates and edit
-authority, but the host denies nested `makina_implement`, `makina_plan` and
-`makina_repair_feedback` runs; only `makina_repair` stays allowed for the locked
+authority, but the host denies subagent delegation, the host tools that reach
+past their own session (a session move, a scheduled prompt, a new worktree, a generated image, the terminal UI's terminal tools), and
+nested `makina_implement`, `makina_plan` and `makina_repair_feedback` runs; only `makina_repair` stays allowed for the locked
 recovery path. Repair review architects keep shell diagnostics and gates, but
-edits, subagent delegation, nested lifecycle tools and
+edits, subagent delegation, the same host tools, nested lifecycle tools and
 `makina_config` settings changes are denied up front, and host snapshots still
 reject any mutation (for example via shell) before acceptance.
 Original requests and attachments remain visible in the main conversation and
@@ -1005,9 +1079,22 @@ The plan directory follows the Makina authoring contract
 scope below it, `ARCHITECTURE.md` with `## Invariants` / `## State` /
 `## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
 `id`, `title`, `workstream` (a quoted four-digit string such as `"0100"`), `kind`,
-`depends_on`, `gated: false`, `touches`, `status`, `merged_as`, ordered
+`depends_on`, `gated: false`, `touches`, `status`, `merged_as` (also
+`preflight_checks`, `setup_checks` and `execution_checks` in `PLAN.md`; `role`,
+`checks` and `setup_checks` in a task), ordered
 `**Steps:**`, and exactly one falsifiable
-`- **Done when:**`). Historical monolithic task-list plans are refused, not
+`- **Done when:**`). A task's `touches` name no host configuration (`.opencode`,
+`opencode.json`, `opencode.jsonc`, `.claude`, `.agents`, `.mcp.json` or
+`.worktreeinclude`, or anything under a directory of one of those names, at any
+depth and whatever its case): OpenCode or Claude Code loads settings, programs
+or code from those, so no factory role changes them and a person does.
+`AGENTS.md` and `CLAUDE.md` are not host configuration. Plan validation and a
+start's admission refuse such a touch in a task that is not yet done, and a plan
+amendment refuses one it would add to a pending task; admission's refusal reads
+`pending tasks touch host configuration: ...; take those paths out of the
+tasks, since a person makes those changes`, and see [Role
+confinement](#role-confinement) for what the host does about the change
+itself. Historical monolithic task-list plans are refused, not
 executed. Authored plans must contain only unattended factory implementation:
 the contract forbids gated tasks, work assigned to an external owner, human
 verifier/validator or approval step, and verification/validation-only packets;
@@ -1017,9 +1104,14 @@ issue at once: layout, frontmatter, the task DAG, architecture declarations,
 invariant closure (every INV id proved by some task; no task citing an
 undeclared one), and intern grain (one owner per file, at most six steps, no
 whole-tree globs on construction tasks, no compound package-proof Done whens,
-duplicate ids, cycles, all-gated plans). It additionally reports every execution
-witness source or fixture that is absent or not a regular file at the baseline
-revision, without executing those proofs.
+duplicate ids, cycles, all-gated plans). It additionally reports, under
+`readiness`, every static refusal approval gives a plan whatever its progress:
+missing plan or task `checks`, a gated task, missing `preflight_checks` or
+`## Feasibility` rows, the execution route, verification authority, toolchains
+that do not resolve on the login `PATH`, and every execution witness source or
+fixture that is absent or not a regular file at the baseline revision, without
+executing those proofs. Only the new-plan state checks (todo statuses,
+`STATUS.md` `status: todo`) are approval's alone.
 
 **Task breakdown and review.** The planner and independent plan reviewers require
 junior-friendly packets, each achieving exactly one outcome with its own proof
@@ -1089,7 +1181,9 @@ It puts no `makina` program on your `PATH`: where a message says to run `makina
 <command>`, run that command through the script. It needs Bun, `curl` and `tar`.
 It downloads the release's tarball into a temporary folder, refuses one that does
 not match the release's SHA-256 (which catches a damaged download, not a
-tampered release), runs the command line from it and removes the folder. Bun
+tampered release), installs the command line's dependencies in that folder from
+the lockfile the release ships (`bun install --frozen-lockfile --production
+--ignore-scripts`), runs the command line from it and removes the folder. Bun
 fetches makina's dependencies from the npm registry.
 
 `MAKINA_VERSION` chooses the release: `latest` (the default), a version such as
@@ -1131,8 +1225,11 @@ after that.
 `makina auth login|logout <github|gitlab|azure|jira> [--host <host>]` stores or
 removes a service's token in the system keychain (below). `makina doctor` checks the platform, Bun, Git (2.39 or later), whether role
 shells can be sandboxed, which hosts are on `PATH`, and what makina installed
-for each and from where. Each line is marked `ok`, `note` or `fix`, and it
-exits 0 only when no line is marked `fix`. `makina version` and `makina help`
+for each and from where. Each line is marked `ok`, `note` or `fix`, and a host
+whose installed OpenCode snapshot, or whose Claude Code plugin folders, no longer
+exist is marked `fix`, saying to install makina for it again (a live OpenCode
+entry of the developer deploy that points at a checkout that is gone is not
+checked, and is marked `ok`); it exits 0 only when no line is marked `fix`. `makina version` and `makina help`
 print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
 `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
 locations.
@@ -1162,13 +1259,16 @@ hidden answer, or `zenity` or `kdialog` on a Linux desktop with a display), neve
 in the chat or a host dialog, which would show what you type. Run the command
 for a script, a remote shell, or to change a token later.
 
-The token is stored under the service and the host its address is on, so one
+The token is stored under the service and the host its address is on, for
+GitHub the host its API address serves (`github.com` for `https://api.github.com`,
+`<name>.ghe.com` for `https://api.<name>.ghe.com`), so one
 login per server: `github.com`, `gitlab.com` and `dev.azure.com` are the hosts
 without `--host`, and Jira needs the site's. On macOS makina uses the login
 keychain through `/usr/bin/security`; on Linux it uses `secret-tool` (the
 `libsecret-tools` package) and a running Secret Service such as GNOME Keyring or
 KWallet; other systems refuse and keep to environment variables. The token goes
-to the keychain program on its input, never on a command line, is read back once
+to the keychain program on its input, never on a command line; a token longer
+than 4096 characters, typed or piped, is refused and nothing is stored; it is read back once
 to prove it was kept, and is never printed, logged or written to a file of
 makina's. A role or gate never sees it: it is read in the host process only when
 a service is built. When the keychain holds none for the host a setting names,
@@ -1312,8 +1412,8 @@ directory.
 Because the server is a process of its own, a `/reload-plugins`, a reconnect of
 the MCP server and a `/clear` interrupt nothing: the relay and the mod find the
 same server again, and what runs carries on. The server ends when its Claude
-Code process ends, when no relay has been connected for 30 seconds while that
-process lives (the plugin was disabled or removed), or on SIGINT, SIGTERM or
+Code process ends, when no relay has been connected for 30 seconds after it
+began to listen while that process lives (the plugin was disabled or removed), or on SIGINT, SIGTERM or
 SIGHUP. Its end is the unload: it aborts active runs, saves their checkpoints
 and leaves a resume marker, so the next session adopts and resumes them, and it
 removes its directory. A server that cannot start says why through the relay,
@@ -1364,8 +1464,9 @@ that stop or at its 10-minute bound, inside its sandbox. A `/clear` or a
 `/reload-plugins` ends none of this: the server and its running roles carry on.
 
 A role's Bash call that outlives Claude Code's 10-minute wait keeps running in the
-background. Each call runs in its own process namespace with a private `/tmp` and
-`$TMPDIR`, and a role has no TaskStop, so the role cannot reach that command through
+background. On Linux each call runs in its own process namespace with a private `/tmp` and
+`$TMPDIR`; on macOS the Seatbelt sandbox shows no process outside it (see [On macOS: Seatbelt](#on-macos-seatbelt)).
+A role has no TaskStop, so the role cannot reach that command through
 `ps`, `pkill` or the output file Claude Code names. Instead every command a role runs
 is recorded in `shell-jobs` beside its `TMPDIR` in its build directory, which `$MAKINA_SHELL_JOBS`
 names: the command, its start time and its state (`running`, `exit <status>`,
@@ -1504,6 +1605,11 @@ differ from Linux:
 - The login keychain, smart card tokens, the pasteboard, opening a file or an
   application (`open`) and Apple events are refused on every view, and no
   terminal device can be opened. Certificate checks still work, so TLS does.
+- The preferences daemon reads or writes a preference domain for a shell only
+  where the view itself reads or writes the domain's file. A checkout-only shell
+  reads none of your preferences by name (`defaults read`), and on every view a
+  `defaults write` of a named domain is refused (`Could not write domain`). A
+  property list inside the role's own trees is still read and written by path.
 - On Claude Code a loader shell inside the sandbox reads the role's recorded
   environment from a private file, so no value appears on a command line. A name
   that shell cannot export (one that is not an identifier, or a read-only shell
@@ -1548,13 +1654,19 @@ log, and a background process a role detached keeps running until it ends or the
 run's own sweep, by working directory, finds it. And the watch for a deadlocked
 role command reads Linux's `/proc`, so it does nothing on macOS.
 
+On Linux a sweep that cannot read a process of your own user (one that cannot
+be dumped, such as `ssh-agent`) is reported as not done in the diagnostics log,
+and that process is left running.
+
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and
 is ignored by Git by default; a fresh run adds the ignore rules and untracks a
 previously committed copy without changing its working content, while a resume
 skips that migration so it never moves the saved base (landing performs it
-afterward). Unknown keys — obsolete keys left by an older schema — are ignored
+afterward). The file may be a symbolic link, which is read and written where it
+leads; what it leads to must be a regular file of at most 1 MiB, else the
+settings are refused as unreadable. Unknown keys — obsolete keys left by an older schema — are ignored
 so existing files survive schema changes; zero caps (`caps.plan_gate_seconds` takes `0`), empty gate arrays, and
 empty gate names/commands fail closed, exactly as in Makina. The exception is
 the newer tables of services, sources, delivery, watching and the journal
@@ -1579,7 +1691,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | --- | --- | --- |
 | `base_branch` | `"develop"` | fork source and land target; `/makina-init` saves the branch it ran on here when that is not `develop` |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
-| `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" below) |
+| `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" above) |
 | `gate_slots` | `2` | gate executions allowed to run at the same time in the whole process; the gates of parallel tasks and integrations queue for the free slots instead of all running at once |
 | `journal.max_megabytes` | `2048` | megabytes the repository's [journals](#the-journal) may take together before the longest untouched are removed |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
@@ -1587,7 +1699,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
 | `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
-| `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend |
+| `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend, one given back each time the plan tier then passes on the corrected tree |
 | `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers, and on an architect standing by work the review rejected, before another fails it; an amendment that only adds toolchains is refunded |
 | `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; a slower plan tier is swept after the first landing only (which measures it) and then once after the last task; `0` never sweeps a landing |
 | `caps.gate_confirm_seconds` | `60` | the longest a failed final plan gate may have run and still be run a second time to confirm the failure; a longer gate's first failure stands |
@@ -1608,7 +1720,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `models.architect` | main chat's model | subagent model for task consultations, takeover and repair architects |
 | `[github]` | absent | how makina reaches GitHub; needed by a GitHub source or GitHub delivery |
 | `github.token_env` | required unless `github.token_source` is set | the upper-case name of the environment variable that holds the token (never the token itself) |
-| `github.token_source` | absent | `gh` or `keychain`, instead of a variable. `gh` takes the token from the login of the GitHub command line (`gh auth login`); makina runs `gh auth token --hostname <host>` for the host `github.api_url` is served from (`github.com` for the default) each time it builds the service, keeps the answer in memory only and never writes or logs it. Set it or `github.token_env`, never both. A missing `gh`, a login for another host or an answer that is not a token is a refusal that names the setting and quotes nothing. `keychain` reads the token `makina auth login github` stored in the system keychain (see [Storing a token in the keychain](#storing-a-token-in-the-keychain)) |
+| `github.token_source` | absent | `gh` or `keychain`, instead of a variable. `gh` takes the token from the login of the GitHub command line (`gh auth login`); makina runs `gh auth token --hostname <host>` for the GitHub host `github.api_url` serves (`github.com` for the default, `<name>.ghe.com` for `https://api.<name>.ghe.com`) each time it builds the service, keeps the answer in memory only and never writes or logs it. Set it or `github.token_env`, never both. A missing `gh`, a login for another host or an answer that is not a token is a refusal that names the setting and quotes nothing. `keychain` reads the token `makina auth login github` stored in the system keychain (see [Storing a token in the keychain](#storing-a-token-in-the-keychain)) |
 | `github.api_url` | `"https://api.github.com"` | the API's address; for a GitHub Enterprise Server, `https://host/api/v3`; stored without a trailing slash |
 | `github.api_version` | `"2026-03-10"` for `https://api.github.com`, `"2022-11-28"` for any other address | the REST API version every request asks for: `2022-11-28` or `2026-03-10`. A GitHub Enterprise Server serves `2022-11-28`; set this only when yours serves the newer one too (see [Services you host yourself](#services-you-host-yourself)) |
 | `github.repository` | read from the remote | `owner/name` |
@@ -1676,7 +1788,13 @@ and assigned to octocat`. When a plan filter leaves unfinished plans out, a
 bare `/makina-implement` that starts nothing, the watch's wait and
 `/makina-watch status` say so, with the filter text and how many plans it
 leaves out. A bare `/makina-implement` whose settings cannot be read is
-refused, since its plan filter cannot be read. For example, to take only the
+refused, since its plan filter cannot be read. GitHub is asked for the labels
+and the assignee and answers the oldest 1,000 open issues and pull requests that
+match; a milestone and a title are matched on those. When more match and the
+source names a milestone or a title, the look fails with `GitHub listed more
+than 10 pages of the open issues the source's filter selects, so they cannot
+all be read` rather than report no work: narrow the source with a label or an
+assignee. For example, to take only the
 issues labelled `makina` that are assigned to you:
 
 ```toml
@@ -1856,9 +1974,11 @@ forge = "github"
   token (Jira 8.14 or later) as a bearer credential, and `email_env` is
   refused. A user name with a password is not supported. `site` keeps a
   context path, and so does every item's link.
-- **The repository.** For a source, it is read from the remote when the remote is on github.com or gitlab.com, or on
-  the host of `api_url`, or that host without its leading `api.`. Delivery reads it from the remote
-  whatever its host. Otherwise set `github.repository` or `gitlab.project`. Azure DevOps
+- **The repository.** For a source and for delivery, it is read from the remote only when the remote is on the host `api_url`
+  serves: for GitLab the host of `api_url`; for GitHub that host too, or, when the API is served at the
+  root of an `api.` host (`https://api.github.com`, `https://api.<name>.ghe.com`), that host without its
+  leading `api.`. Otherwise set `github.repository` or `gitlab.project`: a remote on another host is
+  refused with its host and the address `api_url` names, and that address is asked nothing. Azure DevOps
   is read from the remote only when it is on dev.azure.com or `<organization>.visualstudio.com`;
   otherwise set `azure.api_url`, `azure.project` and, for delivery, `azure.repository`.
 - **Certificates.** An address must be `https`. By default the host trusts
@@ -1893,7 +2013,7 @@ Architects are exempt from this restriction: task consultations, escalated
 takeovers may use shell diagnostics and heavy/full
 suites when the failure requires them, and `makina_verify` exposes all
 configured gates to them.
-Architect sessions carry an all-tools allow rule and no Git denial. Implementing architects also deny nested lifecycle runs (implement, plan, repair, repair feedback and watch); read-only consultation and repair reviewers also deny edits, delegation and lifecycle runs. Every role
+Architect sessions carry an all-tools allow rule and no Git denial. Implementing architects also deny delegation to a subagent, the host tools that reach past their own session (a session move, a scheduled prompt, a new worktree, a generated image, the terminal UI's terminal tools) and nested lifecycle runs (implement, plan, repair, repair feedback and watch); read-only consultation and repair reviewers deny the same, and edits. Every role
 writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
@@ -1972,8 +2092,8 @@ program is installed under your home directory but not listed is refused with
 the program's name. Roles' sandboxed shells keep only these toolchains (see
 [Role confinement](#role-confinement)). A run that finds a program missing
 recovers through a plan amendment that adds it, which the host checks the same
-way; a task amendment that only adds toolchains does not use up the task's one
-contract amendment (up to three such refunds per task). A repair's roles keep
+way; a task amendment that only adds toolchains does not spend one of the task's
+`caps.task_amendments` (up to three such refunds per task). A repair's roles keep
 the toolchains its target plans declare. A plan approved before `toolchains`
 existed, and a repair of one, keeps every home toolchain. Planning authors cannot read
 your local `.makina/factory.toml`, so the plan owner's prompt lists its
@@ -2060,7 +2180,13 @@ touches or to scope the command so it cannot reach them.
   again, and they land with the plan.
 - A fix that exits non-zero, moves HEAD, changes shared Git state (config,
   hooks) or changes a plan record fails its gate; on the final plan gates the
-  plan checkout is returned to the commit the sweep was judging. A refused fix
+  plan checkout is returned to the commit the sweep was judging. The host
+  records on the run that a fix is under way before it runs one there: when the
+  run ends or is stopped before the fix's changes are committed or removed, or
+  the host cannot remove them, nothing more is committed in that checkout, and
+  the next run returns it to that commit before it does anything else there, or
+  refuses with the commit and the commands when the plan branch holds anything
+  else. A refused fix
   on a task is never returned to a developer, who runs no fix and cannot change
   one: it is a blocker for an architect.
 - `makina_verify` never runs a fix. A role that requests a failing check with a
@@ -2083,15 +2209,34 @@ amended plan records into your base-branch checkout, which would make the next
 `/makina-implement` refuse a dirty tree. The main chat and your own shells are
 never confined.
 
-Two mechanisms enforce it:
+Three mechanisms enforce it:
 
 - **File tools.** The `edit` and `write` tools refuse a path inside the
-  repository but outside the role's checkout, after resolving `..` steps and
-  symbolic links, with `refused: <path> is outside your checkout <checkout>`.
+  repository but outside the role's checkout, with `refused: <path> is outside
+  your checkout <checkout>`. A path is judged where the system would open it:
+  symbolic links are followed, a `..` is read both as text and as a step from
+  the target of the link before it, and on OpenCode a leading `~` is your home
+  directory. On OpenCode the same refusal covers every file a `patch` names
+  (added, updated, deleted, and both ends of a move) before any of the patch is
+  applied; a patch holding a marker line makina does not know is refused whole.
   They also refuse every path inside the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it), with `refused: <path> is inside
-  the shared Git directory <directory>`, so only Git writes it. This needs
-  nothing installed.
+  the shared Git directory <directory>`, so only Git writes it, and every file
+  that decides which Git configuration is read in the role's checkout, with
+  `refused: <path> decides which Git configuration is read in your checkout
+  <checkout>, which edit and write tools never change` (see below). They also
+  refuse host configuration, with the words [Host configuration](#host-configuration)
+  gives. This needs nothing installed.
+- **Tools that leave the role's session (OpenCode).** No role starts a
+  subagent, schedules a prompt, moves its session to another directory,
+  creates or removes a worktree, generates an image or opens or types into a
+  terminal of the terminal UI: the architects' rules deny `subagent`,
+  `opencode_session_move`, `opencode_schedule_create`,
+  `opencode_worktree_create`, `experimental_image_generate`,
+  `tui_open_terminal` and `tui_write_terminal`, and the adapter refuses each of
+  them and `opencode_worktree_remove` with `refused: a factory role never calls <tool>:
+  it works in its own session and checkout alone, where its sandbox, its
+  environment and its write confinement hold`.
 - **Shell commands.** The description here is Linux's; on macOS Seatbelt enforces
   the same view, with the differences [On macOS: Seatbelt](#on-macos-seatbelt)
   lists. With bubblewrap (required on Claude Code, see
@@ -2099,7 +2244,9 @@ Two mechanisms enforce it:
   runs as `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --ro-bind <repository>
   … --bind <checkout> … --ro-bind <shared Git directory> … --bind <checkout's Git
   directory> … --bind <build directory> … --bind <toolchain> … --tmpfs <TMPDIR>
-  … --die-with-parent -- <shell> -c <command>; exit $?`: the whole filesystem is read-only,
+  … --ro-bind <the files that decide its Git configuration> … --ro-bind-try
+  <its sparse patterns file, and the host configuration at its root> …
+  --die-with-parent -- <shell> -c <command>; exit $?`: the whole filesystem is read-only,
   and the only writable trees are the role's checkout, its Git directory, its build
   directory, the writable trees of the plan's declared toolchains, and a private
   tmpfs over its `TMPDIR` scratch. A toolchain's bin directory and a pinned host
@@ -2124,7 +2271,25 @@ Two mechanisms enforce it:
   working tree is the named exception: its shared Git directory stays writable
   (through its checkout when it lies inside it, or by its own bind when it is
   separate), so `git commit` and ref updates work there, while its file tools
-  still refuse it.
+  still refuse it; the repository's `config` file and `hooks` directory are
+  read-only to that shell, so `git config`, `git remote add` and `git branch
+  --set-upstream-to` fail there and it changes no hook. It cannot create,
+  change, remove or move `commondir` or `config.worktree` in that directory
+  either. On macOS the sandbox refuses those paths whether or not they exist.
+  On Linux, bubblewrap holds only what exists, so before the role starts makina
+  makes an empty `config.worktree` file and an empty `hooks` directory there when
+  they are missing, and it leaves anything already at those names as it is; it
+  never makes `commondir`, which the host's own Git runner refuses to run under
+  (`refused: <.git>/commondir names another directory as the one whose
+  configuration Git reads in <working tree>, and Git writes no such file into a
+  working tree's .git directory; makina starts no Git there: remove
+  <.git>/commondir and run again`), so one that appears there is held only from
+  then on and stops the host's Git.
+  A linked checkout's role cannot write the files that decide which Git
+  configuration is read there: its `.git` file, and `commondir` and
+  `config.worktree` in its own Git directory, held read-only by both sandbox
+  mechanisms, and its own `info/sparse-checkout` patterns file. The role writes
+  the rest of its own Git directory, as Git must.
   Writes elsewhere, including `/tmp`, system directories and caches outside those
   trees, fail with `Read-only file system`; a write to `TMPDIR` never reaches the
   host. Bubblewrap is started by the role's shell, never `exec`ed in its place, so
@@ -2161,13 +2326,26 @@ further, to its own checkout and nothing else (planning roles read the repositor
 tokens wandering into Makina's code, OpenCode's database or logs, other
 projects or your home directory:
 
-- **File tools.** `read`, `grep`, `glob`, `edit` and `write` refuse any path
-  outside the role's checkout, links followed, with `refused: <path> is outside
-  your checkout <checkout>; this role reads, searches and writes only its own
-  checkout`. A glob pattern is judged by its static directory, so `../**` or an
-  absolute pattern elsewhere is refused too. The one exception on OpenCode is
-  its own saved tool-output directory, so a role can page through a truncated
-  result. The role's rules also carry OpenCode's `external_directory` deny.
+- **File tools.** `read`, `grep`, `glob`, `edit`, `write` and, on OpenCode,
+  `patch` refuse any path outside the role's checkout,
+  judged as above, with `refused: <path> is outside your checkout <checkout>;
+  this role reads, searches and writes only its own checkout, so work from your
+  packet and the files in it`. A glob pattern
+  is judged by its static directory, so `../**` or an absolute pattern
+  elsewhere is refused too. On Claude Code an allowed call runs on the
+  absolute path that was judged, and a path or pattern that could be read as
+  another one is refused by name: one that starts with `~`, has white space
+  around it or at the end of its absolute form, or holds a NUL byte
+  (`refused: <tool> path "<path>" starts with ~, so a tool could read it as
+  another path than the one judged; name it by its exact path, starting with
+  ./ or /`). A `Read` of a screenshot's name, one ending in ` AM.png` or
+  ` PM.png`, is judged under both names Claude Code may open: the one named and
+  the one with the other space (plain or narrow) before AM or PM, which it opens
+  when the first is missing. OpenCode expands a leading `~` and judges the
+  path it names. The
+  one exception on OpenCode is its own saved tool-output directory, so a role
+  can page through a truncated result. The role's rules also carry OpenCode's
+  `external_directory` deny.
 - **Shell commands.** Where a role has a shell, it runs as `bwrap --ro-bind / /
   --dev /dev --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --ro-bind
   <~/.gitconfig> … --bind <checkout> … --ro-bind <shared Git directory> …
@@ -2200,6 +2378,125 @@ projects or your home directory:
   shell; a Claude Code architect does not start without it. Its file tools stay
   confined either way.
 
+#### Host configuration
+
+OpenCode and Claude Code load settings, programs and code from certain names in
+a checkout: `.opencode`, `opencode.json`, `opencode.jsonc`, `.claude`,
+`.agents`, `.mcp.json` and `.worktreeinclude`. A file of one of those names, or
+anything under a directory of one, at any depth and whatever the case of the
+name, is host configuration. The rule: no factory role creates, changes,
+removes or renames it, and a person does; a read is never refused. `AGENTS.md`
+and `CLAUDE.md` are not host configuration, and neither are the files of a
+Claude Code plugin (`.claude-plugin`, `.lsp.json`). Every role packet that gives
+a role a checkout says so, and that the empty, read-only entries of those names
+the host may put at its checkout's root are the host's and are not to be
+reported.
+
+A plan whose pending task `touches` such a path is refused before any role runs
+(the plan authoring contract above). Beyond that, the rule is held
+four ways, and what none of them holds is judged by the host where it takes a
+role's work in.
+
+- **File tools.** `edit`, `write` and, on OpenCode, `patch` refuse a creation, a
+  change, a removal or a rename onto such a path, judged where the system would
+  open it, with `refused: <path> is host configuration (<name>) in your checkout
+  <checkout>: OpenCode or Claude Code loads settings, programs or code from it,
+  so no factory role creates, changes, removes or renames it; a person makes
+  that change`. On Claude Code a role's Bash command is also screened: one that
+  names such a path in a redirection's target, or among the words of a command
+  that runs `cp`, `dd`, `install`, `ln`, `mkdir`, `mv`, `patch`, `rm`, `rmdir`,
+  `rsync`, `tee`, `touch` or `truncate`, is refused early with that sentence,
+  followed by `; Bash may read it in a command that redirects no output to it
+  and runs no program that writes or removes what it is given, where a command
+  ends at an unquoted ;, &&, ||, |, & or new line`. The screen is an early
+  refusal and no rule: it sees no write by an interpreter, an editor that writes
+  in place, Git, a build tool or a package manager, and no path computed at run
+  time or named by a script the command runs.
+- **The sandbox on macOS.** Seatbelt refuses every write to a path that has one
+  of the names as one of its own segments, inside any tree the role may write,
+  whether or not the path exists.
+- **The sandbox on Linux.** Bubblewrap can only hold what exists, and only the
+  names as spelled above. So an entry of those names at the root of the role's
+  checkout that exists is bound read-only,
+  which the role can neither change, remove, move nor add to, in a linked
+  checkout and in your own working tree alike. In a linked checkout makina made
+  for a role, makina also makes, before the role's session is created, empty
+  `.opencode`, `.claude` and `.agents` directories at its root, which stay for
+  the checkout's life and which Git does not show, so those exact names are
+  kept from being made; and, on OpenCode, empty
+  `opencode.json` and `opencode.jsonc` files (mode 0444) there for as long as a
+  role's command runs, which Git shows as untracked meanwhile. The last command
+  to end removes the files makina made when they are still empty, a name you
+  have is left as it is, and the next preparation sweeps files a killed host
+  left, an empty regular file of mode 0444 and nothing else. Nothing is ever
+  made in your own working tree.
+- **The host's judgement.** A role's shell on Linux can create a `.mcp.json` or
+  a `.worktreeinclude` that does not exist at its checkout's root, and can
+  create, change, remove or rename any of the names below the root, whether or
+  not it exists; a repair architect commits on your branch; and a role on
+  a system without a sandbox is held by its file tools alone, so the host asks
+  of the work it takes in, at any depth and with a rename counted at both of its
+  paths, whether it changes host configuration; each refusal ends with `<paths>
+  is host configuration, which OpenCode or Claude Code loads settings, programs
+  or code from, so no factory role changes it and the host takes in no change of
+  it; a person makes that change`, naming the first eight paths and counting the
+  rest:
+  1. A task's gates, for a developer and for an architect that took the task
+     over, whatever its `touches` claim, against the review baseline, committed
+     or not: `Changes to host configuration are refused: <that sentence>. Undo
+     them: restore each path to what the task started from, in the index and in
+     any commit you made; if the task cannot be done without such a change,
+     report that as a blocker.`
+  2. Landing a task: `refused: task <id> branch <branch> at <oid> changes <that
+     sentence>; refusing to land the task; the plan branch is unchanged`.
+  3. A plan gate correction, and a feedback round's answer: `the architect
+     changed host configuration: <that sentence>; a correction may only change
+     project files`.
+  4. The plan branch, before any final plan gate runs, against its merge base
+     with the base branch. It stops the run, `stopped safely before the final
+     plan gates`, with `reason: refused: plan branch <branch> changes <that
+     sentence>; no gate was run and nothing was landed or delivered, and the
+     plan branch is preserved. To go on, take the change out of the plan branch
+     (in <integration checkout>: for each path, git checkout <merge base> --
+     <path> when the base has it, git rm -- <path> when it does not; then git
+     commit), make the change yourself on <base branch> if you want it, and run
+     the plan again`. With more than eight paths the text also names the command
+     that lists every changed path. It is a stop and not a failure: no automatic
+     repair starts, every task stays landed on the plan branch, and the next
+     start goes on from the final plan gates.
+  5. A repair pass: `The repair committed a change of host configuration on
+     <branch> (<oid>..<oid>): <that sentence>. Remove it with a new commit that
+     restores each path to what <oid> held; nothing else of the repair is judged
+     until it is gone.`
+
+The limits, stated as limits:
+
+- On Linux the sandbox does not hold a `.mcp.json` or `.worktreeinclude` that
+  does not exist at the checkout's root, nor, on Claude Code, an
+  `opencode.json` or `opencode.jsonc` that does not, and it holds nothing below
+  the root: a role's shell there can create, change, remove or rename any of the
+  names below the root, whether or not it exists, and the host's judgement then
+  refuses to take that in. In your own working tree, where a repair
+  architect works, makina makes no entry at all. There the file tools' refusal
+  and the host's judgement stand.
+- On Linux a name at the root spelled in another case (`.OpenCode`,
+  `OPENCODE.JSON`) is not held by the sandbox on a file system that tells the
+  two apart; the host's judgement, which folds case, refuses to take it in.
+- On macOS a role's shell can rename or move a plain directory that holds host
+  configuration below it, never onto one of the names (`mv pkg pkgX` where
+  `pkg/.claude/` exists), which takes that host configuration away from its path
+  and puts it under another. That can never put one of the names at the
+  checkout's root, and the host's judgement refuses to take in the result,
+  naming both the path that went and the path that came.
+- Without a sandbox (OpenCode on a system with neither bubblewrap nor Seatbelt)
+  the shell is held by nothing but the host's judgement, after the command.
+- The host never judges a file Git ignores, a change a role made and undid
+  before the host looked, or your own uncommitted changes.
+- The judgement of the plan branch covers a plan branch only: a request an
+  earlier version delivered whose branch already changes host configuration is
+  covered by the feedback-round stop of [Delivering a plan as a pull or merge
+  request](#delivering-a-plan-as-a-pull-or-merge-request).
+
 Confinement is a guardrail against a model working in the wrong place, not a
 security boundary: every role keeps the network, and planning roles keep web
 fetch and search.
@@ -2213,17 +2510,23 @@ gates passed and the plan's completion is recorded there, makina:
 1. checks the base checkout again, as a local landing does: it must be on the
    base branch, at the run's base and clean, and the plan branch must end in
    the commit the final gates accepted;
-2. fetches the remote's base branch, to count the commits of the run's base
+2. reads the request the run already records, when it records one: a request
+   that is merged, or that was closed without anyone being told (see
+   "Following the request" below), ends the delivery here, before any fetch or
+   push;
+3. fetches the remote's base branch, to count the commits of the run's base
    that the remote does not have yet;
-3. pushes exactly that commit to the remote named by `delivery.remote` as the
+4. pushes exactly that commit to the remote named by `delivery.remote` as the
    plan branch (`plan/<slug>`);
-4. finds the pull request (GitHub) or merge request (GitLab) open from that
+5. finds the pull request (GitHub, Azure DevOps) or merge request (GitLab) open from that
    branch, or opens one against the base branch, titled like the local
    landing's commit, its body naming the plan, the landed tasks, the gated
-   tasks skipped and the final plan gates passed, and a draft when
+   tasks skipped and the final plan gates passed, each gate's name and command
+   as code on one line (no `@name`, `#12`, `!12` or `GH-12` in a plan's or a
+   task's title notifies, links or closes anything), and a draft when
    `delivery.draft = true`;
-5. saves the run in `review` with the request's number, URL, branch and head;
-6. removes the plan's checkout and its build output, and reports
+6. saves the run in `review` with the request's number, URL, branch and head;
+7. removes the plan's checkout and its build output, and reports
    `delivered: plan <slug> — ...; it lands on <base> when the request is
    merged`.
 
@@ -2261,28 +2564,57 @@ never changes the delivery's outcome.
 - **Changes requested** by a reviewer the forge says belongs to the
   repository: a feedback round answers them, as a background run (see
   "Feedback rounds" below).
-- **Closed without a merge:** the run is stopped with that cause. Its plan
-  branch and its delivery record are kept, and running the plan again
-  delivers it as a new request, from a fresh checkout of that branch and
-  without redoing a task.
-- **Merged:** makina fetches the remote's base branch, checks that it holds
-  the merge, and moves your local base branch to it: by a fast-forward, or,
-  when the local base holds commits the remote did not have (the commits the
+- **Closed without a merge:** the run is stopped with that cause the first
+  time makina sees the close: at a look, at the next start of a run that was
+  already stopped, or at the delivery itself, which then pushes nothing and
+  opens nothing. Its plan branch and its delivery record are kept, and the
+  record says the close was seen. From then on `/makina-implement <plan>`
+  looks at the request again: if it is still closed, the plan is delivered as
+  a new request, from a fresh checkout of that branch and without redoing a
+  task; a request reopened meanwhile is used again, and one merged meanwhile
+  lands the plan. Only you do that: the watch and a bare `/makina-implement`
+  leave such a plan and say once why.
+- **Merged:** makina checks that the request was merged into the base branch
+  of the settings, fetches the remote's base branch and checks that it holds
+  the merge (the merge commit the forge names or, where it names none, the
+  request's head or its changes among the newest 200 commits of the base's own
+  line), and moves your local base branch to it: by a fast-forward, or, when
+  the local base holds commits the remote did not have (the commits the
   request carried), by a move past them once each one is proven to be part of
   the merged request. Then the plan is recorded as landed and its branch and
-  worktrees are removed. A merge commit, a squash and a rebase all land.
+  worktrees are removed. A plan branch that holds commits the merged request
+  never got is kept, and the report says how many are on it. A merge commit, a
+  squash and a rebase all land.
 
 Nothing changes, and the plan stays in review with the reason reported, when
 the base checkout is on another branch or has uncommitted changes, when the
 local base holds a commit the merged request does not, when another plan's run
-is live, or when a stop was requested. A forge or a remote that cannot be
+is live, when a stop was requested, when the request was merged into another
+branch than the base, when the remote's base does not hold the merge, or when
+the base checkout left the judged commit while it was moved. A forge or a remote that cannot be
 reached during the look is reported as a refusal that names it, never as an
 outcome of the run. A plugin reload never resumes a run in review.
 
-**Feedback rounds.** A reviewer counts when the forge says they belong to the
-repository: on GitHub, the latest decisive review of an owner, a member or a
-collaborator asks for changes; on GitLab, an active member at Developer or
-above left a discussion unresolved. A comment alone starts nothing.
+**Feedback rounds.** A reviewer counts when the forge says they may write to
+the repository: on GitHub, the latest decisive review of an owner, a member or
+a collaborator with write or admin access asks for changes (one who may only
+read does not count, nor does a bot); on GitLab, an active member at Developer
+or above left a discussion unresolved; on Azure DevOps, which cannot say who
+may write, only a comment by a sign-in name in `azure.reviewers`, in a thread
+that is still unresolved (`active` or `pending`; see
+[Azure DevOps](#azure-devops)). A comment alone starts nothing. makina asks
+GitHub or GitLab what each person who wrote since the last answered round may
+do, at most 20 people a look: first those who ask for changes, then the
+others, oldest feedback first (on GitHub only owners, members and
+collaborators are asked about; on GitLab everyone who wrote). When more people
+wrote, nobody's feedback is passed over: a round still starts for a request by
+a reviewer who was asked about, and it is recorded as answered only up to the
+first feedback by a person not yet asked about, so the next look reads on from
+there; a request that stands past that point is answered by a further round,
+which counts toward `caps.review_rounds`. The look fails, and no round starts,
+when the forge cannot answer that question, when more than 20 people ask for
+changes and none of the 20 asked about may write, or when the oldest unread
+feedback is by a person past the limit.
 `/makina-implement <slug>` then starts a feedback round: a background run,
 admitted without a readiness proof because every task has landed.
 
@@ -2294,7 +2626,9 @@ admitted without a readiness proof because every task has landed.
    changed nothing, and commits the tree the architect left. A fresh
    read-only reviewer judges that commit's diff, and only an acceptance with
    no finding keeps it. A discarded answer is tried once more, by a second
-   architect that is told why.
+   architect that is told why. A reviewer whose session was lost, or that gave
+   no verdict, is replaced by a fresh reviewer of the same answer, up to three
+   times.
 3. The final plan gates run on the answered tree.
 4. Exactly the commit they passed on is pushed to the request's branch, as a
    fast-forward and never forced. One comment on the request names the
@@ -2317,6 +2651,12 @@ never ends as a failure, so no automatic repair starts for it:
 - **The push is refused,** for example because someone pushed to the
   request's branch: the run stops with the gated answer kept, and running the
   plan again pushes it.
+- **The delivered branch already changes host configuration** (an earlier
+  version delivered it; see "Role confinement"): the round stops, and does
+  not fail, so no automatic repair starts. Nothing is pushed, the round's
+  answer is discarded and the request stays as it was. Merge the request
+  yourself if you want the change, after which resuming the plan lands it, or
+  close it.
 - **The rounds are spent:** the run stops with one comment on the request,
   and you continue by hand.
 - **You stop it** (`/makina-stop-plan`, `/makina-stop`) before the gates
@@ -2330,7 +2670,12 @@ plan is delivered again or lands.
 A round that a plugin reload or a crash interrupted is carried on from its
 record when the plan runs again: an answer the gates passed on is pushed, an
 accepted one is gated first, and a round that had kept nothing is forgotten,
-uncounted.
+uncounted. Discarding a round, or carrying one on, removes from the plan
+branch only the commits the host itself made in that round (the answer, a plan
+record repair, a gate's approved fix, a plan gate correction); when the branch
+holds any other commit after the commit the round keeps, such as one you made
+there, the run stops with that commit and the commands that return the branch,
+and nothing is changed.
 
 **Faults are stops.** A remote that cannot be fetched from or pushed to, a
 forge that refuses the token or does not answer, or a plan branch on the
@@ -2345,13 +2690,20 @@ after such a stop redoes no task and records completion no second time: the
 final plan gates run again, and the same completion commit is pushed and its
 request found or opened. A request already open from the plan branch is
 reused and reported as updated; a recorded request that was closed is
-replaced by a new one. The same holds for a local landing interrupted after
+replaced by a new one only after the run stopped on that close once and said
+so: a delivery that is the first to find it closed pushes nothing, opens
+nothing and stops. The same holds for a local landing interrupted after
 completion was recorded: the next run lands the commit already made.
 
 A stopped run whose request was merged meanwhile, for example after you
 answered the feedback by hand, is not delivered a second time: running the
 plan again finds the merge and lands the plan, as a look at a request in
-review does. A stopped run that still keeps a feedback round's unpushed
+review does. If that look cannot be taken and the delivery then finds the
+recorded request merged, it pushes nothing and opens nothing: the run stops
+again, keeps its delivery record, and the next start lands the plan. When the
+plan branch holds commits made after the delivery, such as a correction of a
+resumed run, that landing keeps the branch and reports how many commits on it
+were not part of the merged request. A stopped run that still keeps a feedback round's unpushed
 answer is carried on from that round instead.
 
 **One plan in flight.** With request delivery a plan does not start or resume
@@ -2402,10 +2754,17 @@ that applies:
    interrupted runs first, exactly as a bare `/makina-implement` chooses them.
    Each plan is tried once per watch: a plan whose run stops or fails is left
    for you and is never retried in a loop. A run the watch started from a look
-   at a request counts as that one try. With request delivery, a plan that
-   cannot start because another plan's run is live is not tried: the watch
-   waits and looks again.
-4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab or Jira:
+   at a request counts as that one try. So does a look that found the plan's
+   request closed: the watch does not deliver that plan again. A stopped run
+   whose record says its request was closed without a merge is not resumed: it
+   is named once and left for `/makina-implement <plan>`, which looks at the
+   request again. The watch reads the record once more when it starts a plan,
+   so a close recorded after it chose the plan leaves the plan too. When the
+   request was closed while the run was stopped, the watch's resume finds it:
+   that start stops on the close, says so, and the plan is left from then on.
+   With request delivery, a plan that cannot start because another plan's run
+   is live is not tried: the watch waits and looks again.
+4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab, Azure DevOps or Jira:
    it closes an item whose plans are complete, continues the item in
    progress, or takes the next admitted item and plans it. A GitHub issue is
    taken and closed together with its open sub-issues (see [Factory config](#factory-config)). The plan is
@@ -2436,7 +2795,7 @@ it is not said again.
   when and in which conversation, what it last did and what it does or waits
   for now, the plans in review with their requests, and the items taken from
   the tracker. Each list shows five entries and counts the rest. A watch that
-  runs in another process is reported as on, without its current step.
+  runs in another process is reported as on, without its current step. A watch whose lock cannot be verified is reported as one that may be running, with the cause.
 - **After a restart:** a host plugin reload ends the watch but keeps its
   record, and the next load resumes it in the same conversation. It first
   waits for the runs that load resumes. A resumed watch does not remember
@@ -2459,8 +2818,8 @@ request is merged or closed. A round you started yourself is started again on th
 ### Progress on the tracker item
 
 A plan that intake planned from a tracker item reports its progress on that
-item, as comments, whichever tracker it is: a Jira ticket, a GitHub issue or a
-GitLab issue. It does so for every run of the plan, started by the watch or by
+item, as comments, whichever tracker it is: a Jira ticket, a GitHub issue, a
+GitLab issue or an Azure Boards work item. It does so for every run of the plan, started by the watch or by
 `/makina-implement`.
 
 - **A task that landed.** Once a task has passed its gates and its independent
@@ -2484,13 +2843,16 @@ quoted from a failure is posted as the failure states it.
 The implementer's note is the agent's own. Every implementation report may
 carry an `update`: one to three plain sentences for the people who asked for
 the work. The agent is not told who reads it or where: it does not know
-whether the work came from Jira, GitHub or GitLab, or from no tracker at all,
+whether the work came from Jira, GitHub, GitLab or Azure Boards, or from no tracker at all,
 and it holds no token. The host keeps the latest update of a task and posts it
 only when the task is accepted, so the item never shows a claim that a gate or
 a review then refused. A report without an update is posted without a note.
 
 - The note is bounded to 600 characters and made one line. Local paths and URL
-  credentials are removed, and no `@name` or `[~name]` in it notifies anyone.
+  credentials are removed, no `@name` or `[~name]` in it notifies anyone, and
+  no `#12`, `!12` or `GH-12` in it links an issue or a request. The task's
+  title is posted in the same form, so a route such as `/api/v1/widgets` in a
+  title reads `<local path>` there.
 - A comment that cannot be posted is logged and holds nothing back: the task
   stays landed and the run goes on.
 - An item is told at most once of a task. An interruption between the landing
@@ -2509,8 +2871,9 @@ Code), which does the rest in code:
 
 1. **It writes only `[source]`.** The table is replaced whole with what you
    described: for Jira a `jql` query and optionally the `started` and `done`
-   transitions; for GitHub or GitLab the `labels`, `assignee`, `milestone` and
-   `title`; or `plans` for the plan records. Every other line of the file is
+   transitions; for GitHub, GitLab or Azure DevOps the `labels`, `assignee`,
+   `milestone` and `title` (and, on Azure, the Boards states `started` and
+   `done`); or `plans` for the plan records. Every other line of the file is
    kept as written. A source the settings would refuse is refused with the
    same message and nothing is saved.
 2. **It proves the source first.** The tracker is asked for the items the
@@ -2522,6 +2885,9 @@ Code), which does the rest in code:
 3. **It starts the watch**, exactly as `/makina-watch` does, in the
    conversation that asked. When the watch already runs, the saved source
    applies from its next pass, since every pass reads the settings again.
+   While `/makina-implement <item>` runs for the repository, a start is
+   refused, nothing is saved, and the answer names that run. A watch whose lock
+   cannot be verified is refused the same way, with its cause.
 
 The tool also takes `check` (prove a source and list what it selects, saving
 and starting nothing), `stop` and `status`. The status it returns is the one
@@ -2532,7 +2898,7 @@ such text to the model.
 Three things stay yours, once per repository:
 
 - **The service table.** The tool never writes `[jira]`, `[github]`,
-  `[gitlab]` or `[delivery]`: they say where a token is sent and how work
+  `[gitlab]`, `[azure]` or `[delivery]`: they say where a token is sent and how work
   leaves the machine. When the table for the source is missing, the refusal
   shows the lines to add.
 - **The token.** It lives in the environment variable the table names, in the
@@ -2591,7 +2957,9 @@ its own:
 $XDG_STATE_HOME/makina/journal/<repository>-<hash>/<time>-<pid>-<id>/
 ```
 
-(`~/.local/state/makina/journal/` by default). A reload opens a new folder, so a
+(`~/.local/state/makina/journal/` by default). Entries no single loaded instance
+can claim (a process with several plugin loads, or a host loaded for no
+directory) go to `journal/shared/<time>-<pid>-<id>/` in the same layout. A reload opens a new folder, so a
 run resumed after one continues there. A report of a run that failed, or whose
 automatic repair stopped, ends with the folder it belongs to. A command that
 fails unexpectedly says so with the error's own message (secrets removed, cut at
@@ -2609,8 +2977,10 @@ also appended to `~/.local/state/makina/diagnostics.log`.
 - each Git command with its directory, input, exit status and output (about
   64 thousand characters of each at most), and each shell command the host runs,
   such as a gate, with its exit status, its output and the names of the
-  variables set for it, never their values;
-- each request to GitHub, GitLab or Jira with its method, URL, body and reply,
+  variables set for it, never their values. The one command that reads your
+  login shell's `PATH` prints that shell's whole environment, so it is recorded
+  with its exit status and the number of variables it read, never its output;
+- each request to GitHub, GitLab, Azure DevOps or Jira with its method, URL, body and reply,
   never its headers.
 
 `sessions/` holds what each host keeps of a role session, its tool calls among
@@ -2651,7 +3021,9 @@ repository, never one written within the last day. Nothing else removes a
 journal. A checkout without settings of its own, such as a linked worktree, goes
 by its main checkout's, and settings that cannot be read remove nothing. A
 journal that cannot be written never stops the work; the next entry written
-counts what was lost.
+counts what was lost. At each load makina also removes Git output files a killed
+host left in `git-output` under its cache directory, when they are older than a
+day.
 
 ## Model
 
@@ -2695,7 +3067,28 @@ leaves its range unreviewed, and the round establishes no coverage, so the
 task is never accepted on a partial review. A scope that delivers no verdict
 is judged again by a fresh reviewer, and a round that still leaves a range
 unreviewed is reviewed again on the same snapshot; a delivery failure is not a
-defect, so only an exhausted delivery reaches an architect. The main chat receives task stages
+defect, so only an exhausted delivery reaches an architect. A round accepts a
+task only when every scope's reviewer said ACCEPT: a rejection that names no
+finding sends the defect classes still open back to the fixer, and one that
+leaves nothing to fix is no usable verdict, so fresh reviewers judge its scopes
+again on the same snapshot and the task is never accepted on it. When nothing is
+left because the host itself dropped a later round's findings as about code the
+task did not change, the review says so, and the architect asked after the fresh
+rounds is given those findings by title and file. A reply that says ACCEPT
+beside another verdict it states as a key and a value, in any spelling, is no
+verdict and is asked for a format correction. A reviewer asked to correct its
+reply's format may only restate its decision, so a corrected ACCEPT stands only
+after a first reply that itself said ACCEPT and named no other verdict and no
+finding; after any other first reply it is no verdict. A reviewer that changes
+its read-only checkout fails the task, and the host first returns the checkout to
+the reviewed snapshot, so nothing the reviewer wrote is committed with the
+failure; no scope verdict of that round is kept, so the next round judges every
+scope again. When the host cannot return the checkout, it leaves it as it found
+it, commits nothing in it, and refuses every later claim of the task (a retry in
+the live run, the next run, a repair's recovery) with the checkout's path and the
+commands that return it to the reviewed commit; a checkout that is clean at that
+commit is used again. A reviewer whose session cannot be confirmed stopped leaves
+the same mark on the task's checkout, and the host commits nothing there. The main chat receives task stages
 and completion reports without doing the role's work; full role results stay in the role's own
 conversation, and all completed sessions retain inspectable transcripts.
 A long role turn resends its whole conversation with every model step, so on
@@ -2723,11 +3116,41 @@ and may not even be callable).
   preflight, `/makina-implement` refuses a plan whose `PLAN.md` `depends_on`
   plans are not completed in both their own `STATUS.md` and the
   `docs/plans/STATUS.md` roll-up row; disagreement
-  between the two records is refused, not resolved.
+  between the two records is refused, not resolved. Each of the two records is
+  read as a regular file of at most 1 MiB: one that is a symbolic link, a FIFO
+  or longer is reported as unreadable and completes nothing.
 - **Isolation**: each task gets a worktree under `.makina/factory/`
   (gitignored, ensured at preflight); every packet forbids git write commands
   — the host owns the branches and does the committing; task reviews run as fresh
-  read-only role subagents that judge but never build.
+  read-only role subagents that judge but never build. No Git hook of the
+  repository runs on a Git command the host runs itself (its commits, merges
+  and checkouts), so a hook can neither change a tree the host verified nor
+  refuse one of its commits; your own Git commands run your hooks as before.
+  This includes hooks defined in Git configuration (`hook.<name>.command` with
+  `hook.<name>.event`): before it starts a Git process the host lists the
+  configured hook names and starts the process with `hook.<name>.enabled=false`
+  for each. The listing is remembered for two seconds per directory, so a hook
+  configured less than two seconds before a host command may run once; a Git
+  call whose hooks cannot be listed is not run and fails with `its configured
+  hooks could not be listed, so it was not run: <Git's own error>`. The host's
+  own Git commands also run without `core.fsmonitor`, do not follow
+  `submodule.recurse` or `diff.submodule`, read a closed standard input, and
+  never run inside a submodule or other repository checked out in a checkout:
+  uncommitted content inside one is not reported by a status, and the host
+  commits a checkout that holds one with the commit that repository is at, as
+  Git does. In a checkout makina made for a role it judges nothing by a mark in
+  the index: an index there that marks a path `assume-unchanged`, or
+  `skip-worktree` outside a sparse checkout, stops the work with `refused: the
+  index of <checkout> marks <paths> as unchanged whatever the working tree
+  holds (assume-unchanged or skip-worktree), so Git reports and stages no change
+  there; makina judges no checkout whose index hides a path: clear each mark,
+  with "git update-index --no-assume-unchanged -- <path>" or "git update-index
+  --no-skip-worktree -- <path>", and run again`. In a sparse role checkout a
+  skip-worktree mark on a path the sparse patterns include is refused too (`...
+  marks <paths> skip-worktree though the sparse checkout's own patterns include
+  them, so Git reports no deletion there; ...`): run `git sparse-checkout
+  reapply` there. On Git older than 2.41 this case is not detected. Your own
+  marks in your own working tree are left as Git reads them.
 - **Plan-record integrity**: during a run no role subagent may edit the plan
   record — `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md`, or a task packet (the
   edit denials and raw-shell denial); the host
@@ -2766,7 +3189,9 @@ and may not even be callable).
   before another landing attempt. A merge Git refuses before it starts, as when
   another process holds the plan checkout's index lock for a moment, is tried
   again up to 3 times after a short wait and spends no merge attempt; a merge
-  that is still refused fails the task with Git's own message.
+  that is still refused fails the task with Git's own message. A landing
+  attempt that a stop ended, or whose conflict worker's session was lost, spends
+  no merge attempt.
 - **Final plan gates**: after the last task lands, the plan-tier gates (the configured
   gates without `scope = "task"` and the plan's own `checks`) run once on the combined
   plan tree. A task's own checks and the task-scoped gates are not run again: each task
@@ -2800,7 +3225,28 @@ and may not even be callable).
   immediately, and a live owner's lock (including another user's process)
   never expires, however long the run takes. A lock with no readable owner
   counts as live for 30 minutes; after that the run is refused with an
-  instruction to remove the lock by hand if no run is active.
+  instruction to remove the lock by hand if no run is active. While a lock is
+  judged and taken or removed, its process holds a guard directory for about a
+  millisecond, and another process waits about a second for it: `lock.guard`
+  beside the run lock, `<lock>.guard` beside a start's admission lock and the
+  automatic repair's lock, and, for the watch's lock and the locks of auto mode
+  and of a plan approval, `<repository folder>.<lock>.guard` beside the
+  repository's folder under `$XDG_STATE_HOME/makina/watch/`, `auto/` or
+  `approval/`. A guard whose process no longer exists is taken over at
+  once, and one left empty after five seconds. A guard that stays held refuses
+  the start, the repair or the look with a refusal that names the guard and its
+  holder (`... <guard> stayed held by <holder>; remove it if no makina process
+  is at work on it`, the holder being `process <pid>` or `a process that cannot
+  be told`), and a lock that names no
+  owner under its guard is reported as `the lock <path> holds no owner; remove
+  it if no makina process is at work on it`. A watch whose lock cannot be
+  verified for either cause is never called running: the kill switch lists it as
+  `the watch (lock unverified: ...)`, and `/makina-watch`, `/makina-watch
+  status`, the `watch` tool, a bare `/makina-implement` and `/makina-implement
+  <item>` each answer `a watch may be running for this repository, and its lock
+  cannot be verified: ...`; no watch is started or resumed over it, the `watch`
+  tool saves no source, and an automatic repair whose lock's guard stays held
+  stops with the guard's text instead of yielding.
 
 ## Development
 

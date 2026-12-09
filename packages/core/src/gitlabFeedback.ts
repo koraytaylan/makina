@@ -3,15 +3,15 @@ import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { ACCESS_LEVEL_KEY, MEMBERSHIP_STATE_KEY } from "./externalKeys.ts"
+import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
 import { type GitlabNote, noteName, parseDiscussions, utcTimestamp } from "./gitlabNotes.ts"
+import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { mapSequentially } from "./sequential.ts"
 
-/** Cap on the distinct authors one feedback read looks up as project members; later authors are untrusted. */
-const MAX_AUTHOR_LOOKUPS = 20
 /** Cap on one note's text in the feedback. */
 const MAX_NOTE_CHARACTERS = 4000
 /** Cap on the notes one feedback read answers. */
@@ -20,8 +20,6 @@ const MAX_FEEDBACK_NOTES = 50
 const DEVELOPER_ACCESS_LEVEL = 30
 /** The state of a member whose membership is in force. */
 const ACTIVE_STATE = "active"
-/** The status of a member lookup for a person who is no member of the project. */
-const NOT_FOUND_STATUS = 404
 
 /** A note after the cursor and whether its discussion waits on a resolution. */
 interface FreshNote {
@@ -64,12 +62,12 @@ async function memberTrusted(call: GitlabCall, userId: number): Promise<boolean>
   return grantsDeveloper(reply, userId)
 }
 
-/** The trusted among the authors of `notes`: the first MAX_AUTHOR_LOOKUPS distinct ones are looked up once each. */
+/** The trusted among `asked`, each looked up once. */
 async function trustedAuthors(
   call: GitlabCall,
-  notes: readonly FreshNote[],
+  asked: ReadonlySet<number>,
 ): Promise<ReadonlySet<number>> {
-  const authors = [...new Set(notes.map(({ note }) => note.authorId))].slice(0, MAX_AUTHOR_LOOKUPS)
+  const authors = [...asked]
   const verdicts = await mapSequentially(authors, (userId) => memberTrusted(call, userId))
   return new Set(authors.filter((_, index) => verdicts[index]))
 }
@@ -129,7 +127,11 @@ function nextCursor(times: readonly string[], after: string | undefined): string
  * project member, inherited memberships included, with at least Developer; system notes and the notes
  * `own` names, which the host posted itself, are never feedback. Changes are requested by a trusted
  * note after the cursor in an unresolved discussion. At most MAX_FEEDBACK_NOTES notes are answered,
- * the newest: older ones are dropped. The cursor covers every note by a person read, trusted or not.
+ * the newest: older ones are dropped. The cursor covers every note by a person judged, trusted or
+ * not, and never one by a person not looked up; a request for changes and the notes of the people
+ * looked up are answered wherever it stops, so what lies after it is read again by the next read.
+ * @throws {Error} When more people wrote than may be looked up and the read can neither say whether
+ * changes are requested nor move its cursor.
  */
 async function gitlabFeedback(
   call: GitlabCall,
@@ -148,16 +150,20 @@ async function gitlabFeedback(
     .filter(({ note }) => since === undefined || compareCodeUnits(note.at, since) > 0)
     .filter(({ note }) => !posted.has(noteName(note.id)))
     .sort(byTime)
-  const trusted = await trustedAuthors(call, fresh)
+  const look = { forge: "GitLab", request: `merge request ${iid}` } as const
+  const written = fresh.map(({ note }) => ({ author: note.authorId, at: note.at }))
+  const waiting = fresh.filter(({ unresolved }) => unresolved)
+  const requesting = new Set(waiting.map(({ note }) => note.authorId))
+  const asked = askedAuthors(requesting, written)
+  const times = read.map((note) => note.at)
+  const judged = judgedTimes({ times, fresh: written, asked, since }, look)
+  const trusted = await trustedAuthors(call, asked)
   const kept = fresh.filter(({ note }) => trusted.has(note.authorId))
   return {
-    changesRequested: kept.some(({ unresolved }) => unresolved),
+    changesRequested: requestedByTrusted(requesting, trusted, look),
     notes: kept.slice(-MAX_FEEDBACK_NOTES).map(({ note }) => reviewNote(note)),
-    cursor: nextCursor(
-      read.map((note) => note.at),
-      after,
-    ),
+    cursor: nextCursor(judged, after),
   }
 }
 
-export { gitlabFeedback, MAX_AUTHOR_LOOKUPS, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }
+export { gitlabFeedback, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }

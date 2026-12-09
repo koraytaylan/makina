@@ -8,8 +8,8 @@ import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
 import {
+  closedRequestStop,
   lookFailure,
-  REQUEST_NOUNS,
   type ReviewCheckpoint,
   requestName,
   type Settlement,
@@ -40,23 +40,20 @@ function openReport(settlement: Settlement, checkpoint: ReviewCheckpoint): strin
 /**
  * Stop the run of a request closed without being merged, as any stop is recorded: the plan branch
  * and the delivery record keep the work (the checkout was removed when the request opened, and a
- * run attaches a fresh one), and running the plan again delivers it as a new request. The caller
- * holds the run lock.
+ * run attaches a fresh one), and running the plan again delivers it as a new request. The record
+ * says the close was seen, so no mode resumes the run, and the next start a person asks for by
+ * naming the plan may open a new request. The caller holds the run lock.
  */
-async function closeRequestRun(
-  settlement: Settlement,
-  checkpoint: ReviewCheckpoint,
-): Promise<string> {
-  const { deps } = settlement
-  const name = requestName(checkpoint.delivery)
-  const cause = `the ${name} was closed without being merged`
+async function closeRequestRun(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<string> {
+  const { cause, kept } = closedRequestStop(checkpoint.delivery)
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
+  checkpoint.delivery.closed = true
   await saveCheckpoint(deps.root, checkpoint)
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: "",
     cause,
-    kept: `the plan is not landed and its delivery record is kept; running it again delivers it as a new ${REQUEST_NOUNS[checkpoint.delivery.forge]}`,
+    kept,
     planBranch: checkpoint.planBranch,
   })
 }
@@ -74,7 +71,7 @@ function settleLookedRequest(
     case "merged":
       return landMergedRequest(settlement, checkpoint)
     case "closed":
-      return closeRequestRun(settlement, checkpoint)
+      return closeRequestRun(settlement.deps, checkpoint)
     default:
       return Promise.resolve(openReport(settlement, checkpoint))
   }
@@ -160,4 +157,4 @@ function followDelivery(
 }
 
 export type { DeliveryFollowing }
-export { followDelivery, settleLookedRequest, withRequestLook }
+export { closeRequestRun, followDelivery, settleLookedRequest, withRequestLook }

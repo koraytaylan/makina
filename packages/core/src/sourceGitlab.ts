@@ -160,7 +160,6 @@ function gitlabSource(
         await gitlabPut(reach(signal), `/issues/${iid}`, { [STATE_EVENT_KEY]: "close" })
       }
     },
-    reference: (item) => `Closes ${connection.project}#${issueKeyIid(item.key)}`,
   }
 }
 

@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test"
+import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
-import {
-  MAX_AUTHOR_LOOKUPS,
-  MAX_FEEDBACK_NOTES,
-  MAX_NOTE_CHARACTERS,
-} from "../src/gitlabFeedback.ts"
+import { MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS } from "../src/gitlabFeedback.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { FORBIDDEN, rejectionOf } from "./httpServer.ts"
 
@@ -214,7 +211,7 @@ test("discussions are read across every page", async () => {
   }, 1)
 })
 
-test("authors past the lookup cap are untrusted and never looked up", async () => {
+test("authors past the lookup cap are not looked up, and their notes are left for the next look", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
     const authors = Array.from({ length: MAX_AUTHOR_LOOKUPS + 1 }, (_, index) => ({
       id: FIRST_FILLER_ID + index,

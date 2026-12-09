@@ -22,7 +22,7 @@ import {
   writePidRecord,
 } from "../src/roleProcessRegistry.ts"
 import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
-import { childExit, OCTAL_MODE_BITS, sleeper } from "./claudeRoleProcessHarness.ts"
+import { childExit, OCTAL_MODE_BITS, sleeper, sleeperIdentity } from "./claudeRoleProcessHarness.ts"
 
 const scratch = scratchDirectories("claude-role-registry-")
 /** A pid no process holds: above the kernel's pid limit on Linux, so kill reports ESRCH. */
@@ -161,12 +161,12 @@ test("a role whose owning engine died is an orphan: its group is reaped", async 
   await childExit(engine)
   const sessionId = randomUUID()
   const child = sleeper(sessionId, root)
-  const identity = await within(processIdentity(child.pid ?? 0), "role identity")
+  const identity = await sleeperIdentity(child)
   await writeFile(
     join(root, PID_RECORD_FILE),
     JSON.stringify({
       pid: child.pid ?? 0,
-      startTime: identity?.startTime ?? "",
+      startTime: identity.startTime,
       sessionId,
       owner: { pid: engine.pid ?? 0, startTime: engineIdentity?.startTime ?? "" },
     }),
@@ -206,9 +206,8 @@ test("a pid record matching a live role process reaps its group and removes the 
   const sessionId = randomUUID()
   const child = sleeper(sessionId, root)
   const pid = child.pid ?? 0
-  const identity = await within(processIdentity(pid), "identity")
-  expect(identity).toBeDefined()
-  await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId })
+  const identity = await sleeperIdentity(child)
+  await writePidRecord(root, { pid, startTime: identity.startTime, sessionId })
   const exit = within(childExit(child), "reaped exit")
   expect(await reapRecordedRoleProcess(root)).toBe("reaped")
   expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
@@ -219,8 +218,10 @@ test("a pid record that names a live process of another session is stale and is 
   const root = await realpath(await scratch())
   const child = sleeper(randomUUID(), root)
   const pid = child.pid ?? 0
-  const identity = await within(processIdentity(pid), "identity")
-  await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId: randomUUID() })
+  // The record names the sleeper's pid and start time, so only its command line tells it from the recorded
+  // role: the sleeper must run under that command line before the record is judged.
+  const identity = await sleeperIdentity(child)
+  await writePidRecord(root, { pid, startTime: identity.startTime, sessionId: randomUUID() })
   expect(await reapRecordedRoleProcess(root)).toBe("stale")
   expect(await processIdentity(pid)).toBeDefined()
   child.kill("SIGKILL")
@@ -233,10 +234,10 @@ test("a forced exit kills the role groups this engine owns and leaves another en
   const ownDir = join(stateRoot, ownId)
   await mkdir(ownDir)
   const own = sleeper(ownId, ownDir)
-  const ownIdentity = await within(processIdentity(own.pid ?? 0), "own identity")
+  const ownIdentity = await sleeperIdentity(own)
   await writePidRecord(ownDir, {
     pid: own.pid ?? 0,
-    startTime: ownIdentity?.startTime ?? "",
+    startTime: ownIdentity.startTime,
     sessionId: ownId,
   })
   const otherId = randomUUID()

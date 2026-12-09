@@ -5,9 +5,9 @@
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
-import { env as processEnvironment } from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { spawnRoleProcess } from "@makina/core/runShell.ts"
 import {
   ROLE_SESSION_ID_PATTERN,
@@ -137,7 +137,7 @@ function spawnChild(
   resuming: boolean,
 ): ChildProcess {
   const paths = stateFiles(spec.stateDir)
-  const environment = roleEnvironment(processEnvironment, spec.env, {
+  const environment = roleEnvironment(hostEnvironment(), spec.env, {
     [ROLE_RULES_VARIABLE]: paths.rules,
     [ROLE_RULES_DIGEST_VARIABLE]: rulesFileDigest(flags.rulesFile),
     [AUTO_MEMORY_VARIABLE]: AUTO_MEMORY_OFF,

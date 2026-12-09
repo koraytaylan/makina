@@ -14,6 +14,7 @@ import type { Readable } from "node:stream"
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
 import { appendDiagnostic, diagnosticsPath } from "@makina/core/diagnostics.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
+import { codePointPrefix } from "@makina/core/excerpt.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { ENGINE_MCP_PATH, MAX_BRIDGE_TOKEN_LENGTH } from "./bridgeProtocol.ts"
 import {
@@ -38,8 +39,8 @@ const READY_FD = 3
 /** Longest a started server may take to load its engine and listen. */
 const SERVER_START_TIMEOUT_MS = 60_000
 
-/** Most bytes read of a server's report; its ready line is five, and a failure is cut here. */
-const MAX_READY_BYTES = 4096
+/** Most characters kept of a server's report; its ready line is five, and a failure is cut here. */
+const MAX_READY_CHARACTERS = 4096
 
 /** Most bytes of Claude Code's output one stream message carries; a longer piece is sent in parts. */
 const RELAY_CHUNK_BYTES = 65_536
@@ -113,7 +114,7 @@ function serverReady(child: ChildProcess, timeoutMs: number): Promise<void> {
     }
     pipe.setEncoding("utf8")
     pipe.on("data", (text: string) => {
-      report = `${report}${text}`.slice(0, MAX_READY_BYTES)
+      report = codePointPrefix(`${report}${text}`, MAX_READY_CHARACTERS)
     })
     pipe.once("end", settle)
     pipe.once("error", settle)
@@ -179,8 +180,8 @@ function sendChunk(stream: WebSocket, chunk: Uint8Array): void {
 }
 
 /**
- * Sends `input` to the server until the input ends, a stop signal arrives or the server closes the
- * stream. Only the last is a failure: Claude Code then sees its MCP server end, and starts a relay
+ * Sends `input` to the server until the input ends, a stop signal arrives (or came while the stream
+ * opened) or the server closes the stream. Only the last is a failure: Claude Code then sees its MCP server end, and starts a relay
  * again when it reconnects.
  * @returns The exit code: 0 when this relay ended the stream, 1 when the server did.
  */
@@ -206,6 +207,10 @@ function relayTraffic(
       },
       { once: true },
     )
+    if (stop.aborted) {
+      end()
+      return
+    }
     stop.addEventListener("abort", end, { once: true })
     const forward = async (): Promise<void> => {
       for await (const chunk of input) {
@@ -246,4 +251,4 @@ if (import.meta.main) {
 }
 
 export type { RelayTarget }
-export { engineStream, RELAY_CHUNK_BYTES, relayTraffic, SERVER_START_TIMEOUT_MS, serverReady }
+export { engineStream, MAX_READY_CHARACTERS, RELAY_CHUNK_BYTES, relayTraffic, serverReady }

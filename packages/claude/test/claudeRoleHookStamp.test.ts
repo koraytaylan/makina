@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { MOD_PLUGIN_NAME } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { MAKINA_ROLE_CREDENTIAL_KEY } from "@makina/core/externalKeys.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
-import { bareToolName, MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
+import { bareToolName, MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "@makina/core/permissions.ts"
+import { mcpToolName, pluginMcpServerName } from "../src/mcpToolNames.ts"
 import {
   type AgentBindings,
   readRoleCredential,
@@ -30,7 +32,10 @@ afterEach(removeRoleHookFixtures)
 const ROLE_ID = "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10"
 const AGENT_ID = "a0ca25f2c46c5fa89"
 /** The name a role agent calls its verification tool by. */
-const AGENT_VERIFY_TOOL = `mcp__plugin_makina_makina__${bareToolName(MAKINA_PERMISSIONS.verify)}`
+const AGENT_VERIFY_TOOL = mcpToolName(
+  pluginMcpServerName(MOD_PLUGIN_NAME, MAKINA_MCP_SERVER),
+  bareToolName(MAKINA_PERMISSIONS.verify),
+)
 const CREDENTIAL = "role-credential"
 const NO_SEAL = { path: undefined, digest: undefined }
 const AGENT_FIELD = "agent_id"
@@ -89,5 +94,5 @@ test("no other call of a role agent is stamped", async () => {
   await writeRoleCredential(f.stateDir, CREDENTIAL)
   const verdict = await agentVerdict(bindings, "Read", { [FILE_PATH]: "README.md" }, f.checkout)
   expect(verdict.decision).toBe("allow")
-  expect(verdict.input).toBeUndefined()
+  expect(verdict.input).toEqual({ [FILE_PATH]: join(f.checkout, "README.md") })
 })

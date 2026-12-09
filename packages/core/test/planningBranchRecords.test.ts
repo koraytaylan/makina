@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
@@ -19,6 +19,7 @@ import {
   selectPlanningRecord,
 } from "../src/planningRecords.ts"
 import type { PlanningRecord } from "../src/planningTypes.ts"
+import { withoutAccess } from "./dashboardFixtures.ts"
 import { reviewedBatch } from "./planFixture.ts"
 
 import {
@@ -48,6 +49,19 @@ test("a non-directory plan records root is refused naming its exact component", 
     "unsafe planning directory: docs/plans",
   )
   expect(await gitOk(root, ["branch", "--list", "plans/*"])).toBe("")
+})
+
+test("a planning home whose real path cannot be read fails the listing with that read, never as absent", async () => {
+  const root = await fixture()
+  const home = dirname(planningDirectory(root))
+  await mkdir(home, { recursive: true })
+  // Without search permission on its parent, the home's real path cannot be read.
+  await withoutAccess([dirname(home)], async () => {
+    await expect(listPlanningRecords(root)).rejects.toMatchObject({
+      code: "EACCES",
+      syscall: "realpath",
+    })
+  })
 })
 
 test("corrupt or malformed planning records fail closed naming the file", async () => {

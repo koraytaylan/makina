@@ -1,7 +1,6 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { taskWorktreePath } from "@makina/core/checkpoint.ts"
-import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
@@ -296,14 +295,4 @@ export async function withoutBubblewrap<T>(
     })
     login.path = savedLogin
   }
-}
-
-/** Runs a rewritten Bash command as Claude Code's shell does: `bash -c` in the role's checkout. */
-export async function runCommand(command: string, cwd: string) {
-  const child = Bun.spawn([BASH_PROGRAM, "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  return { code: await child.exited, stdout, stderr }
 }

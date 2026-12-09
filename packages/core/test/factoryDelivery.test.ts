@@ -29,6 +29,7 @@ import {
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { withFakeGitlab } from "./fakeGitlab.ts"
 import { remoteRef } from "./gitRemoteFixtures.ts"
+import { required } from "./required.ts"
 
 const WITH_TOKEN = { [TOKEN_VARIABLE]: TOKEN }
 /** A word with which GitHub or GitLab closes an issue a request's body names. */
@@ -73,7 +74,8 @@ test(
         "Final plan gates passed:\n",
       ].join("\n\n"),
     )
-    expect(pull.body).toContain(`\n- ${PLAN_CHECK.name}: ${PLAN_CHECK.command}\n`)
+    // A gate's name and command are code: nothing in them is a name to notify or an issue to link.
+    expect(pull.body).toContain(`\n- \`${PLAN_CHECK.name}\`: \`${PLAN_CHECK.command}\`\n`)
     expect(pull.body).toEndWith(
       "\n\nThis request was opened by an automated run of the plan; it lands on the base branch when it is merged.",
     )
@@ -88,6 +90,8 @@ test(
         branch: DELIVERY_BRANCH,
         head: fixture.head,
         rounds: 0,
+        // The request is open, and the record says so: a mode may resume a later stop of this run.
+        closed: false,
       },
     })
     // Nothing is merged: the base checkout and the plan branch stay. The plan checkout is gone.
@@ -119,10 +123,7 @@ test(
   withDelivery(async (fixture, github) => {
     const config = githubDelivery(github.url)
     await fixture.deliver(config)
-    const recorded = fixture.checkpoint.delivery
-    if (recorded === undefined) {
-      throw new Error("the first delivery saved no record")
-    }
+    const recorded = required(fixture.checkpoint.delivery, "the first delivery's record")
     fixture.checkpoint.delivery = { ...recorded, rounds: 2, feedbackCursor: "2026-01-01T00:00:00Z" }
     const report = await fixture.deliver(config)
     expect(report).toContain(`pull request ${recorded.url} updated from ${DELIVERY_BRANCH}`)
@@ -140,16 +141,36 @@ test(
     const config = githubDelivery(github.url)
     await fixture.deliver(config)
     github.close(1)
-    const recorded = fixture.checkpoint.delivery
-    if (recorded === undefined) {
-      throw new Error("the first delivery saved no record")
+    const recorded = required(fixture.checkpoint.delivery, "the first delivery's record")
+    // As the look that found it closed leaves the record.
+    fixture.checkpoint.delivery = {
+      ...recorded,
+      rounds: 3,
+      feedbackCursor: "2026-01-01T00:00:00Z",
+      closed: true,
     }
-    fixture.checkpoint.delivery = { ...recorded, rounds: 3, feedbackCursor: "2026-01-01T00:00:00Z" }
     const report = await fixture.deliver(config)
     expect(report).toContain(`pull request ${github.url}/${REPOSITORY}/pull/2 opened`)
     const saved = await fixture.saved()
-    expect(saved).toMatchObject({ phase: "review", delivery: { number: 2, rounds: 0 } })
+    expect(saved).toMatchObject({
+      phase: "review",
+      delivery: { number: 2, rounds: 0, closed: false },
+    })
     expect(saved?.delivery).not.toHaveProperty("feedbackCursor")
+  }),
+)
+
+test(
+  "a delivery that finds merged a request whose close was seen records that it is no longer closed",
+  withDelivery(async (fixture, github) => {
+    const config = githubDelivery(github.url)
+    await fixture.deliver(config)
+    const recorded = required(fixture.checkpoint.delivery, "the first delivery's record")
+    // A look saw the request closed; a person reopened and merged it since.
+    fixture.checkpoint.delivery = { ...recorded, closed: true }
+    github.merge(1)
+    expect(await fixture.deliver(config)).toContain("pull request 1, which is merged")
+    expect(await fixture.saved()).toMatchObject({ phase: "stopped", delivery: { closed: false } })
   }),
 )
 
@@ -239,6 +260,11 @@ test(
     await fixture.deliver(config)
     expect(github.pullRequest(1).body).not.toContain("Tracker item")
     github.close(1)
+    // As the look that found it closed leaves the record: the next delivery opens a new request.
+    fixture.checkpoint.delivery = {
+      ...required(fixture.checkpoint.delivery, "the record"),
+      closed: true,
+    }
     const directory = await intakeDirectory(fixture.root, "jira")
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, intakeFileName("ABC-12")), "{ not a record")

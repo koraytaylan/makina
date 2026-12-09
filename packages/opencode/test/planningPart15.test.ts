@@ -9,7 +9,11 @@ import { revParse } from "@makina/core/gitRepository.ts"
 import { statusClean } from "@makina/core/gitStatus.ts"
 import { noop } from "@makina/core/noop.ts"
 import { Planning } from "@makina/core/planning.ts"
-import { approvePlanningBranch } from "@makina/core/planningApproval.ts"
+import {
+  approvePlanningBatches,
+  approvePlanningBranch,
+  selectApprovalBatches,
+} from "@makina/core/planningApproval.ts"
 import {
   listPlanningRecords,
   planningRecordAtLocation,
@@ -197,4 +201,34 @@ test(
     expect(record.readyOid).toBe(await revParse(root, `refs/heads/${result.branch}`))
   },
   TEST_TIMEOUT_MS,
+)
+
+test(
+  "a kill-switch stop after a landing reports the landed batch and the batches it stopped",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await author(plannerFor(root).planner, [
+      { slug: "math-ui", objective: "Display the addition result", dependsOn: ["0001-math-core"] },
+    ])
+    const batches = selectApprovalBatches(await listPlanningRecords(root), "")
+    const stop = new AbortController()
+    const report = await approvePlanningBatches(root, batches, {
+      signal: stop.signal,
+      progress: (message) => {
+        if (message.startsWith("Approving plans/math-tools-2")) {
+          stop.abort(new Error("plan approval stopped by the kill switch"))
+        }
+      },
+    })
+    expect(report).toContain("Approved plans/math-tools: squash-merged 1 plan(s)")
+    expect(report).toContain(
+      "Stopped at plans/math-tools-2: plan approval stopped by the kill switch; it and 0 later batch(es) remain unapproved.",
+    )
+    const records = await listPlanningRecords(root)
+    expect(records.filter((record) => record.approvedOid).map((record) => record.branch)).toEqual([
+      "plans/math-tools",
+    ])
+  },
+  TEST_TIMEOUT_MS * 2,
 )

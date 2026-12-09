@@ -115,6 +115,40 @@ test(
 )
 
 test(
+  "a reviewer whose format correction accepts what its first reply rejected delivers no verdict",
+  async () => {
+    let firstScopePackets = 0
+    const h = await harness("review-correction-flips-rejection", "true", {
+      develop: implement,
+      takeover: implement,
+      review: ({ task, prompt }) => {
+        if (task !== TASK_PACKET) {
+          return verdictReply("ACCEPT")
+        }
+        const scope = scopeIdOf(prompt)
+        if (scope === "S1" && !prompt.startsWith(VERDICT_RETRY_LEAD)) {
+          firstScopePackets += 1
+          if (firstScopePackets === 1) {
+            // A complete rejection that does not name the scope it judged.
+            return verdictReply("REJECT", [
+              { title: "Missing bounds check", severity: "major", file: "src/mathmod.ts:10" },
+            ])
+          }
+        }
+        // The correction of that reply names the scope and drops the rejection.
+        return verdictReply("ACCEPT", [], undefined, scope)
+      },
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    // The corrected ACCEPT was not taken: a second reviewer judged the scope.
+    expect(firstScopePackets).toBe(2)
+    const saved = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(saved?.tasks[TASK]?.stage).toBe("done")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a scope that stays unreviewed makes the host review the same snapshot again",
   async () => {
     let firstScopePackets = 0

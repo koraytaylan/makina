@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { commitAll } from "@makina/core/gitTree.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
-import { pollUntil, settled } from "@makina/core/test/timing.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
 import { watchStatusText } from "@makina/core/watchStatus.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -19,7 +19,6 @@ import {
 } from "./pluginImplementationHarness.ts"
 import {
   fakeSource,
-  HOLD_MS,
   ITEM,
   refusedStart,
   SHORT_POLL_MS,
@@ -37,6 +36,8 @@ afterEach(cleanUpCommandFixtures)
 
 /** The second plan a test approves while the watch waits. */
 const SECOND_SLUG = "0002-second"
+/** Passes a test lets the watch make, each ending in a wait, before it checks what none of them may do. */
+const RETRY_PASSES = 3
 /** Intake steps a test lets pass: past the four it scripts, so the idle after them is seen. */
 const INTAKE_PASSES = 6
 /** The wait of a watch whose source is the plan records and that has no plan left. */
@@ -50,7 +51,8 @@ test("a watch implements the waiting plan once, then waits with one notice and n
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(probe.notices).toEqual([`Makina watch: implementing ${RESULT_SLUG}.`, IDLE_WAIT])
   // The plan that landed in name only is still offered, yet a plan is attempted once per watch.
-  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  // In its wait of a poll interval no test outlasts, the watch makes no further pass until it is stopped.
+  expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
   expect(probe.sourceReads).toBe(1)
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(await stopWatch(probe)).toBe(
@@ -61,12 +63,19 @@ test("a watch implements the waiting plan once, then waits with one notice and n
 
 test("a refused start is reported once and never retried by the same watch", async () => {
   await repository()
-  const probe = await startWatch({ start: () => refusedStart("refused: the plan is not ready") })
-  expect(await said(probe, IDLE_WAIT)).toBe(true)
-  expect(probe.notices).toContain(
-    `Makina watch could not start ${RESULT_SLUG}: refused: the plan is not ready`,
-  )
-  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  const probe = await startWatch({
+    start: () => refusedStart("refused: the plan is not ready"),
+    pollMs: () => SHORT_POLL_MS,
+  })
+  // Several passes, each of which still offers the refused plan.
+  expect(await pollUntil(() => probe.waits >= RETRY_PASSES, WATCH_POLLS)).toBe(true)
+  expect(probe.notices).toContain(IDLE_WAIT)
+  expect(
+    probe.notices.filter(
+      (text) =>
+        text === `Makina watch could not start ${RESULT_SLUG}: refused: the plan is not ready`,
+    ),
+  ).toHaveLength(1)
   expect(probe.starts).toEqual([RESULT_SLUG])
   await stopWatch(probe)
 })
@@ -102,7 +111,7 @@ test("a failing tracker is said once and waited out with the poll delay, never r
   const wait =
     "Makina watch: could not reach the work source: refused: GITHUB_TOKEN is not set; it looks again every 60 s."
   expect(await said(probe, wait)).toBe(true)
-  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
   expect(probe.sourceReads).toBe(1)
   expect(probe.notices.filter((text) => text === wait)).toHaveLength(1)
   await stopWatch(probe)
@@ -169,7 +178,7 @@ test("settings that stop parsing make the watch wait, and it carries on once the
       WATCH_POLLS,
     ),
   ).toBe(true)
-  expect(await settled(Promise.resolve(), HOLD_MS)).toBe(true)
+  expect(await pollUntil(() => probe.waits >= RETRY_PASSES, WATCH_POLLS)).toBe(true)
   expect(probe.starts).toEqual([])
   expect(probe.sourceReads).toBe(0)
   expect(probe.notices.filter((text) => text.includes("cannot be read"))).toHaveLength(1)

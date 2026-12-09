@@ -258,13 +258,13 @@ test("a snapshot placed by another deploy of the same commit is used, never repl
   const staging = join(paths.snapshotHome, `${STAGING_PREFIX}${commit}.mine`)
   await mkdir(staging)
   await writeFile(join(staging, "built"), "")
-  await placeSnapshot(paths, staging, target, commit)
+  expect(await placeSnapshot(paths, staging, target, commit)).toBe(false)
   expect(await pathPresent(join(target, IN_USE_SENTINEL))).toBe(true)
   // An incomplete target, without its marker or tracked files, is replaced by the built one.
   await rm(target, { recursive: true })
   await mkdir(target)
   await writeFile(join(target, "partial"), "")
-  await placeSnapshot(paths, staging, target, commit)
+  expect(await placeSnapshot(paths, staging, target, commit)).toBe(true)
   expect(await readdir(target)).toEqual(["built"])
 })
 

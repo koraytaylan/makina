@@ -35,6 +35,75 @@ test.each([
   },
 )
 
+test("no name in a planning role's words notifies anyone, and no reference in them links an issue, from the comment of a blocked item", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const cause = "ask @acme/everyone or [~jdoe] first, as #3 did"
+    const harness = await intakeHarness(github, { script: [{ kind: "declined", cause }] })
+    // The record and the conversation keep the cause as the role wrote it: neither is a tracker.
+    expect(await intakeStep(harness.inputs)).toMatchObject({
+      kind: "blocked",
+      cause: `planning declined: ${cause}`,
+    })
+    expect(github.comments(issue).at(-1)?.body).toStartWith(
+      "This item could not be planned: planning declined: ask @\u200Bacme/everyone or [\u200B~jdoe] first, as #\u200B3 did\n\n",
+    )
+  })
+})
+
+test(
+  "no name in a planning decision or its answer notifies anyone from the comment of a planned item",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const owner = {
+        question: "Should [~jdoe] or @acme/security own this?",
+        header: "Owner",
+        options: ["@octocat", "nobody"],
+        recommended: 0,
+      }
+      const harness = await intakeHarness(github, {
+        script: [{ kind: "ready", slug: "math-tools", decisions: [owner] }],
+      })
+      expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+      expect(github.comments(issue).map((comment) => comment.body)[1]).toContain(
+        "- Should [\u200B~jdoe] or @\u200Bacme/security own this? → @\u200Boctocat\n",
+      )
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "a planned item's comment holds its branch and its plans byte for byte, beside a role's reference that is broken",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const scope = {
+        question: "Does GH-12 cover this, or #7?",
+        header: "Scope",
+        options: ["GH-12 alone", "both"],
+        recommended: 0,
+      }
+      const harness = await intakeHarness(github, {
+        script: [{ kind: "ready", slug: "fix-gh-12", decisions: [scope] }],
+      })
+      const planned = await intakeStep(harness.inputs)
+      expect(planned).toMatchObject({ kind: "planned", plans: [expect.stringContaining("gh-12")] })
+      const record = await readIntakeRecord(harness.root, "github", String(issue))
+      const branch = record?.branch ?? ""
+      expect(branch).toContain("fix-gh-12")
+      const posted = github.comments(issue).map((comment) => comment.body)[1] ?? ""
+      // The names the host made are what a person copies: no invisible character is put in them.
+      expect(posted).toStartWith(`This item is planned on branch ${branch}: `)
+      expect(posted.split("\n")[0]).not.toContain("\u200B")
+      // The role's own words beside them link nothing.
+      expect(posted).toContain("- Does GH-\u200B12 cover this, or #\u200B7? → GH-\u200B12 alone\n")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
 test("a blocked cause posted on the item names no local path outside the repository", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")

@@ -33,8 +33,10 @@ interface DashboardKeyOptions {
 function registerDashboardKeys(options: DashboardKeyOptions): void {
   const { context } = options.props
   // Base mode (no `mode`): plain-key bindings go quiet while a host dialog pushes
-  // its modal mode, so keys typed into a confirm never reach the dashboard.
+  // its modal mode, so keys typed into a confirm never reach the dashboard, and
+  // the layer is live only while the panel holds focus, so none is taken from the prompt.
   context.keymap.layer(() => ({
+    enabled: () => options.props.focused,
     commands: [...dashboardRunCommands(options), ...dashboardNavigationCommands(options)],
   }))
 }

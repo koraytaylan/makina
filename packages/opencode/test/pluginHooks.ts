@@ -2,21 +2,36 @@ import { STOP_PLAN_DESCRIPTION } from "@makina/core/commandText.ts"
 import { MESSAGE_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "@makina/core/pluginContract.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
+import { ACTIONS_PAST_THE_ROLE_SESSION } from "@makina/core/verification.ts"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info } from "@opencode/plugin/promise/tool"
 import {
+  nativePatch,
   nativeRead,
   nativeShell,
   nativeShellRunner,
   nativeToolDomain,
   nativeWrite,
+  type ReachedCall,
+  recordingNatives,
   roleToolContext,
   type ShellCallback,
   type ShellEnvironment,
 } from "./pluginNativeTools.ts"
+
+/**
+ * The host's own tools that only record what reaches them: none writes a file or starts anything. Every action
+ * past a role's session is among them, so each is a tool the adapter can be seen to refuse.
+ */
+const RECORDING_NATIVE_TOOLS = [
+  "edit",
+  "glob",
+  ...ACTIONS_PAST_THE_ROLE_SESSION,
+  "opencode_worktree_remove",
+]
 
 type HookCallback = (event: never) => Promise<void> | void
 type ContextCallback = (event: SessionContext) => Promise<void> | void
@@ -208,6 +223,15 @@ function makinaHost(api: SessionApi, directory: string) {
   return { host, registrations, tools, commands }
 }
 
+/** The native tool fixture registered under `id`. */
+function nativeTool<T>(natives: Record<string, T>, id: string): T {
+  const native = natives[id]
+  if (native === undefined) {
+    throw new Error(`no native tool fixture is registered as ${id}`)
+  }
+  return native
+}
+
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */
 function withPluginHooks(context: PluginContext) {
   const callbacks = new Set<ShellCallback>()
@@ -216,6 +240,14 @@ function withPluginHooks(context: PluginContext) {
   const shellTool = nativeShell(callbacks, environments)
   const writeTool = nativeWrite()
   const readTool = nativeRead()
+  const reached: ReachedCall[] = []
+  const natives = {
+    shell: shellTool,
+    write: writeTool,
+    read: readTool,
+    patch: nativePatch(),
+    ...recordingNatives(RECORDING_NATIVE_TOOLS, reached),
+  }
   const nativeContext = new Proxy(context, {
     get(target, key) {
       if (key === "session") {
@@ -238,7 +270,7 @@ function withPluginHooks(context: PluginContext) {
         }
       }
       if (key === "tool") {
-        return nativeToolDomain(target.tool, { shell: shellTool, write: writeTool, read: readTool })
+        return nativeToolDomain(target.tool, natives)
       }
       return Reflect.get(target, key, target)
     },
@@ -254,6 +286,13 @@ function withPluginHooks(context: PluginContext) {
     /** Read through the native file tool as the role session `sessionId` would. */
     read: (sessionId: string, path: string) =>
       readTool.execute({ path }, roleToolContext(sessionId)),
+    /** Call the native tool `id` with `input` as the session `sessionId` would; a wrapper's throw rejects the call. */
+    tool: (sessionId: string, id: string, input: unknown) =>
+      Promise.resolve().then(() =>
+        nativeTool(natives, id).execute(input, roleToolContext(sessionId)),
+      ),
+    /** Every call that reached a recording native tool, in order. */
+    reached,
   }
 }
 
