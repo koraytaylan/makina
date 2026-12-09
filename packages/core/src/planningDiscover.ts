@@ -2,7 +2,8 @@
 import { loadFactoryConfig } from "./config.ts"
 import { BRANCH_REF_PREFIX, gitCommonDir, revParse } from "./gitRepository.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
-import type { PlanningCardPort } from "./planningCard.ts"
+import { ignoreRejection } from "./noop.ts"
+import { openPlanningCard, type PlanningCardPort } from "./planningCard.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { discoveryCorrectionPrompt, discoveryPrompt } from "./planningPrompts.ts"
@@ -13,7 +14,12 @@ import {
 } from "./planningProposal.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
 import { role } from "./planningRole.ts"
-import { type PlanningState, planningRegistry } from "./planningState.ts"
+import {
+  forgetRun,
+  type PlanningState,
+  planningRegistry,
+  showWaitingForChat,
+} from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -66,7 +72,15 @@ async function discover(
       sessionId,
       "loading the factory settings and resolving the planner models",
     )
-    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal, card })
+    const run = await prepareRun(state, {
+      sessionId,
+      root,
+      repositoryKey,
+      signal,
+      card,
+      // A planning no host drives is the chat model's: its run opens and ends a card of its own.
+      openCardFor: objective,
+    })
     return await discoverRun(state, { sessionId, run, objective, signal, format })
   })
 }
@@ -101,9 +115,11 @@ async function prepareRun(
     repositoryKey: string
     signal: AbortSignal
     card?: PlanningCardPort
+    /** The objective of a planning no host drives: with no `card` given, its run opens a card of its own and ends it with the run. */
+    openCardFor?: string
   },
 ): Promise<PlanningRun> {
-  const { sessionId, root, repositoryKey, signal, card } = request
+  const { sessionId, root, repositoryKey, signal, card, openCardFor } = request
   const config = await loadFactoryConfig(root)
   const models = await resolveRoleModels({
     api: state.api,
@@ -129,10 +145,15 @@ async function prepareRun(
     pool: new PlanningPool(config.concurrency),
     packetFiles: new Set(),
     controller: new AbortController(),
-    ...(card !== undefined && { card }),
   }
   state.lifetime.signal.throwIfAborted()
-  card?.bind(root)
+  if (card !== undefined) {
+    run.card = card
+  } else if (openCardFor !== undefined) {
+    run.card = openPlanningCard({ sessionId, objective: openCardFor }, state.log)
+    run.ownsCard = true
+  }
+  run.card?.bind(root)
   state.runs.set(sessionId, run)
   planningRegistry().owners.set(sessionId, state.owner)
   return run
@@ -254,11 +275,13 @@ async function discoverRun(
 ): Promise<unknown> {
   const { sessionId, run, objective, signal, format } = request
   try {
-    return await operation(run, signal, () =>
+    const discovered = await operation(run, signal, () =>
       runDiscovery(state, { sessionId, run, objective, format }),
     )
+    showWaitingForChat(run)
+    return discovered
   } catch (error) {
-    state.runs.delete(sessionId)
+    ignoreRejection(forgetRun(state, sessionId))
     // A begin-admitted request keeps routing here, where its attachments live, so a
     // retried discovery forwards them; a tool-only discovery leaves no stale owner.
     if (
@@ -279,7 +302,7 @@ function releaseRun(state: PlanningState, sessionId: string, run: PlanningRun): 
   if (state.runs.get(sessionId) !== run) {
     return
   }
-  state.runs.delete(sessionId)
+  ignoreRejection(forgetRun(state, sessionId))
   if (!state.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === state.owner) {
     planningRegistry().owners.delete(sessionId)
   }

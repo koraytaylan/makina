@@ -1,9 +1,11 @@
 /**
- * The card of one host-driven planning, kept for a progress view: its phase as the card's stage, and
- * one row for each planning role session, waiting, at work, then done or failed. A planning run opts
- * in by carrying a {@link PlanningCardPort}; the item reading runs its readers through the same role
- * sessions and keeps its own card, so a role never reports itself. Reporting never changes the
- * planning: a card that cannot be built or written is logged and the planning goes on.
+ * The card of one planning, kept for a progress view: its phase as the card's stage, and one row for
+ * each planning role session, waiting, at work, then done or failed. A planning run carries a
+ * {@link PlanningCardPort}: a host-driven planning's caller opens it, and a model-led planning's run
+ * opens its own on its first operation and keeps it, waiting for the chat between the model's tool
+ * calls, until the run ends. The item reading runs its readers through the same role sessions and
+ * keeps its own card, so a role never reports itself. Reporting never changes the planning: a card
+ * that cannot be built or written is logged and the planning goes on.
  */
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -20,11 +22,21 @@ import {
 } from "./workCardShape.ts"
 import { workCardWriter } from "./workCards.ts"
 
-/** The phase of a host-driven planning a card shows: `DirectPlanningPhase`, structurally. */
+/** The phase of a planning a card shows: `DirectPlanningPhase`, structurally, and an optional note of its own. */
 interface PlanningCardPhase {
   readonly phase: string
   readonly plans?: number
   readonly branch?: string
+  readonly note?: string
+}
+
+/** What a model-led planning's card says between two tool calls of the chat's model. */
+const WAITING_FOR_CHAT_NOTE = "waiting for this chat"
+
+/** The phase of a model-led planning between operations: the chat decides what comes next. */
+const WAITING_FOR_CHAT_PHASE: PlanningCardPhase = {
+  phase: "deciding",
+  note: WAITING_FOR_CHAT_NOTE,
 }
 
 /** What a planning card is told. */
@@ -83,12 +95,9 @@ function afterPhase(card: WorkCard, phase: PlanningCardPhase | undefined): WorkC
   if (phase.plans !== undefined) {
     return { ...rest, stage: phase.phase, note: countOf(phase.plans, "plan") }
   }
-  if (phase.branch !== undefined) {
-    return {
-      ...rest,
-      stage: phase.phase,
-      note: printableStart(phase.branch, MAX_WORK_NOTE_CHARACTERS),
-    }
+  const text = phase.branch ?? phase.note
+  if (text !== undefined) {
+    return { ...rest, stage: phase.phase, note: printableStart(text, MAX_WORK_NOTE_CHARACTERS) }
   }
   return { ...rest, stage: phase.phase }
 }
@@ -172,4 +181,11 @@ function openPlanningCard(
 }
 
 export type { PlanningCardPhase, PlanningCardPort, PlanningInput, PlanningRoleRow }
-export { openPlanningCard, planningCard, planningCardId, reducedPlanningCard }
+export {
+  openPlanningCard,
+  planningCard,
+  planningCardId,
+  reducedPlanningCard,
+  WAITING_FOR_CHAT_NOTE,
+  WAITING_FOR_CHAT_PHASE,
+}

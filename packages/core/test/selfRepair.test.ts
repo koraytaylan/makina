@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
+import { formatDuration } from "../src/progress.ts"
 import {
   blockerFingerprint,
   freshBudget,
@@ -38,6 +39,7 @@ function scripted(script: {
   const requests: string[] = []
   const delays: number[] = []
   const notices: string[] = []
+  const steps: string[] = []
   const options: SelfRepairOptions = {
     planPath: PLAN,
     cause: "integration review did not close",
@@ -67,10 +69,14 @@ function scripted(script: {
     signal: script.signal ?? new AbortController().signal,
     delay: (milliseconds) => {
       delays.push(milliseconds)
+      steps.push(`delay ${milliseconds}`)
       return Promise.resolve()
     },
+    reportWait: (note) => {
+      steps.push(`report ${note}`)
+    },
   }
-  return { options, requests, delays, notices }
+  return { options, requests, delays, notices, steps }
 }
 
 test("a failed repair and a refused resume are retried with backoff and history until the run resumes", async () => {
@@ -108,6 +114,64 @@ test("a failed repair and a refused resume are retried with backoff and history 
   )
   const waits = loop.notices.filter((notice) => notice.startsWith("Makina waits"))
   expect(waits).toHaveLength(attempts.length - 1)
+})
+
+test("the wait before an attempt is reported to the plan's repair card, with its length and attempt, before the delay begins", async () => {
+  const resumed = Promise.resolve("completed: plan 0001-result")
+  const loop = scripted({
+    repairs: [new Error("review rejected the repair"), "repaired"],
+    admissions: [{ outcome: resumed }],
+  })
+  await repairUntilResumed(loop.options)
+  const second = SELF_REPAIR_BACKOFF_MS
+  const report = `report waits ${formatDuration(second)} before attempt 2`
+  expect(loop.steps.filter((step) => step.startsWith("report "))).toEqual([report])
+  expect(loop.steps.indexOf(report)).toBe(loop.steps.indexOf(`delay ${second}`) - 1)
+  // The notice the chat reads names the same duration and attempt.
+  expect(loop.notices).toContain(
+    `Makina waits ${formatDuration(second)} before repair attempt 2 of the run of ${PLAN}.`,
+  )
+})
+
+test("the first attempt waits for nothing, so it reports no wait", async () => {
+  const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: Promise.resolve("ok") }] })
+  await repairUntilResumed(loop.options)
+  expect(loop.steps.filter((step) => step.startsWith("report "))).toEqual([])
+})
+
+test("a wait report that throws changes nothing: the loop is neither failed nor delayed and still logs it", async () => {
+  const resumed = Promise.resolve("completed: plan 0001-result")
+  const loop = scripted({
+    repairs: [new Error("review rejected the repair"), "repaired"],
+    admissions: [{ outcome: resumed }],
+  })
+  const logs: string[] = []
+  loop.options.log = (line) => logs.push(line)
+  loop.options.reportWait = () => {
+    throw new Error("the card is gone")
+  }
+  expect(await repairUntilResumed(loop.options)).toEqual({ outcome: resumed })
+  expect(loop.delays).toEqual([0, SELF_REPAIR_BACKOFF_MS])
+  expect(logs.some((line) => line.includes("the card is gone"))).toBe(true)
+})
+
+test("a stop during the reported wait ends the loop without another repair, as before", async () => {
+  const controller = new AbortController()
+  const loop = scripted({
+    repairs: [new Error("not closed")],
+    admissions: [],
+    signal: controller.signal,
+  })
+  loop.options.delay = (milliseconds) => {
+    loop.delays.push(milliseconds)
+    if (milliseconds > 0) {
+      controller.abort(new Error("stop requested"))
+    }
+    return Promise.resolve()
+  }
+  expect(await repairUntilResumed(loop.options)).toBeUndefined()
+  expect(loop.requests).toHaveLength(1)
+  expect(loop.steps.filter((step) => step.startsWith("report "))).toHaveLength(1)
 })
 
 test("an aborted signal ends the loop without another repair", async () => {

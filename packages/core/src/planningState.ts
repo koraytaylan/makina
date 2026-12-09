@@ -2,6 +2,7 @@
 import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { WAITING_FOR_CHAT_PHASE } from "./planningCard.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import type { KeyedSerializer } from "./sequential.ts"
 import type { PromptAttachments, SessionApi } from "./sessions.ts"
@@ -31,6 +32,36 @@ interface PlanningBinding {
   finished?: boolean
 }
 
+/**
+ * Drop the conversation's run from `state` and, when the run opened its own card, end it. Resolves
+ * once the card is removed; it never rejects, so a caller that has no use for the wait ignores it.
+ */
+function forgetRun(state: PlanningState, sessionId: string): Promise<void> {
+  const run = state.runs.get(sessionId)
+  state.runs.delete(sessionId)
+  if (run?.ownsCard) {
+    return run.card?.end() ?? Promise.resolve()
+  }
+  return Promise.resolve()
+}
+
+/** A model-led run's card, between two operations: it waits for the chat's model. */
+function showWaitingForChat(run: PlanningRun): void {
+  if (run.ownsCard) {
+    run.card?.phase(WAITING_FOR_CHAT_PHASE)
+  }
+}
+
+/** A model-led run's card while the batch is authored, with the plan count when the request gave a list. */
+function showAuthoring(run: PlanningRun, plans: unknown): void {
+  if (run.ownsCard) {
+    run.card?.phase({
+      phase: "authoring",
+      ...(Array.isArray(plans) && { plans: plans.length }),
+    })
+  }
+}
+
 /** The planning host state a planning operation reads: its owner, sessions, bindings and commit chains. */
 export interface PlanningState {
   readonly owner: PlanningOwner
@@ -53,4 +84,4 @@ export interface PlanningOwner {
   execute: (sessionId: string, raw: unknown, signal: AbortSignal) => Promise<unknown>
 }
 
-export { type PlanningBinding, planningRegistry }
+export { forgetRun, type PlanningBinding, planningRegistry, showAuthoring, showWaitingForChat }

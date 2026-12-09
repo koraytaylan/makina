@@ -21,6 +21,7 @@ import { repairHold } from "./leftCheckouts.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
+import { REPAIR_WAIT_STAGE, repairStageReport } from "./repairCard.ts"
 import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
   freshBudget,
@@ -250,6 +251,7 @@ async function repairUnderLock(
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
+  const reportStage = repairStageReport(deps, { root, scope: [slug] })
   // The repair's own sessions: a stop interrupts exactly the ones this repair spawned.
   const repairSessions = new Set<string>()
   const monitor = startStopMonitor({
@@ -275,6 +277,7 @@ async function repairUnderLock(
       log,
       signal: monitor.controller.signal,
       delay: abortableDelay,
+      reportWait: reportStage && ((note) => reportStage(REPAIR_WAIT_STAGE, note)),
       resumeFirst,
       budget,
     })

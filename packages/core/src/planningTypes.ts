@@ -43,6 +43,11 @@ export interface PlanningRun {
   operation?: Promise<unknown>
   /** Completed discovery outcome; retries in this invocation return it without model spend. */
   discovery?: unknown
-  /** The card of a host-driven planning, which every role session of the run reports its row to. */
+  /** The card of a planning, which every role session of the run reports its row to. */
   card?: PlanningCardPort
+  /**
+   * The run opened its card itself, as a model-led planning does on its first operation, so the
+   * run's end is the card's. A host-driven planning's caller opens its card and ends it after its report.
+   */
+  ownsCard?: true
 }

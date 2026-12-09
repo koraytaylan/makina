@@ -81,6 +81,15 @@ function repairBackoff(attempt: number): number {
   return Math.min(SELF_REPAIR_BACKOFF_MS * 2 ** (attempt - 1), MAX_SELF_REPAIR_BACKOFF_MS)
 }
 
+/** Report a wait's note through the options' `reportWait`; a throw is logged, never raised. */
+function reportRepairWait(options: SelfRepairOptions, note: string): void {
+  try {
+    options.reportWait?.(note)
+  } catch (error) {
+    options.log(`makina self-repair wait report failed: ${errorMessage(error)}`)
+  }
+}
+
 /** One earlier attempt's outcome, quoted to the next repair architect. */
 interface RepairAttempt {
   cause: string
@@ -362,6 +371,11 @@ export interface SelfRepairOptions {
   resumeFirst?: boolean
   /** Judged repairs already spent on this run; each loop has its own by default. */
   budget?: SelfRepairBudget
+  /**
+   * Shows the wait before an attempt where the run is drawn, as its note, before the wait begins.
+   * A failure of it is logged and never changes or delays the loop.
+   */
+  reportWait?: (note: string) => void
 }
 
 /**
@@ -434,6 +448,7 @@ export function repairUntilResumed(
     }
     const wait = repairBackoff(attempt)
     if (wait > 0) {
+      reportRepairWait(options, `waits ${formatDuration(wait)} before attempt ${attempt + 1}`)
       await options
         .notice(
           `Makina waits ${formatDuration(wait)} before repair attempt ${attempt + 1} of the run of ${planPath}.`,

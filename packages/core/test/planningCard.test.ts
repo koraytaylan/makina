@@ -6,8 +6,14 @@ import {
   planningCard,
   planningCardId,
   reducedPlanningCard,
+  WAITING_FOR_CHAT_NOTE,
+  WAITING_FOR_CHAT_PHASE,
 } from "../src/planningCard.ts"
-import { MAX_WORK_TEXT_CHARACTERS, workCardIssue } from "../src/workCardShape.ts"
+import {
+  MAX_WORK_NOTE_CHARACTERS,
+  MAX_WORK_TEXT_CHARACTERS,
+  workCardIssue,
+} from "../src/workCardShape.ts"
 import { readWorkCards } from "../src/workCards.ts"
 import { fixture, registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 import { pollUntil } from "./timing.ts"
@@ -59,6 +65,29 @@ test("a phase is the stage, with the plan count or the ready branch as its note,
   expect(card.stage).toBe("deciding")
   expect(card.note).toBeUndefined()
   expect(reducedPlanningCard(card, { kind: "phase", phase: undefined }, LATER)).toEqual(card)
+})
+
+test("a phase's own note is the card's note on one bounded line, and the next phase replaces it", () => {
+  let card = planningCard(START, CARD_START, WRITER)
+  card = reducedPlanningCard(card, { kind: "phase", phase: WAITING_FOR_CHAT_PHASE }, LATER)
+  expect(card).toMatchObject({ stage: "deciding", note: WAITING_FOR_CHAT_NOTE })
+  expect(WAITING_FOR_CHAT_NOTE).toBe("waiting for this chat")
+  const long = reducedPlanningCard(
+    card,
+    {
+      kind: "phase",
+      phase: { phase: "deciding", note: `${"n".repeat(MAX_WORK_NOTE_CHARACTERS)}\nmore` },
+    },
+    LATER,
+  )
+  expect(long.note?.length).toBeLessThanOrEqual(MAX_WORK_NOTE_CHARACTERS)
+  expect(workCardIssue(long)).toBeUndefined()
+  card = reducedPlanningCard(
+    card,
+    { kind: "phase", phase: { phase: "authoring", plans: 1 } },
+    LATER,
+  )
+  expect(card).toMatchObject({ stage: "authoring", note: "1 plan" })
 })
 
 test("a role waits, runs with its model, then is done or failed with its reason on one line", () => {

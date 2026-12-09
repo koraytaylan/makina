@@ -4,13 +4,21 @@ import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { runItemReading } from "./itemReading.ts"
 import type { ItemReadingOutcome, ItemReadingRequest } from "./itemReadingTypes.ts"
+import { ignoreRejection } from "./noop.ts"
 import { author } from "./planningAuthor.ts"
 import { boundAction } from "./planningBound.ts"
 import { type DirectPlanningRequest, runDirectPlanning } from "./planningDirect.ts"
 import type { DirectPlanningOutcome } from "./planningDirectEnding.ts"
 import { discover, operation } from "./planningDiscover.ts"
 import { planningAttachments } from "./planningPrompts.ts"
-import { type PlanningOwner, type PlanningState, planningRegistry } from "./planningState.ts"
+import {
+  forgetRun,
+  type PlanningOwner,
+  type PlanningState,
+  planningRegistry,
+  showAuthoring,
+  showWaitingForChat,
+} from "./planningState.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptAttachments, SessionApi } from "./sessions.ts"
@@ -66,7 +74,7 @@ class Planning implements PlanningOwner {
     if (this.state.runs.get(sessionId)?.operation) {
       throw new Error("planning is already active in this conversation")
     }
-    this.state.runs.delete(sessionId)
+    ignoreRejection(forgetRun(this.state, sessionId))
     this.state.requests.set(sessionId, planningAttachments(attachments))
     planningRegistry().owners.set(sessionId, this)
   }
@@ -144,17 +152,8 @@ class Planning implements PlanningOwner {
         return await discover(this.state, sessionId, { objective: input.objective ?? "", signal })
       }
       if (input.action === ("author" satisfies PlanningAction)) {
-        const run = this.state.runs.get(sessionId)
-        if (!run) {
-          throw new Error("run discovery from the main chat before authoring")
-        }
-        if (run.operation) {
-          throw new Error("planning operation already active in this conversation")
-        }
-        // Await inside the try so author rejections publish the host failure milestone.
-        return await operation(run, signal, () =>
-          author(this.state, { sessionId, run, slug: input.slug ?? "", plans: input.plans ?? [] }),
-        )
+        // Awaited inside the try so author rejections publish the host failure milestone.
+        return await this.authorFromChat(sessionId, input, signal)
       }
       throw new Error("planning action is not authorized for this session")
     } catch (error) {
@@ -173,6 +172,29 @@ class Planning implements PlanningOwner {
       throw error
     }
   }
+  /** The chat's `author` call: the conversation's one planning operation, shown on its run's card. */
+  private async authorFromChat(
+    sessionId: string,
+    input: { slug?: string; plans?: unknown },
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const run = this.state.runs.get(sessionId)
+    if (!run) {
+      throw new Error("run discovery from the main chat before authoring")
+    }
+    if (run.operation) {
+      throw new Error("planning operation already active in this conversation")
+    }
+    showAuthoring(run, input.plans)
+    try {
+      return await operation(run, signal, () =>
+        author(this.state, { sessionId, run, slug: input.slug ?? "", plans: input.plans ?? [] }),
+      )
+    } finally {
+      // A run the authoring ended is gone with its card; one it left open waits for the chat.
+      showWaitingForChat(run)
+    }
+  }
   /** Cancel active roles, await cleanup, and retain branches, commits and transcripts. */
   async dispose(): Promise<void> {
     this.state.lifetime.abort(new Error("planning plugin unloaded"))
@@ -188,7 +210,7 @@ class Planning implements PlanningOwner {
         return []
       }),
     )
-    this.state.runs.clear()
+    await Promise.all([...this.state.runs.keys()].map((id) => forgetRun(this.state, id)))
     this.state.requests.clear()
     for (const [sessionId, owner] of planningRegistry().owners) {
       if (owner === this) {
