@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test"
-import { APPROVE_COMMAND_TEXT, approvalArguments } from "../src/approvalWording.ts"
+import {
+  APPROVAL_NOT_STARTED_CLAUSE,
+  APPROVE_COMMAND_TEXT,
+  approvalArguments,
+  reportBeforeStart,
+} from "../src/approvalWording.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { planGuide } from "../src/planGuide.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
@@ -63,4 +68,20 @@ test("--start is read only as the last whole word, and anything else stays the t
     target: "plans/widgets --started",
     start: false,
   })
+})
+
+test("the report of an approval that starts its plan next ends at the landing and does not say nothing was started", () => {
+  const landed =
+    "Approved plans/widgets: squash-merged 1 plan(s) into main as abc123; planning branch retained"
+  expect(APPROVAL_NOT_STARTED_CLAUSE).toBe("; implementation not started.")
+  expect(reportBeforeStart(`${landed}${APPROVAL_NOT_STARTED_CLAUSE}`)).toBe(`${landed}.`)
+})
+
+test("a report that does not end by saying nothing was started is returned as it is", () => {
+  const legacy =
+    "approved: plan 0002-widgets published at docs/plans/0002-widgets and committed as abc123\n\nApproval only publishes and commits the plan; implementation was not started."
+  expect(reportBeforeStart(legacy)).toBe(legacy)
+  expect(reportBeforeStart("")).toBe("")
+  const inside = `first${APPROVAL_NOT_STARTED_CLAUSE}\nsecond line`
+  expect(reportBeforeStart(inside)).toBe(inside)
 })

@@ -30,6 +30,21 @@ const APPROVE_COMMAND_TEXT = {
 /** The sentence that ends the outcome of an approval asked to start a run when it published several plans, so none was started. */
 const APPROVAL_START_MANY_TEXT = `Start them one after another with /${IMPLEMENT_COMMAND_NAME}.`
 
+/** How the report of a landed approval ends: the approval itself starts no run. */
+const APPROVAL_NOT_STARTED_CLAUSE = "; implementation not started."
+
+/**
+ * The report of an approval that starts the run of its one published plan next: it ends at the
+ * landing, since the start line that follows says the rest and a report that said nothing was started
+ * would be contradicted by it. A report that does not end in that clause is returned as it is.
+ */
+function reportBeforeStart(report: string): string {
+  if (!report.endsWith(APPROVAL_NOT_STARTED_CLAUSE)) {
+    return report
+  }
+  return `${report.slice(0, -APPROVAL_NOT_STARTED_CLAUSE.length)}.`
+}
+
 /** Whitespace at the end of a text. */
 const TRAILING_WHITESPACE = /\s$/u
 
@@ -52,9 +67,11 @@ function approvalArguments(text: string): { readonly target: string; readonly st
 
 export {
   APPROVAL_LANDING,
+  APPROVAL_NOT_STARTED_CLAUSE,
   APPROVAL_START_MANY_TEXT,
   APPROVAL_STOP_TEXT,
   APPROVE_COMMAND_TEXT,
   approvalArguments,
   LEGACY_APPROVAL_PREFIX,
+  reportBeforeStart,
 }

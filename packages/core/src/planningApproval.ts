@@ -1,5 +1,6 @@
 /** Approves a reviewed planning batch: an exact squash landing on the configured base, squashed and validated in a disposable checkout, retaining the planning branch. */
 
+import { APPROVAL_NOT_STARTED_CLAUSE } from "./approvalWording.ts"
 import { forwardBase } from "./baseForward.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk } from "./git.ts"
@@ -181,7 +182,7 @@ async function landApproval(landing: ApprovalLanding, options: ApprovalOptions):
   record.approvedOid = oid
   await savePlanningRecord(record)
   options.published?.(planSlugs(record))
-  return `Approved ${record.branch}: squash-merged ${record.plans.length} plan(s) into ${record.baseBranch} as ${oid}; planning branch retained; implementation not started.`
+  return `Approved ${record.branch}: squash-merged ${record.plans.length} plan(s) into ${record.baseBranch} as ${oid}; planning branch retained${APPROVAL_NOT_STARTED_CLAUSE}`
 }
 
 /**
@@ -238,7 +239,7 @@ function planSlugs(record: PlanningRecord): string[] {
 }
 
 function alreadyApproved(record: PlanningRecord, oid: string): string {
-  return `Already approved ${record.branch} as ${oid}; planning branch retained; implementation not started.`
+  return `Already approved ${record.branch} as ${oid}; planning branch retained${APPROVAL_NOT_STARTED_CLAUSE}`
 }
 
 /**

@@ -2,7 +2,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { APPROVAL_START_MANY_TEXT } from "@makina/core/approvalWording.ts"
+import {
+  APPROVAL_NOT_STARTED_CLAUSE,
+  APPROVAL_START_MANY_TEXT,
+} from "@makina/core/approvalWording.ts"
 import { APPROVE_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
@@ -60,6 +63,10 @@ test("an approval that landed one plan starts its run after the outcome, as a ty
     expect(texts.findIndex((text) => text.includes("squash-merged"))).toBeLessThan(
       texts.indexOf(`Implementing ${FIRST_PLAN}; /${STOP_PLAN_COMMAND_TEXT.name} 2 stops it.`),
     )
+    // The start line follows, so the outcome ends at the landing and does not say nothing was started.
+    const outcome = texts.find((text) => text.includes("squash-merged")) ?? ""
+    expect(outcome).toEndWith("; planning branch retained.")
+    expect(outcome).not.toContain("not started")
     expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toEqual([])
     // The plan's run is the host's own, and its report arrives as any run's does.
     expect(await api.waitForReportContaining(FIRST_PLAN)).toContain(FIRST_PLAN)
@@ -83,6 +90,9 @@ test("an approval without --start lands the plan and starts nothing", async () =
     await reviewedPlanningBranch()
     const api = new CommandSessions(() => root)
     expect(await approve(api, BRANCH, "squash-merged")).toBe(true)
+    expect(told(api).find((text) => text.includes("squash-merged"))).toEndWith(
+      `; planning branch retained${APPROVAL_NOT_STARTED_CLAUSE}`,
+    )
     expect(told(api).some((text) => text.startsWith("Implementing"))).toBe(false)
     expect(api.children).toEqual([])
     expect(await Bun.file(join(root, ".makina/factory", FIRST_PLAN, "state.json")).exists()).toBe(
@@ -99,7 +109,7 @@ test("an approval that landed several plans names how to start them and starts n
     expect(await approve(api, `${BRANCH} --start`, "squash-merged")).toBe(true)
     const outcome = told(api).find((text) => text.includes("squash-merged")) ?? ""
     expect(outcome).toContain("squash-merged 2 plan(s)")
-    expect(outcome).toEndWith(`\n${APPROVAL_START_MANY_TEXT}`)
+    expect(outcome).toEndWith(`${APPROVAL_NOT_STARTED_CLAUSE}\n${APPROVAL_START_MANY_TEXT}`)
     expect(told(api).some((text) => text.startsWith("Implementing"))).toBe(false)
     expect(api.children).toEqual([])
     const states = await Promise.all(

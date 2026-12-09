@@ -6,6 +6,7 @@ import {
   APPROVE_COMMAND_TEXT,
   approvalArguments,
   LEGACY_APPROVAL_PREFIX,
+  reportBeforeStart,
 } from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft } from "./author.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -40,8 +41,9 @@ function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCo
  * the approval. A selection or registration refusal is reported directly,
  * without a "started" notice, and the started notice always precedes the outcome.
  * With `--start` after the target, an approval that landed exactly one plan then starts its run as a
- * typed `/makina-implement` does, after the outcome notice; one that landed several says how to
- * start them, and one that failed, was stopped or halted starts nothing.
+ * typed `/makina-implement` does, after the outcome notice, which then ends at the landing and does
+ * not say that nothing was started; one that landed several says how to start them, and one that
+ * failed, was stopped or halted starts nothing.
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
@@ -192,13 +194,16 @@ async function settleApproval(
   log(`plan approval finished: ${report.split("\n")[0]}`)
   await shown
   const several = start && landed.slugs.length > 1
+  const [only] = landed.slugs
+  const starts = start && only !== undefined && landed.slugs.length === 1 && !landed.halted
   let outcome = report
   if (several) {
     outcome = `${report}\n${APPROVAL_START_MANY_TEXT}`
+  } else if (starts) {
+    outcome = reportBeforeStart(report)
   }
   await notifier(api, sessionID).outcome(outcome)
-  const [only] = landed.slugs
-  if (start && only !== undefined && landed.slugs.length === 1 && !landed.halted) {
+  if (starts) {
     await startPlanRun(dependencies, { sessionId: sessionID, root, plan: only })
   }
 }
