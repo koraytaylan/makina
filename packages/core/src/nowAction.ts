@@ -1,0 +1,191 @@
+/**
+ * What an action of the Now view runs and asks: the command a press leads to, and the confirmation
+ * dialog that comes first, with each choice that confirms and what it runs. One definition for both
+ * hosts. Pure, and imports only pure modules, so the Claude Code mod can load it in its loader.
+ */
+import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "./commandText.ts"
+import { itemLabel } from "./nowViewText.ts"
+import type { NowAction } from "./nowViewTypes.ts"
+
+/** The flag that approves a plan and then starts it in one step; the approval command reads it. */
+const APPROVE_START_FLAG = "--start"
+
+/**
+ * The confirm labels. The host's ask answers with the pick or with typed text alike, so a label a
+ * person might type would confirm by typing. Each label ends in a check mark, which the person does
+ * not type and the host returns unchanged (it turns a no-break space into a plain space, so spacing
+ * cannot mark a pick), so only the pick of its option confirms. Approving without starting is the one
+ * choice that names what it does in plain words.
+ */
+const APPROVE_CONFIRM_LABEL = "Approve it ✓"
+const APPROVE_AND_START_LABEL = "Approve and start ✓"
+const APPROVE_ONLY_LABEL = "Approve only"
+const START_CONFIRM_LABEL = "Start it ✓"
+const RESUME_CONFIRM_LABEL = "Resume it ✓"
+const STOP_PLAN_CONFIRM_LABEL = "Stop it ✓"
+const RETRY_CONFIRM_LABEL = "Retry it ✓"
+const CHECK_CONFIRM_LABEL = "Check it ✓"
+const ITEM_CONFIRM_LABEL = "Take it up ✓"
+const REPAIR_CONFIRM_LABEL = "Review it ✓"
+
+/** The label of the dialog's other choice; it, a dismissal or any typed text runs nothing. */
+const CANCEL_LABEL = "Cancel"
+
+/** A command a press runs: its name and the argument text it is given. */
+interface ActionCommand {
+  readonly name: string
+  readonly args: string
+}
+
+/** One choice that confirms: its label, and the command it runs. */
+interface ActionChoice extends ActionCommand {
+  readonly label: string
+}
+
+/** The confirmation an action asks first: its question, each choice that confirms and the one that does not. */
+interface ActionSteps {
+  readonly question: string
+  readonly choices: readonly ActionChoice[]
+  readonly cancel: string
+}
+
+/** The approval's question for `target`, or for every pending batch when there is none. */
+function approveQuestion(target: string): string {
+  if (target) {
+    return `Approve ${target} and squash-merge it into the configured base branch?`
+  }
+  return "Approve every pending planning batch and squash-merge them into the configured base branch?"
+}
+
+/** The command `name` with `words` as its arguments, or none when a word it needs is missing. */
+function commandOf(name: string, ...words: (string | undefined)[]): ActionCommand | undefined {
+  if (words.some((word) => word === undefined || word === "")) {
+    return undefined
+  }
+  return { name, args: words.join(" ") }
+}
+
+/**
+ * The command a press on `action` runs, or undefined when it runs none: `log` and `plans` open a
+ * view, and an action that lacks the argument its command needs would act on more than was shown.
+ */
+function actionCommand(action: NowAction): ActionCommand | undefined {
+  switch (action.kind) {
+    case "approve":
+      return commandOf(APPROVE_COMMAND_NAME, action.target)
+    case "start":
+    case "resume":
+    case "check":
+      return commandOf(IMPLEMENT_COMMAND_NAME, action.plan)
+    case "item":
+      return commandOf(IMPLEMENT_COMMAND_NAME, action.item)
+    case "stop":
+      return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.plan)
+    case "retry":
+      return commandOf(RETRY_TASK_COMMAND_NAME, action.plan, action.task)
+    case "repair":
+      return commandOf(REPAIR_COMMAND_NAME, action.target)
+    default:
+      return undefined
+  }
+}
+
+/** The question and the confirming label of an action that has one choice, by its kind. */
+function singleStep(action: NowAction, command: ActionCommand): [string, string] | undefined {
+  switch (action.kind) {
+    case "start":
+      return [`Start implementing ${action.plan}?`, START_CONFIRM_LABEL]
+    case "resume":
+      return [`Resume implementing ${action.plan}?`, RESUME_CONFIRM_LABEL]
+    case "stop":
+      return [
+        `Stop ${action.plan}? Active work is interrupted and landed work is preserved.`,
+        STOP_PLAN_CONFIRM_LABEL,
+      ]
+    case "retry":
+      return [
+        `Retry task ${action.task} of ${action.plan} with a fresh budget?`,
+        RETRY_CONFIRM_LABEL,
+      ]
+    case "check":
+      return [`Look at the request of ${action.plan} now?`, CHECK_CONFIRM_LABEL]
+    case "item":
+      return [
+        `Take up ${itemLabel(command.args)} now? It is read, planned and implemented as the settings say.`,
+        ITEM_CONFIRM_LABEL,
+      ]
+    case "repair":
+      return [`Review ${action.target} so that it can be approved?`, REPAIR_CONFIRM_LABEL]
+    default:
+      return undefined
+  }
+}
+
+/** The confirmation of an approval: one choice, or two when the batch holds one plan that may be started with it. */
+function approveSteps(action: NowAction, command: ActionCommand): ActionSteps {
+  const question = approveQuestion(command.args)
+  if (action.start === true) {
+    return {
+      question,
+      choices: [
+        {
+          label: APPROVE_AND_START_LABEL,
+          name: command.name,
+          args: `${command.args} ${APPROVE_START_FLAG}`,
+        },
+        { label: APPROVE_ONLY_LABEL, ...command },
+      ],
+      cancel: CANCEL_LABEL,
+    }
+  }
+  return {
+    question,
+    choices: [{ label: APPROVE_CONFIRM_LABEL, ...command }],
+    cancel: CANCEL_LABEL,
+  }
+}
+
+/**
+ * The confirmation a press on `action` shows first, or undefined for an action that runs no command
+ * (a log or a plan to open, or one that lacks what its command needs).
+ */
+function actionSteps(action: NowAction): ActionSteps | undefined {
+  const command = actionCommand(action)
+  if (command === undefined) {
+    return undefined
+  }
+  if (action.kind === "approve") {
+    return approveSteps(action, command)
+  }
+  const single = singleStep(action, command)
+  if (single === undefined) {
+    return undefined
+  }
+  const [question, label] = single
+  return { question, choices: [{ label, ...command }], cancel: CANCEL_LABEL }
+}
+
+export type { ActionChoice, ActionCommand, ActionSteps }
+export {
+  APPROVE_AND_START_LABEL,
+  APPROVE_CONFIRM_LABEL,
+  APPROVE_ONLY_LABEL,
+  APPROVE_START_FLAG,
+  actionCommand,
+  actionSteps,
+  approveQuestion,
+  CANCEL_LABEL,
+  CHECK_CONFIRM_LABEL,
+  ITEM_CONFIRM_LABEL,
+  REPAIR_CONFIRM_LABEL,
+  RESUME_CONFIRM_LABEL,
+  RETRY_CONFIRM_LABEL,
+  START_CONFIRM_LABEL,
+  STOP_PLAN_CONFIRM_LABEL,
+}

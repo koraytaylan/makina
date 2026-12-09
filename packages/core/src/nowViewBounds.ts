@@ -14,6 +14,9 @@ const MAX_NEEDS_BLOCKS = 2
 /** The most items the `next` list names. */
 const MAX_NEXT_ITEMS = 3
 
+/** The longest address the view keeps whole; a longer one is not shown, since a cut one opens another page. */
+const MAX_NOW_URL_CHARACTERS = 300
+
 /** The characters of a title, a label or a note, and of a cause, and of a failure line. */
 const NOW_TITLE_CHARACTERS = 100
 /** The characters of a note. */
@@ -33,6 +36,7 @@ export {
   MAX_NOW_FAILURES,
   MAX_NOW_LOG_LINES,
   MAX_NOW_ROWS,
+  MAX_NOW_URL_CHARACTERS,
   NOW_CAUSE_CHARACTERS,
   NOW_FAILURE_CHARACTERS,
   NOW_NOTE_CHARACTERS,

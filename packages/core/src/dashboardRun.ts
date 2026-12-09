@@ -284,10 +284,14 @@ function branchSlug(branch: string | undefined): string {
   return (branch ?? "").slice(PLANNING_BRANCH_PREFIX.length)
 }
 
+function proposalRepairTarget(plan: Pick<DashboardPlan, "planningBranch" | "slug">): string {
+  return `planning:${branchSlug(plan.planningBranch)}/${plan.slug}`
+}
+
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
   if (plan.planningAuthoring) {
-    return `Unreviewed: planning branch ${plan.planningBranch} has no independent review yet, so it cannot be approved; /${REPAIR_COMMAND_NAME} planning:${branchSlug(plan.planningBranch)}/${plan.slug} reviews it`
+    return `Unreviewed: planning branch ${plan.planningBranch} has no independent review yet, so it cannot be approved; /${REPAIR_COMMAND_NAME} ${proposalRepairTarget(plan)} reviews it`
   }
   if (plan.planningBranch) {
     return `Pending approval: run /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`
@@ -315,6 +319,7 @@ export {
   observeRunState,
   offeredForImplementation,
   planExecution,
+  proposalRepairTarget,
   REASON_RUN_STATES,
   RUN_ADMISSION_GRACE_MS,
   runElapsedMs,

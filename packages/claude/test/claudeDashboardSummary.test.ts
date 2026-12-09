@@ -200,7 +200,7 @@ test("the header opens with the view's state word, and a line for each block of 
   const [failed = ""] = dashboardSummaryPages(plans, undefined, failedView())
   expect(failed.split("\n").slice(0, 2)).toEqual([
     "needs you; 1 plan.",
-    "Plan 0001-a · implement · task t4 failed its review",
+    "Plan 0001-a · implement · Resume it, or retry the failed task.",
   ])
 })
 

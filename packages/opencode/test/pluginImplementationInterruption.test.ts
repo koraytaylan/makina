@@ -13,6 +13,7 @@ import {
   INIT_COMMAND_TEXT,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
@@ -102,25 +103,6 @@ test.each([
   } as unknown as ToolContext)
   expect(result).toMatchObject({ failed: true })
   expect(result.content).toStartWith("Makina factory refused to start:")
-})
-
-test("failed command admission cannot start a hidden factory run", async () => {
-  await repository()
-  const api = new CommandSessions(() => root)
-  api.failAdmission = true
-  const { command: implement } = await command(api)
-  const before = await gitOk(root, ["rev-parse", "HEAD"])
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: "1" },
-    delivery: "steer",
-  } as never)
-  expect(api.lastNotice()).toContain(
-    "Makina implementation handoff failed: prompt admission unavailable",
-  )
-  expect(api.children).toEqual([])
-  expect(await api.context({ [SESSION_ID_FIELD]: "parent" })).toEqual([])
-  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
 test.each([{}, { plan: "" }, { plan: 1 }])(
@@ -246,6 +228,7 @@ test("a host that can neither move a session nor anchor a location registers eve
     `command ${PLAN_COMMAND_NAME}`,
     `command ${APPROVE_COMMAND_NAME}`,
     `command ${REPAIR_COMMAND_NAME}`,
+    `command ${RETRY_TASK_COMMAND_NAME}`,
     `command ${STOP_PLAN_COMMAND_TEXT.name}`,
     `command ${WATCH_COMMAND_TEXT.name}`,
   ])

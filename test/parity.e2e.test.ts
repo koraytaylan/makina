@@ -42,6 +42,7 @@ import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
 import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
+import { retryScenarios } from "./parityCommands.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journalScenarios } from "./parityJournal.ts"
 import { stageScenarios } from "./parityStages.ts"
@@ -257,5 +258,6 @@ for (const hostName of [OPENCODE, SECOND_HOST]) {
     connectionScenarios(hostName)
     journalScenarios(hostName, hostFor)
     stageScenarios(hostName)
+    retryScenarios(hostName, hostFor)
   })
 }

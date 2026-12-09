@@ -39,7 +39,7 @@ test("a reading with a sub-item left out", () => {
     "⊘ #131 Export it",
     "  needs a decision from a person",
     "",
-    "Press a task to open its log. · /makina-stop stops every run",
+    "Nothing needs you. · /makina-stop stops every run",
   ])
 })
 
@@ -149,7 +149,7 @@ test("a failed run", () => {
     "Plan 0001-a                                           0001-a",
     "━━━━━━━━━━━━━━━━━━━ ─────────────────── ───────────────────",
     "implement           gates               landed",
-    "Failed task t4 failed its review",
+    "Failed Resume it, or retry the failed task.",
     "████████████████████████████████████████████████████████ 2/3",
     "",
     "NEEDS YOU 1",
@@ -209,7 +209,7 @@ test("a reading at 33 columns", () => {
     "⊘ #131 Export it",
     "  needs a decision from a person",
     "",
-    "Press a task to open its log.",
+    "Nothing needs you.",
     "/makina-stop stops every run",
   ])
 })
@@ -222,7 +222,7 @@ test("a failed run at 33 columns", () => {
     "Plan 0001-a                0001-a",
     "━━━━━━━━━━ ────────── ──────────",
     "implement · step 1 of 3",
-    "Failed task t4 failed its review",
+    "Failed Resume it, or retry the …",
     "█████████████████████████████ 2/3",
     "",
     "NEEDS YOU 1",

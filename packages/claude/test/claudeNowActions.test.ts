@@ -7,11 +7,6 @@ import {
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
-import type { NowAction } from "@makina/core/nowViewTypes.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
-import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import {
   APPROVE_CONFIRM_LABEL,
   approveQuestion,
@@ -20,7 +15,12 @@ import {
   RETRY_CONFIRM_LABEL,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
-} from "../src/commandConfirm.ts"
+} from "@makina/core/nowAction.ts"
+import type { NowAction } from "@makina/core/nowViewTypes.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { paneLogState } from "../src/modPaneLog.ts"
 import { openNowAction } from "../src/modPlanActions.ts"
 import { PANE_NOW_TAB, PANE_PLANS_TAB } from "../src/paneDetailView.tsx"

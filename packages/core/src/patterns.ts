@@ -4,6 +4,7 @@ import {
   INIT_COMMAND_TEXT,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   WATCH_COMMAND_TEXT,
 } from "./commandText.ts"
@@ -65,6 +66,7 @@ const implementCommandPrefixPattern = new RegExp(`^\\/?${IMPLEMENT_COMMAND_NAME}
 const planCommandPrefixPattern = new RegExp(`^\\/?${PLAN_COMMAND_NAME}(?:\\s+|$)`, "iu")
 const approveCommandPrefixPattern = new RegExp(`^\\/?${APPROVE_COMMAND_NAME}(?:\\s+|$)`, "iu")
 const repairCommandPrefixPattern = new RegExp(`^\\/?${REPAIR_COMMAND_NAME}(?:\\s+|$)`, "iu")
+const retryTaskCommandPrefixPattern = new RegExp(`^\\/?${RETRY_TASK_COMMAND_NAME}(?:\\s+|$)`, "iu")
 const stopPlanCommandPrefixPattern = new RegExp(
   `^\\/?${STOP_PLAN_COMMAND_TEXT.name}(?:\\s+|$)`,
   "iu",
@@ -129,6 +131,7 @@ export {
   planStatusBulletPattern,
   planTitlePattern,
   repairCommandPrefixPattern,
+  retryTaskCommandPrefixPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
   slugPattern,

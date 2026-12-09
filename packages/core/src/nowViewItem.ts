@@ -4,24 +4,24 @@
  * of the work it belongs to.
  */
 
-import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import { countOf } from "./countText.ts"
-import type { DashboardPlan } from "./dashboardTypes.ts"
+import { approvalDrafts } from "./nowViewApproval.ts"
 import { NOW_CAUSE_CHARACTERS, NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
-import { approvalCard } from "./nowViewNeedCards.ts"
-import { itemSubject, planSubject, type RailKind, railOf } from "./nowViewRail.ts"
+import { itemSubject, railOf } from "./nowViewRail.ts"
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
-import { planRows, planScope } from "./nowViewTasks.ts"
-import { ageText, clockText, itemLabel, oneLine } from "./nowViewText.ts"
-import type { NowCard, NowSubject } from "./nowViewTypes.ts"
+import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
+import type { NowAction, NowCard, NowSubject, NowTone } from "./nowViewTypes.ts"
 import { planningCard, readingCard, readingSentence } from "./nowViewWorkCards.ts"
+import { WAITING_FOR_CHAT_NOTE } from "./planningCard.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
 /** The invented sentences of an item's block. */
 const PLANNING_SENTENCE = "Writing the plan with the architects."
 const BLOCKED_SENTENCE = "The item could not be worked."
+const BLOCKED_AGAIN_SENTENCE = "Read it again as it is, or change it on the tracker first."
+const BLOCKED_WATCHED_SENTENCE = "The watch reads it again once it changes on the tracker."
+const BLOCKED_BUSY_SENTENCE = "It can be read again once the watch or auto mode has stopped."
 
 /** The subject of a reading: its record's item, or just the card's own words. */
 function readingSubject(card: StoredWorkCard, record: NowIntake | undefined): NowSubject {
@@ -56,15 +56,24 @@ function readingDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
   }
 }
 
+/** The headline and rail tone of a planning: it waits when its card says the model has the turn. */
+function planningWords(card: StoredWorkCard): { headline: string; tone: NowTone } {
+  if (card.note === WAITING_FOR_CHAT_NOTE) {
+    return { headline: "Planning \u00b7 waiting for this chat", tone: "wait" }
+  }
+  return { headline: "Planning", tone: "work" }
+}
+
 /** The block of a host-driven planning. */
 function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
+  const { headline, tone } = planningWords(card)
   return {
     block: {
       id: `planning:${card.id}`,
       state: "working",
       subject: { title: oneLine(card.title, NOW_NOTE_CHARACTERS) },
-      rail: railOf(ctx, "proposal", "plan", "work"),
-      headline: "Planning",
+      rail: railOf(ctx, "proposal", "plan", tone),
+      headline,
       sentence: oneLine(card.note ?? PLANNING_SENTENCE, NOW_NOTE_CHARACTERS),
       clock: clockText(ctx.now, card.startedAt),
       sections: cardsSection("working", [planningCard(card, ctx.now)]),
@@ -76,109 +85,23 @@ function planningDraft(ctx: NowContext, card: StoredWorkCard): NowDraft {
   }
 }
 
-/** The plans that await approval, grouped by the branch that approves them all at once. */
-function stagedBatches(ctx: NowContext): Map<string, DashboardPlan[]> {
-  const batches = new Map<string, DashboardPlan[]>()
-  const staged = ctx.inputs.plans.filter(
-    (plan) => plan.staged && !plan.invalidRecord && !plan.planningAuthoring,
-  )
-  for (const plan of staged) {
-    const target = plan.planningBranch ?? `${LEGACY_APPROVAL_PREFIX}${plan.slug}`
-    batches.set(target, [...(batches.get(target) ?? []), plan])
+/** What a blocked item's block says it may do next: be read again by a person, by the watch, or later. */
+function blockedSentence(ctx: NowContext, key: string): string {
+  if (ctx.itemCommandAllowed) {
+    return BLOCKED_AGAIN_SENTENCE
   }
-  return batches
+  if (ctx.watchCovers(key)) {
+    return BLOCKED_WATCHED_SENTENCE
+  }
+  return BLOCKED_BUSY_SENTENCE
 }
 
-/** The rows of the plans of a batch, each task with what it waits for. */
-function batchRows(plans: readonly DashboardPlan[], owner: NowIntake | undefined) {
-  return plans.flatMap((plan) => planRows(planScope(plan, owner)))
-}
-
-/** The rail an approval is on: an item's, or a proposal's of a plan no item owns. */
-function approvalKind(owner: NowIntake | undefined): RailKind {
-  if (owner === undefined) {
-    return "proposal"
+/** The action that reads a blocked item again, offered while the command would not be refused. */
+function blockedActions(ctx: NowContext, key: string): NowAction[] {
+  if (!ctx.itemCommandAllowed) {
+    return []
   }
-  return "item"
-}
-
-/** What an approval block says: how the item was read, or how many plans are written. */
-function approvalSentence(plans: number, tasks: number, owner: NowIntake | undefined): string {
-  if (owner !== undefined) {
-    return `the item is read into ${countOf(tasks, "task")}`
-  }
-  if (plans > 1) {
-    return `${plans} plans are written`
-  }
-  return `the plan has ${countOf(tasks, "task")}`
-}
-
-/** The block of a batch of plans that awaits a person's approval. */
-function approvalDraft(
-  ctx: NowContext,
-  target: string,
-  plans: readonly DashboardPlan[],
-  owner: NowIntake | undefined,
-): NowDraft {
-  const [first] = plans
-  const rows = batchRows(plans, owner)
-  let reading: StoredWorkCard | undefined
-  if (owner !== undefined) {
-    reading = ctx.readings.get(owner.key)
-  }
-  const left = leftEntries(owner, reading)
-  let waited: string | undefined
-  if (owner?.savedAt !== undefined) {
-    waited = ageText(ctx.now, owner.savedAt)
-  }
-  const card: NowCard = approvalCard({
-    plans,
-    target,
-    ...(owner !== undefined && { item: owner.key }),
-    tasks: rows.length,
-    left: left.length,
-    ...(waited !== undefined && { waited }),
-  })
-  let subject: NowSubject = { title: `${plans.length} plans` }
-  if (owner !== undefined) {
-    subject = itemSubject(owner)
-  } else if (plans.length === 1 && first !== undefined) {
-    subject = planSubject(first, undefined)
-  }
-  return {
-    block: {
-      id: `approve:${target}`,
-      state: "needs you",
-      subject,
-      rail: railOf(ctx, approvalKind(owner), "approve", "wait"),
-      headline: "Waiting for you",
-      sentence: approvalSentence(plans.length, rows.length, owner),
-      ...(waited !== undefined && { clock: waited }),
-      sections: [
-        ...cardsSection("needs-you", [card]),
-        ...rowsSection("plan", rows),
-        ...rowsSection("left-out", leftRows(left, owner?.key ?? target)),
-      ],
-      actions: [],
-    },
-    group: "needs",
-    at: 0,
-    slugs: [target, ...plans.map((plan) => plan.slug)],
-  }
-}
-
-/** Every approval block: the batches the dashboard holds, and the ready items whose plans it does not. */
-function approvalDrafts(ctx: NowContext): NowDraft[] {
-  const batches = stagedBatches(ctx)
-  const drafts = [...batches].map(([target, plans]) =>
-    approvalDraft(ctx, target, plans, ctx.branches.get(target)),
-  )
-  for (const record of ctx.inputs.intake) {
-    if (record.state === "ready" && record.branch !== undefined && !batches.has(record.branch)) {
-      drafts.push(approvalDraft(ctx, record.branch, [], record))
-    }
-  }
-  return drafts
+  return [{ kind: "item", label: "read it again", primary: true, item: key }]
 }
 
 /** The block of an item that is blocked and waits for a person. */
@@ -195,7 +118,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
     agents: [],
     moreAgents: 0,
     log: [],
-    actions: [],
+    actions: blockedActions(ctx, record.key),
   }
   return {
     block: {
@@ -204,7 +127,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
       subject: itemSubject(record),
       rail: railOf(ctx, "item", "read", "failed"),
       headline: "Blocked",
-      sentence: oneLine(cause, NOW_NOTE_CHARACTERS),
+      sentence: blockedSentence(ctx, record.key),
       sections: [
         ...cardsSection("needs-you", [card]),
         ...rowsSection("left-out", leftRows(leftEntries(record, undefined), record.key)),

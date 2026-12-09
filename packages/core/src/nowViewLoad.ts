@@ -4,6 +4,9 @@
  */
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
+import { liveApprovals } from "./approvalControl.ts"
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
@@ -12,6 +15,7 @@ import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { intakeDirectory, intakeFileName, listIntakeRecords } from "./intakeRecord.ts"
+import { liveModes } from "./modeControl.ts"
 import { nowView } from "./nowView.ts"
 import type { NowIntake, NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
 import type { NowView } from "./nowViewTypes.ts"
@@ -22,6 +26,9 @@ import { readStageRecord, type StageRecord } from "./stageRecord.ts"
 import type { FactoryConfig } from "./types.ts"
 import { watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
+
+/** What an approval's lock label joins the planning branches it approves with. */
+const APPROVAL_LABEL_SEPARATOR = ", "
 
 /** The runs whose records are read together. */
 const RUN_READ_LIMIT = 4
@@ -70,7 +77,10 @@ function settingsOf(config: FactoryConfig | undefined): NowSettings {
   return {
     delivers: config.delivery !== undefined,
     selection: sourceSelection(config),
-    ...(config.source !== undefined && { source: config.source.kind }),
+    ...(config.source !== undefined && {
+      source: config.source.kind,
+      approves: config.source.approve,
+    }),
   }
 }
 
@@ -159,6 +169,33 @@ async function workOf(
   )
 }
 
+/** Whether auto mode is live in the checkout's repository. */
+async function autoOf(root: string, failures: string[]): Promise<boolean> {
+  const modes = await guarded<readonly { kind: string }[]>(failures, "the modes", [], () =>
+    liveModes(root),
+  )
+  return modes.some((mode) => mode.kind === "auto")
+}
+
+/** The targets of the plan approvals under way, as the approval command registered them: its branches, or a legacy draft's name. */
+function approvalTargets(label: string | undefined): string[] {
+  if (label === undefined || label === "") {
+    return []
+  }
+  if (label.startsWith(PLANNING_BRANCH_PREFIX)) {
+    return label.split(APPROVAL_LABEL_SEPARATOR)
+  }
+  return [`${LEGACY_APPROVAL_PREFIX}${label}`]
+}
+
+/** The targets of every approval being proven in the background. */
+async function approvingOf(root: string, failures: string[]): Promise<string[]> {
+  const approvals = await guarded(failures, "the approvals under way", [], () =>
+    liveApprovals(root),
+  )
+  return approvals.flatMap((approval) => approvalTargets(approval.label))
+}
+
 /** Everything `nowView` is built from, read from `root`. */
 async function loadNowViewInputs(
   root: string,
@@ -171,7 +208,7 @@ async function loadNowViewInputs(
   )
   const plans =
     sources.plans ?? (await guarded(failures, "the plans", [], () => loadDashboardPlans(root)))
-  const [runs, intake, workCards, watch, work] = await Promise.all([
+  const [runs, intake, workCards, watch, work, auto, approving] = await Promise.all([
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
@@ -179,6 +216,8 @@ async function loadNowViewInputs(
     cardsOf(root, failures),
     watchView(root),
     workOf(root, sources, now, failures),
+    autoOf(root, failures),
+    approvingOf(root, failures),
   ])
   return {
     plans,
@@ -186,6 +225,8 @@ async function loadNowViewInputs(
     intake,
     workCards,
     watch,
+    auto,
+    approving,
     ...(work !== undefined && { work }),
     settings: settingsOf(config),
     failures,

@@ -3,14 +3,16 @@
  * and a run that failed, was interrupted or stopped for a cause that is not a person's stop request.
  * Each carries the actions its commands already implement.
  */
+import { STOP_COMMAND_NAME } from "./commandText.ts"
 import { countOf } from "./countText.ts"
 import { canRequestStop, runReason, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_CAUSE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
+import { repairGaveUp } from "./nowViewNext.ts"
 import { failedFact, type TaskScope, taskName } from "./nowViewTasks.ts"
 import { ageText, dotted, oneLine } from "./nowViewText.ts"
-import type { NowAction, NowCard, NowStep } from "./nowViewTypes.ts"
+import type { NowAction, NowCard, NowStep, NowTone } from "./nowViewTypes.ts"
 import { shownTaskLog, TASK_LOG_GLYPHS } from "./taskLog.ts"
 import { INTEGRATION_CARD } from "./taskStages.ts"
 
@@ -18,6 +20,10 @@ import { INTEGRATION_CARD } from "./taskStages.ts"
 const APPROVAL_CAUSE = "Nothing is implemented until you approve. The plan waits on its own branch."
 const APPROVAL_CAUSE_MANY =
   "Nothing is implemented until you approve. The plans wait on their own branch."
+const APPROVAL_CAUSE_UNWATCHED =
+  "The settings approve it by themselves, but only while the watch runs. Approve it here, or start the watch."
+const APPROVAL_CAUSE_AUTOMATIC = "Nothing to do: the watch approves it and starts it."
+const APPROVAL_CAUSE_PROVING = `Its report arrives in the conversation when it settles. /${STOP_COMMAND_NAME} stops it.`
 
 /** What a run that ended without settling says, since it left no cause of its own. */
 const INTERRUPTED_CAUSE = "the run ended before it finished; resume it to continue"
@@ -30,10 +36,21 @@ const NEEDS_TITLES: Readonly<Record<string, string>> = {
   "lock unverified": "Run lock unverified",
 }
 
+/**
+ * Who approves a batch: `you`, a person, as the settings say; `unwatched`, the settings approve an
+ * item's plan by themselves but no watch looks at it; `automatic`, the watch approves it at its next
+ * look; `proving`, an approval is under way in the background.
+ */
+type ApprovalWay = "you" | "unwatched" | "automatic" | "proving"
+
+/** The title of a card for a run whose automatic repair spent its limit. */
+const GAVE_UP_TITLE = "Run failed · repair gave up"
+
 /** A batch of plans that awaits approval: its plans, the argument that approves it and what was left out. */
 interface ApprovalBatch {
   readonly plans: readonly DashboardPlan[]
   readonly target: string
+  readonly way: ApprovalWay
   readonly item?: string
   readonly tasks: number
   readonly left: number
@@ -41,7 +58,42 @@ interface ApprovalBatch {
   readonly waited?: string
 }
 
-/** The card of a batch of plans that waits for a person's approval, with its two actions. */
+/** The title, tone and cause of an approval card by who approves. */
+const APPROVAL_WORDS: Readonly<
+  Record<ApprovalWay, { title: string; tone: NowTone; cause?: string }>
+> = {
+  you: { title: "Approve the plan", tone: "wait" },
+  unwatched: { title: "Approve the plan", tone: "wait", cause: APPROVAL_CAUSE_UNWATCHED },
+  automatic: {
+    title: "Approved by the settings",
+    tone: "wait",
+    cause: APPROVAL_CAUSE_AUTOMATIC,
+  },
+  proving: { title: "Approval under way", tone: "work", cause: APPROVAL_CAUSE_PROVING },
+}
+
+/** The actions of an approval card: the approval itself while a person approves, and the plan to open when it has one. */
+function approvalActions(batch: ApprovalBatch): NowAction[] {
+  const [first] = batch.plans
+  const named = { ...(first !== undefined && { plan: first.slug }) }
+  const actions: NowAction[] = []
+  if (batch.way === "you" || batch.way === "unwatched") {
+    actions.push({
+      kind: "approve",
+      label: "approve",
+      primary: true,
+      target: batch.target,
+      ...named,
+      ...(batch.plans.length === 1 && { start: true as const }),
+    })
+  }
+  if (first !== undefined) {
+    actions.push({ kind: "plans", label: "open the plan", primary: false, plan: first.slug })
+  }
+  return actions
+}
+
+/** The card of a batch of plans that waits for a person's approval, or for the approval that is under way. */
 function approvalCard(batch: ApprovalBatch): NowCard {
   const [first] = batch.plans
   const slug = first?.slug
@@ -56,27 +108,31 @@ function approvalCard(batch: ApprovalBatch): NowCard {
   if (batch.left > 0) {
     left = `${countOf(batch.left, "sub-item")} left out`
   }
-  const named = { ...(slug !== undefined && { plan: slug }) }
-  const actions: NowAction[] = [
-    { kind: "approve", label: "approve", primary: true, target: batch.target, ...named },
-    { kind: "plans", label: "open the plan", primary: false, ...named },
-  ]
+  const words = APPROVAL_WORDS[batch.way]
   return {
     id: `approve:${batch.target}`,
-    tone: "wait",
-    title: "Approve the plan",
+    tone: words.tone,
+    title: words.title,
     ...(subtitle !== undefined && { subtitle }),
     ...(slug !== undefined && { plan: slug }),
     ...(batch.item !== undefined && { item: batch.item }),
     ...(batch.waited !== undefined && { clock: batch.waited }),
     stage: "approve",
     who: dotted([countOf(batch.tasks, "task"), left]),
-    cause,
+    cause: words.cause ?? cause,
     agents: [],
     moreAgents: 0,
     log: [],
-    actions,
+    actions: approvalActions(batch),
   }
+}
+
+/** The title of the card of a run that waits for a person. */
+function needsTitle(plan: DashboardPlan): string {
+  if (repairGaveUp(plan)) {
+    return GAVE_UP_TITLE
+  }
+  return NEEDS_TITLES[plan.execution] ?? "Run needs you"
 }
 
 /** The cause a run that waits for a person gave, or undefined when it gave none. */
@@ -136,7 +192,7 @@ function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
   return {
     id: `${plan.slug}/needs`,
     tone: "failed",
-    title: NEEDS_TITLES[plan.execution] ?? "Run needs you",
+    title: needsTitle(plan),
     subtitle: plan.slug,
     plan: plan.slug,
     ...(scope.item !== undefined && { item: scope.item }),
@@ -151,5 +207,5 @@ function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
   }
 }
 
-export type { ApprovalBatch }
+export type { ApprovalBatch, ApprovalWay }
 export { approvalCard, knownCause, needsCard, needsCause }

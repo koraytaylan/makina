@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { APPROVE_COMMAND_NAME, CONFIRM_FLAG, STOP_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { APPROVE_CONFIRM_LABEL, APPROVE_START_FLAG, CANCEL_LABEL } from "@makina/core/nowAction.ts"
 import { createPlanningBranch } from "@makina/core/planningBranch.ts"
 import type { MakinaCommand } from "@makina/core/pluginContract.ts"
 import type { CommandRequest } from "@makina/core/sessions.ts"
@@ -8,7 +9,7 @@ import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { NO_REPORT_SESSION_TEXT } from "../src/approveCommand.ts"
 import type { HostCommandResult } from "../src/bridgeProtocol.ts"
-import { APPROVE_CONFIRM_LABEL, CANCEL_LABEL, confirmedArguments } from "../src/commandConfirm.ts"
+import { confirmedArguments } from "../src/commandConfirm.ts"
 import { runHostCommand } from "../src/commands.ts"
 import type { ModHookContext } from "../src/modTypes.js"
 import { command, repository } from "./claudeBridgeHarness.ts"
@@ -91,6 +92,59 @@ test(`/${APPROVE_COMMAND_NAME} ${CONFIRM_FLAG} runs the core's approval for this
     ])
   }))
 
+test(`/${APPROVE_COMMAND_NAME} ${APPROVE_START_FLAG} and ${CONFIRM_FLAG} in either order reach the core's approval as one ${APPROVE_START_FLAG} command`, () =>
+  withStateHome("claude-approve-start-", async () => {
+    const { root, branch } = await pendingBatch()
+    const forms = [
+      `${branch} ${APPROVE_START_FLAG} ${CONFIRM_FLAG}`,
+      `${CONFIRM_FLAG} ${branch} ${APPROVE_START_FLAG}`,
+      `${branch} ${CONFIRM_FLAG} ${APPROVE_START_FLAG}`,
+    ]
+    const runs = await Promise.all(
+      forms.map(async (form) => {
+        const { approval, requests } = recordingApproval()
+        return { result: await approve(root, form, approval), requests }
+      }),
+    )
+    for (const { result, requests } of runs) {
+      expect(result).toMatchObject({ ok: true })
+      expect(requests).toEqual([
+        {
+          [SESSION_ID_FIELD]: SESSION_ID,
+          prompt: { text: `/${APPROVE_COMMAND_NAME} ${branch} ${APPROVE_START_FLAG}` },
+        },
+      ])
+    }
+  }))
+
+test(`/${APPROVE_COMMAND_NAME} ${APPROVE_START_FLAG} alone, with ${CONFIRM_FLAG}, approves every pending batch and starts the one plan`, () =>
+  withStateHome("claude-approve-start-bare-", async () => {
+    const { root } = await pendingBatch()
+    const { approval, requests } = recordingApproval()
+    const result = await approve(root, `${APPROVE_START_FLAG} ${CONFIRM_FLAG}`, approval)
+    expect(result).toMatchObject({ ok: true })
+    expect(requests).toEqual([
+      {
+        [SESSION_ID_FIELD]: SESSION_ID,
+        prompt: { text: `/${APPROVE_COMMAND_NAME} ${APPROVE_START_FLAG}` },
+      },
+    ])
+  }))
+
+test(`/${APPROVE_COMMAND_NAME} ${APPROVE_START_FLAG} without ${CONFIRM_FLAG} previews the command that carries both flags, and admits nothing`, () =>
+  withStateHome("claude-approve-start-preview-", async () => {
+    const { root, branch } = await pendingBatch()
+    const { approval, requests } = recordingApproval()
+    const result = await approve(root, `${branch} ${APPROVE_START_FLAG}`, approval)
+    expect(result).toMatchObject({
+      ok: true,
+      text: expect.stringContaining(
+        `Run /${APPROVE_COMMAND_NAME} ${branch} ${APPROVE_START_FLAG} ${CONFIRM_FLAG} to approve it.`,
+      ),
+    })
+    expect(requests).toEqual([])
+  }))
+
 test(`/${APPROVE_COMMAND_NAME} refuses a target that selects no batch before anything is admitted`, () =>
   withStateHome("claude-approve-unknown-", async () => {
     const { root } = await pendingBatch()
@@ -128,9 +182,15 @@ test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or every pendi
     `2 ${CONFIRM_FLAG}`,
   )
   expect(await confirmedArguments($, APPROVE_COMMAND_NAME, "2", false)).toBe("2")
+  // The start flag is kept for the command, and never named as part of the target.
+  answers.push(APPROVE_CONFIRM_LABEL)
+  expect(
+    await confirmedArguments($, APPROVE_COMMAND_NAME, `plans/widgets ${APPROVE_START_FLAG}`, true),
+  ).toBe(`plans/widgets ${APPROVE_START_FLAG} ${CONFIRM_FLAG}`)
   expect(questions).toEqual([
     "Approve plans/widgets and squash-merge it into the configured base branch?",
     "Approve every pending planning batch and squash-merge them into the configured base branch?",
+    "Approve plans/widgets and squash-merge it into the configured base branch?",
     "Approve plans/widgets and squash-merge it into the configured base branch?",
   ])
 })

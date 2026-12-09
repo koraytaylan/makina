@@ -39,7 +39,11 @@ import {
 } from "@makina/claude/test/parityFixtures.ts"
 import { startPlanAuthor } from "@makina/core/author.ts"
 import { taskWorktreePath } from "@makina/core/checkpoint.ts"
-import { IMPLEMENT_COMMAND_NAME, MODEL_COMMAND_NAME } from "@makina/core/commandText.ts"
+import {
+  IMPLEMENT_COMMAND_NAME,
+  MODEL_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
+} from "@makina/core/commandText.ts"
 import { readFactoryConfigText } from "@makina/core/config.ts"
 import { MODEL_ROLES, RETIRED_MODEL_ROLE } from "@makina/core/configModels.ts"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
@@ -144,10 +148,15 @@ function surfaceDifferences(): void {
   )
 }
 
+/** The direct commands that start a workflow, so need the main chat to report to; a retry reports in its reply and asks for a session only when it resumes a run. */
+const STARTING_COMMAND_NAMES = DIRECT_COMMAND_NAMES.filter(
+  (name) => name !== RETRY_TASK_COMMAND_NAME,
+)
+
 /** Commands: OpenCode registers the core commands; the second host runs plan, implement and repair itself. */
 function commandDifferences(): void {
   test(
-    "the core commands: OpenCode registers plan, approve, implement and repair",
+    "the core commands: OpenCode registers plan, approve, implement, repair, retry-task and watch",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
       const { host, commands } = makinaHost(opencode.api, opencode.root)
@@ -162,17 +171,19 @@ function commandDifferences(): void {
   )
 
   test(
-    "plan, implement and repair: the second host runs each itself, and without the main chat's session id refuses it",
+    "plan, implement, repair and watch: the second host runs each itself, and without the main chat's session id refuses it",
     async () => {
       const second = await hostFor(SECOND_HOST, true)
       const results = await Promise.all(
-        DIRECT_COMMAND_NAMES.map((name) => runHostCommand({ projectDir: second.root }, name, "1")),
+        STARTING_COMMAND_NAMES.map((name) =>
+          runHostCommand({ projectDir: second.root }, name, "1"),
+        ),
       )
       for (const [index, result] of results.entries()) {
         expect(result).toEqual({
           ok: false,
           reason: "command-failed",
-          message: `/${DIRECT_COMMAND_NAMES[index]} needs the main chat's session id, which Claude Code did not report; nothing was started`,
+          message: `/${STARTING_COMMAND_NAMES[index]} needs the main chat's session id, which Claude Code did not report; nothing was started`,
         })
       }
     },

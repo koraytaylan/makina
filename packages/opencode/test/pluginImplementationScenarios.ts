@@ -119,30 +119,41 @@ export async function runCommand(
 export const APPROVAL_SLUG = "result-copy"
 
 /**
- * Author one reviewed planning branch holding a copy of the fixture plan, as the
+ * Author one reviewed planning branch holding a copy of the fixture plan for each of `slugs`, as the
  * planning workflow leaves it once independent review marks its commit ready.
  */
-export async function reviewedPlanningBranch(): Promise<void> {
-  const record = await createPlanningBranch(root, APPROVAL_SLUG, "main", [
-    { slug: APPROVAL_SLUG, objective: "Copy the result module", dependsOn: [] },
-  ])
-  const [brief] = record.plans
-  const source = join(root, "docs/plans/0001-result")
-  const target = join(record.directory, "docs/plans", brief.slug)
-  await cp(source, target, { recursive: true })
-  const plan = join(target, "PLAN.md")
-  await writeFile(
-    plan,
-    (await readFile(plan, "utf8")).replace("status: todo\n", `status: todo\n${READY_PREFLIGHT}`),
+export async function reviewedPlanningBranch(
+  slugs: readonly string[] = [APPROVAL_SLUG],
+): Promise<void> {
+  const record = await createPlanningBranch(
+    root,
+    APPROVAL_SLUG,
+    "main",
+    slugs.map((slug) => ({ slug, objective: "Copy the result module", dependsOn: [] })),
   )
-  await writeFile(join(target, "ARCHITECTURE.md"), READY_ARCHITECTURE)
-  const task = join(target, "tasks/0101-result.md")
-  await writeFile(
-    task,
-    (await readFile(task, "utf8")).replace(
-      'workstream: "0001"',
-      `workstream: "${brief.slug.slice(0, PLAN_NUMBER_LENGTH)}"`,
-    ),
+  await Promise.all(
+    record.plans.map(async (brief) => {
+      const source = join(root, "docs/plans/0001-result")
+      const target = join(record.directory, "docs/plans", brief.slug)
+      await cp(source, target, { recursive: true })
+      const plan = join(target, "PLAN.md")
+      await writeFile(
+        plan,
+        (await readFile(plan, "utf8")).replace(
+          "status: todo\n",
+          `status: todo\n${READY_PREFLIGHT}`,
+        ),
+      )
+      await writeFile(join(target, "ARCHITECTURE.md"), READY_ARCHITECTURE)
+      const task = join(target, "tasks/0101-result.md")
+      await writeFile(
+        task,
+        (await readFile(task, "utf8")).replace(
+          'workstream: "0001"',
+          `workstream: "${brief.slug.slice(0, PLAN_NUMBER_LENGTH)}"`,
+        ),
+      )
+    }),
   )
   await gitOk(record.directory, ["add", "docs/plans"])
   await gitOk(record.directory, ["commit", "-qm", "docs(plans): author result copy"])

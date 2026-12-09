@@ -177,7 +177,7 @@ async function requestDashboardRun(
     }
     props.context.ui.toast.show({
       title: "Makina run requested",
-      message: `${choice8} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
+      message: `${choice8} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the session says when the run starts or why it did not, and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await reload()

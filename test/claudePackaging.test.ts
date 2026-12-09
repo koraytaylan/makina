@@ -90,7 +90,9 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/jsonSpans.ts",
   "packages/core/src/modelPicker.ts",
   "packages/core/src/noop.ts",
+  "packages/core/src/nowAction.ts",
   "packages/core/src/nowViewBounds.ts",
+  "packages/core/src/nowViewText.ts",
   "packages/core/src/patterns.ts",
   "packages/core/src/permissions.ts",
   "packages/core/src/planningQuestion.ts",
@@ -98,6 +100,7 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/runTaskView.ts",
   "packages/core/src/sequential.ts",
   "packages/core/src/taskLog.ts",
+  "packages/core/src/tokenUsage.ts",
   "packages/core/src/types.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")

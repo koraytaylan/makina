@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test"
 import { END_CUT_MARK } from "@makina/core/excerpt.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
-import { inputs, reading } from "@makina/core/test/nowViewFixture.ts"
+import { inputs, inReview, plan, reading, record, task } from "@makina/core/test/nowViewFixture.ts"
 import { CARD_START, sampleRow } from "@makina/core/test/workCardFixture.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
 import {
@@ -198,4 +198,51 @@ test("a refused, unreadable or malformed page is the failure's text and the view
     return Promise.resolve({ ok: true, text: encodePaneNowPage(cut) })
   }
   expect(typeof (await readNow(early, parts.head, NO_HELD_NOW))).toBe("string")
+})
+
+/** A view with what the wire gained: auto mode, the item, check and start actions, a request's address and the watch's list. */
+function completeView(auto: boolean): NowView {
+  return viewOf(
+    inputs({
+      auto,
+      plans: [
+        plan("0001-a", { staged: true, planningBranch: "plans/a", tasks: [task("t1")] }),
+        inReview("0003-c"),
+      ],
+      intake: [
+        record("200", { state: "blocked", cause: "no such file" }),
+        record("201", { state: "planning" }),
+      ],
+    }),
+  )
+}
+
+test("auto mode, the item, check and start actions, a request's address and the watch's list cross the wire whole", () => {
+  for (const auto of [true, false]) {
+    const view = completeView(auto)
+    expect(view.opens.length).toBeGreaterThan(0)
+    const { head, fragments } = paneNowParts(view, NO_QUEUE, () => undefined)
+    expect(head.auto).toBe(view.auto)
+    expect(head.opens).toEqual(view.opens)
+    expect(parsePaneNowHead(JSON.parse(encodePaneNowHead(head)))).toEqual(head)
+    expect(assemblePaneNow(head, fragments)?.view).toEqual(view)
+  }
+  expect(completeView(true).auto).toBe("Auto mode is on: it starts the next plan by itself.")
+  const written = JSON.stringify(completeView(false))
+  for (const word of [
+    '"kind":"item"',
+    '"kind":"check"',
+    '"start":true',
+    '"url":"https://forge.example/41"',
+    '"for-watch"',
+  ]) {
+    expect(written, word).toContain(word)
+  }
+})
+
+test("a head without its opens, or with a badly shaped auto line, is refused", () => {
+  const { head } = paneNowParts(completeView(true), NO_QUEUE, () => undefined)
+  const { opens: _opens, ...withoutOpens } = head
+  expect(parsePaneNowHead(JSON.parse(JSON.stringify(withoutOpens)))).toBeUndefined()
+  expect(parsePaneNowHead(JSON.parse(JSON.stringify({ ...head, auto: 7 })))).toBeUndefined()
 })

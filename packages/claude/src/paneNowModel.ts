@@ -9,7 +9,7 @@
  */
 
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
-import { MAX_NOW_FAILURES } from "../../core/src/nowViewBounds.ts"
+import { MAX_NOW_BLOCKS, MAX_NOW_FAILURES } from "../../core/src/nowViewBounds.ts"
 import type {
   NowAgent,
   NowBand,
@@ -77,6 +77,8 @@ interface PaneNowHead {
   readonly watch: NowWatch
   readonly idle?: NowIdle
   readonly failures: readonly string[]
+  readonly opens: readonly string[]
+  readonly auto?: string
   readonly queue: PaneQueueHead
   /** How many fragments the view travels as. */
   readonly total: number
@@ -110,11 +112,12 @@ const HEAD_KEYS = [
   "counts",
   "watch",
   "failures",
+  "opens",
   "queue",
   "total",
   "digest",
 ] as const
-const HEAD_OPTIONAL_KEYS = ["band", "idle"] as const
+const HEAD_OPTIONAL_KEYS = ["band", "idle", "auto"] as const
 const PAGE_KEYS = ["digest", "start", "fragments"] as const satisfies readonly (keyof PaneNowPage)[]
 
 const text = textOf(PANE_NOW_TEXT_CHARACTERS)
@@ -169,10 +172,11 @@ function parsePaneNowRequest(args: string): PaneNowRequest | undefined {
 
 /** Whether the optional parts of a head are each whole: a band, an idle view and a watch that parse. */
 function optionalPartsWhole(value: Record<string, unknown>): boolean {
-  const { band, idle } = value
+  const { band, idle, auto } = value
   return (
     (band === undefined || parseBand(band) !== undefined) &&
-    (idle === undefined || parseIdle(idle) !== undefined)
+    (idle === undefined || parseIdle(idle) !== undefined) &&
+    (auto === undefined || text(auto))
   )
 }
 
@@ -185,7 +189,7 @@ function parsePaneNowHead(value: unknown): PaneNowHead | undefined {
   if (!(hasOnlyKeys(value, known) && HEAD_KEYS.every((key) => key in value))) {
     return undefined
   }
-  const { state, moreBlocks, hint, counts, watch, failures, queue, total, digest } = value
+  const { state, moreBlocks, hint, counts, watch, failures, opens, queue, total, digest } = value
   const whole =
     isNowState(state) &&
     isCount(moreBlocks) &&
@@ -193,6 +197,7 @@ function parsePaneNowHead(value: unknown): PaneNowHead | undefined {
     parseShape(counts, COUNTS_SHAPE) !== undefined &&
     parseWatch(watch) !== undefined &&
     listOf(text, MAX_NOW_FAILURES)(failures) &&
+    listOf(text, MAX_NOW_BLOCKS)(opens) &&
     parseShape(queue, QUEUE_HEAD_SHAPE) !== undefined &&
     isCount(total) &&
     (total as number) <= MAX_PANE_NOW_FRAGMENTS &&

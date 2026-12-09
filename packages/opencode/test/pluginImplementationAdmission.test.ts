@@ -37,7 +37,7 @@ test("the admission notice names the host's own progress view and stop command",
   )
 })
 
-test("implementation command is recorded before returning and never waits for factory work", async () => {
+test("the implementation command starts the run with no model turn and returns before the run ends", async () => {
   await repository()
   const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
@@ -46,13 +46,20 @@ test("implementation command is recorded before returning and never waits for fa
     prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
     delivery: "queue",
   } as never)
-  expect(api.parentPrompts[0]).toStartWith(`/${IMPLEMENT_COMMAND_NAME} 1\n`)
-  expect(api.parentPrompts[0]).toContain('call makina_implement exactly once with {"plan":"1"}')
-  expect(api.parentPrompts[0]).toContain("do not acknowledge them individually")
-  expect(api.parentInputs[0]?.delivery).toBe("queue")
-  expect((await api.context({ [SESSION_ID_FIELD]: "parent" }))[0]).toMatchObject({ type: "user" })
-  expect(api.children).toEqual([])
-  expect(await Bun.file(join(root, ".makina/factory/0001-result/state.json")).exists()).toBe(false)
+  // The person is told what is starting, and no model turn was admitted for it.
+  expect(api.lastNotice()).toBe(
+    `Implementing ${RESULT_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
+  )
+  expect(api.parentPrompts).toEqual([])
+  expect(api.reports).toEqual([])
+  // The run is the host's: its report arrives when it settles, and the command did not wait for it.
+  expect(await api.waitForReportContaining("completed: plan 0001-result")).toContain(
+    "completed: plan 0001-result",
+  )
+  expect(api.children).toHaveLength(EXPECTED_ROLE_CHILDREN)
+  expect(api.notices.some((notice) => String(notice.description).includes("Makina factory"))).toBe(
+    false,
+  )
 })
 
 test(`${STOP_PLAN_COMMAND_TEXT.name} writes the kill-switch marker for the requested run`, async () => {
@@ -120,21 +127,14 @@ test(`${STOP_PLAN_COMMAND_TEXT.name} refuses when no run is active`, async () =>
   expect(await Bun.file(stopRequestPath(root, RESULT_SLUG)).exists()).toBe(false)
 })
 
-test("host-managed implementation tool keeps role packets out of the parent and returns a verified report", async () => {
+test("the implementation tool a model calls keeps role packets out of the parent and returns a verified report", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { command: implement, tool } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: "1" },
-    delivery: "queue",
-  } as never)
+  const { tool } = await command(api)
   const report = await executeFactory(tool)
   expect(api.children).toHaveLength(EXPECTED_ROLE_CHILDREN)
   expect(api.interrupted).toHaveLength(EXPECTED_ROLE_CHILDREN)
-  const commands = api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))
-  expect(commands).toHaveLength(1)
-  expect(commands[0]).toStartWith(`/${IMPLEMENT_COMMAND_NAME} 1\n`)
+  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toEqual([])
   expect(report).toContain("completed: plan 0001-result")
   expect(tool.options?.permission).toBe("makina_implement")
   expect(
@@ -169,19 +169,12 @@ test("host-managed implementation tool keeps role packets out of the parent and 
 test("visible progress during a running factory produces only its final main-chat reply, not deferred acknowledgements", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { command: implement, tool } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: "1" },
-    delivery: "steer",
-  } as never)
+  const { tool } = await command(api)
   const report = await executeFactory(tool)
   api.completeMainTurn(report)
   expect(report).toContain("completed: plan 0001-result")
   expect(api.parentReplies).toEqual([report])
-  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toHaveLength(
-    1,
-  )
+  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toEqual([])
   expect(
     api.notices.some((notice) => String(notice.description).includes("Final plan gates")),
   ).toBe(true)
@@ -196,17 +189,10 @@ test("visible progress during a running factory produces only its final main-cha
 test("a failed final report delivery does not change the verified outcome", async () => {
   await repository()
   const api = new CommandSessions(() => root)
-  const { command: implement, tool } = await command(api)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: "1" },
-    delivery: "steer",
-  } as never)
+  const { tool } = await command(api)
   api.failAdmission = true
   const report = await executeFactory(tool)
-  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toHaveLength(
-    1,
-  )
+  expect(api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))).toEqual([])
   expect(report).toContain("completed: plan 0001-result")
   expect(report).not.toContain("Makina factory failed")
   expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
@@ -218,12 +204,7 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   await repository()
   const api = new CommandSessions(() => root)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
-  const { command: implement, tool } = await command(api, false)
-  await implement.execute({
-    [SESSION_ID_FIELD]: "parent",
-    prompt: { text: "1" },
-    delivery: "queue",
-  } as never)
+  const { tool } = await command(api, false)
   const report = await executeFactory(tool)
   expect(api.children).toEqual([])
   expect(report).toStartWith(

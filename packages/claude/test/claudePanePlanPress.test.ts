@@ -3,16 +3,16 @@ import { beforeEach, expect, test } from "bun:test"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
-import { BRIDGE_COMMAND_CALL, BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts"
-import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import {
   CANCEL_LABEL,
   RESUME_CONFIRM_LABEL,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
-} from "../src/commandConfirm.ts"
+} from "@makina/core/nowAction.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { BRIDGE_COMMAND_CALL, BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { FACTS_REGISTRY_NAME } from "../src/modFacts.ts"
 import { refreshOpenPane } from "../src/modPane.ts"
 import type { ModHookContext } from "../src/modTypes.js"

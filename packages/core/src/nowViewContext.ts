@@ -17,6 +17,12 @@ interface NowContext {
   readonly owners: ReadonlyMap<string, NowIntake>
   /** The intake record that owns each planning branch, by its name. */
   readonly branches: ReadonlyMap<string, NowIntake>
+  /** The targets of the approvals being proven in the background. */
+  readonly approving: ReadonlySet<string>
+  /** Whether the watch is on and takes the item `key`: it is unscoped, or scoped to that item. */
+  readonly watchCovers: (key: string) => boolean
+  /** Whether `/makina-implement <item>` would not be refused for a reason the view can see ({@link itemCommandAllowed}). */
+  readonly itemCommandAllowed: boolean
 }
 
 /** Which group a block belongs to, in the order the view lists them. */
@@ -31,6 +37,19 @@ interface NowDraft {
   readonly group: NowGroup
   readonly at: number
   readonly slugs: readonly string[]
+}
+
+/**
+ * Whether `/makina-implement <item>` would not be refused for a reason the view can see, which
+ * mirrors `startItemIfNamed` (`itemImplement.ts`): it is refused while any mode of the repository is
+ * live, a watch or auto mode, and a mode whose lock cannot be judged is refused with that cause. A
+ * watch that only `resumes` (its record says it is on, no process runs it) registers no lock, so the
+ * command starts. A watch record that cannot be read is treated as a live one, since the command's
+ * own listing of the modes could not be told apart from it. Refusals of the tracker (an item no
+ * longer selected, or one already closed) are not seen here.
+ */
+function itemCommandAllowed(inputs: NowViewInputs): boolean {
+  return !inputs.auto && (inputs.watch.kind === "off" || inputs.watch.kind === "resumes")
 }
 
 /** The context of `inputs` at `now`. */
@@ -51,6 +70,7 @@ function nowContext(inputs: NowViewInputs, now: number): NowContext {
       branches.set(record.branch, record)
     }
   }
+  const { watch } = inputs
   return {
     inputs,
     now,
@@ -59,6 +79,9 @@ function nowContext(inputs: NowViewInputs, now: number): NowContext {
     readings,
     owners,
     branches,
+    approving: new Set(inputs.approving),
+    watchCovers: (key) => watch.kind === "on" && (watch.item === undefined || watch.item === key),
+    itemCommandAllowed: itemCommandAllowed(inputs),
   }
 }
 

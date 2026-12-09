@@ -15,6 +15,11 @@ function runStep(plan: DashboardPlan): NowStep {
   return "implement"
 }
 
+/** Whether the plan has a request: its delivery was recorded. */
+function hasRequest(plan: DashboardPlan): boolean {
+  return plan.checkpoint?.delivery !== undefined
+}
+
 /** The one stop button of a live run. */
 function stopActions(plan: DashboardPlan): NowAction[] {
   if (!canRequestStop(plan)) {
@@ -44,4 +49,4 @@ function draftOf(
   return { block: { id: plan.slug, ...block }, group, at, slugs: [plan.slug] }
 }
 
-export { draftOf, leftSections, runStep, stopActions }
+export { draftOf, hasRequest, leftSections, runStep, stopActions }

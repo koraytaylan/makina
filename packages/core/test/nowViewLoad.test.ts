@@ -1,7 +1,10 @@
 /** The loader of the Now view over a fixture repository: what it reads on its own, and what it says it could not. */
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { startApprovalControl } from "../src/approvalControl.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { startAutoModeControl } from "../src/modeControl.ts"
 import { loadNowView, loadNowViewInputs } from "../src/nowViewLoad.ts"
 import { saveWorkCard } from "../src/workCards.ts"
 import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
@@ -140,5 +143,50 @@ test("a host that supplies the stage records is asked for each run's plan in pla
     })
     expect(failing.failures.join(" ")).toContain("its run cannot be shown")
     expect(failing.failures.join(" ")).toContain("the board is gone")
+  })
+})
+
+test("auto mode and the approvals under way are read from the repository's live controls", async () => {
+  await withDashboardState(scratch, "controls", async ({ root }) => {
+    const none = await loadNowViewInputs(root, { now: NOW, work: undefined })
+    expect([none.auto, none.approving]).toEqual([false, []])
+    const { signal } = new AbortController()
+    const auto = await startAutoModeControl(root, signal)
+    const branches = await startApprovalControl(root, signal, "plans/a, plans/b")
+    const draft = await startApprovalControl(root, signal, "0007-old")
+    try {
+      const {
+        auto: live,
+        approving,
+        failures,
+      } = await loadNowViewInputs(root, {
+        now: NOW,
+        work: undefined,
+      })
+      expect(live).toBe(true)
+      expect([...approving].sort(compareCodeUnits)).toEqual([
+        "legacy/0007-old",
+        "plans/a",
+        "plans/b",
+      ])
+      expect(failures).toEqual([])
+    } finally {
+      await auto.dispose()
+      await branches.dispose()
+      await draft.dispose()
+    }
+  })
+})
+
+test("the source's approve setting reaches the view's settings", async () => {
+  await withDashboardState(scratch, "approves", async ({ root }) => {
+    await withFakeJira(jiraOptions("cloud"), async (jira) => {
+      const source = Object.entries({ ...JIRA_SOURCE, approve: "automatic" }).map(
+        ([key, value]) => `${key} = ${JSON.stringify(value)}`,
+      )
+      await writeSettings(root, ...jiraTable(jira), "", "[source]", ...source)
+      const inputs = await loadNowViewInputs(root, { now: NOW, work: undefined })
+      expect(inputs.settings.approves).toBe("automatic")
+    })
   })
 })

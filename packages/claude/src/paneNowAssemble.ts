@@ -236,6 +236,8 @@ function assemblePaneNow(
       ...(head.band !== undefined && { band: head.band }),
       watch: head.watch,
       failures: head.failures,
+      opens: head.opens,
+      ...(head.auto !== undefined && { auto: head.auto }),
     },
     queue: { ...head.queue, items: draft.items },
     agents,

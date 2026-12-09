@@ -4,6 +4,7 @@ import type { DashboardWork } from "./dashboardWork.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
 import type { FactoryActivity } from "./progress.ts"
 import type { StageRecord } from "./stageRecord.ts"
+import type { ApprovalMode } from "./types.ts"
 import type { WatchView } from "./watchView.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 
@@ -45,6 +46,8 @@ interface NowSettings {
   /** The work the settings select, in words (`sourceSelection`). */
   readonly selection: string
   readonly source?: IntakeSourceKind
+  /** The `[source]` table's `approve`; absent with no tracker. */
+  readonly approves?: ApprovalMode
 }
 
 /** Everything the view reads. */
@@ -54,6 +57,10 @@ interface NowViewInputs {
   readonly intake: readonly NowIntake[]
   readonly workCards: readonly StoredWorkCard[]
   readonly watch: WatchView
+  /** Whether auto mode is live in this checkout. */
+  readonly auto: boolean
+  /** The targets of the plan approvals being proven in the background right now: a planning branch, or a legacy draft as `legacy/<name>`. */
+  readonly approving: readonly string[]
   /** The tracker's work, absent when the settings name no tracker. */
   readonly work?: DashboardWork
   readonly settings: NowSettings

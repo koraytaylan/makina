@@ -136,6 +136,7 @@ test("awaiting approval: the plan's tasks, each with what it follows, and the ap
     primary: true,
     target: "plans/usage",
     plan: "0001-a",
+    start: true,
   })
   const rows = section(block, "plan")
   expect(rows?.kind === "rows" && rows.rows.map((row) => [row.tag, row.label, row.note])).toEqual([
@@ -183,7 +184,9 @@ test("three blocks that need you: two stay blocks, the third is a row of the lis
   expect(view.state).toBe("needs you")
   const also = section(view, "also-waiting")
   expect(also?.kind === "rows" && also.count).toBe(1)
-  expect(also?.kind === "rows" && also.rows[0]?.actions.map((action) => action.kind)).toEqual([])
+  expect(also?.kind === "rows" && also.rows[0]?.actions.map((action) => action.kind)).toEqual([
+    "item",
+  ])
   expect(view.blocks.every((block) => block.state === "needs you")).toBe(true)
 })
 
@@ -198,7 +201,7 @@ test("a blocked item names its cause", () => {
   )
   const block = only(view)
   expect(block.headline).toBe("Blocked")
-  expect(block.sentence).toBe("the item names a file that does not exist")
+  expect(block.sentence).toBe("Read it again as it is, or change it on the tracker first.")
   expect(block.rail.steps[block.rail.current]).toBe("read")
   expect(block.rail.tone).toBe("failed")
   expect(cardsOf(block, "needs-you")[0]?.cause).toBe("the item names a file that does not exist")

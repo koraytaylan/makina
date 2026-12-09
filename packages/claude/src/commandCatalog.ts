@@ -18,7 +18,8 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   RESET_SCOPE_TEXT,
-  RETRY_TASK_COMMAND_NAME,
+  RETRY_TASK_ARGUMENT_HINT,
+  RETRY_TASK_COMMAND_TEXT,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
@@ -29,6 +30,7 @@ import {
   WATCH_COMMAND_TEXT,
 } from "../../core/src/commandText.ts"
 import { INHERIT_MODEL } from "../../core/src/modelPicker.ts"
+import { APPROVE_START_FLAG } from "../../core/src/nowAction.ts"
 import { PANE_TITLE } from "./paneModel.ts"
 import { MODEL_EFFORT_SEPARATOR } from "./sessionModel.ts"
 
@@ -85,7 +87,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     ...APPROVE_COMMAND_TEXT,
-    argumentHint: `[<branch, number or ${LEGACY_APPROVAL_PREFIX}<number>>] [${CONFIRM_FLAG}]`,
+    argumentHint: `[<branch, number or ${LEGACY_APPROVAL_PREFIX}<number>>] [${APPROVE_START_FLAG}] [${CONFIRM_FLAG}]`,
   },
   {
     name: SUMMARY_COMMAND_NAME,
@@ -114,10 +116,8 @@ const CLAUDE_COMMAND_CATALOG = [
     opensPane: true,
   },
   {
-    name: RETRY_TASK_COMMAND_NAME,
-    description:
-      "Retry one failed task of a plan with a fresh budget: inside its run while the run is live, else by resuming the run, which retries every failed task.",
-    argumentHint: "<plan dir or number> <task id>",
+    ...RETRY_TASK_COMMAND_TEXT,
+    argumentHint: RETRY_TASK_ARGUMENT_HINT,
   },
   {
     ...WATCH_COMMAND_TEXT,

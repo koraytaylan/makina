@@ -10,14 +10,14 @@ import {
   IMPLEMENT_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
-  STOP_PLAN_COMMAND_TEXT,
+  RETRY_TASK_COMMAND_NAME,
   WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
-import { parsePlanNumber } from "@makina/core/planNumbers.ts"
 import { loadRunTarget } from "@makina/core/pluginAdmission.ts"
 import type { MakinaToolResult } from "@makina/core/pluginContract.ts"
+import { implementingLine } from "@makina/core/pluginImplementStart.ts"
 import { watchAction } from "@makina/core/watchCommand.ts"
 import { commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
@@ -29,6 +29,7 @@ const DIRECT_COMMAND_NAMES: ReadonlySet<string> = new Set([
   PLAN_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   WATCH_COMMAND_TEXT.name,
 ])
 
@@ -59,12 +60,6 @@ function startedLine(result: MakinaToolResult, line = result.content): string {
     return line
   }
   return result.content
-}
-
-/** The one line of an admitted implementation run: the plan, and the command that stops it at once. */
-function implementingLine(slug: string): string {
-  const stopTarget = parsePlanNumber(slug) ?? slug
-  return `Implementing ${slug}; /${STOP_PLAN_COMMAND_TEXT.name} ${stopTarget} stops it.`
 }
 
 /** Starts host-driven planning of the objective; its decisions are asked through the mod. */

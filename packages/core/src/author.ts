@@ -63,6 +63,8 @@ interface ApproveDeps {
   signal?: AbortSignal
   /** Told each proof step as it starts, so the approval shows what it is proving. */
   progress?: (message: string) => void
+  /** Told the slug the draft was published as, once it is committed. */
+  published?: (slugs: readonly string[]) => void
 }
 
 /**
@@ -92,7 +94,7 @@ async function preselectLegacyDraft(root: string, arg: string): Promise<string> 
  * reported otherwise.
  */
 async function approvePlan(deps: ApproveDeps): Promise<string> {
-  const { root, arg, log, signal, progress } = deps
+  const { root, arg, log, signal, progress, published } = deps
   signal?.throwIfAborted()
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
@@ -124,6 +126,7 @@ async function approvePlan(deps: ApproveDeps): Promise<string> {
   }
   signal?.throwIfAborted()
   const oid = await publishDraft(publication, proof)
+  published?.([publishAs])
   const leftover = await removeApprovedDraft(draftPath, log)
   log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 

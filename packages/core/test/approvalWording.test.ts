@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { APPROVE_COMMAND_TEXT } from "../src/approvalWording.ts"
+import { APPROVE_COMMAND_TEXT, approvalArguments } from "../src/approvalWording.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { planGuide } from "../src/planGuide.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
@@ -33,4 +33,34 @@ test("the approval's help says a stop cancels it only before anything more lands
   expect(APPROVE_COMMAND_TEXT.description).toEndWith(
     "The report arrives in this conversation when the approval settles; /makina-stop cancels it before anything more lands.",
   )
+})
+
+test("the approval's help says --start follows the target and starts the one plan it published", () => {
+  expect(APPROVE_COMMAND_TEXT.description).toContain(
+    "Starts no implementation unless --start follows the target, which starts the run of the one plan the approval published.",
+  )
+})
+
+test("a final --start is the approval's start flag, and the target is everything before it", () => {
+  expect(approvalArguments("plans/widgets --start")).toEqual({
+    target: "plans/widgets",
+    start: true,
+  })
+  expect(approvalArguments("  2   --start  ")).toEqual({ target: "2", start: true })
+  expect(approvalArguments("--start")).toEqual({ target: "", start: true })
+  expect(approvalArguments("legacy/9 --start")).toEqual({ target: "legacy/9", start: true })
+})
+
+test("--start is read only as the last whole word, and anything else stays the target", () => {
+  expect(approvalArguments("")).toEqual({ target: "", start: false })
+  expect(approvalArguments("plans/widgets")).toEqual({ target: "plans/widgets", start: false })
+  expect(approvalArguments("--start plans/widgets")).toEqual({
+    target: "--start plans/widgets",
+    start: false,
+  })
+  expect(approvalArguments("plans/x--start")).toEqual({ target: "plans/x--start", start: false })
+  expect(approvalArguments("plans/widgets --started")).toEqual({
+    target: "plans/widgets --started",
+    start: false,
+  })
 })

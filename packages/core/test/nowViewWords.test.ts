@@ -182,7 +182,7 @@ test("a planning batch no planning card covers is a quiet planning row", () => {
   const view = nowView(inputs({ plans }), NOW)
   const rows = section(view, "planning")
   expect(rows?.kind === "rows" && rows.rows.map((row) => [row.label, row.note])).toEqual([
-    ["Billing", "being written; nothing to approve yet"],
+    ["Billing", "written, not reviewed: it cannot be approved yet"],
   ])
   expect(rows?.kind === "rows" && rows.title).toBe("BEING PLANNED")
 })

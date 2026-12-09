@@ -3,17 +3,19 @@
  * stopped, what waits on others, what is blocked and what is next. Each row names its plan, and its
  * item when it has one, so a press runs on the right work.
  */
-import { offeredForImplementation, runRefusal } from "./dashboardRun.ts"
+import { offeredForImplementation, proposalRepairTarget, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { MAX_NEXT_ITEMS, NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { requestName } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import { progressOf } from "./nowViewRail.ts"
+import { requestActions, requestDetail, requestUrl } from "./nowViewRequest.ts"
 import { stoppedByPerson } from "./nowViewRun.ts"
 import { rowsSection } from "./nowViewSections.ts"
 import { planScope } from "./nowViewTasks.ts"
-import { ageText, dotted, itemLabel, oneLine } from "./nowViewText.ts"
+import { ageText, dotted, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowMark, NowRow, NowSection } from "./nowViewTypes.ts"
+import { forWatchRows, untakenRows } from "./nowViewWatch.ts"
 
 /** A plan as a row of a quiet list. */
 function planRow(
@@ -69,36 +71,30 @@ function waitingRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
           note: dotted([requestName(plan), age]),
         }),
         label: plan.slug,
-        detail: "awaits its merge",
+        detail: requestDetail(ctx, plan, owner),
         ...(owner !== undefined && { item: owner.key }),
+        ...requestUrl(plan),
+        actions: requestActions(ctx, plan),
       }
     })
 }
 
-/** The plans still being written that no planning card covers: one row for each branch. */
+/** The plans still being written that no planning card covers: one row for each plan, with the review that lets it be approved. */
 function planningRows(ctx: NowContext): NowRow[] {
   if (ctx.inputs.workCards.some((card) => card.kind === "planning" && !card.stale)) {
     return []
   }
-  const branches = new Map<string, DashboardPlan[]>()
-  for (const plan of ctx.inputs.plans.filter((entry) => entry.planningAuthoring === true)) {
-    const branch = plan.planningBranch ?? plan.slug
-    branches.set(branch, [...(branches.get(branch) ?? []), plan])
-  }
-  return [...branches].map(([branch, plans]) => {
-    let label = branch
-    const [only] = plans
-    if (plans.length === 1 && only !== undefined) {
-      label = only.title
-    }
-    return {
-      id: `planning:${branch}`,
-      mark: "running",
-      label: oneLine(label, NOW_TITLE_CHARACTERS),
-      note: "being written; nothing to approve yet",
-      actions: [],
-    }
-  })
+  return ctx.inputs.plans
+    .filter((plan) => plan.planningAuthoring === true)
+    .map((plan) => ({
+      id: `planning:${plan.planningBranch ?? plan.slug}/${plan.slug}`,
+      mark: "waiting",
+      label: oneLine(plan.title, NOW_TITLE_CHARACTERS),
+      note: "written, not reviewed: it cannot be approved yet",
+      actions: [
+        { kind: "repair", label: "review it", primary: false, target: proposalRepairTarget(plan) },
+      ],
+    }))
 }
 
 /** The plans not started that wait on other plans, each with what it waits for. */
@@ -120,26 +116,6 @@ function blockedRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
         ),
       }),
     )
-}
-
-/** The tracker's open items nobody took yet, each with what happens to it: the watch takes it, or a person starts the watch. */
-function untakenRows(ctx: NowContext): NowRow[] {
-  const { watch, work } = ctx.inputs
-  const items = (work?.items ?? []).filter((item) => item.state === "available")
-  return items.map((item) => {
-    let note = "start the watch to take it"
-    if (watch.kind === "on" && (watch.item === undefined || watch.item === item.key)) {
-      note = "taken at the next look"
-    }
-    return {
-      id: `work:${item.key}`,
-      mark: "pending",
-      label: oneLine(`${itemLabel(item.key)} ${item.title}`, NOW_TITLE_CHARACTERS),
-      note,
-      item: item.key,
-      actions: [],
-    }
-  })
 }
 
 /** What a person may start next: first the tracker's items nobody took, then approved plans not started; three in all, the rest counted. */
@@ -196,6 +172,7 @@ function quietSections(
     ...rowsSection("also-waiting", alsoWaitingRows(overflow)),
     ...rowsSection("parked", parkedRows(ctx, shown)),
     ...rowsSection("planning", planningRows(ctx)),
+    ...rowsSection("for-watch", forWatchRows(ctx)),
     ...nextSection(ctx, shown),
     ...rowsSection("waiting", waitingRows(ctx, shown)),
     ...rowsSection("blocked", blockedRows(ctx, shown)),

@@ -125,6 +125,7 @@ export {
   failedRunReport,
   isInvalidCheckpoint,
   isRetainableRefusal,
+  isUnloadStopCause,
   resumableCheckpoint,
   resumeFailureCause,
   retainRefusedMarker,

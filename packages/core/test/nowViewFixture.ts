@@ -58,6 +58,35 @@ function saved(slug: string, changes: Partial<Checkpoint> = {}): Checkpoint {
   return baseCheckpoint("/repo", { slug, startedAt: SAVED - MINUTE, updatedAt: SAVED, ...changes })
 }
 
+/** The request a delivered plan was opened as. */
+const DELIVERY: NonNullable<Checkpoint["delivery"]> = {
+  forge: "github",
+  number: 41,
+  url: "https://forge.example/41",
+  branch: "plan/0001-a",
+  head: "a".repeat(OID_LENGTH),
+  rounds: 0,
+}
+
+/** A plan of one landed task whose request waits for its review, with `changes` applied. */
+function inReview(slug: string, changes: Partial<DashboardPlan> = {}): DashboardPlan {
+  return plan(slug, {
+    execution: "in review",
+    checkpoint: saved(slug, { phase: "review", delivery: DELIVERY }),
+    tasks: [task("t1", { status: "done" })],
+    ...changes,
+  })
+}
+
+/** A plan that failed on its one task, waiting for a person. */
+function failedPlan(slug: string, changes: Partial<Checkpoint> = {}): DashboardPlan {
+  return plan(slug, {
+    execution: "failed",
+    checkpoint: saved(slug, { phase: "failed", failureReason: "task t1 failed", ...changes }),
+    tasks: [task("t1", { status: "failed" })],
+  })
+}
+
 /** A tracker record of the GitHub issue `key`, in `changes`' state. */
 function record(key: string, changes: Partial<NowIntake> = {}): NowIntake {
   return {
@@ -105,6 +134,8 @@ function inputs(changes: Partial<NowViewInputs> = {}): NowViewInputs {
     intake: [],
     workCards: [],
     watch: { kind: "off" },
+    auto: false,
+    approving: [],
     settings: { delivers: false, selection: "the approved plans" },
     failures: [],
     ...changes,
@@ -149,7 +180,10 @@ function labelsOf(from: NowBlock | NowView, id: NowSection["id"]): string[] {
 export {
   agent,
   cardsOf,
+  DELIVERY,
+  failedPlan,
   inputs,
+  inReview,
   labelsOf,
   MINUTE,
   NOW,

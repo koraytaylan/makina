@@ -96,6 +96,7 @@ export function idleNowHead(plans = 0): PaneNowHead {
     watch: { kind: "off", text: "" },
     idle: { headline: "Nothing is running.", lines: [] },
     failures: [],
+    opens: [],
     queue: { title: "", more: 0 },
     total: 0,
     digest: String(plans).padStart(PANE_DIGEST_CHARACTERS, "0"),

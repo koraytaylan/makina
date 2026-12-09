@@ -8,6 +8,7 @@
  * only local modules and no package, so the mod can load it inside Claude's loader.
  */
 
+import { approvalArguments } from "../../core/src/approvalWording.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -16,6 +17,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_SCOPE_TEXT,
 } from "../../core/src/commandText.ts"
+import { APPROVE_CONFIRM_LABEL, approveQuestion, CANCEL_LABEL } from "../../core/src/nowAction.ts"
 import { commandLabel, parseConfirmation } from "./commandCatalog.ts"
 import { toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
@@ -54,31 +56,15 @@ interface Confirmation {
   readonly targeted: boolean
 }
 
-/** The label of the dialog's other choice; it, a dismissal or any typed text runs nothing. */
-const CANCEL_LABEL = "Cancel"
-
 /**
  * The confirm labels. The host's ask answers with the pick or with typed text alike, so a label a
  * person might type would confirm by typing. Each label ends in a check mark, which the person does
  * not type and the host returns unchanged (it turns a no-break space into a plain space, so spacing
  * cannot mark a pick), so only the pick of its option confirms; a typed "Stop runs" or "Reset" runs
- * nothing.
+ * nothing. The labels of the Now view's actions are in `nowAction.ts`.
  */
 const STOP_CONFIRM_LABEL = "Stop runs \u2713"
 const RESET_CONFIRM_LABEL = "Reset models \u2713"
-const APPROVE_CONFIRM_LABEL = "Approve it \u2713"
-const START_CONFIRM_LABEL = "Start it \u2713"
-const RESUME_CONFIRM_LABEL = "Resume it \u2713"
-const STOP_PLAN_CONFIRM_LABEL = "Stop it \u2713"
-const RETRY_CONFIRM_LABEL = "Retry it \u2713"
-
-/** The approval's question for `target`, or for every pending batch when there is none. */
-function approveQuestion(target: string): string {
-  if (target) {
-    return `Approve ${target} and squash-merge it into the configured base branch?`
-  }
-  return "Approve every pending planning batch and squash-merge them into the configured base branch?"
-}
 
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([
@@ -101,7 +87,7 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirm
   [
     APPROVE_COMMAND_NAME,
     {
-      question: approveQuestion,
+      question: (rest) => approveQuestion(approvalArguments(rest).target),
       confirmLabel: APPROVE_CONFIRM_LABEL,
       targeted: true,
     },
@@ -146,17 +132,10 @@ function cancelledReply($: ModHookContext, name: string): string {
 }
 
 export {
-  APPROVE_CONFIRM_LABEL,
-  approveQuestion,
   askStep,
-  CANCEL_LABEL,
   cancelledReply,
   confirmedArguments,
   DIALOG_OPTION_LIMIT,
   RESET_CONFIRM_LABEL,
-  RESUME_CONFIRM_LABEL,
-  RETRY_CONFIRM_LABEL,
-  START_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,
-  STOP_PLAN_CONFIRM_LABEL,
 }

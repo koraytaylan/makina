@@ -1,7 +1,7 @@
 /** The quiet parts of the Now view: nothing running, the watch, the lists under the blocks, and the view as data. */
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
-import { emptyNowView } from "../src/nowViewTypes.ts"
+import { emptyNowView } from "../src/nowViewEmpty.ts"
 import { inputs, labelsOf, NOW, plan, record, section, task } from "./nowViewFixture.ts"
 
 const LOOK_IN_MS = 42_000

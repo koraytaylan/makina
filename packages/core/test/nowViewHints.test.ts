@@ -1,0 +1,80 @@
+/** The state word, the hint and auto mode's line of the Now view, told from what the view shows. */
+import { expect, test } from "bun:test"
+import { nowView } from "../src/nowView.ts"
+import type { WatchView } from "../src/watchView.ts"
+import {
+  failedPlan,
+  inputs,
+  inReview,
+  NOW,
+  plan,
+  record,
+  run,
+  stage,
+  task,
+} from "./nowViewFixture.ts"
+
+const AUTO_LINE = "Auto mode is on: it starts the next plan by itself."
+const WORKING = plan("0001-a", {
+  execution: "running",
+  tasks: [task("t1", { status: "in_progress" })],
+})
+const WORKING_RUN = run("0001-a", { t1: stage("developing") })
+const OWNED = [record("9", { plans: ["0003-c"] })]
+const WATCH_ON: WatchView = { kind: "on" }
+
+test("auto mode shows its line and its own state when nothing else is under way", () => {
+  const view = nowView(inputs({ auto: true }), NOW)
+  expect([view.state, view.auto, view.hint]).toEqual([
+    "auto",
+    AUTO_LINE,
+    "The next plan starts by itself.",
+  ])
+  expect(view.idle?.lines[0]).toBe(AUTO_LINE)
+  expect(view.idle?.lines).not.toContain("The watch is off.")
+  expect(nowView(inputs(), NOW).auto).toBeUndefined()
+})
+
+test("the state word ranks needs you, working, in review, watching, auto, idle", () => {
+  const stateOf = (changes: Parameters<typeof inputs>[0]) => nowView(inputs(changes), NOW).state
+  expect(stateOf({ plans: [WORKING, failedPlan("0002-b")], runs: [WORKING_RUN] })).toBe("needs you")
+  expect(stateOf({ plans: [WORKING], runs: [WORKING_RUN], auto: true })).toBe("working")
+  expect(stateOf({ plans: [inReview("0003-c")], intake: OWNED, auto: true })).toBe("in review")
+  expect(stateOf({ watch: WATCH_ON, auto: true })).toBe("watching")
+  expect(stateOf({ auto: true })).toBe("auto")
+  expect(stateOf({})).toBe("idle")
+})
+
+test("needs you: the hint says to choose an action when the first block offers one", () => {
+  expect(nowView(inputs({ plans: [failedPlan("0002-b")] }), NOW).hint).toBe(
+    "Choose an action to continue.",
+  )
+  const blocked = inputs({ intake: [record("200", { state: "blocked", cause: "x" })], auto: true })
+  expect(nowView(blocked, NOW).hint).toBe("Follow what the block says to continue.")
+})
+
+test("working: the hint says to press a task when a card names one, else that nothing needs you", () => {
+  expect(nowView(inputs({ plans: [WORKING], runs: [WORKING_RUN] }), NOW).hint).toBe(
+    "Press a task to open its log.",
+  )
+  const starting = plan("0001-a", { execution: "starting" })
+  expect(nowView(inputs({ plans: [starting] }), NOW).hint).toBe("Nothing needs you.")
+})
+
+test("in review: the hint depends on whether the watch looks", () => {
+  const plans = [inReview("0003-c")]
+  expect(nowView(inputs({ plans, intake: OWNED }), NOW).hint).toBe(
+    "After the request is merged, check it here or start the watch.",
+  )
+  expect(nowView(inputs({ plans, intake: OWNED, watch: WATCH_ON }), NOW).hint).toBe(
+    "Nothing needs you until the request is merged.",
+  )
+})
+
+test("idle: the hint depends on the watch", () => {
+  const hintOf = (watch: WatchView) => nowView(inputs({ watch }), NOW).hint
+  expect(hintOf({ kind: "resumes", since: NOW })).toBe("The watch resumes when the host starts.")
+  expect(hintOf({ kind: "unverified", cause: "x" })).toBe("Check the watch: /makina-watch status.")
+  expect(hintOf({ kind: "unreadable", cause: "x" })).toBe("Check the watch: /makina-watch status.")
+  expect(hintOf({ kind: "off" })).toBe("Start a plan, or turn on the watch.")
+})

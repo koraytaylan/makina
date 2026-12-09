@@ -26,6 +26,16 @@ const REPAIR_COMMAND_NAME = "makina-repair"
 /** `/makina-retry-task`, which retries one failed task of a plan's run with a fresh budget. */
 const RETRY_TASK_COMMAND_NAME = "makina-retry-task"
 
+/** The arguments of `/makina-retry-task`: the plan, then the task. */
+const RETRY_TASK_ARGUMENT_HINT = "<plan dir or number> <task id>"
+
+/** The name and help text of `/makina-retry-task`, the one definition the core and the Claude Code mod catalog share. */
+const RETRY_TASK_COMMAND_TEXT = {
+  name: RETRY_TASK_COMMAND_NAME,
+  description:
+    "Retry one failed task of a plan with a fresh budget: inside its run while the run is live, else by resuming the run, which retries every failed task.",
+} as const
+
 /** The product's name as a person reads it at the start of a line: the status, band and transcript prefixes. */
 const PRODUCT_NAME = "makina"
 
@@ -140,7 +150,9 @@ export {
   PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
   RESET_SCOPE_TEXT,
+  RETRY_TASK_ARGUMENT_HINT,
   RETRY_TASK_COMMAND_NAME,
+  RETRY_TASK_COMMAND_TEXT,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,

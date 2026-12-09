@@ -15,13 +15,13 @@ import { compareCodeUnits } from "@makina/core/compare.ts"
 import { loadFactoryConfig } from "@makina/core/config.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { repositoryRoot } from "@makina/core/gitRepository.ts"
+import { CANCEL_LABEL } from "@makina/core/nowAction.ts"
 import { repositoryIdentity } from "@makina/core/stateHome.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/commandCatalog.ts"
 import {
-  CANCEL_LABEL,
   confirmedArguments,
   RESET_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,

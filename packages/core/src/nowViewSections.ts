@@ -22,6 +22,7 @@ const SECTION_TITLES: Readonly<Record<NowSectionId, string>> = {
   "also-waiting": "ALSO WAITING FOR YOU",
   parked: "STOPPED BY YOU",
   blocked: "BLOCKED",
+  "for-watch": "WAITING FOR THE WATCH",
   next: "UP NEXT",
 }
 

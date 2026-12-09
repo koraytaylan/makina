@@ -4,13 +4,15 @@
  * Without --yes the run only names the batches it would land; with --yes it runs the core's own
  * approval command for this session, so the kill switch registration and the report are
  * the ones OpenCode runs: the command returns once the approval is admitted, and the report arrives
- * in this conversation when it settles.
+ * in this conversation when it settles. A final `--start`, in any order with --yes, is passed on to
+ * the core's command, which starts the run of the one plan the approval published.
  */
 
 import { basename } from "node:path"
 import {
   APPROVAL_LANDING,
   APPROVAL_STOP_TEXT,
+  approvalArguments,
   LEGACY_APPROVAL_PREFIX,
 } from "@makina/core/approvalWording.ts"
 import { preselectLegacyDraft } from "@makina/core/author.ts"
@@ -19,6 +21,7 @@ import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { printableText } from "@makina/core/excerpt.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { APPROVE_START_FLAG } from "@makina/core/nowAction.ts"
 import { selectApprovalBatches } from "@makina/core/planningApproval.ts"
 import { listPlanningRecords } from "@makina/core/planningRecords.ts"
 import { parseConfirmation } from "./commandCatalog.ts"
@@ -46,8 +49,12 @@ async function approvalLabel(root: string, target: string): Promise<string> {
 }
 
 /** The core command line of an approval of `target`, as OpenCode passes the typed command to it. */
-function approvalPrompt(target: string): string {
-  return `/${APPROVE_COMMAND_NAME} ${target}`.trimEnd()
+function approvalPrompt(target: string, start: boolean): string {
+  const words = [`/${APPROVE_COMMAND_NAME}`, target]
+  if (start) {
+    words.push(APPROVE_START_FLAG)
+  }
+  return words.filter((word) => word !== "").join(" ")
 }
 
 /**
@@ -56,10 +63,11 @@ function approvalPrompt(target: string): string {
  */
 async function runApprove(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
+  const { target, start } = approvalArguments(rest)
   const root = await checkoutRoot(context.projectDir)
-  const label = printableText(await approvalLabel(root, rest))
+  const label = printableText(await approvalLabel(root, target))
   if (!confirmed) {
-    return `Approving ${label} would squash-merge ${APPROVAL_LANDING}. Run ${approvalPrompt(rest)} ${CONFIRM_FLAG} to approve it.`
+    return `Approving ${label} would squash-merge ${APPROVAL_LANDING}. Run ${approvalPrompt(target, start)} ${CONFIRM_FLAG} to approve it.`
   }
   if (context.sessionId === undefined) {
     throw new Error(asRefusal(NO_REPORT_SESSION_TEXT))
@@ -70,9 +78,13 @@ async function runApprove(args: string, context: CommandContext): Promise<string
   }
   await command.execute({
     [SESSION_ID_FIELD]: context.sessionId,
-    prompt: { text: approvalPrompt(rest) },
+    prompt: { text: approvalPrompt(target, start) },
   })
-  return `Approval of ${label} submitted: ${APPROVAL_STOP_TEXT}, and the report arrives in this conversation when it settles.`
+  let startsRun = ""
+  if (start) {
+    startsRun = " When it published exactly one plan, that plan's run starts after the report."
+  }
+  return `Approval of ${label} submitted: ${APPROVAL_STOP_TEXT}, and the report arrives in this conversation when it settles.${startsRun}`
 }
 
 export { NO_REPORT_SESSION_TEXT, runApprove }

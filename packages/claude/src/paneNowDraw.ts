@@ -42,6 +42,7 @@ const STATE_STYLES: Readonly<Record<NowState, { readonly mark?: string; readonly
     repairing: { color: "claude" },
     working: { color: "suggestion" },
     watching: { mark: "○", color: SUBTLE_COLOR },
+    auto: { mark: "○", color: SUBTLE_COLOR },
     "in review": { mark: "◌", color: "autoAccept" },
     idle: { mark: "○", color: SUBTLE_COLOR },
   }

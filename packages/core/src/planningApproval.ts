@@ -23,6 +23,10 @@ interface ApprovalOptions {
   signal?: AbortSignal
   /** Conversation-visible milestones of each batch's checks and landing, in the order they happen. */
   progress?: (message: string) => void
+  /** Told the slugs of the plans a batch published, once it has landed and is recorded, never for a batch already approved. */
+  published?: (slugs: readonly string[]) => void
+  /** Told when a later batch's refusal or stop ended the run after an earlier batch landed. */
+  halted?: () => void
 }
 
 /**
@@ -82,6 +86,7 @@ async function approvePlanningBatches(
         throw error
       }
       const later = batches.length - index - 1
+      options.halted?.()
       reports.push(
         `Stopped at ${record.branch}: ${errorMessage(error)}; it and ${later} later batch(es) remain unapproved.`,
       )
@@ -119,6 +124,7 @@ async function approvePlanningBranch(
     record.approvedOid = landed
     await savePlanningRecord(record)
     log(`recorded interrupted approval of ${record.branch} as ${landed}`)
+    options.published?.(planSlugs(record))
     return alreadyApproved(record, landed)
   }
   options.progress?.(`Checking ${record.branch} before landing: its readiness, base and checkout.`)
@@ -137,7 +143,7 @@ async function approvePlanningBranch(
   log(`approval of ${record.branch} starts on ${base}`)
   options.progress?.(`Landing ${record.branch} on ${base}`)
   return await withApprovalCheckout(root, base, log, (directory) =>
-    landApproval({ root, record, readyOid, base, directory, log, signal }),
+    landApproval({ root, record, readyOid, base, directory, log, signal }, options),
   )
 }
 
@@ -160,7 +166,7 @@ interface ApprovalLanding {
  * @throws {Error} When the approval commit moved, or the base checkout could not be forwarded; then
  * nothing landed and nothing is recorded.
  */
-async function landApproval(landing: ApprovalLanding): Promise<string> {
+async function landApproval(landing: ApprovalLanding, options: ApprovalOptions): Promise<string> {
   const { root, record, base, directory, signal } = landing
   const oid = await commitApproval(landing)
   // A stop requested before the fast-forward keeps the base where it is.
@@ -174,6 +180,7 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
   }
   record.approvedOid = oid
   await savePlanningRecord(record)
+  options.published?.(planSlugs(record))
   return `Approved ${record.branch}: squash-merged ${record.plans.length} plan(s) into ${record.baseBranch} as ${oid}; planning branch retained; implementation not started.`
 }
 
@@ -224,6 +231,10 @@ async function commitApproval(landing: ApprovalLanding): Promise<string> {
     )
   }
   return oid
+}
+
+function planSlugs(record: PlanningRecord): string[] {
+  return record.plans.map((plan) => plan.slug)
 }
 
 function alreadyApproved(record: PlanningRecord, oid: string): string {

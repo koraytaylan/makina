@@ -13,7 +13,7 @@ import type { RunTaskTally } from "./runTaskView.ts"
 type NowTone = "work" | "wait" | "repair" | "failed"
 
 /** The header word of the whole view. */
-type NowState = "needs you" | "repairing" | "working" | "watching" | "in review" | "idle"
+type NowState = "needs you" | "repairing" | "working" | "watching" | "in review" | "auto" | "idle"
 
 /** The word of one block. */
 type NowBlockState = "needs you" | "repairing" | "working" | "in review"
@@ -71,22 +71,32 @@ interface NowSubject {
   readonly plan?: NowPlanRef
 }
 
-/** What an action asks the host to run; each is a command that already exists. */
-type NowActionKind = "approve" | "start" | "resume" | "stop" | "retry" | "log" | "plans"
+type NowCommandKind =
+  | "approve"
+  | "start"
+  | "resume"
+  | "stop"
+  | "retry"
+  | "item"
+  | "check"
+  | "repair"
 
-/**
- * One action, as data. `approve` runs `/makina-approve <target>`, `start` and `resume` run
- * `/makina-implement <plan>`, `stop` runs `/makina-stop-plan <plan>`, `retry` runs
- * `/makina-retry-task <plan> <task>`, `log` opens a task's log, and `plans` opens a plan.
- */
+/** What an action asks the host to do: run a command that already exists, or open a log or a plan. */
+type NowActionKind = NowCommandKind | "log" | "plans"
+
+/** One action, as data: `actionCommand` in `nowAction.ts` says the command it runs, or that it opens a view. */
 interface NowAction {
   readonly kind: NowActionKind
   readonly label: string
   readonly primary: boolean
   readonly plan?: string
   readonly task?: string
-  /** The argument of an approval: the planning branch, or a legacy draft's reference. */
+  /** The argument of an approval or a repair: the planning branch, a legacy draft's reference, or a proposal's reference. */
   readonly target?: string
+  /** The key of the tracker item an `item` action takes up. */
+  readonly item?: string
+  /** On an `approve` action only: the batch holds exactly one plan, so a host may offer to approve and start it in one step. */
+  readonly start?: true
 }
 
 /** Where an agent row stands. `next` is the faint row of the reviewer who comes after a correction, a repair or an answer. */
@@ -158,6 +168,7 @@ interface NowRow {
   readonly plan?: string
   readonly task?: string
   readonly item?: string
+  readonly url?: string
   readonly actions: readonly NowAction[]
 }
 
@@ -177,6 +188,7 @@ type NowSectionId =
   | "also-waiting"
   | "parked"
   | "blocked"
+  | "for-watch"
   | "next"
 
 /** A list under a heading with its count. `count` includes what `more` says was cut. */
@@ -262,7 +274,7 @@ interface NowView {
   readonly blocks: readonly NowBlock[]
   /** Blocks the view holds and does not list. */
   readonly moreBlocks: number
-  /** The quiet lists: also waiting for you, parked, waiting on others, blocked and next. */
+  /** The quiet lists: also waiting for you, parked, waiting on others, waiting for the watch, blocked and next. */
   readonly quiet: readonly NowSection[]
   /** Present exactly when there is no block. */
   readonly idle?: NowIdle
@@ -273,19 +285,10 @@ interface NowView {
   readonly watch: NowWatch
   /** What could not be read, one line each; the view shows what it could. */
   readonly failures: readonly string[]
-}
-
-/** The view a host shows before its first load. */
-const emptyNowView: NowView = {
-  state: "idle",
-  blocks: [],
-  moreBlocks: 0,
-  quiet: [],
-  idle: { headline: "Nothing is running.", lines: [] },
-  hint: "",
-  counts: { plans: 0 },
-  watch: { kind: "off", text: "" },
-  failures: [],
+  /** One line, present only while auto mode runs. */
+  readonly auto?: string
+  /** Why a host opens its sidebar: `<block id>|work` or `<block id>|needs`, once for each reason it has not seen. */
+  readonly opens: readonly string[]
 }
 
 export type {
@@ -315,4 +318,3 @@ export type {
   NowView,
   NowWatch,
 }
-export { emptyNowView }

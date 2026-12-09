@@ -1,8 +1,10 @@
 /** The plan approval command, which lands a reviewed plan as host-owned background work. */
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
 import {
+  APPROVAL_START_MANY_TEXT,
   APPROVAL_STOP_TEXT,
   APPROVE_COMMAND_TEXT,
+  approvalArguments,
   LEGACY_APPROVAL_PREFIX,
 } from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft } from "./author.ts"
@@ -12,12 +14,13 @@ import { ignoreRejection } from "./noop.ts"
 import { approveCommandPrefixPattern, commandArgument } from "./patterns.ts"
 import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
-import type { MakinaCommand, PluginWorkflows } from "./pluginContract.ts"
+import type { ImplementDependencies, MakinaCommand } from "./pluginContract.ts"
+import { startPlanRun } from "./pluginImplementStart.ts"
 import { notifier } from "./sessionActivity.ts"
 import { type CommandRequest, sessionCheckoutRoot } from "./sessions.ts"
 
-/** Host capabilities an approval binds to its background run. */
-type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
+/** Host capabilities an approval binds to its background run, and to the run it starts for `--start`. */
+type ApprovalDependencies = ImplementDependencies
 
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
   return {
@@ -36,33 +39,28 @@ function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCo
  * "started" notice, so a `/makina-stop` prompted by that notice always finds
  * the approval. A selection or registration refusal is reported directly,
  * without a "started" notice, and the started notice always precedes the outcome.
+ * With `--start` after the target, an approval that landed exactly one plan then starts its run as a
+ * typed `/makina-implement` does, after the outcome notice; one that landed several says how to
+ * start them, and one that failed, was stopped or halted starts nothing.
  */
 async function approvalCommand(
   dependencies: ApprovalDependencies,
   input: CommandRequest,
 ): Promise<void> {
   const { api, log, lifetime } = dependencies
-  const arg = commandArgument(input.prompt.text, approveCommandPrefixPattern)
+  const { target: arg, start } = approvalArguments(
+    commandArgument(input.prompt.text, approveCommandPrefixPattern),
+  )
   const notify = notifier(api, input.sessionID)
-  let approve: ApprovalRequest["approve"]
+  let selected: Awaited<ReturnType<typeof selectApproval>>
   let control: ApprovalControl
+  let root: string
+  const landed: Landed = { slugs: [], halted: false }
   try {
     lifetime.signal.throwIfAborted()
-    const root = await sessionCheckoutRoot(api, input.sessionID)
-    let label: string
-    // Read-only pre-selection; the approval re-selects these batches by branch under its control.
-    if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
-      const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
-      await preselectLegacyDraft(root, draft)
-      approve = (signal, progress) => approvePlan({ root, arg: draft, log, signal, progress })
-      label = draft
-    } else {
-      const batches = selectApprovalBatches(await listPlanningRecords(root), arg)
-      approve = (signal, progress) =>
-        approvePlanningBatches(root, batches, { log, progress, signal })
-      label = batches.map((record) => record.branch).join(", ")
-    }
-    control = await startApprovalControl(root, lifetime.signal, label, {
+    root = await sessionCheckoutRoot(api, input.sessionID)
+    selected = await selectApproval({ log, root, arg, landed })
+    control = await startApprovalControl(root, lifetime.signal, selected.label, {
       onCleanupFailure: (step, error) =>
         log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
     })
@@ -84,16 +82,59 @@ async function approvalCommand(
   ignoreRejection(
     lifetime.hold(
       settleApproval(dependencies, {
-        approve,
+        approve: selected.approve,
         [SESSION_ID_FIELD]: input.sessionID,
         started,
         control,
+        root,
+        start,
+        landed,
       }).catch((error: unknown) =>
         log(`plan approval report delivery failed: ${errorMessage(error)}`),
       ),
     ),
   )
   await started
+}
+
+/**
+ * Read-only pre-selection of what `arg` approves: the staged legacy draft behind the legacy prefix,
+ * else the planning batches it names. The approval re-selects these batches by branch under its
+ * control, and records each plan it publishes in `landed`.
+ */
+async function selectApproval(selection: {
+  log: ApprovalDependencies["log"]
+  root: string
+  arg: string
+  landed: Landed
+}): Promise<{ approve: ApprovalRequest["approve"]; label: string }> {
+  const { log, root, arg, landed } = selection
+  const published = (slugs: readonly string[]): void => {
+    landed.slugs.push(...slugs)
+  }
+  if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
+    const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
+    await preselectLegacyDraft(root, draft)
+    return {
+      approve: (signal, progress) =>
+        approvePlan({ root, arg: draft, log, signal, progress, published }),
+      label: draft,
+    }
+  }
+  const batches = selectApprovalBatches(await listPlanningRecords(root), arg)
+  return {
+    approve: (signal, progress) =>
+      approvePlanningBatches(root, batches, {
+        log,
+        progress,
+        signal,
+        published,
+        halted: () => {
+          landed.halted = true
+        },
+      }),
+    label: batches.map((record) => record.branch).join(", "),
+  }
 }
 
 /** One admitted approval: its selected target, report destination and kill-switch control. */
@@ -105,6 +146,17 @@ interface ApprovalRequest {
   started: Promise<void>
   /** Registered before the started notice; {@link settleApproval} owns and disposes it. */
   control: ApprovalControl
+  root: string
+  /** Whether the approval asked for the run of the one plan it published to start. */
+  start: boolean
+  /** What the approval published, filled in as it lands. */
+  landed: Landed
+}
+
+/** The plans an approval published, and whether a later batch's refusal or stop ended it early. */
+interface Landed {
+  readonly slugs: string[]
+  halted: boolean
 }
 
 /**
@@ -116,7 +168,7 @@ async function settleApproval(
   request: ApprovalRequest,
 ): Promise<void> {
   const { api, log } = dependencies
-  const { approve, sessionID, started, control } = request
+  const { approve, sessionID, started, control, root, start, landed } = request
   let shown: Promise<void> = started
   const progress = (message: string): void => {
     shown = shown
@@ -139,7 +191,16 @@ async function settleApproval(
   }
   log(`plan approval finished: ${report.split("\n")[0]}`)
   await shown
-  await notifier(api, sessionID).outcome(report)
+  const several = start && landed.slugs.length > 1
+  let outcome = report
+  if (several) {
+    outcome = `${report}\n${APPROVAL_START_MANY_TEXT}`
+  }
+  await notifier(api, sessionID).outcome(outcome)
+  const [only] = landed.slugs
+  if (start && only !== undefined && landed.slugs.length === 1 && !landed.halted) {
+    await startPlanRun(dependencies, { sessionId: sessionID, root, plan: only })
+  }
 }
 
 async function reportApprovalFailure(

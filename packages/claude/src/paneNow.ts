@@ -186,7 +186,7 @@ function queueOf(inputs: NowViewInputs): { head: PaneQueueHead; items: PaneQueue
 
 /** The head's body: everything of the view the fragments do not carry. */
 function headBody(view: NowView, queue: PaneQueueHead): HeadBody {
-  const { state, moreBlocks, hint, counts, band, watch, idle, failures } = view
+  const { state, moreBlocks, hint, counts, band, watch, idle, failures, opens, auto } = view
   return {
     state,
     moreBlocks,
@@ -195,7 +195,9 @@ function headBody(view: NowView, queue: PaneQueueHead): HeadBody {
     ...(band !== undefined && { band }),
     watch,
     ...(idle !== undefined && { idle }),
+    ...(auto !== undefined && { auto }),
     failures,
+    opens,
     queue,
   }
 }

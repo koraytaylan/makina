@@ -73,6 +73,8 @@ interface PaneNowSectionHead {
 }
 
 const text = textOf(PANE_NOW_TEXT_CHARACTERS)
+/** The one value of a flag that is present only when set. */
+const isTrue = (value: unknown) => value === true
 const words = (list: Readonly<Record<string, true>>) => wordOf(Object.keys(list))
 
 const ACTION_SHAPE: Shape<NowAction> = {
@@ -82,6 +84,8 @@ const ACTION_SHAPE: Shape<NowAction> = {
   plan: optional(text),
   task: optional(text),
   target: optional(text),
+  item: optional(text),
+  start: optional(isTrue),
 }
 const actions = listOf(recordOf(ACTION_SHAPE), MAX_PANE_NOW_ACTIONS)
 
@@ -136,6 +140,7 @@ const ROW_SHAPE: Shape<NowRow> = {
   plan: optional(text),
   task: optional(text),
   item: optional(text),
+  url: optional(text),
   actions: required(actions),
 }
 

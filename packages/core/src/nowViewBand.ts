@@ -1,4 +1,6 @@
 /** The small parts of the Now view around its blocks: the watch, the idle view, the hint, the band and the state word. */
+
+import { WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowDraft } from "./nowViewContext.ts"
 import { ageOfMs, dotted, itemLabel, lowerFirst, oneLine } from "./nowViewText.ts"
@@ -8,13 +10,13 @@ import type { WatchView } from "./watchView.ts"
 /** The invented sentences around the blocks. */
 const WATCH_OFF = "The watch is off."
 const WATCH_RESUMES = "The watch was on and resumes when the host starts."
-const HINTS: Readonly<Record<NowState, string>> = {
-  "needs you": "Choose an action to continue.",
+const AUTO_LINE = "Auto mode is on: it starts the next plan by itself."
+
+/** The hints that depend on the state alone. */
+const STATE_HINTS: Readonly<Record<"repairing" | "watching" | "auto", string>> = {
   repairing: "Nothing needs you; the run resumes when the repair passes.",
-  working: "Press a task to open its log.",
-  "in review": "Nothing needs you until the review comes back.",
   watching: "New work starts by itself.",
-  idle: "Start a plan, or turn on the watch.",
+  auto: "The next plan starts by itself.",
 }
 
 /** The watch as the view says it, with the selection the settings name. */
@@ -58,13 +60,16 @@ function watchOf(view: WatchView, selection: string, now: number): NowWatch {
   }
 }
 
-/** What the view says when nothing is running. */
-function idleOf(watch: NowWatch): NowIdle {
+/** What the view says when nothing is running: auto mode's line, else the watch's, then what the watch last did. */
+function idleOf(watch: NowWatch, auto: boolean): NowIdle {
   const lines: string[] = []
-  if (watch.kind === "off") {
-    lines.push(WATCH_OFF)
-  } else {
+  if (auto) {
+    lines.push(AUTO_LINE)
+  }
+  if (watch.kind !== "off") {
     lines.push(watch.text)
+  } else if (!auto) {
+    lines.push(WATCH_OFF)
   }
   if (watch.last !== undefined) {
     lines.push(watch.last)
@@ -72,8 +77,13 @@ function idleOf(watch: NowWatch): NowIdle {
   return { headline: "Nothing is running.", lines }
 }
 
-/** The header word: what a person most needs to know about the blocks held, else the watch. */
-function stateOf(blocks: readonly NowBlock[], overflowing: boolean, watch: NowWatch): NowState {
+/** The header word: what a person most needs to know about the blocks held, else the watch, else auto mode. */
+function stateOf(
+  blocks: readonly NowBlock[],
+  overflowing: boolean,
+  watch: NowWatch,
+  auto: boolean,
+): NowState {
   if (overflowing || blocks.some((block) => block.state === "needs you")) {
     return "needs you"
   }
@@ -85,12 +95,70 @@ function stateOf(blocks: readonly NowBlock[], overflowing: boolean, watch: NowWa
   if (watch.kind === "on") {
     return "watching"
   }
+  if (auto) {
+    return "auto"
+  }
   return "idle"
 }
 
-/** The one line under the view. */
-function hintOf(state: NowState): string {
-  return HINTS[state]
+/** Whether a block offers an action: its first card does, or a row of its lists does. */
+function offersAction(block: NowBlock): boolean {
+  return block.sections.some((section) => {
+    if (section.kind === "cards") {
+      return (section.cards[0]?.actions.length ?? 0) > 0
+    }
+    return section.rows.some((row) => row.actions.length > 0)
+  })
+}
+
+/** Whether a block has a card that names a task, which a press opens the log of. */
+function namesTask(block: NowBlock): boolean {
+  return block.sections.some(
+    (section) => section.kind === "cards" && section.cards.some((card) => card.task !== undefined),
+  )
+}
+
+/** The hint of the idle view, by what the watch is. */
+function idleHint(watch: NowWatch): string {
+  if (watch.kind === "resumes") {
+    return "The watch resumes when the host starts."
+  }
+  if (watch.kind === "unverified" || watch.kind === "unreadable") {
+    return `Check the watch: /${WATCH_COMMAND_TEXT.name} ${WATCH_STATUS_ARGUMENT}.`
+  }
+  return "Start a plan, or turn on the watch."
+}
+
+/** The hint under a view held in review, by whether the watch looks at the request. */
+function reviewHint(watch: NowWatch): string {
+  if (watch.kind === "on") {
+    return "Nothing needs you until the request is merged."
+  }
+  return "After the request is merged, check it here or start the watch."
+}
+
+/** The one line under the view, told from what the view shows and not from its state word alone. */
+function hintOf(state: NowState, blocks: readonly NowBlock[], watch: NowWatch): string {
+  switch (state) {
+    case "needs you": {
+      const first = blocks.find((block) => block.state === "needs you")
+      if (first !== undefined && offersAction(first)) {
+        return "Choose an action to continue."
+      }
+      return "Follow what the block says to continue."
+    }
+    case "working":
+      if (blocks.some(namesTask)) {
+        return "Press a task to open its log."
+      }
+      return "Nothing needs you."
+    case "in review":
+      return reviewHint(watch)
+    case "idle":
+      return idleHint(watch)
+    default:
+      return STATE_HINTS[state]
+  }
 }
 
 /** The subject as the band says it: the item's label, then its title. */
@@ -130,4 +198,4 @@ function bandOf(first: NowDraft | undefined): NowBand | undefined {
   }
 }
 
-export { bandOf, hintOf, idleOf, stateOf, watchOf }
+export { AUTO_LINE, bandOf, hintOf, idleOf, stateOf, watchOf }

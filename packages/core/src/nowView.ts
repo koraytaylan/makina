@@ -5,7 +5,7 @@
  * person first, and bounds everything it holds.
  */
 
-import { bandOf, hintOf, idleOf, stateOf, watchOf } from "./nowViewBand.ts"
+import { AUTO_LINE, bandOf, hintOf, idleOf, stateOf, watchOf } from "./nowViewBand.ts"
 import {
   MAX_NEEDS_BLOCKS,
   MAX_NOW_BLOCKS,
@@ -15,6 +15,7 @@ import {
 import { type NowContext, type NowDraft, type NowGroup, nowContext } from "./nowViewContext.ts"
 import type { NowViewInputs } from "./nowViewInputs.ts"
 import { itemDrafts } from "./nowViewItem.ts"
+import { openReasons } from "./nowViewOpen.ts"
 import { quietSections } from "./nowViewQuiet.ts"
 import { runDraft } from "./nowViewRun.ts"
 import { oneLine } from "./nowViewText.ts"
@@ -83,20 +84,17 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
   const kept = drafts.filter((draft) => !demoted.has(draft))
   const shown = kept.slice(0, MAX_NOW_BLOCKS)
   const watch = watchOf(inputs.watch, inputs.settings.selection, now)
-  const state = stateOf(
-    shown.map((draft) => draft.block),
-    demoted.size > 0,
-    watch,
-  )
+  const blocks = shown.map((draft) => draft.block)
+  const state = stateOf(blocks, demoted.size > 0, watch, inputs.auto)
   const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
   const items = inputs.work?.items.length
   return {
     state,
-    blocks: shown.map((draft) => draft.block),
+    blocks,
     moreBlocks: kept.length - shown.length,
     quiet: quietSections(ctx, slugs, [...demoted]),
-    ...(shown.length === 0 && { idle: idleOf(watch) }),
-    hint: hintOf(state),
+    ...(shown.length === 0 && { idle: idleOf(watch, inputs.auto) }),
+    hint: hintOf(state, blocks, watch),
     counts: {
       plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,
       ...(items !== undefined && { items }),
@@ -104,6 +102,8 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
     ...(bandOf(shown[0]) !== undefined && { band: bandOf(shown[0]) }),
     watch,
     failures: failureLines(ctx),
+    ...(inputs.auto && { auto: AUTO_LINE }),
+    opens: openReasons(blocks),
   }
 }
 

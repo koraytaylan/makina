@@ -17,18 +17,17 @@ import {
 } from "../../core/src/commandText.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
-import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import {
   APPROVE_CONFIRM_LABEL,
   approveQuestion,
-  askStep,
   CANCEL_LABEL,
-  cancelledReply,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
-} from "./commandConfirm.ts"
+} from "../../core/src/nowAction.ts"
+import type { NowAction } from "../../core/src/nowViewTypes.ts"
+import { askStep, cancelledReply } from "./commandConfirm.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openTaskDetailPress, selectTabPress } from "./modPane.ts"
 import { refreshDashboardPane } from "./modPaneRead.ts"

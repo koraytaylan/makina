@@ -4,15 +4,20 @@
  */
 import { isPersonStopReason } from "./checkpointStop.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
-import { NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
+import { NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { integrationCard, liveCard, repairCard, taskCard } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
 import { planSubject, progressOf, railKindOf, railOf } from "./nowViewRail.ts"
 import { needsDraft, reviewDraft } from "./nowViewRunEnd.ts"
-import { draftOf, leftSections, runStep, stopActions } from "./nowViewRunParts.ts"
+import { draftOf, hasRequest, leftSections, runStep, stopActions } from "./nowViewRunParts.ts"
 import { cardsSection, rowsSection } from "./nowViewSections.ts"
-import { causeSentence, gatesSentence, implementingSentence } from "./nowViewSentences.ts"
+import {
+  causeSentence,
+  gatesSentence,
+  implementingSentence,
+  STOPPING_SENTENCE,
+} from "./nowViewSentences.ts"
 import {
   afterRepairRows,
   doneRows,
@@ -24,14 +29,32 @@ import {
 } from "./nowViewTasks.ts"
 import { clockOfMs, clockText, oneLine } from "./nowViewText.ts"
 import type { NowStep, NowTone } from "./nowViewTypes.ts"
+import { REPAIR_WAIT_STAGE } from "./repairCard.ts"
 import { runPhase } from "./runPhase.ts"
-import { INTEGRATION_CARD } from "./taskStages.ts"
+import type { StageCard } from "./stageRecord.ts"
+import { INTEGRATION_CARD, REPAIR_CARD } from "./taskStages.ts"
 
 /** The invented sentences of a run's block. */
 const STARTING_SENTENCE = "Checking the repository before the first task."
-const STOPPING_SENTENCE = "Interrupting the work and saving the run."
 const GATES_SENTENCE = "Checking the combined work before it lands."
 const REPAIR_SENTENCE = "The run resumes by itself once the repair passes."
+const REPAIR_WAIT_SENTENCE = "The next repair attempt starts by itself."
+const OWN_REPAIR_SENTENCE =
+  "A repair you started is under way; its outcome arrives in the conversation."
+
+/**
+ * What a starting run is doing, in the words of its host phase: the position of its readiness proof
+ * while one runs, else the step it is on before its first task.
+ */
+function startingSentence(ctx: NowContext, plan: DashboardPlan): string {
+  const activity = ctx.runs.get(plan.slug)?.activity
+  const phase = runPhase(plan, activity, ctx.now)
+  let sentence = phase?.detail[0]
+  if (activity?.stage === "preflight") {
+    sentence = phase?.headline
+  }
+  return oneLine(sentence ?? STARTING_SENTENCE, NOW_TITLE_CHARACTERS)
+}
 
 /** The sentence under a working run's rail. */
 function workingSentence(ctx: NowContext, scope: TaskScope, step: NowStep): string {
@@ -40,7 +63,7 @@ function workingSentence(ctx: NowContext, scope: TaskScope, step: NowStep): stri
     return STOPPING_SENTENCE
   }
   if (plan.execution === "starting") {
-    return STARTING_SENTENCE
+    return startingSentence(ctx, plan)
   }
   if (step === "gates") {
     const phase = runPhase(plan, ctx.runs.get(plan.slug)?.activity, ctx.now)
@@ -91,7 +114,7 @@ function workingDraft(
   return draftOf(plan, "working", {
     state: "working",
     subject: planSubject(plan, owner),
-    rail: railOf(ctx, railKindOf(owner), step, tone),
+    rail: railOf(ctx, railKindOf(owner, hasRequest(plan)), step, tone),
     headline,
     sentence: workingSentence(ctx, scope, step),
     ...(plan.elapsedMs !== undefined && { clock: clockOfMs(plan.elapsedMs) }),
@@ -107,18 +130,42 @@ function workingDraft(
   })
 }
 
+/** The words of a repair block: the host's own repair works, or waits for its next attempt. */
+function repairWords(
+  plan: DashboardPlan,
+  waiting: StageCard | undefined,
+): { headline: string; sentence: string; tone: NowTone } {
+  if (waiting === undefined) {
+    return {
+      headline: "Repairing by itself",
+      sentence: causeSentence(plan.checkpoint?.failureReason, REPAIR_SENTENCE),
+      tone: "repair",
+    }
+  }
+  return {
+    headline: "Waiting to repair again",
+    sentence: oneLine(waiting.note ?? REPAIR_WAIT_SENTENCE, NOW_NOTE_CHARACTERS),
+    tone: "wait",
+  }
+}
+
 /** A block of a run the host repairs by itself. */
 function repairDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | undefined): NowDraft {
   const scope = planScope(plan, owner)
   const step = runStep(plan)
   const since = plan.checkpoint?.updatedAt
-  const sentence = causeSentence(plan.checkpoint?.failureReason, REPAIR_SENTENCE)
+  const card = liveCard(ctx, plan.slug, REPAIR_CARD)
+  let waiting: StageCard | undefined
+  if (card?.stage === REPAIR_WAIT_STAGE) {
+    waiting = card
+  }
+  const words = repairWords(plan, waiting)
   return draftOf(plan, "repairing", {
     state: "repairing",
     subject: planSubject(plan, owner),
-    rail: railOf(ctx, railKindOf(owner), step, "repair"),
-    headline: "Repairing by itself",
-    sentence,
+    rail: railOf(ctx, railKindOf(owner, hasRequest(plan)), step, words.tone),
+    headline: words.headline,
+    sentence: words.sentence,
     ...(since !== undefined && { clock: clockText(ctx.now, since) }),
     progress: progressOf(scope),
     sections: [
@@ -131,9 +178,45 @@ function repairDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | un
   })
 }
 
+/** A block of a repair a person started on a run that rests: no resume or retry while it is under way. */
+function ownRepairDraft(
+  ctx: NowContext,
+  plan: DashboardPlan,
+  owner: NowIntake | undefined,
+): NowDraft {
+  const scope = planScope(plan, owner)
+  const step = runStep(plan)
+  return draftOf(plan, "repairing", {
+    state: "repairing",
+    subject: planSubject(plan, owner),
+    rail: railOf(ctx, railKindOf(owner, hasRequest(plan)), step, "repair"),
+    headline: "Repairing",
+    sentence: OWN_REPAIR_SENTENCE,
+    progress: progressOf(scope),
+    sections: [
+      ...cardsSection("working", [repairCard(plan, ctx, owner?.key)]),
+      ...rowsSection("done", doneRows(scope, { past: step === "gates", gatesPassed: false })),
+      ...leftSections(ctx, owner),
+    ],
+    actions: [],
+  })
+}
+
 /** Whether the plan's task cards have a live integration card the view can show. */
 function hasLiveIntegration(ctx: NowContext, plan: DashboardPlan): boolean {
   return liveCard(ctx, plan.slug, INTEGRATION_CARD) !== undefined
+}
+
+/** The states of a run that rests and a person may repair. */
+const restingExecutions: ReadonlySet<DashboardPlan["execution"]> = new Set([
+  "failed",
+  "stopped",
+  "interrupted",
+])
+
+/** Whether the plan's stage record holds a repair card that has not ended. */
+function hasLiveRepair(ctx: NowContext, plan: DashboardPlan): boolean {
+  return liveCard(ctx, plan.slug, REPAIR_CARD) !== undefined
 }
 
 /** Whether a run a person stopped: its marker's reason names a route of a person. */
@@ -145,12 +228,14 @@ function stoppedByPerson(plan: DashboardPlan): boolean {
 /** The block a plan's run makes, or none when it is quiet: parked, in review without a request under way, landed or not started. */
 function runDraft(ctx: NowContext, plan: DashboardPlan): NowDraft | undefined {
   const owner = ctx.owners.get(plan.slug)
-  const delivered = plan.checkpoint?.delivery !== undefined
+  if (restingExecutions.has(plan.execution) && hasLiveRepair(ctx, plan)) {
+    return ownRepairDraft(ctx, plan, owner)
+  }
   switch (plan.execution) {
     case "running":
     case "starting":
     case "stop requested":
-      if (delivered) {
+      if (hasRequest(plan)) {
         return reviewDraft(ctx, plan, owner)
       }
       return workingDraft(ctx, plan, owner)

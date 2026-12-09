@@ -247,10 +247,21 @@ test(
     const [first, second] = selectApprovalBatches(await listPlanningRecords(root), "")
     expect(first.branch).toBe("plans/math-tools")
     expect(second.branch).toBe("plans/math-tools-2")
-    const stopped = await approvePlanningBatches(root, [
-      first,
-      { ...second, branch: "plans/missing" },
-    ])
+    const published: string[] = []
+    let halted = false
+    const stopped = await approvePlanningBatches(
+      root,
+      [first, { ...second, branch: "plans/missing" }],
+      {
+        published: (slugs) => published.push(...slugs),
+        halted: () => {
+          halted = true
+        },
+      },
+    )
+    // Only the batch that landed publishes plans, and the run says a later batch ended it.
+    expect(published).toEqual(["0001-math-core"])
+    expect(halted).toBe(true)
     expect(stopped).toContain("Approved plans/math-tools: squash-merged 1 plan(s)")
     expect(stopped).toContain(
       "Stopped at plans/missing: no planning batch matches 'plans/missing';",

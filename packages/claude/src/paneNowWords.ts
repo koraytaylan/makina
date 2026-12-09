@@ -34,6 +34,7 @@ const STATES: Readonly<Record<NowState, true>> = {
   working: true,
   watching: true,
   "in review": true,
+  auto: true,
   idle: true,
 }
 const STEPS: Readonly<Record<NowStep, true>> = {
@@ -54,6 +55,9 @@ const ACTION_KINDS: Readonly<Record<NowActionKind, true>> = {
   retry: true,
   log: true,
   plans: true,
+  item: true,
+  check: true,
+  repair: true,
 }
 const AGENT_STATES: Readonly<Record<NowAgentState, true>> = {
   queued: true,
@@ -87,6 +91,7 @@ const SECTION_IDS: Readonly<Record<NowSectionId, true>> = {
   "also-waiting": true,
   parked: true,
   blocked: true,
+  "for-watch": true,
   next: true,
 }
 const WATCH_KINDS: Readonly<Record<NowWatch["kind"], true>> = {

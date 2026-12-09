@@ -141,7 +141,12 @@ function isStopRequestReason(reason: string): boolean {
  * automatic repair, whose own limit is the host's stop and leaves the run for a person to resume.
  */
 function isPersonStopReason(reason: string): boolean {
-  return isStopRequestReason(reason) && reason !== stopReasonFor("automatic-repair")
+  return isStopRequestReason(reason) && !isAutomaticRepairStopReason(reason)
+}
+
+/** Whether an abort reason is the stop the automatic repair writes once its own limit is spent. */
+function isAutomaticRepairStopReason(reason: string): boolean {
+  return reason === stopReasonFor("automatic-repair")
 }
 
 /** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
@@ -176,6 +181,7 @@ function markerSource(text: string): StopSource | undefined {
 
 export type { StopSource }
 export {
+  isAutomaticRepairStopReason,
   isPersonStopReason,
   isStopRequestReason,
   liftAutomaticRepairStop,

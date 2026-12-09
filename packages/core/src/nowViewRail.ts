@@ -1,6 +1,6 @@
 /** The pieces every block of the Now view is made of: its rail, its subject, its progress and its actions. */
 import { countOf } from "./countText.ts"
-import { NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
+import { MAX_NOW_URL_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
 import type { TaskScope } from "./nowViewTasks.ts"
@@ -20,14 +20,11 @@ import {
   runTaskTallyCount,
 } from "./runTaskView.ts"
 
-/** The longest address a view keeps whole; a longer one is not shown, since a cut one opens another page. */
-const MAX_URL_CHARACTERS = 300
-
 /** The item a tracker record names, for a card or a block that belongs to it. */
 function itemRef(record: NowIntake): NowItemRef {
   const { url: address } = record
   let url = ""
-  if (address.length <= MAX_URL_CHARACTERS) {
+  if (address.length <= MAX_NOW_URL_CHARACTERS) {
     url = address
   }
   return {
@@ -40,41 +37,61 @@ function itemRef(record: NowIntake): NowItemRef {
   }
 }
 
-/** Which rail a piece of work walks: a tracker item's, a plan's own run, or a planning and its proposal. */
-type RailKind = "item" | "run" | "proposal"
+/**
+ * Which rail a piece of work walks: a tracker item's, a plan's own run, or a planning and its proposal;
+ * the first two as `delivered` when the plan already has a request, which keeps the `in review` step
+ * whatever the settings say now.
+ */
+type RailKind = "item" | "run" | "proposal" | "delivered item" | "delivered run"
 
-/** The rail of work that has an owning item, or of a plan's own run when `owner` is absent. */
-function railKindOf(owner: NowIntake | undefined): RailKind {
+/** The rails that start with the reading of an item. */
+const ITEM_RAILS: ReadonlySet<RailKind> = new Set(["item", "delivered item"])
+/** The rails of a plan that has a request. */
+const DELIVERED_RAILS: ReadonlySet<RailKind> = new Set(["delivered item", "delivered run"])
+
+/** The rail of work that has an owning item, or of a plan's own run when `owner` is absent; `delivered` when it has a request. */
+function railKindOf(owner: NowIntake | undefined, delivered = false): RailKind {
+  if (owner === undefined && delivered) {
+    return "delivered run"
+  }
   if (owner === undefined) {
     return "run"
+  }
+  if (delivered) {
+    return "delivered item"
   }
   return "item"
 }
 
+/** The step a rail ends on: an item's closes, a plan's lands. */
+function endStep(kind: RailKind): NowStep {
+  if (ITEM_RAILS.has(kind)) {
+    return "closed"
+  }
+  return "landed"
+}
+
 /**
  * The steps of a piece of work and the current one. An item's work reads first and ends closed; a
- * plan's own run ends landed; a proposal plans, then waits for approval. A request is made only when
- * the settings deliver one.
+ * plan's own run ends landed; a proposal plans, then waits for approval. A request is made when the
+ * settings deliver one, and a plan that already has one keeps the step either way.
  */
 function railOf(ctx: NowContext, kind: RailKind, current: NowStep, tone: NowTone): NowRail {
   const steps: NowStep[] = []
   if (kind === "proposal") {
     steps.push("plan", "approve")
   } else {
-    if (kind === "item") {
+    if (ITEM_RAILS.has(kind)) {
       steps.push("read", "approve")
     }
     steps.push("implement", "gates")
-    if (ctx.inputs.settings.delivers) {
+    if (ctx.inputs.settings.delivers || DELIVERED_RAILS.has(kind)) {
       steps.push("in review")
     }
-    steps.push(RAIL_END[kind])
+    steps.push(endStep(kind))
   }
   return { steps, current: Math.max(0, steps.indexOf(current)), tone }
 }
-
-/** The last step of each rail that has one. */
-const RAIL_END: Readonly<Record<"item" | "run", NowStep>> = { item: "closed", run: "landed" }
 
 /** The subject of a block about `plan`: its tracker item when it has one, else the plan itself. The aside is the plan's slug. */
 function planSubject(

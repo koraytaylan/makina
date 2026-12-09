@@ -58,7 +58,7 @@ test("a failed run keeps its step, tones failed and offers resume, retry, log an
   expect(block.headline).toBe("Failed")
   expect(block.rail.tone).toBe("failed")
   expect(block.rail.steps[block.rail.current]).toBe("implement")
-  expect(block.sentence).toBe("task t4 failed its review")
+  expect(block.sentence).toBe("Resume it, or retry the failed task.")
   const [card] = cardsOf(block, "needs-you")
   expect(card?.tone).toBe("failed")
   expect(card?.cause).toBe("task t4 failed its review")
@@ -141,7 +141,14 @@ test("in review without a round waits quietly in the list of what waits on other
   const rows = section(waiting, "waiting")
   expect(
     rows?.kind === "rows" && rows.rows.map((row) => [row.label, row.note, row.detail, row.mark]),
-  ).toEqual([["0001-a", "request #41 · 10m", "awaits its merge", "waiting"]])
+  ).toEqual([
+    [
+      "0001-a",
+      "request #41 · 10m",
+      "once it is merged into main, check it here: nothing looks while the watch is off",
+      "waiting",
+    ],
+  ])
 })
 
 test("in review with an item: the block holds the request's waiting row and the item's rail", () => {
@@ -172,7 +179,7 @@ test("in review with an item: the block holds the request's waiting row and the 
     [
       "Request #41",
       "awaiting its review · 10m",
-      "merges into main, then the item closes by itself",
+      "once it is merged into main, check it here: nothing looks while the watch is off",
     ],
   ])
 })

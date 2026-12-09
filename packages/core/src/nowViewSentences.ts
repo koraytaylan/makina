@@ -13,6 +13,11 @@ import { oneLine } from "./nowViewText.ts"
 import type { NowProgress } from "./nowViewTypes.ts"
 import { INTEGRATION_CARD } from "./taskStages.ts"
 
+/** What a block says while the run it shows is being stopped. */
+const STOPPING_SENTENCE = "Interrupting the work and saving the run."
+/** What a delivered plan's block says while its run only looks at the request. */
+const LOOKING_SENTENCE = "Looking at the request."
+
 /** `2 of 7 tasks landed · 3 running`, with ` · 1 failed` when any task failed. */
 function implementingSentence(progress: NowProgress): string {
   const parts = [
@@ -62,13 +67,22 @@ function causeSentence(cause: string | undefined, fallback: string): string {
   return line
 }
 
-/** `request #57 · answering the review` while a round is live, `request #57 · awaiting its review` otherwise. */
-function reviewSentence(plan: DashboardPlan, live: boolean): string {
-  let state = "awaiting its review"
-  if (live) {
-    state = "answering the review"
+/**
+ * `request #57 · answering the review` while a feedback round is live, `request #57 · awaiting its
+ * review` while the request waits, and the sentence of the host's own step while the run only looks at
+ * the request or is stopping.
+ */
+function reviewSentence(plan: DashboardPlan): string {
+  if (plan.execution === "stop requested") {
+    return STOPPING_SENTENCE
   }
-  return oneLine(`${requestName(plan)} · ${state}`, NOW_NOTE_CHARACTERS)
+  if (plan.checkpoint?.delivery?.round !== undefined) {
+    return oneLine(`${requestName(plan)} · answering the review`, NOW_NOTE_CHARACTERS)
+  }
+  if (plan.execution === "starting") {
+    return LOOKING_SENTENCE
+  }
+  return oneLine(`${requestName(plan)} · awaiting its review`, NOW_NOTE_CHARACTERS)
 }
 
-export { causeSentence, gatesSentence, implementingSentence, reviewSentence }
+export { causeSentence, gatesSentence, implementingSentence, reviewSentence, STOPPING_SENTENCE }

@@ -291,4 +291,10 @@ function startedRunText(planPath: string, toolCalling: ToolCalling): string {
 }
 
 export type { ImplementationStart }
-export { implementTool, implementToolDefinition, startedRunText, startImplementationRun }
+export {
+  implementTool,
+  implementToolDefinition,
+  startedRunText,
+  startImplementationRun,
+  UNLOADING_REFUSAL,
+}
