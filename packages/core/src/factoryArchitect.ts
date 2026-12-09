@@ -68,6 +68,8 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
       model: scope.model,
       verification: integrationChecks(deps.plan, deps.config),
       unrestrictedVerification: true,
+      // The scope's own signal, which its turn is bound to: a stop ends the spawn before a session exists.
+      signal: scope.signal,
     })
     const outcome = await settled(scope.turn(sessionId))
     await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)

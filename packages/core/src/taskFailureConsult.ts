@@ -9,6 +9,7 @@ import { promptVerdictWithFormatRetry } from "./factoryRoleSessions.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { architectTaskChecks } from "./planChecks.ts"
 import { consultationFormatPacket, consultationPacket } from "./promptsConsult.ts"
+import type { SpawnOptions } from "./sessions.ts"
 import { markCheckoutLeft } from "./taskCheckoutLeft.ts"
 import { type ConsultationSite, runReadOnlyConsultation } from "./taskConsultation.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
@@ -53,6 +54,23 @@ const CONSULT_STEP =
   "consulting the architect once, read-only, before escalating the developer's failure"
 
 /**
+ * The consultation architect's session: read-only in the task's checkout, bound to the signal its
+ * turn runs under, so a stop ends the spawn before the host creates a session.
+ */
+function consultationSpawn({ deps, task, worktree }: TaskRunContext): SpawnOptions {
+  return {
+    [PARENT_ID_KEY]: deps.invokingSessionID,
+    title: `Architect consultation: ${task.file}`,
+    directory: worktree,
+    permissions: readOnlyArchitectRules(),
+    verification: architectTaskChecks(deps.plan, task, deps.config),
+    unrestrictedVerification: true,
+    model: resolvedRoleModel(deps.config, "architect"),
+    signal: deps.taskSignal,
+  }
+}
+
+/**
  * Ask a fresh read-only architect, in the task's checkout, whether the developer's own account holds
  * a path a developer can still take. The consultation only advises: a stop propagates, a checkout the
  * host can no longer vouch for (it could not restore it, or could not confirm the consultation's
@@ -75,15 +93,7 @@ async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureCon
       {
         tracked: deps,
         parentId: deps.invokingSessionID,
-        spawn: {
-          [PARENT_ID_KEY]: deps.invokingSessionID,
-          title: `Architect consultation: ${task.file}`,
-          directory: worktree,
-          permissions: readOnlyArchitectRules(),
-          verification: architectTaskChecks(deps.plan, task, deps.config),
-          unrestrictedVerification: true,
-          model: resolvedRoleModel(deps.config, "architect"),
-        },
+        spawn: consultationSpawn(context),
         turn: (api, id) =>
           promptVerdictWithFormatRetry(api, id, {
             packet: consultationPacket({

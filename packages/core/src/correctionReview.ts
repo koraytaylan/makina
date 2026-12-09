@@ -106,6 +106,8 @@ async function reviewerTurn(scope: CorrectionReviewScope, diff: string): Promise
     permissions: reviewerRules(plan),
     verification: [],
     model,
+    // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
+    signal: deps.signal,
   })
   const turn = await settled(
     promptVerdictWithFormatRetry(deps.api, sessionId, {

@@ -1287,7 +1287,13 @@ reviewers must check these manually:
   run" in the same commit.
 - Track every spawned role session (consultations and replacements included) via
   `spawnTrackedSession` until its finish is confirmed, recheck `runStopRequested`
-  before a replacement, and pass the active signal to every host lookup.
+  before a replacement, and pass the active signal to every host lookup. Every
+  spawn of a planning, run or repair role carries, as `SpawnOptions.signal`, the
+  signal its turn is bound to, and a spawn whose signal is aborted before the
+  host is asked for the session creates none and tracks none
+  (`createRoleSession`, `packages/core/src/roleSpawn.ts`); an abort that lands
+  while the host's own create call is under way still yields a session, which
+  is tracked, cancelled at its turn and finished as before.
 - On Claude Code the host stops a role through the host's task stop and confirms
   the stopped status before judging its checkout.
 - A load adopts no run until every role agent of this session without a live role

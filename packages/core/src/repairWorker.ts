@@ -59,6 +59,8 @@ async function runRepairWorker(
     verification: context.gates,
     unrestrictedVerification: true,
     toolchains: context.toolchains,
+    // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
+    signal,
   })
   context.children.add(id)
   // The async closure turns a synchronous abort into the turn's captured error.

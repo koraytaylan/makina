@@ -185,6 +185,8 @@ function spawnImplementationSession(
     unrestrictedVerification: role === "architect",
     stepLimit: (role === "developer" && config.developerSteps) || undefined,
     model,
+    // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
+    signal: deps.taskSignal,
   })
 }
 

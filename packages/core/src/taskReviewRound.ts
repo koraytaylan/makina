@@ -162,6 +162,8 @@ async function judgeReviewScope(request: ScopeReviewRequest): Promise<Verdict | 
     permissions: reviewerRules(plan),
     verification: taskChecks(task, config),
     model: resolvedRoleModel(config, "reviewer"),
+    // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
+    signal: deps.taskSignal,
   })
   // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
   const turn = await settled(
