@@ -37,6 +37,8 @@ async function harness(options?: Parameters<typeof agentHarness>[1]) {
 /** The stop marker's path of a role. */
 /** How long a loaded host may take to reach a role's spawn. */
 const SPAWN_BUDGET = { attempts: 500, intervalMs: 10 }
+/** A watch interval no test outlasts, so the watch never lists the agents while a test runs. */
+const QUIET_PROBE_MS = 600_000
 
 function stoppedMarker(h: AgentHarness, sessionId: string): string {
   return join(h.stateRoot, sessionId, "stopped")
@@ -150,7 +152,8 @@ test("a removal whose stop is not confirmed keeps the role, so a retry reaches i
 })
 
 test("unload writes every role's stop marker before it asks the mod anything", async () => {
-  const h = await harness()
+  // The watch's periodic list cannot fire here, so any request in the measured step is the unload's own.
+  const h = await harness({ timing: { probeMs: QUIET_PROBE_MS } })
   const sessionId = await agentRole(h)
   await promptedAgent(h, sessionId)
   const before = h.mod.requests.length
