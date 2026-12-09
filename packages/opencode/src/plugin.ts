@@ -9,7 +9,7 @@ import { STOP_PLAN_DESCRIPTION } from "@makina/core/commandText.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { PARENT_ID_KEY } from "@makina/core/externalKeys.ts"
-import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
+import type { TaskCardEvent } from "@makina/core/factoryTypes.ts"
 import type { ReadinessModelLookup } from "@makina/core/feasibilityModels.ts"
 import { ignoreRejection, noop } from "@makina/core/noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "@makina/core/permissions.ts"
@@ -31,7 +31,7 @@ import { addMakinaTool } from "./pluginSessionTools.ts"
 import { startRunStatus } from "./runStatus.ts"
 
 /** The stage listener of an OpenCode instance: each run's stage record and its tasks' full logs, on disk. */
-function taskStageListener(): (event: TaskStageEvent) => void {
+function taskStageListener(): (event: TaskCardEvent) => void {
   const recordStage = stageRecorder(appendDiagnostic)
   const recordLog = taskLogRecorder(appendDiagnostic)
   return (event) => {

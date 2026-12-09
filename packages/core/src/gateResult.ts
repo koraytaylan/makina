@@ -58,6 +58,10 @@ interface GateRunOptions {
   signal?: AbortSignal
   /** Awaited before the command it names runs, so the report precedes the work it describes. */
   onProgress?: (progress: GateProgress) => void | Promise<void>
+  /** Told each gate's own result as soon as it is known, before the next gate starts; display only. */
+  onResult?: (gate: Gate, result: GateResult) => void
+  /** Told when a gate command holds its slot and is about to run, as a start event; display only. */
+  onRunning?: (progress: GateProgress) => void
   /**
    * Fail the first gate command that changes project files or checkout Git
    * state, naming it. Proof sweeps whose gates may write only ignored output

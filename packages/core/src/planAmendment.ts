@@ -72,6 +72,7 @@ async function amendPlanForTask(options: {
         packet,
         commitMessage: `docs(plan): record architect-authorized amendment for task ${taskId}`,
         subject: "blocker",
+        card: taskId,
         // The packet sends the architect to the blocked task's preserved implementation.
         readable: [taskWorktree],
       },

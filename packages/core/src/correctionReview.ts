@@ -21,7 +21,7 @@ import type { FactoryDeps } from "./factoryTypes.ts"
 import { verdictRetryPacket } from "./promptsIntegration.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import { INTEGRATION_CARD, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import type { Verdict } from "./types.ts"
 import { parseVerdictRecord } from "./verdict.ts"
 
@@ -35,6 +35,14 @@ interface CorrectionReviewScope {
     reviewNote: string
     reviewPacket: (diff: string) => string
   }
+}
+
+/** The note of a reviewer: the review's own, and that a fresh reviewer replaced one that judged nothing. */
+function reviewerNote(note: string, attempt: number): string {
+  if (attempt === 0) {
+    return note
+  }
+  return `${note} · fresh reviewer ${attempt + 1}`
 }
 
 /** One reviewer's settled turn: its verdict, null when it delivered none, or its failure. */
@@ -51,7 +59,7 @@ type ReviewerTurn = { value: Verdict | null } | { error: unknown }
 function reviewCorrection(scope: CorrectionReviewScope, diff: string): Promise<Verdict | null> {
   const { deps, use } = scope
   return repeatSequentially(async (attempt) => {
-    const turn = await reviewerTurn(scope, diff)
+    const turn = await reviewerTurn(scope, diff, attempt)
     const undelivered = undeliveredReview(turn)
     if (undelivered === undefined || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
       if ("error" in turn) {
@@ -87,7 +95,11 @@ function undeliveredReview(turn: ReviewerTurn): string | undefined {
  * One fresh read-only reviewer's turn on the committed correction, with its session finished.
  * @throws {Error} When the reviewer changed the checkout it judged.
  */
-async function reviewerTurn(scope: CorrectionReviewScope, diff: string): Promise<ReviewerTurn> {
+async function reviewerTurn(
+  scope: CorrectionReviewScope,
+  diff: string,
+  attempt: number,
+): Promise<ReviewerTurn> {
   const { deps, integrationWorktree, use } = scope
   const { invokingSessionID, plan } = deps
   const model = resolvedRoleModel(deps.config, "reviewer")
@@ -99,16 +111,24 @@ async function reviewerTurn(scope: CorrectionReviewScope, diff: string): Promise
     { stage: "review" },
   )
   const pinned = await checkoutState(integrationWorktree)
-  const sessionId = await spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: invokingSessionID,
-    title: `Reviewer: ${use.subject} — ${plan.slug}`,
-    directory: integrationWorktree,
-    permissions: reviewerRules(plan),
-    verification: [],
-    model,
-    // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
-    signal: deps.signal,
-  })
+  const sessionId = await spawnTrackedSession(
+    deps,
+    {
+      [PARENT_ID_KEY]: invokingSessionID,
+      title: `Reviewer: ${use.subject} — ${plan.slug}`,
+      directory: integrationWorktree,
+      permissions: reviewerRules(plan),
+      verification: [],
+      model,
+      // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
+      signal: deps.signal,
+    },
+    {
+      role: "reviewer",
+      note: reviewerNote(use.reviewNote, attempt),
+      sink: runCardAgentSink(deps, INTEGRATION_CARD),
+    },
+  )
   const turn = await settled(
     promptVerdictWithFormatRetry(deps.api, sessionId, {
       packet: use.reviewPacket(diff),

@@ -2,14 +2,16 @@
  * The stage record of a run: where each task, the integration and the repair of a plan stand,
  * with the note and model of the stage and the newest stage events, kept beside the run's
  * checkpoint. A host whose run view draws in another process than its runs (OpenCode's TUI)
- * reads it there; the events come from the host's stage drive, never from a role.
+ * reads it there; the events come from the host's stage drive, never from a role. A card also
+ * keeps the agents at work in it (its role sessions and its gates), which only agent reports change.
  */
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
+import { agentsAfterStage, type CardAgent, isCardAgents, withAgent } from "./cardAgents.ts"
 import { slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
-import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
@@ -40,10 +42,12 @@ interface StageCard {
   at: number
   /** The task's newest log lines, oldest first; held on the card, never on the recent list. */
   log?: readonly TaskLogLine[]
+  /** The agents at work in the card; absent when it has none. */
+  agents?: readonly CardAgent[]
 }
 
 /** One stage a card reached, as the recent list shows it. */
-interface StageMoment extends Omit<StageCard, "log"> {
+interface StageMoment extends Omit<StageCard, "log" | "agents"> {
   task: string
 }
 
@@ -67,7 +71,7 @@ function boundedText(text: string | undefined): string | undefined {
 }
 
 /** The card an event leaves for its task, without its log. */
-function cardOf(event: TaskStageEvent): Omit<StageCard, "log"> {
+function cardOf(event: TaskStageEvent): Omit<StageCard, "log" | "agents"> {
   const note = boundedText(event.note)
   const model = boundedText(event.model)
   return {
@@ -78,13 +82,35 @@ function cardOf(event: TaskStageEvent): Omit<StageCard, "log"> {
   }
 }
 
-/** `record` after `event`: the task's card replaced with its log extended, and the event appended to the recent ones, all bounded. */
-function recordedStage(record: StageRecord, event: TaskStageEvent): StageRecord {
+/** `record` after an agent report: only its card's agents change, and a card with no stage yet drops the report. */
+function recordedAgent(record: StageRecord, event: TaskAgentEvent): StageRecord {
+  const card = record.cards[event.task]
+  if (card === undefined) {
+    return record
+  }
+  const agents = withAgent(card.agents ?? [], event.agent)
+  return { ...record, cards: { ...record.cards, [event.task]: { ...card, agents } } }
+}
+
+/**
+ * `record` after `event`. A stage report replaces the task's card with its log extended and its
+ * agents kept as its stage allows, and is appended to the recent events, all bounded; an agent report
+ * changes only its card's agents.
+ */
+function recordedStage(record: StageRecord, event: TaskCardEvent): StageRecord {
+  if ("agent" in event) {
+    return recordedAgent(record, event)
+  }
   const card = cardOf(event)
   const cards = { ...record.cards }
-  const log = appendTaskLog(record.cards[event.task]?.log, taskLogLineOf(event))
+  const previous = record.cards[event.task]
+  const log = appendTaskLog(previous?.log, taskLogLineOf(event))
   delete cards[event.task]
-  cards[event.task] = { ...card, log }
+  cards[event.task] = {
+    ...card,
+    log,
+    ...agentsAfterStage(previous?.agents, previous !== undefined && previous.stage !== event.stage),
+  }
   const names = Object.keys(cards)
   for (const name of names.slice(0, Math.max(0, names.length - MAX_STAGE_CARDS))) {
     delete cards[name]
@@ -101,7 +127,8 @@ function isStageCard(value: unknown): value is StageCard {
     isFiniteNumber(value.at) &&
     (value.note === undefined || typeof value.note === "string") &&
     (value.model === undefined || typeof value.model === "string") &&
-    (value.log === undefined || (Array.isArray(value.log) && value.log.every(isTaskLogLine)))
+    (value.log === undefined || (Array.isArray(value.log) && value.log.every(isTaskLogLine))) &&
+    (value.agents === undefined || isCardAgents(value.agents))
   )
 }
 
@@ -145,7 +172,7 @@ async function readStageRecord(root: string, slug: string): Promise<StageRecord 
  * the order they arrive; a write that fails is logged and never reaches the run, whose stages do
  * not depend on being shown.
  */
-function stageRecorder(log: (message: string) => void): (event: TaskStageEvent) => void {
+function stageRecorder(log: (message: string) => void): (event: TaskCardEvent) => void {
   const writes = createKeyedSerializer()
   return (event) => {
     const { root, plan } = event
@@ -154,10 +181,13 @@ function stageRecorder(log: (message: string) => void): (event: TaskStageEvent) 
       .run(path, async () => {
         // Read back each time, so a reloaded host adds to the record its predecessor left.
         const record = (await readStageRecord(root, plan)) ?? { cards: {}, recent: [] }
+        const recorded = recordedStage(record, event)
+        // An agent report for a card with no stage yet is dropped, and leaves the file as it is.
+        if (recorded === record) {
+          return
+        }
         await mkdir(slugDir(root, plan), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-        await writeFileAtomic(path, JSON.stringify(recordedStage(record, event)), {
-          mode: PRIVATE_FILE_MODE,
-        })
+        await writeFileAtomic(path, JSON.stringify(recorded), { mode: PRIVATE_FILE_MODE })
       })
       .catch((error: unknown) =>
         log(`makina could not record a stage of ${plan}: ${errorMessage(error)}`),

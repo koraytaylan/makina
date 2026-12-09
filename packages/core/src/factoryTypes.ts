@@ -1,3 +1,4 @@
+import type { AgentReport } from "./cardAgents.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -20,8 +21,8 @@ interface FactoryDeps {
   toolCalling: ToolCalling
   /** The task id, in the task-scoped copy of a run. */
   drivenTask?: string
-  /** Receives every task's stages: queued, setup through teardown, then its outcome. */
-  onTaskStage?: (event: TaskStageEvent) => void
+  /** Receives every card's stage reports (a task's: queued, setup through teardown, then its outcome) and its agent reports. */
+  onTaskStage?: (event: TaskCardEvent) => void
   /** Why this task-scoped copy reports its stages: a conflict replay says `replay` on each. */
   stageNote?: string
   /** Cancellation of the running task stage, from the host's stage drive. */
@@ -62,6 +63,28 @@ interface TaskStageEvent {
   logKind?: TaskLogKind
   at: number
 }
+
+/**
+ * One report about an agent at work in a card: a role session of the card's task, of the
+ * integration or of a repair, or a gate that judges it. It changes only the card's agents, never its
+ * stage, note, model, clock or log.
+ */
+interface TaskAgentEvent {
+  /** The checkout the run belongs to. */
+  root: string
+  plan: string
+  /** The card, as a stage report names it. */
+  task: string
+  agent: AgentReport
+  at: number
+}
+
+/**
+ * What the stage feed carries: a stage a card reached, or a report about one of its agents. A
+ * listener tells them apart by `"agent" in event`, which the compiler requires before it reads a
+ * stage.
+ */
+type TaskCardEvent = TaskStageEvent | TaskAgentEvent
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */
 interface TaskOutcome {
@@ -178,6 +201,8 @@ export type {
   IntegrationOutcome,
   LandingSerializer,
   PlanContract,
+  TaskAgentEvent,
+  TaskCardEvent,
   TaskLandingOptions,
   TaskOutcome,
   TaskPoolContext,

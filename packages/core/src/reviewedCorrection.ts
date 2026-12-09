@@ -39,7 +39,7 @@ import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
 import { formatFinding } from "./promptsFindings.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import { INTEGRATION_CARD, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /**
@@ -168,6 +168,11 @@ async function architectCorrection(
     directory: integrationWorktree,
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
+    agent: {
+      role: "architect",
+      note: use.attempt,
+      sink: runCardAgentSink(deps, INTEGRATION_CARD),
+    },
     turn: (sessionId) =>
       promptAndExtract(
         deps.api,

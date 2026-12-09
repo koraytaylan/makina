@@ -53,7 +53,14 @@ function stageScenarios(hostName: string): void {
         `parity-stages-${hostName}`,
         "true",
         { develop: DEVELOP, review: ACCEPT },
-        { toolCalling: toolCallingOf(hostName), onTaskStage: (event) => stages.push(event.stage) },
+        {
+          toolCalling: toolCallingOf(hostName),
+          onTaskStage: (event) => {
+            if (!("agent" in event)) {
+              stages.push(event.stage)
+            }
+          },
+        },
       )
       expect(await h.run()).toStartWith("completed:")
       expect(stages).toEqual(expect.arrayContaining(SCRIPTED_STAGES))

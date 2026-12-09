@@ -1,12 +1,12 @@
 /** A repair's start notice and the binding of its host-driven driver. */
-import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { ignoreRejection } from "./noop.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { formatDuration } from "./progress.ts"
 import { draftRepairPacket, repairPacket } from "./promptsRepair.ts"
-import { repairStageReport } from "./repairCard.ts"
+import { repairAgentSink, repairStageReport } from "./repairCard.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -44,7 +44,7 @@ interface RepairHostDeps {
   readonly api: SessionApi
   readonly modelExists: ReadinessModelLookup
   readonly toolCalling: ToolCalling
-  readonly onTaskStage?: (event: TaskStageEvent) => void
+  readonly onTaskStage?: (event: TaskCardEvent) => void
 }
 
 /** Bind this run's host repair driver, its workers parented on `parentId`. */
@@ -96,6 +96,7 @@ function bindRepairDriver(
     toolchains: run.toolchains,
     tracking: run.tracking,
     reportStage: repairStageReport(deps, run),
+    reportAgent: repairAgentSink(deps, run),
   })
   run.driver = driver
   return { driver, turns }

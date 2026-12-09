@@ -1,12 +1,18 @@
 /** Task gate stage: the acceptance gate sweep, touch confinement and in-session gate corrections. */
+import { cardGateRows } from "./cardGateAgents.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
-import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
-import { type GateProgress, type GateResult, gateBlocker } from "./gateResult.ts"
+import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
+import {
+  type GateProgress,
+  type GateResult,
+  type GateRunOptions,
+  gateBlocker,
+} from "./gateResult.ts"
 import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
 import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
@@ -30,7 +36,7 @@ import {
   taskProgress,
   taskStage,
 } from "./taskRunState.ts"
-import { reportTaskStage } from "./taskStages.ts"
+import { reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import { implementationRole } from "./taskWorker.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
 import type { Gate } from "./types.ts"
@@ -176,6 +182,32 @@ async function undoFixesOutsideTouches(
 }
 
 /**
+ * Run a task's gate sweep with each gate also shown as an agent row of the task's card: `sweep` is
+ * given the observers that feed the rows and the card's notes, which only watch it. A sweep that
+ * ends with a gate still queued or running ends that row too.
+ */
+async function withGateRows(
+  context: TaskRunContext,
+  sweep: (
+    observers: Pick<GateRunOptions, "onProgress" | "onResult" | "onRunning">,
+  ) => Promise<FixedSweep>,
+): Promise<FixedSweep> {
+  const rows = cardGateRows(runCardAgentSink(context.deps))
+  try {
+    return await sweep({
+      onProgress: (progress) => {
+        rows?.progress(progress)
+        return taskGateProgress(context, progress)
+      },
+      onResult: rows?.result,
+      onRunning: rows?.running,
+    })
+  } finally {
+    rows?.settle(context.deps.taskSignal)
+  }
+}
+
+/**
  * Persist the gate stage and run commands in configured order within the
  * shared task checkout. Gates prove the tree they were given: a moved HEAD or
  * plan-record change fails closed, and any other project-file change (ignored
@@ -195,16 +227,18 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   let before = ""
   let outsideBefore: string[] = []
   const gates = acceptanceChecks(context.task, config)
-  const { results } = await runGatesApplyingFixes(gates, worktree, context.deps.log, {
-    signal: context.deps.taskSignal,
-    rejectCheckoutChanges: true,
-    onProgress: (progress) => taskGateProgress(context, progress),
-    beforePass: async () => {
-      outsideBefore = await outOfScopeChanges(context)
-      before = await checkoutSnapshot(worktree)
-    },
-    settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
-  })
+  const { results } = await withGateRows(context, (observers) =>
+    runGatesApplyingFixes(gates, worktree, context.deps.log, {
+      signal: context.deps.taskSignal,
+      rejectCheckoutChanges: true,
+      ...observers,
+      beforePass: async () => {
+        outsideBefore = await outOfScopeChanges(context)
+        before = await checkoutSnapshot(worktree)
+      },
+      settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
+    }),
+  )
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
   // self-ignoring record can hide a gate-created plan-record file from this refusal.
   const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)

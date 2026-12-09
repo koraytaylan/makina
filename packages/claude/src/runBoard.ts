@@ -6,11 +6,12 @@
  * reloaded module keeps the stages its predecessor recorded.
  */
 
+import { agentsAfterStage, type CardAgent, withAgent } from "@makina/core/cardAgents.ts"
 import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "@makina/core/externalKeys.ts"
-import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
+import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import type { RoleTaskRef } from "@makina/core/sessionShapes.ts"
 import { appendTaskLog, type TaskLogLine, taskLogLineOf } from "@makina/core/taskLog.ts"
@@ -65,6 +66,8 @@ interface BoardEntry {
   readonly note?: string
   readonly model?: string
   readonly log?: readonly TaskLogLine[]
+  /** The agents at work in the card, which only an agent report changes and a stage change prunes. */
+  readonly agents?: readonly CardAgent[]
   readonly observed?: true
   /** The scripted stage its card still shows, and when that stage began. */
   readonly held?: { readonly stage: string; readonly at: number; readonly note?: string }
@@ -79,6 +82,8 @@ interface TaskCard {
   readonly model?: string
   /** The newest lines of the task's log, oldest first. */
   readonly log?: readonly TaskLogLine[]
+  /** The agents at work in the card: its role sessions and its gates. */
+  readonly agents?: readonly CardAgent[]
   /** The task's latest role agent, which a press on the card opens. */
   readonly agentId?: string
 }
@@ -140,8 +145,29 @@ function heldStage(stage: string, at: number, entry?: BoardEntry): BoardEntry["h
   return entry.held
 }
 
-/** Records one stage report. A repeated stage keeps its clock, and a note and model belong to the report that carries them. */
-function recordTaskStage(event: TaskStageEvent): void {
+/** Records one agent report on its card's entry; a card the board has no stage of drops it, as the stage record does. */
+function recordCardAgent({ plan, task, agent }: TaskAgentEvent): void {
+  const key = boardKey(plan, task)
+  const entry = boardEntries().get(key)
+  if (entry !== undefined) {
+    holdEntry(boardEntries(), key, { ...entry, agents: withAgent(entry.agents ?? [], agent) })
+  }
+}
+
+/**
+ * Records one report. A repeated stage keeps its clock, and a note and model belong to the report that
+ * carries them; an agent report changes only its card's agents.
+ */
+function recordTaskStage(event: TaskCardEvent): void {
+  if ("agent" in event) {
+    recordCardAgent(event)
+  } else {
+    recordStageReport(event)
+  }
+}
+
+/** Records one stage report of a card, whose agents stay as its stage allows. */
+function recordStageReport(event: TaskStageEvent): void {
   const entries = boardEntries()
   const key = boardKey(event.plan, event.task)
   const entry = entries.get(key)
@@ -158,6 +184,7 @@ function recordTaskStage(event: TaskStageEvent): void {
     ...(note !== undefined && { note: printableStart(note, PANE_TEXT_CHARACTERS) }),
     ...(event.model !== undefined && { model: event.model }),
     ...(held !== undefined && { held }),
+    ...agentsAfterStage(entry?.agents, entry !== undefined && entry.stage !== stage),
     log: appendTaskLog(entry?.log, taskLogLineOf(event)),
   })
 }
@@ -215,7 +242,8 @@ function currentEntry(
 function cardOf(entry: BoardEntry, now: number, agentId?: string): TaskCard {
   const { stage, stageAt, note, model } = shownEntry(entry, now)
   const status = CARD_STATUSES[stage] ?? IN_PROGRESS_KEY
-  return { status, stage, stageElapsedMs: now - stageAt, note, model, log: entry.log, agentId }
+  const { log, agents } = entry
+  return { status, stage, stageElapsedMs: now - stageAt, note, model, log, agents, agentId }
 }
 
 /** A finished task's entry of a run at rest; a stage that stopped short died with its run. */

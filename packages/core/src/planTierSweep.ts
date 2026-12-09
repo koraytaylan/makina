@@ -5,6 +5,8 @@
  * run runs it after landings while a whole sweep stays short, so the plan tree is corrected when
  * a landing breaks it rather than when the last task has landed.
  */
+
+import { type CardGateRows, cardGateRows } from "./cardGateAgents.ts"
 import {
   type CheckoutState,
   checkoutState,
@@ -18,7 +20,7 @@ import { publishProgress } from "./factoryActivity.ts"
 import { confirmFailures } from "./factoryGateConfirm.ts"
 import { integrationGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
-import { type AppliedFix, runGatesApplyingFixes } from "./gateFix.ts"
+import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
 import type { GateResult } from "./gateResult.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
@@ -34,7 +36,7 @@ import { formatDuration } from "./progress.ts"
 import type { CorrectionOutcome } from "./reviewedCorrection.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
+import { INTEGRATION_CARD, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import type { Gate } from "./types.ts"
 
 /** The gates one sweep runs and the checks each stands for. */
@@ -181,25 +183,22 @@ async function sweepPlanTier(
     total: gates.length,
     startedAt: started,
   })
-  let pass: CheckoutState | undefined
-  const sweep = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
-    signal: deps.signal,
-    onProgress: integrationGateReporter(deps, started),
-    rejectCheckoutChanges: true,
-    continueAfterFailure: true,
-    beforePass: async () => {
-      pass = await checkoutState(integrationWorktree)
-    },
-    beforeFixes: async () => {
-      if (pass?.clean) {
-        await recordPlanCorrection(deps.root, checkpoint, { kept: pass.head, fix: true })
-      }
-    },
-    settleFixes: (fixes) => commitGateFixes(deps, checkpoint, integrationWorktree, fixes),
+  const rows = cardGateRows(runCardAgentSink(deps, INTEGRATION_CARD))
+  const { sweep, pass } = await runTierGates(deps, checkpoint, integrationWorktree, {
+    gates,
+    started,
+    rows,
   })
   const { results, unstable } = await confirmFailures(deps, gates, sweep.results, {
     integrationWorktree,
     pass,
+  })
+  // A gate the second run changed the verdict of shows as that run left it.
+  results.forEach((result, index) => {
+    const gate = gates[index]
+    if (gate !== undefined && result.passed !== sweep.results[index]?.passed) {
+      rows?.result(gate, result)
+    }
   })
   const failures = results.flatMap((result, index) => {
     const gate = gates[index]
@@ -224,6 +223,47 @@ async function sweepPlanTier(
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`${occasion.label} passed (${gates.length}/${gates.length}); ${occasion.next}.`)
   return { ok: true, plan: deps.plan, head }
+}
+
+/**
+ * One sweep's gates on the plan checkout, with the approved fixes the host applies and commits
+ * between passes. Each gate shows as an agent row of the integration card, ended as the sweep ends.
+ * @returns The sweep, and the checkout state its last pass judged.
+ */
+async function runTierGates(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+  sweeping: { gates: Gate[]; started: number; rows: CardGateRows | undefined },
+): Promise<{ sweep: FixedSweep; pass: CheckoutState | undefined }> {
+  const { gates, started, rows } = sweeping
+  const report = integrationGateReporter(deps, started)
+  let pass: CheckoutState | undefined
+  try {
+    const sweep = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
+      signal: deps.signal,
+      onProgress: (progress) => {
+        rows?.progress(progress)
+        return report(progress)
+      },
+      onResult: rows?.result,
+      onRunning: rows?.running,
+      rejectCheckoutChanges: true,
+      continueAfterFailure: true,
+      beforePass: async () => {
+        pass = await checkoutState(integrationWorktree)
+      },
+      beforeFixes: async () => {
+        if (pass?.clean) {
+          await recordPlanCorrection(deps.root, checkpoint, { kept: pass.head, fix: true })
+        }
+      },
+      settleFixes: (fixes) => commitGateFixes(deps, checkpoint, integrationWorktree, fixes),
+    })
+    return { sweep, pass }
+  } finally {
+    rows?.settle(deps.signal)
+  }
 }
 
 /**

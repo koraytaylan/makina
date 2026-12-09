@@ -1,5 +1,6 @@
 /** Task implementation workers: owner role, brief, reply classification, the worker turn and its retirement. */
 
+import { recordRoleTurn } from "./cardRoleSessions.ts"
 import { contentIdentity } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
@@ -7,7 +8,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
-import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
+import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { developerRules, implementingArchitectRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { acceptanceChecks, architectTaskChecks } from "./planChecks.ts"
@@ -18,7 +19,7 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { type TaskDriveState, taskStage, taskTurnOptions } from "./taskRunState.ts"
-import { announceTaskStep } from "./taskStages.ts"
+import { announceTaskStep, runCardAgentSink } from "./taskStages.ts"
 import type { Gate, PermissionRule, Plan, Task } from "./types.ts"
 
 /**
@@ -172,22 +173,27 @@ function spawnImplementationSession(
   context: TaskRunContext,
   role: "developer" | "architect",
   model: string,
-  titleSuffix: string | undefined,
+  titles: { titleSuffix: string | undefined; note: string | undefined },
 ): Promise<string> {
   const { deps, task, worktree } = context
   const { config, invokingSessionID, plan } = deps
-  return spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: invokingSessionID,
-    title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
-    directory: worktree,
-    permissions: implementationPermissions(role, plan, task),
-    verification: implementationChecks(context, role),
-    unrestrictedVerification: role === "architect",
-    stepLimit: (role === "developer" && config.developerSteps) || undefined,
-    model,
-    // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
-    signal: deps.taskSignal,
-  })
+  const { titleSuffix, note } = titles
+  return spawnTrackedSession(
+    deps,
+    {
+      [PARENT_ID_KEY]: invokingSessionID,
+      title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
+      directory: worktree,
+      permissions: implementationPermissions(role, plan, task),
+      verification: implementationChecks(context, role),
+      unrestrictedVerification: role === "architect",
+      stepLimit: (role === "developer" && config.developerSteps) || undefined,
+      model,
+      // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
+      signal: deps.taskSignal,
+    },
+    { role, note, sink: runCardAgentSink(deps) },
+  )
 }
 
 /** The label a role turn is reported under: "Architect" or "Developer". */
@@ -222,14 +228,26 @@ async function developTask(
   tstate.stage = stage
   tstate.implementation = { role, report: "", workAtStart }
   await saveCheckpoint(root, checkpoint)
-  await taskStage(deps, stage, { note: note ?? implementationNote(context), model })
-  context.developerSessionId ??= await spawnImplementationSession(context, role, model, titleSuffix)
-  const reply = await promptAndExtract(
-    api,
-    context.developerSessionId,
-    prompt,
-    taskTurnOptions(deps, role, turnLabel),
+  const stageNote = note ?? implementationNote(context)
+  await taskStage(deps, stage, { note: stageNote, model })
+  context.developerSessionId ??= await spawnImplementationSession(context, role, model, {
+    titleSuffix,
+    note: stageNote,
+  })
+  const turn = await settled(
+    promptAndExtract(
+      api,
+      context.developerSessionId,
+      prompt,
+      taskTurnOptions(deps, role, turnLabel),
+    ),
   )
+  // The session's finish, which sees no turn, reports how this one ended on the task's card.
+  recordRoleTurn(context.developerSessionId, turn)
+  if ("error" in turn) {
+    throw turn.error
+  }
+  const reply = turn.value
   tstate.implementation.report = reply
   await saveCheckpoint(root, checkpoint)
   let choice2: "Architect" | "Developer"

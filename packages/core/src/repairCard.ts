@@ -1,11 +1,13 @@
 /** What a repair's stages show on the target plan's card. */
+
+import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { GateProgress } from "./gateResult.ts"
 import type { RepairModels } from "./repairRoles.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
-import { REPAIR_CARD } from "./taskStages.ts"
+import { type CardAgentSink, cardAgentSink, REPAIR_CARD } from "./taskStages.ts"
 
 /** Reports one stage of a repair, with what the card says about it. */
 type RepairStageReport = (stage: string, note?: string) => void
@@ -29,7 +31,7 @@ function repairCardPlan(run: {
 
 /** The stage report of a repair, on the card of its first target plan; a repair of a draft has none. */
 function repairStageReport(
-  host: { readonly onTaskStage?: (event: TaskStageEvent) => void },
+  host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
   run: {
     readonly root: string
     readonly targets?: readonly string[]
@@ -48,6 +50,31 @@ function repairStageReport(
   }
 }
 
+/**
+ * The sink of the agents a repair's roles are, on the card of its first target plan; a repair of a
+ * draft, or a host with no stage listener, has none.
+ */
+function repairAgentSink(
+  host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
+  run: {
+    readonly root: string
+    readonly targets?: readonly string[]
+    readonly scope?: readonly string[]
+  },
+): CardAgentSink | undefined {
+  const plan = repairCardPlan(run)
+  if (plan === undefined) {
+    return undefined
+  }
+  return cardAgentSink({
+    root: run.root,
+    plan,
+    card: REPAIR_CARD,
+    onTaskStage: host.onTaskStage,
+    log: appendDiagnostic,
+  })
+}
+
 /** The stage a repair's admission reports under: the card's first track cell, set-up. */
 const ADMISSION_STAGE = "setup"
 
@@ -58,7 +85,7 @@ const ADMISSION_STAGE = "setup"
  * plan when known and the conversation as a milestone either way.
  */
 function repairAdmissionReport(
-  host: { readonly onTaskStage?: (event: TaskStageEvent) => void; readonly api: SessionApi },
+  host: { readonly onTaskStage?: (event: TaskCardEvent) => void; readonly api: SessionApi },
   parentId: string,
   run: {
     readonly root: string
@@ -133,6 +160,7 @@ async function reportedRepairDrive<
 export type { RepairStageReport }
 export {
   repairAdmissionReport,
+  repairAgentSink,
   repairPassNote,
   repairProofReport,
   repairStageReport,

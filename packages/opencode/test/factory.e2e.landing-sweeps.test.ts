@@ -179,7 +179,7 @@ test(
       {
         secondTask: true,
         onTaskStage: (event) => {
-          if (event.task === SECOND_TASK && event.stage === "failed") {
+          if (event.task === SECOND_TASK && "stage" in event && event.stage === "failed") {
             setupFailed.resolve()
           }
         },

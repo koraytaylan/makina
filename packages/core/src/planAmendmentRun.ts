@@ -28,6 +28,7 @@ import {
 import { planAuthorizationPath } from "./planPaths.ts"
 import { amendmentCorrectionPacket } from "./promptsAmendment.ts"
 import { promptAndExtract } from "./promptTurn.ts"
+import { runCardAgentSink } from "./taskStages.ts"
 
 /** Run one amendment architect, refunding the spent escalation when its result was never judged. */
 async function amendWithRefund(
@@ -63,6 +64,11 @@ function amendApprovedPlan(
     readable: request.readable,
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
+    agent: {
+      role: "architect",
+      note: "plan amendment",
+      sink: runCardAgentSink(deps, request.card),
+    },
     turn: async (sessionId) => {
       const options = roleTurnOptions(deps, deps.signal, "amendment")
       const report = await promptAndExtract(deps.api, sessionId, request.packet, options)

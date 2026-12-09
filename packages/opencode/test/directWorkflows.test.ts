@@ -263,7 +263,11 @@ test("a direct-calling host resumes an unloaded run and reports its stages", asy
   const stages: string[] = []
   await directInstance(neutralView(api), root, {
     ...DIRECT_CALLING,
-    onTaskStage: (event) => stages.push(event.stage),
+    onTaskStage: (event) => {
+      if (!("agent" in event)) {
+        stages.push(event.stage)
+      }
+    },
   })
   await api.waitForReportContaining("completed: plan 0001-result")
   expect(strayRoles(api)).toEqual([])

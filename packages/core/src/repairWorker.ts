@@ -12,6 +12,7 @@ import { type RepairRole, repairPermissions, roleContract } from "./repairRoles.
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
+import type { CardAgentSink } from "./taskStages.ts"
 import type { Gate } from "./types.ts"
 
 /** The prompt that resumes an architect whose turn ended with no report at all. */
@@ -41,6 +42,8 @@ interface RepairWorkerContext {
   readonly children: Set<string>
   /** Whether the repair targets an unapproved planning batch, whose contract differs. */
   readonly draft: boolean
+  /** Reports the worker as an agent of the repair's card, with the pass it works on as its note. */
+  readonly agent?: { readonly sink: CardAgentSink | undefined; readonly note: string }
 }
 
 /** Run one tracked worker turn and return its (possibly format-corrected) reply. */
@@ -50,18 +53,22 @@ async function runRepairWorker(
   signal: AbortSignal,
 ): Promise<string> {
   const { deps, parentId, brief, turns } = context
-  const id = await spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: parentId,
-    title: `Architect${(role === "reviewer" && " review") || ""}: Makina repair`,
-    directory: context.checkout,
-    model: context.model,
-    permissions: repairPermissions(role),
-    verification: context.gates,
-    unrestrictedVerification: true,
-    toolchains: context.toolchains,
-    // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
-    signal,
-  })
+  const id = await spawnTrackedSession(
+    deps,
+    {
+      [PARENT_ID_KEY]: parentId,
+      title: `Architect${(role === "reviewer" && " review") || ""}: Makina repair`,
+      directory: context.checkout,
+      model: context.model,
+      permissions: repairPermissions(role),
+      verification: context.gates,
+      unrestrictedVerification: true,
+      toolchains: context.toolchains,
+      // The signal the worker's turn is bound to, so a stop ends the spawn before the host creates a session.
+      signal,
+    },
+    { role, note: context.agent?.note, sink: context.agent?.sink },
+  )
   context.children.add(id)
   // The async closure turns a synchronous abort into the turn's captured error.
   const outcome = await settled(

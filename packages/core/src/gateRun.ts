@@ -11,6 +11,8 @@ interface GateCommandOptions {
   readonly onOutput?: (text: string) => void
   /** Awaited when every gate slot is taken, before the command queues for one. */
   readonly onWait?: () => Promise<void> | void
+  /** Called once the command holds its slot, before it runs; display only. */
+  readonly onRun?: () => void
 }
 
 /**
@@ -24,10 +26,11 @@ async function runGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
-  { signal, onOutput, onWait }: GateCommandOptions = {},
+  { signal, onOutput, onWait, onRun }: GateCommandOptions = {},
 ): Promise<GateExecution> {
   const release = await gateSlot(signal, onWait)
   try {
+    onRun?.()
     log(`gate '${gate.name}': started in ${worktree}`)
     const started = Date.now()
     const result = await runShellWith(worktree, gate.command, {

@@ -9,7 +9,7 @@ import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskCardEvent, TaskStageEvent } from "./factoryTypes.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
@@ -104,15 +104,18 @@ async function readExistingLog(event: TaskStageEvent): Promise<readonly TaskLogL
 }
 
 /**
- * A stage listener that appends each event's log line to its task's file. Writes of one task are
- * serialized and read back before each append, so a reloaded host adds to the log its predecessor
- * left, and a hashed file an earlier version left is carried into the named one and removed. A
- * file that is not a task log is refused rather than overwritten, and a failed write is logged,
- * never reaching the run.
+ * A stage listener that appends each stage event's log line to its task's file; an agent report
+ * writes none. Writes of one task are serialized and read back before each append, so a reloaded
+ * host adds to the log its predecessor left, and a hashed file an earlier version left is carried
+ * into the named one and removed. A file that is not a task log is refused rather than
+ * overwritten, and a failed write is logged, never reaching the run.
  */
-function taskLogRecorder(log: (message: string) => void): (event: TaskStageEvent) => void {
+function taskLogRecorder(log: (message: string) => void): (event: TaskCardEvent) => void {
   const writes = createKeyedSerializer()
   return (event) => {
+    if ("agent" in event) {
+      return
+    }
     const path = taskLogPath(event.root, event.plan, event.task)
     writes
       .run(path, async () => {

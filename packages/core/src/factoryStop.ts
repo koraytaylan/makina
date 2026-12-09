@@ -191,6 +191,7 @@ export {
   failureBlocker,
   IntegrationReviewStoppedError,
   interruptedCause,
+  isStopFallout,
   persistFailure,
   persistStop,
   runStopRequested,

@@ -40,7 +40,7 @@ import {
   reviewDeliveryFailure,
   taskReviewVerdict,
 } from "./taskReviewVerdict.ts"
-import { announceTaskStep } from "./taskStages.ts"
+import { announceTaskStep, runCardAgentSink } from "./taskStages.ts"
 import type { Finding, Verdict } from "./types.ts"
 
 /**
@@ -87,6 +87,35 @@ interface ScopeReviewRequest {
   scope?: ScopeReview
   /** The scope's name in the host's evidence. */
   label: string
+  /** Which scope of the round the reviewer's card row says it judges; none for the whole change. */
+  note?: string
+}
+
+/** The receipt a scope's reviewer must satisfy, and the instruction its packet carries about it. */
+function scopeReview(scope: TaskReviewScope, rangeScopeIds: readonly string[]): ScopeReview {
+  return {
+    receipt: scopeReceipt(scope, rangeScopeIds),
+    instruction: scopeReceiptInstruction(scope.id, scope.crossCutting),
+  }
+}
+
+/** The note of a scope's reviewer: its place in the round, and that it is the cross-cutting scope. */
+function scopeNote(scope: TaskReviewScope, index: number, count: number): string {
+  const place = `scope ${index + 1} of ${count}`
+  if (scope.crossCutting === true) {
+    return `${place} · cross-cutting`
+  }
+  return place
+}
+
+/** The note of one reviewer: its scope's, and that a fresh reviewer replaced one that delivered no verdict. */
+function reviewerNote(note: string | undefined, attempt: number): string | undefined {
+  if (attempt === 0) {
+    return note
+  }
+  return [note, `fresh reviewer ${attempt + 1}/${MAX_SCOPE_DELIVERY_ATTEMPTS}`]
+    .filter((part) => part !== undefined)
+    .join(" · ")
 }
 
 /**
@@ -151,20 +180,27 @@ async function markUnconfirmedReviewer(
  * One reviewer's judgement of one scope: its verdict, or nothing when the scope's review did not
  * deliver. A scoped verdict that does not name its scope never counts as that scope's coverage.
  */
-async function judgeReviewScope(request: ScopeReviewRequest): Promise<Verdict | null> {
+async function judgeReviewScope(
+  request: ScopeReviewRequest,
+  attempt: number,
+): Promise<Verdict | null> {
   const { context, pinned, packet, scope } = request
   const { deps, task, worktree, checkpoint, tstate } = context
   const { config, invokingSessionID, plan, root } = deps
-  const reviewerSessionId = await spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: invokingSessionID,
-    title: `Reviewer: ${task.file}`,
-    directory: worktree,
-    permissions: reviewerRules(plan),
-    verification: taskChecks(task, config),
-    model: resolvedRoleModel(config, "reviewer"),
-    // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
-    signal: deps.taskSignal,
-  })
+  const reviewerSessionId = await spawnTrackedSession(
+    deps,
+    {
+      [PARENT_ID_KEY]: invokingSessionID,
+      title: `Reviewer: ${task.file}`,
+      directory: worktree,
+      permissions: reviewerRules(plan),
+      verification: taskChecks(task, config),
+      model: resolvedRoleModel(config, "reviewer"),
+      // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
+      signal: deps.taskSignal,
+    },
+    { role: "reviewer", note: reviewerNote(request.note, attempt), sink: runCardAgentSink(deps) },
+  )
   // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
   const turn = await settled(
     (async () => {
@@ -197,7 +233,7 @@ async function judgeReviewScope(request: ScopeReviewRequest): Promise<Verdict | 
  */
 function judgeScope(request: ScopeReviewRequest): Promise<Verdict | null> {
   return repeatSequentially(async (attempt) => {
-    const verdict = await judgeReviewScope(request)
+    const verdict = await judgeReviewScope(request, attempt)
     if (verdict !== null) {
       return verdict
     }
@@ -278,11 +314,9 @@ async function judgeReviewRound(
         context,
         pinned,
         packet,
-        scope: {
-          receipt: scopeReceipt(scope, rangeScopeIds),
-          instruction: scopeReceiptInstruction(scope.id, scope.crossCutting),
-        },
+        scope: scopeReview(scope, rangeScopeIds),
         label: scope.id,
+        note: scopeNote(scope, index, judgedScopes.length),
       })
     } finally {
       release()

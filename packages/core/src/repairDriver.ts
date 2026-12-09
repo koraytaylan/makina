@@ -420,8 +420,17 @@ class RepairDriver implements TaskDriver {
       report: this.report,
       children: this.children,
       draft: this.options.draft !== undefined,
+      agent: { sink: this.options.reportAgent, note: this.passNote(role) },
     }
     return runRepairWorker(context, role, signal)
+  }
+
+  /** The pass a worker of `role` works on, as its row on the repair's card names it. */
+  private passNote(role: RepairWorkerRole): string {
+    if (role === "architect") {
+      return `pass ${this.ledger.architectPasses}`
+    }
+    return `pass ${this.ledger.reviewPasses}`
   }
 
   /** Whether `sessionId` is a worker this driver spawned whose finish is not yet confirmed. */

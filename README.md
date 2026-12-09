@@ -3110,7 +3110,9 @@ also appended to `~/.local/state/makina/diagnostics.log`.
   checkout, its Git version and its `factory.toml`;
 - each tool call, command and started workflow with what came back, and each
   failure with its stack trace and causes;
-- task stages, notices, saved checkpoints and role starts and ends;
+- task stages, each report about an agent at work in a task (a role session or
+  a gate: queued, running, then how it ended), notices, saved checkpoints and
+  role starts and ends;
 - each prompt sent to a role and the messages read back;
 - each Git command with its directory, input, exit status and output (about
   64 thousand characters of each at most), and each shell command the host runs,

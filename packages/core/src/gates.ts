@@ -47,6 +47,7 @@ function sweepReporter(
   onProgress: GateRunOptions["onProgress"],
   gates: readonly Gate[],
   offset: number,
+  onRunning?: GateRunOptions["onRunning"],
 ) {
   const index = offset + 1
   const gate = gates[offset] as Gate
@@ -68,6 +69,9 @@ function sweepReporter(
         kind: "wait",
         output: "waiting for a free gate slot",
       }),
+    // A command that holds its slot reports it runs, as a start event, without awaiting its observer.
+    running: (phase: GateProgress["phase"], step: string, command: string) =>
+      onRunning?.({ ...event(phase, step, command), kind: "start" }),
     // An output event is sent synchronously from the command's stream; its observer never awaits.
     observe: (phase: GateProgress["phase"], step: string, command: string) => {
       if (onProgress === undefined) {
@@ -91,13 +95,20 @@ async function runGates(
   log: (message: string) => void,
   options: GateRunOptions = {},
 ): Promise<GateResult[]> {
-  const { signal, onProgress, rejectCheckoutChanges = false, continueAfterFailure } = options
+  const {
+    signal,
+    onProgress,
+    onResult,
+    onRunning,
+    rejectCheckoutChanges = false,
+    continueAfterFailure,
+  } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
-    const reporter = sweepReporter(onProgress, gates, offset)
+    const reporter = sweepReporter(onProgress, gates, offset, onRunning)
     await reporter.announce("gate", gate.name, gate.command)
     const result = await preparedGate(gate, worktree, log, {
       prepared,
@@ -109,6 +120,7 @@ async function runGates(
       log(`gate '${gate.name}': reused host proof for identical inputs`)
     }
     results.push(result)
+    onResult?.(gate, result)
     if (result.passed || (continueAfterFailure && !result.violation)) {
       return
     }
@@ -224,6 +236,7 @@ function commandOptions(
   return {
     onOutput: reporter.observe(phase, step, command),
     onWait: () => reporter.waiting(phase, step, command),
+    onRun: () => reporter.running(phase, step, command),
   }
 }
 

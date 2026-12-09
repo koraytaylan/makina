@@ -67,6 +67,8 @@ interface AmendmentRequest {
   subject: string
   /** Trees outside the integration checkout the architect reads, never writes. */
   readable?: readonly string[]
+  /** The task whose card shows the architect as an agent; absent shows none. */
+  card?: string
 }
 
 /** The integration checkout one amendment amends and its clean pre-amendment state. */

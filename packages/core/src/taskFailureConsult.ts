@@ -20,7 +20,7 @@ import {
   taskProgress,
   taskTurnOptions,
 } from "./taskRunState.ts"
-import { announceTaskStep } from "./taskStages.ts"
+import { announceTaskStep, runCardAgentSink } from "./taskStages.ts"
 import { enterTaskStage, implementationBrief } from "./taskWorker.ts"
 import { TransientError } from "./transientError.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
@@ -94,6 +94,7 @@ async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureCon
         tracked: deps,
         parentId: deps.invokingSessionID,
         spawn: consultationSpawn(context),
+        agent: { role: "architect", note: "consultation", sink: runCardAgentSink(deps) },
         turn: (api, id) =>
           promptVerdictWithFormatRetry(api, id, {
             packet: consultationPacket({

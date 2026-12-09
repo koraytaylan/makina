@@ -5,6 +5,7 @@ import type { PlanningRecord } from "./planningTypes.ts"
 import type { RepairStageReport } from "./repairCard.ts"
 import type { RepairModels } from "./repairRoles.ts"
 import type { PromptOptions, SessionApi } from "./sessions.ts"
+import type { CardAgentSink } from "./taskStages.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
@@ -36,6 +37,8 @@ interface RepairDriverOptions {
   tracking?: Omit<TrackedSessionDeps, "api">
   /** Reports each pass on the target plan's card. */
   reportStage?: RepairStageReport
+  /** Reports each worker as an agent of the repair's card. */
+  reportAgent?: CardAgentSink
 }
 
 export type { RepairDriverOptions }

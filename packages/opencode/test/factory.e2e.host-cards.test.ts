@@ -3,7 +3,7 @@ import { expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
-import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
+import type { TaskCardEvent, TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { GATE_CORRECTION_LEAD } from "@makina/core/prompts.ts"
 import {
   completeReport,
@@ -32,7 +32,14 @@ const ACCEPTING: Script = { develop: DEVELOP, review: ACCEPT }
 /** The stage reports of a run: every event, one task's, and its `stage (note)` lines. */
 function stageLog() {
   const events: TaskStageEvent[] = []
-  const listener = { onTaskStage: events.push.bind(events) }
+  // The stage reports of a run: an agent report changes no stage, note or model.
+  const listener = {
+    onTaskStage: (event: TaskCardEvent) => {
+      if (!("agent" in event)) {
+        events.push(event)
+      }
+    },
+  }
   const of = (task: string) => events.filter((event) => event.task === task)
   const noted = (task: string) =>
     of(task).flatMap((event) => {
@@ -195,7 +202,7 @@ test(
       signal: stop.signal,
       onTaskStage: (event) => {
         log.listener.onTaskStage(event)
-        if (event.task === FIRST_TASK && event.note === "worktree") {
+        if (event.task === FIRST_TASK && "note" in event && event.note === "worktree") {
           stop.abort(new Error("stop requested"))
         }
       },

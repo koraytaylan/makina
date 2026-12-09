@@ -55,7 +55,9 @@ async function hostDriven(name: string, script: Script, configText?: string, thr
   const h = await harness(name, "true", script, {
     configText,
     onTaskStage: (event) => {
-      events.push(event)
+      if (!("agent" in event)) {
+        events.push(event)
+      }
       if (throwing) {
         throw new Error("board unavailable")
       }

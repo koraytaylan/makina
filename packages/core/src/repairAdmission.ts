@@ -3,7 +3,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
-import type { TaskStageEvent } from "./factoryTypes.ts"
+import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { refuseUnsettledCheckouts } from "./leftCheckouts.ts"
 import { noop } from "./noop.ts"
@@ -35,7 +35,7 @@ async function admitRepairRun(
   deps: {
     readonly api: SessionApi
     readonly modelExists: ReadinessModelLookup
-    readonly onTaskStage?: (event: TaskStageEvent) => void
+    readonly onTaskStage?: (event: TaskCardEvent) => void
   },
   parentId: string,
   run: RepairRun,

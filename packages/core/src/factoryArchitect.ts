@@ -1,3 +1,4 @@
+import type { SpawnedAgent } from "./cardRoleSessions.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
@@ -40,6 +41,17 @@ interface ArchitectScope<T, R> {
   restartLog: (error: unknown, attempt: number) => string
   onTerminal?: (error: unknown) => Promise<unknown>
   beforeRestart?: () => Promise<void>
+  /** How each session of the scope shows as an agent of its card; absent shows none. */
+  agent?: SpawnedAgent
+}
+
+/** The note of one attempt's session: the scope's own, and that a fresh architect replaced a lost one. */
+function attemptAgent(agent: SpawnedAgent | undefined, attempt: number): SpawnedAgent | undefined {
+  if (agent === undefined || attempt === 0) {
+    return agent
+  }
+  const note = [agent.note, `fresh architect ${attempt + 1}`].filter((part) => part !== undefined)
+  return { ...agent, note: note.join(" · ") }
 }
 
 /**
@@ -59,18 +71,22 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
     if (await runStopRequested(deps)) {
       throw new IntegrationReviewStoppedError()
     }
-    const sessionId = await spawnTrackedSession(deps, {
-      [PARENT_ID_KEY]: invokingSessionID,
-      title: scope.title,
-      directory: scope.directory,
-      readable: scope.readable,
-      permissions: scope.permissions,
-      model: scope.model,
-      verification: integrationChecks(deps.plan, deps.config),
-      unrestrictedVerification: true,
-      // The scope's own signal, which its turn is bound to: a stop ends the spawn before a session exists.
-      signal: scope.signal,
-    })
+    const sessionId = await spawnTrackedSession(
+      deps,
+      {
+        [PARENT_ID_KEY]: invokingSessionID,
+        title: scope.title,
+        directory: scope.directory,
+        readable: scope.readable,
+        permissions: scope.permissions,
+        model: scope.model,
+        verification: integrationChecks(deps.plan, deps.config),
+        unrestrictedVerification: true,
+        // The scope's own signal, which its turn is bound to: a stop ends the spawn before a session exists.
+        signal: scope.signal,
+      },
+      attemptAgent(scope.agent, attempt),
+    )
     const outcome = await settled(scope.turn(sessionId))
     await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)
     if (!("error" in outcome)) {

@@ -50,7 +50,13 @@ test(
         },
         review: ACCEPT,
       },
-      { onTaskStage: (event) => events.push(event) },
+      {
+        onTaskStage: (event) => {
+          if (!("agent" in event)) {
+            events.push(event)
+          }
+        },
+      },
     )
     expect(await h.run()).toStartWith("completed:")
     const stages = events.filter((event) => event.task === TASK).map((event) => event.stage)

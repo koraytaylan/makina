@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
-import type { FactoryDeps, TaskStageEvent } from "./factoryTypes.ts"
+import type { FactoryDeps, TaskCardEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { unlessAbsent } from "./fsPath.ts"
 import type { HostPlatform } from "./hostPlatform.ts"
@@ -91,7 +91,7 @@ interface MakinaHost {
   /** Called before a marked run is judged, for what a resume needs that may arrive just after a load. */
   readonly beforeResume?: (signal: AbortSignal) => Promise<void>
   /** Receives each stage of every task and repair the core drives. Absent, stages are reported to no one. */
-  readonly onTaskStage?: (event: TaskStageEvent) => void
+  readonly onTaskStage?: (event: TaskCardEvent) => void
   /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
   readonly concurrencyCeiling?: number
   /**

@@ -1,6 +1,13 @@
 /** The host's stage drive: the loop that advances a task or a repair to its verified outcome, and the stage reports it keeps. */
+import type { AgentReport } from "./cardAgents.ts"
 import { errorMessage } from "./errorMessage.ts"
-import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskStageEvent } from "./factoryTypes.ts"
+import type {
+  FactoryDeps,
+  TaskCardEvent,
+  TaskOutcome,
+  TaskRunContext,
+  TaskStageEvent,
+} from "./factoryTypes.ts"
 import { journalEvent } from "./journal.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -75,6 +82,64 @@ function reportTaskStage(
   }
 }
 
+/** Where the agent reports of one card go: the card of a plan's run or repair and the feed's listener. */
+interface CardFeed {
+  readonly root: string
+  readonly plan: string
+  readonly card: string
+  readonly onTaskStage?: (event: TaskCardEvent) => void
+  readonly log: (message: string) => void
+}
+
+/** Reports one agent of a card; it never throws, so what it reports on is never changed by it. */
+type CardAgentSink = (agent: AgentReport) => void
+
+/**
+ * The sink of `feed`'s card, or none when the feed has no listener, so nothing is reported where
+ * nothing listens. Each report is journaled as an `agent` event and handed to the listener; a
+ * listener failure is logged and never changes the work.
+ */
+function cardAgentSink(feed: CardFeed): CardAgentSink | undefined {
+  const { root, plan, card, onTaskStage } = feed
+  if (onTaskStage === undefined) {
+    return undefined
+  }
+  return (agent) => {
+    try {
+      journalEvent("agent", {
+        plan,
+        task: card,
+        id: agent.id,
+        kind: agent.kind,
+        role: agent.role,
+        state: agent.state,
+        note: agent.note,
+        model: agent.model,
+      })
+      onTaskStage({ root, plan, task: card, agent, at: agent.at })
+    } catch (error) {
+      feed.log(`task ${card}: the ${agent.role} agent report failed: ${errorMessage(error)}`)
+    }
+  }
+}
+
+/**
+ * The agent sink of the card these deps drive, or of `card` when it names one (the integration's or
+ * a repair's); deps that drive no task and name no card have none.
+ */
+function runCardAgentSink(deps: FactoryDeps, card: string | undefined = deps.drivenTask) {
+  if (card === undefined) {
+    return
+  }
+  return cardAgentSink({
+    root: deps.root,
+    plan: deps.plan.slug,
+    card,
+    onTaskStage: deps.onTaskStage,
+    log: deps.log,
+  })
+}
+
 /** Announce a stage of the task these deps drive; deps outside a task's own drive announce nothing. */
 async function announceHostStage(
   deps: FactoryDeps,
@@ -128,14 +193,16 @@ async function announceTaskStep(
   await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task}: ${text}.`, { task, stage })
 }
 
-export type { TaskStageDetail }
+export type { CardAgentSink, CardFeed, TaskStageDetail }
 export {
   announceHostStage,
   announceTaskStep,
+  cardAgentSink,
   driveHostStages,
   finishHostStages,
   INTEGRATION_CARD,
   REPAIR_CARD,
   RUN_CARD_IDS,
   reportTaskStage,
+  runCardAgentSink,
 }

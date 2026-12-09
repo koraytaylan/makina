@@ -1,3 +1,4 @@
+import { reportRoleEnd, reportRoleStart, type SpawnedAgent } from "./cardRoleSessions.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -152,13 +153,15 @@ type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSes
 
 /**
  * Spawn a role session and register it for immediate host interruption on stop. A run's role keeps
- * its current plan's declared toolchains in its shell unless the spawn names its own.
+ * its current plan's declared toolchains in its shell unless the spawn names its own. A spawn that
+ * names its `agent` also shows as a running row on its card, which its finish ends.
  */
 async function spawnTrackedSession(
   deps: TrackedSessionDeps & { plan?: Pick<Plan, "toolchains"> & Partial<Pick<Plan, "slug">> } & {
     drivenTask?: string
   },
   options: SpawnOptions,
+  agent?: SpawnedAgent,
 ): Promise<string> {
   const toolchains = options.toolchains ?? deps.plan?.toolchains
   const plan = deps.plan?.slug
@@ -169,21 +172,26 @@ async function spawnTrackedSession(
     ...(plan !== undefined && task !== undefined && { task: { plan, task } }),
   })
   deps.trackSession?.(id)
+  reportRoleStart(id, options, agent)
   return id
 }
 
 /**
  * Finish a role session after its host turn is cancelled, unregistering it only
  * once the finish is confirmed; an unconfirmed finish stays tracked so a later
- * stop still interrupts a session that may be running.
+ * stop still interrupts a session that may be running. A confirmed finish ends the session's row on
+ * its card once, as `outcome` (else the turn `recordRoleTurn` kept) settled; an unconfirmed one
+ * leaves it running.
  */
 async function finishTrackedSession(
   deps: TrackedSessionDeps,
   parentId: string,
   sessionId: string,
+  outcome?: Settled<unknown>,
 ): Promise<void> {
   await finishRoleSession(deps.api, parentId, sessionId)
   deps.untrackSession?.(sessionId)
+  reportRoleEnd(sessionId, outcome)
 }
 
 /**
@@ -201,7 +209,7 @@ async function finishAfterTurn(
   sessionId: string,
   outcome: Settled<unknown>,
 ): Promise<void> {
-  const cleanup = await settled(finishTrackedSession(deps, parentId, sessionId))
+  const cleanup = await settled(finishTrackedSession(deps, parentId, sessionId, outcome))
   if (!("error" in cleanup)) {
     return
   }

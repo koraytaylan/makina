@@ -1,4 +1,6 @@
 /** A read-only architect consultation in a task checkout and the checkout judgement that guards it. */
+
+import type { SpawnedAgent } from "./cardRoleSessions.ts"
 import {
   type CheckoutState,
   checkoutState,
@@ -36,6 +38,8 @@ interface ConsultationSession<T> {
   /** The conversation the session is a child of, and the one that finishes it. */
   parentId: string
   spawn: SpawnOptions
+  /** How the architect shows as an agent of its card; absent shows nothing. */
+  agent?: SpawnedAgent
   turn: (api: SessionApi, sessionId: string) => Promise<T>
 }
 
@@ -52,7 +56,7 @@ async function runReadOnlyConsultation<T>(
 ): Promise<T> {
   const before = await checkoutState(site.worktree)
   const { tracked, parentId } = session
-  const id = await spawnTrackedSession(tracked, session.spawn)
+  const id = await spawnTrackedSession(tracked, session.spawn, session.agent)
   const outcome = await settled(session.turn(tracked.api, id))
   let turnError: unknown
   if ("error" in outcome) {
@@ -61,7 +65,7 @@ async function runReadOnlyConsultation<T>(
     turnError = undefined
   }
   // Interrupt the architect before judging the checkout so it cannot keep mutating it.
-  const cleanup = await settled(finishTrackedSession(tracked, parentId, id))
+  const cleanup = await settled(finishTrackedSession(tracked, parentId, id, outcome))
   if ("error" in cleanup) {
     await refuseUnconfirmedConsultation(site, { id, before, cleanup: cleanup.error, turnError })
   }
