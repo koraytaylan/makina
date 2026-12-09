@@ -11,7 +11,7 @@
 interface WorkItemPart {
   /** The part's stable key in its tracker, as an item's is. */
   readonly key: string
-  /** Empty for a closed part the source does not trust. */
+  /** The part's own title. */
   readonly title: string
   /** The description as plain text; empty for a part without one and for a closed part. */
   readonly body: string
@@ -46,8 +46,8 @@ interface WorkItem {
    */
   readonly comments?: readonly string[]
   /**
-   * Why the item cannot be worked whole as its tracker holds it, such as a sub-item the source does
-   * not trust. Intake blocks such an item with this cause and never works a part of it.
+   * Why the item cannot be worked whole as its tracker holds it, such as an open sub-item that has
+   * sub-items of its own. Intake blocks such an item with this cause and never works a part of it.
    */
   readonly refusal?: string
 }

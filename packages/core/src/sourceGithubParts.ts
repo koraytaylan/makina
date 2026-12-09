@@ -1,12 +1,17 @@
 /**
  * A GitHub issue's sub-issues as the parts of its work item. They are read with the issue, and an
- * open one counts only when it meets the source's own trusted conditions, lies in the same
- * repository and has no sub-issues of its own; otherwise the issue is refused whole.
+ * open one counts when it lies in the same repository and has no sub-issues of its own; otherwise
+ * the issue is refused whole.
+ *
+ * A sub-issue is trusted by descent: it need not meet the source's label, assignee and milestone
+ * conditions itself. Only a person with at least triage permission in the repository can make an
+ * issue a sub-issue of another, exactly as only such a person can set a label, an assignee or a
+ * milestone, so attaching it to an item the source selected is that person's act of trust. A closed
+ * sub-issue is listed with its own title for the same reason. A sub-issue the conditions do not
+ * select is still never an item of its own.
  */
 import type { GithubApi } from "./githubApi.ts"
-import { issueTrusted } from "./sourceFilter.ts"
 import { type RepliedIssue, repliedIssue, repliedOpen } from "./sourceGithubIssue.ts"
-import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
 
 /** Sub-issues a refusal names before it counts the rest. */
@@ -42,7 +47,6 @@ function inRepositoryOf(issue: RepliedIssue, sub: RepliedIssue): boolean {
 
 /** Why `issue` cannot be taken with its sub-issues as they stand; undefined when it can. */
 function partsRefusal(
-  filter: IssueFilter,
   issue: RepliedIssue,
   listing: { readonly subIssues: readonly SubIssue[]; readonly truncated: boolean },
 ): string | undefined {
@@ -54,10 +58,6 @@ function partsRefusal(
   if (foreign.length > 0) {
     return `its open sub-issues must be in the same repository to be read and closed with it, and these are not: ${namedIssues(foreign, (sub) => sub.url)}`
   }
-  const untrusted = open.filter((sub) => !issueTrusted(filter, sub.facts))
-  if (untrusted.length > 0) {
-    return `its open sub-issues must meet the source's label, assignee and milestone conditions for their text to be trusted, and these do not: ${namedIssues(untrusted, byNumber)}`
-  }
   const nested = open.filter((sub) => sub.subIssues > 0)
   if (nested.length > 0) {
     return `its open sub-issues must have no sub-issues of their own, which are not read, and these have: ${namedIssues(nested, byNumber)}`
@@ -65,22 +65,14 @@ function partsRefusal(
   return undefined
 }
 
-/** The title a closed sub-issue is listed with: its own when the source trusts it, else none. */
-function closedTitle(filter: IssueFilter, issue: RepliedIssue): string {
-  if (issueTrusted(filter, issue.facts)) {
-    return issue.title
-  }
-  return ""
-}
-
 /** The sub-issue as a part: an open one whole, a closed one by its key and title alone. */
-function partOf(filter: IssueFilter, sub: SubIssue): WorkItemPart {
+function partOf(sub: SubIssue): WorkItemPart {
   const { issue, open } = sub
-  const { key, url } = issue
+  const { key, title, url } = issue
   if (open) {
-    return { key, title: issue.title, body: issue.body, url, open }
+    return { key, title, body: issue.body, url, open }
   }
-  return { key, title: closedTitle(filter, issue), body: "", url, open }
+  return { key, title, body: "", url, open }
 }
 
 /**
@@ -91,7 +83,6 @@ function partOf(filter: IssueFilter, sub: SubIssue): WorkItemPart {
  */
 async function itemWithParts(
   api: GithubApi,
-  filter: IssueFilter,
   issue: RepliedIssue,
   signal: AbortSignal | undefined,
 ): Promise<WorkItem> {
@@ -113,13 +104,11 @@ async function itemWithParts(
     }
     return [{ issue: replied, open: repliedOpen(value, subject) }]
   })
-  const refusal = partsRefusal(filter, issue, { subIssues, truncated })
+  const refusal = partsRefusal(issue, { subIssues, truncated })
   if (refusal !== undefined) {
     return { ...item, refusal }
   }
-  const parts = subIssues
-    .filter((sub) => sub.open || inRepositoryOf(issue, sub.issue))
-    .map((sub) => partOf(filter, sub))
+  const parts = subIssues.filter((sub) => sub.open || inRepositoryOf(issue, sub.issue)).map(partOf)
   if (parts.length === 0) {
     return item
   }

@@ -233,7 +233,7 @@ GitLab issues, Azure Boards work items and Jira:
 | Operation | Use |
 | --- | --- |
 | `items()` | The admitted open items, oldest first |
-| `read(item, own)` | The item read whole when it is taken: the comments on it and on each open sub-item that the source trusts, and which open sub-item waits for which. `own` holds the ids of the comments makina posted, which are never read back as a person's. Only the GitHub source has it; an item of another source is read as listed |
+| `read(item, own)` | The item read whole when it is taken: the comments on it and on each open sub-item, and which open sub-item waits for which. `own` holds the ids of the comments makina posted, which are never read back as a person's. Only the GitHub source has it; an item of another source is read as listed |
 | `comment(item, text)` | One comment on the item; answers the id of the comment it became, where the tracker gives one |
 | `mark(item, state)` | `started` or `done`: a transition or a close, where the service has one |
 
@@ -655,21 +655,21 @@ A GitHub issue with sub-issues is one item, and its sub-issues are its parts
 request per issue that counts any, and a selected issue whose parent is also
 selected is that parent's part, never an item beside it.
 
-- **Trust.** A sub-issue's text is worked from, so an open sub-issue must meet
-  the source's label, assignee and milestone conditions itself. The title
-  condition selects the item and is not asked of its parts. GitHub does not
-  say who may attach a sub-issue, so the parent's own conditions prove nothing
-  about its children.
-- **Whole or not at all.** An item is closed whole, so it is never read in
-  part. An open sub-issue that is not trusted, lies in another repository or
-  has sub-issues of its own makes the source refuse the item, and so does a
-  listing cut at the page cap; intake blocks a refused item before it claims
-  or reads anything. The same holds for an item whose quotation, with its
-  comments, is larger than one reader is given. A refusal names the sub-issues
-  by number, never by their text, so editing an untrusted sub-issue does not
-  take the item again.
+- **Trust.** A sub-issue's text is worked from, and it is trusted by descent:
+  an open sub-issue of an item the source selected is part of it whether or
+  not it meets the source's label, assignee and milestone conditions itself.
+  The conditions select the item and are not asked of its parts. On GitHub
+  only a person with at least triage permission in the repository can attach
+  a sub-issue, as only such a person can set a label, so attaching one to a
+  trusted item is that person's act of trust.
+- **What refuses an item.** An open sub-issue that lies in another repository
+  or has sub-issues of its own makes the source refuse the item, and so does
+  a listing cut at the page cap; intake blocks a refused item before it
+  claims or reads anything. The same holds for an item whose quotation, with
+  its comments, is larger than one reader is given. A refusal names the
+  sub-issues by number or address, never by their text.
 - **Closed sub-issues** are done and are no task. The readers are told their
-  keys, and their titles when they are trusted.
+  keys and titles.
 - **One task each.** Each open sub-issue is one task of the item's plan, as
   written. Its reader is shown its own text and comments whole, the item's own
   text for context and the other tasks by key and title
@@ -903,11 +903,11 @@ once, not on every poll, and so is every other unchanged answer.
   the proven move; a push never targets the base branch.
 - Safety: runs, stops and resume. The watch's stop marker in the four stop
   bullets; the `review` phase; delivery faults settle as stops.
-- Safety: host authority, for sub-issues. An open sub-issue is trusted only
-  by the source's own conditions; an item is read whole or blocked; the
-  framed quotation is the only form in which an item's text reaches any
-  reader or implementer; the sub-issues an item was read with are closed before
-  it.
+- Safety: host authority, for sub-issues. An open sub-issue of an item the
+  source selected is trusted by descent; a sub-issue a reader cannot work is
+  left out and never blocks its item; the framed quotation is the only form
+  in which an item's text reaches any reader or implementer; the sub-issues
+  that were worked are closed before their item.
 - Safety: host authority, for the watch tool. It writes only `[source]`,
   proves the source against its tracker before it saves, returns item keys
   and never tracker text, and is denied to every role.

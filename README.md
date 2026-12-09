@@ -1838,9 +1838,12 @@ complete. A closed sub-issue is done and is no task: its readers are told its
 number and title, nothing more. Nothing is planned or cut up; see
 [How a tracker item is read](#how-a-tracker-item-is-read).
 
-- An open sub-issue must itself meet `source.labels`, `source.assignee` and
-  `source.milestone`, since its text is worked from as the issue's is.
-  `source.title` applies to the issue alone. To take one parent issue whose
+- A sub-issue needs no label of its own. `source.labels`, `source.assignee`,
+  `source.milestone` and `source.title` select the issue; its open sub-issues
+  are part of it whatever they carry, since on GitHub only a person who may
+  triage the repository can attach a sub-issue, as only such a person can set
+  a label. Its text is worked from as the issue's is, so attach to a selected
+  issue only what you would label yourself. To take one parent issue whose
   sub-issues share its label, name the label and a text only the parent's title
   holds:
 
@@ -1855,8 +1858,8 @@ number and title, nothing more. Nothing is planned or cut up; see
 - A sub-issue that the filter also selects is never taken as an item of its own
   while its parent issue is selected: it is that item's part.
 - An item is blocked, with the cause posted
-  on the issue and nothing read, when an open sub-issue does not meet the
-  conditions, lies in another repository, or has sub-issues of its own (those
+  on the issue and nothing read, when an open sub-issue lies in another
+  repository or has sub-issues of its own (those
   are not read); when GitHub lists more sub-issues than makina reads; and when
   the issue, its sub-issues and their comments are more than 262,144 bytes of text or more than
   100 sub-issues. A reader is shown 8,000 characters of the issue's own description
@@ -1865,8 +1868,7 @@ number and title, nothing more. Nothing is planned or cut up; see
   text says how much was left out. A blocked
   item is read again once its title, its description or one of its sub-issues
   changes, or when you name it with `/makina-implement <item>`; its comments
-  are no part of that change, and editing a sub-issue that does not meet the
-  conditions changes nothing.
+  are no part of that change.
 - makina comments on the issue and, once a sub-issue's reader found something
   to say about it, on that sub-issue (see below). A sub-issue someone adds
   after the item was taken is not part of its plan and is not closed with it.

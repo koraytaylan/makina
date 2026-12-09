@@ -33,7 +33,8 @@ function holdsName(names: readonly string[], name: string): boolean {
 /**
  * Whether `issue` meets every condition of `filter` that only people the repository trusts can set:
  * its labels, its assignee and its milestone. A title is none, since whoever opens an issue chooses
- * it. This is what makes an issue's text trusted, also where the issue is no item of its own.
+ * it. This is what makes an item's text trusted; a sub-issue of such an item is trusted by descent
+ * (`packages/core/src/sourceGithubParts.ts`), whether or not it meets these conditions itself.
  */
 function issueTrusted(filter: IssueFilter, issue: Omit<IssueFacts, "title">): boolean {
   return (
@@ -99,4 +100,4 @@ function planSelected(
 }
 
 export type { IssueFacts }
-export { issueSelected, issueTrusted, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }
+export { issueSelected, LABEL_SEPARATOR, labelQuery, planSelected, queryableFilter }

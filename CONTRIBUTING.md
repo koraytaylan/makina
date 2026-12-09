@@ -902,11 +902,13 @@ reviewers must check these manually:
   says its plans are complete is recorded as posted before it is posted
   (`completionPosted`), so a retried close never posts it twice and a comment
   the tracker refused is lost.
-- A sub-item is part of its item only when the source trusts it by its own
-  conditions: an open GitHub sub-issue must meet the source's label, assignee
-  and milestone conditions itself, lie in the item's repository and have no
-  sub-issues of its own (`packages/core/src/sourceGithubParts.ts`). An item
-  with a sub-item that does not, or one too large to quote whole
+- A sub-item of an item the source selected is trusted by descent: an open
+  GitHub sub-issue is part of its item whether or not it meets the source's
+  label, assignee and milestone conditions itself, since attaching a
+  sub-issue is, like setting a label, the act of a person who may triage the
+  repository. It must lie in the item's repository and have no sub-issues of
+  its own (`packages/core/src/sourceGithubParts.ts`). An item with a sub-item
+  that does not, or one too large to quote whole
   (`itemQuotationRefusal`, `packages/core/src/itemQuotation.ts`, judged before
   any claim and again once its comments are read), is blocked before any
   reading and is never read in part. A refusal names sub-items by number,

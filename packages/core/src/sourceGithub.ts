@@ -59,7 +59,7 @@ async function selectedIssues(
     return [issue]
   })
   return await mapSequentially(withoutSelectedSubIssues(selected), (issue) =>
-    itemWithParts(api, filter, issue, signal),
+    itemWithParts(api, issue, signal),
   )
 }
 

@@ -229,10 +229,11 @@ test(
 test("an item blocked before it was taken is told it was taken once it is read", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
-    const sub = github.addIssue({ title: "Unlabelled", body: "Do it.", parent: issue })
+    const sub = github.addIssue({ title: "Nested", body: "Do it.", parent: issue })
+    const deeper = github.addIssue({ title: "Deeper", parent: sub })
     const harness = await intakeHarness(github, { script: [{ kind: "ready", slug: "math-tools" }] })
     expect((await intakeStep(harness.inputs)).kind).toBe("blocked")
-    github.issue(sub).labels.push(LABEL)
+    github.issue(deeper).parent = null
     expect((await intakeStep(harness.inputs)).kind).toBe("planned")
     expect(told(github, issue)[0]).toContain("could not be started")
     expect(told(github, issue)).toContain(TAKEN_COMMENT)
