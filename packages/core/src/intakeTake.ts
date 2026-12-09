@@ -106,12 +106,13 @@ async function startReading(
 function workedAndLeft(
   record: IntakeRecord,
   left: readonly LeftOut[],
+  item: WorkItem,
 ): Pick<IntakeRecord, "parts" | "left" | "leftReasons"> {
   const keys = left.map((entry) => entry.key)
   const parts = (record.parts ?? []).filter((key) => !keys.includes(key))
   return {
     ...(parts.length > 0 && { parts }),
-    ...(left.length > 0 && { left: keys, leftReasons: leftReasonsOf(left) }),
+    ...(left.length > 0 && { left: keys, leftReasons: leftReasonsOf(left, item.parts) }),
   }
 }
 
@@ -128,7 +129,7 @@ async function recordReady(
   const { reading } = ready
   const saved: IntakeRecord = {
     ...itemFields(record),
-    ...workedAndLeft(record, reading.left),
+    ...workedAndLeft(record, reading.left, item),
     state: "ready",
     branch: ready.branch,
     read: true,

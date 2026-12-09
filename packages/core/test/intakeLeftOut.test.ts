@@ -58,6 +58,7 @@ test(
         state: "approved",
         parts: [String(first), String(third)],
         left: [String(second)],
+        leftReasons: [{ key: String(second), reason: REASON, title: "Subtract" }],
       })
       expect(told(github, second)).toEqual([
         `This sub-item is left out of the work on #${issue}, which starts without it: ${REASON}\n\n${STAYS_OPEN}`,

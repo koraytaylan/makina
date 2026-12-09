@@ -136,6 +136,14 @@ function isStopRequestReason(reason: string): boolean {
   return reason.startsWith(STOP_REASON_PREFIX)
 }
 
+/**
+ * Whether an abort reason is a person's stop: a kill-switch marker some route wrote other than the
+ * automatic repair, whose own limit is the host's stop and leaves the run for a person to resume.
+ */
+function isPersonStopReason(reason: string): boolean {
+  return isStopRequestReason(reason) && reason !== stopReasonFor("automatic-repair")
+}
+
 /** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
 function unreadableMarkerReason(error: unknown): string | undefined {
   if (isMissingFileError(error)) {
@@ -168,6 +176,7 @@ function markerSource(text: string): StopSource | undefined {
 
 export type { StopSource }
 export {
+  isPersonStopReason,
   isStopRequestReason,
   liftAutomaticRepairStop,
   requestStop,

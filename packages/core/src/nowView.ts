@@ -1,0 +1,110 @@
+/**
+ * The Now view: what is under way in one checkout, as one plain data value both hosts draw. `nowView`
+ * is pure over the data a host has loaded (`loadNowView` in `nowViewLoad.ts` loads it); it holds each
+ * piece of work as a block with its rail, its sentence and its lists, orders the blocks that need a
+ * person first, and bounds everything it holds.
+ */
+
+import { bandOf, hintOf, idleOf, stateOf, watchOf } from "./nowViewBand.ts"
+import {
+  MAX_NEEDS_BLOCKS,
+  MAX_NOW_BLOCKS,
+  MAX_NOW_FAILURES,
+  NOW_FAILURE_CHARACTERS,
+} from "./nowViewBounds.ts"
+import { type NowContext, type NowDraft, type NowGroup, nowContext } from "./nowViewContext.ts"
+import type { NowViewInputs } from "./nowViewInputs.ts"
+import { itemDrafts } from "./nowViewItem.ts"
+import { quietSections } from "./nowViewQuiet.ts"
+import { runDraft } from "./nowViewRun.ts"
+import { oneLine } from "./nowViewText.ts"
+import type { NowView } from "./nowViewTypes.ts"
+
+/** The groups in the order the view lists them: what needs a person first. */
+const GROUP_ORDER: readonly NowGroup[] = ["needs", "repairing", "working", "review"]
+
+/** Every draft the inputs make: the work before a run, then each plan's run. */
+function allDrafts(ctx: NowContext): NowDraft[] {
+  const drafts = itemDrafts(ctx)
+  for (const plan of ctx.published) {
+    const draft = runDraft(ctx, plan)
+    if (draft !== undefined) {
+      drafts.push(draft)
+    }
+  }
+  return drafts
+}
+
+/** The drafts in the view's order; those that need a person are newest first. */
+function ordered(drafts: readonly NowDraft[]): NowDraft[] {
+  return GROUP_ORDER.flatMap((group) =>
+    drafts.filter((draft) => draft.group === group).toSorted((a, b) => b.at - a.at),
+  )
+}
+
+/** The line of a plan whose record cannot be read, with the cause when there is one. */
+function unreadableLine(slug: string, cause: string | undefined): string {
+  if (cause === undefined) {
+    return `${slug}: its record cannot be read`
+  }
+  return `${slug}: its record cannot be read: ${cause}`
+}
+
+/** The lines of what could not be read: the loader's, and each plan's, run's and the tracker's own. */
+function failureLines(ctx: NowContext): string[] {
+  const { inputs } = ctx
+  const lines = [...inputs.failures]
+  for (const plan of inputs.plans) {
+    const error = plan.checkpointError ?? plan.readError
+    const quiet = plan.execution === "not started" || plan.execution === "complete"
+    if (plan.invalidRecord === true) {
+      lines.push(unreadableLine(plan.slug, error))
+    } else if (error !== undefined && quiet) {
+      lines.push(`${plan.slug}: ${error}`)
+    }
+  }
+  for (const run of inputs.runs) {
+    if (run.error !== undefined) {
+      lines.push(`${run.slug}: its run cannot be shown: ${run.error}`)
+    }
+  }
+  if (inputs.work?.error !== undefined) {
+    lines.push(`The tracker could not be read: ${inputs.work.error}`)
+  }
+  return lines.slice(0, MAX_NOW_FAILURES).map((line) => oneLine(line, NOW_FAILURE_CHARACTERS))
+}
+
+/** The view of `inputs` at `now`. */
+function nowView(inputs: NowViewInputs, now: number): NowView {
+  const ctx = nowContext(inputs, now)
+  const drafts = ordered(allDrafts(ctx))
+  const needs = drafts.filter((draft) => draft.group === "needs")
+  const demoted = new Set(needs.slice(MAX_NEEDS_BLOCKS))
+  const kept = drafts.filter((draft) => !demoted.has(draft))
+  const shown = kept.slice(0, MAX_NOW_BLOCKS)
+  const watch = watchOf(inputs.watch, inputs.settings.selection, now)
+  const state = stateOf(
+    shown.map((draft) => draft.block),
+    demoted.size > 0,
+    watch,
+  )
+  const slugs = new Set(drafts.flatMap((draft) => draft.slugs))
+  const items = inputs.work?.items.length
+  return {
+    state,
+    blocks: shown.map((draft) => draft.block),
+    moreBlocks: kept.length - shown.length,
+    quiet: quietSections(ctx, slugs, [...demoted]),
+    ...(shown.length === 0 && { idle: idleOf(watch) }),
+    hint: hintOf(state),
+    counts: {
+      plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,
+      ...(items !== undefined && { items }),
+    },
+    ...(bandOf(shown[0]) !== undefined && { band: bandOf(shown[0]) }),
+    watch,
+    failures: failureLines(ctx),
+  }
+}
+
+export { nowView }
