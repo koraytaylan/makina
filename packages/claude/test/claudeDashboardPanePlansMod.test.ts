@@ -2,7 +2,6 @@
 import { beforeEach, expect, test } from "bun:test"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { refreshOpenPane } from "../src/modPane.ts"
 import { PANE_UNREADABLE_TEXT } from "../src/modPaneRead.ts"
 import { PANE_DIGEST_CHARACTERS } from "../src/paneFields.ts"
@@ -14,10 +13,11 @@ import {
   descendingPlans,
   drawPane,
   engineRequests,
-  forgetPaneHolder,
   paneContext,
+  paneModelOf,
   paneReplies,
   planFixture,
+  showPlansTab,
 } from "./claudeDashboardPaneFixtures.ts"
 import { fakeEngine } from "./claudeFakeEngine.ts"
 import { drawnText } from "./claudeModUiHarness.ts"
@@ -30,12 +30,14 @@ const OTHER_DIGEST = "f".repeat(PANE_DIGEST_CHARACTERS)
 /** Refresh ticks a persistent page failure runs through. */
 const FAILING_TICKS = 3
 
-beforeEach(forgetPaneHolder)
+beforeEach(() => {
+  showPlansTab()
+})
 
 /** A model of `count` plans with long titles, so its rows take several pages. */
 function pagedModel(count = PAGED_PLANS) {
   const title = "t".repeat(LONG_TITLE_CHARACTERS)
-  return dashboardPaneModel(descendingPlans(count).map((plan) => ({ ...plan, title })))
+  return paneModelOf(descendingPlans(count).map((plan) => ({ ...plan, title })))
 }
 
 /** The slugs a drawn pane lists. */
@@ -71,9 +73,9 @@ test("a head whose digest the mod holds costs no page request and keeps the rows
 test("a changed digest reads the new rows from the start", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  engineRequests(ctx, paneReplies(dashboardPaneModel(descendingPlans(1))))
+  engineRequests(ctx, paneReplies(paneModelOf(descendingPlans(1))))
   await refreshOpenPane(ctx, REFRESH)
-  const newer = dashboardPaneModel(descendingPlans(2))
+  const newer = paneModelOf(descendingPlans(2))
   const requests = engineRequests(ctx, paneReplies(newer))
   await refreshOpenPane(ctx, REFRESH)
   expect(requests).toEqual([PANE_REQUEST_ARGUMENT, panePlansRequest(newer.plans.digest, 0)])
@@ -83,9 +85,9 @@ test("a changed digest reads the new rows from the start", async () => {
 test("a page of another digest keeps the held rows under the new header, and the next tick retries", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  engineRequests(ctx, paneReplies(dashboardPaneModel(descendingPlans(1))))
+  engineRequests(ctx, paneReplies(paneModelOf(descendingPlans(1))))
   await refreshOpenPane(ctx, REFRESH)
-  const newer = dashboardPaneModel(descendingPlans(2))
+  const newer = paneModelOf(descendingPlans(2))
   const replies = paneReplies(newer)
   const page = panePlansRequest(newer.plans.digest, 0)
   const healthy = replies[page]
@@ -96,7 +98,7 @@ test("a page of another digest keeps the held rows under the new header, and the
   const requests = engineRequests(ctx, replies)
   await refreshOpenPane(ctx, REFRESH)
   const drawn = drawnText(await drawPane(hooks, ctx))
-  expect(drawn).toContain("idle; no run is live; 2 plans.")
+  expect(drawn).toContain(" Plans 2 ")
   expect(await drawnSlugs(hooks, ctx)).toEqual(["0001-plan"])
   replies[page] = healthy
   requests.length = 0
@@ -106,7 +108,7 @@ test("a page of another digest keeps the held rows under the new header, and the
 })
 
 test("a sequence that cannot advance ends: no rows, too many rows or the wrong start hold nothing new", async () => {
-  const model = dashboardPaneModel(descendingPlans(2))
+  const model = paneModelOf(descendingPlans(2))
   const { digest, rows } = model.plans
   const replies = paneReplies(model)
   const page = panePlansRequest(digest, 0)
@@ -116,7 +118,7 @@ test("a sequence that cannot advance ends: no rows, too many rows or the wrong s
     { digest, start: 1, rows },
   ]
   await forEachSequentially(stalledPages, async (stalled) => {
-    forgetPaneHolder()
+    showPlansTab()
     const hooks = captureMod()
     const { ctx } = paneContext()
     const requests = engineRequests(ctx, {
@@ -148,7 +150,7 @@ test("a list that loses its rows mid-sequence leaves the first pages unheld", as
 test("a refused page shows the unavailable line, logs once without the request command, and the rows return with the engine", async () => {
   const hooks = captureMod()
   const { ctx, logs, transcript } = paneContext()
-  const model = dashboardPaneModel([planFixture()])
+  const model = paneModelOf([planFixture()])
   const page = panePlansRequest(model.plans.digest, 0)
   const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no pages today`
   const healthy = paneReplies(model)
@@ -172,7 +174,7 @@ test("a refused page shows the unavailable line, logs once without the request c
 test("an unreadable page shows the unavailable line and logs the data as unreadable", async () => {
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
-  const model = dashboardPaneModel([planFixture()])
+  const model = paneModelOf([planFixture()])
   engineRequests(ctx, {
     ...paneReplies(model),
     [panePlansRequest(model.plans.digest, 0)]: { ok: true, text: "not a page" },
@@ -187,8 +189,8 @@ test("an unreadable page shows the unavailable line and logs the data as unreada
 test("a read a newer one overtook changes nothing, so the pane keeps the newer rows", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  const older = paneReplies(dashboardPaneModel(descendingPlans(1)))
-  const newer = paneReplies(dashboardPaneModel(descendingPlans(2)))
+  const older = paneReplies(paneModelOf(descendingPlans(1)))
+  const newer = paneReplies(paneModelOf(descendingPlans(2)))
   const gate = Promise.withResolvers<void>()
   let reads = 0
   ctx.http.fetch = fakeEngine(async ({ body }) => {

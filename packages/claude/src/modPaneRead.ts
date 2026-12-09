@@ -9,8 +9,9 @@ import { PRODUCT_NAME } from "../../core/src/commandText.ts"
 import { printableExcerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
-import type { PaneState } from "./dashboardPaneView.tsx"
+import type { PaneShown, PaneState } from "./dashboardPaneView.tsx"
 import { readOpenTaskLogs } from "./modPaneLog.ts"
+import { type HeldNow, NO_HELD_NOW, readNow } from "./modPaneNow.ts"
 import {
   type HeldPlans,
   NO_HELD_PLANS,
@@ -19,14 +20,14 @@ import {
 } from "./modPanePlans.ts"
 import { type CommandOutcome, engineCommandOutcome, logDebug } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
-import { PANE_REQUEST_ARGUMENT, type PaneModel, parsePaneModel } from "./paneModel.ts"
+import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "./paneModel.ts"
 
 /**
  * Registry name of the pane state the dashboard render hook draws, shared by the command and the
  * refresh tick. A holder of an earlier shape stays behind under its own name across a plugin reload,
  * so this name changes with the holder's or the model's shape.
  */
-const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPaneState"
+const DASHBOARD_PANE_REGISTRY_NAME = "claude-dashboard-pane-now"
 
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
@@ -40,24 +41,32 @@ const MAX_REPORTED_ERROR_CHARACTERS = 512
 /** What a failure line calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
 
-/** What one read of the engine's pane came to: the model to draw and the plan rows it holds. */
+/** What one read of the engine's pane came to: what to draw, and the plan rows and Now view it holds. */
 interface PaneRead {
-  readonly model: PaneModel
+  readonly shown: PaneShown
   readonly plans: HeldPlans
+  readonly now: HeldNow
+}
+
+/** What the mod holds between reads, so a digest that did not change costs no page request. */
+interface PaneHeld {
+  readonly plans: HeldPlans
+  readonly now: HeldNow
 }
 
 /**
  * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
  * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
  * failures on the refresh tick writes one debug line. `frame` counts refresh ticks, and picks the
- * spinner frame the pane draws. `plans` holds the plan rows last read whole, and `reading` numbers the
- * reads, so a read a newer one overtook changes nothing.
+ * spinner frame the pane draws. `plans` holds the plan rows and `now` the Now view last read whole, and
+ * `reading` numbers the reads, so a read a newer one overtook changes nothing.
  */
 interface PaneHolder {
   state: PaneState
   failure: string | undefined
   frame: number
   plans: HeldPlans
+  now: HeldNow
   reading: number
 }
 
@@ -70,6 +79,7 @@ function paneHolder(): PaneHolder {
       failure: undefined,
       frame: 0,
       plans: NO_HELD_PLANS,
+      now: NO_HELD_NOW,
       reading: 0,
     }),
   )
@@ -85,8 +95,8 @@ function paneRequest($: ModHookContext): (args: string) => Promise<CommandOutcom
   return (args) => engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, args)
 }
 
-/** Reads the engine's pane model and any plan rows it changed, or says why it could not be read. */
-async function readPaneModel($: ModHookContext, held: HeldPlans): Promise<PaneRead | string> {
+/** Reads the engine's pane model and any Now view or plan rows it changed, or says why it could not be read. */
+async function readPaneModel($: ModHookContext, held: PaneHeld): Promise<PaneRead | string> {
   const request = paneRequest($)
   try {
     const outcome = await request(PANE_REQUEST_ARGUMENT)
@@ -97,11 +107,20 @@ async function readPaneModel($: ModHookContext, held: HeldPlans): Promise<PaneRe
     if (model === undefined) {
       return readFailure(PANE_DATA_UNREADABLE_TEXT)
     }
-    const plans = await readPlanRows(request, model.plans, held)
+    const [plans, now] = await Promise.all([
+      readPlanRows(request, model.plans, held.plans),
+      readNow(request, model.now, held.now),
+    ])
     if (typeof plans === "string") {
       return readFailure(plans)
     }
-    return { model: { ...model, plans: { ...model.plans, rows: plans.rows } }, plans }
+    if (typeof now === "string") {
+      return readFailure(now)
+    }
+    if (now.now === undefined) {
+      return readFailure(PANE_DATA_UNREADABLE_TEXT)
+    }
+    return { shown: { now: now.now, plans: { ...model.plans, rows: plans.rows } }, plans, now }
   } catch {
     return PANE_REFRESH_FAILED_TEXT
   }
@@ -116,7 +135,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
   const holder = paneHolder()
   holder.reading += 1
   const { reading } = holder
-  const read = await readPaneModel($, holder.plans)
+  const read = await readPaneModel($, { plans: holder.plans, now: holder.now })
   if (holder.reading !== reading) {
     return undefined
   }
@@ -125,7 +144,8 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
     return read
   }
   holder.plans = read.plans
-  holder.state = read.model
+  holder.now = read.now
+  holder.state = read.shown
   await readOpenTaskLogs(paneRequest($))
   return undefined
 }

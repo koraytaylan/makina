@@ -1,8 +1,7 @@
 /**
  * How the engine routes what the core sends the main session to the mod. A framed final report is
  * shown as a summary and starts no model turn; any other prompt is still submitted as a prompt.
- * A role milestone only records a run event and redraws the run views, and a notice records a run
- * event and is shown. The frame is read from the text the core sent, so the core contract and the
+ * A role milestone only redraws the run views, and a notice is shown. The frame is read from the text the core sent, so the core contract and the
  * wire stay as they are.
  */
 
@@ -17,7 +16,6 @@ import {
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /** Queues one payload for the mod; `label` names it in a refusal. */
 type PublishToMod = (payload: HostRequestPayload, label: string) => void
@@ -85,8 +83,7 @@ function deliverMainPrompt(text: string, publish: PublishToMod): void {
 }
 
 /**
- * Routes one model-silent message. Its readable text (the description, or the unframed text) is
- * recorded as a run event; an outcome or progress notice is then written on the transcript as a
+ * Routes one model-silent message. An outcome or progress notice is written on the transcript as a
  * summary, which a plain notice's toast alone would lose, a role milestone only redraws the run
  * views, which the producer coalesces, and anything else is shown as a notice.
  */
@@ -99,7 +96,6 @@ function deliverNotice(
   publish: PublishToMod,
 ): void {
   const shown = input.description ?? unframed(input.text)
-  recordRunEvent(shown)
   if (input.metadata?.[OUTCOME_METADATA_KEY] === true) {
     const summary = fitPayloadText("summary", readableSummary(shown))
     publish({ kind: "summary", text: summary }, "the outcome")

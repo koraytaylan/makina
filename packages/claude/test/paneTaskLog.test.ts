@@ -26,7 +26,7 @@ import {
   readOpenTaskLogs,
   selectPaneTab,
 } from "../src/modPaneLog.ts"
-import { PANE_OVERVIEW_TAB } from "../src/paneDetailView.tsx"
+import { PANE_NOW_TAB } from "../src/paneDetailView.tsx"
 import type { PaneLogLine } from "../src/paneLog.ts"
 import { paneLogPageReply } from "../src/paneTaskLog.ts"
 import {
@@ -248,19 +248,19 @@ test("a log that changes between its pages is not drawn half old and half new, a
   })
 })
 
-test("tabs open once per task, focus when reopened, and closing the active one returns to the run tab", () => {
+test("tabs open once per task, focus when reopened, and closing the active one returns to the Now tab", () => {
   const ref = { plan: PLAN, task: TASK }
   const key = paneTaskKey(ref)
   openTaskDetail(ref)
   openTaskDetail(ref)
   expect(paneLogState().tabs).toEqual([ref])
   expect(paneLogState().active).toBe(key)
-  selectPaneTab(PANE_OVERVIEW_TAB)
-  expect(paneLogState().active).toBe(PANE_OVERVIEW_TAB)
+  selectPaneTab(PANE_NOW_TAB)
+  expect(paneLogState().active).toBe(PANE_NOW_TAB)
   openTaskDetail(ref)
   closeTaskDetail(key)
   expect(paneLogState().tabs).toEqual([])
-  expect(paneLogState().active).toBe(PANE_OVERVIEW_TAB)
+  expect(paneLogState().active).toBe(PANE_NOW_TAB)
 })
 
 test("of two overlapping reads of an open log, the one started later is held, whichever ends last", async () => {

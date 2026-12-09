@@ -78,7 +78,7 @@ test.each(Object.values(RUN_STATE_LABELS))(
 
 test("the text summary names a plan in review and the request it awaits, and no run as live", () => {
   const [page] = dashboardSummaryPages([reviewPlan()])
-  expect(page).toContain("idle; no run is live; 1 plan.")
+  expect(page).toContain("idle; 1 plan.")
   expect(page).toContain(
     `0001-add-widget (Add widget): Pending; run in review; progress 0/1 tasks; Awaiting the merge of ${URL}`,
   )

@@ -8,7 +8,6 @@ import { parseInitArguments } from "@makina/core/initAnswers.ts"
 import type { InitWizardPort } from "@makina/core/initSettings.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { askThroughMod } from "./planQuestions.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /** The folder argument as initializeMakina takes it: undefined when the person named none. */
 function folderOrUndefined(folder: string): string | undefined {
@@ -26,7 +25,6 @@ function folderOrUndefined(folder: string): string | undefined {
  */
 async function runInit(args: string, context: CommandContext): Promise<string> {
   const { folder, answers, setup, skipCheck } = parseInitArguments(args.trim())
-  recordRunEvent("Initializing makina: setting up this folder.")
   let wizard: InitWizardPort | undefined
   if (context.sessionId !== undefined) {
     wizard = { ask: askThroughMod, signal: new AbortController().signal }

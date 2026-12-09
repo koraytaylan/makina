@@ -7,14 +7,9 @@ import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
-import { runHostCommand } from "../src/commands.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
-import { FOOTER_TEXT } from "../src/dashboardPaneView.tsx"
-import { bindDirectWorkflows } from "../src/directBinding.ts"
 import { DASHBOARD_PANE_OPENED_TEXT } from "../src/modPane.ts"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "../src/paneModel.ts"
 import { panePlansRequest, parsePanePlanPage } from "../src/panePlanModel.ts"
-import { recordRunEvent } from "../src/runEvents.ts"
 import {
   command,
   commandRunHandler,
@@ -23,22 +18,19 @@ import {
   startMainSession as startSession,
   textOf,
 } from "./claudeBridgeHarness.ts"
+import { engineNow, forgetPaneHolder } from "./claudeDashboardPaneFixtures.ts"
+import { startIntegratingRun } from "./claudeLiveRunFixture.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
-import { clearRunEvents } from "./claudeSessionApiHarness.ts"
 
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-dashboard-pane-")
 
-// The run-event ring is process-wide, and other suites in the same process leave events in it.
-beforeEach(clearRunEvents)
-
-/** The session the planning-phase test asks for its pane as. */
-const PANE_SESSION_ID = "ses_pane"
-
 /** The slug and title of the plan the pane test writes into its checkout. */
 const PANE_PLAN_SLUG = "0001-widget"
 const PANE_PLAN_TITLE = "Widget pane title"
+
+beforeEach(forgetPaneHolder)
 
 test("the engine answers the pane argument with the encoded model of the checkout", () =>
   withStateHome("claude-dashboard-pane-engine-", async () => {
@@ -46,7 +38,9 @@ test("the engine answers the pane argument with the encoded model of the checkou
     const model = parsePaneModel(
       textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
-    expect(model).toEqual(dashboardPaneModel([]))
+    expect(model?.now.state).toBe("idle")
+    expect(model?.now.counts).toEqual({ plans: 0 })
+    expect(model?.now.total).toBe(0)
     expect(model?.plans.empty).toBe("No Makina plans in this checkout yet.")
   }))
 
@@ -78,47 +72,18 @@ test("a malformed page request is refused as an unexpected mod request", () =>
     expect(JSON.stringify(reply)).toContain("unexpected mod request")
   }))
 
-test("the pane reply carries the asking session's planning phase and the newest run event first, and no phase without a session or a bound core", () =>
-  withStateHome("claude-dashboard-pane-planning-", async () => {
+test("the Now view the engine serves holds the idle view with the plan count, and a run's block once a run is live", () =>
+  withStateHome("claude-dashboard-pane-now-", async () => {
     const root = await repository(scratch)
-    const sessions: string[] = []
-    const unbind = bindDirectWorkflows({
-      requestRestatement: () => Promise.reject(new Error("unused")),
-      startRestatedPlanning: () => Promise.reject(new Error("unused")),
-      startImplementation: () => Promise.reject(new Error("unused")),
-      startAutoImplementation: () => Promise.reject(new Error("unused")),
-      startItemImplementation: () => Promise.resolve(undefined),
-      startRepair: () => Promise.reject(new Error("unused")),
-      watch: () => Promise.reject(new Error("unused")),
-      planningStatus: (sessionId) => {
-        sessions.push(sessionId)
-        return { phase: "deciding" }
-      },
-    })
-    recordRunEvent("older pane event")
-    recordRunEvent("newest pane event")
-    const read = async (sessionId?: string) =>
-      parsePaneModel(
-        textOf(
-          await runHostCommand(
-            { projectDir: root, sessionId },
-            MOD_REQUEST_COMMAND_NAME,
-            PANE_REQUEST_ARGUMENT,
-          ),
-        ),
-      )
-    try {
-      const asked = await read(PANE_SESSION_ID)
-      expect(asked?.planning.rows).toEqual(["Planning: waiting for your decisions"])
-      expect(asked?.state).toBe("running")
-      expect(asked?.events.rows.slice(0, 2)).toEqual(["newest pane event", "older pane event"])
-      expect((await read())?.planning.rows).toEqual([])
-      expect(sessions).toEqual([PANE_SESSION_ID])
-    } finally {
-      unbind()
-      clearRunEvents()
-    }
-    expect((await read(PANE_SESSION_ID))?.planning.rows).toEqual([])
+    const idle = await engineNow(root)
+    expect(idle.view.blocks).toEqual([])
+    expect(idle.view.state).toBe("idle")
+    expect(idle.view.idle?.headline).toBe("Nothing is running.")
+    await startIntegratingRun(root, "0001-widget")
+    const { view } = await engineNow(root)
+    expect(view.state).toBe("working")
+    expect(view.blocks.map((block) => block.headline)).toEqual(["Final gates"])
+    expect(view.counts.plans).toBe(1)
   }))
 
 test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answers with its open line`, () =>
@@ -149,18 +114,20 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       { surface: "terminal", component: "Pane", requestId: PANE_ID },
       passThrough,
     )
-    expect(drawnText(drawn)).toEqual([
+    const texts = drawnText(drawn)
+    expect(texts).toEqual([
       "⬢ Makina",
       "○ idle",
-      "idle; no run is live; 1 plan.",
-      "PLANS ",
+      " Now ",
+      " Plans 1 ",
+      "Nothing is running.",
+      "The watch is off.",
+      "UP NEXT ",
       "1",
       "○ ",
+      PANE_PLAN_TITLE,
       PANE_PLAN_SLUG,
-      ` ${PANE_PLAN_TITLE}`,
-      "—",
-      "",
-      FOOTER_TEXT,
+      "Start a plan, or turn on the watch.",
     ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
     expect(await draw(fake.ctx, other, passThrough)).toBe(other)

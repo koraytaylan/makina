@@ -8,7 +8,7 @@
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
 import type { CommandOutcome } from "./modSupport.ts"
-import { PANE_OVERVIEW_TAB } from "./paneDetailView.tsx"
+import { PANE_NOW_TAB } from "./paneDetailView.tsx"
 import type { PaneLogLine } from "./paneLog.ts"
 import { type PaneLogPage, paneLogRequest, parsePaneLogPage } from "./paneTaskLogModel.ts"
 
@@ -53,8 +53,8 @@ function paneTaskKey(ref: PaneTaskRef): string {
  */
 function paneLogState(): PaneLogState {
   return reloadSafeRegistry(
-    "claude-pane-task-logs",
-    (): PaneLogState => ({ tabs: [], active: PANE_OVERVIEW_TAB, logs: new Map(), reading: 0 }),
+    "claude-pane-tabs",
+    (): PaneLogState => ({ tabs: [], active: PANE_NOW_TAB, logs: new Map(), reading: 0 }),
   )
 }
 
@@ -68,17 +68,17 @@ function openTaskDetail(ref: PaneTaskRef): void {
   state.active = key
 }
 
-/** Closes a detail tab and drops its log; closing the active one focuses the run tab. */
+/** Closes a detail tab and drops its log; closing the active one focuses the Now tab. */
 function closeTaskDetail(key: string): void {
   const state = paneLogState()
   state.tabs = state.tabs.filter((open) => paneTaskKey(open) !== key)
   state.logs.delete(key)
   if (state.active === key) {
-    state.active = PANE_OVERVIEW_TAB
+    state.active = PANE_NOW_TAB
   }
 }
 
-/** Focuses a tab: the run tab, or an open detail. */
+/** Focuses a tab: one of the three fixed tabs, or an open detail. */
 function selectPaneTab(key: string): void {
   paneLogState().active = key
 }

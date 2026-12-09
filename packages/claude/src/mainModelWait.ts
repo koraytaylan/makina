@@ -7,7 +7,6 @@
 import { abortableDelay } from "@makina/core/pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "@makina/core/sequential.ts"
 import type { MainSessionFacts } from "./roleContract.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /** How long a load waits for the mod's first post of the model. */
 const MAIN_MODEL_WAIT_MS = 15_000
@@ -20,7 +19,6 @@ function waitForMainModel(
   waitMs: number = MAIN_MODEL_WAIT_MS,
 ): Promise<void> {
   const deadline = Date.now() + waitMs
-  recordRunEvent("Waiting for the main chat's model before the resumed run starts.")
   return repeatSequentially<undefined>(async () => {
     if (facts().model !== undefined || signal.aborted || Date.now() >= deadline) {
       return

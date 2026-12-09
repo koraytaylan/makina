@@ -3,6 +3,8 @@
  * the pane model and its plan rows. Pure, so the mod can load them.
  */
 
+import { printableStart } from "../../core/src/excerpt.ts"
+
 /**
  * Most characters one line of the pane keeps, the header and a task title included. The pane text is
  * well formed before it is encoded, so a lone surrogate cannot expand to six characters under JSON.
@@ -21,6 +23,15 @@ const PANE_REASON_CHARACTERS = 600
 /** The hex characters of a plan index's digest. */
 const PANE_DIGEST_CHARACTERS = 16
 const PANE_DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${PANE_DIGEST_CHARACTERS}}$`, "u")
+
+/**
+ * `text` as one printable line of at most `limit` characters, well formed so a lone surrogate cannot
+ * expand to six characters under JSON. A line over the bound keeps its start and ends in a cut mark,
+ * since a pane line is read from its start and a middle cut would hide what it is about.
+ */
+function paneText(text: string, limit = PANE_TEXT_CHARACTERS): string {
+  return printableStart(text, limit).toWellFormed()
+}
 
 /** Whether a value is one line of pane text the model may carry. */
 function isPaneText(value: unknown): value is string {
@@ -57,4 +68,5 @@ export {
   PANE_FIELD_CHARACTERS,
   PANE_REASON_CHARACTERS,
   PANE_TEXT_CHARACTERS,
+  paneText,
 }

@@ -1,6 +1,6 @@
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model, a page
- * of its plan rows or of a task's full log, the progress band's reading for the session, the settings
+ * of its Now fragments or of its plan rows or of a task's full log, the progress band's reading for the session, the settings
  * panel's model, or an answer to or dismissal of the planning questions. Only these exact request forms
  * are served; any other text is refused.
  */
@@ -12,6 +12,7 @@ import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { dashboardPaneReply } from "./dashboardPane.ts"
 import { PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
+import { paneNowReply } from "./paneNow.ts"
 import { panePlansReply } from "./panePlans.ts"
 import { paneLogPageReply } from "./paneTaskLog.ts"
 import { planQuestionReply } from "./planQuestions.ts"
@@ -25,12 +26,13 @@ async function runModRequest(args: string, context: CommandContext): Promise<str
     return await dashboardPaneReply(context)
   }
   if (args === BAND_REQUEST_ARGUMENT) {
-    return progressBandReply(context.projectDir, context.sessionId)
+    return await progressBandReply(context.projectDir)
   }
   if (args === SETTINGS_REQUEST_ARGUMENT) {
     return settingsPaneReply(context)
   }
   const answered =
+    paneNowReply(args) ??
     panePlansReply(args) ??
     planQuestionReply(args) ??
     (await paneLogPageReply(args, context.projectDir))

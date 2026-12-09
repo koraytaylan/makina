@@ -2,14 +2,16 @@ import { beforeEach, expect, test } from "bun:test"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
-import { FOOTER_TEXT } from "../src/dashboardPaneView.tsx"
 import { openTaskAgent, refreshOpenPane } from "../src/modPane.ts"
+import type { PaneDetailTask } from "../src/paneDetailTask.ts"
 import { encodePaneModel, PANE_ID } from "../src/paneModel.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
 import {
   drawPane,
   engineRequests,
   forgetPaneHolder,
+  IDLE_NOW_HEAD,
+  idleNowHead,
   paneContext,
   paneReplies,
   planFixture,
@@ -17,20 +19,8 @@ import {
 import { fakeEngine } from "./claudeFakeEngine.ts"
 import { drawnText } from "./claudeModUiHarness.ts"
 
-/** What the pane draws for one plan with no live run: the idle header and summary line, the plan section and its table row, and the footer. */
-const DRAWN_ONE_PLAN_TEXT = [
-  "⬢ Makina",
-  "○ idle",
-  "idle; no run is live; 1 plan.",
-  "PLANS ",
-  "1",
-  "○ ",
-  "0001-add-widget",
-  " Add widget",
-  "Pending",
-  "  0/1 tasks",
-  FOOTER_TEXT,
-]
+/** What the pane draws for one plan with no live run: the header, the tabs, the idle view and the empty footer. */
+const DRAWN_ONE_PLAN_TEXT = ["⬢ Makina", "○ idle", " Now ", " Plans 1 ", "Nothing is running.", ""]
 
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
 const PERSISTENT_FAILURE_TICKS = 10
@@ -77,7 +67,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
 test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  engineRequests(ctx, paneReplies(dashboardPaneModel([planFixture()])))
+  engineRequests(ctx, paneReplies(dashboardPaneModel([planFixture()], idleNowHead(1))))
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
@@ -90,7 +80,7 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
 test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
   const { ctx, logs, transcript } = paneContext()
-  const healthy = { ok: true, text: encodePaneModel(dashboardPaneModel([])) }
+  const healthy = { ok: true, text: encodePaneModel(dashboardPaneModel([], IDLE_NOW_HEAD)) }
   ctx.http.fetch = fakeEngine(() => healthy).services.http.fetch
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
@@ -123,13 +113,16 @@ function _emptyBar(drawn: string[]): string | undefined {
   return drawn.find((line) => EMPTY_BAR_LINE.test(line))
 }
 
-/** A running task with an agent to open. */
-const PRESSED_TASK = {
-  status: "in_progress",
-  id: "T1",
-  title: "Add it",
+/** A running task's detail with an agent to open. */
+const PRESSED_TASK: PaneDetailTask = {
+  plan: "0001-a",
+  task: "T1",
+  glyph: "●",
+  color: "suggestion",
+  title: "01 Add it",
+  meta: "develop",
   agentId: "agent-1",
-} as const
+}
 
 test("a press puts the task's agent in the main view", async () => {
   const { ctx } = paneContext()

@@ -23,6 +23,7 @@ import {
   PANE_DIGEST_CHARACTERS,
   PANE_FIELD_CHARACTERS,
   PANE_REASON_CHARACTERS,
+  paneText,
 } from "./paneFields.ts"
 import {
   encodePanePlanPage,
@@ -31,7 +32,6 @@ import {
   type PanePlanState,
   parsePanePlansRequest,
 } from "./panePlanModel.ts"
-import { paneText } from "./paneTasks.ts"
 import { replyPageEnd } from "./replyPage.ts"
 
 /** The registry name the latest plan rows live under. */

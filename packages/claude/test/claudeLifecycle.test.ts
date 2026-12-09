@@ -2,7 +2,9 @@ import { expect, test } from "bun:test"
 import { noop } from "@makina/core/noop.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
+import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
+import { saveWatchActivity } from "@makina/core/watchActivityRecord.ts"
 import type { BridgeProducer } from "../src/bridgeQueue.ts"
 import { createClaudeHost } from "../src/host.ts"
 import {
@@ -10,6 +12,7 @@ import {
   redrawingStageListener,
   startClaudeServer,
 } from "../src/lifecycle.ts"
+import { repository } from "./claudeBridgeHarness.ts"
 import { newQueue, queuedCount, settleTo } from "./claudeBridgeQueueHarness.ts"
 import {
   coreHost,
@@ -22,6 +25,8 @@ import {
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
 import { framedInput, SESSION_ID, signal } from "./claudeMcpHarness.ts"
+
+const scratch = scratchDirectories("claude-lifecycle-redraw-")
 
 /** Words a host name appears under; the direct host's plan description must carry none of them. */
 const HOST_WORDING = /opencode|code mode/iu
@@ -67,6 +72,22 @@ test("unload disposes sessions before the bridge queue closes, after the abort",
   await within(running, "unload after abort")
   expect(events).toEqual(UNLOAD_EVENTS)
 })
+
+test("a loaded engine asks the mod to redraw when work outside a run changes, and an unload ends that", () =>
+  withStateHome("claude-lifecycle-redraw-", async () => {
+    const events: string[] = []
+    const { queue, calls } = fakeQueue(events)
+    const lifecycle = await startLifecycle(queue, {
+      createHost: coreHost(events),
+      serve: serveUntilAborted(),
+    })
+    const root = await repository(scratch)
+    await saveWatchActivity(root, { startedAt: 1, now: "looking" })
+    expect(calls.filter((call) => call === "enqueue:ui.refresh")).toHaveLength(1)
+    await within(lifecycle.unload(), WAIT_LABEL)
+    await saveWatchActivity(root, { startedAt: 1, now: "looking again" })
+    expect(calls.filter((call) => call === "enqueue:ui.refresh")).toHaveLength(1)
+  }))
 
 test("a connection that starts with an aborted signal ends at once and leaves the engine loaded", async () => {
   const events: string[] = []

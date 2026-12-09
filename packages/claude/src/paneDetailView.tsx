@@ -3,22 +3,21 @@
 /** @jsxFrag Fragment */
 
 /**
- * The task detail tabs of the dashboard pane: the strip of tabs above the body, the run tab first and then
+ * The tabs of the dashboard pane: the strip above the body, `Now`, `Plans` and `Queue` first and then
  * one tab per open task, each detail with its own close button, and a detail's body: the task's header
- * with its stage, note, model, clocks and spend, the agent button when the task has an agent, then every
- * line of its full log, oldest first. A task's detail opens on a press on its row.
+ * with its stage, cause, clocks and spend, the agent button when the task has an agent, then every
+ * line of its full log, oldest first. A task's detail opens on a press on its card or row.
  */
 
 import type { ModElements, ModNode } from "./modTypes.js"
-import { detailOf, logLineStyle, TASK_STYLES } from "./paneDraw.ts"
+import type { PaneDetailTask } from "./paneDetailTask.ts"
+import { logLineStyle } from "./paneDraw.ts"
 import type { PaneLogLine } from "./paneLog.ts"
-import type { PaneTask } from "./paneModel.ts"
 
-/** The key of the run tab, which is the dashboard itself rather than a task's detail. */
-const PANE_OVERVIEW_TAB = "overview"
-
-/** The label of the run tab. */
-const OVERVIEW_TAB_LABEL = "Run"
+/** The keys of the three tabs that are always there; a task's detail is keyed by its plan and id, which never spell these. */
+const PANE_NOW_TAB = "now"
+const PANE_PLANS_TAB = "plans"
+const PANE_QUEUE_TAB = "queue"
 
 /** The glyph of a detail tab's close button. */
 const CLOSE_GLYPH = "×"
@@ -32,8 +31,8 @@ const EMPTY_LOG_TEXT = "No log lines yet."
 /** The line a detail's log shows while it is read for the first time. */
 const READING_LOG_TEXT = "Reading the log..."
 
-/** The line a detail shows when its task has left the model. */
-const MISSING_TASK_TEXT = "This task is no longer in its plan."
+/** The line a detail shows when its task has left the view. */
+const MISSING_TASK_TEXT = "This task is no longer in the view."
 
 /** The label of a detail's agent button. */
 const AGENT_BUTTON_LABEL = "agent"
@@ -41,26 +40,34 @@ const AGENT_BUTTON_LABEL = "agent"
 /** A task's log as the pane shows it: its lines, or why they could not be read. */
 type PaneDetailLog = { readonly lines: readonly PaneLogLine[] } | { readonly error: string }
 
-/** One detail tab the strip draws: its key and its label. */
+/** One tab the strip draws: its key, its label, and whether it has a close button. */
 interface PaneDetailTab {
   readonly key: string
   readonly label: string
+  readonly closable: boolean
 }
 
-/** The detail tabs the pane draws: the open tabs, the active one, the active task's row and log, and the presses. */
+/** The detail tabs the pane draws: the open ones, the active tab, the active detail's task and log, and the presses. */
 interface PaneDetail {
   readonly tabs: readonly PaneDetailTab[]
   readonly active: string
-  /** The active task's row, undefined once the task has left the model. */
-  readonly task?: PaneTask
+  /** The active detail's task, undefined once the view no longer lists it. */
+  readonly task?: PaneDetailTask
   /** The active task's log, undefined until it is read. */
   readonly log?: PaneDetailLog
   readonly onSelect: (key: string) => void
   readonly onClose: (key: string) => void
 }
 
+/** The strip's active tab and what a press on a tab or its close button does, where there is one to press. */
+interface PaneTabStrip {
+  readonly active: string
+  readonly onSelect?: (key: string) => void
+  readonly onClose?: (key: string) => void
+}
+
 /** What a detail's agent button does with its task. */
-type AgentPress = (task: PaneTask) => void
+type AgentPress = (task: PaneDetailTask) => void
 
 /** The weight of a tab's label: bold for the active tab. */
 function tabWeight(active: boolean): "bold" | undefined {
@@ -79,23 +86,24 @@ function tabColor(active: boolean): "claude" | undefined {
 }
 
 /** One tab's buttons: its label, then its close button unless it is the run tab. Nothing where the surface draws no buttons. */
-function tabButtons(elements: ModElements, tab: PaneDetailTab, detail: PaneDetail): ModNode[] {
+function tabButtons(elements: ModElements, tab: PaneDetailTab, strip: PaneTabStrip): ModNode[] {
   const { Box, Text, Button } = elements
-  if (Button === undefined) {
+  const { onSelect, onClose } = strip
+  if (Button === undefined || onSelect === undefined || onClose === undefined) {
     return []
   }
-  const active = tab.key === detail.active
+  const active = tab.key === strip.active
   const close: ModNode[] = []
-  if (tab.key !== PANE_OVERVIEW_TAB) {
+  if (tab.closable) {
     close.push(
-      <Button key={`close-${tab.key}`} onPress={() => detail.onClose(tab.key)}>
+      <Button key={`close-${tab.key}`} onPress={() => onClose(tab.key)}>
         <Text>{CLOSE_GLYPH}</Text>
       </Button>,
     )
   }
   return [
     <Box flexDirection="row">
-      <Button key={`tab-${tab.key}`} onPress={() => detail.onSelect(tab.key)}>
+      <Button key={`tab-${tab.key}`} onPress={() => onSelect(tab.key)}>
         <Text weight={tabWeight(active)} color={tabColor(active)}>
           {` ${tab.label} `}
         </Text>
@@ -105,19 +113,34 @@ function tabButtons(elements: ModElements, tab: PaneDetailTab, detail: PaneDetai
   ]
 }
 
-/** The tab strip: the run tab, then one tab per open detail, each detail with its own close button. Nothing where the surface draws no buttons. */
-function tabStrip(elements: ModElements, detail: PaneDetail): ModNode[] {
-  const { Box, Button } = elements
-  if (Button === undefined) {
-    return []
-  }
-  const tabs: PaneDetailTab[] = [{ key: PANE_OVERVIEW_TAB, label: OVERVIEW_TAB_LABEL }]
-  for (const tab of detail.tabs) {
-    tabs.push(tab)
-  }
+/** The tab labels as plain text where the surface draws no buttons, the active one bold. */
+function tabLabels(
+  elements: ModElements,
+  tabs: readonly PaneDetailTab[],
+  strip: PaneTabStrip,
+): ModNode {
+  const { Box, Text } = elements
+  const labels = tabs.map((tab) => (
+    <Text weight={tabWeight(tab.key === strip.active)} color={tabColor(tab.key === strip.active)}>
+      {` ${tab.label} `}
+    </Text>
+  ))
+  return <Box flexDirection="row">{labels}</Box>
+}
+
+/** The tab strip: the fixed tabs, then one tab per open detail, each detail with its own close button. */
+function tabStrip(
+  elements: ModElements,
+  tabs: readonly PaneDetailTab[],
+  strip: PaneTabStrip,
+): ModNode[] {
+  const { Box } = elements
   const buttons: ModNode[] = []
   for (const tab of tabs) {
-    buttons.push(...tabButtons(elements, tab, detail))
+    buttons.push(...tabButtons(elements, tab, strip))
+  }
+  if (buttons.length === 0) {
+    return [tabLabels(elements, tabs, strip)]
   }
   return [
     <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
@@ -129,7 +152,7 @@ function tabStrip(elements: ModElements, detail: PaneDetail): ModNode[] {
 /** The agent button of a detail, where the surface draws buttons and the task has an agent. */
 function agentButton(
   elements: ModElements,
-  task: PaneTask,
+  task: PaneDetailTask,
   openAgent: AgentPress | undefined,
 ): ModNode[] {
   const { Text, Button } = elements
@@ -137,33 +160,28 @@ function agentButton(
     return []
   }
   return [
-    <Button key={`agent-${task.id}`} onPress={() => openAgent(task)}>
+    <Button key={`agent-${task.plan}-${task.task}`} onPress={() => openAgent(task)}>
       <Text>{AGENT_BUTTON_LABEL}</Text>
     </Button>,
   ]
 }
 
-/** The header of a detail: the task's id and title, its stage, plan and status, then its note, model, clocks and spend. */
+/** The header of a detail: the task's mark and title, its stage, round and plan, then its cause and spend. */
 function detailHeader(
   elements: ModElements,
-  task: PaneTask,
+  task: PaneDetailTask,
   openAgent: AgentPress | undefined,
 ): ModNode {
   const { Box, Text } = elements
-  const { icon, color, label } = TASK_STYLES[task.status]
-  const totals = detailOf([task.elapsed, task.tokens])
-  const model = detailOf([task.model])
   return (
     <Box flexDirection="column">
       <Box flexDirection="row">
-        <Text color={color}>{`${icon} `}</Text>
-        <Text weight="bold">{task.id}</Text>
-        <Text>{` ${task.title}`}</Text>
+        <Text color={task.color}>{`${task.glyph} `}</Text>
+        <Text weight="bold">{task.title}</Text>
       </Box>
-      <Text dimColor={true}>{`${task.stage ?? ""} · ${task.plan ?? ""} · ${label}`}</Text>
+      <Text dimColor={true}>{task.meta}</Text>
       {task.note !== undefined && <Text>{task.note}</Text>}
-      {model !== "" && <Text dimColor={true}>{model}</Text>}
-      {totals !== "" && <Text dimColor={true}>{`Σ ${totals}`}</Text>}
+      {task.totals !== undefined && <Text dimColor={true}>{task.totals}</Text>}
       {agentButton(elements, task, openAgent)}
     </Box>
   )
@@ -233,5 +251,5 @@ function detailBody(
   )
 }
 
-export type { PaneDetail, PaneDetailLog, PaneDetailTab }
-export { detailBody, PANE_OVERVIEW_TAB, tabStrip }
+export type { PaneDetail, PaneDetailLog, PaneDetailTab, PaneTabStrip }
+export { detailBody, PANE_NOW_TAB, PANE_PLANS_TAB, PANE_QUEUE_TAB, tabStrip }

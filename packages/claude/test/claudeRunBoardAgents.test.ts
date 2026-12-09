@@ -3,13 +3,11 @@ import { beforeEach, expect, test } from "bun:test"
 import type { AgentReport } from "@makina/core/cardAgents.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import {
-  boardKey,
+  boardStageRecord,
   RUN_BOARD_AGENTS_REGISTRY_NAME,
   RUN_BOARD_REGISTRY_NAME,
   recordTaskStage,
-  runBoardView,
 } from "../src/runBoard.ts"
-import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 
 const ROOT = "/repo"
 const PLAN = "0001-add-widget"
@@ -40,14 +38,9 @@ function agent(
   recordTaskStage({ root: ROOT, plan: PLAN, task: TASK, agent: row, at })
 }
 
-/** The task's card as the board shows it. */
+/** The task's card in the board's stage record. */
 function card(now = LAST_AT) {
-  const run = planFixture({
-    slug: PLAN,
-    execution: "running",
-    tasks: [dashboardTask({ id: TASK })],
-  })
-  return runBoardView([run], now).get(boardKey(PLAN, TASK))
+  return boardStageRecord(PLAN, now)?.cards[TASK]
 }
 
 test("an agent report changes only the card's agents", () => {

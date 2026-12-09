@@ -1,8 +1,6 @@
 /** The plan table's styles and width arithmetic, and how the pane draws and places it. */
 import { expect, test } from "bun:test"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
-import { dashboardPaneTree, FOOTER_TEXT } from "../src/dashboardPaneView.tsx"
-import type { PaneModel } from "../src/paneModel.ts"
+import { dashboardPaneTree, type PaneShown } from "../src/dashboardPaneView.tsx"
 import {
   PLAN_STYLES,
   type PlanColumns,
@@ -14,11 +12,12 @@ import {
 import { PANE_PLAN_STATES, type PanePlan } from "../src/panePlanModel.ts"
 import { PLANS_LOADING_TEXT } from "../src/panePlansView.tsx"
 import {
-  dashboardTask,
   descendingPlans,
-  numberedPlan,
   paneHead,
+  paneModelOf,
   planFixture,
+  plansTab,
+  shownOf,
 } from "./claudeDashboardPaneFixtures.ts"
 import {
   drawnElements,
@@ -39,8 +38,6 @@ const MANY_PLANS = 30
 const HALF_KEPT_WIDTH = 84
 /** Columns of the table of {@link LIVE_ROW} with and without its detail column. */
 const LIVE_COLUMNS: PlanColumns = { status: 7, progress: 10, detail: 17, action: 0 }
-/** The lines of an idle pane above its first section: its name, its state and its summary. */
-const HEADER_LINES = 3
 
 /** A live row with every field. */
 const LIVE_ROW: PanePlan = {
@@ -56,9 +53,9 @@ const LIVE_ROW: PanePlan = {
 /** A resting row with the short fields only. */
 const REST_ROW: PanePlan = { state: "waiting", slug: "0001-rest", status: "todo" }
 
-/** The texts of a drawn pane's PLANS section, from its heading to the footer. */
+/** The texts of a drawn pane's PLANS section, from its heading to the footer, which is the last text. */
 function plansTexts(drawn: readonly string[]): string[] {
-  return drawn.slice(drawn.indexOf("PLANS "), drawn.indexOf(FOOTER_TEXT))
+  return drawn.slice(drawn.indexOf("PLANS "), -1)
 }
 
 test("each plan state has its own mark and a color", () => {
@@ -132,17 +129,19 @@ test("a body too narrow for its columns still cuts a name no shorter than its fl
   expect(planName(LIVE_ROW, planNameRoom(columns, TINY)).slug).toBe("0002-li…")
 })
 
+/** The view of the Plans tab: its tab active, no detail open. */
+function onPlans(columns: number) {
+  return { frame: 0, columns, detail: plansTab() }
+}
+
 /** A pane at rest holding `rows`. */
-function paneWith(rows: readonly PanePlan[]): PaneModel {
-  const model = dashboardPaneModel(descendingPlans(rows.length))
-  return { ...model, plans: { ...model.plans, rows } }
+function paneWith(rows: readonly PanePlan[]): PaneShown {
+  const model = paneModelOf(descendingPlans(rows.length))
+  return shownOf({ ...model, plans: { ...model.plans, rows } })
 }
 
 test("a table row draws its mark and status in its state's color, its slug bold, its title and columns dim", () => {
-  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneWith([LIVE_ROW]), {
-    frame: 0,
-    columns: WIDE,
-  })
+  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneWith([LIVE_ROW]), onPlans(WIDE))
   const styled = (text: string) =>
     drawnElements(tree).find((element) => element.children === text)?.props
   expect(styled("● ")).toMatchObject({ color: "suggestion" })
@@ -154,10 +153,7 @@ test("a table row draws its mark and status in its state's color, its slug bold,
 
 test("a plan's note draws dim under its row in its state's color", () => {
   const failed: PanePlan = { ...REST_ROW, state: "failed", status: "failed", note: "the gate died" }
-  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneWith([failed]), {
-    frame: 0,
-    columns: NARROW,
-  })
+  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, paneWith([failed]), onPlans(NARROW))
   const drawn = drawnText(tree)
   expect(drawn.indexOf("the gate died")).toBe(drawn.indexOf("failed") + 2)
   expect(drawnElements(tree).find((row) => row.children === "the gate died")?.props).toMatchObject({
@@ -167,8 +163,10 @@ test("a plan's note draws dim under its row in its state's color", () => {
 })
 
 test("every plan draws its own row past any old cap, newest first, counted by the heading", () => {
-  const model = dashboardPaneModel(descendingPlans(MANY_PLANS))
-  const texts = plansTexts(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model)))
+  const model = paneModelOf(descendingPlans(MANY_PLANS))
+  const texts = plansTexts(
+    drawnText(dashboardPaneTree(RECORDING_ELEMENTS, shownOf(model), onPlans(NARROW))),
+  )
   expect(texts.slice(0, 2)).toEqual(["PLANS ", String(MANY_PLANS)])
   const slugs = texts.filter((text) => text.endsWith("-plan"))
   expect(slugs).toEqual(model.plans.rows.map((row) => row.slug))
@@ -177,50 +175,24 @@ test("every plan draws its own row past any old cap, newest first, counted by th
 })
 
 test("a total with no rows yet draws the dim loading line, and an empty checkout its no-plans text", () => {
-  const head = paneHead(dashboardPaneModel([planFixture()]))
-  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, head)
+  const head = shownOf(paneHead(paneModelOf([planFixture()])))
+  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, head, onPlans(NARROW))
   expect(plansTexts(drawnText(tree))).toEqual(["PLANS ", "1", PLANS_LOADING_TEXT])
   expect(
     drawnElements(tree).find((element) => element.children === PLANS_LOADING_TEXT)?.props,
   ).toMatchObject({ dimColor: true })
+  const empty = shownOf(paneModelOf([]))
   expect(
-    plansTexts(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, dashboardPaneModel([])))),
+    plansTexts(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, empty, onPlans(NARROW)))),
   ).toEqual(["PLANS ", "0", "No Makina plans in this checkout yet."])
 })
 
-/** Where each section of a drawn pane sits, for the order tests. */
-function sectionOrder(model: PaneModel): string[] {
-  const headings = ["PLANS ", "RUNNING ", "WAITING ", "PLANNING ", "RECENT "]
-  const drawn = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))
-  return headings
-    .filter((heading) => drawn.includes(heading))
-    .sort((left, right) => drawn.indexOf(left) - drawn.indexOf(right))
-}
-
-test("while a run or planning works or stops, PLANS comes last, below the work and the events", () => {
-  const tasks = [
-    dashboardTask({ id: "T1", status: "in_progress", stage: "develop" }),
-    dashboardTask({ id: "T2", status: "todo" }),
-  ]
-  const events = { events: ["started"] }
-  const order = ["RUNNING ", "WAITING ", "RECENT ", "PLANS "]
-  const running = planFixture({ execution: "running", tasks })
-  expect(sectionOrder(dashboardPaneModel([running], events))).toEqual(order)
-  const stopping = planFixture({ execution: "stop requested", tasks })
-  expect(sectionOrder(dashboardPaneModel([stopping], events))).toEqual(order)
-  const planning = dashboardPaneModel([numberedPlan(1)], { planning: { phase: "discovering" } })
-  expect(sectionOrder(planning)).toEqual(["PLANNING ", "PLANS "])
-})
-
-test("at rest, or with nothing live after a failure, PLANS comes first, right under the header", () => {
-  const pending = numberedPlan(1, { staged: true, planningBranch: "plans/widget" })
-  const idle = dashboardPaneModel([pending], { events: ["finished"] })
-  expect(idle.state).toBe("idle")
-  expect(sectionOrder(idle)).toEqual(["PLANS ", "PLANNING ", "RECENT "])
-  const failed = dashboardPaneModel([planFixture({ execution: "failed" })], { events: ["failed"] })
-  expect(failed.state).toBe("error")
-  expect(sectionOrder(failed)).toEqual(["PLANS ", "RECENT "])
-  expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, idle)).indexOf("PLANS ")).toBe(
-    HEADER_LINES,
-  )
+test("the plan table is the Plans tab's alone: the Now tab never draws a plan row, and the tab's label counts the plans", () => {
+  const shown = shownOf(paneModelOf(descendingPlans(2)))
+  const now = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, shown, { frame: 0, columns: NARROW }))
+  expect(now).toContain(" Plans 2 ")
+  expect(now.some((text) => text.endsWith("-plan"))).toBe(false)
+  const plans = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, shown, onPlans(NARROW)))
+  expect(plans.filter((text) => text.endsWith("-plan"))).toHaveLength(2)
+  expect(plans).not.toContain("Nothing is running.")
 })

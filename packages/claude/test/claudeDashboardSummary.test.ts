@@ -8,6 +8,14 @@ import {
   MAX_PLAN_TITLE_CHARACTERS,
   NO_PLANS_TEXT,
 } from "../src/dashboardSummary.ts"
+import {
+  approvalView,
+  failedView,
+  gatesView,
+  implementingView,
+  readingView,
+  watchingView,
+} from "./claudePaneNowScenes.ts"
 
 /** Plans in the paged checkout: enough that their summary lines need more than one reply. */
 const PAGED_PLAN_COUNT = 60
@@ -28,6 +36,11 @@ const WORK_LINES = 3
 const WORK_TITLE_WIDTH = 110
 /** The footer of the last work page. */
 const WORK_FOOTER = new RegExp(`Work \\d+-${WORK_ITEMS} of ${WORK_ITEMS} shown\\.$`, "u")
+
+/** The lines the header takes under an idle view: its state word and the idle headline. */
+const HEADER_LINES = 2
+/** The lines of a watching summary the test reads: the state word, the headline and the two lines of the watch. */
+const WATCHING_HEAD_LINES = 4
 
 /** A plan record with the given title and extra fields, every other field idle. */
 function plan(slug: string, title: string, extra: Partial<DashboardPlan> = {}): DashboardPlan {
@@ -67,11 +80,11 @@ test("a long plan title is cut inside its own line, and every plan keeps a line 
   const pages = dashboardSummaryPages(plans)
   expect(pagesFit(pages)).toBe(true)
   const lines = linesOfPages(pages)
-  expect(lines).toHaveLength(plans.length + 1)
+  expect(lines).toHaveLength(plans.length + HEADER_LINES)
   for (const { slug } of plans) {
     expect(lines.filter((line) => line.startsWith(`${slug} (`))).toHaveLength(1)
   }
-  expect(lines[1]).not.toContain("T".repeat(MAX_PLAN_TITLE_CHARACTERS + 1))
+  expect(lines[HEADER_LINES]).not.toContain("T".repeat(MAX_PLAN_TITLE_CHARACTERS + 1))
 })
 
 test("a checkout too large for one reply is paged, and every plan keeps its line across the pages", () => {
@@ -112,7 +125,8 @@ test("control characters in a plan's title or unreadable state keep its summary 
     plan("0001-a", "A\u001bB", { readError: "bad\nread" }),
   ])
   expect(page.split("\n")).toEqual([
-    expect.any(String),
+    "idle; 1 plan.",
+    "Nothing is running.",
     "0001-a (A B): Ready; run not started; progress 0/1; unreadable: bad read",
   ])
 })
@@ -149,7 +163,7 @@ test("the tracker's work follows the plans on the same page when both fit, one l
     "ABC-2 · available · w",
   ])
   expect(dashboardSummaryPages([], jiraWork(1))[0]).toStartWith(
-    "idle; no run is live; 0 plans.\nWork from Jira",
+    "idle; 0 plans.\nNothing is running.\nWork from Jira",
   )
   expect(dashboardSummaryPages([])).toEqual([NO_PLANS_TEXT])
 })
@@ -162,4 +176,42 @@ test("a tracker's work too long for one reply is paged under its own heading aft
   expect(last).toStartWith("Work from Jira")
   expect(last).toMatch(WORK_FOOTER)
   expect(linesOfPages(pages).filter((line) => line.startsWith("ABC-"))).toHaveLength(WORK_ITEMS)
+})
+
+test("the header opens with the view's state word, and a line for each block of work under way", () => {
+  const plans = [plan("0001-a", "A")]
+  const [reading = ""] = dashboardSummaryPages(plans, undefined, readingView())
+  expect(reading.split("\n").slice(0, 2)).toEqual([
+    "working; 1 plan.",
+    "#128 Usage chart · read · 0 of 4 sub-items read · 2 reading · 1 left out",
+  ])
+  const [approval = ""] = dashboardSummaryPages(plans, undefined, approvalView())
+  expect(approval.split("\n").slice(0, 2)).toEqual([
+    "needs you; 1 plan.",
+    "#128 Issue 128 · approve · the item is read into 2 tasks",
+  ])
+  const [implementing = ""] = dashboardSummaryPages(plans, undefined, implementingView())
+  expect(implementing.split("\n").slice(0, 2)).toEqual([
+    "working; 1 plan.",
+    "Plan 0001-a · implement · 1 of 5 tasks landed · 3 running",
+  ])
+  const [gates = ""] = dashboardSummaryPages(plans, undefined, gatesView())
+  expect(gates.split("\n")[1]).toBe("Plan 0001-a · gates · 1 of 2 passed · 1 being corrected")
+  const [failed = ""] = dashboardSummaryPages(plans, undefined, failedView())
+  expect(failed.split("\n").slice(0, 2)).toEqual([
+    "needs you; 1 plan.",
+    "Plan 0001-a · implement · task t4 failed its review",
+  ])
+})
+
+test("nothing running under a watch says what the watch does, and a reading with no plan yet is still told", () => {
+  const [watching = ""] = dashboardSummaryPages([plan("0001-a", "A")], undefined, watchingView())
+  expect(watching.split("\n").slice(0, WATCHING_HEAD_LINES)).toEqual([
+    "watching; 1 plan.",
+    "Nothing is running.",
+    "Watching GitHub issues of owner/name labeled makina · waiting for work · next look in 42s",
+    "Last: read #128",
+  ])
+  const [bare] = dashboardSummaryPages([], undefined, readingView())
+  expect(bare).toStartWith("working; 0 plans.\n#128 Usage chart")
 })

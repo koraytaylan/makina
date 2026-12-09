@@ -6,19 +6,17 @@ import {
   RUN_STATE_LABELS,
   type RunStateLabel,
 } from "@makina/core/dashboardTypes.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import {
   dashboardPaneTree,
   FOOTER_TEXT,
+  type PaneShown,
   PLAN_PRESS_HINT_TEXT,
-  PRESS_HINT_TEXT,
 } from "../src/dashboardPaneView.tsx"
 import {
   PANE_DIGEST_CHARACTERS,
   PANE_REASON_CHARACTERS,
   PANE_TEXT_CHARACTERS,
 } from "../src/paneFields.ts"
-import type { PaneModel } from "../src/paneModel.ts"
 import {
   actionCells,
   PLAN_ACTION_LABELS,
@@ -33,7 +31,13 @@ import {
   parsePanePlanPage,
 } from "../src/panePlanModel.ts"
 import { planRow } from "../src/panePlans.ts"
-import { descendingPlans, planFixture } from "./claudeDashboardPaneFixtures.ts"
+import {
+  descendingPlans,
+  paneModelOf,
+  planFixture,
+  plansTab,
+  shownOf,
+} from "./claudeDashboardPaneFixtures.ts"
 import {
   drawnForm,
   drawnForms,
@@ -41,6 +45,8 @@ import {
   RECORDING_ELEMENTS,
   RECORDING_PRESSABLE_ELEMENTS,
 } from "./claudeModUiHarness.ts"
+import { paneNowOf } from "./claudePaneNowLayout.ts"
+import { implementingView } from "./claudePaneNowScenes.ts"
 
 /** A body wide enough for every column. */
 const WIDE = 100
@@ -211,9 +217,14 @@ test("with buttons every row's right side ends at the same cell, and without the
 })
 
 /** A pane at rest holding `rows`. */
-function paneWith(rows: readonly PanePlan[]): PaneModel {
-  const model = dashboardPaneModel(descendingPlans(rows.length))
-  return { ...model, plans: { ...model.plans, rows } }
+function paneWith(rows: readonly PanePlan[]): PaneShown {
+  const model = paneModelOf(descendingPlans(rows.length))
+  return shownOf({ ...model, plans: { ...model.plans, rows } })
+}
+
+/** The buttons the plan rows draw, which the tab strip's buttons are not among. */
+function planButtons(tree: unknown): Record<string, unknown>[] {
+  return drawnForms(tree).filter((props) => String(props.key).startsWith("plan-"))
 }
 
 test("a row with an action draws its keyed button, a press runs the view's handler, and the footer says so", () => {
@@ -221,9 +232,10 @@ test("a row with an action draws its keyed button, a press runs the view's handl
   const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, paneWith(ACTION_ROWS), {
     frame: 0,
     columns: WIDE,
+    detail: plansTab(),
     planAction: (plan) => pressed.push(plan),
   })
-  expect(drawnForms(tree).map((props) => [props.key, props.label, props.variant])).toEqual([
+  expect(planButtons(tree).map((props) => [props.key, props.label, props.variant])).toEqual([
     ["plan-0004-live-stop", "stop", undefined],
     ["plan-0003-paused-resume", "resume", "primary"],
     ["plan-0002-new-start", "start", "primary"],
@@ -232,37 +244,27 @@ test("a row with an action draws its keyed button, a press runs the view's handl
   const press = drawnForm(tree, "plan-0002-new-start").onPress as () => void
   press()
   expect(pressed).toEqual([ACTION_ROWS[2] as PanePlan])
-  expect(drawnText(tree)).toContain(`${PLAN_PRESS_HINT_TEXT} · ${FOOTER_TEXT}`)
+  expect(drawnText(tree).at(-1)).toBe(PLAN_PRESS_HINT_TEXT)
 })
 
 test("without a Button or a handler no row draws a button, and the footer names no press", () => {
   const model = paneWith(ACTION_ROWS)
-  const view = { frame: 0, columns: WIDE }
+  const view = { frame: 0, columns: WIDE, detail: plansTab() }
   const unhandled = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, model, view)
-  expect(drawnForms(unhandled)).toEqual([])
+  expect(planButtons(unhandled)).toEqual([])
   const buttonless = dashboardPaneTree(RECORDING_ELEMENTS, model, { ...view, planAction: () => 0 })
   for (const tree of [unhandled, buttonless]) {
-    const footer = drawnText(tree).at(-1)
-    expect(footer).toBe(FOOTER_TEXT)
+    expect(drawnText(tree).at(-1)).toBe("")
   }
 })
 
-test("a running card's press and a plan's button combine in the footer, the stop command last", () => {
-  const model: PaneModel = {
-    ...paneWith(ACTION_ROWS),
-    tasks: {
-      rows: [
-        { status: "in_progress", id: "T1", title: "Work", agentId: "agent-1", plan: "0001-plan" },
-      ],
-    },
-  }
-  const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, model, {
+test("while work is under way the plan buttons' hint and the stop command share the footer, the stop command last", () => {
+  const shown: PaneShown = { ...paneWith(ACTION_ROWS), now: paneNowOf(implementingView()) }
+  const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, shown, {
     frame: 0,
     columns: WIDE,
-    openDetail: () => undefined,
+    detail: plansTab(),
     planAction: () => undefined,
   })
-  expect(drawnText(tree).at(-1)).toBe(
-    `${PRESS_HINT_TEXT} · ${PLAN_PRESS_HINT_TEXT} · ${FOOTER_TEXT}`,
-  )
+  expect(drawnText(tree).at(-1)).toBe(`${PLAN_PRESS_HINT_TEXT} · ${FOOTER_TEXT}`)
 })

@@ -5,7 +5,6 @@
 
 import { join } from "node:path"
 import { errorMessage } from "@makina/core/errorMessage.ts"
-import { registryKey } from "@makina/core/hostRegistry.ts"
 import { ROLE_EXECUTABLE } from "@makina/core/roleHomeTrees.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { TMP_VARIABLE } from "@makina/core/test/env.ts"
@@ -22,7 +21,6 @@ import type {
 } from "../src/roleContract.ts"
 import { createRoleSupervisor } from "../src/roleProcesses.ts"
 import { parseRoleStreamLine } from "../src/roleStream.ts"
-import { RUN_EVENTS_REGISTRY_NAME } from "../src/runEvents.ts"
 import { createClaudeSessionApi } from "../src/sessionApi.ts"
 import { bindClaudeRoleRuntime } from "../src/sessionRuntime.ts"
 import type { ProcessRoleRuntime } from "../src/sessionState.ts"
@@ -257,12 +255,6 @@ async function promptedRole(
   return { sessionId, admissionId }
 }
 
-/** Empties the engine's run event ring, so a test starts with no event another test recorded. */
-function clearRunEvents(): void {
-  const host = globalThis as typeof globalThis & Record<symbol, unknown>
-  delete host[registryKey(RUN_EVENTS_REGISTRY_NAME)]
-}
-
 export {
   type Api,
   apiFailure,
@@ -271,7 +263,6 @@ export {
   boundSession,
   CLEAR_TEST_TIMEOUT_MS,
   checkout,
-  clearRunEvents,
   createRole,
   engine,
   environmentedRole,

@@ -72,6 +72,14 @@ const RESUME_CONFIRM_LABEL = "Resume it \u2713"
 const STOP_PLAN_CONFIRM_LABEL = "Stop it \u2713"
 const RETRY_CONFIRM_LABEL = "Retry it \u2713"
 
+/** The approval's question for `target`, or for every pending batch when there is none. */
+function approveQuestion(target: string): string {
+  if (target) {
+    return `Approve ${target} and squash-merge it into the configured base branch?`
+  }
+  return "Approve every pending planning batch and squash-merge them into the configured base branch?"
+}
+
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([
   [
@@ -93,12 +101,7 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirm
   [
     APPROVE_COMMAND_NAME,
     {
-      question: (target) => {
-        if (target) {
-          return `Approve ${target} and squash-merge it into the configured base branch?`
-        }
-        return "Approve every pending planning batch and squash-merge them into the configured base branch?"
-      },
+      question: approveQuestion,
       confirmLabel: APPROVE_CONFIRM_LABEL,
       targeted: true,
     },
@@ -144,6 +147,7 @@ function cancelledReply($: ModHookContext, name: string): string {
 
 export {
   APPROVE_CONFIRM_LABEL,
+  approveQuestion,
   askStep,
   CANCEL_LABEL,
   cancelledReply,

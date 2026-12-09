@@ -1,56 +1,38 @@
 /**
- * The progress band's model built from the run progress the OpenCode progress view reads (P5-D2).
- * A band is shown only while the session's run may be live, the same notion the dashboard pane uses
- * for its live tasks; the model names the plan, the run's phase and its task counts. The engine
- * answers the band request with the encoded model, so the mod never reads plan state itself.
+ * The progress band's model: the first block of the Now view as one line. The engine answers the band
+ * request with the encoded band, so the mod never reads plan state itself. The view is the one the pane
+ * draws, read from the same inputs (the run board's cards in place of a stage record on disk), so the band
+ * and the pane never disagree about what is under way. The band never asks the tracker: it is read at
+ * every redraw of every interactive session and names only work makina already took, so the tracker's
+ * open items are handed over as none.
  */
 
 import { checkoutRoot } from "@makina/core/dashboard.ts"
-import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
-import { RUN_STATE_LABELS } from "@makina/core/dashboardTypes.ts"
-import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
-import { printableExcerpt } from "@makina/core/excerpt.ts"
-import {
-  type FactoryProgressSnapshot,
-  loadFactoryProgress,
-  renderProgress,
-} from "@makina/core/factoryProgress.ts"
-import { BAND_TEXT_CHARACTERS, type BandModel, encodeBandModel } from "./bandModel.ts"
+import { nowView } from "@makina/core/nowView.ts"
+import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
+import type { NowBand } from "@makina/core/nowViewTypes.ts"
+import { encodeBandModel } from "./bandModel.ts"
+import { cutText } from "./paneNow.ts"
+import { PANE_NOW_TEXT_CHARACTERS } from "./paneNowShapes.ts"
+import { boardStageRecord } from "./runBoard.ts"
 
-/** Separates the parts of the band's line: plan, phase, task counts. */
-const BAND_SEPARATOR = " · "
-
-/** The band model of one session's latest run progress, or undefined when no run may be live. */
-function progressBandModel(progress: FactoryProgressSnapshot | undefined): BandModel | undefined {
-  if (progress === undefined || !executionMayBeLive(RUN_STATE_LABELS[progress.phase])) {
+/** The band of the checkout at `root` as of `now`, its lines cut to the wire's bound; none when nothing is under way. */
+async function nowBand(root: string, now = Date.now()): Promise<NowBand | undefined> {
+  const inputs = await loadNowViewInputs(root, {
+    now,
+    work: undefined,
+    stageRecord: (slug) => boardStageRecord(slug, now),
+  })
+  const { band } = nowView(inputs, now)
+  if (band === undefined) {
     return undefined
   }
-  const text = printableExcerpt(
-    [progress.slug, RUN_STATE_LABELS[progress.phase], renderProgress(progress)].join(
-      BAND_SEPARATOR,
-    ),
-    BAND_TEXT_CHARACTERS,
-  )
-  if (progress.readError === undefined) {
-    return { text }
-  }
-  const unreadable = `unreadable: ${truncateReason(progress.readError)}`
-  return { text, unreadable: printableExcerpt(unreadable, BAND_TEXT_CHARACTERS) }
+  return cutText(band, PANE_NOW_TEXT_CHARACTERS) as NowBand
 }
 
-/**
- * The encoded band answer for the session's checkout. Without a session id the run cannot be found,
- * so the request rejects rather than answering idle.
- */
-async function progressBandReply(
-  projectDir: string,
-  sessionId: string | undefined,
-): Promise<string> {
-  if (sessionId === undefined) {
-    throw new Error("no Claude Code session id to find this session's run")
-  }
-  const root = await checkoutRoot(projectDir)
-  return encodeBandModel(progressBandModel(await loadFactoryProgress(root, sessionId)))
+/** The encoded band answer for the session's checkout. */
+async function progressBandReply(projectDir: string): Promise<string> {
+  return encodeBandModel(await nowBand(await checkoutRoot(projectDir)))
 }
 
-export { progressBandModel, progressBandReply }
+export { nowBand, progressBandReply }

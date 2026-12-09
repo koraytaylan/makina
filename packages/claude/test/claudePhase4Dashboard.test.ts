@@ -18,6 +18,10 @@ const BASE_OID = "c".repeat(OID_LENGTH)
 /** How long the running fixture's run has been going; the summary times it to the reader's clock. */
 const RUN_SPAN_MS = 90_000
 /** The shape of a plan line with no run, and of one with a live run; the plan's own status text is not matched. */
+/** The two block lines of an idle view: nothing runs, and no watch is on. */
+const IDLE_BLOCK_LINES = ["Nothing is running.", "The watch is off."]
+/** The one block line of the live run: its subject, step and sentence. */
+const WORKING_BLOCK_LINE = "Add widget · implement · 0 of 1 task landed · 1 running"
 const IDLE_PLAN_LINE = /; run not started; progress 0\/1 tasks$/u
 const RUNNING_PLAN_LINE = /^0001-add-widget \(Add widget\); run running; progress 0\/1 tasks/u
 /** The run time a live run's line ends with, a minute and some seconds into the run. */
@@ -68,8 +72,11 @@ test(`/${SUMMARY_COMMAND_NAME} summarizes an idle checkout whose plan has no run
   withStateHome("claude-phase4-dashboard-idle-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)
-    const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
-    expect(header).toBe("idle; no run is live; 1 plan.")
+    const [header, nothing, watch, plan, extra] = textOf(
+      await command(root, SUMMARY_COMMAND_NAME),
+    ).split("\n")
+    expect(header).toBe("idle; 1 plan.")
+    expect([nothing, watch]).toEqual(IDLE_BLOCK_LINES)
     expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
     expect(plan).toMatch(IDLE_PLAN_LINE)
     expect(plan).not.toContain("elapsed")
@@ -81,8 +88,11 @@ test(`/${SUMMARY_COMMAND_NAME} summarizes a running checkout with its live run, 
     const root = await repository(scratch)
     await publishPlan(root)
     await startRun(root)
-    const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
-    expect(header).toBe("1 run live; 1 plan.")
+    const [header, block, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split(
+      "\n",
+    )
+    expect(header).toBe("working; 1 plan.")
+    expect(block).toBe(WORKING_BLOCK_LINE)
     expect(plan).toMatch(RUNNING_PLAN_LINE)
     expect(plan).toMatch(ELAPSED_SUFFIX)
     expect(extra).toBeUndefined()
@@ -95,8 +105,11 @@ test(`/${SUMMARY_COMMAND_NAME} warns about a plan document it cannot read and st
     const planDocument = join(root, "docs", "plans", PLAN_SLUG, "PLAN.md")
     await chmod(planDocument, NO_ACCESS_MODE)
     try {
-      const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
-      expect(header).toBe("idle; no run is live; 1 plan.")
+      const [header, nothing, watch, plan, extra] = textOf(
+        await command(root, SUMMARY_COMMAND_NAME),
+      ).split("\n")
+      expect(header).toBe("idle; 1 plan.")
+      expect([nothing, watch]).toEqual(IDLE_BLOCK_LINES)
       expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
       expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")
       expect(plan).toContain("unreadable: could not read the plan files (permission denied)")

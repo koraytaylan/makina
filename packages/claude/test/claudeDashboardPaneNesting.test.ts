@@ -6,11 +6,23 @@
  */
 
 import { expect, test } from "bun:test"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
+
 import { dashboardPaneTree } from "../src/dashboardPaneView.tsx"
 import type { ModElement } from "../src/modTypes.js"
-import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
-import { RECORDING_PRESSABLE_ELEMENTS } from "./claudeModUiHarness.ts"
+import { shownOver } from "./claudeDashboardPaneFixtures.ts"
+import { drawnForms, RECORDING_PRESSABLE_ELEMENTS } from "./claudeModUiHarness.ts"
+import { paneNowOf } from "./claudePaneNowLayout.ts"
+import {
+  approvalView,
+  failedView,
+  gatesView,
+  implementingView,
+  readingView,
+  watchingView,
+} from "./claudePaneNowScenes.ts"
+
+/** The width the nesting test draws at. */
+const PANE_COLUMNS = 80
 
 /** Every element under `node` whose type is `Button`, reached through `Text` children only. */
 function buttonsUnderText(node: unknown, underText = false): string[] {
@@ -36,20 +48,34 @@ function buttonsUnderText(node: unknown, underText = false): string[] {
   ]
 }
 
-test("a failed task's title press and retry button are drawn beside each other, never a Button inside a Text", () => {
-  const plan = planFixture({
-    slug: "0001-add-widget",
-    execution: "running",
-    tasks: [dashboardTask({ id: "T1", title: "Build the widget", status: "failed" })],
-  })
-  const model = dashboardPaneModel([plan], {})
-  const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, model, {
+test("no state of the Now tab draws a Button inside a Text, the press on a card's title beside its action buttons included", () => {
+  for (const make of [
+    readingView,
+    approvalView,
+    implementingView,
+    gatesView,
+    failedView,
+    watchingView,
+  ]) {
+    const now = paneNowOf(make())
+    const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, shownOver(now), {
+      frame: 0,
+      columns: PANE_COLUMNS,
+      openDetail: () => undefined,
+      action: () => undefined,
+    })
+    expect(buttonsUnderText(tree)).toEqual([])
+  }
+  const failed = paneNowOf(failedView())
+  const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, shownOver(failed), {
     frame: 0,
-    columns: 80,
+    columns: PANE_COLUMNS,
     openDetail: () => undefined,
-    retryTask: () => undefined,
+    action: () => undefined,
   })
-  // The fixture's failed task is listed under DONE with both buttons drawn.
-  expect(JSON.stringify(tree)).toContain("retry")
-  expect(buttonsUnderText(tree)).toEqual([])
+  expect(drawnForms(tree).map((props) => props.label)).toEqual([
+    "resume",
+    "retry 03",
+    "open its log",
+  ])
 })

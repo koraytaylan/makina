@@ -1,17 +1,18 @@
 /** What a plan needs and what waits on it: the plan rows' fields, their wire, the line under a row, and the text summary. */
 import { expect, test } from "bun:test"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { dashboardPaneTree } from "../src/dashboardPaneView.tsx"
 import { dashboardSummaryPages } from "../src/dashboardSummary.ts"
 import { PANE_DIGEST_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/paneFields.ts"
 import { encodePanePlanPage, parsePanePlanPage } from "../src/panePlanModel.ts"
 import { planRows } from "../src/panePlans.ts"
-import { planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { paneModelOf, planFixture, plansTab, shownOf } from "./claudeDashboardPaneFixtures.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** A value that is no text, sent where text belongs. */
 const NOT_TEXT = 7
+/** The body width the Plans tab is drawn at. */
+const PLANS_COLUMNS = 80
 
 /** The three plans of a chain: the base is done, the middle waits on it, the last waits on the middle. */
 function chain(): DashboardPlan[] {
@@ -58,7 +59,13 @@ test("the fields survive the wire, and an overlong or non-text one is refused", 
 })
 
 test("a plan with dependencies draws a line under its row: what it needs, then what it unblocks", () => {
-  const drawn = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, dashboardPaneModel(chain())))
+  const drawn = drawnText(
+    dashboardPaneTree(RECORDING_ELEMENTS, shownOf(paneModelOf(chain())), {
+      frame: 0,
+      columns: PLANS_COLUMNS,
+      detail: plansTab(),
+    }),
+  )
   expect(drawn).toContain("needs 0001 ✓ · 0003 ○")
   expect(drawn).toContain("needs 0001 ○  ·  unblocks 0005")
   expect(drawn).toContain("unblocks 0003")

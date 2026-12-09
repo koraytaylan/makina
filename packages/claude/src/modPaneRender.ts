@@ -1,20 +1,27 @@
 /**
  * The Claude Code mod's Pane render hook: it draws the dashboard pane from the state modPaneRead.ts holds,
- * with a task card's press opening its agent, a plan button's press running its plan action and a
- * failed task's retry button retrying it, and it draws the settings panel (modSettings.ts), which a
- * bare /makina-config or /makina-model opens. It lives apart from modPane.ts, so the press it reaches,
+ * with a press on a card or a row opening its task's detail, an action button running its action, an
+ * agent button opening the task's agent and a plan button running its plan action, and it draws the
+ * settings panel (modSettings.ts), which a bare /makina-config or /makina-model opens. It lives apart from modPane.ts, so the press it reaches,
  * which waits on the bridge, imports no module that imports it back.
  */
 
-import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
+import {
+  DEFAULT_PANE_COLUMNS,
+  dashboardPaneTree,
+  type PaneShown,
+  type PaneState,
+} from "./dashboardPaneView.tsx"
 import { closeTabPress, openTaskAgent, openTaskDetailPress, selectTabPress } from "./modPane.ts"
 import { type HeldLog, type PaneLogState, paneLogState, paneTaskKey } from "./modPaneLog.ts"
 import { paneHolder } from "./modPaneRead.ts"
-import { openPlanAction, openTaskRetry } from "./modPlanActions.ts"
+import { openNowAction, openPlanAction } from "./modPlanActions.ts"
 import { drawSettingsPane } from "./modSettings.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
+import type { PaneDetailTask } from "./paneDetailTask.ts"
+import { detailTaskOf } from "./paneDetailTask.ts"
 import type { PaneDetail, PaneDetailLog } from "./paneDetailView.tsx"
-import { PANE_ID, type PaneModel, type PaneTask } from "./paneModel.ts"
+import { PANE_ID } from "./paneModel.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** The pane body's width in cells as the surface reports it, or the default width when it does not. */
@@ -46,31 +53,27 @@ function logOf(read: HeldLog | string | undefined): PaneDetailLog | undefined {
   return { lines: read.lines }
 }
 
-/** The task row of the detail tab named `key`, if the model still lists it. */
-function taskOf(
-  model: PaneModel | undefined,
-  logs: PaneLogState,
-  key: string,
-): PaneTask | undefined {
+/** The task of the detail tab named `key`, if the view still lists it. */
+function taskOf(shown: PaneShown, logs: PaneLogState, key: string): PaneDetailTask | undefined {
   const ref = logs.tabs.find((open) => paneTaskKey(open) === key)
-  if (ref === undefined || model === undefined) {
+  if (ref === undefined) {
     return undefined
   }
-  return model.tasks.rows.find((task) => task.plan === ref.plan && task.id === ref.task)
+  return detailTaskOf(shown.now, ref.plan, ref.task)
 }
 
-/** The detail tabs the pane draws, or none while the model is not a model or no detail is open. */
+/** The tab strip's presses and the open details the pane draws, or none while the pane shows no view. */
 function paneDetailOf(
   state: PaneState,
   logs: PaneLogState,
   $: ModHookContext,
 ): PaneDetail | undefined {
-  if (logs.tabs.length === 0 || typeof state !== "object") {
+  if (typeof state !== "object") {
     return undefined
   }
   const { active } = logs
   return {
-    tabs: logs.tabs.map((ref) => ({ key: paneTaskKey(ref), label: ref.task })),
+    tabs: logs.tabs.map((ref) => ({ key: paneTaskKey(ref), label: ref.task, closable: true })),
     active,
     task: taskOf(state, logs, active),
     log: logOf(logs.logs.get(active)),
@@ -98,10 +101,10 @@ function registerDashboardPane(on: ModOn): void {
         columns: paneColumns(e),
         rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
-        openDetail: (task) => openTaskDetailPress($, task),
+        openDetail: (ref) => openTaskDetailPress($, ref),
         detail: paneDetailOf(state, paneLogState(), $),
         planAction: (plan) => openPlanAction($, plan),
-        retryTask: (task) => openTaskRetry($, task),
+        action: (action) => openNowAction($, action),
       }),
     )
   })

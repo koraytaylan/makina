@@ -10,7 +10,7 @@ import type { ModOn } from "./modTypes.js"
 import { progressBandTree } from "./progressBandView.tsx"
 
 /** Registry name of the progress band state the band's render hook draws, shared by the refresh tick. */
-const PROGRESS_BAND_REGISTRY_NAME = "claudeProgressBand"
+const PROGRESS_BAND_REGISTRY_NAME = "claude-progress-band"
 
 /** The band state holder: the registry keeps it across reloads, so a reloaded module still draws the band. */
 interface BandHolder {

@@ -18,8 +18,11 @@ const DEVELOPER_PREFIX = "developer:"
 const HELD_STEP = 1
 const STOP_REFUSAL = "refused: the session was stopped"
 const AGENT_VIEW = "Message @"
-/** Into the title of a card, past its first cells. */
-const CARD_TITLE_OFFSET = 5
+/** Into a label, past its first cells, so a press lands on the text and not on a border. */
+const TITLE_OFFSET = 2
+/** The detail tab's button that opens its task's agent, and the title of the task the scenarios open. */
+const AGENT_BUTTON = "[ agent"
+const ROMAN_TITLE = "Add Roman numeral conversion"
 const LIST_DWELL_MS = 30_000
 const LIST_RETURN_HINT = "esc returns to it"
 const SESSION_PROCESS = "claude"
@@ -61,29 +64,35 @@ function restartedRoles(model: ScriptedModel): string[] {
     .map(([role, starts]) => `${role} started ${starts} times`)
 }
 
-/** The screen cell of a task's card title. */
-function cardCell(session: LiveSession, task: string): { column: number; row: number } {
+/** The first screen cell of `text`, one-based, or undefined while none is drawn. */
+function cellOf(session: LiveSession, text: string): { column: number; row: number } | undefined {
   const lines = session.screen().split("\n")
-  const index = lines.findIndex((line) => line.includes(`${task} Add`))
+  const index = lines.findIndex((line) => line.includes(text))
   if (index < 0) {
-    throw new Error(`no card for ${task}:\n${lines.join("\n")}`)
+    return undefined
   }
-  return { column: (lines[index] ?? "").indexOf(task) + CARD_TITLE_OFFSET, row: index + 1 }
+  return { column: (lines[index] ?? "").indexOf(text) + TITLE_OFFSET, row: index + 1 }
 }
 
-/** Presses a task's card until its agent's view opens: a card is pressable once the pane has its agent. */
-async function openAgentView(session: LiveSession, task: string): Promise<void> {
+/**
+ * Opens a task's agent view from the pane: a press on its card's title opens its detail tab, whose
+ * `agent` button puts its latest role in the main view; the button is pressable once the pane has the agent.
+ */
+async function openAgentView(session: LiveSession, title: string): Promise<void> {
   const opened = await pollUntil(WAIT_TIMEOUT_MS, async () => {
     if (session.screen().includes(AGENT_VIEW)) {
       return true
     }
-    const { column, row } = cardCell(session, task)
-    session.click(column, row)
+    const cell = cellOf(session, AGENT_BUTTON) ?? cellOf(session, title)
+    if (cell === undefined) {
+      throw new Error(`no card or agent button for ${title}:\n${session.screen()}`)
+    }
+    session.click(cell.column, cell.row)
     await Bun.sleep(KEY_SETTLE_MS)
     return false
   })
   if (!opened) {
-    throw new Error(`the agent view of ${task} never opened:\n${session.screen()}`)
+    throw new Error(`the agent view of ${title} never opened:\n${session.screen()}`)
   }
 }
 
@@ -141,7 +150,7 @@ const escInAgentView: Scenario = async (root) => {
   model.setGate(developers.gate)
   await waitFor("three developers held", () => developers.held.size === DEVELOPERS)
   await session.frame("held")
-  await openAgentView(session, task)
+  await openAgentView(session, ROMAN_TITLE)
   await session.frame("agent-view")
   session.key("Escape")
   await Bun.sleep(KEY_SETTLE_MS)
@@ -177,13 +186,12 @@ function endSessionsIn(repo: string): void {
  * checkout a developer left dirty goes to an automatic repair, whose architect this script does not play.
  */
 const backgroundSession: Scenario = async (root) => {
-  const task = "roman-numerals"
   const developers = holdingGate((role, step) => role.startsWith(DEVELOPER_PREFIX) && step === 0)
   const open = await openRun(root, "background-session", [])
   const { model, session } = open
   model.setGate(developers.gate)
   await waitFor("three developers held", () => developers.held.size === DEVELOPERS)
-  await openAgentView(session, task)
+  await openAgentView(session, ROMAN_TITLE)
   session.key("Left")
   await Bun.sleep(KEY_SETTLE_MS)
   await session.frame("after-left")

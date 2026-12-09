@@ -1,7 +1,6 @@
 /** The pane model's plan index: every plan in the dashboard's order, its digest and its strict parse. */
 import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/bridgeProtocol.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { PANE_DIGEST_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/paneFields.ts"
 import { encodePaneModel, parsePaneModel } from "../src/paneModel.ts"
 import {
@@ -9,6 +8,7 @@ import {
   descendingPlans,
   modelJsonWith,
   numberedPlan,
+  paneModelOf,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
 
@@ -26,11 +26,10 @@ function withPlans(value: unknown): string {
 }
 
 test("a live run is a plan row with its state, progress and run time, and the model runs", () => {
-  const model = dashboardPaneModel([
+  const model = paneModelOf([
     planFixture({ execution: "running", elapsedMs: 90_000 }),
     numberedPlan(2),
   ])
-  expect(model.header).toBe("1 run live; 2 plans.")
   expect(model.plans.rows[0]).toEqual({
     state: "running",
     slug: "0001-add-widget",
@@ -41,13 +40,13 @@ test("a live run is a plan row with its state, progress and run time, and the mo
     action: "stop",
   })
   expect(model.plans.rows).toHaveLength(2)
-  expect(model.state).toBe("running")
+  expect(model.now.counts).toEqual({ plans: 2 })
 })
 
 test("every plan is a row in the order the dashboard loaded them, live or not, and none is counted away", () => {
   const plans = descendingPlans(MANY_PLANS)
   const live = [{ ...plans[0], execution: "running" as const }, ...plans.slice(1)]
-  const model = dashboardPaneModel(live)
+  const model = paneModelOf(live)
   expect(model.plans.total).toBe(MANY_PLANS)
   expect(model.plans.rows.map((row) => row.slug)).toEqual(plans.map((plan) => plan.slug))
   expect(model.plans.rows[0]?.state).toBe("running")
@@ -55,13 +54,13 @@ test("every plan is a row in the order the dashboard loaded them, live or not, a
 
 test("the digest names the rows: a changed row changes it, and the same rows keep it", () => {
   const [plan] = descendingPlans(1)
-  const { digest } = dashboardPaneModel([plan]).plans
-  expect(dashboardPaneModel([plan]).plans.digest).toBe(digest)
-  expect(dashboardPaneModel([{ ...plan, progress: "1/1 tasks" }]).plans.digest).not.toBe(digest)
+  const { digest } = paneModelOf([plan]).plans
+  expect(paneModelOf([plan]).plans.digest).toBe(digest)
+  expect(paneModelOf([{ ...plan, progress: "1/1 tasks" }]).plans.digest).not.toBe(digest)
 })
 
 test("a model's reply carries the plan index and never its rows", () => {
-  const model = dashboardPaneModel(descendingPlans(MANY_PLANS))
+  const model = paneModelOf(descendingPlans(MANY_PLANS))
   const encoded = encodePaneModel(model)
   expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
   expect(parsePaneModel(encoded)?.plans).toEqual({

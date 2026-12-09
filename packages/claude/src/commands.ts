@@ -37,6 +37,7 @@ import {
   journalPointer,
   reportedFailure,
 } from "@makina/core/journal.ts"
+import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { resolvePlanDir } from "@makina/core/resolvePlanDir.ts"
 import { stopFailureCause } from "@makina/core/stopControl.ts"
 import {
@@ -66,6 +67,7 @@ import { runInit } from "./initCommand.ts"
 import { runModRequest } from "./modRequests.ts"
 import { PANE_TITLE } from "./paneModel.ts"
 import { runRetryTask } from "./retryTaskCommand.ts"
+import { boardStageRecord } from "./runBoard.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
@@ -175,7 +177,8 @@ async function runStopPlan(args: string, context: CommandContext): Promise<strin
 const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 
 /**
- * The /makina summary: the checkout's plans as text, one header line and one line per plan. A summary
+ * The /makina summary: the Now view's state word and one line per block of work under way, then one
+ * line per plan and one per tracker item. A summary
  * too long for one reply is paged, and /makina [page] shows the page its footer names. Any other
  * argument is refused with the usage line.
  */
@@ -186,7 +189,14 @@ async function runSummary(args: string, context: CommandContext): Promise<string
   }
   const root = await checkoutRoot(context.projectDir)
   const [plans, work] = await Promise.all([loadDashboardPlans(root), loadDashboardWork(root)])
-  const pages = dashboardSummaryPages(plans, work)
+  const now = Date.now()
+  const view = await loadNowView(root, {
+    plans,
+    work,
+    now,
+    stageRecord: (slug) => boardStageRecord(slug, now),
+  })
+  const pages = dashboardSummaryPages(plans, work, view)
   if (raw === "") {
     return pages[0]
   }

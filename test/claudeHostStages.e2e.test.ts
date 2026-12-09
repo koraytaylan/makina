@@ -5,8 +5,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { createClaudeHost } from "@makina/claude/host.ts"
-import { boardKey, runBoardView, SCRIPTED_STAGE_HOLD_MS } from "@makina/claude/runBoard.ts"
-import { dashboardTask, planFixture } from "@makina/claude/test/claudeDashboardPaneFixtures.ts"
+import { boardStageRecord, SCRIPTED_STAGE_HOLD_MS } from "@makina/claude/runBoard.ts"
 import { engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
 import {
   assistant,
@@ -122,14 +121,9 @@ test("/makina-implement lands a plan on the second host through the developer an
     expect(titles.some((title) => title.startsWith("Developer: 0101"))).toBe(true)
     expect(titles.some((title) => title.startsWith("Reviewer: 0101"))).toBe(true)
     // The engine's own listener heard the run: the card of a landed task reads done.
-    const live = planFixture({
-      slug: PLAN_SLUG,
-      execution: "running",
-      tasks: [dashboardTask({ id: FIRST_TASK })],
-    })
     const shown = Date.now() + SCRIPTED_STAGE_HOLD_MS
-    const card = runBoardView([live], shown).get(boardKey(PLAN_SLUG, FIRST_TASK))
-    expect(card).toMatchObject({ status: "done", stage: "done" })
+    const card = boardStageRecord(PLAN_SLUG, shown)?.cards[FIRST_TASK]
+    expect(card?.stage).toBe("done")
   } finally {
     await unload()
   }

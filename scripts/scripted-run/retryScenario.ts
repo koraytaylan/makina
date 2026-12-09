@@ -1,5 +1,5 @@
 /**
- * A failed task retried from its pane row while its run is live: the task fails at its architect, the
+ * A failed task retried from its row in the pane's Now tab while its run is live: the task fails at its architect, the
  * person presses its retry button and confirms, and the run takes the task back, lands it and the plan.
  */
 
@@ -23,7 +23,8 @@ const TASK = "roman-numerals"
 /** The task held at its developer's first step, so the run is still live when the retry lands. */
 const HELD_ROLE = "developer:interval-algebra"
 const HELD_STEP = 1
-const RETRY_BUTTON = "[ retry ]"
+/** The button of a failed task's row in the Now tab: `retry` and the task's number. */
+const RETRY_BUTTON = "[ retry "
 /** From the button's opening bracket to a cell of its label, one-based: the bracket itself is not pressable. */
 const RETRY_LABEL_OFFSET = "[ re".length
 const RETRY_QUESTION = `Retry task ${TASK}`

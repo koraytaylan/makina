@@ -4,7 +4,7 @@
  * Pure, so the mod can load it and the arithmetic is tested without a surface.
  */
 
-import { detailOf, type StatusStyle, SUBTLE_COLOR, truncate } from "./paneDraw.ts"
+import { detailOf, SUBTLE_COLOR, truncate } from "./paneDraw.ts"
 import type { PanePlan, PanePlanAction, PanePlanState } from "./panePlanModel.ts"
 
 /** Cells a plan row keeps for its icon. */
@@ -28,7 +28,9 @@ const PLAN_ACTION_LABELS: Readonly<Record<PanePlanAction, string>> = {
 }
 
 /** A plan row's mark and color per plan state. */
-const PLAN_STYLES: Readonly<Record<PanePlanState, Pick<StatusStyle, "icon" | "color">>> = {
+const PLAN_STYLES: Readonly<
+  Record<PanePlanState, { readonly icon: string; readonly color: string }>
+> = {
   running: { icon: "●", color: "suggestion" },
   stopping: { icon: "◼", color: "warning" },
   done: { icon: "✓", color: "success" },

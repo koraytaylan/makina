@@ -9,14 +9,9 @@
 import { asRefusal, errorMessage } from "@makina/core/errorMessage.ts"
 import { type HostPlatform, hostPlatform } from "@makina/core/hostPlatform.ts"
 import { checkoutOnlyProbeCommand, confinesToCheckout } from "@makina/core/roleCheckoutOnly.ts"
-import {
-  plainProbeCommand,
-  runSandboxProbe,
-  sandboxMechanism,
-} from "@makina/core/roleConfinement.ts"
+import { plainProbeCommand, runSandboxProbe } from "@makina/core/roleConfinement.ts"
 import { CLEAR_ENVIRONMENT_WORD } from "@makina/core/roleShellEnvironment.ts"
 import type { RoleSpec } from "./roleContract.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /** The refusal a role gets when this host cannot create the sandbox its shell runs in. Plain text, no markup. */
 const SANDBOX_REQUIRED_MESSAGE =
@@ -55,7 +50,6 @@ function probeCommandOf(spec: Pick<RoleSpec, "rules">): string {
  * the start too, since an unknown answer is not a sandbox.
  */
 async function requireRoleSandbox(spec: Pick<RoleSpec, "rules" | "cwd">): Promise<void> {
-  recordRunEvent(`Checking the ${sandboxMechanism()} sandbox before starting a role.`)
   const required = sandboxRequiredMessage()
   const command = probeCommandOf(spec)
   let available: boolean

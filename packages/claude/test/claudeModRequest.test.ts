@@ -39,7 +39,9 @@ test("the mod request command serves only the exact pane and band arguments", ()
     const model = parsePaneModel(
       textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
-    expect(model?.header).toBe("idle; no run is live; 0 plans.")
+    expect(model?.now.state).toBe("idle")
+    expect(model?.now.idle?.headline).toBe("Nothing is running.")
+    expect(model?.plans.total).toBe(0)
     const band = await runHostCommand(
       { projectDir: root, sessionId: NO_RUN_SESSION_ID },
       MOD_REQUEST_COMMAND_NAME,

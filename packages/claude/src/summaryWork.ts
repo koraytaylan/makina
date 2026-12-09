@@ -1,7 +1,7 @@
-/** The engine's rows for the pane's work section, from the work the dashboard loaded. */
+/** The tracker's work as the headless summary lines it: the heading and a row for each item, from the work the dashboard loaded. */
 
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
-import { paneText } from "./paneTasks.ts"
+import { paneText } from "./paneFields.ts"
 
 /** The trailing separator a selection that is empty leaves. */
 const TRAILING_COLON = /: $/u

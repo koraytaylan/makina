@@ -1,7 +1,8 @@
 /**
  * The headless /makina summary (D4): the dashboard's plan data as text, for a session with no pane.
  * It reads only the host-neutral dashboard data, so the summary shows the same plans and runs the
- * TUI dashboard shows, one line per plan under a header that says whether a run is live. A summary
+ * TUI dashboard shows. It opens with the Now view's state word and the plan count, then one line per
+ * block of work under way (its subject, its step and its sentence), then one line per plan. A summary
  * too long for one command reply is paged in whole plan lines, so no plan is dropped. When the
  * settings name a tracker, its work follows the plans, one line per item.
  */
@@ -20,11 +21,12 @@ import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { refusalReason } from "@makina/core/errorMessage.ts"
 import { excerpt, printableExcerpt } from "@makina/core/excerpt.ts"
+import { emptyNowView, type NowBlock, type NowView } from "@makina/core/nowViewTypes.ts"
 import { formatDuration } from "@makina/core/progress.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { PANE_TITLE } from "./paneModel.ts"
-import { workHeading, workRows } from "./paneWork.ts"
+import { workHeading, workRows } from "./summaryWork.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
 const NO_PLANS_TEXT = `No ${PANE_TITLE} plans in this checkout yet.`
@@ -124,20 +126,37 @@ function planParts(plan: DashboardPlan, view?: PlanDependencyView): string[] {
   return [planHead(plan), ...runParts(plan), ...dependencyParts(view), ...planCauses(plan)]
 }
 
+/** Most characters one block's summary line keeps, so the header of a page stays far under the reply bound. */
+const MAX_BLOCK_LINE_CHARACTERS = 200
+
+/** One block of work under way as a line: its subject, its current step and its sentence. */
+function blockLine(block: NowBlock): string {
+  const { label, title } = block.subject
+  const subject = [label, title].filter((part) => part !== undefined).join(" ")
+  const step = block.rail.steps[block.rail.current] ?? ""
+  return printableExcerpt(
+    [subject, step, block.sentence].filter((part) => part !== "").join(" · "),
+    MAX_BLOCK_LINE_CHARACTERS,
+  )
+}
+
 /**
- * The first summary line: whether a run is live (or possibly live) and how many plans the checkout
- * has. With no run live it says idle, or planning while the conversation's planning is at work.
+ * The summary's opening lines: the view's state word and how many plans the checkout has, then one
+ * line for each block of work under way, or what the view says when nothing is.
  */
-function summaryHeader(plans: readonly DashboardPlan[], planning = false): string {
-  const live = plans.filter((plan) => executionMayBeLive(plan.execution)).length
-  if (live === 0) {
-    let state = "idle"
-    if (planning) {
-      state = "planning"
-    }
-    return `${state}; no run is live; ${countOf(plans.length, "plan")}.`
+function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
+  const lines = [`${view.state}; ${countOf(plans.length, "plan")}.`]
+  if (view.idle !== undefined) {
+    const { headline, lines: more } = view.idle
+    lines.push(
+      ...[headline, ...more].map((line) => printableExcerpt(line, MAX_BLOCK_LINE_CHARACTERS)),
+    )
   }
-  return `${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
+  lines.push(...view.blocks.map(blockLine))
+  if (view.moreBlocks > 0) {
+    lines.push(`+${view.moreBlocks} more under way`)
+  }
+  return lines.join("\n")
 }
 
 /** The footer of one page: the lines of `noun` it shows, and the page that shows the next ones when there is one. */
@@ -182,17 +201,21 @@ function workHeader(work: DashboardWork): string {
 }
 
 /**
- * The summary pages of a checkout's plans, and of the tracker's work when the settings name one, each
- * within the command reply bound. What fits one reply is a single page with no footer; otherwise each
+ * The summary pages of a checkout's plans under the Now view's opening lines, and of the tracker's
+ * work when the settings name one, each within the command reply bound. What fits one reply is a single page with no footer; otherwise each
  * page holds a header, whole lines and a footer, every plan line appears on exactly one page, and the
  * work lines follow the plans on pages of their own under their heading.
  */
-function dashboardSummaryPages(plans: readonly DashboardPlan[], work?: DashboardWork): string[] {
+function dashboardSummaryPages(
+  plans: readonly DashboardPlan[],
+  work?: DashboardWork,
+  view: NowView = emptyNowView,
+): string[] {
   const workBlock = workRows(work)
-  if (plans.length === 0 && workBlock.length === 0) {
+  if (plans.length === 0 && workBlock.length === 0 && view.blocks.length === 0) {
     return [NO_PLANS_TEXT]
   }
-  const header = summaryHeader(plans)
+  const header = summaryHeader(plans, view)
   const views = dependencyViews(plans)
   const lines = plans.map((plan, index) => planLine(plan, views[index]))
   const workLines = workBlock.map((row) => printableExcerpt(row, MAX_PLAN_LINE_CHARACTERS))
@@ -238,5 +261,4 @@ export {
   NO_PLANS_TEXT,
   planCauses,
   SUMMARY_SEPARATOR,
-  summaryHeader,
 }

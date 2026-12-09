@@ -12,7 +12,6 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SessionInterruptedError } from "@makina/core/sessionInterruptedError.ts"
 import { HOST_REQUEST_TIMEOUT_MS, TURN_INTERRUPTED_MESSAGE } from "@makina/core/sessions.ts"
 import { SessionUndeliveredError } from "@makina/core/sessionUndeliveredError.ts"
-import { recordRunEvent } from "./runEvents.ts"
 import type { PendingStart, RoleSession } from "./sessionState.ts"
 
 /** The parts the host's request deadline is split into; an admission waits for its start for one of them. */
@@ -72,7 +71,6 @@ async function admitStartingTurn(
   { id, windowMs, launch }: StartingTurn,
   signal: AbortSignal,
 ): Promise<void> {
-  recordRunEvent(`Starting role ${id}; waiting for its process to be ready.`)
   const pending = startPendingTurn(role, id, launch)
   role.pending = pending
   const window = AbortSignal.timeout(windowMs)

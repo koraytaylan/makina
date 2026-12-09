@@ -1,23 +1,20 @@
 /**
  * The engine's run board: the stage each task of a run is in, with when it entered it, its note and
- * its role's model, for the dashboard pane's cards. The core's task stages feed it; a task it has
- * heard nothing about (after a reload, or a run another engine hosts) is read from its checkpoint,
- * and its stage clock starts when it is first seen in that stage. It is process-wide state, so a
- * reloaded module keeps the stages its predecessor recorded.
+ * its role's model, its log lines and its agents, for the dashboard pane's cards. The core's task
+ * stages feed it, and the Now view reads it as the stage record of a plan (`boardStageRecord`); a
+ * task it has heard nothing about (after a reload, or a run another engine hosts) is drawn from its
+ * checkpoint alone. It is process-wide state, so a reloaded module keeps the stages its predecessor
+ * recorded.
  */
 
 import { agentsAfterStage, type CardAgent, withAgent } from "@makina/core/cardAgents.ts"
-import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
-import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
-import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "@makina/core/externalKeys.ts"
 import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import type { RoleTaskRef } from "@makina/core/sessionShapes.ts"
+import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
 import { appendTaskLog, type TaskLogLine, taskLogLineOf } from "@makina/core/taskLog.ts"
-import { REPAIR_CARD, RUN_CARD_IDS } from "@makina/core/taskStages.ts"
 import { PANE_TEXT_CHARACTERS } from "./paneFields.ts"
-import type { PaneTaskStatus } from "./paneModel.ts"
 
 /** How many tasks the board remembers; the task least recently heard of is dropped first. */
 const MAX_BOARD_ENTRIES = 256
@@ -42,24 +39,10 @@ const TEARDOWN_STEPS_NOTE = "checkout · branch · build output"
 /** Separates the setup steps a card has run so far. */
 const STEP_SEPARATOR = " · "
 
-/** The stages a run at rest still shows, on a finished task's row. */
-const FINISHED_STAGES: ReadonlySet<string> = new Set(["done", "failed", "stopped"])
-
 /** The card stage of a stage the core calls by another name; the rest keep theirs. */
 const CARD_STAGE_NAMES: Readonly<Record<string, string>> = { registered: "setup", gate: "gates" }
 
-/** The status of a card stage that is not plain running work. */
-const CARD_STATUSES: Readonly<Record<string, PaneTaskStatus>> = {
-  queued: "todo",
-  review: IN_REVIEW_KEY,
-  land: IN_REVIEW_KEY,
-  deliver: IN_REVIEW_KEY,
-  done: "done",
-  failed: "failed",
-  stopped: "stopped",
-}
-
-/** What the board holds for one task; `observed` marks a stage read from the checkpoint, not reported. */
+/** What the board holds for one task. */
 interface BoardEntry {
   readonly stage: string
   readonly stageAt: number
@@ -68,28 +51,9 @@ interface BoardEntry {
   readonly log?: readonly TaskLogLine[]
   /** The agents at work in the card, which only an agent report changes and a stage change prunes. */
   readonly agents?: readonly CardAgent[]
-  readonly observed?: true
   /** The scripted stage its card still shows, and when that stage began. */
   readonly held?: { readonly stage: string; readonly at: number; readonly note?: string }
 }
-
-/** One task's card as of a read: its status, stage, time in that stage, note and model. */
-interface TaskCard {
-  readonly status: PaneTaskStatus
-  readonly stage: string
-  readonly stageElapsedMs: number
-  readonly note?: string
-  readonly model?: string
-  /** The newest lines of the task's log, oldest first. */
-  readonly log?: readonly TaskLogLine[]
-  /** The agents at work in the card: its role sessions and its gates. */
-  readonly agents?: readonly CardAgent[]
-  /** The task's latest role agent, which a press on the card opens. */
-  readonly agentId?: string
-}
-
-/** The cards of the live runs, by {@link boardKey}. */
-type RunBoardView = ReadonlyMap<string, TaskCard>
 
 function boardEntries(): Map<string, BoardEntry> {
   return reloadSafeRegistry(RUN_BOARD_REGISTRY_NAME, () => new Map<string, BoardEntry>())
@@ -213,106 +177,50 @@ function recordTaskAgent({ plan, task }: RoleTaskRef, agentId: string): void {
 }
 
 /**
- * The entry a task shows: its reported one, else one read from the checkpoint while it runs, whose
- * clock starts now and restarts when the checkpoint moves on. A task at rest needs no entry.
+ * The stage record of `slug`'s run as this engine's board holds it, as of `now`: the card of every
+ * task, integration and repair it was told a stage of, with a held scripted stage shown until its
+ * time is up, its newest log lines and its agents. A card read from the checkpoint says nothing the
+ * Now view does not already read there, so it is left out, and a plan the board heard nothing of has
+ * no record. It is the stage record the Now view reads in place of the disk's, which this host
+ * does not write.
  */
-function currentEntry(
-  entries: Map<string, BoardEntry>,
-  key: string,
-  task: DashboardTask,
-  now: number,
-): BoardEntry | undefined {
-  const held = entries.get(key)
-  if (held !== undefined && held.observed !== true) {
-    return held
-  }
-  if (task.status !== IN_PROGRESS_KEY && task.status !== IN_REVIEW_KEY) {
-    return undefined
-  }
-  const stage = cardStage(task.stage ?? "registered")
-  if (held?.stage === stage) {
-    return held
-  }
-  const observed: BoardEntry = { stage, stageAt: now, observed: true }
-  holdEntry(entries, key, observed)
-  return observed
-}
-
-/** The card of one entry as of `now`. */
-function cardOf(entry: BoardEntry, now: number, agentId?: string): TaskCard {
-  const { stage, stageAt, note, model } = shownEntry(entry, now)
-  const status = CARD_STATUSES[stage] ?? IN_PROGRESS_KEY
-  const { log, agents } = entry
-  return { status, stage, stageElapsedMs: now - stageAt, note, model, log, agents, agentId }
-}
-
-/** A finished task's entry of a run at rest; a stage that stopped short died with its run. */
-function finishedEntry(entries: Map<string, BoardEntry>, key: string): BoardEntry | undefined {
-  const entry = entries.get(key)
-  if (entry === undefined || !FINISHED_STAGES.has(entry.stage)) {
-    return undefined
-  }
-  return entry
-}
-
-/**
- * The cards of every task the board can say anything about, as of `now`: a live run's tasks, each
- * finished task of a run at rest, and each run's integration and repair still at work.
- */
-function runBoardView(plans: readonly DashboardPlan[], now: number): RunBoardView {
-  const entries = boardEntries()
-  const agents = boardAgents()
-  const cards = new Map<string, TaskCard>()
-  for (const plan of plans) {
-    const live = executionMayBeLive(plan.execution)
-    for (const task of plan.tasks) {
-      const key = boardKey(plan.slug, task.id)
-      const entry = shownTaskEntry(entries, key, task, { live, now })
-      if (entry !== undefined) {
-        cards.set(key, cardOf(entry, now, agents.get(key)))
-      }
-    }
-    for (const id of workingRunCards(live)) {
-      const key = boardKey(plan.slug, id)
-      const entry = entries.get(key)
-      if (entry !== undefined && !FINISHED_STAGES.has(entry.stage)) {
-        cards.set(key, cardOf(entry, now))
+function boardStageRecord(slug: string, now: number): StageRecord | undefined {
+  const prefix = `${slug}\0`
+  const cards: Record<string, StageCard> = {}
+  for (const [key, entry] of boardEntries()) {
+    if (key.startsWith(prefix)) {
+      const { stage, stageAt, note, model } = shownEntry(entry, now)
+      const { log, agents } = entry
+      cards[key.slice(prefix.length)] = {
+        stage,
+        at: stageAt,
+        ...(note !== undefined && { note }),
+        ...(model !== undefined && { model }),
+        ...(log !== undefined && { log }),
+        ...(agents !== undefined && { agents }),
       }
     }
   }
-  return cards
-}
-
-/** The entry of a live run's task, or of a finished task of a run at rest. */
-function shownTaskEntry(
-  entries: Map<string, BoardEntry>,
-  key: string,
-  task: DashboardTask,
-  { live, now }: { readonly live: boolean; readonly now: number },
-): BoardEntry | undefined {
-  if (live) {
-    return currentEntry(entries, key, task, now)
+  if (Object.keys(cards).length === 0) {
+    return undefined
   }
-  return finishedEntry(entries, key)
+  return { cards, recent: [] }
 }
 
-/** The run cards a plan can show: a repair runs with no live run, and an integration only in one. */
-function workingRunCards(live: boolean): readonly string[] {
-  if (live) {
-    return RUN_CARD_IDS
-  }
-  return [REPAIR_CARD]
+/** The role agent the task's latest role runs as, which a press on its card opens. */
+function boardAgentOf(plan: string, task: string): string | undefined {
+  return boardAgents().get(boardKey(plan, task))
 }
 
-export type { RunBoardView, TaskCard }
 export {
+  boardAgentOf,
   boardKey,
+  boardStageRecord,
   MAX_BOARD_ENTRIES,
   RUN_BOARD_AGENTS_REGISTRY_NAME,
   RUN_BOARD_REGISTRY_NAME,
   recordTaskAgent,
   recordTaskStage,
-  runBoardView,
   SCRIPTED_STAGE_HOLD_MS,
   TEARDOWN_STEPS_NOTE,
 }

@@ -6,13 +6,13 @@
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { readTaskLog } from "@makina/core/taskLogFile.ts"
+import { paneText } from "./paneFields.ts"
 import {
   encodePaneLogPage,
   PANE_LOG_LINE_CHARACTERS,
   PANE_LOG_PAGE_CHARACTERS,
   parsePaneLogRequest,
 } from "./paneTaskLogModel.ts"
-import { paneText } from "./paneTasks.ts"
 import { replyPageEnd } from "./replyPage.ts"
 
 /**

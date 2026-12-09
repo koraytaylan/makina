@@ -183,6 +183,10 @@ test("a successful reply keeps its line breaks and shows control characters in p
     throw new Error(`the summary was refused: ${reply.message}`)
   }
   const lines = reply.text.split("\n")
-  expect(lines).toHaveLength(2)
-  expect(lines[1]).toBe("0001-plan (a [0mb): Pending; run not started; progress 0/1 tasks")
+  expect(lines).toEqual([
+    "idle; 1 plan.",
+    "Nothing is running.",
+    "The watch is off.",
+    "0001-plan (a [0mb): Pending; run not started; progress 0/1 tasks",
+  ])
 })

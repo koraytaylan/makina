@@ -7,7 +7,6 @@
 import type { DirectWorkflows } from "@makina/core/directWorkflows.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import type { DirectPlanningPhase } from "@makina/core/planningDirect.ts"
 
 interface DirectBindingRegistry {
   direct: DirectWorkflows | undefined
@@ -45,16 +44,4 @@ function boundDirectWorkflows(): DirectWorkflows {
   return direct
 }
 
-/**
- * Where the conversation's host-driven planning stands, for the dashboard pane; undefined with no
- * session, no bound workflows, or no planning of that session.
- */
-function boundPlanningPhase(sessionId: string | undefined): DirectPlanningPhase | undefined {
-  const { direct } = directBindingRegistry()
-  if (sessionId === undefined || direct === undefined) {
-    return undefined
-  }
-  return direct.planningStatus(sessionId)
-}
-
-export { bindDirectWorkflows, boundDirectWorkflows, boundPlanningPhase }
+export { bindDirectWorkflows, boundDirectWorkflows }

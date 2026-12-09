@@ -243,12 +243,6 @@ test("a role of a task tells the board which agent to open", async () => {
   const sessionId = await agentRole(h, undefined, { plan: "plan-a", task: "task-a" })
   await promptedAgent(h, sessionId)
   await spawnedAgent(h)
-  const { runBoardView } = await import("../src/runBoard.ts")
-  const plan = {
-    slug: "plan-a",
-    execution: "running",
-    tasks: [{ id: "task-a", status: "in_progress", stage: "develop" }],
-  }
-  const cards = runBoardView([plan as never], 0)
-  expect([...cards.values()][0]?.agentId).toBe("agent1")
+  const { boardAgentOf } = await import("../src/runBoard.ts")
+  expect(boardAgentOf("plan-a", "task-a")).toBe("agent1")
 })

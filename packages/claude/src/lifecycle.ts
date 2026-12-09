@@ -43,10 +43,10 @@ import {
   type RoleCredentials,
 } from "./roleRegistry.ts"
 import { removeOrphanState } from "./roleStateOwner.ts"
-import { recordRunEvent } from "./runEvents.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { bridgeCall, type RouterContext, serverRouter } from "./toolRouter.ts"
+import { redrawOnWorkChange } from "./workRedraw.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -223,7 +223,6 @@ async function loadEngine(
 ): Promise<LoadedEngine> {
   try {
     if (deps.roleStateRoot !== undefined) {
-      recordRunEvent("Reaping role processes left by an earlier engine.")
       await reapOrphanRoles(deps.roleStateRoot)
     }
     const parts = deps.createHost(config)
@@ -239,7 +238,16 @@ async function loadEngine(
           waitForMainModel(facts.current, signal, deps.mainModelWaitMs),
       }),
     })
-    return { parts, unloadMakina, credentials, agents }
+    const stopRedraws = redrawOnWorkChange(queue)
+    return {
+      parts,
+      unloadMakina: async () => {
+        stopRedraws()
+        await unloadMakina()
+      },
+      credentials,
+      agents,
+    }
   } catch (error) {
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }

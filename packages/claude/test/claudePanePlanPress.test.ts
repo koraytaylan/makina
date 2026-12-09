@@ -13,7 +13,6 @@ import {
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
 } from "../src/commandConfirm.ts"
-import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { FACTS_REGISTRY_NAME } from "../src/modFacts.ts"
 import { refreshOpenPane } from "../src/modPane.ts"
 import type { ModHookContext } from "../src/modTypes.js"
@@ -23,8 +22,10 @@ import {
   drawPane,
   forgetPaneHolder,
   paneContext,
+  paneModelOf,
   paneReplies,
   planFixture,
+  showPlansTab,
 } from "./claudeDashboardPaneFixtures.ts"
 import { fakeEngine } from "./claudeFakeEngine.ts"
 import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
@@ -46,6 +47,7 @@ const REFRESH = new AbortController().signal
 
 beforeEach(() => {
   forgetPaneHolder()
+  showPlansTab()
   delete (globalThis as Record<symbol, unknown>)[registryKey(FACTS_REGISTRY_NAME)]
 })
 
@@ -70,7 +72,7 @@ async function pressHarness(
   const toasts: string[] = []
   const calls: PressCall[] = []
   let invalidations = 0
-  const replies = paneReplies(dashboardPaneModel([planFixture(plan)]))
+  const replies = paneReplies(paneModelOf([planFixture(plan)]))
   ctx.http.fetch = fakeEngine(({ name, body }) => {
     if (name === BRIDGE_FACTS_CALL) {
       calls.push({ tool: name, args: body })

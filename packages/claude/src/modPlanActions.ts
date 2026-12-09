@@ -1,17 +1,26 @@
 /**
- * A press on a dashboard pane button: a plan row's, or a failed task's retry. The press confirms
- * first, then runs exactly what the typed /makina-implement <plan>, /makina-stop-plan <plan> or
- * /makina-retry-task <plan> <task> runs, with the same refusals, shows the outcome as a toast and on
- * the transcript, since a press has no command output row, and reads the pane again. Only the main
- * chat runs a press. A blocked plan's press runs nothing and shows why its dependencies block it the
- * same way.
+ * A press on a dashboard pane button: a plan row's, or an action of the Now tab (approve, start,
+ * resume, stop, retry, open a log, open the plans). A press that runs a command confirms first, then
+ * runs exactly what the typed /makina-approve <plan>, /makina-implement <plan>, /makina-stop-plan
+ * <plan> or /makina-retry-task <plan> <task> runs, with the same refusals, shows the outcome as a toast
+ * and on the transcript, since a press has no command output row, and reads the pane again. Only the
+ * main chat runs a press. A blocked plan's press runs nothing and shows why its dependencies block it
+ * the same way.
  */
 
-import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../../core/src/commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  CONFIRM_FLAG,
+  IMPLEMENT_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../../core/src/commandText.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
+import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import { RETRY_TASK_COMMAND_NAME } from "./commandCatalog.ts"
 import {
+  APPROVE_CONFIRM_LABEL,
+  approveQuestion,
   askStep,
   CANCEL_LABEL,
   cancelledReply,
@@ -21,10 +30,11 @@ import {
   STOP_PLAN_CONFIRM_LABEL,
 } from "./commandConfirm.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
+import { openTaskDetailPress, selectTabPress } from "./modPane.ts"
 import { refreshDashboardPane } from "./modPaneRead.ts"
 import { isMainChatSession, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
-import type { PaneTask } from "./paneModel.ts"
+import { PANE_PLANS_TAB } from "./paneDetailView.tsx"
 import type { PanePlan, PanePlanAction } from "./panePlanModel.ts"
 
 /** Registry name of the plans whose press is in flight, kept across a plugin reload. */
@@ -130,7 +140,36 @@ async function pressPlanAction($: ModHookContext, plan: PanePlan): Promise<void>
   if (action === undefined) {
     return
   }
-  const { command, question, confirmLabel } = PLAN_ACTION_STEPS[action]
+  await pressPlanStep($, action, slug)
+}
+
+/** Runs a press on a retry button; a task that names no plan to retry runs nothing. */
+async function pressTaskRetry($: ModHookContext, plan: string, task: string): Promise<void> {
+  await pressOnce($, TASK_RETRY_PRESSES_REGISTRY_NAME, `${plan}\u0000${task}`, {
+    question: `Retry task ${task} of ${plan} with a fresh budget?`,
+    confirmLabel: RETRY_CONFIRM_LABEL,
+    command: RETRY_TASK_COMMAND_NAME,
+    args: `${plan} ${task}`,
+  })
+}
+
+/** Runs a press on an approval button: the approval of its planning branch, confirmed, with no target run nothing. */
+async function pressApprove($: ModHookContext, target: string): Promise<void> {
+  await pressOnce($, PLAN_PRESSES_REGISTRY_NAME, `approve\u0000${target}`, {
+    question: approveQuestion(target),
+    confirmLabel: APPROVE_CONFIRM_LABEL,
+    command: APPROVE_COMMAND_NAME,
+    args: `${target} ${CONFIRM_FLAG}`,
+  })
+}
+
+/** Runs a press on a start, resume or stop button of a plan named by its slug. */
+async function pressPlanStep(
+  $: ModHookContext,
+  kind: keyof typeof PLAN_ACTION_STEPS,
+  slug: string,
+): Promise<void> {
+  const { command, question, confirmLabel } = PLAN_ACTION_STEPS[kind]
   await pressOnce($, PLAN_PRESSES_REGISTRY_NAME, slug, {
     question: question(slug),
     confirmLabel,
@@ -139,18 +178,23 @@ async function pressPlanAction($: ModHookContext, plan: PanePlan): Promise<void>
   })
 }
 
-/** Runs a press on a failed task's retry button; a task that names no plan to retry runs nothing. */
-async function pressTaskRetry($: ModHookContext, task: PaneTask): Promise<void> {
-  const { retryPlan, id } = task
-  if (retryPlan === undefined) {
-    return
+/**
+ * Runs a press on an action of the Now tab. An action that lacks what its command needs (a target, a
+ * plan, a task) runs nothing, since a missing name would make the command act on more than was shown.
+ */
+async function pressNowAction($: ModHookContext, action: NowAction): Promise<void> {
+  const { kind, plan, task, target } = action
+  if (kind === "plans") {
+    selectTabPress($, PANE_PLANS_TAB)
+  } else if (kind === "log" && plan !== undefined && task !== undefined) {
+    openTaskDetailPress($, { plan, task })
+  } else if (kind === "approve" && target !== undefined) {
+    await pressApprove($, target)
+  } else if (kind === "retry" && plan !== undefined && task !== undefined) {
+    await pressTaskRetry($, plan, task)
+  } else if ((kind === "start" || kind === "resume" || kind === "stop") && plan !== undefined) {
+    await pressPlanStep($, kind, plan)
   }
-  await pressOnce($, TASK_RETRY_PRESSES_REGISTRY_NAME, `${retryPlan}\u0000${id}`, {
-    question: `Retry task ${id} of ${retryPlan} with a fresh budget?`,
-    confirmLabel: RETRY_CONFIRM_LABEL,
-    command: RETRY_TASK_COMMAND_NAME,
-    args: `${retryPlan} ${id}`,
-  })
 }
 
 /** Answers the person's press on a plan row's button; nothing a press does escapes its handler. */
@@ -158,9 +202,9 @@ function openPlanAction($: ModHookContext, plan: PanePlan): void {
   ignoreRejection(pressPlanAction($, plan))
 }
 
-/** Answers the person's press on a failed task's retry button; nothing a press does escapes its handler. */
-function openTaskRetry($: ModHookContext, task: PaneTask): void {
-  ignoreRejection(pressTaskRetry($, task))
+/** Answers the person's press on an action of the Now tab; nothing a press does escapes its handler. */
+function openNowAction($: ModHookContext, action: NowAction): void {
+  ignoreRejection(pressNowAction($, action))
 }
 
-export { openPlanAction, openTaskRetry }
+export { openNowAction, openPlanAction }

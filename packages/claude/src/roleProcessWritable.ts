@@ -18,7 +18,6 @@ import { roleEnvironment } from "./roleEnv.ts"
 import { hardLinkRefusal, type LinkCheck } from "./roleHardLinks.ts"
 import { allowsShell } from "./roleRules.ts"
 import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
-import { recordRunEvent } from "./runEvents.ts"
 
 /**
  * The link check of `spec`, in the mask model the role's shell runs under (roleConfinement.ts): its protected trees, the
@@ -92,7 +91,6 @@ async function requireSafeWritableTrees(
   spec: Omit<RoleSpec, "bridge">,
   signal: AbortSignal,
 ): Promise<void> {
-  recordRunEvent("Checking the role's writable trees for protected names before starting it.")
   const check = await linkCheckOf(spec)
   const home = await canonicalPath(spec.env.HOME || homedir())
   const refusal =

@@ -20,7 +20,9 @@ import {
 import { settingsCommandReply } from "./modSettings.ts"
 import { logDebug, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
-import { PANE_ID, PANE_TITLE, type PaneTask } from "./paneModel.ts"
+import type { PaneDetailTask } from "./paneDetailTask.ts"
+import { PANE_ID, PANE_TITLE } from "./paneModel.ts"
+import type { NowTaskRef } from "./paneNowButtons.tsx"
 import { progressBandHolder } from "./progressBandHook.ts"
 
 /** The line /makina answers once the dashboard pane is drawn. */
@@ -93,8 +95,8 @@ function advancePaneSpinner(): void {
 }
 
 /** Puts a task's agent in the main view, in answer to the person's press; a refusal is told as a toast naming the task. */
-function openTaskAgent($: ModHookContext, task: PaneTask): void {
-  const { agentId, id } = task
+function openTaskAgent($: ModHookContext, task: PaneDetailTask): void {
+  const { agentId, task: id } = task
   if (agentId === undefined) {
     return
   }
@@ -114,14 +116,11 @@ function openTaskAgent($: ModHookContext, task: PaneTask): void {
 }
 
 /**
- * Opens a task's detail tab in answer to a press on its row, and reads its log now rather than on the
- * next refresh. A task without a plan slug names nothing a log can be read by, so its press does nothing.
+ * Opens a task's detail tab in answer to a press on its card, its row or an action that opens its log,
+ * and reads its log now rather than on the next refresh.
  */
-function openTaskDetailPress($: ModHookContext, task: PaneTask): void {
-  if (task.plan === undefined) {
-    return
-  }
-  openTaskDetail({ plan: task.plan, task: task.id })
+function openTaskDetailPress($: ModHookContext, ref: NowTaskRef): void {
+  openTaskDetail(ref)
   ignoreRejection(refreshDashboardPane($))
 }
 

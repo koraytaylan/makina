@@ -1,6 +1,6 @@
 /**
- * A plan its dependency keeps from starting, pressed on the dashboard pane: a second plan depends on the
- * fixture plan, its row draws a blocked button, and a press says why and starts nothing.
+ * A plan its dependency keeps from starting, pressed on the dashboard pane's Plans tab: a second plan
+ * depends on the fixture plan, its row draws a blocked button, and a press says why and starts nothing.
  */
 
 import { mkdir, writeFile } from "node:fs/promises"
@@ -17,6 +17,8 @@ const BLOCKED_BUTTON = "[ blocked ]"
 const BLOCKED_LABEL_OFFSET = "[ bl".length
 /** The press's reason: the fixture has no roll-up board, so the dependency has no record there. */
 const REASON = `${BLOCKED_SLUG} cannot start yet: ${PLAN_SLUG} has no completion record in docs/plans/STATUS.md`
+/** The label of the pane's Plans tab, with the plan count after it. */
+const PLANS_TAB = /Plans \d+/u
 /** The rule that parts the transcript from the docked pane at its right. */
 const PANE_EDGE = "│"
 const PRESS_TIMEOUT_MS = 60_000
@@ -46,6 +48,31 @@ function blockedCell(session: LiveSession): { column: number; row: number } | un
     column: (lines[row] ?? "").indexOf(BLOCKED_BUTTON) + BLOCKED_LABEL_OFFSET,
     row: row + 1,
   }
+}
+
+/** The screen cell of the Plans tab's label, one-based, or undefined while none is drawn. */
+function plansTabCell(session: LiveSession): { column: number; row: number } | undefined {
+  const lines = session.screen().split("\n")
+  const row = lines.findIndex((line) => PLANS_TAB.test(line))
+  if (row < 0) {
+    return undefined
+  }
+  return { column: (lines[row] ?? "").search(PLANS_TAB) + 1, row: row + 1 }
+}
+
+/** Presses the Plans tab until the plan rows draw their buttons. */
+async function openPlansTab(session: LiveSession): Promise<boolean> {
+  return await pollUntil(PRESS_TIMEOUT_MS, async () => {
+    if (blockedCell(session) !== undefined) {
+      return true
+    }
+    const cell = plansTabCell(session)
+    if (cell !== undefined) {
+      session.click(cell.column, cell.row)
+    }
+    await Bun.sleep(PRESS_SETTLE_MS)
+    return false
+  })
 }
 
 /** The transcript beside the pane, its lines joined at single spaces so a wrapped line reads whole. */
@@ -85,6 +112,10 @@ const blockedFromPane: Scenario = async (root) => {
   try {
     await session.start()
     await session.command("/makina")
+    await waitFor("the Plans tab", () => plansTabCell(session) !== undefined)
+    if (!(await openPlansTab(session))) {
+      failures.push(`the Plans tab never drew its buttons:\n${session.screen()}`)
+    }
     await waitFor("the blocked button", () => blockedCell(session) !== undefined)
     await session.frame("blocked")
     if (!(await pressBlocked(session))) {
