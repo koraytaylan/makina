@@ -2,8 +2,9 @@
  * What one request of the engine server does on Claude Code's surface, and the payload the mod
  * answers it with. A summary that arrives while a makina command runs is held and shown once the
  * command's own reply is written, so its lines follow that reply on the transcript. Every request
- * of a known kind is followed by one redraw of the dashboard pane and the progress band: the server
- * says when there is something new to draw, so nothing here redraws on a timer.
+ * of a known kind is followed by one redraw of the dashboard pane and the progress band, and by the
+ * pane opening itself when the band's reading gives a reason to: the server says when there is
+ * something new to draw, by an event or by its own pace, so nothing here redraws on a timer.
  */
 
 import { plainCauseText } from "../../core/src/errorMessage.ts"
@@ -14,6 +15,7 @@ import type { BridgeJson, HostRequest } from "./bridgeProtocol.ts"
 import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { advancePaneSpinner, refreshOpenPane } from "./modPane.ts"
+import { openPaneForWork } from "./modPaneOpen.ts"
 import { askPlanningQuestions } from "./modQuestions.ts"
 import { applyRoleRequest } from "./modRoles.ts"
 import { summaryLines, summaryRows } from "./modSummary.ts"
@@ -165,7 +167,7 @@ async function deliverKnownRequest(
 
 /**
  * Re-reads the dashboard pane's model and the progress band's reading, moves the pane's spinner one
- * frame, and redraws both with one ui.render invalidation. A failure is a routine one, logged to
+ * frame, opens the pane when the reading gives a reason to, and redraws with one ui.render invalidation. A failure is a routine one, logged to
  * debug and contained: the request it follows has been applied, and must be answered as applied.
  */
 async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<void> {
@@ -174,6 +176,7 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
     await refreshOpenPane($, signal)
     await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
     if (!signal.aborted) {
+      await openPaneForWork($)
       $.ui.invalidate("ui.render")
     }
   } catch (error) {

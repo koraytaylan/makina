@@ -188,6 +188,7 @@ test("a second press while the first is in flight runs nothing, and a press afte
   expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
   expect(h.asked).toHaveLength(1)
   expect(commandRuns(h.calls)).toHaveLength(1)
+  expect(h.toasts).toEqual(["start is still running; the pane updates when it is done.", STARTED])
   await h.press(`plan-${SLUG}-start`)
   expect(await pollUntil(() => h.invalidations() > 1, POLL)).toBe(true)
   expect(commandRuns(h.calls)).toHaveLength(2)

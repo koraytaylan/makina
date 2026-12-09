@@ -30,6 +30,7 @@ import type {
 import { bindRoles, startRoleAgents } from "./lifecycleRoles.ts"
 import { waitForMainModel } from "./mainModelWait.ts"
 import type { serveMcp } from "./mcpServe.ts"
+import { type PaceTimers, startRedrawPacer } from "./redrawPace.ts"
 import type { RoleAgentOptions } from "./roleAgentState.ts"
 import type { RoleAgents } from "./roleAgents.ts"
 import { createRoleChannel } from "./roleChannel.ts"
@@ -98,6 +99,8 @@ interface ClaudeServerDeps {
   readonly roles?: RoleSupervisor
   /** Runs roles as subagents of the session; needs `roleStateRoot`. */
   readonly agentRoles?: Pick<RoleAgentOptions, "timing" | "checkStart">
+  /** The timers that pace the redraws of the run views; tests hand a fake clock. */
+  readonly paceTimers?: PaceTimers
 }
 
 /** Unload is idempotent: the first call runs the ordered teardown, later calls share its promise. */
@@ -239,10 +242,12 @@ async function loadEngine(
       }),
     })
     const stopRedraws = redrawOnWorkChange(queue)
+    const stopPacing = startRedrawPacer(queue, deps.paceTimers)
     return {
       parts,
       unloadMakina: async () => {
         stopRedraws()
+        stopPacing()
         await unloadMakina()
       },
       credentials,

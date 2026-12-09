@@ -47,7 +47,7 @@ test("the mod request command serves only the exact pane and band arguments", ()
       MOD_REQUEST_COMMAND_NAME,
       BAND_REQUEST_ARGUMENT,
     )
-    expect(parseBandReading(textOf(band))).toEqual({ kind: "idle" })
+    expect(parseBandReading(textOf(band))).toEqual({ kind: "idle", opens: [], pace: "quiet" })
     const refused = await command(root, MOD_REQUEST_COMMAND_NAME, "page")
     expect(refused).toEqual({
       ok: false,

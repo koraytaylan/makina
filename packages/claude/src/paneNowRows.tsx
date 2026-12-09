@@ -5,19 +5,24 @@
 /**
  * A section of the Now tab and its rows: a heading in capitals with its count, then its cards or its
  * rows, then the line counting what the section holds and does not list. A row is a mark, its text, a
- * dim value at the right and, where the surface draws buttons, its actions; its second line is dim.
+ * dim value at the right and, where the surface draws buttons, its actions; its detail and its address
+ * each follow on a dim line of their own, and where the surface draws no buttons, so does the command
+ * behind each action.
  */
 
 import type { NowRow, NowSection } from "../../core/src/nowViewTypes.ts"
 import type { ModNode } from "./modTypes.js"
 import { truncate } from "./paneDraw.ts"
-import { actionButtons, buttonsRoom, type NowDraw } from "./paneNowButtons.tsx"
+import { actionButtons, actionTexts, buttonsRoom, type NowDraw } from "./paneNowButtons.tsx"
 import { nowCard } from "./paneNowCard.tsx"
 import { dotted, rowGlyph } from "./paneNowDraw.ts"
 import { dimLine, noteLine, sectionBox } from "./paneSectionView.tsx"
 
 /** The cells a row keeps for its mark and the blanks around its value. */
 const ROW_GAPS = 3
+
+/** The cells a row's second line keeps for its indent. */
+const NOTE_CELLS = 2
 
 /** The value at a row's right: its sub-item, its note, then its clock and spend. */
 function rowValue(row: NowRow): string {
@@ -68,7 +73,13 @@ function nowRow(draw: NowDraw, row: NowRow): ModNode {
     </Box>,
   ]
   if (row.detail !== undefined) {
-    nodes.push(noteLine(draw.elements, "text", truncate(row.detail, draw.columns - 2)))
+    nodes.push(noteLine(draw.elements, "text", truncate(row.detail, draw.columns - NOTE_CELLS)))
+  }
+  if (row.url !== undefined) {
+    nodes.push(noteLine(draw.elements, "text", truncate(row.url, draw.columns - NOTE_CELLS)))
+  }
+  for (const text of actionTexts(draw, row.actions)) {
+    nodes.push(noteLine(draw.elements, "text", truncate(text, draw.columns - NOTE_CELLS)))
   }
   return <Box flexDirection="column">{nodes}</Box>
 }

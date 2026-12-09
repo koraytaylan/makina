@@ -27,6 +27,7 @@ import { formatDuration } from "@makina/core/progress.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { PANE_TITLE } from "./paneModel.ts"
+import { blockCommandLines, quietCommandLines, summaryBudget } from "./summaryActions.ts"
 import { workHeading, workRows } from "./summaryWork.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
@@ -143,7 +144,8 @@ function blockLine(block: NowBlock): string {
 
 /**
  * The summary's opening lines: the view's state word and how many plans the checkout has, then one
- * line for each block of work under way, or what the view says when nothing is.
+ * line for each block of work under way, each followed by the commands it offers, or what the view says
+ * when nothing is; the quiet rows that offer a command close them.
  */
 function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
   const lines = [`${view.state}; ${countOf(plans.length, "plan")}.`]
@@ -153,10 +155,14 @@ function summaryHeader(plans: readonly DashboardPlan[], view: NowView): string {
       ...[headline, ...more].map((line) => printableExcerpt(line, MAX_BLOCK_LINE_CHARACTERS)),
     )
   }
-  lines.push(...view.blocks.map(blockLine))
+  const budget = summaryBudget()
+  for (const block of view.blocks) {
+    lines.push(blockLine(block), ...blockCommandLines(block, budget))
+  }
   if (view.moreBlocks > 0) {
     lines.push(`+${view.moreBlocks} more under way`)
   }
+  lines.push(...quietCommandLines(view, budget))
   return lines.join("\n")
 }
 

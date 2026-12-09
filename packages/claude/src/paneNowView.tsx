@@ -4,8 +4,8 @@
 
 /**
  * The Now tab: the blocks of the work under way, each with its sections, then the quiet lists, the
- * count of blocks not listed and what could not be read; with no block, what the view says when nothing
- * is running. The words come final from the core's view; the pane chooses only layout, color and marks.
+ * count of blocks not listed and what could not be read, under the line that says auto mode runs; with
+ * no block, what the view says when nothing is running. The words come final from the core's view; the pane chooses only layout, color and marks.
  */
 
 import type { NowSection, NowView } from "../../core/src/nowViewTypes.ts"
@@ -54,6 +54,22 @@ function idleNodes(draw: NowDraw, view: NowView): ModNode[] {
   ]
 }
 
+/**
+ * The line that says auto mode runs, above the blocks it starts; with no block, the idle view already
+ * says it.
+ */
+function autoNodes(draw: NowDraw, view: NowView): ModNode[] {
+  const { Text } = draw.elements
+  if (view.auto === undefined || view.idle !== undefined) {
+    return []
+  }
+  return [
+    <Text dimColor={true} wrap="truncate-end">
+      {truncate(view.auto, draw.columns)}
+    </Text>,
+  ]
+}
+
 /** The lines of what the view could not read, each cut to the body. */
 function failureNodes(draw: NowDraw, view: NowView): ModNode[] {
   const { Box, Text } = draw.elements
@@ -86,6 +102,7 @@ function moreBlocksNodes(draw: NowDraw, view: NowView): ModNode[] {
 /** The Now tab's nodes, in the order the view lists its pieces. */
 function nowNodes(draw: NowDraw, view: NowView): ModNode[] {
   return [
+    ...autoNodes(draw, view),
     ...view.blocks.map((block) => blockNode(draw, block)),
     ...moreBlocksNodes(draw, view),
     ...idleNodes(draw, view),

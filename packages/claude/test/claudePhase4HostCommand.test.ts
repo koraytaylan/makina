@@ -187,6 +187,8 @@ test("a successful reply keeps its line breaks and shows control characters in p
     "idle; 1 plan.",
     "Nothing is running.",
     "The watch is off.",
+    "a [0mb",
+    "  → /makina-implement 0001-plan",
     "0001-plan (a [0mb): Pending; run not started; progress 0/1 tasks",
   ])
 })

@@ -25,6 +25,11 @@ const LAYOUT_ELEMENTS = Object.fromEntries(
   ]),
 ) as ModElements
 
+/** The same table without a Button, as a surface that draws no buttons hands it. */
+const BUTTONLESS_ELEMENTS = Object.fromEntries(
+  Object.entries(LAYOUT_ELEMENTS).filter(([name]) => name !== "Button"),
+) as ModElements
+
 interface Laid {
   readonly type: string
   readonly props: Record<string, unknown>
@@ -226,6 +231,16 @@ function paneLines(view: NowView, columns: number): string[] {
   return layoutLines(tree, columns)
 }
 
+/** The Now tab's pane drawn for `view` at `columns` cells on a surface that draws no buttons, as lines of text. */
+function buttonlessLines(view: NowView, columns: number): string[] {
+  const now = paneNowOf(view)
+  const plans = { total: 0, digest: "0", rows: [] }
+  return layoutLines(
+    dashboardPaneTree(BUTTONLESS_ELEMENTS, { now, plans }, { frame: 0, columns }),
+    columns,
+  )
+}
+
 /** The widest line of `lines`, in cells. */
 function widest(lines: readonly string[]): number {
   return Math.max(0, ...lines.map(displayWidth))
@@ -253,4 +268,13 @@ function viewOf(data: NowViewInputs): NowView {
   return nowView(data, NOW)
 }
 
-export { LAYOUT_ELEMENTS, layoutLines, paneLines, paneNowOf, viewOf, widest }
+export {
+  BUTTONLESS_ELEMENTS,
+  buttonlessLines,
+  LAYOUT_ELEMENTS,
+  layoutLines,
+  paneLines,
+  paneNowOf,
+  viewOf,
+  widest,
+}

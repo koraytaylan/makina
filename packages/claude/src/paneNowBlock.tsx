@@ -8,14 +8,16 @@
  * success color, the current one in the block's tone and bold, the pending ones faint and lighter;
  * under 44 columns the rail keeps its segments and names only the current step), the sentence (the
  * headline bold in the tone's color, the detail after it, the clock at the right) and the progress bar
- * with its count and spend, then the block's sections.
+ * with its count and spend, then the block's sections. The block's own actions (the stop of running
+ * work) are buttons after the subject line's aside, or where the surface draws no buttons, a dim line
+ * for the command behind each under the head.
  */
 
 import type { NowBlock, NowProgress, NowRail } from "../../core/src/nowViewTypes.ts"
 import { RUN_TASK_BAR_EMPTY_CELL, RUN_TASK_BAR_FILLED_CELL } from "../../core/src/runTaskView.ts"
 import type { ModNode } from "./modTypes.js"
 import { progressBar, SUBTLE_COLOR, truncate } from "./paneDraw.ts"
-import type { NowDraw } from "./paneNowButtons.tsx"
+import { actionButtons, actionLines, buttonsRoom, type NowDraw } from "./paneNowButtons.tsx"
 import { dotted, NARROW_COLUMNS, padded, segmentWidth, toneColor } from "./paneNowDraw.ts"
 
 /** The cell a rail segment is drawn with once its step is reached, and the lighter one of a step still ahead. */
@@ -25,7 +27,18 @@ const RAIL_PENDING_CELL = "─"
 /** The blank cells a progress row keeps between its bar and its counter. */
 const BAR_GAP = 1
 
-/** The subject line: its label and bold title at the left, its aside dim at the right. */
+/** The blank cells between the aside of a subject line and its buttons, and between two buttons. */
+const BUTTON_GAP = 1
+
+/** The owner of a block's own buttons, apart from the buttons of the cards it holds. */
+function headOwner(block: NowBlock): string {
+  return `head-${block.id}`
+}
+
+/**
+ * The subject line: its label and bold title at the left, its aside dim at the right, and after the
+ * aside the block's own buttons (the stop of running work), which the title gives way to.
+ */
 function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
   const { Box, Text } = draw.elements
   const { label, title, aside = "" } = block.subject
@@ -33,14 +46,22 @@ function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
   if (label !== undefined) {
     front = `${label} `
   }
-  const room = draw.columns - front.length - aside.length - 1
+  const buttons = actionButtons(draw, block.actions, headOwner(block))
+  let buttonCells = 0
+  if (buttons.length > 0) {
+    buttonCells = buttonsRoom(draw, block.actions) + BUTTON_GAP
+  }
+  const room = draw.columns - front.length - aside.length - 1 - buttonCells
   return (
     <Box flexDirection="row" justifyContent="space-between">
       <Text>
         <Text dimColor={true}>{front}</Text>
         <Text weight="bold">{truncate(title, room)}</Text>
       </Text>
-      <Text dimColor={true}>{aside}</Text>
+      <Box flexDirection="row" columnGap={BUTTON_GAP}>
+        <Text dimColor={true}>{aside}</Text>
+        {buttons}
+      </Box>
     </Box>
   )
 }
@@ -174,6 +195,7 @@ function blockHead(draw: NowDraw, block: NowBlock): ModNode[] {
   if (block.progress !== undefined) {
     nodes.push(progressLine(draw, block.progress))
   }
+  nodes.push(...actionLines(draw, block.actions, draw.columns))
   return nodes
 }
 

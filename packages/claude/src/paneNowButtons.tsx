@@ -8,8 +8,10 @@
  * drawn this time and what a press on an action or on a card's title does.
  */
 
+import { actionCommand } from "../../core/src/nowAction.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
+import { truncate } from "./paneDraw.ts"
 import { BUTTON_CHROME_CELLS } from "./panePlanDraw.ts"
 
 /** The task a press on a card's title or an action opens a log for. */
@@ -76,5 +78,33 @@ function buttonsRoom(draw: NowDraw, actions: readonly NowAction[]): number {
   return cells.reduce((sum, width) => sum + width, 0) + actions.length - 1
 }
 
+/**
+ * Where a drawing draws no buttons, the words of each action that runs a command, `<label>: /<name>
+ * <args>`, so a surface that cannot press still shows the way on. A drawing with buttons, and an action
+ * that opens a view, give none.
+ */
+function actionTexts(draw: NowDraw, actions: readonly NowAction[]): string[] {
+  if (drawsActions(draw)) {
+    return []
+  }
+  return actions.flatMap((action) => {
+    const command = actionCommand(action)
+    if (command === undefined) {
+      return []
+    }
+    return [`${action.label}: /${command.name} ${command.args}`]
+  })
+}
+
+/** The lines of {@link actionTexts}, each dim and cut to `room` cells. */
+function actionLines(draw: NowDraw, actions: readonly NowAction[], room: number): ModNode[] {
+  const { Text } = draw.elements
+  return actionTexts(draw, actions).map((text) => (
+    <Text dimColor={true} wrap="truncate-end">
+      {truncate(text, room)}
+    </Text>
+  ))
+}
+
 export type { NowDraw, NowTaskRef }
-export { actionButtons, buttonsRoom }
+export { actionButtons, actionLines, actionTexts, buttonsRoom }

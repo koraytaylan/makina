@@ -4,11 +4,13 @@
  * gates with a correction, a failed run, and nothing running with a watch on.
  */
 
+import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import type { FactoryActivity } from "@makina/core/progress.ts"
 import {
   agent,
   inputs,
+  inReview,
   NOW,
   plan,
   reading,
@@ -106,8 +108,8 @@ function runTasks() {
   ]
 }
 
-/** A run with three task cards at work: a review beside a gate, a developer and one more developer. */
-function implementingView(): NowView {
+/** A run with three task cards at work: a review beside a gate, a developer and one more developer; `changes` adjusts its inputs. */
+function implementingView(changes: Partial<NowViewInputs> = {}): NowView {
   const cards = {
     t2: stage("review", {
       note: "round 2",
@@ -130,6 +132,7 @@ function implementingView(): NowView {
         }),
       ],
       runs: [run("0001-a", cards)],
+      ...changes,
     }),
   )
 }
@@ -218,4 +221,31 @@ function watchingView(): NowView {
   )
 }
 
-export { approvalView, failedView, gatesView, implementingView, readingView, watchingView }
+/** A delivered plan whose request waits for its review, with the watch off, and items between steps beside it. */
+function waitingView(): NowView {
+  return viewOf(
+    inputs({
+      plans: [inReview("0001-a")],
+      intake: [
+        record("5", { state: "planning" }),
+        record("6", { state: "ready", branch: "plans/none" }),
+      ],
+    }),
+  )
+}
+
+/** An item the source blocked, with the cause it was blocked for. */
+function blockedItemView(): NowView {
+  return viewOf(inputs({ intake: [record("200", { state: "blocked", cause: "no such file" })] }))
+}
+
+export {
+  approvalView,
+  blockedItemView,
+  failedView,
+  gatesView,
+  implementingView,
+  readingView,
+  waitingView,
+  watchingView,
+}

@@ -1,10 +1,12 @@
 import { beforeEach, expect, spyOn, test } from "bun:test"
+import { MAX_NOW_BLOCKS } from "@makina/core/nowViewBounds.ts"
 import type { NowBand } from "@makina/core/nowViewTypes.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import {
   BAND_REQUEST_ARGUMENT,
+  type BandEnvelope,
   type BandReading,
   encodeBandModel,
   parseBandReading,
@@ -13,7 +15,7 @@ import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
 import type { ModHookContext } from "../src/modTypes.js"
 import { PANE_NOW_TEXT_CHARACTERS } from "../src/paneNowShapes.ts"
-import { nowBand, progressBandReply } from "../src/progressBand.ts"
+import { nowBandEnvelope, progressBandReply } from "../src/progressBand.ts"
 import { progressBandHolder, refreshProgressBand } from "../src/progressBandHook.ts"
 import { progressBandTree } from "../src/progressBandView.tsx"
 import { captureMod, repository, textOf } from "./claudeBridgeHarness.ts"
@@ -35,6 +37,9 @@ beforeEach(() => {
   holder.paneShown = undefined
 })
 
+/** What an idle reading holds. */
+const IDLE: BandReading = { kind: "idle", opens: [], pace: "quiet" }
+
 /** The band of the implementing scene: a subject, a step, a tally bar and its counter. */
 function implementingBand(): NowBand {
   const { band } = implementingView()
@@ -44,30 +49,59 @@ function implementingBand(): NowBand {
   return band
 }
 
-test("a band survives encoding and parsing, and nothing under way encodes as idle", () => {
+/** The envelope of `band` with the reasons and pace a test gives it. */
+function envelopeOf(
+  band: NowBand | null,
+  opens: readonly string[] = [],
+  pace: BandEnvelope["pace"] = "quiet",
+): BandEnvelope {
+  return { band, opens, pace }
+}
+
+test("a band envelope survives encoding and parsing, with its open reasons and pace, and nothing under way encodes its band as null", () => {
   for (const { band } of [readingView(), implementingView()]) {
     expect(band).toBeDefined()
-    expect(parseBandReading(encodeBandModel(band))).toEqual({
+    const opens = ["plan:0001-a|work"]
+    expect(parseBandReading(encodeBandModel(envelopeOf(band as NowBand, opens, "live")))).toEqual({
       kind: "active",
       band: band as NowBand,
+      opens,
+      pace: "live",
     })
   }
   expect(watchingView().band).toBeUndefined()
-  expect(parseBandReading(encodeBandModel(undefined))).toEqual({ kind: "idle" })
+  expect(parseBandReading(encodeBandModel(envelopeOf(null)))).toEqual({
+    kind: "idle",
+    opens: [],
+    pace: "quiet",
+  })
 })
 
-test("a reply that is not a band is unavailable, never drawn or read as idle", () => {
+test("a reply that is not an envelope of a band is unavailable, never drawn or read as idle", () => {
   const band = implementingBand()
+  const wrapped = (changes: Record<string, unknown>) =>
+    JSON.stringify({ band, opens: [], pace: "quiet", ...changes })
   const refused = [
     "not json",
     "[]",
     "3",
-    JSON.stringify({ ...band, text: 3 }),
-    JSON.stringify({ ...band, tone: "loud" }),
-    JSON.stringify({ ...band, step: "mystery" }),
-    JSON.stringify({ ...band, text: "z".repeat(PANE_NOW_TEXT_CHARACTERS + 1) }),
-    JSON.stringify({ ...band, extra: 1 }),
-    JSON.stringify({ subject: band.subject }),
+    "null",
+    JSON.stringify(band),
+    JSON.stringify({ band: null }),
+    JSON.stringify({ opens: [], pace: "quiet" }),
+    wrapped({ band: { ...band, text: 3 } }),
+    wrapped({ band: { ...band, tone: "loud" } }),
+    wrapped({ band: { ...band, step: "mystery" } }),
+    wrapped({ band: { ...band, text: "z".repeat(PANE_NOW_TEXT_CHARACTERS + 1) } }),
+    wrapped({ band: { ...band, extra: 1 } }),
+    wrapped({ band: { subject: band.subject } }),
+    wrapped({ opens: "plan:0001-a|work" }),
+    wrapped({ opens: [{}] }),
+    wrapped({ opens: ["z".repeat(PANE_NOW_TEXT_CHARACTERS + 1)] }),
+    wrapped({ opens: Array.from({ length: MAX_NOW_BLOCKS + 1 }, () => "a|work") }),
+    wrapped({ pace: "fast" }),
+    wrapped({ pace: 2000 }),
+    wrapped({ extra: 1 }),
   ]
   for (const text of refused) {
     expect(parseBandReading(text)).toEqual({ kind: "unavailable" })
@@ -76,8 +110,8 @@ test("a reply that is not a band is unavailable, never drawn or read as idle", (
 
 test("the band's tree is undefined while idle and unread, and draws the line of an active run", () => {
   expect(progressBandTree(RECORDING_ELEMENTS, undefined)).toBeUndefined()
-  expect(progressBandTree(RECORDING_ELEMENTS, { kind: "idle" })).toBeUndefined()
-  const active: BandReading = { kind: "active", band: implementingBand() }
+  expect(progressBandTree(RECORDING_ELEMENTS, IDLE)).toBeUndefined()
+  const active: BandReading = { kind: "active", band: implementingBand(), opens: [], pace: "live" }
   const band = implementingBand()
   const drawn = drawnText(progressBandTree(RECORDING_ELEMENTS, active))
   expect(drawn[0]).toBe(band.subject)
@@ -91,21 +125,23 @@ test("the band's tree is undefined while idle and unread, and draws the line of 
 
 test("a band with no tally draws its subject, step and sentence alone", () => {
   const { progress: _progress, ...band } = implementingBand()
-  const line = drawnText(progressBandTree(RECORDING_ELEMENTS, { kind: "active", band }))
+  const line = drawnText(
+    progressBandTree(RECORDING_ELEMENTS, { kind: "active", band, opens: [], pace: "quiet" }),
+  )
   expect(line).toEqual([band.subject, " · ", band.step, ` · ${band.text}`])
 })
 
-test("nothing under way has no band, and the engine answers the band request with null", () =>
+test("nothing under way has no band, and the engine answers the band request with an envelope of none", () =>
   withStateHome("claude-progress-band-idle-", async () => {
     const root = await repository(scratch)
-    expect(await nowBand(root)).toBeUndefined()
-    expect(await progressBandReply(root)).toBe("null")
+    expect(await nowBandEnvelope(root)).toEqual(envelopeOf(null))
+    expect(await progressBandReply(root)).toBe(encodeBandModel(envelopeOf(null)))
     const answer = await runHostCommand(
       { projectDir: root, sessionId: "no-such-session" },
       MOD_REQUEST_COMMAND_NAME,
       BAND_REQUEST_ARGUMENT,
     )
-    expect(textOf(answer)).toBe("null")
+    expect(textOf(answer)).toBe(encodeBandModel(envelopeOf(null)))
   }))
 
 test("the band never asks the tracker for its open items", () =>
@@ -113,7 +149,7 @@ test("the band never asks the tracker for its open items", () =>
     const root = await repository(scratch)
     const look = spyOn(dashboardWorkModule, "loadDashboardWork")
     try {
-      await nowBand(root)
+      await nowBandEnvelope(root)
       await progressBandReply(root)
       expect(look).not.toHaveBeenCalled()
     } finally {
@@ -126,12 +162,16 @@ test("a live run gets the band of the first block of the view, and the engine's 
     const root = await repository(scratch)
     const slug = "0001-live-band"
     await startIntegratingRun(root, slug)
-    const band = await nowBand(root)
+    const { band, opens, pace } = await nowBandEnvelope(root)
     expect(band?.subject).toContain(slug)
     expect(band).toBeDefined()
+    expect(opens).toEqual([`${slug}|work`])
+    expect(pace).toBe("live")
     expect(parseBandReading(await progressBandReply(root))).toEqual({
       kind: "active",
       band: band as NowBand,
+      opens,
+      pace,
     })
   }))
 
@@ -153,10 +193,10 @@ test("the band hook draws an active band or the unavailable note, and passes an 
   try {
     holder.state = undefined
     expect(await draw(ctx, event, passThrough)).toBe(event)
-    holder.state = { kind: "idle" }
+    holder.state = IDLE
     expect(await draw(ctx, event, passThrough)).toBe(event)
     expect(passed).toEqual([event, event])
-    holder.state = { kind: "active", band: implementingBand() }
+    holder.state = { kind: "active", band: implementingBand(), opens: [], pace: "live" }
     expect(drawnText(await draw(ctx, event, passThrough))[0]).toBe(implementingBand().subject)
     holder.state = { kind: "unavailable" }
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([
@@ -182,14 +222,16 @@ test("a refused band answer shows the unavailable line, and a refresh replaces t
   const passThrough = (value: unknown) => Promise.resolve(value)
   const holder = progressBandHolder()
   try {
-    holder.state = { kind: "active", band: implementingBand() }
+    holder.state = { kind: "active", band: implementingBand(), opens: [], pace: "live" }
     await refreshProgressBand(() => Promise.resolve({ ok: false, text: "refused" }))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([
       "makina: run progress could not be read",
     ])
-    await refreshProgressBand(() => Promise.resolve({ ok: true, text: "null" }))
-    expect(progressBandHolder().state).toEqual({ kind: "idle" })
+    await refreshProgressBand(() =>
+      Promise.resolve({ ok: true, text: encodeBandModel(envelopeOf(null)) }),
+    )
+    expect(progressBandHolder().state).toEqual(IDLE)
     expect(await draw(ctx, event, passThrough)).toBe(event)
   } finally {
     holder.state = undefined
@@ -210,7 +252,7 @@ test("a band read that throws shows the unavailable line, never the band it had 
   const passThrough = (value: unknown) => Promise.resolve(value)
   const holder = progressBandHolder()
   try {
-    holder.state = { kind: "active", band: implementingBand() }
+    holder.state = { kind: "active", band: implementingBand(), opens: [], pace: "live" }
     await refreshProgressBand(() => Promise.reject(new Error("engine down")))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([

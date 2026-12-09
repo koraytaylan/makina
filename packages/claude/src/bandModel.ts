@@ -1,50 +1,82 @@
 /**
- * The progress band as the Claude Code mod draws it: the first block of the Now view as one line (its
- * subject, its current step and its sentence, with the tally bar and counter while tasks run). The
- * engine builds the band from the view (`progressBand.ts`) and answers the mod's band request with it as
- * JSON, or with null when nothing is under way; this module only encodes and parses it, so the mod can
- * load it inside Claude's loader. The parse is the one the pane's head uses for its own band.
+ * The progress band as the Claude Code mod reads it: the engine answers the band request with an
+ * envelope, the first block of the Now view as one line (its subject, its current step and its sentence,
+ * with the tally bar and counter while tasks run) or null when nothing is under way, the reasons the
+ * view gives for opening the pane (`opens`), and the pace the engine redraws at (`pace`). The engine
+ * builds it from the view (`progressBand.ts`); this module only encodes and parses it, so the mod can
+ * load it inside Claude's loader. The band is the one the pane's head parses for its own band.
  */
 
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
+import { MAX_NOW_BLOCKS } from "../../core/src/nowViewBounds.ts"
 import type { NowBand } from "../../core/src/nowViewTypes.ts"
-import { parseBand } from "./paneNowShapes.ts"
+import { PANE_NOW_TEXT_CHARACTERS, parseBand } from "./paneNowShapes.ts"
+import { listOf, parseShape, required, type Shape, textOf, wordOf } from "./paneShape.ts"
 
 /** The argument the mod sends its internal request command to get the band reading; a typed /makina refuses it. */
 const BAND_REQUEST_ARGUMENT = "--band"
 
 /**
- * What the mod last read: nothing under way (the band draws nothing), the first block's band, or a reply
- * the mod could not use, which the band names instead of showing an idle band it cannot vouch for.
+ * How often the engine asks the mod to redraw: `live` while a block's clock runs (work or repair), `quiet`
+ * otherwise. The mod starts no timer of its own; the pace says what the engine does, for tests and the
+ * debug log.
  */
-type BandReading =
-  | { readonly kind: "idle" }
-  | { readonly kind: "active"; readonly band: NowBand }
-  | { readonly kind: "unavailable" }
+const BAND_PACES = ["live", "quiet"] as const
+type BandPace = (typeof BAND_PACES)[number]
 
-/** Encodes the band as the JSON text the bridge carries; nothing under way encodes as null. */
-function encodeBandModel(band: NowBand | undefined): string {
-  return JSON.stringify(band ?? null)
+/** What the engine answers the band request with: the band or none, the pane's open reasons and the pace. */
+interface BandEnvelope {
+  readonly band: NowBand | null
+  readonly opens: readonly string[]
+  readonly pace: BandPace
 }
 
 /**
- * Reads the engine's reply as a band reading. Null is the idle reading; any text that is not a band,
- * carries a key it does not have or a line over its bound, is unavailable rather than drawn.
+ * What the mod last read: nothing under way (the band draws nothing), the first block's band, or a reply
+ * the mod could not use, which the band names instead of showing an idle band it cannot vouch for. A
+ * reading that is not unavailable carries the reasons to open the pane and the engine's pace.
+ */
+type BandReading =
+  | { readonly kind: "idle"; readonly opens: readonly string[]; readonly pace: BandPace }
+  | {
+      readonly kind: "active"
+      readonly band: NowBand
+      readonly opens: readonly string[]
+      readonly pace: BandPace
+    }
+  | { readonly kind: "unavailable" }
+
+const ENVELOPE_SHAPE: Shape<BandEnvelope> = {
+  band: required((value) => value === null || parseBand(value) !== undefined),
+  opens: required(listOf(textOf(PANE_NOW_TEXT_CHARACTERS), MAX_NOW_BLOCKS)),
+  pace: required(wordOf(BAND_PACES)),
+}
+
+/** Encodes the envelope as the JSON text the bridge carries; nothing under way encodes its band as null. */
+function encodeBandModel(envelope: BandEnvelope): string {
+  return JSON.stringify(envelope)
+}
+
+/**
+ * Reads the engine's reply as a band reading. A reply that is not an envelope (a bare band or a null of
+ * an older engine, a key it does not have, a missing one, a line over its bound, a list over its count
+ * or a word it does not know) is unavailable rather than drawn.
  */
 function parseBandReading(text: string): BandReading {
   const parsed = parseJsonTextOrError(text)
   if ("error" in parsed) {
     return { kind: "unavailable" }
   }
-  if (parsed.value === null) {
-    return { kind: "idle" }
-  }
-  const band = parseBand(parsed.value)
-  if (band === undefined) {
+  const envelope = parseShape(parsed.value, ENVELOPE_SHAPE)
+  if (envelope === undefined) {
     return { kind: "unavailable" }
   }
-  return { kind: "active", band }
+  const { band, opens, pace } = envelope
+  if (band === null) {
+    return { kind: "idle", opens, pace }
+  }
+  return { kind: "active", band, opens, pace }
 }
 
-export type { BandReading }
-export { BAND_REQUEST_ARGUMENT, encodeBandModel, parseBandReading }
+export type { BandEnvelope, BandPace, BandReading }
+export { BAND_PACES, BAND_REQUEST_ARGUMENT, encodeBandModel, parseBandReading }

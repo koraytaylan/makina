@@ -13,7 +13,7 @@
 import type { NowAgent, NowCard } from "../../core/src/nowViewTypes.ts"
 import type { ModNode } from "./modTypes.js"
 import { truncate } from "./paneDraw.ts"
-import { actionButtons, type NowDraw } from "./paneNowButtons.tsx"
+import { actionButtons, actionLines, type NowDraw } from "./paneNowButtons.tsx"
 import {
   afterDot,
   agentGlyph,
@@ -187,12 +187,12 @@ function causeAndLog(draw: NowDraw, head: NowCard, inner: number): ModNode[] {
   return nodes
 }
 
-/** The card's buttons in a row, or nothing where the drawing draws none. */
-function buttonRow(draw: NowDraw, head: NowCard): ModNode[] {
+/** The card's buttons in a row, or the lines of the commands behind them where the drawing draws none. */
+function buttonRow(draw: NowDraw, head: NowCard, inner: number): ModNode[] {
   const { Box } = draw.elements
   const buttons = actionButtons(draw, head.actions, head.id)
   if (buttons.length === 0) {
-    return []
+    return actionLines(draw, head.actions, inner)
   }
   return [
     <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
@@ -219,7 +219,7 @@ function nowCard(draw: NowDraw, head: NowCard): ModNode {
       {trackLine(draw, head)}
       {agentRows(draw, head, inner)}
       {causeAndLog(draw, head, inner)}
-      {buttonRow(draw, head)}
+      {buttonRow(draw, head, inner)}
     </Box>
   )
 }

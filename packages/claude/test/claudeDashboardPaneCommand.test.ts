@@ -127,6 +127,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       "○ ",
       PANE_PLAN_TITLE,
       PANE_PLAN_SLUG,
+      `start: /makina-implement ${PANE_PLAN_SLUG}`,
       "Start a plan, or turn on the watch.",
     ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }

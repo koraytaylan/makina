@@ -4,13 +4,21 @@ import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
   IMPLEMENT_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import {
+  APPROVE_AND_START_LABEL,
   APPROVE_CONFIRM_LABEL,
+  APPROVE_ONLY_LABEL,
+  APPROVE_START_FLAG,
+  actionSteps,
   approveQuestion,
   CANCEL_LABEL,
+  CHECK_CONFIRM_LABEL,
+  ITEM_CONFIRM_LABEL,
+  REPAIR_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,
   START_CONFIRM_LABEL,
@@ -18,6 +26,7 @@ import {
 } from "@makina/core/nowAction.ts"
 import type { NowAction } from "@makina/core/nowViewTypes.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
+import { required } from "@makina/core/test/required.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
@@ -146,6 +155,9 @@ test("an action missing the name its command needs asks nothing and runs nothing
     action("start"),
     action("resume"),
     action("stop"),
+    action("check"),
+    action("item"),
+    action("repair"),
     action("log", { plan: PLAN }),
   ]
   for (const press of nameless) {
@@ -158,14 +170,23 @@ test("an action missing the name its command needs asks nothing and runs nothing
   expect(paneLogState().tabs).toEqual([])
 })
 
-test("a second press while the first is in flight runs nothing more", async () => {
+test("a second press while the first is in flight runs nothing more and says the first is still running", async () => {
   const h = harness([RETRY_CONFIRM_LABEL, RETRY_CONFIRM_LABEL])
-  const press = action("retry", { plan: PLAN, task: TASK })
+  const press = action("retry", { plan: PLAN, task: TASK, label: "retry 03" })
   openNowAction(h.ctx, press)
   openNowAction(h.ctx, press)
   expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
   expect(h.asked).toHaveLength(1)
   expect(h.runs).toHaveLength(1)
+  expect(h.toasts).toEqual(["retry 03 is still running; the pane updates when it is done.", RAN])
+})
+
+test("the presses of two different actions are in flight independently", async () => {
+  const h = harness([START_CONFIRM_LABEL, RETRY_CONFIRM_LABEL])
+  openNowAction(h.ctx, action("start", { plan: PLAN }))
+  openNowAction(h.ctx, action("retry", { plan: PLAN, task: TASK }))
+  expect(await pollUntil(() => h.runs.length === 2, POLL)).toBe(true)
+  expect(h.toasts.some((text) => text.includes("is still running"))).toBe(false)
 })
 
 test("a press outside the main chat asks nothing and runs nothing", async () => {
@@ -198,6 +219,63 @@ test("a refused command's own text is shown as a toast and on the transcript", a
   expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
   expect(h.toasts).toEqual([refusal])
   expect(h.transcript).toEqual([refusal])
+})
+
+test("a confirmed check, take-up and review run the typed implement or repair command after their own dialog", async () => {
+  const item = "owner/name#128"
+  const steps = [
+    [action("check", { plan: PLAN }), CHECK_CONFIRM_LABEL, IMPLEMENT_COMMAND_NAME, PLAN],
+    [action("item", { item }), ITEM_CONFIRM_LABEL, IMPLEMENT_COMMAND_NAME, item],
+    [action("repair", { target: PLAN }), REPAIR_CONFIRM_LABEL, REPAIR_COMMAND_NAME, PLAN],
+  ] as const
+  await forEachSequentially(steps, async ([press, label, command, args]) => {
+    const h = harness([label])
+    openNowAction(h.ctx, press)
+    expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
+    const dialog = required(actionSteps(press), "the dialog of the press")
+    expect(h.asked).toEqual([
+      { question: dialog.question, options: [label, CANCEL_LABEL], header: PANE_TITLE },
+    ])
+    expect(h.runs).toEqual([{ name: command, args }])
+  })
+})
+
+test("an approval that may start its plan offers approve and start, approve only and cancel, and runs the one picked", async () => {
+  const target = "plans/widget"
+  const press = action("approve", { target, start: true })
+  const start = harness([APPROVE_AND_START_LABEL])
+  openNowAction(start.ctx, press)
+  expect(await pollUntil(() => start.invalidations() > 0, POLL)).toBe(true)
+  expect(start.asked).toEqual([
+    {
+      question: approveQuestion(target),
+      options: [APPROVE_AND_START_LABEL, APPROVE_ONLY_LABEL, CANCEL_LABEL],
+      header: PANE_TITLE,
+    },
+  ])
+  expect(start.runs).toEqual([
+    { name: APPROVE_COMMAND_NAME, args: `${target} ${APPROVE_START_FLAG} ${CONFIRM_FLAG}` },
+  ])
+  const only = harness([APPROVE_ONLY_LABEL])
+  openNowAction(only.ctx, press)
+  expect(await pollUntil(() => only.invalidations() > 0, POLL)).toBe(true)
+  expect(only.runs).toEqual([{ name: APPROVE_COMMAND_NAME, args: `${target} ${CONFIRM_FLAG}` }])
+  const cancelled = harness([CANCEL_LABEL])
+  openNowAction(cancelled.ctx, press)
+  expect(await pollUntil(() => cancelled.toasts.length > 0, POLL)).toBe(true)
+  expect(cancelled.toasts).toEqual([
+    `${commandLabel(APPROVE_COMMAND_NAME)} cancelled; nothing changed.`,
+  ])
+  expect(cancelled.runs).toEqual([])
+})
+
+test("an approval that may not start its plan offers one confirming choice and never passes the start flag", async () => {
+  const target = "plans/widget"
+  const h = harness([APPROVE_CONFIRM_LABEL])
+  openNowAction(h.ctx, action("approve", { target }))
+  expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
+  expect(h.asked[0]?.options).toEqual([APPROVE_CONFIRM_LABEL, CANCEL_LABEL])
+  expect(h.runs[0]?.args).not.toContain(APPROVE_START_FLAG)
 })
 
 test("the log action opens the task's detail tab and the plans action selects the Plans tab, with no command run", async () => {
