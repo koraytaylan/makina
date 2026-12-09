@@ -6,10 +6,11 @@
  */
 
 import { runIsStoppable } from "@makina/core/checkpointLock.ts"
+import { RETRY_TASK_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { refusalReason } from "@makina/core/errorMessage.ts"
 import { retryLiveTask } from "@makina/core/liveTaskRetry.ts"
-import { argumentWords, commandUsage, RETRY_TASK_COMMAND_NAME } from "./commandCatalog.ts"
+import { argumentWords, commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { boundDirectWorkflows } from "./directBinding.ts"

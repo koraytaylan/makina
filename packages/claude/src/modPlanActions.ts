@@ -12,12 +12,12 @@ import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
   IMPLEMENT_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "../../core/src/commandText.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
-import { RETRY_TASK_COMMAND_NAME } from "./commandCatalog.ts"
 import {
   APPROVE_CONFIRM_LABEL,
   approveQuestion,

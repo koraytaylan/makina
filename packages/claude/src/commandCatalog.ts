@@ -18,6 +18,7 @@ import {
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   RESET_SCOPE_TEXT,
+  RETRY_TASK_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
@@ -42,9 +43,6 @@ interface ClaudeCommandSpec {
 
 /** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
 const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops ${STOP_SCOPE_TEXT}, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
-
-/** The name of the command that retries one failed task, which a failed task row's button runs. */
-const RETRY_TASK_COMMAND_NAME = "makina-retry-task"
 
 /**
  * The name of the mod's own requests to the engine: the dashboard pane's model and the progress band's
@@ -173,5 +171,4 @@ export {
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,
   parseConfirmation,
-  RETRY_TASK_COMMAND_NAME,
 }

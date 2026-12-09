@@ -79,6 +79,12 @@ function repairAgentSink(
 const ADMISSION_STAGE = "setup"
 
 /**
+ * The stage an automatic repair reports while it waits before its next attempt: no role works, and
+ * the card's note says how long the wait is and which attempt follows it.
+ */
+const REPAIR_WAIT_STAGE = "waiting"
+
+/**
  * Show one admission step of a repair while it runs. Admission (settings, the model lookup,
  * scope, toolchains) happens before the host's stage drive, so without this a repair card
  * and its run show nothing for as long as those steps take. The step reaches the card of its
@@ -159,6 +165,7 @@ async function reportedRepairDrive<
 
 export type { RepairStageReport }
 export {
+  REPAIR_WAIT_STAGE,
   repairAdmissionReport,
   repairAgentSink,
   repairPassNote,

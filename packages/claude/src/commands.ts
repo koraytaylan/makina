@@ -19,6 +19,7 @@ import {
   PLAN_COMMAND_NAME,
   PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
@@ -56,7 +57,6 @@ import {
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,
   parseConfirmation,
-  RETRY_TASK_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"

@@ -1,14 +1,16 @@
 /** The /makina-retry-task command a failed task's pane button runs: a live run's retry, a resume, and its refusals. */
+
 import { afterEach, expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { RETRY_TASK_COMMAND_NAME } from "@makina/core/commandText.ts"
 import type { DirectWorkflows } from "@makina/core/directWorkflows.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { commandUsage, RETRY_TASK_COMMAND_NAME } from "../src/commandCatalog.ts"
+import { commandUsage } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
 import { bindDirectWorkflows } from "../src/directBinding.ts"
 import { PLAN_RECORD, PLAN_SLUG, planRepository } from "./parityFixtures.ts"

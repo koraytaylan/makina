@@ -9,6 +9,7 @@ import {
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,
@@ -19,11 +20,7 @@ import { compareCodeUnits } from "@makina/core/compare.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import {
-  CLAUDE_COMMAND_CATALOG,
-  CLAUDE_STOP_PLAN_DESCRIPTION,
-  RETRY_TASK_COMMAND_NAME,
-} from "../src/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, CLAUDE_STOP_PLAN_DESCRIPTION } from "../src/commandCatalog.ts"
 import { createClaudeHost } from "../src/host.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
 import { SESSION_ID } from "./claudeMcpHarness.ts"

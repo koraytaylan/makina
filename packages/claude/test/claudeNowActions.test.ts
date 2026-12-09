@@ -4,17 +4,14 @@ import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
   IMPLEMENT_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import type { NowAction } from "@makina/core/nowViewTypes.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
-import {
-  commandLabel,
-  MOD_REQUEST_COMMAND_NAME,
-  RETRY_TASK_COMMAND_NAME,
-} from "../src/commandCatalog.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import {
   APPROVE_CONFIRM_LABEL,
   approveQuestion,
