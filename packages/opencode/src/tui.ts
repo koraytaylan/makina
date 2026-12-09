@@ -1,9 +1,11 @@
 /**
  * Setup of the OpenCode TUI plugin that `../tui.ts` exports, its run panel in
- * `session.panel`, and its /makina-config guided settings editor.
+ * `session.panel`, its /makina-config guided settings editor and its /makina-init and /makina-approve
+ * commands, which ask first and send the server's command.
  */
 
 import {
+  APPROVE_COMMAND_NAME,
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
@@ -22,6 +24,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { isPositiveSafeInteger } from "@makina/core/record.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "@makina/core/types.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { runApprove } from "./tuiApprove.ts"
 import {
   READABLE_TOAST_DURATION_MS,
   registerMakinaCommands,
@@ -247,6 +250,14 @@ export function setupTui(context: TuiContext): () => void {
       arguments: true,
       failureTitle: "Makina init failed",
       run: runInit,
+    },
+    {
+      id: "makina.approve",
+      title: "Approve a reviewed planning branch",
+      slash: APPROVE_COMMAND_NAME,
+      arguments: true,
+      failureTitle: "Makina approve failed",
+      run: runApprove,
     },
     {
       id: "makina.config",

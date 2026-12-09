@@ -8,6 +8,7 @@ import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
 import { onCleanup, onMount } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
+import { takeDashboardFocus } from "./tuiDashboardFocus.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
 import type {
   DashboardReload,
@@ -59,19 +60,33 @@ function dashboardReloader(options: {
  * Replace the plan snapshot while keeping the user's selection on the same
  * plan and row. A row that disappeared falls back to its plan's row; when the
  * plan itself is gone the index is only clamped and detail-pane state is reset,
- * so a later run action can never target a plan the user did not select.
+ * so a later run action can never target a plan the user did not select. A plan
+ * the run panel asked the dashboard to select (`./tuiDashboardFocus.ts`) is
+ * selected instead, when this snapshot lists it.
  */
 function publishDashboardPlans(options: {
+  props: MakinaDashboardProps
   plans: DashboardPlan[]
   state: DashboardSignals
   selection: DashboardSelection
   timeline: DashboardTimelineNavigation
 }): void {
   const { plans, state, selection, timeline } = options
+  const asked = takeDashboardFocus(options.props.context)
   const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
   const timelineItem = timeline.selected()
   state.setPlans(plans)
   const items = selection.treeItems()
+  const askedRow = items.findIndex(
+    (item) => item.kind === "plan" && state.plans()[item.planIndex]?.slug === asked,
+  )
+  if (asked !== undefined && askedRow >= 0) {
+    state.setSelected(askedRow)
+    state.setTimelineFile(undefined)
+    state.setTimelineSelected(0)
+    state.setFocusedPane("plans")
+    return
+  }
   const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
   if (relocated?.exact) {
     state.setSelected(relocated.index)

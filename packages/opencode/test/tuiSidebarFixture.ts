@@ -4,6 +4,7 @@
  */
 
 import { spyOn } from "bun:test"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { noop } from "@makina/core/noop.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { RGBA } from "@opentui/core"
@@ -11,6 +12,7 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { RUN_PANEL_NAME } from "../src/runPanel.ts"
 import { SIDEBAR_REFRESH_INTERVAL_MS } from "../src/tuiSidebarLive.ts"
 import { registerRunSidebar } from "../src/tuiSidebarRun.tsx"
+import { memoryStorage } from "./tuiMemory.ts"
 
 /**
  * How long a frame is waited for, and the pause between two frames. The view draws what a Git subprocess and
@@ -81,7 +83,7 @@ function sidebarClaim(context: TuiContext, path = "session.panel") {
     claims.set(value.append, value.render)
     return noop
   }
-  registerRunSidebar({ ...context, ui: { slot } } as unknown as TuiContext)
+  registerRunSidebar({ ...context, ui: { ...context.ui, slot } } as unknown as TuiContext)
   const claim = claims.get(path)
   if (!claim) {
     throw new Error(`The sidebar registered no claim for ${path}`)
@@ -150,4 +152,134 @@ async function waitForFrame(
   return waitForFrame(setup, needle, deadline)
 }
 
-export { captureSidebarPoll, serveNowInputs, sidebarClaim, sidebarContext, waitForFrame }
+/** The column and row of the first frame line containing `needle`. */
+function locate(frame: string, needle: string): { x: number; y: number } {
+  const lines = frame.split("\n")
+  const y = lines.findIndex((line) => line.includes(needle))
+  if (y < 0) {
+    throw new Error(`The frame shows no ${needle}`)
+  }
+  return { x: (lines[y] ?? "").indexOf(needle), y }
+}
+
+/** What a person does at the dialogs a press on an action opens, and what the host says of the session. */
+interface ActionPerson {
+  /** The answer to a confirmation: true confirms, false cancels, undefined dismisses it. */
+  confirm: boolean | undefined
+  /** The title of the option a selection picks; undefined dismisses it. */
+  pick: string | undefined
+  /** Whether the panel's session is running a turn. */
+  running: boolean
+  /** The session the panel belongs to; undefined when no panel is open. */
+  session: string | undefined
+  /** What sending a command does: rejects with this when set. */
+  sendError: Error | undefined
+}
+
+/** One toast as the panel shows it. */
+interface ToastInput {
+  title?: string
+  message?: string
+  variant?: string
+  duration?: number
+}
+
+/** The host's word for the session's state. */
+function sessionStatus(answers: ActionPerson): string {
+  if (answers.running) {
+    return "running"
+  }
+  return "idle"
+}
+
+/** The run panel as the host reports it while a session is shown, or none. */
+function openPanel(answers: ActionPerson): Record<string, string> | undefined {
+  if (answers.session === undefined) {
+    return undefined
+  }
+  return { name: RUN_PANEL_NAME, [SESSION_ID_FIELD]: answers.session }
+}
+
+/** Dialogs that answer as `answers` says and record what they were asked. */
+function scriptedDialogs(answers: ActionPerson, confirms: unknown[], selects: unknown[]) {
+  return {
+    confirm: (input: unknown) => {
+      confirms.push(input)
+      return Promise.resolve(answers.confirm)
+    },
+    select: (input: { options: { title: string; value: unknown }[] }) => {
+      selects.push(input)
+      const option = input.options.find((candidate) => candidate.title === answers.pick)
+      return Promise.resolve(option?.value)
+    },
+  }
+}
+
+/**
+ * The host context of a press on an action of the run panel: scripted dialogs, and a record of each
+ * command sent to a session, each toast, each dialog shown and each keymap command dispatched. `person`
+ * is changed in place by a test between presses.
+ */
+function actionHost(root: string, person: Partial<ActionPerson> = {}) {
+  const answers: ActionPerson = {
+    confirm: true,
+    pick: undefined,
+    running: false,
+    session: "sidebar",
+    sendError: undefined,
+    ...person,
+  }
+  const sent: Record<string, unknown>[] = []
+  const toasts: ToastInput[] = []
+  const confirms: { title: string; message: string; label?: Record<string, string> }[] = []
+  const selects: { title: string; options: { title: string; value: unknown }[] }[] = []
+  const dispatched: string[] = []
+  const storage = memoryStorage()
+  const base = sidebarContext(root)
+  const context = {
+    ...base,
+    keymap: { layer: () => noop, dispatch: (id: string) => dispatched.push(id) },
+    storage: { memory: storage.memory },
+    client: {
+      session: {
+        command: (input: Record<string, unknown>) => {
+          sent.push(input)
+          if (answers.sendError !== undefined) {
+            return Promise.reject(answers.sendError)
+          }
+          return Promise.resolve()
+        },
+      },
+    },
+    data: {
+      ...base.data,
+      session: { get: () => undefined, status: () => sessionStatus(answers) },
+    },
+    ui: {
+      toast: { show: (toast: ToastInput) => toasts.push(toast) },
+      panel: { current: () => openPanel(answers) },
+      dialog: scriptedDialogs(answers, confirms, selects),
+    },
+  } as unknown as TuiContext
+  return {
+    context,
+    answers,
+    sent,
+    toasts,
+    confirms,
+    selects,
+    dispatched,
+    remembered: storage.remembered,
+  }
+}
+
+export type { ToastInput }
+export {
+  actionHost,
+  captureSidebarPoll,
+  locate,
+  serveNowInputs,
+  sidebarClaim,
+  sidebarContext,
+  waitForFrame,
+}

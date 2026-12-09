@@ -278,6 +278,21 @@ function restInputs(): NowViewInputs {
   return inputs()
 }
 
+/** An item whose reading was interrupted and that waits for the watch, which is off. */
+function forWatchInputs(): NowViewInputs {
+  return inputs({ intake: [record("1", { state: "planning" })] })
+}
+
+/** Auto mode on with nothing else under way. */
+function autoRestInputs(): NowViewInputs {
+  return inputs({ auto: true })
+}
+
+/** Auto mode on while a run is under way. */
+function autoRunInputs(): NowViewInputs {
+  return { ...implementingInputs(), auto: true }
+}
+
 /** Every state with the words its drawing must show at both widths. */
 const SCENARIOS: readonly {
   name: string
@@ -288,7 +303,7 @@ const SCENARIOS: readonly {
   {
     name: "an approval that waits",
     make: approvalInputs,
-    needles: ["Approve the plan", "/makina-approve plans/usage"],
+    needles: ["Approve the plan", "▸ approve  /makina-approve"],
   },
   {
     name: "an implementing run",
@@ -304,7 +319,7 @@ const SCENARIOS: readonly {
   {
     name: "a failed run",
     make: failedInputs,
-    needles: ["Failed", "task t2 failed its review", "/makina-implement 0001-a"],
+    needles: ["Failed", "task t2 failed its review", "▸ resume  /makina-implement"],
   },
   { name: "a plan in review", make: inReviewInputs, needles: ["in review", "Request #41"] },
   {
@@ -319,4 +334,13 @@ const SCENARIOS: readonly {
   },
 ]
 
-export { elevenReadersInputs, NARROW, SCENARIOS, WIDE, WIDTHS }
+export {
+  autoRestInputs,
+  autoRunInputs,
+  elevenReadersInputs,
+  forWatchInputs,
+  NARROW,
+  SCENARIOS,
+  WIDE,
+  WIDTHS,
+}

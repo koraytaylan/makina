@@ -12,6 +12,7 @@ import { testRender } from "@opentui/solid"
 import { SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
 import {
   captureSidebarPoll,
+  locate,
   serveNowInputs,
   sidebarClaim,
   sidebarContext,
@@ -51,16 +52,6 @@ async function renderScenario(name: string): Promise<TestRendererSetup> {
     height: 60,
   })
   return setup
-}
-
-/** The row and column of the first frame line containing `needle`. */
-function locate(frame: string, needle: string): { x: number; y: number } {
-  const lines = frame.split("\n")
-  const y = lines.findIndex((line) => line.includes(needle))
-  if (y < 0) {
-    throw new Error(`The frame shows no ${needle}`)
-  }
-  return { x: (lines[y] ?? "").indexOf(needle), y }
 }
 
 test("a press on a task card opens its detail beside the Now tab, and the tab strip names both", async () => {

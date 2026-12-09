@@ -96,7 +96,7 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
   return { progress, unreadable, work }
 }
 
-/** The footer's progress bar for a session's run, which opens the wide run panel on the run's first live poll. */
+/** The footer's progress bar for a session's run, or the Now view's band while none is read; its looks at the view open the wide run panel. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const { progress, unreadable, work } = useFactoryProgress(props)
   const palette = (): ProgressPalette => ({

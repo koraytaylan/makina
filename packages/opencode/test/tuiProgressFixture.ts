@@ -6,6 +6,8 @@ import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
+import { SCENARIOS } from "./nowPanelScenarios.ts"
+import { memoryStorage } from "./tuiMemory.ts"
 
 const progressModule = await import("@makina/core/factoryProgress.ts")
 const dashboardModule = await import("@makina/core/dashboard.ts")
@@ -53,16 +55,9 @@ function panelHost() {
     },
   }
   const focused: string[] = []
-  const remembered = new Map<string, object>()
   const host = {
     keymap: { dispatch: (id: string) => focused.push(id) },
-    storage: {
-      memory: (key: string, options: { initial: object }) => {
-        const value = remembered.get(key) ?? options.initial
-        remembered.set(key, value)
-        return [value, (mutation: (draft: object) => void) => mutation(value)]
-      },
-    },
+    storage: { memory: memoryStorage().memory },
     ui: {
       router: { current: route },
       panel: {
@@ -105,8 +100,23 @@ export function deferredProgress() {
   return { promise, resolve, reject }
 }
 
-/** The Now view of a checkout with nothing in it, which the footer's look at the work finds by default. */
+/** The Now view of a checkout with nothing in it. */
 export const NOTHING_RUNNING: NowView = nowView(inputs(), NOW)
+
+/** The Now view of the scenario `name` of the run panel's tests. */
+export function scenarioView(name: string): NowView {
+  const found = SCENARIOS.find((candidate) => candidate.name === name)
+  if (found === undefined) {
+    throw new Error(`No scenario is called ${name}`)
+  }
+  return nowView(found.make(), NOW)
+}
+
+/** A run at work: one block, whose reason to open the panel is its work. */
+export const WORKING_VIEW: NowView = scenarioView("an implementing run")
+
+/** A run that failed: one block, whose reason to open the panel is that it needs a person. */
+export const FAILED_VIEW: NowView = scenarioView("a failed run")
 
 export function footerHarness(sessionRoot = () => "session-root") {
   let tick: () => void = () => undefined
@@ -125,7 +135,7 @@ export function footerHarness(sessionRoot = () => "session-root") {
   spyOn(globalThis, "setInterval").mockImplementation(capturedSetInterval)
   const cleared = spyOn(globalThis, "clearInterval")
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
-  const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(NOTHING_RUNNING)
+  const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW)
   const resolveRoot = spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) =>
     Promise.resolve(directory),
   )

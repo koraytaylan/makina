@@ -1,7 +1,7 @@
 /**
  * The Now tab of the OpenCode run panel: the header with the view's state word, what could not be
- * read, each block (its subject, rail, sentence and progress, then its sections), the rest text when
- * nothing runs, the quiet lists and the hint. Every word is the Now view's own; the words of a poll
+ * read, each block (its subject, rail, sentence and progress, then its actions and sections), the rest
+ * text when nothing runs, the quiet lists and the hint. Every word is the Now view's own; the words of a poll
  * that failed and the text before the first poll settled are the only ones the panel adds.
  */
 
@@ -9,6 +9,7 @@ import type { NowBlock, NowView } from "@makina/core/nowViewTypes.ts"
 import { For, Show } from "solid-js"
 import type { Drawing } from "./nowDrawText.ts"
 import {
+  autoLines,
   failureLines,
   hintLines,
   idleLines,
@@ -17,15 +18,22 @@ import {
 } from "./nowDrawView.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
 import { LineView } from "./tuiNowLine.tsx"
-import { SectionView } from "./tuiNowSections.tsx"
+import { ActionLines, SectionView } from "./tuiNowSections.tsx"
 import type { ListProps } from "./tuiNowTypes.ts"
 import { BlockHead, NowHeader } from "./tuiSidebarHeader.tsx"
 
-/** One block: its head, then its sections. */
+/** One block: its head, the lines of its own actions right under it (its stop), then its sections. */
 function BlockView(props: ListProps & { block: NowBlock }) {
   return (
     <>
       <BlockHead block={props.block} drawing={props.drawing} palette={props.palette} />
+      <ActionLines
+        actions={props.block.actions}
+        drawing={props.drawing}
+        indent=""
+        palette={props.palette}
+        onAct={props.onAct}
+      />
       <For each={props.block.sections}>
         {(section) => (
           <SectionView
@@ -33,6 +41,7 @@ function BlockView(props: ListProps & { block: NowBlock }) {
             drawing={props.drawing}
             palette={props.palette}
             onOpen={props.onOpen}
+            onAct={props.onAct}
           />
         )}
       </For>
@@ -58,6 +67,7 @@ function ViewTail(props: ListProps & { view: NowView }) {
             drawing={props.drawing}
             palette={props.palette}
             onOpen={props.onOpen}
+            onAct={props.onAct}
           />
         )}
       </For>
@@ -100,6 +110,7 @@ function NowPanel(props: {
   drawing: Drawing
   palette: SidebarPalette
   onOpen: ListProps["onOpen"]
+  onAct: ListProps["onAct"]
 }) {
   return (
     <Show
@@ -111,6 +122,9 @@ function NowPanel(props: {
       {(view) => (
         <box flexDirection="column">
           <NowHeader view={view()} drawing={props.drawing} palette={props.palette} />
+          <For each={autoLines(view(), props.drawing)}>
+            {(line) => <LineView line={line} palette={props.palette} />}
+          </For>
           <For each={failureLines(view(), props.error, props.drawing.width)}>
             {(line) => (
               <text fg={props.palette.error} wrapMode="none">
@@ -125,6 +139,7 @@ function NowPanel(props: {
                 drawing={props.drawing}
                 palette={props.palette}
                 onOpen={props.onOpen}
+                onAct={props.onAct}
               />
             )}
           </For>
@@ -136,6 +151,7 @@ function NowPanel(props: {
             drawing={props.drawing}
             palette={props.palette}
             onOpen={props.onOpen}
+            onAct={props.onAct}
           />
         </box>
       )}

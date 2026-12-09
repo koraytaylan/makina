@@ -1,47 +1,64 @@
 /**
- * What the run panel shows of an action of the Now view. The panel has no buttons for plans, so an
- * action is drawn as what a person types, dim, under the card or row that offers it: `/makina-approve
- * <target>`, `/makina-implement <plan>`, the dashboard's retry key, or the dashboard command. A `log` is
- * a press on the card and a `stop` is named by the view's hint, so neither is drawn.
+ * What the run panel draws of an action of the Now view: one line, `▸ <label>  <command>`, the label in
+ * the accent color (bold when the action is primary) and the command a press runs dim after it. A press
+ * on the line runs that command through its confirmation (`./tuiNowActions.ts`). `plans` opens the
+ * dashboard, so its command is `/makina`; a `log` is a press on its card and draws nothing, and neither
+ * does an action that lacks what its command needs.
  */
 
+import { SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { actionCommand } from "@makina/core/nowAction.ts"
 import type { NowAction } from "@makina/core/nowViewTypes.ts"
 import { type DrawLine, drawLine, piece } from "./nowDrawText.ts"
 
-/** The command a person types to approve a plan, to run or resume one, and to open the dashboard. */
-const APPROVE_COMMAND = "/makina-approve"
-const IMPLEMENT_COMMAND = "/makina-implement"
-const DASHBOARD_COMMAND = "/makina"
+/** The mark that leads an action's line. */
+const ACTION_MARK = "▸ "
 
-/** What a person does to retry a failed task: select it in the dashboard and press its key. */
-const RETRY_KEY = "t"
+/** Between an action's label and its command. */
+const LABEL_GAP = "  "
 
-/** The words a person types or presses for `action`, or undefined for an action the panel does not draw. */
-function commandText(action: NowAction): string | undefined {
-  switch (action.kind) {
-    case "approve":
-      return `${APPROVE_COMMAND} ${action.target ?? action.plan ?? ""}`.trim()
-    case "start":
-    case "resume":
-      return `${IMPLEMENT_COMMAND} ${action.plan ?? ""}`.trim()
-    case "retry":
-      return `${action.label}: ${DASHBOARD_COMMAND}, select it, press ${RETRY_KEY}`
-    case "plans":
-      return `${action.label}: ${DASHBOARD_COMMAND}`
-    default:
-      return undefined
+/** The command a press on `action` stands for, as a person types it, or undefined when it stands for none. */
+function typedCommand(action: NowAction): string | undefined {
+  if (action.kind === "plans") {
+    return `/${SUMMARY_COMMAND_NAME}`
   }
+  const command = actionCommand(action)
+  if (command === undefined) {
+    return undefined
+  }
+  return `/${command.name} ${command.args}`.trim()
 }
 
-/** The dim lines of the commands of `actions`, each led by `indent` and cut to `width` columns. */
-function commandLines(actions: readonly NowAction[], width: number, indent = ""): DrawLine[] {
+/** The line of `action` led by `indent` and cut to `width` columns, or undefined when it draws none. */
+function actionLine(action: NowAction, width: number, indent: string): DrawLine | undefined {
+  const command = typedCommand(action)
+  if (command === undefined) {
+    return undefined
+  }
+  return drawLine(width, [
+    piece(`${indent}${ACTION_MARK}`, "accent"),
+    piece(action.label, "accent", { bold: action.primary }),
+    piece(LABEL_GAP, "text"),
+    piece(command, "muted", { dim: true }),
+  ])
+}
+
+/** An action with the line that draws it. */
+interface DrawnAction {
+  readonly action: NowAction
+  readonly line: DrawLine
+}
+
+/** The lines of `actions`, in order, each with its action; an action that draws none is left out. */
+function actionLines(actions: readonly NowAction[], width: number, indent: string): DrawnAction[] {
   return actions.flatMap((action) => {
-    const text = commandText(action)
-    if (text === undefined) {
+    const line = actionLine(action, width, indent)
+    if (line === undefined) {
       return []
     }
-    return [drawLine(width, [piece(`${indent}${text}`, "muted", { dim: true })])]
+    return [{ action, line }]
   })
 }
 
-export { commandLines, commandText }
+export type { DrawnAction }
+export { actionLine, actionLines }

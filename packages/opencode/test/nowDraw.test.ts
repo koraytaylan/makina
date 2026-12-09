@@ -6,11 +6,11 @@ import type { NowAction, NowBlock, NowCard, NowRow, NowView } from "@makina/core
 import { NOW, only } from "@makina/core/test/nowViewFixture.ts"
 import { headerLine, railLines, sentenceLine, subjectLine } from "../src/nowDrawBlock.ts"
 import { cardDraw } from "../src/nowDrawCard.ts"
-import { commandLines, commandText } from "../src/nowDrawCommand.ts"
+import { actionLine, actionLines } from "../src/nowDrawCommand.ts"
 import { rowLines } from "../src/nowDrawRow.ts"
 import { type Drawing, type DrawLine, piecesWidth } from "../src/nowDrawText.ts"
-import { failureLines, hintLines, idleLines } from "../src/nowDrawView.ts"
-import { SCENARIOS } from "./nowPanelScenarios.ts"
+import { autoLines, failureLines, hintLines, idleLines } from "../src/nowDrawView.ts"
+import { autoRestInputs, autoRunInputs, SCENARIOS } from "./nowPanelScenarios.ts"
 
 /** The widths the drawings are made at: a wide panel's content and the narrow reference's. */
 const WIDE_COLUMNS = 58
@@ -72,14 +72,25 @@ test("the narrow sentence drops a headline that only repeats the rail's step, th
   expect(plain(sentenceLine(block, NARROW))).toContain("tasks landed")
 })
 
-/** The lines of every card and row of `block` at `drawing`. */
+/** The lines of every card and row of `block`, and of the actions of all three, at `drawing`. */
 function sectionLines(block: NowBlock, drawing: Drawing): DrawLine[] {
-  return block.sections.flatMap((section) => {
+  const actions = block.sections.flatMap((section) => {
+    if (section.kind === "cards") {
+      return section.cards.flatMap((card) => card.actions)
+    }
+    return section.rows.flatMap((row) => row.actions)
+  })
+  const drawn = [...block.actions, ...actions].flatMap((action) => {
+    const line = actionLine(action, drawing.width, " ")
+    return [line].filter((drawnLine) => drawnLine !== undefined)
+  })
+  const lines = block.sections.flatMap((section) => {
     if (section.kind === "cards") {
       return section.cards.flatMap((card) => cardDraw(card, drawing).lines)
     }
     return section.rows.flatMap((row) => rowLines(row, drawing))
   })
+  return [...lines, ...drawn]
 }
 
 /** Every line the panel draws of `view` at `drawing`. */
@@ -125,36 +136,82 @@ test("a card of a wide-glyph title keeps every line inside the width", () => {
   }
 })
 
-test("an action is the command a person types, and a log or a stop is not drawn", () => {
-  const approve: NowAction = {
-    kind: "approve",
-    label: "approve",
-    primary: true,
-    target: "plans/x",
-    plan: "0001-a",
+/** One action of each kind the panel draws, and the two it does not. */
+const APPROVE: NowAction = {
+  kind: "approve",
+  label: "approve",
+  primary: true,
+  target: "plans/x",
+  plan: "0001-a",
+}
+const START: NowAction = { kind: "start", label: "start", primary: false, plan: "0002-b" }
+const RESUME: NowAction = { kind: "resume", label: "resume", primary: true, plan: "0003-c" }
+const RETRY: NowAction = {
+  kind: "retry",
+  label: "retry 04",
+  primary: false,
+  plan: "0001-a",
+  task: "t4",
+}
+const STOP: NowAction = { kind: "stop", label: "stop", primary: false, plan: "0001-a" }
+const ITEM: NowAction = { kind: "item", label: "read it again", primary: true, item: "200" }
+const CHECK: NowAction = { kind: "check", label: "check it now", primary: false, plan: "0001-a" }
+const REPAIR: NowAction = { kind: "repair", label: "review it", primary: false, target: "plans/y" }
+const PLANS: NowAction = { kind: "plans", label: "open the plan", primary: false, plan: "0001-a" }
+const LOG: NowAction = { kind: "log", label: "log", primary: false, plan: "0001-a", task: "t4" }
+
+test("an action is a line of its label and the command a press runs, for every kind that runs one or opens the dashboard", () => {
+  const drawn = (action: NowAction) => {
+    const line = actionLine(action, COMMAND_WIDTH, "")
+    return line && plain(line)
   }
-  const start: NowAction = { kind: "start", label: "start", primary: true, plan: "0002-b" }
-  const resume: NowAction = { kind: "resume", label: "resume", primary: true, plan: "0003-c" }
-  const retry: NowAction = {
-    kind: "retry",
-    label: "retry 04",
-    primary: false,
-    plan: "0001-a",
-    task: "t4",
-  }
-  const plans: NowAction = { kind: "plans", label: "open the plan", primary: false }
-  const log: NowAction = { kind: "log", label: "log", primary: false, plan: "0001-a", task: "t4" }
-  const stop: NowAction = { kind: "stop", label: "stop", primary: false, plan: "0001-a" }
-  expect(commandText(approve)).toBe("/makina-approve plans/x")
-  expect(commandText(start)).toBe("/makina-implement 0002-b")
-  expect(commandText(resume)).toBe("/makina-implement 0003-c")
-  expect(commandText(retry)).toBe("retry 04: /makina, select it, press t")
-  expect(commandText(plans)).toBe("open the plan: /makina")
-  expect(commandText(log)).toBeUndefined()
-  expect(commandText(stop)).toBeUndefined()
-  expect(commandLines([log, stop, approve], COMMAND_WIDTH, "  ").map(plain)).toEqual([
-    "  /makina-approve plans/x|",
+  expect(drawn(APPROVE)).toBe("▸ approve  /makina-approve plans/x|")
+  expect(drawn(START)).toBe("▸ start  /makina-implement 0002-b|")
+  expect(drawn(RESUME)).toBe("▸ resume  /makina-implement 0003-c|")
+  expect(drawn(RETRY)).toBe("▸ retry 04  /makina-retry-task 0001-a t4|")
+  expect(drawn(STOP)).toBe("▸ stop  /makina-stop-plan 0001-a|")
+  expect(drawn(ITEM)).toBe("▸ read it again  /makina-implement 200|")
+  expect(drawn(CHECK)).toBe("▸ check it now  /makina-implement 0001-a|")
+  expect(drawn(REPAIR)).toBe("▸ review it  /makina-repair plans/y|")
+  expect(drawn(PLANS)).toBe("▸ open the plan  /makina|")
+})
+
+test("a log is a press on its card and is not drawn, and an action that lacks what its command needs draws nothing", () => {
+  expect(actionLine(LOG, COMMAND_WIDTH, "")).toBeUndefined()
+  expect(
+    actionLine({ ...APPROVE, target: undefined } as NowAction, COMMAND_WIDTH, ""),
+  ).toBeUndefined()
+  expect(actionLine({ ...RETRY, task: undefined } as NowAction, COMMAND_WIDTH, "")).toBeUndefined()
+  const lines = actionLines([LOG, STOP, APPROVE], COMMAND_WIDTH, "  ")
+  expect(lines.map((entry) => entry.action.kind)).toEqual(["stop", "approve"])
+  expect(lines.map((entry) => plain(entry.line))).toEqual([
+    "  ▸ stop  /makina-stop-plan 0001-a|",
+    "  ▸ approve  /makina-approve plans/x|",
   ])
+})
+
+test("the label is in the accent color, bold when primary, and the command is dim", () => {
+  const primary = actionLine(APPROVE, COMMAND_WIDTH, "")?.left ?? []
+  const plainOne = actionLine(RETRY, COMMAND_WIDTH, "")?.left ?? []
+  const labelOf = (pieces: typeof primary, text: string) =>
+    pieces.find((entry) => entry.text === text)
+  expect(labelOf(primary, "approve")).toMatchObject({ hue: "accent", bold: true })
+  expect(labelOf(plainOne, "retry 04")).toMatchObject({ hue: "accent" })
+  expect(labelOf(plainOne, "retry 04")?.bold).toBe(false)
+  const command = primary.at(-1)
+  expect(command).toMatchObject({ text: "/makina-approve plans/x", hue: "muted", dim: true })
+})
+
+test("a narrow line keeps the label and cuts the command, and a label wider than the line is cut too", () => {
+  const narrow = actionLine(RETRY, NARROW_COLUMNS, "")
+  const text = plain(narrow as DrawLine)
+  expect(text.startsWith("▸ retry 04  /makina-retry-task")).toBe(true)
+  expect(text.endsWith("…|")).toBe(true)
+  expect(piecesWidth(narrow?.left)).toBeLessThanOrEqual(NARROW_COLUMNS)
+  const wide: NowAction = { ...APPROVE, label: WIDE_TITLE }
+  const cut = actionLine(wide, NARROW_COLUMNS, " ")
+  expect(piecesWidth(cut?.left)).toBeLessThanOrEqual(NARROW_COLUMNS)
+  expect(plain(cut as DrawLine).startsWith(" ▸ 日本語")).toBe(true)
 })
 
 test("a row keeps its label and gives up its right-hand parts before its label is squeezed", () => {
@@ -188,4 +245,53 @@ test("the failure lines carry a failed poll first, then each part of the view th
   expect(failureLines(undefined, "disk", 60)).toEqual(["makina: disk"])
   expect(failureLines(view, "", 60)).toEqual(["makina: the plans cannot be read: bad"])
   expect(hintLines(view, NARROW).length).toBeGreaterThan(0)
+})
+
+/** A row of a list as a view builds it, with only what a test sets. */
+function rowOf(changes: Partial<NowRow>): NowRow {
+  return { id: "row", mark: "waiting", label: "Request #41", actions: [], ...changes }
+}
+
+test("a row's url is its own dim line under it, whole when it fits and cut at its end when it does not", () => {
+  const short = rowLines(rowOf({ url: "https://forge.example/41" }), WIDE)
+  expect(short.map(plain)).toEqual(["◎ Request #41|", "  https://forge.example/41|"])
+  expect(short[1]?.left[0]).toMatchObject({ hue: "muted" })
+  const url = "https://forge.example/owner/name/pull/4121/files"
+  const [, cut] = rowLines(rowOf({ url }), NARROW)
+  const text = plain(cut as DrawLine).replace("|", "")
+  expect(text.startsWith("  https://forge.example/owner")).toBe(true)
+  expect(text.endsWith("…")).toBe(true)
+  expect(displayWidth(text)).toBeLessThanOrEqual(NARROW_COLUMNS)
+})
+
+test("a row draws its detail before its url and no line for an action, which its component draws", () => {
+  const lines = rowLines(
+    rowOf({
+      detail: "waiting for review",
+      url: "https://forge.example/41",
+      actions: [CHECK],
+    }),
+    WIDE,
+  )
+  expect(lines.map(plain)).toEqual([
+    "◎ Request #41|",
+    "  waiting for review|",
+    "  https://forge.example/41|",
+  ])
+})
+
+test("auto mode's state word is drawn as the watch's is, and its line sits under the header while blocks hold the view", () => {
+  const rest = nowView(autoRestInputs(), NOW)
+  expect(rest.state).toBe("auto")
+  const header = headerLine(rest, WIDE)
+  expect(plain(header)).toContain("○ auto")
+  expect(header.right?.[0]).toMatchObject({ hue: "muted" })
+  const watching = nowView(SCENARIOS[7]?.make() as never, NOW)
+  expect(headerLine(watching, WIDE).right?.[0]).toMatchObject({ hue: "muted" })
+  // With nothing else under way the idle text already says it, so the line is not drawn twice.
+  expect(autoLines(rest, WIDE)).toEqual([])
+  const working = nowView(autoRunInputs(), NOW)
+  expect(working.auto).toBeDefined()
+  expect(autoLines(working, WIDE).map(plain)).toEqual([`${working.auto}|`])
+  expect(autoLines(nowView(SCENARIOS[2]?.make() as never, NOW), WIDE)).toEqual([])
 })

@@ -1,12 +1,12 @@
 /**
  * The lines the run panel draws for a row of a list in the Now view: its mark, tag and label at left,
  * what it says at right (its reference, note, clock and tokens, the richest that leaves its label room),
- * its dim detail line and the commands of its actions.
+ * its dim detail line and, under it, its url. The row's actions are drawn apart (`./nowDrawCommand.ts`),
+ * since a press on one of them is not a press on the row.
  */
 
 import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
 import type { NowRow } from "@makina/core/nowViewTypes.ts"
-import { commandLines } from "./nowDrawCommand.ts"
 import {
   cutPieces,
   type Drawing,
@@ -22,7 +22,7 @@ import { rowMark } from "./nowDrawTone.ts"
 /** Fewest columns a row's label keeps before it gives up the parts at its right. */
 const ROW_LABEL_MIN_WIDTH = 12
 
-/** The indent of a row's detail and commands: under its label, after its mark. */
+/** The indent of a row's detail, url and actions: under its label, after its mark. */
 const ROW_INDENT = "  "
 
 /** Between the parts at a row's right. */
@@ -57,7 +57,7 @@ function rightPieces(row: NowRow, leftWidth: number, drawing: Drawing): Piece[] 
   return [piece(fitting, "muted")]
 }
 
-/** A row of a list: its main line, then its detail and the commands of its actions. */
+/** A row of a list: its main line, then its detail and its url, each cut at its end. */
 function rowLines(row: NowRow, drawing: Drawing): DrawLine[] {
   const left: Piece[] = [rowMark(row.mark, drawing), piece(" ", "text")]
   if (row.tag !== undefined) {
@@ -71,8 +71,12 @@ function rowLines(row: NowRow, drawing: Drawing): DrawLine[] {
       left: cutPieces([piece(`${ROW_INDENT}${row.detail}`, "muted")], drawing.width),
     })
   }
-  lines.push(...commandLines(row.actions, drawing.width, ROW_INDENT))
+  if (row.url !== undefined) {
+    lines.push({
+      left: cutPieces([piece(`${ROW_INDENT}${row.url}`, "muted", { dim: true })], drawing.width),
+    })
+  }
   return lines
 }
 
-export { rowLines }
+export { ROW_INDENT, rowLines }

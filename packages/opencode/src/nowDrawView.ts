@@ -53,6 +53,17 @@ function idleLines(view: NowView, drawing: Drawing): DrawLine[] {
   ]
 }
 
+/**
+ * The line that says auto mode runs, under the header while blocks hold the view; with none the rest
+ * text already says it, so it is not drawn twice.
+ */
+function autoLines(view: NowView, drawing: Drawing): DrawLine[] {
+  if (view.auto === undefined || view.idle !== undefined) {
+    return []
+  }
+  return wrapped(view.auto, "muted", false, drawing)
+}
+
 /** How many blocks the view holds and does not list, or none. */
 function moreBlocksLine(view: NowView, drawing: Drawing): DrawLine[] {
   if (view.moreBlocks === 0) {
@@ -69,4 +80,4 @@ function hintLines(view: NowView, drawing: Drawing): DrawLine[] {
   return wrapped(view.hint, "muted", true, drawing)
 }
 
-export { failureLines, hintLines, idleLines, LOADING_MESSAGE, moreBlocksLine }
+export { autoLines, failureLines, hintLines, idleLines, LOADING_MESSAGE, moreBlocksLine }

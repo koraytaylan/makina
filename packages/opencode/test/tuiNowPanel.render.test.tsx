@@ -11,7 +11,16 @@ import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import { NOW } from "@makina/core/test/nowViewFixture.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { elevenReadersInputs, NARROW, SCENARIOS, WIDE, WIDTHS } from "./nowPanelScenarios.ts"
+import {
+  autoRestInputs,
+  autoRunInputs,
+  elevenReadersInputs,
+  forWatchInputs,
+  NARROW,
+  SCENARIOS,
+  WIDE,
+  WIDTHS,
+} from "./nowPanelScenarios.ts"
 import {
   captureSidebarPoll,
   serveNowInputs,
@@ -91,22 +100,67 @@ test("a reading with eleven readers at work shows the item's block, its rail at 
   expect(frame).toContain("#210 Part 11")
 })
 
-test("an approval's action is a dim command under its card, with no button and no Plans or Queue tab", async () => {
+test("an approval's actions are lines of a label and the command under its card, with no Plans or Queue tab", async () => {
   const frame = await waitForFrame(await renderPanel(WIDE, approval()), [
-    "/makina-approve plans/usage",
+    "▸ approve  /makina-approve plans/usage",
+    "▸ open the plan  /makina",
   ])
   expect(frame).not.toContain("[ approve ]")
   expect(frame).not.toContain("Plans")
   expect(frame).not.toContain("Queue")
 })
 
-test("a failed run names the command that resumes it and what a person presses to retry, and draws no stop", async () => {
+test("a failed run offers its resume and its retry as typed commands, and the retry is no dashboard recipe", async () => {
   const frame = await waitForFrame(await renderPanel(WIDE, failed()), [
-    "/makina-implement 0001-a",
-    "press t",
+    "▸ resume  /makina-implement 0001-a",
+    "▸ retry 02  /makina-retry-task 0001-a t2",
   ])
-  expect(frame).not.toContain("stop")
+  expect(frame).not.toContain("press t")
+  expect(frame).not.toContain("select it")
+  expect(frame).not.toContain("▸ stop")
   expect(widest(frame)).toBeLessThanOrEqual(WIDE)
+})
+
+test("a block's stop is drawn under its head", async () => {
+  const frame = await waitForFrame(await renderPanel(WIDE, implementing()), [
+    "▸ stop  /makina-stop-plan 0001-a",
+  ])
+  expect(widest(frame)).toBeLessThanOrEqual(WIDE)
+})
+
+test("a row's url is drawn under it", async () => {
+  const frame = await waitForFrame(await renderPanel(WIDE, scenario("a plan in review")), [
+    "Request #41",
+    "https://forge.example/41",
+  ])
+  expect(frame).toContain("▸ check it now  /makina-implement 0001-a")
+})
+
+test("an item between steps is listed under waiting for the watch with its detail and its action line", async () => {
+  const frame = await waitForFrame(await renderPanel(WIDE, forWatchInputs()), [
+    "WAITING FOR THE WATCH",
+    "#1 Issue 1",
+    "its reading was interrupted",
+    "nothing takes it while the watch is off",
+    "▸ continue  /makina-implement 1",
+  ])
+  expect(widest(frame)).toBeLessThanOrEqual(WIDE)
+})
+
+test("auto mode with nothing else under way is the header's state and the rest text says it once", async () => {
+  const frame = await waitForFrame(await renderPanel(WIDE, autoRestInputs()), [
+    "○ auto",
+    "Auto mode is on",
+  ])
+  expect(frame.split("Auto mode is on").length).toBe(2)
+})
+
+test("auto mode's line stays under the header while a run is under way", async () => {
+  const frame = await waitForFrame(await renderPanel(WIDE, autoRunInputs()), [
+    " working",
+    "Auto mode is on",
+  ])
+  expect(frame.split("Auto mode is on").length).toBe(2)
 })
 
 test("a panel at the 33-column reference keeps agent rows and drops the track", async () => {

@@ -1,12 +1,17 @@
 /**
- * Opening and closing the wide Makina run panel, which the footer's progress bar, the
- * palette command and a live run's start all share. The host owns the panel's size and
- * focus; this owns only when the plugin asks for it to be open.
+ * Opening and closing the wide Makina run panel, which the footer's progress bar, the palette command
+ * and the footer's look at the Now view all share. The host owns the panel's size and focus; this owns
+ * only when the plugin asks for it to be open. The panel opens by itself by one rule, the core's
+ * (`openDecision`): at each look at the view, once for each reason the view gives that was not given
+ * at the look before. Work starting is a reason, and so is work starting to need a person; at the TUI's
+ * first look only work is, so what an earlier session left waiting does not open the panel at every
+ * start. A panel the person closed stays closed while its reason stays.
  */
 
 import { LIVE_RUN_STATES } from "@makina/core/dashboardRun.ts"
 import type { RunState } from "@makina/core/dashboardTypes.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { type OpenMemory, openDecision } from "@makina/core/nowViewOpen.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 
 /** The name the run view's session panel is opened and matched by. */
@@ -25,11 +30,8 @@ const PANEL_RUN_STATES: ReadonlySet<RunState> = new Set([
 /** The host's own command that returns keyboard focus to the session's prompt. */
 const SESSION_PANE_FOCUS_COMMAND = "pane.focus.left"
 
-/** Where the runs whose panel was already opened are remembered until the TUI exits. */
-const OPENED_RUNS_STORAGE_KEY = "makina.run.panel.opened-runs"
-
-/** Where the blocks of work that is not a run, whose panel was already opened, are remembered until the TUI exits. */
-const OPENED_BLOCKS_STORAGE_KEY = "makina.run.panel.opened-blocks"
+/** Where the reasons the last look at the Now view gave are remembered until the TUI exits. */
+const OPEN_LOOK_STORAGE_KEY = "makina.run.panel.open-look"
 
 /** Where the sessions whose person wants the run panel open are remembered until the TUI exits. */
 const KEPT_SESSIONS_STORAGE_KEY = "makina.run.panel.kept-sessions"
@@ -106,65 +108,21 @@ function toggleRunPanel(context: TuiContext): void {
 }
 
 /**
- * Open the run panel the first time a run is seen live, so a running run is watched without
- * a command. A run is offered the panel once: closing it, or toggling it from the footer,
- * is never undone by the next poll. A run seen at rest is forgotten, so its next run is
- * offered it again. Another panel of the plugin that is already open, such as the
- * dashboard, is never replaced.
+ * Apply the opening rule to a look at the Now view whose `opens` are given: open the run panel when
+ * the rule says so and no panel of the plugin is open, which is never replaced, such as the dashboard.
+ * The reasons are remembered whether or not the panel opened, so a reason that found another panel open
+ * does not open the run panel later.
  */
-function openRunPanelForLiveRun(
-  context: TuiContext,
-  sessionId: string,
-  run: { readonly slug: string; readonly phase: RunState },
-): void {
-  const [opened, updateOpened] = context.storage.memory<{ slugs: string[] }>(
-    OPENED_RUNS_STORAGE_KEY,
-    { initial: { slugs: [] } },
+function openRunPanelAtLook(context: TuiContext, opens: readonly string[]): void {
+  const [look, updateLook] = context.storage.memory<{ memory: OpenMemory | undefined }>(
+    OPEN_LOOK_STORAGE_KEY,
+    { initial: { memory: undefined } },
   )
-  const offered = opened.slugs.includes(run.slug)
-  if (!PANEL_RUN_STATES.has(run.phase)) {
-    keepRunPanel(context, sessionId, false)
-    if (offered) {
-      updateOpened((draft) => {
-        draft.slugs = draft.slugs.filter((slug) => slug !== run.slug)
-      })
-    }
-    return
-  }
-  if (offered) {
-    return
-  }
-  updateOpened((draft) => {
-    draft.slugs.push(run.slug)
+  const decision = openDecision(look.memory, opens)
+  updateLook((draft) => {
+    draft.memory = decision.memory
   })
-  if (context.ui.panel.current() === undefined) {
-    openRunPanel(context)
-  }
-}
-
-/**
- * Open the run panel the first time work that is not a run is seen under way (a reading, a planning),
- * once for each block, as a run is offered it once. Only a block at work opens it: one that waits for a
- * person was left by an earlier session and would reopen the panel at every start. A block no longer
- * under way is forgotten, so its next work is offered the panel again; another open panel is never replaced.
- */
-function openRunPanelForWork(
-  context: TuiContext,
-  blocks: readonly { readonly id: string; readonly state: string }[],
-): void {
-  const [opened, updateOpened] = context.storage.memory<{ ids: string[] }>(
-    OPENED_BLOCKS_STORAGE_KEY,
-    { initial: { ids: [] } },
-  )
-  const working = blocks.filter((block) => block.state === "working").map((block) => block.id)
-  const fresh = working.filter((id) => !opened.ids.includes(id))
-  if (fresh.length === 0 && opened.ids.every((id) => working.includes(id))) {
-    return
-  }
-  updateOpened((draft) => {
-    draft.ids = [...working]
-  })
-  if (fresh.length > 0 && context.ui.panel.current() === undefined) {
+  if (decision.open && context.ui.panel.current() === undefined) {
     openRunPanel(context)
   }
 }
@@ -210,10 +168,10 @@ function forgetRunPanelClosedInSession(context: TuiContext, sessionId: string): 
 
 export {
   forgetRunPanelClosedInSession,
-  openRunPanelForLiveRun,
-  openRunPanelForWork,
+  openRunPanelAtLook,
   RUN_PANEL_NAME,
   restoreRunPanel,
+  routeSessionId,
   runPanelIsOpen,
   toggleRunPanel,
 }

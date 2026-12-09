@@ -1,8 +1,8 @@
 /**
  * The Makina run view for OpenCode: the Now view of the checkout (the work under way, what waits
  * for a person and what is quiet), drawn in the wide `session.panel` the host opens at half the
- * terminal and lets the person drag wider. The panel opens by itself when a run goes live or other
- * work starts, and the footer's progress bar toggles it (`./runPanel.ts`);
+ * terminal and lets the person drag wider. The panel opens by itself by one rule, when work starts
+ * and when work starts needing a person, and the footer's progress bar toggles it (`./runPanel.ts`);
  * while it is open the host shows it in place of the sidebar. The view measures itself, so
  * it fits whatever width the person leaves it. The plugin adds no key of its own, so no
  * plain letter is stolen from the prompt editor.

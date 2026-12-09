@@ -5,6 +5,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { Show } from "solid-js"
 import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
 import { DashboardPanel } from "./tuiDashboard.tsx"
+import { DASHBOARD_OPEN_COMMAND_ID } from "./tuiDashboardFocus.ts"
 import { selectedModelRef, showModelRequiredToast } from "./tuiModel.ts"
 
 /** Register the dashboard panel and command; return panel-slot cleanup, not session deletion. */
@@ -36,7 +37,7 @@ function registerMakinaDashboard(context: TuiContext): () => void {
   })
   registerMakinaCommands(context, [
     {
-      id: "makina.dashboard.open",
+      id: DASHBOARD_OPEN_COMMAND_ID,
       title: "Open Makina dashboard",
       slash: SUMMARY_COMMAND_NAME,
       failureTitle: "Could not open Makina",

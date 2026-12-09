@@ -1,7 +1,7 @@
 /**
- * When the footer asks the host for the wide run panel: a run's first live poll, and the first time work
- * that is not a run is seen under way (`./runPanel.ts` keeps what was already offered). It also tells
- * `./runPanel.ts` when the person closed the panel, so the next poll does not undo it.
+ * When the footer asks the host for the wide run panel: at each look at the Now view, by the core's one
+ * rule (`./runPanel.ts`), and when a session whose person left the panel open is shown again with its
+ * run live. It also tells `./runPanel.ts` when the person closed the panel, so no later look undoes it.
  */
 
 import type { FactoryProgressSnapshot } from "@makina/core/factoryProgress.ts"
@@ -10,8 +10,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createEffect, untrack } from "solid-js"
 import {
   forgetRunPanelClosedInSession,
-  openRunPanelForLiveRun,
-  openRunPanelForWork,
+  openRunPanelAtLook,
   restoreRunPanel,
   runPanelIsOpen,
 } from "./runPanel.ts"
@@ -22,25 +21,21 @@ function useFooterPanel(
   progress: () => FactoryProgressSnapshot | undefined,
   work: () => NowView | undefined,
 ): void {
-  // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
-  // A session shown again after the host closed the panel on leaving it gets it back first.
+  // A session shown again after the host closed the panel on leaving it gets it back with its run live.
   createEffect(() => {
     const run = progress()
     const { sessionId } = props
     if (run && sessionId) {
-      untrack(() => {
-        restoreRunPanel(props.context, sessionId, run)
-        openRunPanelForLiveRun(props.context, sessionId, run)
-      })
+      untrack(() => restoreRunPanel(props.context, sessionId, run))
     }
   })
 
-  // Work that is not a run, such as a reading, opens the panel once as a run does.
+  // Each look at the Now view, of a run or of other work, opens the panel by the core's rule.
   createEffect(() => {
     const view = work()
     const { sessionId } = props
     if (view && sessionId) {
-      untrack(() => openRunPanelForWork(props.context, view.blocks))
+      untrack(() => openRunPanelAtLook(props.context, view.opens))
     }
   })
 

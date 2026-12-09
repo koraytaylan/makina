@@ -1,15 +1,15 @@
 /**
  * The lists of the Now view in OpenTUI: a section's heading over its cards or rows. A card is a rounded
- * border in its tone's color around its lines; the commands of its actions are dim lines under it. A
- * press on a card or row that names a task opens that task's detail tab.
+ * border in its tone's color around its lines; the lines of its actions come under it. A press on a
+ * card or row that names a task opens that task's detail tab, and a press on an action's line runs it.
  */
 
 import type { NowAction, NowCard, NowRow, NowSection } from "@makina/core/nowViewTypes.ts"
 import { For, Show } from "solid-js"
 import { headingLine } from "./nowDrawBlock.ts"
 import { cardDraw } from "./nowDrawCard.ts"
-import { commandLines } from "./nowDrawCommand.ts"
-import { rowLines } from "./nowDrawRow.ts"
+import { actionLines } from "./nowDrawCommand.ts"
+import { ROW_INDENT, rowLines } from "./nowDrawRow.ts"
 import { type Drawing, drawLine, piece } from "./nowDrawText.ts"
 import { CARD_CHROME } from "./runViewLayout.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
@@ -35,16 +35,21 @@ function pressProps(target: { plan?: string; task?: string }, onOpen: ListProps[
   return leftClickProps(() => onOpen(ref))
 }
 
-/** The dim lines of the commands of `actions` under a card. */
-function CommandLines(props: {
+/** The line of each of `actions` under a card, a row or a block's head; a left press on one runs it. */
+function ActionLines(props: {
   actions: readonly NowAction[]
   drawing: Drawing
   indent: string
   palette: SidebarPalette
+  onAct: ListProps["onAct"]
 }) {
   return (
-    <For each={commandLines(props.actions, props.drawing.width, props.indent)}>
-      {(line) => <LineView line={line} palette={props.palette} />}
+    <For each={actionLines(props.actions, props.drawing.width, props.indent)}>
+      {(drawn) => (
+        <box {...leftClickProps(() => props.onAct(drawn.action))}>
+          <LineView line={drawn.line} palette={props.palette} />
+        </box>
+      )}
     </For>
   )
 }
@@ -65,23 +70,33 @@ function CardView(props: ListProps & { card: NowCard }) {
       >
         <For each={drawn().lines}>{(line) => <LineView line={line} palette={props.palette} />}</For>
       </box>
-      <CommandLines
+      <ActionLines
         actions={props.card.actions}
         drawing={props.drawing}
         indent=" "
         palette={props.palette}
+        onAct={props.onAct}
       />
     </box>
   )
 }
 
-/** A row of a list. */
+/** A row of a list; the lines of its actions stand apart from the box a press on the row opens its task from. */
 function RowView(props: ListProps & { row: NowRow }) {
   return (
-    <box flexDirection="column" {...pressProps(props.row, props.onOpen)}>
-      <For each={rowLines(props.row, props.drawing)}>
-        {(line) => <LineView line={line} palette={props.palette} />}
-      </For>
+    <box flexDirection="column">
+      <box flexDirection="column" {...pressProps(props.row, props.onOpen)}>
+        <For each={rowLines(props.row, props.drawing)}>
+          {(line) => <LineView line={line} palette={props.palette} />}
+        </For>
+      </box>
+      <ActionLines
+        actions={props.row.actions}
+        drawing={props.drawing}
+        indent={ROW_INDENT}
+        palette={props.palette}
+        onAct={props.onAct}
+      />
     </box>
   )
 }
@@ -118,4 +133,4 @@ function SectionView(props: ListProps & { section: NowSection }) {
   )
 }
 
-export { SectionView }
+export { ActionLines, SectionView }

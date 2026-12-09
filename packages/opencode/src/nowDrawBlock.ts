@@ -55,6 +55,9 @@ function stateStyle(
       return { mark: MARKS.repair, hue: "warning" }
     case "in review":
       return { mark: MARKS.waiting, hue: "info" }
+    case "watching":
+    case "auto":
+      return { mark: MARKS.watching, hue: "muted" }
     default:
       return { mark: MARKS.watching, hue: "muted" }
   }

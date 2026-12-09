@@ -3,19 +3,21 @@
  * the second host's pane shows, laid out for a terminal panel. A header with the state word, then each
  * piece of work under way as a block (its subject, its rail with the current step lit, its sentence and
  * progress) with the cards and agent rows of what is at work, then the rest text and the quiet lists.
- * A press on a task opens its detail tab beside the Now tab. The panel measures its own width and
- * follows the narrow rules under 44 columns.
+ * A press on a task opens its detail tab beside the Now tab; a press on an action's line runs it
+ * (`./tuiNowActions.ts`). The panel measures its own width and follows the narrow rules under 44 columns.
  */
 
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { runTaskSpinnerFrame } from "@makina/core/runTaskView.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { createMemo, createSignal, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import type { Drawing } from "./nowDrawText.ts"
 import { isNarrow, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
 import { type DetailTabs, useDetailTabs } from "./tuiDetailTabs.ts"
+import { pressNowAction, releaseSeenActions, scopeOf } from "./tuiNowActions.ts"
 import { NowPanel } from "./tuiNowPanel.tsx"
+import type { ListProps } from "./tuiNowTypes.ts"
 import { sidebarPalette } from "./tuiPalette.ts"
 import {
   detailEntry,
@@ -45,6 +47,13 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
     detail.open(ref)
     ignoreRejection(reload())
   }
+  // An action pressed stays held until a poll no longer offers it: that is when its effect shows.
+  createEffect(() => {
+    const view = snapshot()?.view
+    if (view !== undefined) {
+      releaseSeenActions(scopeOf(context, props.sessionID), view)
+    }
+  })
   return (
     <box
       flexDirection="column"
@@ -62,6 +71,7 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
         palette={sidebarPalette(context)}
         theme={context.theme}
         onOpen={openDetail}
+        onAct={(action) => ignoreRejection(pressNowAction(context, action))}
       />
     </box>
   )
@@ -76,6 +86,7 @@ function RunPanelBody(props: {
   palette: SidebarPalette
   theme: TuiContext["theme"]
   onOpen: (ref: TaskDetailRef) => void
+  onAct: ListProps["onAct"]
 }) {
   const activeEntry = createMemo(() => {
     const ref = props.detail.activeRef()
@@ -121,6 +132,7 @@ function RunPanelBody(props: {
           drawing={props.drawing}
           palette={props.palette}
           onOpen={props.onOpen}
+          onAct={props.onAct}
         />
       </Show>
     </>

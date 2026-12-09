@@ -218,6 +218,17 @@ test("the TUI entry installs every role model command", async () => {
   expect(h.commands.has("makina.model")).toBe(true)
 })
 
+test("the TUI takes a typed /makina-init and /makina-approve with their arguments, and no other server command", async () => {
+  const h = await fixture()
+  expect(h.commands.get("makina.approve")).toMatchObject({
+    slash: { name: "makina-approve", arguments: true },
+  })
+  expect(h.commands.get("makina.init")).toMatchObject({
+    slash: { name: "makina-init", arguments: true },
+  })
+  expect(h.commands.has("makina.implement")).toBe(false)
+})
+
 test("the TUI does not shadow the server's model-led repair command", async () => {
   const h = await fixture()
   expect(h.commands.has("makina.repair")).toBe(false)

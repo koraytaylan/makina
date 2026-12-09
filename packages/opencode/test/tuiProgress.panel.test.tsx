@@ -1,9 +1,10 @@
 /**
- * The footer's progress bar and the wide run panel: a run's first live poll opens the panel
- * once, handing keyboard focus back to the prompt, and a left click on the bar toggles it.
+ * The footer's progress bar and the wide run panel: the footer's look at the Now view opens the panel
+ * when work starts (at the first look) or when work starts needing a person (at a later one), once for
+ * each reason, handing keyboard focus back to the prompt, and a left click on the bar toggles it.
  */
 
-import { afterEach, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, setSystemTime, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { MouseButton } from "@opentui/core"
@@ -11,14 +12,23 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { FactoryProgress } from "../src/factoryProgressView.tsx"
+import { WORK_LOOK_INTERVAL_MS } from "../src/footerWork.ts"
 import { RUN_PANEL_NAME } from "../src/runPanel.ts"
-import { FOOTER_SESSION, footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
+import {
+  FAILED_VIEW,
+  FOOTER_SESSION,
+  footerHarness,
+  INITIAL_PROGRESS,
+  NOTHING_RUNNING,
+  WORKING_VIEW,
+} from "./tuiProgressFixture.ts"
 
 let setup: TestRendererSetup | undefined
 
 afterEach(async () => {
   await setup?.dispose().catch(() => undefined)
   setup = undefined
+  setSystemTime()
   mock.restore()
 })
 
@@ -28,6 +38,12 @@ const FOCUS_COMMAND = "pane.focus.left"
 const BAR_CELL = { x: 4, y: 0 }
 
 const SUBAGENT_SESSION = "subagent"
+
+/** The looks at the work the test makes: the first one and two more. */
+const LOOKS_MADE = 3
+
+/** Time a poll's reads are given to land before its result is drawn. */
+const LOOK_SETTLE_MS = 10
 
 /** Let the host settle a navigation before the footer reads the route, as a person's return would. */
 const afterTick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
@@ -57,14 +73,16 @@ async function firstPollDrawn(
   )
 }
 
-/** Run one more poll and render its result. */
+/** Let the footer's throttle pass, run one more poll and render its result. */
 async function pollAgain(harness: ReturnType<typeof footerHarness>): Promise<void> {
+  setSystemTime(new Date(Date.now() + WORK_LOOK_INTERVAL_MS + 1))
   harness.tick()
+  await Bun.sleep(LOOK_SETTLE_MS)
   await setup?.renderOnce()
   await setup?.renderOnce()
 }
 
-test("a run's first live poll opens the run panel and hands focus back to the prompt", async () => {
+test("a working block at the footer's first look opens the run panel and hands focus back to the prompt", async () => {
   const harness = footerHarness()
   await mountFooter(harness)
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
@@ -72,29 +90,59 @@ test("a run's first live poll opens the run panel and hands focus back to the pr
   expect(harness.focused).toEqual([FOCUS_COMMAND])
 })
 
-test("closing the panel is not undone by the next poll of the same run", async () => {
+test("closing the panel is not undone by the next look at the same work", async () => {
   const harness = footerHarness()
   await mountFooter(harness)
   harness.context.ui.panel.close()
   await pollAgain(harness)
   await pollAgain(harness)
+  expect(harness.work).toHaveBeenCalledTimes(LOOKS_MADE)
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
 })
 
-test("a run seen at rest is forgotten, so the next run of the plan opens the panel again", async () => {
+test("work seen at rest is forgotten, so the next work opens the panel again", async () => {
   const harness = footerHarness()
   await mountFooter(harness)
-  harness.load.mockResolvedValue({ ...INITIAL_PROGRESS, phase: "landed", completed: 8 })
+  harness.work.mockResolvedValue(NOTHING_RUNNING)
   await pollAgain(harness)
-  harness.load.mockResolvedValue(INITIAL_PROGRESS)
+  harness.work.mockResolvedValue(WORKING_VIEW)
   harness.context.ui.panel.close()
   await pollAgain(harness)
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
 })
 
-test("a run that is not live never opens the panel", async () => {
+test("a run that fails opens the panel again, though the person closed it while it worked: its reason changed", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.context.ui.panel.close()
+  harness.work.mockResolvedValue(FAILED_VIEW)
+  await pollAgain(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
+  harness.context.ui.panel.close()
+  await pollAgain(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
+})
+
+test("work that already needs a person at the footer's first look opens nothing: an earlier session left it", async () => {
+  const harness = footerHarness()
+  harness.work.mockResolvedValue(FAILED_VIEW)
+  expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
+  expect(harness.panel.opens).toEqual([])
+})
+
+test("work that starts needing a person after the first look opens the panel", async () => {
+  const harness = footerHarness()
+  harness.work.mockResolvedValue(NOTHING_RUNNING)
+  await mountFooter(harness)
+  harness.work.mockResolvedValue(FAILED_VIEW)
+  await pollAgain(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+})
+
+test("a run that is not live and has no work under way never opens the panel", async () => {
   const harness = footerHarness()
   harness.load.mockResolvedValue({ ...INITIAL_PROGRESS, phase: "failed" })
+  harness.work.mockResolvedValue(NOTHING_RUNNING)
   expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
   expect(harness.panel.opens).toEqual([])
 })
@@ -105,6 +153,15 @@ test("the dashboard panel being open is never replaced by the run panel", async 
   expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
   expect(harness.panel.opens).toEqual([])
   expect(harness.panel.active).toEqual({ name: "makina-dashboard" })
+})
+
+test("a reason that found another panel open is spent: the run panel does not open once that panel closes", async () => {
+  const harness = footerHarness()
+  harness.panel.active = { name: "makina-dashboard" }
+  expect(await firstPollDrawn(harness, await mountFooter(harness))).toBe(true)
+  harness.panel.active = undefined
+  await pollAgain(harness)
+  expect(harness.panel.opens).toEqual([])
 })
 
 test("clicking the progress bar closes the open panel and opens it again", async () => {

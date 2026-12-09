@@ -1,7 +1,8 @@
 /**
- * The footer's poll: the session's run progress read from disk every second, and, while no run is read,
- * the Now view's band beside it, looked at no more than once in a few seconds (`./footerWork.ts`). One
- * timer serves both. Overlapping reads are skipped and nothing publishes after the poll is stopped.
+ * The footer's poll: the session's run progress read from disk every second, and beside it the Now
+ * view, looked at no more than once in a few seconds (`./footerWork.ts`), whether or not a run is read:
+ * its reasons open the run panel, and its band is drawn while no run is. One timer serves both.
+ * Overlapping reads are skipped and nothing publishes after the poll is stopped.
  */
 
 import { checkoutRoot } from "@makina/core/dashboard.ts"
@@ -18,7 +19,7 @@ const REFRESH_INTERVAL_MS = 1000
 interface FooterPublish {
   /** A run's progress, or none; a failed read gives its cause and leaves the progress as it was. */
   readonly progress: (next: FactoryProgressSnapshot | undefined, cause?: string) => void
-  /** The Now view while no run is read, or none. */
+  /** The Now view at the footer's latest look, or none when the look failed. */
   readonly work: (view: NowView | undefined) => void
 }
 
@@ -32,12 +33,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
   let loading = false
   let root: Promise<string> | undefined
   const looking = workLook()
-  const lookAtWork = async (rootPath: string, run: FactoryProgressSnapshot | undefined) => {
-    if (run !== undefined) {
-      looking.reset()
-      publish.work(undefined)
-      return
-    }
+  const lookAtWork = async (rootPath: string) => {
     const seen = await looking.look(rootPath)
     if (seen !== "kept" && !disposed) {
       publish.work(seen)
@@ -55,7 +51,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
       if (!disposed) {
         publish.progress(run)
       }
-      await lookAtWork(rootPath, run)
+      await lookAtWork(rootPath)
     } catch (error) {
       if (!disposed) {
         publish.progress(undefined, plainFailureCause(error))
