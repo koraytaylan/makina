@@ -846,9 +846,12 @@ reviewers must check these manually:
   plan gate judges the corrected tree again. A refused, rejected or interrupted
   correction is discarded by returning the checkout to the tree the gates
   judged, and its reason reaches the next architect. Corrections are a
-  checkpointed budget of `caps.gate_corrections` per run, which a repair gives
-  back; a timeout, a failed setup, a refused fix and a host-detected violation
-  are never corrected, and a spent budget fails the plan to its repair.
+  checkpointed budget of `caps.gate_corrections` per run: one is spent for each
+  correction judged and given back when the whole plan tier then passes on the
+  corrected tree, so the budget bounds the corrections that did not end in a
+  passing tier, and a repair gives it back; a timeout, a failed setup, a
+  refused fix and a host-detected violation are never corrected, and a spent
+  budget fails the plan to its repair.
 - Work in the plan checkout that nothing has accepted, a plan gate correction
   or a gate's approved fix, is recorded on the run's checkpoint before it
   starts (`recordPlanCorrection`, `packages/core/src/planCorrectionRecord.ts`)
