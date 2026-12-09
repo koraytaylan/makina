@@ -19,21 +19,27 @@ interface GraphTask {
 /**
  * The final `dependsOn` of every task, in the order of `tasks`, each listing its dependencies in that
  * order. A key that is not another task's is dropped, so a closed or unknown sub-item and a task's own
- * key wait for nothing. Tasks that change one non-lockfile file and are not already ordered through
- * any chain are then ordered, the later of a stable topological order depending on the earlier.
- * @throws {Error} Naming the keys of a dependency cycle.
+ * key wait for nothing. The tracker's edges are the person's: a cycle among them alone is refused. A
+ * reader's edge is added, in the item's order, only when it closes no cycle, and is dropped when it
+ * would. Tasks that change one non-lockfile file and are not already ordered through any chain are
+ * then ordered, the later of a stable topological order depending on the earlier.
+ * @throws {Error} Naming the keys of a cycle among the tracker's own edges.
  */
 function taskDependencies(tasks: readonly GraphTask[]): string[][] {
   const order = new Map(tasks.map((task, index) => [task.key, index]))
-  const named = tasks.map((task) =>
-    sortedByItem(
-      [...new Set([...task.blockedBy, ...task.dependsOn])].filter(
-        (key) => key !== task.key && order.has(key),
-      ),
-      order,
-    ),
+  const byKey = new Map(
+    tasks.map((task) => [task.key, { dependsOn: namedKeys(task.blockedBy, task, order) }]),
   )
-  const byKey = new Map(tasks.map((task, index) => [task.key, { dependsOn: named[index] ?? [] }]))
+  topologicalOrder(tasks, byKey)
+  for (const task of tasks) {
+    const own = byKey.get(task.key)
+    for (const key of namedKeys(task.dependsOn, task, order)) {
+      const target = byKey.get(key)
+      if (own && target && !dependencyAncestors(target, byKey).has(task.key)) {
+        own.dependsOn = sortedByItem([...new Set([...own.dependsOn, key])], order)
+      }
+    }
+  }
   const topological = topologicalOrder(tasks, byKey)
   for (const [position, task] of topological.entries()) {
     const own = byKey.get(task.key)
@@ -45,6 +51,18 @@ function taskDependencies(tasks: readonly GraphTask[]): string[][] {
     }
   }
   return tasks.map((task) => byKey.get(task.key)?.dependsOn ?? [])
+}
+
+/** The keys of `keys` that are other tasks of the item, once each, in the item's order. */
+function namedKeys(
+  keys: readonly string[],
+  task: GraphTask,
+  order: ReadonlyMap<string, number>,
+): string[] {
+  return sortedByItem(
+    [...new Set(keys)].filter((key) => key !== task.key && order.has(key)),
+    order,
+  )
 }
 
 function sortedByItem(keys: readonly string[], order: ReadonlyMap<string, number>): string[] {

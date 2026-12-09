@@ -7,6 +7,7 @@
 import { countOf } from "./countText.ts"
 import { excerpt } from "./excerpt.ts"
 import { postedCode, postedRoleText } from "./intakeText.ts"
+import { noneWorkedCause } from "./itemQuotation.ts"
 import type { ReadCheck, TaskReading } from "./itemReadingTypes.ts"
 
 /** When a blocked item is read again: once what its digest covers differs, or when it is asked for. */
@@ -97,8 +98,10 @@ interface ItemFindings {
   readonly notes: string
   /** The one task of an item without sub-items, whose lines the item's comment holds; absent otherwise. */
   readonly task?: TaskReading
-  /** How many open sub-items the item has, each of which is one task. */
+  /** How many open sub-items are worked, each of which is one task. */
   readonly parts: number
+  /** The keys of the open sub-items left out of the work; none when every one is worked. */
+  readonly left?: readonly string[]
   /** The plan and the planning branch, names the host made. */
   readonly plan: string
   readonly branch: string
@@ -114,12 +117,33 @@ function nextSteps(automatic: boolean): string {
   return "Work on it starts once a person has approved it."
 }
 
+/** "is" for one, "are" for any other count. */
+function isOrAre(count: number): string {
+  if (count === 1) {
+    return "is"
+  }
+  return "are"
+}
+
+/** What a comment on a sub-item's reason is called: "it" for one sub-item, "each" for several. */
+function eachOrIt(count: number): string {
+  if (count === 1) {
+    return "it"
+  }
+  return "each"
+}
+
 /** How the item's comment says what the item is made of. */
 function madeOf(findings: ItemFindings): string {
   if (findings.task !== undefined) {
     return "This item was read: it is one task."
   }
-  return `This item was read: it has ${countOf(findings.parts, "open sub-item")}, each of which is one task. What each needs before work starts was added to it as a comment.`
+  const left = findings.left ?? []
+  if (left.length === 0) {
+    return `This item was read: it has ${countOf(findings.parts, "open sub-item")}, each of which is one task. What each needs before work starts was added to it as a comment.`
+  }
+  const open = findings.parts + left.length
+  return `This item was read: it has ${countOf(open, "open sub-item")}. ${findings.parts} ${isOrAre(findings.parts)} worked, each as one task, and what each needs before work starts was added to it as a comment. ${left.length} ${isOrAre(left.length)} left out, with the reason as a comment on ${eachOrIt(left.length)}: ${listed(left.map(referenceTo))}.`
 }
 
 /**
@@ -172,29 +196,93 @@ function blockedComment(cause: string): string {
   return `This item could not be started: ${cause}\n\n${RETAKEN_ON_CHANGE}`
 }
 
-function wereClosed(count: number): string {
+function wasOrWere(count: number): string {
   if (count === 1) {
     return "was"
   }
   return "were"
 }
 
-/** The comment on an item whose plans are complete, counting the sub-items closed with it. */
-function completionComment(plans: readonly string[], parts: readonly string[]): string {
-  const completed = `Every plan of this item is complete: ${plans.join(", ")}.`
-  if (parts.length === 0) {
-    return completed
+function staysOrStay(count: number): string {
+  if (count === 1) {
+    return "stays"
   }
-  return `${completed} Its ${countOf(parts.length, "sub-item")} ${wereClosed(parts.length)} closed with it.`
+  return "stay"
 }
 
-export type { ItemFindings }
+/**
+ * The comment on an item whose plans are complete, counting the sub-items closed with it and naming
+ * the ones that were left out of its work, which stay open.
+ */
+function completionComment(
+  plans: readonly string[],
+  parts: readonly string[],
+  left: readonly string[] = [],
+): string {
+  const sentences = [`Every plan of this item is complete: ${plans.join(", ")}.`]
+  if (parts.length > 0) {
+    sentences.push(
+      `Its ${countOf(parts.length, "sub-item")} ${wasOrWere(parts.length)} closed with it.`,
+    )
+  }
+  if (left.length > 0) {
+    sentences.push(
+      `${countOf(left.length, "sub-item")} ${wasOrWere(left.length)} left out and ${staysOrStay(left.length)} open: ${listed(left.map(referenceTo))}.`,
+    )
+  }
+  return sentences.join(" ")
+}
+
+/** What a person may do with a sub-item the reading left out. */
+const LEFT_OUT_STAYS_OPEN =
+  "It stays open: close it if it is not wanted, or rewrite it so that it can be worked."
+
+/**
+ * Where a sub-item left out stands in its item: the `rest` of the item starts without it, `none`
+ * of the item's several open sub-items can be worked, or it is the item's `only` open sub-item.
+ */
+type LeftOutStanding = "rest" | "none" | "only"
+
+/** How the comment on a sub-item left out begins, by where it stands in the item `item` refers to. */
+const LEFT_OUT_LEADS: Record<LeftOutStanding, (item: string) => string> = {
+  rest: (item) => `This sub-item is left out of the work on ${item}, which starts without it`,
+  none: (item) =>
+    `This sub-item cannot be worked, and neither can any other open sub-item of ${item}, so no work on ${item} starts`,
+  only: (item) =>
+    `This sub-item cannot be worked, and it is the only open sub-item of ${item}, so no work on ${item} starts`,
+}
+
+/**
+ * The comment on a sub-item the reading left out, with the reader's reason in the form a role's
+ * words are posted in.
+ */
+function leftOutComment(
+  root: string,
+  itemKey: string,
+  reason: string,
+  standing: LeftOutStanding,
+): string {
+  const lead = LEFT_OUT_LEADS[standing](referenceTo(itemKey))
+  return `${lead}: ${postedRoleText(root, reason)}\n\n${LEFT_OUT_STAYS_OPEN}`
+}
+
+/**
+ * The host's cause of an item none of whose `count` open sub-items can be worked, each of which
+ * holds its reader's reason as a comment.
+ */
+function noneWorkedBlock(count: number): string {
+  return `${noneWorkedCause(count)}; the reason is a comment on ${eachOrIt(count)}`
+}
+
+export type { ItemFindings, LeftOutStanding }
 export {
   approvedComment,
   blockedComment,
   completionComment,
+  leftOutComment,
   MAX_LISTED,
   MAX_READING_COMMENT_CHARACTERS,
+  noneWorkedBlock,
   partComment,
   RETAKEN_ON_CHANGE,
   readComment,

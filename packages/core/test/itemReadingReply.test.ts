@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { fixtureScratchRoot } from "../src/execution.ts"
+import { checkedPartReply, checkedPartReplyIssue } from "../src/itemReadingChecked.ts"
 import {
   correctedReply,
   itemReplyIssue,
@@ -6,6 +10,7 @@ import {
   parsePartReply,
   partReplyIssue,
 } from "../src/itemReadingReply.ts"
+import { removeFixtures } from "./execution.ts"
 
 /** The longest notes a reply may carry. */
 const NOTES_LIMIT = 4000
@@ -191,12 +196,70 @@ test("an invalid reply is corrected once, with the issue named in the prompt", a
   expect(prompts[0]).toContain("toolchains")
 })
 
-test("a correction may not turn a rejection into a reading", async () => {
-  await expect(
-    correctedReply('{"rejected":"no","notes":"x"}', () => Promise.resolve(item({})), {
+test("a correction that turns a rejection into a reading leaves the rejection as it was, which the parse then refuses", async () => {
+  const rejection = '{"rejected":"no","notes":"x"}'
+  const result = await correctedReply(rejection, () => Promise.resolve(item({})), {
+    reader: "item reader",
+    issue: (text) => itemReplyIssue(text, ITEM_CONTEXT),
+    prompt: (issue) => issue,
+  })
+  expect(result).toBe(rejection)
+  expect(() => parseItemReply(result, ITEM_CONTEXT)).toThrow()
+})
+
+/** The issue of a reply that is no JSON object, as a reader's check would state it. */
+function notJson(text: string): string | undefined {
+  if (text.startsWith("{")) {
+    return undefined
+  }
+  return "it is not JSON"
+}
+
+test("a correction whose judgement is asynchronous is asked for once, with the issue named", async () => {
+  const prompts: string[] = []
+  const corrected = item({})
+  const result = await correctedReply(
+    "first",
+    (prompt) => {
+      prompts.push(prompt)
+      return Promise.resolve(corrected)
+    },
+    {
       reader: "item reader",
-      issue: (text) => itemReplyIssue(text, ITEM_CONTEXT),
-      prompt: (issue) => issue,
-    }),
-  ).rejects.toThrow("discarded a rejection")
+      issue: (text) => Promise.resolve(notJson(text)),
+      prompt: (issue) => `fix: ${issue}`,
+    },
+  )
+  expect(result).toBe(corrected)
+  expect(prompts).toEqual(["fix: it is not JSON"])
+})
+
+test("a touch that is an existing directory in the checkout is refused, naming it and the way out", async () => {
+  const root = await mkdtemp(join(fixtureScratchRoot(), "item-reply-"))
+  try {
+    const checkout = {
+      directory: root,
+      toolchains: ["bun"],
+      variables: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
+    }
+    await mkdir(join(root, "src"))
+    await writeFile(join(root, "src", "a.ts"), "")
+    const issue = await checkedPartReplyIssue(part({ touches: ["src"] }), PART_CONTEXT, checkout)
+    expect(issue).toContain(
+      'touches[0] "src" is a directory in the repository; name the files in it that the task changes',
+    )
+    expect(
+      (await checkedPartReply(part({ touches: ["src/a.ts"] }), PART_CONTEXT, checkout)).kind,
+    ).toBe("reading")
+    // A file that does not exist yet is a file the task creates.
+    expect(
+      await checkedPartReplyIssue(part({ touches: ["src/new.ts"] }), PART_CONTEXT, checkout),
+    ).toBe(undefined)
+    // A rejection names no touch.
+    expect((await checkedPartReply('{"rejected":"no"}', PART_CONTEXT, checkout)).kind).toBe(
+      "rejected",
+    )
+  } finally {
+    await removeFixtures([root])
+  }
 })

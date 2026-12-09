@@ -81,15 +81,16 @@ function hostConfigurationTouchIssues(tasks: readonly Task[]): string[] {
 }
 
 /**
- * The junior-task bounds that let a developer stay inside one task: a bounded
- * body, a few touches, and each touch naming one exact file (never a glob or a
- * directory). Applied when authoring a plan and again before implementation
- * admission, so tasks that exceed them are split or repaired before any run.
+ * The junior-task bounds that let a developer stay inside one task: a bounded body, a few touches,
+ * and each touch naming one exact file (never a glob or a directory). Applied when authoring a
+ * plan and again before implementation admission, so tasks that exceed them are split or repaired
+ * before any run. A chore is held to the exact-file rule alone: its size is the host's to bound
+ * (a task read from a tracker item is one, and quotes the item's own text), never a developer's.
  */
 function juniorTaskIssues(tasks: readonly Task[]): string[] {
   return tasks.flatMap((task) => {
     const issues: string[] = []
-    if (task.touches.length > MAX_TASK_TOUCHES) {
+    if (task.kind !== "chore" && task.touches.length > MAX_TASK_TOUCHES) {
       issues.push(
         `task '${task.id}' claims ${task.touches.length} touches — more than ${MAX_TASK_TOUCHES} is too broad for one developer; split it`,
       )
@@ -101,7 +102,7 @@ function juniorTaskIssues(tasks: readonly Task[]): string[] {
         )
       }
     }
-    if (task.body.length > MAX_TASK_BODY_CHARACTERS) {
+    if (task.kind !== "chore" && task.body.length > MAX_TASK_BODY_CHARACTERS) {
       issues.push(
         `task '${task.id}' body is ${task.body.length} characters — more than ${MAX_TASK_BODY_CHARACTERS} is too much for one developer; split it`,
       )

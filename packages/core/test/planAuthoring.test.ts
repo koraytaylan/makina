@@ -213,6 +213,22 @@ test("junior-task bounds refuse broad, globbed, directory and oversized task pac
   ])
 })
 
+test("junior-task bounds hold a chore to the exact-file rule alone, and a task to all three", () => {
+  const crowded = ["a", "b", "c", "d", "e", "f", "g"].map((name) => `src/${name}.ts`)
+  const body = "x".repeat(MAX_TASK_BODY_CHARACTERS + 1)
+  const chore = taskFixture({ id: "chore", kind: "chore", touches: crowded, body })
+  const globbed = taskFixture({ id: "globbed", kind: "chore", touches: ["src/*.ts"] })
+  const directory = taskFixture({ id: "directory", kind: "chore", touches: ["src/core/"] })
+  expect(juniorTaskIssues([chore])).toEqual([])
+  expect(juniorTaskIssues([globbed])).toEqual([
+    "task 'globbed' touch 'src/*.ts' is not one exact file; name each file the task edits",
+  ])
+  expect(juniorTaskIssues([directory])).toEqual([
+    "task 'directory' touch 'src/core/' is not one exact file; name each file the task edits",
+  ])
+  expect(juniorTaskIssues([{ ...chore, kind: "task" }])).toHaveLength(2)
+})
+
 test("authoring validation holds a pending task to the junior-task bounds and a landed one to none", () => {
   const body = "x".repeat(MAX_TASK_BODY_CHARACTERS + 1)
   const pending = taskFixture({ id: "pending", body })

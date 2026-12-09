@@ -13,6 +13,7 @@ import {
   MAX_OBJECTIVE_TITLE_CHARACTERS,
   quotedDataLines,
 } from "./intakeText.ts"
+import type { LeftOut } from "./itemReadingTypes.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
 
@@ -87,6 +88,26 @@ function readTasks(item: WorkItem): readonly ReadTask[] {
   return open.map(partTask)
 }
 
+/**
+ * What a reading, and the block of its item, say when none of the item's `count` open sub-items
+ * can be worked.
+ */
+function noneWorkedCause(count: number): string {
+  if (count === 1) {
+    return "its one open sub-item cannot be worked"
+  }
+  return `none of its ${count} open sub-items can be worked`
+}
+
+/**
+ * The tasks of `item` that are worked: {@link readTasks} without the sub-items in `left`. The one
+ * answer the record and its dependencies are built from.
+ */
+function workedTasks(item: WorkItem, left: readonly LeftOut[]): readonly ReadTask[] {
+  const gone = new Set(left.map(({ key }) => key))
+  return readTasks(item).filter((task) => !gone.has(task.key))
+}
+
 function partTask(part: WorkItemPart): ReadTask {
   return {
     key: part.key,
@@ -137,26 +158,43 @@ function itemReaderFrame(item: WorkItem): string[] {
 
 /**
  * What a part reader is shown: its own task whole, the item's own text for context when the task is
- * a sub-item of it, and the other tasks by key and title.
+ * a sub-item of it, and the other tasks by key and title, those in `omitted` (left out) aside.
  */
-function partReaderFrame(item: WorkItem, task: ReadTask): string[] {
+function partReaderFrame(
+  item: WorkItem,
+  task: ReadTask,
+  omitted: readonly string[] = [],
+): string[] {
   const quoted = quotedTask(task, MAX_OBJECTIVE_PART_BODY_CHARACTERS)
   if (openParts(item).length === 0) {
     return framed(TASK_LABEL, { task: quoted, others: [] })
   }
   const others = openParts(item)
-    .filter((other) => other.key !== task.key)
+    .filter((other) => other.key !== task.key && !omitted.includes(other.key))
     .map(({ key, title }) => ({ key, title: quotedTitle(title) }))
   return framed(TASK_LABEL, { item: quotedItemText(item), task: quoted, others })
 }
 
-/** What the plan record holds of the item: its text and the readers' notes, and its tasks by key and title. */
-function planFrame(item: WorkItem, notes: string): string[] {
-  return framed(ITEM_LABEL, {
-    ...quotedItemText(item),
-    notes,
-    parts: openParts(item).map(({ key, title }) => ({ key, title: quotedTitle(title) })),
-  })
+/**
+ * What the plan record holds of the item: its text and the readers' notes, its worked tasks by key
+ * and title as `parts`, and, when there are any, the sub-items left out with their reasons as
+ * `leftOut`, which are no part of the plan.
+ */
+function planFrame(item: WorkItem, notes: string, left: readonly LeftOut[]): string[] {
+  const gone = new Set(left.map(({ key }) => key))
+  const parts = openParts(item)
+    .filter(({ key }) => !gone.has(key))
+    .map(({ key, title }) => ({ key, title: quotedTitle(title) }))
+  const leftOut = left.map(({ key, reason }) => ({
+    key,
+    title: quotedTitle(openParts(item).find((part) => part.key === key)?.title ?? key),
+    reason,
+  }))
+  const quotation = { ...quotedItemText(item), notes, parts }
+  if (leftOut.length === 0) {
+    return framed(ITEM_LABEL, quotation)
+  }
+  return framed(ITEM_LABEL, { ...quotation, leftOut })
 }
 
 /** What a task packet holds of its task: its text and its reader's notes. */
@@ -167,7 +205,7 @@ function taskFrame(task: ReadTask, notes: string): string[] {
 
 /**
  * Why `item` cannot be quoted whole within what one reader is given, or undefined when it can. An
- * item is read whole or not at all, since it is closed whole.
+ * item is quoted whole or not read at all, since its reader judges the whole of it.
  */
 function itemQuotationRefusal(item: WorkItem): string | undefined {
   const count = item.parts?.length ?? 0
@@ -187,9 +225,12 @@ export {
   itemQuotationRefusal,
   itemReaderFrame,
   MAX_QUOTED_COMMENTS,
+  noneWorkedCause,
+  openParts,
   partReaderFrame,
   planFrame,
   QUOTATION_RULE,
   readTasks,
   taskFrame,
+  workedTasks,
 }

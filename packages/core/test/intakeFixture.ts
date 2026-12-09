@@ -11,6 +11,7 @@ import type {
   ItemReading,
   ItemReadingOutcome,
   ItemReadingRequest,
+  LeftOut,
   TaskReading,
 } from "../src/itemReadingTypes.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
@@ -41,7 +42,9 @@ type ScriptedReading =
       /** What they found for the task at the same index, beyond the defaults. */
       readonly tasks?: readonly Partial<TaskReading>[]
     }
-  | { readonly kind: "declined" | "failed"; readonly cause: string }
+  /** Declined: the item whole, or every sub-item of it, which `left` names with a reason. */
+  | { readonly kind: "declined"; readonly cause: string; readonly left?: readonly LeftOut[] }
+  | { readonly kind: "failed"; readonly cause: string }
   /** Waits until its signal aborts, then resolves stopped, as the real reading does. */
   | { readonly kind: "stopped" }
   /** Refuses at once, as `readItem` does when its conversation already reads one. */
@@ -58,9 +61,15 @@ interface FakeReader {
 /** The baseline check of a default reading. */
 const BASELINE = { name: "baseline", command: "bun test" }
 
-/** The reading of `item` the reader's script gives: one task per open sub-item, else one for the item. */
+/**
+ * The reading of `item` the reader's script gives: one task per open sub-item that the script's
+ * `reading.left` does not leave out, else one for the item.
+ */
 function readingOf(item: WorkItem, step: Extract<ScriptedReading, { kind: "ready" }>): ItemReading {
-  const open = (item.parts ?? []).filter((part) => part.open).map((part) => part.key)
+  const leftKeys = (step.reading?.left ?? []).map((left) => left.key)
+  const open = (item.parts ?? [])
+    .filter((part) => part.open && !leftKeys.includes(part.key))
+    .map((part) => part.key)
   let keys = [item.key]
   if (open.length > 0) {
     keys = open
@@ -83,6 +92,7 @@ function readingOf(item: WorkItem, step: Extract<ScriptedReading, { kind: "ready
     checks: [],
     notes: "",
     tasks,
+    left: [],
     ...step.reading,
   }
 }

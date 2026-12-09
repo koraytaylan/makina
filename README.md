@@ -1854,7 +1854,7 @@ number and title, nothing more. Nothing is planned or cut up; see
 
 - A sub-issue that the filter also selects is never taken as an item of its own
   while its parent issue is selected: it is that item's part.
-- An item is read whole or not at all. It is blocked, with the cause posted
+- An item is blocked, with the cause posted
   on the issue and nothing read, when an open sub-issue does not meet the
   conditions, lies in another repository, or has sub-issues of its own (those
   are not read); when GitHub lists more sub-issues than makina reads; and when
@@ -2878,44 +2878,73 @@ asked of anyone.
    whether it needs a shell from the start (then an architect implements it,
    else a developer), and notes on what its text lacks. A reader has no shell
    and edits nothing, and it does not design, split, merge or re-scope the
-   work. Either kind may decline an item or a task that cannot be worked as
-   written: the item is then blocked with the reader's reason. A reader's
-   reply is one JSON object, refused when it does not fit, and gets one format
-   correction, which can never turn a rejection into a reading. A reader that
-   changed its checkout fails the reading.
-3. **The host writes the plan.** Code, not a model, writes the plan on the
+   work. Each reader is told the commit and the base branch it reads. A
+   reader's reply is one JSON object, refused when it does not fit, and gets
+   one format correction, which can never turn a rejection into a reading; a
+   reader whose reply is still refused is replaced once by a fresh reader.
+   What a reader cannot know of your machine is checked as soon as it
+   replies, and it is told: a toolchain that is no program on your login
+   `PATH`, a check that runs a program installed under your home directory
+   that the toolchains leave out, a file to change that is a directory. A
+   reader that changed its checkout fails the reading.
+3. **A sub-issue that cannot be worked is left out.** A task's reader rejects
+   only a sub-issue that cannot or must not be done: one that says of itself,
+   or of which the issue says, that it is superseded, withdrawn, obsolete or
+   already done, or one that contradicts itself. A gap or an ambiguity is not
+   a reason: the reader settles it from the issue's text and the code and
+   says so in its notes. A rejected sub-issue is left out of the work: it
+   gets a comment with the reason, it stays open, and the other readers go on.
+   A sub-issue that waited for it is read again, knowing it is left out, and
+   is then worked without it or left out too. A sub-issue whose reader, and
+   the one fresh reader after it, gave no reply that can be used is left out
+   the same way. The rest starts. Only when the issue's own reader rejects
+   it or gives no usable reply, or none of its sub-issues can be worked, is
+   the item blocked; then each sub-issue gets its reason as a comment.
+4. **The host writes the plan.** Code, not a model, writes the plan on the
    planning branch `plans/item-<key>`, the key in lower case with everything
    but letters and digits dropped (`335` gives `plans/item-335`, `ABC-12`
    gives `plans/item-abc12`): `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md` and one
-   task file per task. Each task is a `chore`, so the size bounds of a junior
-   task do not apply to it, and its file quotes the sub-issue's title,
-   description and comments and the reader's notes as data, under a title and
-   steps the host wrote. The plan passes the validation every plan passes and
-   is ready by that alone: no model reviews it. A reading that does not end
-   ready leaves no branch, checkout or record behind.
-4. **The order of the tasks.** A task waits for the sub-issues GitHub says
-   block it and for those its reader named. Beyond that, two tasks that change
-   the same file (a lockfile aside) wait one for the other, so they never run
-   at once. Sub-issues that wait for each other in a cycle fail the reading,
-   and the item is blocked.
-5. **What is posted on the tracker.** When an item is taken, a comment that it
-   is taken. After the reading, one comment on each sub-issue that says what
-   its reader found (the files it changes, the checks that prove it, the
-   sub-issues it waits for, that it needs a shell, the notes), left out when
-   the reader found nothing; and one comment on the item (what it is made of,
-   the baseline check, the checks the finished work is judged by, the notes on
-   the whole item, the plan and branch, and what happens next). Each is posted
-   once. No comment names makina, a command or a file of it.
-6. **Approval.** With `source.approve = "automatic"` the item's branch is
+   task file per sub-issue that is worked. A sub-issue left out has no task,
+   and `PLAN.md` names it with its reason. Each task is a `chore`, so the size
+   bounds of a junior task (six files, 8,000 characters) do not apply to it,
+   when the plan is written or when its run starts, and its file quotes the
+   sub-issue's title, description and comments and the reader's notes as
+   data, under a title and steps the host wrote. The plan passes the
+   validation every plan passes and is ready by that alone: no model reviews
+   it. A reading that does not end ready leaves no branch, checkout or record
+   behind.
+5. **The order of the tasks.** A task waits for the sub-issues GitHub says
+   block it and for those its reader named, never for one left out. Beyond
+   that, two tasks that change the same file (a lockfile aside) wait one for
+   the other, so they never run at once. When two readers each name the
+   other's task, the later one's is dropped. Sub-issues that GitHub itself
+   says wait for each other in a cycle fail the reading, and the item is
+   blocked.
+6. **What is posted on the tracker.** When an item is taken, a comment that it
+   is taken. After the reading, one comment on each sub-issue left out, with
+   the reason; one comment on each worked sub-issue that says what its reader
+   found (the files it changes, the checks that prove it, the sub-issues it
+   waits for, that it needs a shell, the notes), left out when the reader
+   found nothing; and one comment on the item (what it is made of, which
+   sub-issues are left out, the baseline check, the checks the finished work
+   is judged by, the notes on the whole item, the plan and branch, and what
+   happens next). Each is posted once, and an item that is read again is not
+   told a second time that it is taken or, for the same reason, that it could
+   not be started. No comment names makina, a command or a file of it.
+7. **Approval.** With `source.approve = "automatic"` the item's branch is
    approved in code and work starts with no approval. With `"manual"` it waits
    for `/makina-approve plans/item-<key>`. On approval the plan lands under
    `docs/plans/` with its number, as `NNNN-item-<key>`.
-7. **A blocked item.** The watch reads a blocked item again once its title, its
+8. **When the plan is complete.** The sub-issues that were worked are closed,
+   then the issue. A sub-issue that was left out stays open, and the comment
+   on the issue names it: close it if it is not wanted, or rewrite it. Once
+   its issue is closed, a sub-issue the source selects is an item of its own.
+9. **A blocked item.** The watch reads a blocked item again once its title, its
    description or one of its sub-issues changes. Naming it with
    `/makina-implement <item>` has it read again as it is, unchanged or not, so
    a reader's question answered in a comment needs only the command again. A
    reading interrupted twice for one version of the item blocks it.
-8. **Plans an earlier version authored.** An item whose branch holds plans an
+10. **Plans an earlier version authored.** An item whose branch holds plans an
    earlier version authored and a person has not approved is read again; that
    branch is never approved in code and is left as it is, for you to approve
    with `/makina-approve <branch>` or to remove. Authored plans you already

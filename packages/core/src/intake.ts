@@ -71,8 +71,8 @@ async function closeCall(
 }
 
 /**
- * Close on the tracker every sub-item the item was read with, in order, stopping at the first
- * the tracker refuses; that refusal, or undefined once all are closed. Closing one again changes
+ * Close on the tracker every sub-item the item was read with and worked, in order, stopping at the
+ * first the tracker refuses; that refusal, or undefined once all are closed. Closing one again changes
  * nothing, so a later step repeats the whole list.
  */
 function closeParts(
@@ -105,7 +105,7 @@ async function postCompletion(
   const { record: posted, cause } = await askedComment(context, marked, {
     target: recordItem(record),
     what,
-    text: completionComment(record.plans ?? [], record.parts ?? []),
+    text: completionComment(record.plans ?? [], record.parts ?? [], record.left ?? []),
   })
   if (cause === undefined) {
     return { posted, failure: undefined }

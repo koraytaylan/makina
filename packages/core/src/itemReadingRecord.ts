@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { writeFileAtomic } from "./fsPath.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
-import { readTasks } from "./itemQuotation.ts"
+import { workedTasks } from "./itemQuotation.ts"
 import type { ItemReading, ItemReadingOutcome, ItemReadingRequest } from "./itemReadingTypes.ts"
 import { ITEM_OBJECTIVE, itemRecordFiles, itemSlug, resolvedDependencies } from "./itemRecord.ts"
 import { createPlanningBranch, discardPlanningBranch } from "./planningBranch.ts"
@@ -27,8 +27,8 @@ interface RecordingContext {
 
 /**
  * Write the item's plan on a planning branch, validate it and mark it ready, or leave nothing.
- * The dependencies the readings name are completed with the host's own before the record is
- * written, so the outcome's reading is the one the record holds.
+ * The record holds the worked tasks only. The dependencies the readings name are completed with
+ * the host's own before the record is written, so the outcome's reading is the one the record holds.
  */
 async function recordReading(
   context: RecordingContext,
@@ -36,7 +36,7 @@ async function recordReading(
 ): Promise<ItemReadingOutcome> {
   const { state, request, run } = context
   const { item, onPhase } = request
-  const dependencies = resolvedDependencies(readTasks(item), read)
+  const dependencies = resolvedDependencies(workedTasks(item, read.left), read)
   const reading: ItemReading = {
     ...read,
     tasks: read.tasks.map((task, index) => ({

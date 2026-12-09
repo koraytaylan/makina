@@ -2,8 +2,10 @@
  * The fields the readers' replies are made of, each parsed fail-closed: a name, a command, a list of
  * checks, a file a task changes, the keys of the tasks it waits for and its role.
  */
+import { join } from "node:path"
 import { excerpt } from "./excerpt.ts"
 import { executionPath } from "./executionFields.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import { MAKINA_DIR } from "./gitStatus.ts"
 import { hostConfigurationTouch } from "./hostConfigurationPaths.ts"
 import type { ReadCheck, ReadRole } from "./itemReadingTypes.ts"
@@ -181,6 +183,25 @@ function touchesField(value: unknown): string[] {
   return touches as string[]
 }
 
+/**
+ * The issue of the first of `touches` that is an existing directory in the checkout `directory`, or
+ * undefined when none is: a task changes files, and a directory is named by the files in it.
+ */
+async function directoryTouchIssue(
+  touches: readonly string[],
+  directory: string,
+): Promise<string | undefined> {
+  const found = await Promise.all(
+    touches.map(async (path) => (await lstatIfPresent(join(directory, path)))?.isDirectory()),
+  )
+  const index = found.indexOf(true)
+  const touch = touches[index]
+  if (touch === undefined) {
+    return undefined
+  }
+  return `touches[${index}] ${quoted(touch)} is a directory in the repository; name the files in it that the task changes`
+}
+
 function dependsOnField(value: unknown, keys: readonly string[]): string[] {
   if (!(Array.isArray(value) && value.every((key) => typeof key === "string"))) {
     throw new Error("dependsOn must be a list of the keys of other tasks, empty when none")
@@ -208,6 +229,7 @@ function roleField(value: unknown): ReadRole {
 export {
   checksField,
   dependsOnField,
+  directoryTouchIssue,
   MAX_CHECK_COMMAND_CHARACTERS,
   MAX_ITEM_CHECKS,
   MAX_PART_CHECKS,

@@ -32,6 +32,17 @@ interface TaskReading {
   readonly notes: string
 }
 
+/**
+ * One open sub-item left out of an item's work because its reader found it cannot be worked as
+ * written. The rest of the item starts without it, and it stays open on the tracker.
+ */
+interface LeftOut {
+  /** The key of the sub-item. */
+  readonly key: string
+  /** Why it cannot be worked: a role's words, bounded. */
+  readonly reason: string
+}
+
 /** What the readers found an item needs before its work starts. */
 interface ItemReading {
   /** Every program the checks and the roles run from a shell. */
@@ -44,8 +55,16 @@ interface ItemReading {
   readonly checks: readonly ReadCheck[]
   /** What the reader says of the item as a whole; a role's words, empty when it adds nothing. */
   readonly notes: string
-  /** One reading per task, in the order of the item's open sub-items; one for an item without any. */
+  /**
+   * One reading per task that is worked, in the order of the item's open sub-items; one for an item
+   * without any. Never empty, and never a task of {@link ItemReading.left}.
+   */
   readonly tasks: readonly TaskReading[]
+  /**
+   * The open sub-items left out of the work, in the item's order; empty when every one is worked.
+   * No task waits for one of them, and the record names each with its reason.
+   */
+  readonly left: readonly LeftOut[]
 }
 
 /** Where one reading stands, for a log or a progress view. */
@@ -69,9 +88,11 @@ interface ItemReadingRequest {
 
 /**
  * How one reading ended. Only `ready` leaves a branch: it holds the item's one plan, `plan`, which
- * the host wrote and validated. `declined` means a reader found the item, or one of its sub-items,
- * cannot be worked as written; `stopped` means its signal aborted, never a failure of the item. A
- * reading that fails or stops leaves no branch behind.
+ * the host wrote and validated from the tasks that can be worked; a sub-item a reader found cannot
+ * be worked is left out of it (`reading.left`) and never declines the item. `declined` means nothing
+ * of the item can be worked as written: its reader declined it whole, or every one of its tasks was
+ * declined, in which case `left` holds each sub-item with its reason. `stopped` means its signal
+ * aborted, never a failure of the item. A reading that fails or stops leaves no branch behind.
  */
 type ItemReadingOutcome =
   | {
@@ -80,7 +101,7 @@ type ItemReadingOutcome =
       readonly plan: string
       readonly reading: ItemReading
     }
-  | { readonly kind: "declined"; readonly cause: string }
+  | { readonly kind: "declined"; readonly cause: string; readonly left?: readonly LeftOut[] }
   | { readonly kind: "stopped"; readonly cause: string }
   | { readonly kind: "failed"; readonly cause: string }
 
@@ -89,6 +110,7 @@ export type {
   ItemReadingOutcome,
   ItemReadingPhase,
   ItemReadingRequest,
+  LeftOut,
   ReadCheck,
   ReadRole,
   TaskReading,

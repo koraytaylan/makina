@@ -1,5 +1,7 @@
 /** A tracker item read end to end through the planning host: readers, the host-written record, and every ending. */
 import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { noop } from "@makina/core/noop.ts"
 import { listPlanningRecords } from "@makina/core/planningRecords.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
@@ -8,7 +10,7 @@ import {
   ITEM_TITLE,
   itemWithParts,
   nothingLeft,
-  partReply,
+  part,
   read,
   readerFor,
   registerReadingHooks,
@@ -18,7 +20,6 @@ import {
 
 registerReadingHooks()
 
-const TASK_202_DECLINED = /task 202.*no such module/u
 const CYCLE_OF_201_AND_202 = /201 -> 202 -> 201|202 -> 201 -> 202/u
 const NOTHING = { branches: "", records: 0, worktrees: 1 }
 
@@ -39,15 +40,16 @@ test(
 )
 
 test(
-  "a part reader that rejects declines the item, naming its task, and leaves nothing",
+  "the only sub-item rejecting its reader declines the item with it left out, and leaves nothing",
   async () => {
     const { root, api, planner } = await readerFor()
     api.partReplies.set("202", ['{"rejected":"no such module"}'])
-    const run = read(planner, itemWithParts())
+    const run = read(planner, itemWithParts({ parts: [part("202")] }))
     const outcome = await run.settled
     expect(outcome).toEqual({
       kind: "declined",
-      cause: expect.stringMatching(TASK_202_DECLINED),
+      cause: "its one open sub-item cannot be worked",
+      left: [{ key: "202", reason: "no such module" }],
     })
     expect(run.phases.at(-1)).toBeUndefined()
     expect(await nothingLeft(root)).toEqual(NOTHING)
@@ -75,31 +77,31 @@ test(
 )
 
 test(
-  "a reply that stays malformed after its one correction fails the reading and leaves nothing",
+  "a reply that stays malformed after its one correction is read again from a fresh reader, and fails the reading when that stays malformed too",
   async () => {
     const { root, api, planner } = await readerFor()
-    api.itemReplies.push("no json at all", "still none")
+    api.itemReplies.push("no json at all", "still none", "nor here", "nor there")
     const outcome = await read(planner, itemWithParts()).settled
     expect(outcome).toEqual({ kind: "failed", cause: expect.stringContaining("item reader") })
     expect(
       api.prompts.filter((text) => text.startsWith("Format correction only, not a new reading")),
-    ).toHaveLength(1)
+    ).toHaveLength(2)
+    expect(api.readerTitles).toEqual([ITEM_TITLE, ITEM_TITLE])
     expect(await nothingLeft(root)).toEqual(NOTHING)
   },
   TEST_TIMEOUT_MS,
 )
 
 test(
-  "a correction may not turn a rejection into a reading",
+  "a correction that discards a rejection is dropped, and a fresh reader replaces the reader",
   async () => {
-    const { root, api, planner } = await readerFor()
+    const { api, planner } = await readerFor()
+    // The rejection is refused for its extra key; its correction is a reading, which no correction may make of it.
     api.itemReplies.push('{"rejected":"no","notes":"x"}', JSON.stringify(ITEM_REPLY))
     const outcome = await read(planner, itemWithParts()).settled
-    expect(outcome).toEqual({
-      kind: "failed",
-      cause: expect.stringContaining("discarded a rejection"),
-    })
-    expect(await nothingLeft(root)).toEqual(NOTHING)
+    expect(outcome.kind).toBe("ready")
+    expect(api.readerTitles.filter((title) => title === ITEM_TITLE)).toHaveLength(2)
+    expect(api.prompts.filter((text) => text.startsWith("Format correction only"))).toHaveLength(1)
   },
   TEST_TIMEOUT_MS,
 )
@@ -143,11 +145,13 @@ test(
 )
 
 test(
-  "a dependency cycle fails the reading naming the keys, and leaves nothing",
+  "a dependency cycle among the tracker's own edges fails the reading naming the keys, and leaves nothing",
   async () => {
-    const { root, api, planner } = await readerFor()
-    api.partReplies.set("201", [partReply("src/a.ts", { dependsOn: ["202"] })])
-    const outcome = await read(planner, itemWithParts()).settled
+    const { root, planner } = await readerFor()
+    const cyclic = itemWithParts({
+      parts: [part("201", { blockedBy: ["202"] }), part("202", { blockedBy: ["201"] })],
+    })
+    const outcome = await read(planner, cyclic).settled
     expect(outcome).toEqual({
       kind: "failed",
       cause: expect.stringMatching(CYCLE_OF_201_AND_202),
@@ -161,15 +165,20 @@ test(
   "a failure while recording discards the branch it made",
   async () => {
     const { root, api, planner } = await readerFor()
-    // The reader's reply is well formed, but a toolchain no login PATH resolves is refused by the plan's own validation.
-    api.itemReplies.push(
-      JSON.stringify({ ...ITEM_REPLY, toolchains: ["git", "no-such-program-for-reading"] }),
-    )
-    const outcome = await read(planner, itemWithParts()).settled
-    expect(outcome).toEqual({
+    // The readers' replies are all well formed, but the settings the plan's own validation reads are
+    // no longer valid by the time the record is made.
+    api.partStarted = async (key) => {
+      if (key === "203") {
+        await writeFile(join(root, ".makina", "factory.toml"), "base_branch = ")
+      }
+    }
+    const run = read(planner, itemWithParts())
+    expect(await run.settled).toEqual({
       kind: "failed",
-      cause: expect.stringContaining("no-such-program-for-reading"),
+      cause: expect.stringContaining("factory.toml"),
     })
+    // The record was under way: the branch was made, and the failure discarded it.
+    expect(run.phases).toContainEqual({ phase: "recording" })
     expect(await nothingLeft(root)).toEqual(NOTHING)
   },
   TEST_TIMEOUT_MS,
@@ -180,7 +189,7 @@ test(
   async () => {
     const { root, api, planner } = await readerFor()
     const sessionId = crypto.randomUUID()
-    api.itemReplies.push('{"rejected":"first declines"}', "none", "none")
+    api.itemReplies.push('{"rejected":"first declines"}', "none", "none", "none", "none")
     expect((await read(planner, itemWithParts(), { sessionId }).settled).kind).toBe("declined")
     expect((await read(planner, itemWithParts(), { sessionId }).settled).kind).toBe("failed")
     const controller = new AbortController()

@@ -471,9 +471,10 @@ or planning review runs for an item.
    dependencies among the open sub-issues. Then one read-only architect reads
    the item with the repository, and one per task reads that task with the code
    it changes (`packages/core/src/itemReading.ts`). They do not design, split,
-   merge or re-scope the work; they answer what the text does not say, and
-   either may decline an item or a task that cannot be worked as written,
-   which blocks the item with its reason.
+   merge or re-scope the work; they answer what the text does not say. A task
+   its reader rejects is left out and the rest goes on
+   (`packages/core/src/itemReadingParts.ts`); the item is blocked only when
+   its own reader rejects it or none of its tasks can be worked.
 3. **Record.** The host, not a model, writes the item's plan on the planning
    branch `plans/item-<key>` (`packages/core/src/itemRecord.ts`) and validates
    it with the validators every plan passes; no model reviews it. Then it
@@ -484,7 +485,8 @@ or planning review runs for an item.
 5. **Implement.** The approved plan is an ordinary plan. Continuous mode runs
    it.
 6. **Close.** When the plan of the item is complete on the base, close the
-   sub-issues it was read with, comment and mark the item done. The comment
+   sub-issues that were worked, comment and mark the item done; a sub-issue
+   the reading left out stays open and the comment names it. The comment
    is recorded as posted before it is posted, so a retried close never posts it
    twice and a comment the tracker refused is lost.
 
@@ -570,14 +572,46 @@ item closes when the plan completes.
   land first, whether it needs a shell from the start (then an architect
   implements it, else a developer) and notes on what its text lacks. Readers
   have no shell and edit nothing, and a reader that changed its checkout fails
-  the reading. A reply is one JSON object parsed fail closed
+  the reading. Each is told the commit and the base branch it reads. A reply
+  is one JSON object parsed fail closed
   (`packages/core/src/itemReadingReply.ts`), with one format correction that
-  restates the reply and never turns a rejection into a reading.
+  restates the reply and never turns a rejection into a reading: a correction
+  that discards a rejection leaves the first reply standing, refused. What
+  only the machine can say is judged at the reply and refused like any other
+  field: a touch that is a directory in the readers' checkout, a toolchain
+  that is no program on the login `PATH`, and a check that runs a program
+  installed under the home directory which the toolchains leave out
+  (`packages/core/src/toolchains.ts`). A reader whose reply is still refused
+  is replaced once by a fresh reader (`answered`,
+  `packages/core/src/itemReadingReader.ts`); when that reader's reply is
+  refused too, the item's reader fails the reading and a task's leaves its
+  task out.
+- **A task left out.** A task's reader rejects only a task that cannot or
+  must not be done: one that its own text or the item's says is superseded,
+  withdrawn, obsolete or already done, or one that contradicts itself. A gap
+  is settled from the item's text and the code and said in the notes. A
+  rejection never interrupts another reader. After each round of readers,
+  every worked task that waited for a task the round left out, by the tracker
+  or by its own reader, is read again by a fresh reader that is told what was
+  left out and why, and is worked or left out by what it answers; the rounds
+  end when one leaves nothing new out. A task whose two readers gave no
+  usable reply is left out with the reason `no usable reading of it could be
+  made`, followed by what the reply was refused for. The outcome's
+  `reading.left` holds the sub-items left out, each with its reason, and
+  `reading.tasks` the worked ones. When none can be worked the reading is
+  `declined` with its `left` and
+  the cause `none of its N open sub-items can be worked` (`noneWorkedCause`,
+  `packages/core/src/itemQuotation.ts`).
 - **The record.** `PLAN.md`, `ARCHITECTURE.md`, `STATUS.md` and one
   `tasks/01NN-item-<key>.md` per task, where the key is lower-cased with
   everything but letters and digits dropped (`335` gives `plans/item-335`,
-  `ABC-12` gives `plans/item-abc12`). Each task is a `chore`, so the size
-  bounds of a junior task do not apply to it, and its packet quotes the
+  `ABC-12` gives `plans/item-abc12`). The record holds the worked tasks only
+  (`workedTasks`, `packages/core/src/itemQuotation.ts`): a sub-item left out
+  has no task file, feasibility row, execution route or dependency, and the
+  item's quotation in `PLAN.md` names it under `leftOut` with its reason.
+  Each task is a `chore`, so the size bounds of a junior task do not apply to
+  it, at authoring or at admission (`juniorTaskIssues`,
+  `packages/core/src/planTaskGrain.ts`), and its packet quotes the
   sub-item's title, description, comments and the reader's notes as framed data
   (`packages/core/src/itemQuotation.ts`), under a title and steps the host
   wrote. A reader of a record that must skip quoted text, as the invariant
@@ -587,18 +621,27 @@ item closes when the plan completes.
 - **The order of tasks.** A task waits for the sub-items the tracker says block
   it and for those its reader named. Beyond that the host makes two tasks that
   change the same file, a lockfile aside, wait one for the other, so they never
-  run at once (`packages/core/src/itemRecordGraph.ts`). Sub-items that wait for
-  each other in a cycle fail the reading, and the item is blocked.
+  run at once (`packages/core/src/itemRecordGraph.ts`). A reader's dependency
+  that would close a cycle is dropped; sub-items the tracker itself says wait
+  for each other in a cycle fail the reading, and the item is blocked.
 - **What is posted.** When an item is taken, that it is taken. After the
-  reading, one comment on each sub-item that says what its reader found, left
-  out when it found nothing, and one comment on the item: what it is made of,
-  the baseline check, the checks the finished work is judged by, the notes on
-  the whole item, the plan and branch, and what happens next. Each is posted
-  once: the record keeps a digest of the target and the text before the
-  comment is posted (`noted`, the newest 400), and the id of every comment
-  posted on the item and its sub-items (`posted`, the newest 1,000). The
-  record's `read` is set once a reading made it ready, and its file is at most
-  262,144 bytes.
+  reading, one comment on each sub-item left out, with its reason, one on
+  each worked sub-item that says what its reader found, left out when it
+  found nothing, and one comment on the item: what it is made of, which
+  sub-items are left out, the baseline check, the checks the finished work is
+  judged by, the notes on the whole item, the plan and branch, and what
+  happens next. Each is posted once (`commentedOnce`,
+  `packages/core/src/intakeContext.ts`): the record keeps a digest of the
+  target and the text before the comment is posted (`noted`, the newest 400),
+  and the id of every comment posted on the item and its sub-items (`posted`,
+  the newest 1,000). The taken comment and the comment that an item could not
+  be started go the same way, and an item that was read before is not told
+  again that it is taken.
+- **The close.** The record's `parts` are the sub-items that are worked, and
+  they are closed with the item when its plan is complete. Its `left` are the
+  sub-items left out: they stay open, and the completion comment names them.
+  The record's `read` is set once a reading made it ready, and its file is at
+  most 262,144 bytes.
 - **Plans an earlier version authored.** An item whose record is ready on a
   branch of plans an earlier version authored (its `read` is not set), not yet
   approved, is read again; that branch is never approved in code and is left as

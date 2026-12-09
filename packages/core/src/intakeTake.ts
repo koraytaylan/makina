@@ -6,17 +6,17 @@ import { continueReady } from "./intakeApprove.ts"
 import { TAKEN_COMMENT } from "./intakeComments.ts"
 import {
   blockItem,
-  commentedOnTracker,
+  commentedOnce,
   type IntakeContext,
   itemFields,
   nameOf,
   tell,
   toldTracker,
 } from "./intakeContext.ts"
-import { postFindings } from "./intakeFindings.ts"
+import { blockDeclined, postFindings } from "./intakeFindings.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_TITLE_CHARACTERS } from "./intakeRecordShape.ts"
-import { itemDigest } from "./intakeText.ts"
+import { itemDigest, leftOutNotice } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { itemQuotationRefusal } from "./itemQuotation.ts"
 import type { ItemReadingOutcome } from "./itemReadingTypes.ts"
@@ -91,6 +91,21 @@ async function startReading(
 }
 
 /**
+ * The sub-items a reading works and the ones it left out, as the record keeps them: the worked ones
+ * are the ones the item is closed with, and the record holds no `left` when none was left out.
+ */
+function workedAndLeft(
+  record: IntakeRecord,
+  left: readonly string[],
+): Pick<IntakeRecord, "parts" | "left"> {
+  const parts = (record.parts ?? []).filter((key) => !left.includes(key))
+  return {
+    ...(parts.length > 0 && { parts }),
+    ...(left.length > 0 && { left: [...left] }),
+  }
+}
+
+/**
  * Record the ready branch, post what the readers found, tell the conversation, then go on to
  * approval.
  */
@@ -100,8 +115,13 @@ async function recordReady(
   ready: Extract<ItemReadingOutcome, { kind: "ready" }>,
   item: WorkItem,
 ): Promise<IntakeStep> {
+  const { reading } = ready
   const saved: IntakeRecord = {
     ...itemFields(record),
+    ...workedAndLeft(
+      record,
+      reading.left.map((left) => left.key),
+    ),
     state: "ready",
     branch: ready.branch,
     read: true,
@@ -111,7 +131,7 @@ async function recordReady(
   const name = nameOf(context, record)
   await tell(
     context,
-    `Intake: ${name} was read into ${ready.branch} as ${ready.plan}: ${countOf(ready.reading.tasks.length, "task")}.`,
+    `Intake: ${name} was read into ${ready.branch} as ${ready.plan}: ${countOf(reading.tasks.length, "task")}.${leftOutNotice(reading.left)}`,
   )
   return await continueReady(context, posted)
 }
@@ -133,9 +153,8 @@ async function settleReading(
     context.signal.throwIfAborted()
     throw new Error(`intake reading of item ${item.key} stopped: ${outcome.cause}`)
   }
-  // The cause of a reading that made no branch may be a reader's own words.
   if (outcome.kind === "declined") {
-    return await blockItem(context, record, outcome.cause, "role")
+    return await blockDeclined(context, record, item, outcome)
   }
   return await blockItem(context, record, `the reading failed: ${outcome.cause}`, "role")
 }
@@ -182,17 +201,26 @@ async function readClaimed(
   return await settleReading(context, record, whole, await startReading(context, record, whole))
 }
 
-/** Tell the tracker the item was taken and mark it started; neither failure undoes the claim. */
+/**
+ * Tell the tracker the item was taken and mark it started; neither failure undoes the claim. The
+ * item is told it was taken once: not when `previous` spent a reading attempt, since the item was
+ * told when that attempt started, and not when the record notes the comment as posted. The tracker
+ * is marked started either way.
+ */
 async function claimOnTracker(
   context: IntakeContext,
   record: IntakeRecord,
   item: WorkItem,
+  previous: IntakeRecord | undefined,
 ): Promise<IntakeRecord> {
-  const claimed = await commentedOnTracker(context, record, {
-    target: item,
-    what: "post that it was taken",
-    text: TAKEN_COMMENT,
-  })
+  let claimed = record
+  if (previous === undefined || previous.attempts === 0) {
+    claimed = await commentedOnce(context, record, {
+      target: item,
+      what: "post that it was taken",
+      text: TAKEN_COMMENT,
+    })
+  }
   await toldTracker(context, item, "mark it started", (signal) =>
     context.source.mark(item, "started", signal),
   )
@@ -203,8 +231,9 @@ async function claimOnTracker(
  * Take `item`: save its claim before anything else, tell the tracker, then read it. `previous` is
  * the record of an earlier attempt; its attempts count only while the item is unchanged and its
  * reading was interrupted, and the tracker is told again only when that attempt was not an
- * interrupted reading. An item its source refuses, or one that cannot be quoted whole, is blocked
- * instead, with no attempt spent.
+ * interrupted reading. The item is told it was taken once, and never when `previous` spent a
+ * reading attempt (`claimOnTracker`). An item its source refuses, or one that cannot be quoted
+ * whole, is blocked instead, with no attempt spent.
  */
 async function takeItem(
   context: IntakeContext,
@@ -237,7 +266,7 @@ async function takeItem(
     `Intake: took ${nameOf(context, item)} (${item.url}), ${partsClause(item)}one of the ${sourceSelection(context.config)}, and is reading it.`,
   )
   if (previous?.state !== "planning") {
-    record = await claimOnTracker(context, record, item)
+    record = await claimOnTracker(context, record, item, previous)
   }
   return await readClaimed(context, record, item)
 }

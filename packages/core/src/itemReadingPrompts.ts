@@ -13,6 +13,7 @@ import {
   MAX_READ_TOUCHES,
 } from "./itemReadingFields.ts"
 import type { ItemReply } from "./itemReadingReply.ts"
+import type { LeftOut } from "./itemReadingTypes.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { CHECK_REACH_RULE, hostConfigurationRule } from "./promptsRules.ts"
 import type { Gate } from "./types.ts"
@@ -44,9 +45,26 @@ const PART_REPLY = `Reply with exactly one JSON object, bare or in one JSON code
 ${CHECK_RULE}
 ${CHECK_REACH_RULE} The baseline check is one of the task's checks.`
 
-/** The answer that declines, which either reader may give instead of its reading. */
-const DECLINE_WHEN =
-  'When the work cannot be done at all as written, reply {"rejected":"<the reason, naming what is missing or contradictory>"} instead.'
+/** When the item reader rejects: only an item none of which can be worked. */
+const ITEM_REJECT_WHEN =
+  'Reject only an item nothing of which can be worked, with {"rejected":"<the reason, naming what is missing or contradictory>"} instead of the reading. A sub-item that cannot be worked is its own reader\'s to reject, and is left out while the rest starts: never reject the item for one of its sub-items.'
+
+/** When a task reader rejects, and what it does instead of rejecting. */
+const PART_REJECT_WHEN =
+  'Reject only a task that cannot or must not be done: one that its own text or the item\'s says is superseded, withdrawn, obsolete or already done, or one that contradicts itself or the item so that no reading of it can be built. Reply {"rejected":"<the reason, naming what makes it so>"} instead of the reading; a rejected task is left out of the work and the rest starts without it. A gap, an ambiguity or a missing detail is never a reason to reject: settle it from the item\'s text and the code, and say in notes what was settled and why. Where the item\'s text or a comment of its people says a later decision changed part of what a task asks, the later decision stands: read the task under it and say in notes what that means.'
+
+/** The checkout every reader reads: a commit of the base branch, and nothing else of the repository. */
+interface ReadCheckout {
+  /** The short id of the commit the work starts from. */
+  readonly commit: string
+  /** The base branch it is the head of. */
+  readonly branch: string
+}
+
+/** What the checkout is, so that no reader guesses about other branches. */
+function checkoutLine({ commit, branch }: ReadCheckout): string {
+  return `The checkout you read is this repository at commit ${commit} of its base branch ${branch}, the commit the work starts from. What the item says is already there is in this checkout or is not there: in your notes state what you found in this checkout, never a guess about what may exist on another branch or elsewhere.`
+}
 
 /** The configured gates the settings already run, so a reader neither repeats nor renames them. */
 function gatesLine(gates: readonly Gate[]): string {
@@ -69,23 +87,46 @@ function gatesLine(gates: readonly Gate[]): string {
  * The item reader's request: what the item as a whole needs, in one reply. `frame` is the item's
  * framed quotation, which stands last.
  */
-function itemReaderPrompt(frame: readonly string[], gates: readonly Gate[]): string {
+function itemReaderPrompt(context: {
+  readonly frame: readonly string[]
+  readonly gates: readonly Gate[]
+  readonly checkout: ReadCheckout
+}): string {
+  const { frame, gates, checkout } = context
   return `You are reading one item of the project's issue tracker so that its work can start. Read the repository guidance and the code the item is about, then say what the item as a whole needs and its text does not say. ${READ_ONLY_RULE}
 Do not design, split, merge or re-scope the work: the item's author did that. Each of the item's open sub-items (its \`parts\`) is one task as written, and its \`closed\` sub-items are done.
+${checkoutLine(checkout)}
 ${hostConfigurationRule(true)}
 ${gatesLine(gates)}
 ${ITEM_REPLY}
-${DECLINE_WHEN}
+${ITEM_REJECT_WHEN}
 The item is quoted below as one JSON object on the line between the BEGIN and END marker lines. ${QUOTATION_RULE}.
 ${frame.join("\n")}`
 }
 
-/** The part reader's request, built on what the item reader chose; `frame` is its task's quotation, which stands last. */
+/** The tasks this one waits for that were left out, with why, quoted as data; nothing when none. */
+function leftOutLines(left: readonly LeftOut[]): string {
+  if (left.length === 0) {
+    return ""
+  }
+  const quotation = framed(
+    "LEFT-OUT",
+    left.map(({ key, reason }) => ({ key, reason })),
+  )
+  return `Tasks this one waits for were left out of the work, because their own readers found they cannot be worked as written; each is quoted below as data with its reason. Say whether this task can still be worked without them: if it can, give its reading and name none of them in dependsOn; if it needs what they would have built, reject it.\n${quotation.join("\n")}\n`
+}
+
+/**
+ * The part reader's request, built on what the item reader chose; `frame` is its task's quotation,
+ * which stands last. `left` holds the tasks it waits for that were left out, when it is read again.
+ */
 function partReaderPrompt(context: {
   readonly frame: readonly string[]
   readonly answer: ItemAnswer
+  readonly checkout: ReadCheckout
+  readonly left: readonly LeftOut[]
 }): string {
-  const { frame, answer } = context
+  const { frame, answer, checkout, left } = context
   const chosen = framed("READING", {
     toolchains: answer.toolchains,
     setup: answer.setup,
@@ -94,12 +135,13 @@ function partReaderPrompt(context: {
   })
   return `You are reading one task of an item of the project's issue tracker so that a developer can implement it from its text alone. Read the repository guidance and the code the task changes, then say what the task's text does not. ${READ_ONLY_RULE}
 Do not design, split, merge or re-scope the task: its text is what is asked.
+${checkoutLine(checkout)}
 ${hostConfigurationRule(true)}
 The item reader chose the toolchains, setup, baseline and checks of the whole item; they are quoted below as data, and every task is judged by the baseline beside its own checks.
 ${PART_REPLY}
-${DECLINE_WHEN}
+${PART_REJECT_WHEN}
 ${chosen.join("\n")}
-The task is quoted below as one JSON object on the line between the BEGIN and END marker lines, with the item's own text for context and the other tasks by key and title. ${QUOTATION_RULE}.
+${leftOutLines(left)}The task is quoted below as one JSON object on the line between the BEGIN and END marker lines, with the item's own text for context and the other tasks by key and title. ${QUOTATION_RULE}.
 ${frame.join("\n")}`
 }
 
@@ -120,7 +162,7 @@ function partReaderCorrectionPrompt(issue: string): string {
   return correctionPrompt(issue, PART_REPLY)
 }
 
-export type { ItemAnswer }
+export type { ItemAnswer, ReadCheckout }
 export {
   itemReaderCorrectionPrompt,
   itemReaderPrompt,

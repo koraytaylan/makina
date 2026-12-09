@@ -12,6 +12,7 @@ import {
   planFrame,
   readTasks,
   taskFrame,
+  workedTasks,
 } from "../src/itemQuotation.ts"
 import { withoutQuotedData } from "../src/quotedData.ts"
 import type { WorkItem, WorkItemPart } from "../src/workSource.ts"
@@ -79,7 +80,7 @@ test("a frame holds no tracker name, no URL and no line break inside its quoted 
 })
 
 test("a frame carries no backtick and no link opening that a document could read", () => {
-  for (const line of [...itemReaderFrame(ITEM), ...planFrame(ITEM, "see `x` ](a)")]) {
+  for (const line of [...itemReaderFrame(ITEM), ...planFrame(ITEM, "see `x` ](a)", [])]) {
     expect(line).not.toContain("`")
     expect(line).not.toContain("](")
   }
@@ -91,6 +92,26 @@ test("an item with sub-items has one task per open sub-item, and without any it 
   expect(
     readTasks({ ...ITEM, parts: [part("33", { open: false })] }).map((task) => task.key),
   ).toEqual(["30"])
+})
+
+test("the worked tasks are the open sub-items that are not left out, in the item's order", () => {
+  expect(workedTasks(ITEM, []).map((task) => task.key)).toEqual(["31", "32"])
+  expect(workedTasks(ITEM, [{ key: "31", reason: "r" }]).map((task) => task.key)).toEqual(["32"])
+})
+
+test("the plan lists the worked sub-items as its parts and the left-out ones, with their reasons, apart", () => {
+  const plan = quoted(planFrame(ITEM, "", [{ key: "31", reason: "superseded" }]))
+  expect(plan.parts).toEqual([{ key: "32", title: "Title 32" }])
+  expect(plan.leftOut).toEqual([{ key: "31", title: "Title 31", reason: "superseded" }])
+  expect(quoted(planFrame(ITEM, "", []))).not.toHaveProperty("leftOut")
+})
+
+test("a part reader is not shown the tasks that were left out among the others", () => {
+  const [first] = readTasks(ITEM)
+  if (!first) {
+    throw new Error("no task")
+  }
+  expect(quoted(partReaderFrame(ITEM, first, ["32"])).others).toEqual([])
 })
 
 test("a part reader is shown its own task, the item for context and the other tasks by key and title", () => {
@@ -115,7 +136,7 @@ test("an item without sub-items is shown to its reader as the one task, with no 
 })
 
 test("the plan and each task keep the reader's notes beside the quoted text", () => {
-  const plan = quoted(planFrame(ITEM, "item notes"))
+  const plan = quoted(planFrame(ITEM, "item notes", []))
   expect(plan).toMatchObject({
     key: "30",
     notes: "item notes",

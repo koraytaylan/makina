@@ -1,69 +1,38 @@
-/**
- * Reading a tracker item: one read-only architect reads the whole item, one per task reads that
- * task, and the host, not a model, writes the item's one plan from what they found. No plan author,
- * packet author or review round runs: the record is validated by the same validators every plan is.
- * A reading that does not end ready leaves no branch, checkout or record behind.
- */
-
 import { errorMessage } from "./errorMessage.ts"
-import { excerpt } from "./excerpt.ts"
+import { shortOid } from "./git.ts"
 import { gitCommonDir } from "./gitRepository.ts"
-import type { ReadTask } from "./itemQuotation.ts"
+import { itemQuotationRefusal, itemReaderFrame, readTasks } from "./itemQuotation.ts"
+import { checkedItemReply, checkedItemReplyIssue } from "./itemReadingChecked.ts"
+import { readParts } from "./itemReadingParts.ts"
+import { itemReaderCorrectionPrompt, itemReaderPrompt } from "./itemReadingPrompts.ts"
 import {
-  itemQuotationRefusal,
-  itemReaderFrame,
-  partReaderFrame,
-  readTasks,
-} from "./itemQuotation.ts"
-import { taskBaselineName } from "./itemReadingFields.ts"
-import {
-  itemReaderCorrectionPrompt,
-  itemReaderPrompt,
-  partReaderCorrectionPrompt,
-  partReaderPrompt,
-} from "./itemReadingPrompts.ts"
+  answered,
+  type ReadingContext,
+  readerReply,
+  replacedReader,
+  reservedNames,
+} from "./itemReadingReader.ts"
 import { recordReading } from "./itemReadingRecord.ts"
-import {
-  correctedReply,
-  type ItemReply,
-  itemReplyIssue,
-  type PartReply,
-  parseItemReply,
-  parsePartReply,
-  partReplyIssue,
-} from "./itemReadingReply.ts"
+import { correctedReply } from "./itemReadingReply.ts"
 import type {
   ItemReading,
   ItemReadingOutcome,
   ItemReadingRequest,
-  TaskReading,
+  LeftOut,
 } from "./itemReadingTypes.ts"
-import { EXECUTION_NAMES } from "./itemRecord.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { operation, prepareRun, releaseRun, withRepositoryGuard } from "./planningDiscover.ts"
-import { assertDiscoveryUnchanged } from "./planningFiles.ts"
-import { parallel } from "./planningIntegration.ts"
-import { role } from "./planningRole.ts"
 import type { PlanningState } from "./planningState.ts"
-import type { PlanningRun } from "./planningTypes.ts"
+import { executionPathVariables } from "./runShell.ts"
 import { sessionCheckoutRoot } from "./sessions.ts"
 
-/** Longest key a role's session title names. */
-const MAX_TITLE_KEY_CHARACTERS = 40
 /** Where the readers' checkout is judged, in the scope a cleanup failure is logged under. */
 const READING_SCOPE = "item reading"
 
-/** What the readers found, or the reason one of them declined. */
+/** What the readers found, or the reason the item cannot be worked. */
 type Reads =
   | { readonly kind: "read"; readonly reading: ItemReading }
-  | { readonly kind: "declined"; readonly cause: string }
-
-/** The context every reader runs in. */
-interface ReadingContext {
-  readonly state: PlanningState
-  readonly request: ItemReadingRequest
-  readonly run: PlanningRun
-}
+  | { readonly kind: "declined"; readonly cause: string; readonly left?: LeftOut[] }
 
 /**
  * Read `request.item` and, when its readers find it workable, write and validate its plan on a
@@ -125,54 +94,33 @@ async function readAndRecord(context: ReadingContext): Promise<ItemReadingOutcom
   return await recordReading(context, reads.reading)
 }
 
-/** One reader's reply, with the checkout it read judged unchanged. */
-async function readerReply(
-  context: ReadingContext,
-  directory: string,
-  turn: {
-    title: string
-    prompt: string
-    correct: (reply: string, ask: (prompt: string) => Promise<string>) => Promise<string>
-  },
-): Promise<string> {
-  const { state, run } = context
-  const reply = await role(state, context.request.sessionId, run, {
-    title: turn.title,
-    prompt: turn.prompt,
-    directory,
-    correctReply: turn.correct,
-  })
-  try {
-    await assertDiscoveryUnchanged(directory, run.record.baseOid)
-  } catch (error) {
-    throw new Error(`a reader mutated its read-only checkout: ${errorMessage(error)}`, {
-      cause: error,
-    })
-  }
-  return reply
-}
-
-/** The check names no reader's check may take: the settings' gates and the record's own. */
-function reservedNames(run: PlanningRun): Set<string> {
-  return new Set([...run.config.gates.map((gate) => gate.name), ...EXECUTION_NAMES])
-}
-
 async function readItem(context: ReadingContext, directory: string): Promise<Reads> {
   const { request, run } = context
   const { item, onPhase } = request
   onPhase({ phase: "reading-item" })
   const itemContext = { reserved: reservedNames(run) }
-  const reply = await readerReply(context, directory, {
+  // The login machine is read once for the reading: every reader's toolchains are judged against it.
+  const variables = await executionPathVariables()
+  const machine = { variables, gates: run.config.gates }
+  const turn = {
     title: "Architect: reading the item",
-    prompt: itemReaderPrompt(itemReaderFrame(item), run.config.gates),
-    correct: (text, ask) =>
+    prompt: itemReaderPrompt({
+      frame: itemReaderFrame(item),
+      gates: run.config.gates,
+      checkout: { commit: shortOid(run.record.baseOid), branch: run.config.baseBranch },
+    }),
+    correct: (text: string, ask: (prompt: string) => Promise<string>) =>
       correctedReply(text, ask, {
         reader: "item reader",
-        issue: (candidate) => itemReplyIssue(candidate, itemContext),
+        issue: (candidate) => checkedItemReplyIssue(candidate, itemContext, machine),
         prompt: itemReaderCorrectionPrompt,
       }),
-  })
-  const answer = parseItemReply(reply, itemContext)
+  }
+  const answer = await answered(
+    () => readerReply(context, directory, turn),
+    (reply) => checkedItemReply(reply, itemContext, machine),
+    replacedReader(context, turn.title),
+  )
   if (answer.kind === "rejected") {
     return {
       kind: "declined",
@@ -181,7 +129,7 @@ async function readItem(context: ReadingContext, directory: string): Promise<Rea
   }
   const tasks = readTasks(item)
   onPhase({ phase: "reading-parts", parts: tasks.length })
-  const parts = await readParts(context, directory, { answer, tasks })
+  const parts = await readParts(context, directory, { answer, tasks, variables })
   if (parts.kind === "declined") {
     return parts
   }
@@ -194,99 +142,9 @@ async function readItem(context: ReadingContext, directory: string): Promise<Rea
       checks: answer.checks,
       notes: answer.notes,
       tasks: parts.tasks,
+      left: parts.left,
     },
   }
-}
-
-/** The names a task's own checks may not take: every check of the item and of the settings. */
-function reservedForParts(
-  context: ReadingContext,
-  answer: Extract<ItemReply, { kind: "reading" }>,
-): Set<string> {
-  return new Set([
-    ...reservedNames(context.run),
-    ...[...answer.setup, answer.baseline, ...answer.checks].map((check) => check.name),
-    taskBaselineName(answer.baseline.name),
-  ])
-}
-
-async function readParts(
-  context: ReadingContext,
-  directory: string,
-  reading: { answer: Extract<ItemReply, { kind: "reading" }>; tasks: readonly ReadTask[] },
-): Promise<{ kind: "read"; tasks: TaskReading[] } | { kind: "declined"; cause: string }> {
-  const { run } = context
-  const { answer, tasks } = reading
-  const reserved = reservedForParts(context, answer)
-  const replies: (Extract<PartReply, { kind: "reading" }> | undefined)[] = tasks.map(
-    () => undefined,
-  )
-  let declined: string | undefined
-  try {
-    await parallel(
-      run,
-      tasks.map((task, index) => async () => {
-        const reply = await readPart(context, directory, {
-          task,
-          answer,
-          context: {
-            keys: tasks.filter((other) => other.key !== task.key).map((other) => other.key),
-            reserved,
-          },
-        })
-        if (reply.kind === "rejected") {
-          if (!run.controller.signal.aborted) {
-            declined ??= `the reader of task ${excerpt(task.key, MAX_TITLE_KEY_CHARACTERS)} found it cannot be worked: ${reply.reason}`
-          }
-          throw new Error(`the reader of task ${task.key} declined its task`)
-        }
-        replies[index] = reply
-      }),
-    )
-  } catch (error) {
-    if (declined !== undefined) {
-      return { kind: "declined", cause: declined }
-    }
-    throw error
-  }
-  return {
-    kind: "read",
-    tasks: tasks.map((task, index) => taskReading(task, replies[index])),
-  }
-}
-
-function taskReading(
-  task: ReadTask,
-  reply: Extract<PartReply, { kind: "reading" }> | undefined,
-): TaskReading {
-  if (reply === undefined) {
-    throw new Error(`the reader of task ${task.key} gave no reading`)
-  }
-  const { touches, checks, dependsOn, role: taskRole, notes } = reply
-  return { key: task.key, touches, checks, dependsOn, role: taskRole, notes }
-}
-
-async function readPart(
-  context: ReadingContext,
-  directory: string,
-  turn: {
-    task: ReadTask
-    answer: Extract<ItemReply, { kind: "reading" }>
-    context: { keys: readonly string[]; reserved: ReadonlySet<string> }
-  },
-): Promise<PartReply> {
-  const { task, answer, context: partContext } = turn
-  const reply = await readerReply(context, directory, {
-    title: `Architect: reading task ${excerpt(task.key, MAX_TITLE_KEY_CHARACTERS)}`,
-    prompt: partReaderPrompt({ frame: partReaderFrame(context.request.item, task), answer }),
-    correct: (text, ask) =>
-      correctedReply(text, ask, {
-        reader: "part reader",
-        issue: (candidate) => partReplyIssue(candidate, partContext),
-        prompt: partReaderCorrectionPrompt,
-      }),
-  })
-  return parsePartReply(reply, partContext)
 }
 
 export { runItemReading }

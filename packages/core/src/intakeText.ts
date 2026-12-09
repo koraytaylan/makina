@@ -5,6 +5,7 @@
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { excerpt, printableExcerpt, printableText } from "./excerpt.ts"
 import { MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import type { LeftOut } from "./itemReadingTypes.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
@@ -25,6 +26,10 @@ const MAX_OBJECTIVE_PARTS = 100
  * turn carries it: a quarter of what one role turn may hold on either host.
  */
 const MAX_ITEM_QUOTATION_BYTES = 262_144
+/** Longest reason a notice quotes for a sub-item left out of an item's work. */
+const MAX_NOTICE_REASON_CHARACTERS = 200
+/** Most sub-items left out that one notice names; the rest are counted. */
+const MAX_NOTICE_LEFT_OUT = 10
 /** Longest item title a notice in the conversation quotes. */
 const MAX_NOTICE_TITLE_CHARACTERS = 80
 /** Hex digits of the item's digest that make its quotation's marker lines its own. */
@@ -167,6 +172,24 @@ function itemName(sourceName: WorkSource["name"], item: Pick<WorkItem, "key" | "
 }
 
 /**
+ * The sentence of a notice that names the sub-items left out of an item's work, each by key with its
+ * reason bounded and on one line; empty when none was left out.
+ */
+function leftOutNotice(left: readonly LeftOut[]): string {
+  if (left.length === 0) {
+    return ""
+  }
+  const named = left
+    .slice(0, MAX_NOTICE_LEFT_OUT)
+    .map(({ key, reason }) => `${key} (${printableExcerpt(reason, MAX_NOTICE_REASON_CHARACTERS)})`)
+  const more = left.length - MAX_NOTICE_LEFT_OUT
+  if (more > 0) {
+    named.push(`and ${more} more`)
+  }
+  return ` Left out of the work, each with its reason as a comment on it: ${named.join(", ")}.`
+}
+
+/**
  * The notice of an item that was read into `branch` and has not started: it awaits a person's
  * approval, or, with `cause`, starting it was refused and it starts once that is resolved.
  */
@@ -183,6 +206,7 @@ export {
   itemDigest,
   itemKeyName,
   itemName,
+  leftOutNotice,
   MAX_ITEM_QUOTATION_BYTES,
   MAX_OBJECTIVE_BODY_CHARACTERS,
   MAX_OBJECTIVE_PART_BODY_CHARACTERS,

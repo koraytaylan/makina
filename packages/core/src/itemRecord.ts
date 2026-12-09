@@ -1,13 +1,13 @@
 /**
- * The plan record the host writes for one tracker item: one plan, one task per open sub-item (or one
- * task for an item without any), from the item and what its readers found. Every word of it is the
- * host's own except the readers' answers; the text of the item and of its sub-items stands only inside
- * framed quotations, which carry no tracker name and no URL. Pure: it returns the files, and a caller
- * writes and validates them.
+ * The plan record the host writes for one tracker item: one plan, one task per open sub-item that is
+ * worked, none for one left out (or one task for an item without any), from the item and what its
+ * readers found. Every word of it is the host's own except the readers' answers; the text of the item
+ * and of its sub-items stands only inside framed quotations, which carry no tracker name and no URL.
+ * Pure: it returns the files, and a caller writes and validates them.
  */
 import { INTEGRATION_EXECUTION } from "./executionFields.ts"
 import { DEPENDS_ON_KEY, EXECUTION_CHECKS_KEY, MERGED_AS_KEY } from "./externalKeys.ts"
-import { planFrame, type ReadTask, readTasks, taskFrame } from "./itemQuotation.ts"
+import { planFrame, type ReadTask, taskFrame, workedTasks } from "./itemQuotation.ts"
 import { taskBaselineName } from "./itemReadingFields.ts"
 import type { ItemReading, ReadCheck } from "./itemReadingTypes.ts"
 import { type GraphTask, taskDependencies } from "./itemRecordGraph.ts"
@@ -85,7 +85,7 @@ function gate({ name, command }: ReadCheck): ReadCheck {
   return { name, command }
 }
 
-/** The tasks' final dependencies by key, in the order of the item's tasks. */
+/** The final dependencies by key of the worked `tasks` of an item, in their order; `reading.tasks` holds one reading per task. */
 function resolvedDependencies(
   tasks: readonly ReadTask[],
   reading: ItemReading,
@@ -138,7 +138,15 @@ function planDocument(input: ItemRecordInput, tasks: readonly ReadTask[]): strin
     ["preflight_checks", [gate(reading.baseline)]],
     [EXECUTION_CHECKS_KEY, executionChecks(tasks, reading)],
   ]
-  return `${frontmatter(fields)}# Item\n\nThe item below is one plan: each of its open sub-items is one task, and an item with none is one task. Do what each quoted text asks, in the files its task lists, and keep the baseline check passing. What the item's own text says applies to every task.\n\n${QUOTED_TEXT_RULE}\n\n${planFrame(item, reading.notes).join("\n")}\n`
+  return `${frontmatter(fields)}# Item\n\nThe item below is one plan: each of its open sub-items is one task, and an item with none is one task. ${leftOutSentence(reading)}Do what each quoted text asks, in the files its task lists, and keep the baseline check passing. What the item's own text says applies to every task.\n\n${QUOTED_TEXT_RULE}\n\n${planFrame(item, reading.notes, reading.left).join("\n")}\n`
+}
+
+/** What the plan says of the sub-items left out, or nothing when every one is worked. */
+function leftOutSentence(reading: ItemReading): string {
+  if (reading.left.length === 0) {
+    return ""
+  }
+  return "A sub-item listed under leftOut in the quotation is not part of this plan: it was left out of the work, with its reason, and no task does it. "
 }
 
 /** The setup commands, which a task's own gates need as much as the plan's. */
@@ -188,7 +196,7 @@ function taskDocument(
   dependencies: readonly string[],
 ): string {
   const { reading } = input
-  const task = readTasks(input.item)[index]
+  const task = workedTasks(input.item, reading.left)[index]
   const read = reading.tasks[index]
   if (task === undefined || read === undefined) {
     throw new Error(`the item has no task at position ${index}`)
@@ -241,7 +249,7 @@ function roleFields(role: string): (readonly [string, unknown])[] {
  * @throws {Error} Naming the keys of a dependency cycle, or a key the record cannot hold.
  */
 function itemRecordFiles(input: ItemRecordInput): ItemRecordFile[] {
-  const tasks = readTasks(input.item)
+  const tasks = workedTasks(input.item, input.reading.left)
   const dependencies = resolvedDependencies(tasks, input.reading)
   const placed = tasks.map((task, index) => {
     const position = String(index).padStart(POSITION_WIDTH, "0")

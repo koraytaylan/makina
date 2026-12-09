@@ -9,10 +9,12 @@ import {
   type IntakeRecord,
   type IntakeSourceKind,
   MAX_INTAKE_CAUSE_CHARACTERS,
+  withNoted,
   withPostedId,
 } from "./intakeRecordShape.ts"
 import { itemName, postableText, postedRoleText, toldText } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
+import { sha256Hex } from "./sha256.ts"
 import type { WorkItem } from "./workSource.ts"
 
 /** The inputs of one step with the source settings it reads. */
@@ -28,16 +30,17 @@ function recordItem(record: IntakeRecord): WorkItem {
 }
 
 /**
- * The fields that name the item, its reading attempts, the sub-items it was read with, the ids of
- * the comments posted on it and the reading comments posted, without what any one state adds.
+ * The fields that name the item, its reading attempts, the sub-items it was read with and the ones
+ * left out of its work, the ids of the comments posted on it and the comments posted once, without
+ * what any one state adds.
  */
 function itemFields(
   record: IntakeRecord,
 ): Pick<
   IntakeRecord,
-  "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts" | "posted" | "noted"
+  "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts" | "left" | "posted" | "noted"
 > {
-  const { source, key, url, title, digest, attempts, parts, posted, noted } = record
+  const { source, key, url, title, digest, attempts, parts, left, posted, noted } = record
   return {
     source,
     key,
@@ -46,6 +49,7 @@ function itemFields(
     digest,
     attempts,
     ...(parts !== undefined && { parts }),
+    ...(left !== undefined && { left }),
     ...(posted !== undefined && { posted }),
     ...(noted !== undefined && { noted }),
   }
@@ -169,6 +173,26 @@ function askedComment(
 }
 
 /**
+ * Post a comment as {@link commentedOnTracker} does, at most once: the record keeps the digest of
+ * the target's key and the text before the comment is posted, so a step that runs again, or an item
+ * taken again, never posts the same text on the same target twice, and a comment the tracker
+ * refused is lost. Answers the record as saved.
+ */
+async function commentedOnce(
+  context: IntakeContext,
+  record: IntakeRecord,
+  comment: CommentRequest,
+): Promise<IntakeRecord> {
+  const digest = sha256Hex(`${comment.target.key}\n${comment.text}`)
+  if (record.noted?.includes(digest) === true) {
+    return record
+  }
+  const noted = withNoted(record, digest)
+  await saveIntakeRecord(context.root, noted)
+  return await commentedOnTracker(context, noted, comment)
+}
+
+/**
  * Give a notice about `record` unless it is the one last given, and remember it in the record. The
  * notice is `text` within the bound a record keeps, so a long cause is still saved and said once.
  */
@@ -211,7 +235,7 @@ async function blockItem(
   if (author === "role") {
     posted = postedRoleText(context.root, cause)
   }
-  await commentedOnTracker(context, blocked, {
+  await commentedOnce(context, blocked, {
     target: item,
     what: "post why it is blocked",
     text: blockedComment(posted),
@@ -228,6 +252,7 @@ export {
   askedComment,
   askedTracker,
   blockItem,
+  commentedOnce,
   commentedOnTracker,
   itemFields,
   nameOf,

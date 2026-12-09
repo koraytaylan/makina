@@ -192,27 +192,28 @@ function partReplyIssue(reply: string, context: PartReplyContext): string | unde
 interface ReplyCorrection {
   /** Names the reader in a refusal. */
   readonly reader: string
-  readonly issue: (reply: string) => string | undefined
+  readonly issue: (reply: string) => string | undefined | Promise<string | undefined>
   readonly prompt: (issue: string) => string
 }
 
 /**
  * `reply` after at most one format correction in the reader's own session. A corrected reply that is
- * still invalid fails closed at the caller's parse.
- * @throws {Error} When the correction turned a rejection into anything else.
+ * still invalid fails closed at the caller's parse. A correction never turns a rejection into a
+ * reading: one that discarded the rejection is dropped and `reply` stays, which the caller's parse
+ * refuses like any reply that stayed invalid.
  */
 async function correctedReply(
   reply: string,
   ask: (prompt: string) => Promise<string>,
   correction: ReplyCorrection,
 ): Promise<string> {
-  const issue = correction.issue(reply)
+  const issue = await correction.issue(reply)
   if (issue === undefined) {
     return reply
   }
   const corrected = await ask(correction.prompt(issue))
   if (declaresRejection(reply) && !declaresRejection(corrected)) {
-    throw new Error(`${correction.reader} format correction discarded a rejection`)
+    return reply
   }
   return corrected
 }

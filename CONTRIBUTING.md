@@ -553,6 +553,19 @@ reviewers must check these manually:
   re-scope nothing. A reader that changed its checkout fails the reading. A
   reading is its conversation's one planning operation while it runs, and its
   readers count against the same active-worker cap.
+- One task of an item never stops the item
+  (`packages/core/src/itemReadingParts.ts`). A task its reader rejects is left
+  out of the work with the reader's reason, and no other reader is
+  interrupted. A task that waited for it, by the tracker or by its own
+  reader, is read again by a fresh reader that is told what was left out and
+  why, and is worked or left out by what it answers. A task whose reader and
+  its one replacement gave no reply the host can use is left out the same
+  way, with that as its reason. The plan is written from the tasks that are
+  worked. An item is declined only when its own reader rejects it or none of
+  its tasks can be worked. A reader is told to reject
+  only what cannot or must not be done, never a gap it can settle from the
+  item's text and the code, and it is told the commit and base branch it
+  reads.
 - The host, not a model, writes a read item's plan record
   (`packages/core/src/itemRecord.ts`,
   `packages/core/src/itemReadingRecord.ts`) on `plans/item-<key>`: every
@@ -563,8 +576,20 @@ reviewers must check these manually:
   plan record, `.makina` or host configuration; check names and one-line
   commands that take no name of the settings' gates or of the record's own
   checks; keys of the item's other tasks; a role; and notes, which the record
-  only quotes. A reply gets one format correction, which never turns a
-  rejection into a reading.
+  only quotes. What only the machine can say of a reply is judged at the reply
+  and refused like any other field: a touch that is a directory in the
+  readers' checkout, a toolchain that is no program on the login `PATH`, and
+  a check that runs a program installed under the home directory which the
+  toolchains leave out. A reply gets one format correction, which never turns
+  a rejection into a reading: a correction that discards a rejection leaves
+  the first reply standing, refused. A reader whose reply is still refused is
+  replaced once by a fresh reader (`answered`,
+  `packages/core/src/itemReadingReader.ts`); when that reader's reply is
+  refused too, the item's reader fails the reading and a task's leaves its
+  task out. The record holds no task, feasibility row, execution route or
+  dependency of a sub-item left out, and names each in the item's quotation
+  with its reason (`workedTasks`, `planFrame`,
+  `packages/core/src/itemQuotation.ts`).
 - A read item's record is ready by validation alone: it passes
   `validatePlanningRecord`, as every planning batch does, on a clean checkout,
   and no model reviews it, since no model wrote it. Its checks are commands a
@@ -574,10 +599,17 @@ reviewers must check these manually:
   end ready leaves no branch, checkout or record, and its branch is deleted
   only while it still points at the commit the host made
   (`discardPlanningBranch`, `packages/core/src/planningBranch.ts`).
+- Each task of a read item is a chore, since it quotes text a person wrote
+  and the host may not split it. The size bounds of a junior task, its touch
+  count and its body length, never hold a chore: not at authoring, not at
+  admission and not at an amendment (`juniorTaskIssues`,
+  `packages/core/src/planTaskGrain.ts`). Every pending task, a chore among
+  them, still names exact files, none of which is a directory.
 - Two tasks of a read item never change one file at once: `taskDependencies`
   (`packages/core/src/itemRecordGraph.ts`) joins what the tracker says blocks a
-  sub-item with what its reader named, among the item's open sub-items only,
-  refuses a cycle, and makes the later of two tasks that share a file other
+  sub-item with what its reader named, among the item's worked sub-items only,
+  refuses a cycle among the tracker's own edges, drops a reader's edge that
+  would close one, and makes the later of two tasks that share a file other
   than a lockfile wait for the earlier.
 - Invalid planning input fails before repository mutation or model spend.
 
@@ -836,10 +868,15 @@ reviewers must check these manually:
   tracker its work came from or where an update is shown, and no role is given
   a tool or a token that reaches one.
 - What an item's readers found is posted at most once
-  (`packages/core/src/intakeFindings.ts`): one comment on each sub-item whose
-  reader found something, and one on the item. The record keeps the digest of
-  each comment's target and text before it is posted (`noted`), so a step that
-  runs again never posts it twice and a comment the tracker refused is lost.
+  (`packages/core/src/intakeFindings.ts`): one comment on each sub-item left
+  out, which says why, one on each worked sub-item whose reader found
+  something, and one on the item, which names the ones left out. The record
+  keeps the digest of each comment's target and text before it is posted
+  (`noted`, through `commentedOnce`, `packages/core/src/intakeContext.ts`), so
+  a step that runs again never posts it twice and a comment the tracker
+  refused is lost. The comment that an item is taken and the comment that it
+  could not be started are posted the same way, and an item that was read
+  before is not told again that it is taken.
 - Telling a plan's followers never holds a run back: `planFollowers`
   (`packages/core/src/planFollowers.ts`) never throws, a comment is tried
   once, and a task is recorded as told before anything is posted, so a
@@ -874,9 +911,12 @@ reviewers must check these manually:
   any claim and again once its comments are read), is blocked before any
   reading and is never read in part. A refusal names sub-items by number,
   never by their text.
-- The sub-items an item was read with are those its intake record keeps. They
-  are closed before the item is commented on and marked done, and a refused
-  close stops there and is tried again.
+- The sub-items of an item that are worked are those its intake record keeps
+  as `parts`. They are closed before the item is commented on and marked done,
+  and a refused close stops there and is tried again. The sub-items a reading
+  left out are kept as `left`: they are never closed, and the completion
+  comment names them. An item none of whose sub-items can be worked is
+  blocked, with each sub-item's reason posted on it.
 - A blocked item is read again only when its title, its description or one of
   its sub-items changed, or when a person names it (`/makina-implement
   <item>`), which reads it as it is; never on a timer, and never because a

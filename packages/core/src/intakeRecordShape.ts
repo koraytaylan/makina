@@ -27,6 +27,11 @@ interface IntakeRecord {
   plans?: string[]
   /** The keys of the open sub-items the item was read with, which are closed with it. */
   parts?: string[]
+  /**
+   * The keys of the open sub-items the reading left out of the work: they stay open on the tracker,
+   * each with a comment, and the item's completion comment names them. Absent when none was left out.
+   */
+  left?: string[]
   /** Why a blocked item is blocked, bounded. */
   cause?: string
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
@@ -67,7 +72,7 @@ const MAX_INTAKE_REFERENCE_CHARACTERS = 2048
 const MAX_INTAKE_CAUSE_CHARACTERS = 2000
 /** Most plans one item's approved batch may publish into a record. */
 const MAX_INTAKE_PLANS = 64
-/** Most sub-items a record keeps: the most one item is read with. */
+/** Most sub-items a record keeps, worked or left out: the most one item is read with. */
 const MAX_INTAKE_PARTS = 100
 /** Longest sub-item key a record keeps, so a full list stays well inside a record's byte bound. */
 const MAX_INTAKE_PART_KEY_CHARACTERS = 100
@@ -192,6 +197,12 @@ const FIELD_RULES: readonly FieldRule[] = [
   },
   {
     key: "parts",
+    required: false,
+    valid: isPartList,
+    expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
+  },
+  {
+    key: "left",
     required: false,
     valid: isPartList,
     expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,

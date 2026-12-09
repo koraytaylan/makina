@@ -73,18 +73,41 @@ test("the order added follows the topological order, not the order of the item",
   expect(graph).toEqual([["b"], []])
 })
 
-test("a cycle is refused naming its keys", () => {
+test("a cycle among the tracker's own edges is refused naming its keys", () => {
   expect(() =>
-    taskDependencies([task("a", { dependsOn: ["b"] }), task("b", { blockedBy: ["a"] }), task("c")]),
+    taskDependencies([task("a", { blockedBy: ["b"] }), task("b", { blockedBy: ["a"] }), task("c")]),
   ).toThrow("a -> b -> a")
 })
 
 test("a cycle that does not include the first waiting task names only its own keys", () => {
   expect(() =>
     taskDependencies([
-      task("a", { dependsOn: ["b"] }),
-      task("b", { dependsOn: ["c"] }),
-      task("c", { dependsOn: ["b"] }),
+      task("a", { blockedBy: ["b"] }),
+      task("b", { blockedBy: ["c"] }),
+      task("c", { blockedBy: ["b"] }),
     ]),
   ).toThrow("b -> c -> b")
+})
+
+test("an edge only a reader named is dropped when it closes a cycle with the tracker's edges", () => {
+  const graph = taskDependencies([
+    task("a", { dependsOn: ["b"] }),
+    task("b", { blockedBy: ["a"] }),
+    task("c"),
+  ])
+  expect(graph).toEqual([[], ["a"], []])
+})
+
+test("readers' edges that cross each other keep the earlier task's and drop the later's", () => {
+  const graph = taskDependencies([task("a", { dependsOn: ["b"] }), task("b", { dependsOn: ["a"] })])
+  expect(graph).toEqual([["b"], []])
+})
+
+test("an edge a reader named is dropped when it closes a longer cycle", () => {
+  const graph = taskDependencies([
+    task("a", { dependsOn: ["c"] }),
+    task("b", { blockedBy: ["a"] }),
+    task("c", { blockedBy: ["b"] }),
+  ])
+  expect(graph).toEqual([[], ["a"], ["b"]])
 })

@@ -131,6 +131,9 @@ test("a reading that stopped leaves nothing posted but the claim and no record o
   })
 })
 
+/** The comments a read item is told once: that it was taken, and what the reading found. */
+const NOTED_COMMENTS = 2
+
 test("a comment the tracker gave no id for is posted and recorded as nothing", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const source = scriptedSource([itemWith()])
@@ -143,6 +146,7 @@ test("a comment the tracker gave no id for is posted and recorded as nothing", a
     await intakeStep(harness.inputs)
     const record = await readIntakeRecord(harness.root, "github", "1")
     expect(record?.posted).toBeUndefined()
-    expect(record?.noted).toHaveLength(1)
+    // The comment that the item was taken and the one that it was read, each noted before it is posted.
+    expect(record?.noted).toHaveLength(NOTED_COMMENTS)
   })
 })

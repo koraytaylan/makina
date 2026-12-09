@@ -61,6 +61,7 @@ function reading(tasks: readonly TaskReading[], overrides: Partial<ItemReading> 
     checks: [{ name: "all-clean", command: "git status --short" }],
     notes: `Item notes. ${HOSTILE}`,
     tasks,
+    left: [],
     ...overrides,
   }
 }
@@ -208,6 +209,51 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+test(
+  "the record of an item with a sub-item left out holds the worked tasks only, and the plan names the one left out with its reason",
+  async () => {
+    const left = [{ key: "202", reason: "superseded by 203" }]
+    const input = {
+      item: ITEM,
+      reading: reading([task("201"), task("203", { role: "architect", checks: [] })], { left }),
+    }
+    const { planDir, record } = await written(input)
+    const validated = await validatePlan(planDir)
+    expect(validated.issues).toEqual([])
+    expect(await validationFailure(record)).toBe(undefined)
+    const plan = await loadPlan(planDir)
+    expect(plan.tasks.map((entry) => entry.id)).toEqual(["item-201", "item-203"])
+    expect(plan.executionChecks?.flatMap((check) => check.tasks)).not.toContain("item-202")
+    const files = itemRecordFiles(input)
+    expect(files.map((file) => file.path)).toEqual([
+      "PLAN.md",
+      "ARCHITECTURE.md",
+      "STATUS.md",
+      "tasks/0100-item-201.md",
+      "tasks/0101-item-203.md",
+    ])
+    for (const file of files.filter((entry) => entry.path !== "PLAN.md")) {
+      expect(file.content).not.toContain("item-202")
+    }
+    const planText = files.find((file) => file.path === "PLAN.md")?.content ?? ""
+    expect(planText).toContain("is not part of this plan")
+    expect(planText).toContain('"leftOut":[{"key":"202","title":"Sub-item 202 | with a pipe"')
+    expect(planText).toContain("superseded by 203")
+    expect(files.find((file) => file.path === "STATUS.md")?.content).toContain("0/2")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test("a plan with nothing left out says nothing of a left-out sub-item", () => {
+  const planText =
+    itemRecordFiles({
+      item: ITEM,
+      reading: reading([task("201"), task("202"), task("203")]),
+    }).find((file) => file.path === "PLAN.md")?.content ?? ""
+  expect(planText).not.toContain("leftOut")
+  expect(planText).not.toContain("is not part of this plan")
+})
 
 test("a dependency cycle between tasks refuses the record, naming the keys", () => {
   const item: WorkItem = {

@@ -71,7 +71,7 @@ test(
       expect(record?.posted).toEqual(source.posted.map((posted) => posted.id))
       expect(record?.noted).toEqual(
         source.posted
-          .slice(1, FINDINGS_END)
+          .slice(0, FINDINGS_END)
           .map((posted) => sha256Hex(`${posted.key}\n${posted.text}`)),
       )
     })
@@ -164,14 +164,14 @@ test("the whole read of an item is what the reader is given, and the comments al
     await intakeStep(harness.inputs)
     expect(harness.reader.requests[0]?.item).toBe(whole)
     expect(source.reads).toEqual([{ item: listed, own: ["c1"] }])
-    // A person asks for the item again: the taken and the blocked comments are makina's own.
+    // A person asks for the item again: the taken and the blocked comments are makina's own, and
+    // the taken one is not posted a second time.
     await intakeStep({ ...harness.inputs, only: "1" })
-    expect(source.reads.map((read) => read.own)).toEqual([["c1"], ["c1", "c2", "c3"]])
+    expect(source.reads.map((read) => read.own)).toEqual([["c1"], ["c1", "c2"]])
     expect((await readIntakeRecord(harness.root, "github", "1"))?.posted).toEqual([
       "c1",
       "c2",
       "c3",
-      "c4",
     ])
   })
 })

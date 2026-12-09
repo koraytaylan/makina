@@ -58,6 +58,7 @@ const READING: ItemReading = {
   baseline: { name: "tree-clean", command: "git diff --check" },
   checks: [],
   notes: "",
+  left: [],
   tasks: [
     {
       key: "13",

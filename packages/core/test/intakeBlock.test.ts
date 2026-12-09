@@ -7,7 +7,7 @@ import { MAX_READING_ATTEMPTS } from "../src/intakeTake.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import { rejectionOf } from "./httpServer.ts"
-import { admittedIssue, intakeHarness, TOKEN } from "./intakeFixture.ts"
+import { admittedIssue, intakeHarness, scriptedSource, TOKEN } from "./intakeFixture.ts"
 import { registerPlanningBranchFixtures, TEST_TIMEOUT_MS } from "./planningBranchFixture.ts"
 
 registerPlanningBranchFixtures()
@@ -214,5 +214,31 @@ test("an interrupted reading of an item the tracker no longer admits is blocked"
         'its reading was interrupted and it is no longer among the open GitHub issues of acme/widgets labelled "makina"',
     })
     expect(harness.reader.requests).toEqual([])
+  })
+})
+
+test("an item whose record spent a reading attempt is not told it is taken again, though the tracker is marked started", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const item = { key: "1", title: "Add math", body: "Add it.", url: "https://x.test/1" }
+    const source = scriptedSource([item])
+    const harness = await intakeHarness(github, {
+      source,
+      script: [{ kind: "ready", slug: "math-tools" }],
+    })
+    // A record saved before comments were noted: it holds the ids of what was posted, and no digest.
+    await saveIntakeRecord(harness.root, {
+      source: "github",
+      key: "1",
+      url: item.url,
+      title: item.title,
+      digest: itemDigest({ title: item.title, body: "Added before." }),
+      state: "blocked",
+      attempts: 1,
+      cause: "too vague",
+      posted: ["c0"],
+    })
+    expect((await intakeStep({ ...harness.inputs, only: "1" })).kind).toBe("planned")
+    expect(source.posted.map((posted) => posted.text)).not.toContain(TAKEN_COMMENT)
+    expect(source.marks).toContain("1 started")
   })
 })

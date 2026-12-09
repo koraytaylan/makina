@@ -68,7 +68,12 @@ test("a record round-trips through a private file in a private directory", async
   await saveIntakeRecord(root, RECORD)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(RECORD)
   expect(await listIntakeRecords(root, "jira")).toEqual([RECORD])
-  const withParts = { ...RECORD, parts: TOO_MANY_PARTS.slice(1), completionPosted: true as const }
+  const withParts = {
+    ...RECORD,
+    parts: TOO_MANY_PARTS.slice(1),
+    left: ["ABC-13"],
+    completionPosted: true as const,
+  }
   await saveIntakeRecord(root, withParts)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withParts)
   await saveIntakeRecord(root, RECORD)
@@ -86,6 +91,9 @@ test("the fullest record the shape allows is still one a reader accepts", async 
     title: "t".repeat(MAX_INTAKE_TITLE_CHARACTERS),
     parts: Array.from({ length: MAX_INTAKE_PARTS }, (_unused, index) =>
       `${index}`.padEnd(LONG_KEY_CHARACTERS, "k"),
+    ),
+    left: Array.from({ length: MAX_INTAKE_PARTS }, (_unused, index) =>
+      `${index}`.padEnd(LONG_KEY_CHARACTERS, "l"),
     ),
     posted: Array.from({ length: MAX_INTAKE_POSTED }, (_unused, index) =>
       `${index}`.padEnd(MAX_INTAKE_POSTED_ID_CHARACTERS, "i"),
@@ -180,6 +188,12 @@ test.each([
   [{ ...RECORD, parts: ["ABC-13", ""] }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, parts: [OVERLONG_PART] }, "intake record.parts is not a list of 1 to 100"],
   [{ ...RECORD, parts: TOO_MANY_PARTS }, "intake record.parts is not a list of 1 to 100"],
+  [{ ...RECORD, left: [] }, "intake record.left is not a list of 1 to 100 sub-item keys"],
+  [{ ...RECORD, left: ["ABC-13", true] }, "intake record.left is not a list of 1 to 100"],
+  [{ ...RECORD, left: ["ABC-13", ""] }, "intake record.left is not a list of 1 to 100"],
+  [{ ...RECORD, left: [OVERLONG_PART] }, "intake record.left is not a list of 1 to 100"],
+  [{ ...RECORD, left: TOO_MANY_PARTS }, "intake record.left is not a list of 1 to 100"],
+  [{ ...RECORD, left: "ABC-13" }, "intake record.left is not a list of 1 to 100"],
   [{ ...RECORD, cause: 1 }, "intake record.cause is not a non-empty string"],
   [{ ...RECORD, completionPosted: false }, "intake record.completionPosted is not true"],
   [{ ...RECORD, posted: "c1" }, "intake record.posted is not a list of at most 1000 comment ids"],

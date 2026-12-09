@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import {
   awaitingNotice,
   itemDigest,
+  leftOutNotice,
   postableText,
   postedCode,
   postedRoleText,
@@ -206,4 +207,23 @@ test("code is posted as one span that nothing in it can close, with a local path
   const lines = ["first", "- second\r", `${fence}\u2028third`].join("\n")
   expect(postedCode(ROOT, lines)).toBe(`\`${fence}first - second  ${fence} third${fence}\``)
   expect(postedCode(ROOT, "  ")).toBe("`  `")
+})
+
+/** Sub-items one notice names, and one more. */
+const NAMED_LEFT_OUT = 10
+const LEFT_OUT_REASON_BOUND = 200
+
+test("a notice names the sub-items left out by key with each reason on one bounded line, and counts the rest", () => {
+  expect(leftOutNotice([])).toBe("")
+  const left = Array.from({ length: NAMED_LEFT_OUT + 2 }, (_unused, index) => ({
+    key: `${index + 1}`,
+    reason: "line one\nline two",
+  }))
+  const notice = leftOutNotice(left)
+  expect(notice).toContain("1 (line one line two), 2 (line one line two)")
+  expect(notice).toContain("10 (line one line two), and 2 more.")
+  expect(notice).not.toContain("11 (")
+  const long = leftOutNotice([{ key: "7", reason: "r".repeat(LONG_TITLE) }])
+  expect(long.length).toBeLessThan(LEFT_OUT_REASON_BOUND * 2)
+  expect(long).toContain("7 (")
 })

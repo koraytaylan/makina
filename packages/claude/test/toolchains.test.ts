@@ -5,8 +5,8 @@ import { gitOk } from "@makina/core/git.ts"
 import { checkoutOnlyShellScope, checkoutOnlyVariables } from "@makina/core/roleCheckoutOnly.ts"
 import { type Confinement, roleConfinement } from "@makina/core/roleConfinement.ts"
 import { initTestRepository, scratchDirectories } from "@makina/core/test/execution.ts"
+import { commandPrograms } from "@makina/core/toolchainCommands.ts"
 import {
-  commandPrograms,
   parseToolchains,
   ROLE_TOOLCHAINS_VARIABLE,
   roleToolchains,

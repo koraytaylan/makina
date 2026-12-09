@@ -6,65 +6,11 @@
  * missing tool by failing inside its sandbox. An amendment may extend it.
  */
 import { homedir } from "node:os"
-import { basename, delimiter, dirname, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { inPathTree } from "./planPaths.ts"
+import { commandPrograms, PATH_FORM, programName, TOOLCHAIN_NAME } from "./toolchainCommands.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
-
-/** One toolchain name: a bare program name, never a path or shell syntax. */
-const TOOLCHAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u
-
-/** A program word written as a path from the root or the home: `/...`, `~/...` or `$HOME/...`. */
-const PATH_FORM = /^(?:\/|~\/|\$HOME\/)/u
-
-/** The program a command word runs: its name, or the basename of a path-form word. */
-function programName(word: string): string {
-  if (PATH_FORM.test(word)) {
-    return basename(word)
-  }
-  return word
-}
-
-/** Shell control operators that start a new simple command. */
-const COMMAND_SEPARATOR = /&&|\|\||[;|&()\n]/u
-
-/** The blanks between a simple command's words. */
-const WHITESPACE = /\s+/u
-
-/** A leading `NAME=value` environment assignment of a simple command. */
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u
-
-/** A prefix command's own argument, such as `timeout 60s`'s duration or `nice 10`'s niceness. */
-const PREFIX_ARGUMENT = /^\d+(?:\.\d+)?[smhd]?$/u
-
-/** Words that start a command without being its program. */
-const COMMAND_PREFIXES = new Set(["env", "exec", "command", "time", "nice", "nohup", "timeout"])
-
-/** Shell words a command may start with that are not programs on the `PATH`. */
-const SHELL_WORDS = new Set([
-  "cd",
-  "export",
-  "set",
-  "unset",
-  "test",
-  "[",
-  "[[",
-  "true",
-  "false",
-  "echo",
-  "printf",
-  "if",
-  "then",
-  "else",
-  "fi",
-  "for",
-  "while",
-  "do",
-  "done",
-  "!",
-  "{",
-  "}",
-])
 
 /** The variable naming a toolchain data home and its home-relative default, as one table entry. */
 type ToolchainHome = readonly [string, string]
@@ -163,6 +109,20 @@ function resolveProgram(name: string, path: string): string | undefined {
   return Bun.which(name, Object.fromEntries([["PATH", path]])) ?? undefined
 }
 
+/** A command a plan or a reading runs, by the name of the check or gate that holds it. */
+interface NamedCommand {
+  readonly name: string
+  readonly command: string
+}
+
+/** What a list of toolchains and the commands that run beside them leave to refuse. */
+interface ToolchainFacts {
+  /** The declared names that resolve to no program on the login `PATH`, in the order declared. */
+  readonly unresolved: string[]
+  /** Each program installed under the home that no declared name covers, with the first command that runs it. */
+  readonly undeclared: { readonly program: string; readonly check: string }[]
+}
+
 /** Bun's install cache under a Bun home: a checkout's installed dependencies are hard links into it. */
 const BUN_INSTALL_CACHE = "install"
 
@@ -189,61 +149,28 @@ export function readOnlyToolchainCaches(
 export { TOOLCHAIN_HOMES }
 
 /**
- * The program word each simple command of a shell `command` starts, as far as plain words show it: a
- * bare name, or a path form (kept as written, so its location can be judged). A relative path such as
- * `./scripts/x.sh` runs from the checkout and is not a program.
+ * The facts about `toolchains` and the `commands` that run beside them, checked against the login `PATH` of
+ * `variables` and its home: a declared name that resolves to no program, and a program a command runs from
+ * under the home directory that the names leave out. A program outside the home is part of the system every
+ * sandbox keeps, so it need not be declared.
  */
-export function commandPrograms(command: string): string[] {
-  const programs: string[] = []
-  for (const segment of command.split(COMMAND_SEPARATOR)) {
-    const words = segment.trim().split(WHITESPACE).filter(Boolean)
-    const program = words.find(
-      (word) =>
-        !(
-          ASSIGNMENT.test(word) ||
-          COMMAND_PREFIXES.has(word) ||
-          word.startsWith("-") ||
-          PREFIX_ARGUMENT.test(word)
-        ),
-    )
-    if (
-      program !== undefined &&
-      TOOLCHAIN_NAME.test(programName(program)) &&
-      !SHELL_WORDS.has(programName(program))
-    ) {
-      programs.push(program)
-    }
-  }
-  return programs
-}
-
-/**
- * Why a plan's `toolchains` cannot serve its run, checked against the login `PATH` of `variables`:
- * a declared name that resolves to no program, and a program an approved proof command runs from
- * under the home directory that the list leaves out. A program outside the home is part of the
- * system every sandbox keeps, so it need not be declared.
- */
-export async function toolchainIssues(
-  plan: Plan,
-  config: Pick<FactoryConfig, "gates"> | undefined,
+export async function toolchainFacts(
+  declaration: {
+    readonly toolchains: readonly string[]
+    readonly commands: readonly NamedCommand[]
+  },
   variables: Readonly<Record<string, string | undefined>>,
-): Promise<string[]> {
-  if (plan.toolchains === undefined) {
-    return []
-  }
+): Promise<ToolchainFacts> {
   const path = variables.PATH ?? ""
   const home = await canonicalPath(variables.HOME || homedir())
-  const issues = plan.toolchains
-    .filter((name) => resolveProgram(name, path) === undefined)
-    .map(
-      (name) =>
-        `PLAN.md toolchains names '${name}', which resolves to no program on the login PATH`,
-    )
-  const declared = new Set(plan.toolchains)
+  const unresolved = declaration.toolchains.filter(
+    (name) => resolveProgram(name, path) === undefined,
+  )
+  const declared = new Set(declaration.toolchains)
   const undeclared = new Map<string, string>()
-  const runs = planCommands(plan, config).flatMap((gate) =>
-    commandPrograms(gate.command)
-      .map((word) => ({ word, program: programName(word), check: gate.name }))
+  const runs = declaration.commands.flatMap((entry) =>
+    commandPrograms(entry.command)
+      .map((word) => ({ word, program: programName(word), check: entry.name }))
       .filter(({ program }) => !declared.has(program)),
   )
   // A system link into the home (`/usr/local/bin/x` -> `~/...`) needs the home tree as well.
@@ -253,12 +180,38 @@ export async function toolchainIssues(
       undeclared.set(program, check)
     }
   }
-  for (const [program, check] of undeclared) {
-    issues.push(
-      `check '${check}' runs '${program}', which is installed under the home directory; add it to PLAN.md toolchains so roles' sandboxed shells can run it`,
-    )
+  return {
+    unresolved,
+    undeclared: [...undeclared].map(([program, check]) => ({ program, check })),
   }
-  return issues
+}
+
+/**
+ * Why a plan's `toolchains` cannot serve its run, checked against the login `PATH` of `variables`
+ * as {@link toolchainFacts} reads it, over the plan's approved proof commands and the configured gates.
+ */
+export async function toolchainIssues(
+  plan: Plan,
+  config: Pick<FactoryConfig, "gates"> | undefined,
+  variables: Readonly<Record<string, string | undefined>>,
+): Promise<string[]> {
+  if (plan.toolchains === undefined) {
+    return []
+  }
+  const facts = await toolchainFacts(
+    { toolchains: plan.toolchains, commands: planCommands(plan, config) },
+    variables,
+  )
+  return [
+    ...facts.unresolved.map(
+      (name) =>
+        `PLAN.md toolchains names '${name}', which resolves to no program on the login PATH`,
+    ),
+    ...facts.undeclared.map(
+      ({ program, check }) =>
+        `check '${check}' runs '${program}', which is installed under the home directory; add it to PLAN.md toolchains so roles' sandboxed shells can run it`,
+    ),
+  ]
 }
 
 /**
