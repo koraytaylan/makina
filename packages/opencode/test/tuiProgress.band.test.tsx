@@ -1,0 +1,193 @@
+/**
+ * The footer while no run is live: the Now view's band stands where the run's progress bar would, a left
+ * press toggles the run panel, the panel opens once when work that is not a run starts, and the view is
+ * looked at no more than once in a few seconds by the footer's one timer.
+ */
+
+import { afterEach, expect, mock, setSystemTime, test } from "bun:test"
+import { nowView } from "@makina/core/nowView.ts"
+import type { NowView } from "@makina/core/nowViewTypes.ts"
+import { NOW } from "@makina/core/test/nowViewFixture.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { MouseButton } from "@opentui/core"
+import type { TestRendererSetup } from "@opentui/core/testing"
+import { testRender } from "@opentui/solid"
+import { FactoryProgress } from "../src/factoryProgressView.tsx"
+import { WORK_LOOK_INTERVAL_MS } from "../src/footerWork.ts"
+import { RUN_PANEL_NAME } from "../src/runPanel.ts"
+import { SCENARIOS } from "./nowPanelScenarios.ts"
+import {
+  FOOTER_SESSION,
+  footerHarness,
+  INITIAL_PROGRESS,
+  NOTHING_RUNNING,
+} from "./tuiProgressFixture.ts"
+
+let setup: TestRendererSetup | undefined
+
+afterEach(async () => {
+  await setup?.dispose().catch(() => undefined)
+  setup = undefined
+  setSystemTime()
+  mock.restore()
+})
+
+const FRAME_SIZE = { width: 100, height: 3 }
+const POLL = { attempts: 100, intervalMs: 5 }
+const BAND_CELL = { x: 4, y: 0 }
+
+/** The Now view of the scenario `name`. */
+function viewOf(name: string): NowView {
+  const found = SCENARIOS.find((candidate) => candidate.name === name)
+  if (found === undefined) {
+    throw new Error(`No scenario is called ${name}`)
+  }
+  return nowView(found.make(), NOW)
+}
+
+/** A harness whose run read finds no run and whose look at the work finds `view`. */
+function bandHarness(view: NowView = viewOf("a reading")) {
+  const harness = footerHarness()
+  harness.load.mockResolvedValue(undefined)
+  harness.work.mockResolvedValue(view)
+  return harness
+}
+
+/** Renders the footer and waits for the first look at the work to land. */
+async function mountFooter(harness: ReturnType<typeof footerHarness>): Promise<TestRendererSetup> {
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={FOOTER_SESSION} />,
+    FRAME_SIZE,
+  )
+  await setup.renderOnce()
+  await pollUntil(() => harness.work.mock.calls.length > 0, POLL)
+  await Bun.sleep(POLL.intervalMs)
+  await setup.renderOnce()
+  return setup
+}
+
+/** The look at the work lets the throttle pass, then one more poll and its render. */
+async function pollAfterThrottle(harness: ReturnType<typeof footerHarness>): Promise<void> {
+  setSystemTime(new Date(Date.now() + WORK_LOOK_INTERVAL_MS + 1))
+  harness.tick()
+  await Bun.sleep(POLL.intervalMs * 2)
+  await setup?.renderOnce()
+}
+
+test("with no run live the footer shows the view's band line where the bar would be", async () => {
+  const harness = bandHarness()
+  const footer = await mountFooter(harness)
+  const frame = footer.captureCharFrame()
+  expect(frame).toContain("#128 Usage chart")
+  expect(frame).toContain("read")
+  expect(frame).toContain("0 of 4 sub-items read")
+  expect(frame).not.toContain("3/8")
+  expect(harness.work).toHaveBeenCalledWith("session-root", expect.anything())
+})
+
+test("the footer's look never asks the tracker: it hands the tracker's work over as none", async () => {
+  const harness = bandHarness()
+  await mountFooter(harness)
+  const sources = harness.work.mock.calls[0]?.[1] ?? {}
+  expect("work" in sources).toBe(true)
+  expect(sources.work).toBeUndefined()
+})
+
+test("a work that needs a person is a band line too, in the view's words", async () => {
+  const footer = await mountFooter(bandHarness(viewOf("an approval that waits")))
+  expect(footer.captureCharFrame()).toContain("needs you: approve the plan")
+})
+
+test("a view with no block draws no band", async () => {
+  const quiet = footerHarness()
+  quiet.load.mockResolvedValue(undefined)
+  quiet.work.mockResolvedValue(NOTHING_RUNNING)
+  const footer = await mountFooter(quiet)
+  expect(footer.captureCharFrame().trim()).toBe("")
+})
+
+test("a view that cannot be read draws nothing and no error", async () => {
+  const broken = footerHarness()
+  broken.load.mockResolvedValue(undefined)
+  broken.work.mockRejectedValue(new Error("the tracker is down"))
+  const footer = await mountFooter(broken)
+  expect(footer.captureCharFrame().trim()).toBe("")
+})
+
+test("a live run shows its progress bar and the footer never looks at the work", async () => {
+  const harness = footerHarness()
+  harness.load.mockResolvedValue(INITIAL_PROGRESS)
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={FOOTER_SESSION} />,
+    FRAME_SIZE,
+  )
+  await setup.renderOnce()
+  await pollUntil(() => harness.load.mock.calls.length > 0, POLL)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("3/8")
+  expect(harness.work).not.toHaveBeenCalled()
+})
+
+test("a run that appears replaces the band with its bar", async () => {
+  const harness = bandHarness()
+  const footer = await mountFooter(harness)
+  expect(footer.captureCharFrame()).toContain("#128 Usage chart")
+  harness.load.mockResolvedValue(INITIAL_PROGRESS)
+  harness.tick()
+  await Bun.sleep(POLL.intervalMs * 2)
+  await footer.renderOnce()
+  expect(footer.captureCharFrame()).toContain("3/8")
+  expect(footer.captureCharFrame()).not.toContain("#128 Usage chart")
+})
+
+test("the footer looks at the work once in a few seconds, on its one timer", async () => {
+  const harness = bandHarness()
+  await mountFooter(harness)
+  harness.tick()
+  harness.tick()
+  await Bun.sleep(POLL.intervalMs * 2)
+  expect(harness.work).toHaveBeenCalledTimes(1)
+  await pollAfterThrottle(harness)
+  expect(harness.work).toHaveBeenCalledTimes(2)
+})
+
+test("a left press on the band toggles the run panel", async () => {
+  const harness = bandHarness(viewOf("an approval that waits"))
+  const footer = await mountFooter(harness)
+  // The approval needs a person and was left by an earlier session, so it opens nothing by itself.
+  expect(harness.panel.opens).toEqual([])
+  await footer.mockMouse.click(BAND_CELL.x, BAND_CELL.y, MouseButton.LEFT)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  await footer.mockMouse.click(BAND_CELL.x, BAND_CELL.y, MouseButton.LEFT)
+  expect(harness.panel.closes).toBe(1)
+})
+
+test("work that is not a run opens the panel once, and closing it is not undone by the next poll", async () => {
+  const harness = bandHarness()
+  const footer = await mountFooter(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  expect(await pollUntil(() => harness.focused.length > 0, POLL)).toBe(true)
+  harness.context.ui.panel.close()
+  await pollAfterThrottle(harness)
+  await pollAfterThrottle(harness)
+  await footer.renderOnce()
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+})
+
+test("work seen at rest is forgotten, so the next work opens the panel again", async () => {
+  const harness = bandHarness()
+  await mountFooter(harness)
+  harness.work.mockResolvedValue(NOTHING_RUNNING)
+  await pollAfterThrottle(harness)
+  harness.work.mockResolvedValue(viewOf("a reading"))
+  harness.context.ui.panel.close()
+  await pollAfterThrottle(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
+})
+
+test("another panel that is open is never replaced by work that starts", async () => {
+  const harness = bandHarness()
+  harness.panel.active = { name: "makina-dashboard" }
+  await mountFooter(harness)
+  expect(harness.panel.opens).toEqual([])
+})

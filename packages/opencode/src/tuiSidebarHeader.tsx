@@ -1,107 +1,87 @@
 /**
- * The head of the OpenCode run view's run tab: the panel's name and the live runs' state, the
- * line naming the runs and plans, then the progress bar with its counter and percentage and the
- * tally of every status, drawn from the shared run view (`@makina/core/runTaskView.ts`).
+ * The head of the OpenCode run panel and of each block under it: the panel's name with the view's
+ * state word, and for a block its subject, its rail with the current step lit, its sentence and, once
+ * its plan has tasks, the progress bar with its counter and tokens. Every word is the Now view's own.
  */
 
-import { countOf } from "@makina/core/countText.ts"
-import type { RunStateLabel } from "@makina/core/dashboardTypes.ts"
-import {
-  RUN_TASK_BAR_EMPTY_CELL,
-  RUN_TASK_BAR_FILLED_CELL,
-  RUN_TASK_TALLY_ORDER,
-  runTaskProgressText,
-  runTaskSpinnerFrame,
-  type runTaskTally,
-  runTaskTallyCount,
-} from "@makina/core/runTaskView.ts"
-import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import type { NowBlock, NowView } from "@makina/core/nowViewTypes.ts"
+import { RUN_TASK_BAR_EMPTY_CELL, RUN_TASK_BAR_FILLED_CELL } from "@makina/core/runTaskView.ts"
 import { TextAttributes } from "@opentui/core"
-import { For } from "solid-js"
-import { progressBarWidth } from "./runViewLayout.ts"
-import { progressBar, type SidebarPalette, spanProps, taskStyles } from "./taskStageDraw.ts"
+import { For, Show } from "solid-js"
+import {
+  headerLine,
+  type ProgressDraw,
+  progressDraw,
+  railLines,
+  sentenceLine,
+  subjectLine,
+} from "./nowDrawBlock.ts"
+import type { Drawing } from "./nowDrawText.ts"
+import { progressBar, type SidebarPalette } from "./taskStageDraw.ts"
+import { LineView, Pieces } from "./tuiNowLine.tsx"
 
-/** The header: the panel's name and the run state, then the line naming the runs and plans. */
-function RunHeader(props: {
-  state: RunStateLabel
-  runs: number
-  plans: number
-  frame: number
-  theme: TuiContext["theme"]
-}) {
-  const { theme } = props
+/** What the parts of the head are given. */
+interface HeadProps {
+  readonly drawing: Drawing
+  readonly palette: SidebarPalette
+}
+
+/** The header: the panel's name at left and the view's state word, in its tone, at right. */
+function NowHeader(props: HeadProps & { view: NowView }) {
+  return <LineView line={headerLine(props.view, props.drawing)} palette={props.palette} />
+}
+
+/** The progress bar filling the width its counter leaves, with the counter and tokens at its right. */
+function ProgressRow(props: HeadProps & { progress: ProgressDraw }) {
+  const segments = () => progressBar(props.progress.tally, props.progress.barWidth, props.palette)
   return (
-    <box flexDirection="column">
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          ⬢ Makina
-        </text>
-        <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          {`${runTaskSpinnerFrame(props.frame)} ${props.state}`}
-        </text>
+    <box flexDirection="row" justifyContent="space-between" columnGap={1}>
+      <box flexDirection="row">
+        <For each={segments()}>
+          {(segment) => {
+            let cell = RUN_TASK_BAR_FILLED_CELL
+            let attributes: number = TextAttributes.NONE
+            if (segment.empty) {
+              cell = RUN_TASK_BAR_EMPTY_CELL
+              attributes = TextAttributes.DIM
+            }
+            return (
+              <text fg={segment.color} attributes={attributes} wrapMode="none">
+                {cell.repeat(segment.cells)}
+              </text>
+            )
+          }}
+        </For>
       </box>
-      <text fg={theme.text.muted}>
-        {`${countOf(props.runs, "run")} live; ${countOf(props.plans, "plan")}.`}
+      <text wrapMode="none" flexShrink={0}>
+        <Pieces pieces={props.progress.right} palette={props.palette} />
       </text>
     </box>
   )
 }
 
-/** The progress bar with its counter and percentage, then the tally of every status. */
-function ProgressRows(props: {
-  tally: ReturnType<typeof runTaskTally>
-  width: number
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const { palette, theme } = props
-  const styles = taskStyles(palette)
-  const progress = () => runTaskProgressText(props.tally)
-  const barWidth = () =>
-    progressBarWidth(props.width, ` ${progress().counter} ${progress().percent}`)
-  const segments = () =>
-    progressBar(props.tally, barWidth(), palette).map((segment) => {
-      const cell = segment.empty ? RUN_TASK_BAR_EMPTY_CELL : RUN_TASK_BAR_FILLED_CELL
-      return (
-        <text
-          fg={segment.color}
-          attributes={segment.empty ? TextAttributes.DIM : TextAttributes.NONE}
-        >
-          {cell.repeat(segment.cells)}
-        </text>
-      )
-    })
-  const tallyRows = () =>
-    RUN_TASK_TALLY_ORDER.filter((status) => runTaskTallyCount(props.tally, status) > 0).map(
-      (status) => ({
-        color: styles[status].color,
-        icon: styles[status].icon,
-        label: styles[status].label,
-        count: runTaskTallyCount(props.tally, status),
-      }),
-    )
+/** A block's head: its subject, its rail, its sentence and its progress bar. */
+function BlockHead(props: HeadProps & { block: NowBlock }) {
   return (
     <box flexDirection="column" marginTop={1}>
-      <box flexDirection="row">
-        {segments()}
-        <text
-          fg={theme.text.base}
-          attributes={TextAttributes.BOLD}
-        >{` ${progress().counter}`}</text>
-        <text fg={theme.text.muted}>{` ${progress().percent}`}</text>
-      </box>
-      <box flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <For each={tallyRows()}>
-          {(row) => (
-            <text fg={row.color}>
-              {`${row.icon} ${row.count} `}
-              <span {...spanProps(theme.text.muted)}>{row.label}</span>
-            </text>
-          )}
+      <LineView line={subjectLine(props.block, props.drawing)} palette={props.palette} />
+      <box flexDirection="column" marginTop={1}>
+        <For each={railLines(props.block.rail, props.drawing)}>
+          {(line) => <LineView line={line} palette={props.palette} />}
         </For>
       </box>
+      <LineView line={sentenceLine(props.block, props.drawing)} palette={props.palette} />
+      <Show when={props.block.progress}>
+        {(progress) => (
+          <ProgressRow
+            drawing={props.drawing}
+            palette={props.palette}
+            progress={progressDraw(progress(), props.drawing)}
+          />
+        )}
+      </Show>
     </box>
   )
 }
 
-export { ProgressRows, RunHeader }
+export { BlockHead, NowHeader }

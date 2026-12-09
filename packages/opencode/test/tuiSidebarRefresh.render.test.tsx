@@ -1,40 +1,38 @@
 /**
  * The run panel's polls, rendered through the real OpenTUI runtime: what it says before its first
- * poll settles, that "live" follows the runs' execution state, that an older load never replaces a
- * newer one, and that a failed read is visible while a run is drawn without freezing other plans.
+ * poll settles, that an older load never replaces a newer one, that a poll never starts while one is in
+ * flight, and that a failed read is visible while the view is drawn without freezing the rest of it.
  */
 
-import { afterEach, expect, mock, spyOn, test } from "bun:test"
-import { mkdir, symlink, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
-import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
-import { factoryActivityPath } from "@makina/core/progress.ts"
-import { recordedStage, type StageRecord, stageRecordPath } from "@makina/core/stageRecord.ts"
-import { useDashboardFixtures, withDashboardState } from "@makina/core/test/dashboardFixtures.ts"
-import { scratchDirectories } from "@makina/core/test/execution.ts"
+import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
+import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
+import { TRACKER_LOOK_FRESH_MS } from "../src/tuiSidebarLive.ts"
+import { NARROW, SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
 import {
   captureSidebarPoll,
+  serveNowInputs,
   sidebarClaim,
   sidebarContext,
   waitForFrame,
 } from "./tuiSidebarFixture.ts"
 
-const scratch = scratchDirectories("makina-sidebar-refresh-")
-
-const WIDTH = 60
-
 const HEIGHT = 40
 
-const PLAN = "0001-add-widget"
+/** How many times the long failure repeats a path, so it is wider than the narrow panel. */
+const REPEATS = 8
 
-const REST_MESSAGE = "No Makina run is live."
+const REST_MESSAGE = "Nothing is running."
 
-/** The dashboard module whose plan load each test serves. */
+const MINUTE_MS = 60_000
+
+/** The modules whose reads each test serves. */
 const dashboardModule = await import("@makina/core/dashboard.ts")
+const taskLogModule = await import("@makina/core/taskLogFile.ts")
 
 /** The loads of the stale-load test: the first two overlap, the third starts after both ended. */
 const OVERLAPPING_LOADS = 2
@@ -49,25 +47,126 @@ let setup: TestRendererSetup | undefined
 afterEach(async () => {
   await setup?.dispose().catch(() => undefined)
   setup = undefined
+  setSystemTime()
   mock.restore()
 })
 
-/** Render the run panel of `root`'s session. */
-async function renderPanel(root: string): Promise<TestRendererSetup> {
-  const claim = sidebarClaim(sidebarContext(root))
+/** Renders the run panel of a session whose checkout is `repo`, `width` columns wide. */
+async function renderPanel(width = WIDE): Promise<TestRendererSetup> {
+  setSystemTime(new Date(NOW))
+  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  const claim = sidebarClaim(sidebarContext("repo"))
   setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
-    width: WIDTH,
+    width,
     height: HEIGHT,
   })
   return setup
 }
 
-/** `plans` with every task retitled `title`. */
-function retitled(plans: DashboardPlan[], title: string): DashboardPlan[] {
-  return plans.map((plan) => ({
-    ...plan,
-    tasks: plan.tasks.map((task) => ({ ...task, title })),
-  }))
+/** The inputs of an implementing run with three tasks at work. */
+function scenarioInputs(): NowViewInputs {
+  const found = SCENARIOS.find((candidate) => candidate.name === "an implementing run")
+  if (found === undefined) {
+    throw new Error("No implementing scenario")
+  }
+  return found.make()
+}
+
+/** The inputs of a checkout whose watch is on, as `title` says it waits for work. */
+function watching(title: string): NowViewInputs {
+  return inputs({
+    watch: { kind: "on", since: NOW, now: title },
+    settings: { delivers: false, selection: "the approved plans" },
+  })
+}
+
+test("before its first poll settles the run panel says it is loading, never that nothing runs", async () => {
+  captureSidebarPoll()
+  const first = Promise.withResolvers<NowViewInputs>()
+  const load = serveNowInputs().mockReturnValueOnce(first.promise)
+  const panel = await renderPanel()
+  expect(await pollUntil(() => load.mock.calls.length > 0, LOAD_WAIT)).toBe(true)
+  const loading = await waitForFrame(panel, "Loading Makina runs…")
+  expect(loading).not.toContain(REST_MESSAGE)
+  first.resolve(watching("waiting for work"))
+  await waitForFrame(panel, [REST_MESSAGE, "waiting for work"])
+})
+
+test("the panel takes a look at the tracker minutes old, since it stays open and polls every two seconds", async () => {
+  captureSidebarPoll()
+  const load = serveNowInputs().mockResolvedValue(watching("waiting for work"))
+  const panel = await renderPanel()
+  await waitForFrame(panel, REST_MESSAGE)
+  expect(load.mock.calls[0]).toEqual(["repo", { now: NOW, workFreshMs: TRACKER_LOOK_FRESH_MS }])
+  expect(TRACKER_LOOK_FRESH_MS).toBeGreaterThanOrEqual(MINUTE_MS)
+})
+
+test("a poll that fails before any view is drawn is named, and the next poll draws the view", async () => {
+  const poll = captureSidebarPoll()
+  serveNowInputs()
+    .mockRejectedValueOnce(new Error("the state home is unreadable"))
+    .mockResolvedValue(watching("waiting for work"))
+  const panel = await renderPanel()
+  const failed = await waitForFrame(panel, "makina: the state home is unreadable")
+  expect(failed).not.toContain("Loading Makina runs")
+  expect(failed).not.toContain(REST_MESSAGE)
+  poll.run()
+  await waitForFrame(panel, [REST_MESSAGE, "waiting for work"])
+})
+
+test("a poll that fails under a drawn view keeps the view and names the failure under its header", async () => {
+  const poll = captureSidebarPoll()
+  serveNowInputs()
+    .mockResolvedValueOnce(watching("waiting for work"))
+    .mockRejectedValueOnce(new Error("disk went away"))
+  const panel = await renderPanel()
+  await waitForFrame(panel, [REST_MESSAGE, "waiting for work"])
+  poll.run()
+  const frame = await waitForFrame(panel, "makina: refresh failed: disk went away")
+  expect(frame).toContain("waiting for work")
+})
+
+test("a part of the view that could not be read is a line under the header and the rest stands", async () => {
+  captureSidebarPoll()
+  serveNowInputs().mockResolvedValue({
+    ...watching("waiting for work"),
+    failures: ["the stage record cannot be read: bad record"],
+  })
+  const frame = await waitForFrame(await renderPanel(), [
+    "makina: the stage record cannot be read: bad record",
+    REST_MESSAGE,
+  ])
+  expect(frame).toContain("waiting for work")
+})
+
+test("a failure longer than the panel is one line that keeps its subject and the end of its cause", async () => {
+  captureSidebarPoll()
+  serveNowInputs().mockResolvedValue({
+    ...watching("waiting for work"),
+    failures: [`0001-a: ENOENT ${"/very/long/path".repeat(REPEATS)}/stages.json: missing`],
+  })
+  const frame = await waitForFrame(await renderPanel(NARROW), ["makina: 0001-a: "])
+  const line = frame.split("\n").find((candidate) => candidate.includes("makina: 0001-a: "))
+  expect(line?.trimEnd().length).toBeLessThanOrEqual(NARROW)
+  expect(line).toContain("…")
+  expect(line?.trimEnd().endsWith("ng")).toBe(true)
+})
+
+/** The implementing run with its third task retitled `title`. */
+function retitled(title: string): NowViewInputs {
+  const base = scenarioInputs()
+  return {
+    ...base,
+    plans: base.plans.map((plan) => ({
+      ...plan,
+      tasks: plan.tasks.map((task) => {
+        if (task.id === "t3") {
+          return { ...task, title }
+        }
+        return task
+      }),
+    })),
+  }
 }
 
 /** The row and column of the first frame line containing `needle`. */
@@ -80,156 +179,41 @@ function locate(frame: string, needle: string): { x: number; y: number } {
   return { x: (lines[y] ?? "").indexOf(needle), y }
 }
 
-test("before its first poll settles the run panel says it is loading, never that no run is live", async () => {
-  await withDashboardState(scratch, "sidebar-first-poll", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const plans = await dashboardModule.loadDashboardPlans(root)
-    const first = Promise.withResolvers<DashboardPlan[]>()
-    captureSidebarPoll()
-    const load = spyOn(dashboardModule, "loadDashboardPlans").mockReturnValueOnce(first.promise)
-    const panel = await renderPanel(root)
-    expect(await pollUntil(() => load.mock.calls.length > 0, LOAD_WAIT)).toBe(true)
-    const loading = await waitForFrame(panel, "Loading Makina runs…")
-    expect(loading).not.toContain(REST_MESSAGE)
-    first.resolve(plans)
-    await waitForFrame(panel, "Build widget")
-  })
-})
-
-test("a live run without task rows is named live, with its phase, not as no run", async () => {
-  await withDashboardState(scratch, "sidebar-no-rows", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const plans = await dashboardModule.loadDashboardPlans(root)
-    spyOn(dashboardModule, "loadDashboardPlans").mockImplementation(() =>
-      Promise.resolve(plans.map((plan) => ({ ...plan, tasks: [] }))),
-    )
-    const frame = await waitForFrame(await renderPanel(root), ["Makina", "1 run live"])
-    expect(frame).toContain("running")
-    expect(frame).not.toContain(REST_MESSAGE)
-  })
-})
-
 test("an older load that finishes last never replaces a newer snapshot", async () => {
-  await withDashboardState(scratch, "sidebar-stale-load", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const plans = await dashboardModule.loadDashboardPlans(root)
-    const poll = captureSidebarPoll()
-    const panel = await renderPanel(root)
-    const overview = await waitForFrame(panel, ["RUNNING", "Build widget"])
-    const stale = Promise.withResolvers<DashboardPlan[]>()
-    const fresh = Promise.withResolvers<DashboardPlan[]>()
-    const held = Promise.withResolvers<DashboardPlan[]>()
-    const load = spyOn(dashboardModule, "loadDashboardPlans")
-      .mockReturnValueOnce(stale.promise)
-      .mockReturnValueOnce(fresh.promise)
-      .mockReturnValueOnce(held.promise)
-    // The poll starts the older load; a press on the task starts the newer one.
-    poll.run()
-    expect(await pollUntil(() => load.mock.calls.length === 1, LOAD_WAIT)).toBe(true)
-    const card = locate(overview, "Build widget")
-    await panel.mockMouse.click(card.x, card.y)
-    const detail = await waitForFrame(panel, "×")
-    expect(await pollUntil(() => load.mock.calls.length === OVERLAPPING_LOADS, LOAD_WAIT)).toBe(
-      true,
-    )
-    const close = locate(detail, "×")
-    await panel.mockMouse.click(close.x, close.y)
-    fresh.resolve(retitled(plans, "Fresh widget"))
-    await waitForFrame(panel, "Fresh widget")
-    stale.resolve(plans.map((plan) => ({ ...plan, execution: "not started", tasks: [] })))
-    // A poll starts a load only once no other is in flight, so a third load shows the older one ended.
-    const ended = await pollUntil(() => {
-      if (load.mock.calls.length >= LATER_LOAD) {
-        return true
-      }
-      poll.run()
-      return false
-    }, LOAD_WAIT)
-    expect(ended).toBe(true)
-    await panel.renderOnce()
-    const frame = panel.captureCharFrame()
-    expect(frame).toContain("Fresh widget")
-    expect(frame).not.toContain(REST_MESSAGE)
-    held.resolve(plans)
-  })
+  const poll = captureSidebarPoll()
+  const stale = Promise.withResolvers<NowViewInputs>()
+  const fresh = Promise.withResolvers<NowViewInputs>()
+  spyOn(taskLogModule, "readTaskLog").mockResolvedValue([])
+  const load = serveNowInputs()
+    .mockResolvedValueOnce(retitled("First title"))
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise)
+  const panel = await renderPanel()
+  const first = await waitForFrame(panel, "First title")
+  poll.run()
+  expect(await pollUntil(() => load.mock.calls.length >= OVERLAPPING_LOADS, LOAD_WAIT)).toBe(true)
+  // A press loads again at once, so its load overlaps the poll's and is the newer of the two.
+  const card = locate(first, "First title")
+  await panel.mockMouse.click(card.x, card.y)
+  expect(await pollUntil(() => load.mock.calls.length >= LATER_LOAD, LOAD_WAIT)).toBe(true)
+  fresh.resolve(retitled("Newer title"))
+  await waitForFrame(panel, "Newer title")
+  stale.resolve(retitled("Older title"))
+  await Bun.sleep(LOAD_WAIT.intervalMs * LATER_LOAD)
+  const frame = await waitForFrame(panel, "Newer title")
+  expect(frame).not.toContain("Older title")
 })
 
-test("a failed poll is named under the drawn run, whose rows stay", async () => {
-  await withDashboardState(scratch, "sidebar-failed-poll", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const poll = captureSidebarPoll()
-    const panel = await renderPanel(root)
-    await waitForFrame(panel, ["RUNNING", "Build widget"])
-    spyOn(dashboardModule, "loadDashboardPlans").mockRejectedValue(new Error("plans unreadable"))
-    poll.run()
-    const frame = await waitForFrame(panel, "makina: refresh failed: plans unreadable")
-    expect(frame).toContain("Build widget")
-    expect(frame).toContain("RUNNING")
-  })
-})
-
-test("one plan's unreadable stage record is named for that plan and leaves the other plans' records", async () => {
-  await withDashboardState(scratch, "sidebar-bad-record", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const other = "0002-other-widget"
-    const plans = await dashboardModule.loadDashboardPlans(root)
-    spyOn(dashboardModule, "loadDashboardPlans").mockImplementation(() =>
-      Promise.resolve([
-        ...plans,
-        ...retitled(plans, "Other widget").map((plan) => ({ ...plan, slug: other })),
-      ]),
-    )
-    const otherRecord = recordedStage({ cards: {}, recent: [] } satisfies StageRecord, {
-      root,
-      plan: other,
-      task: "widget",
-      stage: "develop",
-      note: "other round",
-      at: 1000,
-    })
-    await mkdir(dirname(stageRecordPath(root, other)), { recursive: true })
-    await writeFile(stageRecordPath(root, other), JSON.stringify(otherRecord))
-    const unreadable = stageRecordPath(root, PLAN)
-    await mkdir(dirname(unreadable), { recursive: true })
-    await writeFile(`${unreadable}.target`, JSON.stringify({ cards: {}, recent: [] }))
-    await symlink(`${unreadable}.target`, unreadable)
-    const frame = await waitForFrame(await renderPanel(root), ["other round", `makina: ${PLAN}:`])
-    expect(frame).toContain("Build widget")
-    expect(frame).toContain("Other widget")
-  })
-})
-
-test("one plan's unreadable activity snapshot is named for that plan and leaves the other plans", async () => {
-  await withDashboardState(scratch, "sidebar-bad-activity", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    const other = "0002-other-widget"
-    const plans = await dashboardModule.loadDashboardPlans(root)
-    spyOn(dashboardModule, "loadDashboardPlans").mockImplementation(() =>
-      Promise.resolve([
-        ...plans,
-        ...retitled(plans, "Other widget").map((plan) => ({ ...plan, slug: other })),
-      ]),
-    )
-    await mkdir(factoryActivityPath(root, PLAN), { recursive: true })
-    const frame = await waitForFrame(await renderPanel(root), [
-      "Other widget",
-      `makina: ${PLAN}: `,
-      "is not a regular file",
-    ])
-    expect(frame).toContain("Build widget")
-    expect(frame).not.toContain("refresh failed")
-  })
-})
-
-test("a read failure longer than the panel is one line that keeps its plan and its cause", async () => {
-  await withDashboardState(scratch, "sidebar-long-failure", async ({ root, stateBase }) => {
-    await useDashboardFixtures(root, stateBase)
-    await mkdir(factoryActivityPath(root, PLAN), { recursive: true })
-    const cause = "is not a regular file"
-    const frame = await waitForFrame(await renderPanel(root), ["Build widget", cause])
-    const line = frame.split("\n")[locate(frame, cause).y] ?? ""
-    expect(line).toContain(`makina: ${PLAN}: `)
-    expect(line).toContain("…")
-    expect(frame).not.toContain(root)
-  })
+test("a poll never starts while one is in flight", async () => {
+  const poll = captureSidebarPoll()
+  const slow = Promise.withResolvers<NowViewInputs>()
+  const load = serveNowInputs().mockReturnValueOnce(slow.promise)
+  const panel = await renderPanel()
+  expect(await pollUntil(() => load.mock.calls.length === 1, LOAD_WAIT)).toBe(true)
+  poll.run()
+  poll.run()
+  await Bun.sleep(LOAD_WAIT.intervalMs * OVERLAPPING_LOADS)
+  expect(load.mock.calls.length).toBe(1)
+  slow.resolve(watching("waiting for work"))
+  await waitForFrame(panel, "waiting for work")
 })

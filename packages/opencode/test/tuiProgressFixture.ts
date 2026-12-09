@@ -1,11 +1,15 @@
 import { spyOn } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { FactoryProgressSnapshot } from "@makina/core/factoryProgress.ts"
+import { nowView } from "@makina/core/nowView.ts"
+import type { NowView } from "@makina/core/nowViewTypes.ts"
+import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
 
 const progressModule = await import("@makina/core/factoryProgress.ts")
 const dashboardModule = await import("@makina/core/dashboard.ts")
+const nowLoadModule = await import("@makina/core/nowViewLoad.ts")
 
 interface ActivePanel {
   name: string
@@ -101,6 +105,9 @@ export function deferredProgress() {
   return { promise, resolve, reject }
 }
 
+/** The Now view of a checkout with nothing in it, which the footer's look at the work finds by default. */
+export const NOTHING_RUNNING: NowView = nowView(inputs(), NOW)
+
 export function footerHarness(sessionRoot = () => "session-root") {
   let tick: () => void = () => undefined
   const originalSetInterval = globalThis.setInterval
@@ -118,6 +125,7 @@ export function footerHarness(sessionRoot = () => "session-root") {
   spyOn(globalThis, "setInterval").mockImplementation(capturedSetInterval)
   const cleared = spyOn(globalThis, "clearInterval")
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
+  const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(NOTHING_RUNNING)
   const resolveRoot = spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) =>
     Promise.resolve(directory),
   )
@@ -141,5 +149,5 @@ export function footerHarness(sessionRoot = () => "session-root") {
       },
     },
   } as unknown as TuiContext
-  return { context, load, resolveRoot, tick: () => tick(), cleared, panel, focused }
+  return { context, load, work, resolveRoot, tick: () => tick(), cleared, panel, focused }
 }

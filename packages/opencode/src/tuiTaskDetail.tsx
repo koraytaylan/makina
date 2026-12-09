@@ -1,12 +1,11 @@
 /**
  * The task detail tab of the OpenCode run panel and the tab strip above it: a press on a task
- * opens its detail beside the run tab, the detail shows the task's header and its full log
+ * opens its detail beside the Now tab, the detail shows the task's header and its full log
  * (every line its stage events reported, oldest first), and a detail tab closes with its own ×.
  */
 
 import { truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
 import { formatDuration } from "@makina/core/progress.ts"
-import { runTaskSpinnerFrame } from "@makina/core/runTaskView.ts"
 import { TASK_LOG_GLYPHS, type TaskLogLine } from "@makina/core/taskLog.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -24,8 +23,8 @@ import {
 import { leftClickProps } from "./tuiPress.ts"
 import { OVERVIEW_TAB, type TaskDetailEntry, type TaskLogRead } from "./tuiSidebarLive.ts"
 
-/** The label of the run tab. */
-const OVERVIEW_LABEL = "Run"
+/** The label of the first tab, which is the Now view itself. */
+const OVERVIEW_LABEL = "Now"
 
 /** The most characters a tab's label keeps, so a long task id cannot push its close button off the strip. */
 const TAB_LABEL_CHARACTERS = 18
@@ -54,7 +53,7 @@ interface RunTab {
 /** The props every part of the detail tab draws with. */
 interface DetailDrawing {
   readonly width: number
-  readonly frame: number
+  readonly spinner: string
   readonly palette: SidebarPalette
   readonly theme: TuiContext["theme"]
 }
@@ -73,36 +72,39 @@ function totalsOf(entry: TaskDetailEntry): string {
 
 /** The header of a detail tab: the task's id and title, its plan, stage and status, its note, its totals and its cause. */
 function DetailHeader(props: DetailDrawing & { entry: TaskDetailEntry }) {
-  const { entry, theme } = props
-  const status = () => taskStyles(props.palette)[entry.status]
-  const stage = () => entry.task.stage ?? ""
-  const totals = () => totalsOf(entry)
+  const { theme } = props
+  const status = () => taskStyles(props.palette)[props.entry.status]
+  const stage = () => props.entry.task.stage ?? ""
+  const totals = () => totalsOf(props.entry)
+  const title = () =>
+    truncateLabel(
+      props.entry.task.title,
+      props.width - CARD_CHROME - props.entry.task.id.length - 2,
+    )
   return (
     <box flexDirection="column">
       <text wrapMode="none" truncate={true}>
-        <span {...spanProps(status().color)}>{`${runTaskSpinnerFrame(props.frame)} `}</span>
-        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{entry.task.id}</span>
-        <span {...spanProps(theme.text.base)}>
-          {` ${truncateLabel(entry.task.title, props.width - CARD_CHROME - entry.task.id.length - 2)}`}
-        </span>
+        <span {...spanProps(status().color)}>{`${props.spinner} `}</span>
+        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{props.entry.task.id}</span>
+        <span {...spanProps(theme.text.base)}>{` ${title()}`}</span>
       </text>
       <text wrapMode="none" truncate={true}>
         <span {...spanProps(stageColor(stage(), props.palette), TextAttributes.BOLD)}>
           {stage()}
         </span>
-        <span {...spanProps(theme.text.muted)}>{` · ${entry.plan} · ${status().label}`}</span>
+        <span {...spanProps(theme.text.muted)}>{` · ${props.entry.plan} · ${status().label}`}</span>
       </text>
-      <Show when={entry.detail !== ""}>
+      <Show when={props.entry.detail !== ""}>
         <text fg={theme.text.muted} wrapMode="word">
-          {entry.detail}
+          {props.entry.detail}
         </text>
       </Show>
       <Show when={totals() !== ""}>
         <text fg={theme.text.muted}>{totals()}</text>
       </Show>
-      <Show when={entry.cause !== undefined}>
+      <Show when={props.entry.cause !== undefined}>
         <text fg={theme.text.muted} attributes={TextAttributes.DIM} wrapMode="word">
-          {entry.cause}
+          {props.entry.cause}
         </text>
       </Show>
     </box>
@@ -194,7 +196,7 @@ function TaskDetailView(
           <DetailHeader
             entry={entry()}
             width={props.width}
-            frame={props.frame}
+            spinner={props.spinner}
             palette={props.palette}
             theme={props.theme}
           />
@@ -228,7 +230,7 @@ function tabAttributes(active: boolean): number {
   return TextAttributes.NONE
 }
 
-/** The tab strip: the run tab, then one tab per open detail, each with its own close button. */
+/** The tab strip: the Now tab, then one tab per open detail, each with its own close button. */
 function RunTabStrip(props: {
   tabs: readonly RunTab[]
   active: string

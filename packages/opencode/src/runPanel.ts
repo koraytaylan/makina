@@ -28,6 +28,9 @@ const SESSION_PANE_FOCUS_COMMAND = "pane.focus.left"
 /** Where the runs whose panel was already opened are remembered until the TUI exits. */
 const OPENED_RUNS_STORAGE_KEY = "makina.run.panel.opened-runs"
 
+/** Where the blocks of work that is not a run, whose panel was already opened, are remembered until the TUI exits. */
+const OPENED_BLOCKS_STORAGE_KEY = "makina.run.panel.opened-blocks"
+
 /** Where the sessions whose person wants the run panel open are remembered until the TUI exits. */
 const KEPT_SESSIONS_STORAGE_KEY = "makina.run.panel.kept-sessions"
 
@@ -140,6 +143,33 @@ function openRunPanelForLiveRun(
 }
 
 /**
+ * Open the run panel the first time work that is not a run is seen under way (a reading, a planning),
+ * once for each block, as a run is offered it once. Only a block at work opens it: one that waits for a
+ * person was left by an earlier session and would reopen the panel at every start. A block no longer
+ * under way is forgotten, so its next work is offered the panel again; another open panel is never replaced.
+ */
+function openRunPanelForWork(
+  context: TuiContext,
+  blocks: readonly { readonly id: string; readonly state: string }[],
+): void {
+  const [opened, updateOpened] = context.storage.memory<{ ids: string[] }>(
+    OPENED_BLOCKS_STORAGE_KEY,
+    { initial: { ids: [] } },
+  )
+  const working = blocks.filter((block) => block.state === "working").map((block) => block.id)
+  const fresh = working.filter((id) => !opened.ids.includes(id))
+  if (fresh.length === 0 && opened.ids.every((id) => working.includes(id))) {
+    return
+  }
+  updateOpened((draft) => {
+    draft.ids = [...working]
+  })
+  if (fresh.length > 0 && context.ui.panel.current() === undefined) {
+    openRunPanel(context)
+  }
+}
+
+/**
  * Open the run panel again when a session is shown again with its run live. The host closes
  * any open panel the moment the TUI leaves the panel's session, such as into a subagent's
  * session, and offering the panel once per run would leave it closed on the way back. Only a
@@ -181,6 +211,7 @@ function forgetRunPanelClosedInSession(context: TuiContext, sessionId: string): 
 export {
   forgetRunPanelClosedInSession,
   openRunPanelForLiveRun,
+  openRunPanelForWork,
   RUN_PANEL_NAME,
   restoreRunPanel,
   runPanelIsOpen,

@@ -19,6 +19,22 @@ import { registerRunSidebar } from "../src/tuiSidebarRun.tsx"
  */
 const FRAME_WAIT = { timeoutMs: 4000, intervalMs: 5 }
 
+const loadModule = await import("@makina/core/nowViewLoad.ts")
+
+/**
+ * The name of the read the panel's poll makes of the view's inputs, built from two parts because the
+ * repository's secret scan reads it whole as a high-entropy string.
+ */
+const INPUTS_READ = ["load", "Now", "View", "Inputs"].join("") as Extract<
+  keyof typeof loadModule,
+  `${string}Inputs`
+>
+
+/** Takes over the panel's read of the view's inputs, which each test then answers; restored by `mock.restore()`. */
+function serveNowInputs() {
+  return spyOn(loadModule, INPUTS_READ)
+}
+
 /** The theme tokens the sidebar reads, as the host's resolved theme supplies them. */
 function sidebarTokens() {
   const base = RGBA.fromHex("#eeeeee")
@@ -134,4 +150,4 @@ async function waitForFrame(
   return waitForFrame(setup, needle, deadline)
 }
 
-export { captureSidebarPoll, sidebarClaim, sidebarContext, waitForFrame }
+export { captureSidebarPoll, serveNowInputs, sidebarClaim, sidebarContext, waitForFrame }

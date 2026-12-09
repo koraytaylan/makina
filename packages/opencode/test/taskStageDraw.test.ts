@@ -1,10 +1,8 @@
-/** The sidebar's plain-drawing arithmetic: status marks, stage tracks, tallies and the bar. */
+/** The sidebar's plain-drawing arithmetic: status marks, stage colors, tallies and the bar. */
 import { expect, test } from "bun:test"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
-  RUN_TASK_TRACK_PENDING_CELL,
-  RUN_TASK_TRACK_REACHED_CELL,
   runTaskFilledCells,
   runTaskProgressText,
   runTaskTally,
@@ -14,7 +12,7 @@ import {
   type SidebarPalette,
   sidebarTaskStatus,
   stageColor,
-  stageTrack,
+  stageHue,
   taskStyles,
 } from "../src/taskStageDraw.ts"
 
@@ -48,33 +46,11 @@ test("each status gets the pane's mark and its theme color", () => {
   expect(styles.stopped).toMatchObject({ icon: "⏸", color: "warning", label: "stopped" })
 })
 
-test("a stage's track fills the stages behind it, colors its own and leaves the rest faint", () => {
-  const track = stageTrack("review", PALETTE)
-  expect(track.map((cell) => cell.text)).toEqual([
-    RUN_TASK_TRACK_REACHED_CELL,
-    RUN_TASK_TRACK_REACHED_CELL,
-    RUN_TASK_TRACK_REACHED_CELL,
-    RUN_TASK_TRACK_REACHED_CELL,
-    RUN_TASK_TRACK_PENDING_CELL,
-    RUN_TASK_TRACK_PENDING_CELL,
-  ])
-  expect(track[2].color).toBe("success")
-  expect(track[3].color).toBe("info")
-  expect(track[4]).toMatchObject({ color: "muted", dim: true })
-  // A stage that shares a cell, such as an architect takeover, moves to the develop cell.
-  expect(stageTrack("architect", PALETTE)[1]).toMatchObject({
-    text: RUN_TASK_TRACK_REACHED_CELL,
-    color: "info",
-    dim: false,
-  })
-  // A queued task's stage is on no cell: every cell stays faint.
-  expect(stageTrack("queued", PALETTE).every((cell) => cell.dim)).toBe(true)
-  expect(stageTrack(undefined, PALETTE).every((cell) => cell.dim)).toBe(true)
-})
-
-test("a stage the sidebar does not know draws in the plain text color", () => {
+test("a stage the sidebar does not know draws in the plain text color and names no hue", () => {
   expect(stageColor("mystery", PALETTE)).toBe("text")
+  expect(stageHue("mystery")).toBeUndefined()
   expect(stageColor("develop", PALETTE)).toBe("accent")
+  expect(stageHue("review")).toBe("info")
 })
 
 /** The bar width the tests draw, and the tallies they fill it with. */

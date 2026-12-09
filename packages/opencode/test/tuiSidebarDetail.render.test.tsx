@@ -1,6 +1,6 @@
 /**
  * The run panel's task detail tabs, rendered through the real OpenTUI runtime: a press on a task
- * opens its detail beside the run tab with its full log, and the detail tab closes with its ×.
+ * opens its detail beside the Now tab with its full log, and the detail tab closes with its ×.
  */
 
 import { afterEach, expect, mock, test } from "bun:test"
@@ -88,8 +88,8 @@ test("a press on a task opens its detail tab with the full log, and × closes it
       width: WIDTH,
       height: HEIGHT,
     })
-    const overview = await waitForFrame(setup, ["RUNNING", "Build widget", "round 8"])
-    // The card keeps only the newest lines: the first round is not on the run tab.
+    const overview = await waitForFrame(setup, ["WORKING", "Build widget", "round 8"])
+    // The card keeps only the newest lines: the first round is not on the Now tab.
     expect(overview).not.toContain("round 1")
 
     const card = locate(overview, "Build widget")
@@ -100,11 +100,11 @@ test("a press on a task opens its detail tab with the full log, and × closes it
     expect(detail).toContain(`LOG ${EVENT_COUNT}`)
     expect(detail).toContain("› develop · round 1")
     expect(detail).toContain("› develop · round 8")
-    expect(detail).not.toContain("RUNNING")
+    expect(detail).not.toContain("WORKING")
 
     const close = locate(detail, "×")
     await setup?.mockMouse.click(close.x, close.y)
-    const back = await waitForFrame(setup, ["RUNNING", "Build widget"])
+    const back = await waitForFrame(setup, ["WORKING", "Build widget"])
     expect(back).not.toContain("LOG")
     expect(back).not.toContain("×")
   })

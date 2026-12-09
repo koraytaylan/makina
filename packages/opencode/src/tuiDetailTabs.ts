@@ -13,18 +13,18 @@ interface DetailTabs {
   readonly refs: () => readonly TaskDetailRef[]
   /** The tabs the strip draws: each detail's key and the task's id as its label. */
   readonly tabs: () => readonly { readonly key: string; readonly label: string }[]
-  /** The active tab's key: the run tab's {@link OVERVIEW_TAB}, or a detail's key. */
+  /** The active tab's key: the Now tab's {@link OVERVIEW_TAB}, or a detail's key. */
   readonly active: () => string
   readonly setActive: (key: string) => void
   /** The open detail the active tab shows, if the active tab is a detail. */
   readonly activeRef: () => TaskDetailRef | undefined
   /** Opens a task's detail tab, or focuses it when it is open already. */
   readonly open: (ref: TaskDetailRef) => void
-  /** Closes a detail tab; closing the active one focuses the run tab. */
+  /** Closes a detail tab; closing the active one focuses the Now tab. */
   readonly close: (key: string) => void
 }
 
-/** The detail tabs of a run panel, empty and focused on the run tab. */
+/** The detail tabs of a run panel, empty and focused on the Now tab. */
 function useDetailTabs(): DetailTabs {
   const [refs, setRefs] = createSignal<readonly TaskDetailRef[]>([])
   const [active, setActive] = createSignal(OVERVIEW_TAB)

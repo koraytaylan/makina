@@ -1,35 +1,53 @@
 /**
- * What the OpenCode run view reads while it is open: the plans of the session's checkout,
- * each live run's host phase and stage record, polled on a timer.
+ * What the OpenCode run view reads while it is open: the Now view of the session's checkout and the
+ * records it was built from, polled on a timer. The TUI runs in another process than the runs, so
+ * everything comes from disk: the plans, each live run's stage record and activity, the tracker's
+ * records and the work cards (`loadNowViewInputs`), and the full log of each open detail tab.
  */
 
-import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
-import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
-import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { checkoutRoot } from "@makina/core/dashboard.ts"
+import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
-import { type FactoryActivity, readFactoryActivity } from "@makina/core/progress.ts"
-import { type RunPhase, runPhase } from "@makina/core/runPhase.ts"
-import { readStageRecord, type StageRecord } from "@makina/core/stageRecord.ts"
+import { nowView } from "@makina/core/nowView.ts"
+import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
+import type { NowView } from "@makina/core/nowViewTypes.ts"
+import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
 import type { TaskLogLine } from "@makina/core/taskLog.ts"
 import { readTaskLog } from "@makina/core/taskLogFile.ts"
+import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal, onCleanup, onMount } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
-import { repairDetail, stageDetail } from "./runStageNotes.ts"
-import { type LiveTask, sidebarTaskStatus } from "./taskStageDraw.ts"
+import { stageDetail } from "./runStageNotes.ts"
+import { sidebarTaskStatus } from "./taskStageDraw.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 /** How often the sidebar polls the checkout's plans while it is open. */
 const SIDEBAR_REFRESH_INTERVAL_MS = 2000
 
-/** One task a detail tab draws: its live entry without the log, which the detail reads from its file. */
-type TaskDetailEntry = Omit<LiveTask, "log">
+/**
+ * How old a look at the tracker the panel still takes. The panel opens by itself and stays open for as
+ * long as a session does, and it draws of the tracker only the few open items nobody took yet, so it asks
+ * far less often than it polls the disk; where makina has each item is read fresh on every poll.
+ */
+const TRACKER_LOOK_FRESH_MS = 300_000
 
-/** The tab key of the run tab, which is the run view itself. */
+/** One task a detail tab draws: the task, its plan, its status, its failure cause and its stage note. */
+interface TaskDetailEntry {
+  readonly task: DashboardTask
+  readonly plan: string
+  readonly status: ReturnType<typeof sidebarTaskStatus>
+  /** Why the task failed, when its run recorded a cause. */
+  readonly cause: string | undefined
+  /** The note, model and stage clock of the task's stage, from the run's stage record; empty without one. */
+  readonly detail: string
+}
+
+/** The tab key of the Now tab, which is the run view itself. */
 const OVERVIEW_TAB = "overview"
 
-/** A task a detail tab shows: its plan's slug and its id. */
+/** A task a detail tab shows: its plan's slug and its id (or its run's own card, `integration` or `repair`). */
 interface TaskDetailRef {
   readonly plan: string
   readonly task: string
@@ -44,32 +62,60 @@ function taskDetailKey(ref: TaskDetailRef): string {
 type TaskLogRead = { readonly lines: readonly TaskLogLine[] } | { readonly error: string }
 
 /**
- * What the view reads beside the plans: each live run's host phase and stage record, why a live
- * run's activity snapshot or stage record could not be read, and the full logs of its open detail
- * tabs.
+ * What one poll read: the Now view, the plans and stage records it was built from (a detail tab reads
+ * its task from them), when they were read (the clock every stage time is measured against) and the
+ * full logs of the open detail tabs.
  */
-interface LiveRecords {
-  phases: RunPhase[]
-  records: Map<string, StageRecord | undefined>
-  /** Each live run whose activity snapshot or stage record could not be read, by slug, and why. */
-  recordErrors: Map<string, string>
-  /** When the records were read, the clock every stage time is measured against. */
-  at: number
-  logs: Map<string, TaskLogRead>
+interface LiveSnapshot {
+  readonly view: NowView
+  readonly plans: readonly DashboardPlan[]
+  readonly records: ReadonlyMap<string, StageRecord | undefined>
+  readonly at: number
+  readonly logs: ReadonlyMap<string, TaskLogRead>
+}
+
+/** The title a detail tab gives a run's own card, which no plan task stands for. */
+const RUN_CARD_TITLES: Readonly<Record<string, string>> = {
+  [INTEGRATION_CARD]: "Final gates",
+  [REPAIR_CARD]: "Repair",
+}
+
+/** The status a card that ended shows in a detail tab; a stopped one is neither done nor failed. */
+const ENDED_STAGES: Readonly<Record<string, DashboardTask["status"]>> = {
+  done: "done",
+  failed: "failed",
+  stopped: "unknown",
+}
+
+/** The task a run's own card stands for in a detail tab, or undefined when its card is gone. */
+function runCardTask(id: string, card: StageCard | undefined): DashboardTask | undefined {
+  const title = RUN_CARD_TITLES[id]
+  if (title === undefined || card === undefined) {
+    return undefined
+  }
+  return {
+    id,
+    title,
+    status: ENDED_STAGES[card.stage] ?? "in_progress",
+    stage: card.stage,
+    dependsOn: [],
+    filePath: "",
+  }
 }
 
 /**
- * The task a detail tab shows, as the plans and live records have it now; undefined once the task
+ * The task a detail tab shows, as the plans and stage records have it now; undefined once the task
  * has left its plan. Its log is read separately, from its own file.
  */
-function detailEntry(
-  plans: readonly DashboardPlan[],
-  live: LiveRecords,
-  ref: TaskDetailRef,
-): TaskDetailEntry | undefined {
-  const plan = plans.find((candidate) => candidate.slug === ref.plan)
-  const task = plan?.tasks.find((candidate) => candidate.id === ref.task)
-  if (plan === undefined || task === undefined) {
+function detailEntry(snapshot: LiveSnapshot, ref: TaskDetailRef): TaskDetailEntry | undefined {
+  const plan = snapshot.plans.find((candidate) => candidate.slug === ref.plan)
+  if (plan === undefined) {
+    return undefined
+  }
+  const card = snapshot.records.get(plan.slug)?.cards[ref.task]
+  const task =
+    plan.tasks.find((candidate) => candidate.id === ref.task) ?? runCardTask(ref.task, card)
+  if (task === undefined) {
     return undefined
   }
   return {
@@ -77,26 +123,8 @@ function detailEntry(
     plan: plan.slug,
     status: sidebarTaskStatus(task),
     cause: plan.checkpoint?.tasks[task.id]?.failureReason,
-    detail: stageDetail(live.records.get(plan.slug)?.cards[task.id], live.at),
+    detail: stageDetail(card, snapshot.at),
   }
-}
-
-/** The live runs of `plans`, with each run's marked tasks and their stage notes. */
-function liveRuns(plans: readonly DashboardPlan[], live: LiveRecords): LiveTask[] {
-  return plans
-    .filter((plan) => executionMayBeLive(plan.execution))
-    .flatMap((plan) =>
-      plan.tasks
-        .filter((task) => task.gated !== true)
-        .map((task) => ({
-          task,
-          plan: plan.slug,
-          status: sidebarTaskStatus(task),
-          cause: plan.checkpoint?.tasks[task.id]?.failureReason,
-          detail: stageDetail(live.records.get(plan.slug)?.cards[task.id], live.at),
-          log: live.records.get(plan.slug)?.cards[task.id]?.log ?? [],
-        })),
-    )
 }
 
 /**
@@ -111,73 +139,20 @@ async function readDetailLog(root: string, ref: TaskDetailRef): Promise<TaskLogR
   }
 }
 
-/**
- * A live run's records as they were read: its activity snapshot and stage record, each undefined
- * when it could not be read, and why, its causes joined as the progress footer joins them.
- */
-interface RunRecordsRead {
-  readonly activity: FactoryActivity | undefined
-  readonly record: StageRecord | undefined
-  readonly error?: string
-}
-
-/** The value `read` settles with, or undefined and the cause when it rejects. */
-async function settled<Value>(
-  read: Promise<Value | undefined>,
-): Promise<{ value: Value | undefined; error?: string }> {
-  try {
-    return { value: await read }
-  } catch (error) {
-    return { value: undefined, error: errorMessage(error) }
-  }
-}
-
-/**
- * The activity snapshot and stage record of one run, read on their own: a file that cannot be read
- * reports why for its own plan and leaves every other run's records as they are.
- */
-async function readRunRecords(root: string, slug: string): Promise<RunRecordsRead> {
-  const [activity, record] = await Promise.all([
-    settled(readFactoryActivity(root, slug)),
-    settled(readStageRecord(root, slug)),
-  ])
-  const causes = [activity.error, record.error].filter((cause) => cause !== undefined)
-  return {
-    activity: activity.value,
-    record: record.value,
-    ...(causes.length > 0 && { error: causes.join("; ") }),
-  }
-}
-
-/** The host phases, stage records and the full logs of the open detail tabs, read from `root`. */
-async function liveRecords(
+/** The Now view of `root`, the records it was built from and the full logs of the open detail tabs. */
+async function liveSnapshot(
   root: string,
-  plans: readonly DashboardPlan[],
   detailTabs: readonly TaskDetailRef[],
-): Promise<LiveRecords> {
-  const live = plans.filter((plan) => executionMayBeLive(plan.execution))
-  const [reads, logs] = await Promise.all([
-    Promise.all(live.map((plan) => readRunRecords(root, plan.slug))),
+): Promise<LiveSnapshot> {
+  const at = Date.now()
+  const [inputs, logs] = await Promise.all([
+    loadNowViewInputs(root, { now: at, workFreshMs: TRACKER_LOOK_FRESH_MS }),
     Promise.all(detailTabs.map((ref) => readDetailLog(root, ref))),
   ])
-  const at = Date.now()
-  const records = reads.map((read) => read.record)
-  const phases = live.flatMap((plan, index) => {
-    const phase = runPhase(plan, reads[index]?.activity, at, repairDetail(records[index], at))
-    return (phase && [phase]) || []
-  })
   return {
-    phases,
-    records: new Map(live.map((plan, index) => [plan.slug, records[index]])),
-    recordErrors: new Map(
-      live.flatMap((plan, index) => {
-        const error = reads[index]?.error
-        if (error === undefined) {
-          return []
-        }
-        return [[plan.slug, error] as const]
-      }),
-    ),
+    view: nowView(inputs, at),
+    plans: inputs.plans,
+    records: new Map(inputs.runs.map((run) => [run.slug, run.record])),
     at,
     logs: new Map(
       detailTabs.map((ref, index) => [taskDetailKey(ref), logs[index] ?? { lines: [] }]),
@@ -185,41 +160,26 @@ async function liveRecords(
   }
 }
 
-/** The records of a view that has read none yet. */
-const NO_RECORDS: LiveRecords = {
-  phases: [],
-  records: new Map(),
-  recordErrors: new Map(),
-  at: 0,
-  logs: new Map(),
-}
-
 /**
- * The plans of the session's checkout, their live runs' host phases and stage records, the
- * refresh count, whether a poll has settled yet and the last load error, polled while mounted.
- * Loads publish in call order and a timer poll waits for the load in flight (`./orderedReload.ts`).
+ * The Now view of the session's checkout and what it was built from, the refresh count, whether a
+ * poll has settled yet and the last load error, polled while mounted. Loads publish in call order and
+ * a timer poll waits for the load in flight (`./orderedReload.ts`).
  */
-function useLivePlans(
+function useLiveView(
   context: TuiContext,
   sessionId: string,
   detailTabs: () => readonly TaskDetailRef[] = () => [],
 ) {
-  const [plans, setPlans] = createSignal<DashboardPlan[]>([])
-  const [live, setLive] = createSignal<LiveRecords>(NO_RECORDS)
+  const [snapshot, setSnapshot] = createSignal<LiveSnapshot>()
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
   const [loaded, setLoaded] = createSignal(false)
   const location = () =>
     context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
   const reload = orderedReload({
-    load: async () => {
-      const root = await checkoutRoot(location())
-      const loadedPlans = await loadDashboardPlans(root)
-      return { plans: loadedPlans, live: await liveRecords(root, loadedPlans, detailTabs()) }
-    },
-    publish: (snapshot) => {
-      setPlans(snapshot.plans)
-      setLive(snapshot.live)
+    load: async () => liveSnapshot(await checkoutRoot(location()), detailTabs()),
+    publish: (next) => {
+      setSnapshot(next)
       setError("")
       setLoaded(true)
     },
@@ -237,15 +197,15 @@ function useLivePlans(
     onCleanup(() => clearInterval(timer))
     ignoreRejection(reload())
   })
-  return { plans, live, frame, error, loaded, reload: () => reload() }
+  return { snapshot, frame, error, loaded, reload: () => reload() }
 }
 
-export type { LiveRecords, TaskDetailEntry, TaskDetailRef, TaskLogRead }
+export type { LiveSnapshot, TaskDetailEntry, TaskDetailRef, TaskLogRead }
 export {
   detailEntry,
-  liveRuns,
   OVERVIEW_TAB,
   SIDEBAR_REFRESH_INTERVAL_MS,
+  TRACKER_LOOK_FRESH_MS,
   taskDetailKey,
-  useLivePlans,
+  useLiveView,
 }

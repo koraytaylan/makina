@@ -1,30 +1,20 @@
-import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { LIVE_RUN_STATES, REASON_RUN_STATES } from "@makina/core/dashboardRun.ts"
 import { metricsLabel } from "@makina/core/dashboardTaskStatus.ts"
 import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
-import { plainFailureCause } from "@makina/core/errorMessage.ts"
-import {
-  type FactoryProgressSnapshot,
-  loadFactoryProgress,
-  renderProgress,
-} from "@makina/core/factoryProgress.ts"
-import { ignoreRejection } from "@makina/core/noop.ts"
+import { type FactoryProgressSnapshot, renderProgress } from "@makina/core/factoryProgress.ts"
+import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { formatRemaining } from "@makina/core/progress.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
-import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js"
-import {
-  forgetRunPanelClosedInSession,
-  openRunPanelForLiveRun,
-  restoreRunPanel,
-  runPanelIsOpen,
-  toggleRunPanel,
-} from "./runPanel.ts"
+import { createEffect, createSignal, onCleanup, Show } from "solid-js"
+import { useFooterPanel } from "./footerPanel.ts"
+import { startFooterPoll } from "./footerPoll.ts"
+import { toggleRunPanel } from "./runPanel.ts"
 import { invokingLocation } from "./tuiCommand.ts"
+import { WorkBand } from "./tuiNowBand.tsx"
 import { leftClickProps } from "./tuiPress.ts"
 
-const REFRESH_INTERVAL_MS = 1000
 /** Phases that need attention without being a failure: stop requested, stopped, interrupted or unverifiable. */
 const WARNING_PHASES: ReadonlySet<RunState> = new Set([
   "stopping",
@@ -76,64 +66,39 @@ function progressColor(
 function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
   const [unreadable, setUnreadable] = createSignal<string>()
+  const [work, setWork] = createSignal<NowView>()
 
   createEffect(() => {
     const { sessionId } = props
-    let choice: ReturnType<typeof props.context.data.session.get> | undefined
+    const { directory: invoked } = invokingLocation(props.context)
+    let directory = invoked
     if (sessionId) {
-      choice = props.context.data.session.get(sessionId)
-    } else {
-      choice = undefined
+      directory = props.context.data.session.get(sessionId)?.location.directory ?? invoked
     }
-    const session = choice
-    const directory = session?.location.directory ?? invokingLocation(props.context).directory
-    let disposed = false
-    let loading = false
     setProgress(undefined)
     setUnreadable(undefined)
+    setWork(undefined)
     if (!sessionId) {
       return
     }
-
-    const publish = (next: FactoryProgressSnapshot | undefined, cause?: string): void => {
-      if (disposed) {
-        return
-      }
-      setUnreadable(cause)
-      if (cause === undefined) {
-        setProgress(next)
-      }
-    }
-    // Run state lives under the checkout root even when the session opened a subdirectory;
-    // resolve it once per session/directory, keeping the raw path outside a repository.
-    let root: Promise<string> | undefined
-    const refresh = async (): Promise<void> => {
-      if (loading || disposed) {
-        return
-      }
-      loading = true
-      try {
-        root ??= checkoutRoot(directory).catch(() => directory)
-        publish(await loadFactoryProgress(await root, sessionId))
-      } catch (error) {
-        publish(undefined, plainFailureCause(error))
-      } finally {
-        loading = false
-      }
-    }
-    ignoreRejection(refresh())
-    const timer = setInterval(() => ignoreRejection(refresh()), REFRESH_INTERVAL_MS)
-    onCleanup(() => {
-      disposed = true
-      clearInterval(timer)
-    })
+    onCleanup(
+      startFooterPoll(directory, sessionId, {
+        progress: (next, cause) => {
+          setUnreadable(cause)
+          if (cause === undefined) {
+            setProgress(next)
+          }
+        },
+        work: setWork,
+      }),
+    )
   })
-  return { progress, unreadable }
+  return { progress, unreadable, work }
 }
 
 /** The footer's progress bar for a session's run, which opens the wide run panel on the run's first live poll. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const { progress, unreadable } = useFactoryProgress(props)
+  const { progress, unreadable, work } = useFactoryProgress(props)
   const palette = (): ProgressPalette => ({
     error: props.context.theme.text.feedback.error.base,
     warning: props.context.theme.text.feedback.warning.base,
@@ -141,33 +106,26 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     info: props.context.theme.text.feedback.info.base,
   })
 
-  // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
-  // A session shown again after the host closed the panel on leaving it gets it back first.
-  createEffect(() => {
-    const run = progress()
-    const { sessionId } = props
-    if (run && sessionId) {
-      untrack(() => {
-        restoreRunPanel(props.context, sessionId, run)
-        openRunPanelForLiveRun(props.context, sessionId, run)
-      })
-    }
-  })
-
-  createEffect((wasOpen: boolean) => {
-    const open = runPanelIsOpen(props.context)
-    const { sessionId } = props
-    if (wasOpen && !open && sessionId) {
-      untrack(() => forgetRunPanelClosedInSession(props.context, sessionId))
-    }
-    return open
-  }, false)
+  useFooterPanel(props, progress, work)
 
   return (
     <Show
       when={progress()}
       fallback={
-        <Show when={unreadable()}>
+        <Show
+          when={unreadable()}
+          fallback={
+            <Show when={work()?.band}>
+              {(band) => (
+                <WorkBand
+                  band={band()}
+                  context={props.context}
+                  onTogglePanel={() => toggleRunPanel(props.context)}
+                />
+              )}
+            </Show>
+          }
+        >
           {(cause) => (
             <box paddingX={1}>
               <text fg={palette().warning}>
