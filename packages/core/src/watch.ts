@@ -17,9 +17,12 @@ import { abortableDelay } from "./pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
+import { removeWatchActivity } from "./watchActivityRecord.ts"
 import type { PassStep } from "./watchIntake.ts"
 import { watchStep } from "./watchPass.ts"
 import {
+  doingNow,
+  noteActivity,
   runName,
   sayOnce,
   WAIT_SUBJECT,
@@ -104,6 +107,7 @@ async function beginWatch(
     ...(start.item !== undefined && { item: start.item }),
   }
   watchActivities().set(start.root, activity)
+  noteActivity({ root: start.root, activity, log })
   const watch: WatchSession = {
     ...host,
     sessionId: start.sessionId,
@@ -148,11 +152,12 @@ async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Pr
   if (watch.control.signal.aborted) {
     return
   }
-  watch.activity.now = reason
-  watch.activity.keyedNow = { said: reason, keyed }
   const seconds = watch.config.watchPollSeconds
+  doingNow(watch, reason, { keyed })
+  const delay = watch.ports.pollMs(watch.config)
+  doingNow(watch, reason, { keyed, lookAt: Date.now() + delay })
   await sayOnce(watch, WAIT_SUBJECT, `${watch.name}: ${reason}; it looks again every ${seconds} s.`)
-  await abortableDelay(watch.ports.pollMs(watch.config), watch.control.signal)
+  await abortableDelay(delay, watch.control.signal)
 }
 
 /** One pass: its step, then the wait a step that found nothing to do or failed asks for. */
@@ -199,6 +204,9 @@ async function finishWatch(watch: WatchSession, end: WatchEnd): Promise<void> {
   if (watchActivities().get(root) === activity) {
     watchActivities().delete(root)
   }
+  await removeWatchActivity(root).catch((error: unknown) =>
+    log(`${watch.name} could not remove what it kept of its steps: ${errorMessage(error)}`),
+  )
   if (end.kind !== "unloaded") {
     await removeWatchRecord(root).catch((error: unknown) =>
       log(`${watch.name} could not remove its record: ${errorMessage(error)}`),

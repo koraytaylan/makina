@@ -3,6 +3,7 @@
 import { countOf } from "./countText.ts"
 import { printableStart } from "./excerpt.ts"
 import { continueReady } from "./intakeApprove.ts"
+import { openReadingCard } from "./intakeCard.ts"
 import { TAKEN_COMMENT } from "./intakeComments.ts"
 import {
   blockItem,
@@ -14,12 +15,13 @@ import {
   toldTracker,
 } from "./intakeContext.ts"
 import { blockDeclined, postFindings } from "./intakeFindings.ts"
+import { leftReasonsOf } from "./intakeLeftReasons.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_TITLE_CHARACTERS } from "./intakeRecordShape.ts"
 import { itemDigest, leftOutNotice } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { itemQuotationRefusal } from "./itemQuotation.ts"
-import type { ItemReadingOutcome } from "./itemReadingTypes.ts"
+import type { ItemReadingOutcome, LeftOut } from "./itemReadingTypes.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { WorkItem } from "./workSource.ts"
 
@@ -74,12 +76,17 @@ async function startReading(
   whole: WorkItem,
 ): Promise<ItemReadingOutcome> {
   const { log, sessionId, signal } = context
+  const card = openReadingCard(context, whole)
   try {
     return await context.read({
       sessionId,
       source: context.source.name,
       item: whole,
-      onPhase: (phase) => log(`intake reading of item ${whole.key}: ${phase?.phase ?? "ended"}`),
+      onPhase: (phase) => {
+        log(`intake reading of item ${whole.key}: ${phase?.phase ?? "ended"}`)
+        card.phase(phase)
+      },
+      onReader: card.reader,
       signal,
     })
   } catch (error) {
@@ -87,6 +94,8 @@ async function startReading(
       await saveIntakeRecord(context.root, attemptGivenBack(record))
     }
     throw error
+  } finally {
+    await card.end()
   }
 }
 
@@ -96,12 +105,13 @@ async function startReading(
  */
 function workedAndLeft(
   record: IntakeRecord,
-  left: readonly string[],
-): Pick<IntakeRecord, "parts" | "left"> {
-  const parts = (record.parts ?? []).filter((key) => !left.includes(key))
+  left: readonly LeftOut[],
+): Pick<IntakeRecord, "parts" | "left" | "leftReasons"> {
+  const keys = left.map((entry) => entry.key)
+  const parts = (record.parts ?? []).filter((key) => !keys.includes(key))
   return {
     ...(parts.length > 0 && { parts }),
-    ...(left.length > 0 && { left: [...left] }),
+    ...(left.length > 0 && { left: keys, leftReasons: leftReasonsOf(left) }),
   }
 }
 
@@ -118,10 +128,7 @@ async function recordReady(
   const { reading } = ready
   const saved: IntakeRecord = {
     ...itemFields(record),
-    ...workedAndLeft(
-      record,
-      reading.left.map((left) => left.key),
-    ),
+    ...workedAndLeft(record, reading.left),
     state: "ready",
     branch: ready.branch,
     read: true,

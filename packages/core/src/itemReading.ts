@@ -10,6 +10,7 @@ import {
   type ReadingContext,
   readerReply,
   replacedReader,
+  reportReader,
   reservedNames,
 } from "./itemReadingReader.ts"
 import { recordReading } from "./itemReadingRecord.ts"
@@ -116,18 +117,21 @@ async function readItem(context: ReadingContext, directory: string): Promise<Rea
         prompt: itemReaderCorrectionPrompt,
       }),
   }
+  reportReader(context, { kind: "item-started", model: run.models.architect })
   const answer = await answered(
     () => readerReply(context, directory, turn),
     (reply) => checkedItemReply(reply, itemContext, machine),
     replacedReader(context, turn.title),
   )
   if (answer.kind === "rejected") {
+    reportReader(context, { kind: "item-rejected", reason: answer.reason })
     return {
       kind: "declined",
       cause: `the item reader found the item cannot be worked: ${answer.reason}`,
     }
   }
   const tasks = readTasks(item)
+  reportReader(context, { kind: "item-read", tasks: tasks.length })
   onPhase({ phase: "reading-parts", parts: tasks.length })
   const parts = await readParts(context, directory, { answer, tasks, variables })
   if (parts.kind === "declined") {

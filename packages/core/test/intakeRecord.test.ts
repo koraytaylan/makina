@@ -76,6 +76,12 @@ test("a record round-trips through a private file in a private directory", async
   }
   await saveIntakeRecord(root, withParts)
   expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withParts)
+  const withReasons = {
+    ...withParts,
+    leftReasons: [{ key: "ABC-13", reason: "Superseded by another sub-item." }],
+  }
+  await saveIntakeRecord(root, withReasons)
+  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withReasons)
   await saveIntakeRecord(root, RECORD)
   expect(await listIntakeRecords(root, "github")).toEqual([])
   const directory = await intakeDirectory(root, "jira")

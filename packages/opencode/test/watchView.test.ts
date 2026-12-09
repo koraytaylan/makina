@@ -1,0 +1,119 @@
+/**
+ * The watch as a view reads it from disk: off, resumable, running with what it does now, last did and
+ * when it looks next, unverifiable or unreadable, and none of it left behind when the watch ends.
+ */
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
+import { watchRecordPath, writeWatchRecord } from "@makina/core/modeControl.ts"
+import { repositoryIdentity } from "@makina/core/stateHome.ts"
+import { plantUnverifiableWatch } from "@makina/core/test/modeControlFixtures.ts"
+import { pollUntil } from "@makina/core/test/timing.ts"
+import { readWatchActivity } from "@makina/core/watchActivityRecord.ts"
+import { type WatchView, watchView } from "@makina/core/watchView.ts"
+import { RESULT_SLUG } from "./commandSessions.ts"
+import {
+  cleanUpCommandFixtures,
+  IMPLEMENTATION_TEST_TIMEOUT_MS,
+  repository,
+  root,
+} from "./pluginImplementationHarness.ts"
+import {
+  fakeSource,
+  ITEM,
+  SHORT_POLL_MS,
+  STARTED_AT,
+  said,
+  startWatch,
+  stopWatch,
+  unloadWatch,
+  WATCH_POLLS,
+  WATCH_SESSION,
+} from "./watchHarness.ts"
+
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
+afterEach(cleanUpCommandFixtures)
+
+/** The idle wait of a watch whose source is the plan records and that has no plan left. */
+const IDLE = "nothing to do: no plan is waiting to be implemented"
+/** A poll interval no test outlasts. */
+const LONG_POLL_MS = 600_000
+
+/** Polls until the view of the watch is `on` with a step it does now. */
+function onView(): Promise<WatchView> {
+  let latest: WatchView = { kind: "off" }
+  return pollUntil(async () => {
+    latest = await watchView(root)
+    return latest.kind === "on" && latest.now !== undefined
+  }, WATCH_POLLS).then(() => latest)
+}
+
+test("a watch that waits is seen on, with its start, what it does, what it last did and when it looks again", async () => {
+  await repository()
+  expect(await watchView(root)).toEqual({ kind: "off" })
+  const before = Date.now()
+  const probe = await startWatch()
+  expect(await said(probe, `Makina watch: ${IDLE}; it looks again every 60 s.`)).toBe(true)
+  const view = await onView()
+  expect(view).toMatchObject({ kind: "on", since: STARTED_AT, now: IDLE })
+  const { nextLookAt, last } = view as Extract<WatchView, { kind: "on" }>
+  expect(last).toBe(`ran ${RESULT_SLUG}`)
+  expect(nextLookAt).toBeGreaterThan(before + LONG_POLL_MS / 2)
+  await stopWatch(probe)
+})
+
+test("the view of the watch is off again once it stopped, and nothing of its steps is kept", async () => {
+  await repository()
+  const probe = await startWatch()
+  await onView()
+  await stopWatch(probe)
+  expect(await watchView(root)).toEqual({ kind: "off" })
+  expect(await readWatchActivity(root, undefined)).toBeUndefined()
+})
+
+test("a watch scoped to one item names it in the view", async () => {
+  await repository()
+  const probe = await startWatch(
+    { source: () => Promise.resolve(fakeSource()), pollMs: () => SHORT_POLL_MS },
+    ITEM.key,
+  )
+  expect(await onView()).toMatchObject({ kind: "on", item: ITEM.key })
+  await stopWatch(probe)
+})
+
+test("an unloaded watch leaves its record to resume, and the view says so with no steps", async () => {
+  await repository()
+  const probe = await startWatch()
+  await onView()
+  await unloadWatch(probe)
+  expect(await watchView(root)).toEqual({ kind: "resumes", since: STARTED_AT })
+})
+
+test("a record without a process is a watch that resumes, with its item when it has one", async () => {
+  await repository()
+  await writeWatchRecord(root, {
+    root,
+    sessionId: WATCH_SESSION,
+    startedAt: STARTED_AT,
+    item: ITEM.key,
+  })
+  expect(await watchView(root)).toEqual({ kind: "resumes", item: ITEM.key, since: STARTED_AT })
+})
+
+test("a lock that cannot be verified is said as such and never as a watch that runs", async () => {
+  await repository()
+  const text = await plantUnverifiableWatch(root)
+  const view = await watchView(root)
+  expect(view.kind).toBe("unverified")
+  expect(text).toContain((view as Extract<WatchView, { kind: "unverified" }>).cause)
+})
+
+test("a damaged record is unreadable with its cause, not an off watch", async () => {
+  await repository()
+  const path = watchRecordPath(await repositoryIdentity(root))
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, "{")
+  const view = await watchView(root)
+  expect(view.kind).toBe("unreadable")
+  expect((view as Extract<WatchView, { kind: "unreadable" }>).cause).toContain("watch record")
+})

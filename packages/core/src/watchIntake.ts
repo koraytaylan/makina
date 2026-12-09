@@ -9,7 +9,7 @@ import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
-import { didSomething, say, type WatchSession } from "./watchSession.ts"
+import { didSomething, doingNow, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
 
 /**
@@ -172,7 +172,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
   if (control.signal.aborted) {
     return NEXT_PASS
   }
-  watch.activity.now = `taking work from ${source.name}`
+  doingNow(watch, `taking work from ${source.name}`)
   try {
     const step = await ports.intake({
       root,

@@ -6,7 +6,16 @@ import type { FactoryConfig } from "./types.ts"
 /** One taken item as a status display shows it. */
 type IntakeStatusEntry = Pick<
   IntakeRecord,
-  "source" | "key" | "url" | "title" | "state" | "branch" | "plans" | "cause"
+  | "source"
+  | "key"
+  | "url"
+  | "title"
+  | "state"
+  | "branch"
+  | "plans"
+  | "left"
+  | "leftReasons"
+  | "cause"
 >
 
 /**
@@ -19,16 +28,20 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
     return []
   }
   const records = await listIntakeRecords(root, config.source.kind)
-  return records.map(({ source, key, url, title, state, branch, plans, cause }) => ({
-    source,
-    key,
-    url,
-    title,
-    state,
-    ...(branch !== undefined && { branch }),
-    ...(plans !== undefined && { plans }),
-    ...(cause !== undefined && { cause }),
-  }))
+  return records.map(
+    ({ source, key, url, title, state, branch, plans, left, leftReasons, cause }) => ({
+      source,
+      key,
+      url,
+      title,
+      state,
+      ...(branch !== undefined && { branch }),
+      ...(plans !== undefined && { plans }),
+      ...(left !== undefined && { left }),
+      ...(leftReasons !== undefined && { leftReasons }),
+      ...(cause !== undefined && { cause }),
+    }),
+  )
 }
 
 /** The tracker item a plan was read from, as its intake record names it. */

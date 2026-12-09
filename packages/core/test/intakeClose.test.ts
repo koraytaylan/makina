@@ -256,3 +256,21 @@ test("without a tracker source the views list nothing and name no item", async (
     expect(await planItem(root, config, PLAN)).toBeUndefined()
   })
 })
+
+test("the status carries what a reading left out, with each sub-item's reason", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Add math")
+    const harness = await intakeHarness(github)
+    await saveIntakeRecord(harness.root, {
+      ...approvedRecord(issue),
+      parts: ["201"],
+      left: ["202"],
+      leftReasons: [{ key: "202", reason: "Superseded by 201." }],
+    })
+    const [entry] = await intakeStatus(harness.root, harness.inputs.config)
+    expect(entry).toMatchObject({
+      left: ["202"],
+      leftReasons: [{ key: "202", reason: "Superseded by 201." }],
+    })
+  })
+})

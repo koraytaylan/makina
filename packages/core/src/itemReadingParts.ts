@@ -16,6 +16,7 @@ import {
   type ReadingContext,
   readerReply,
   replacedReader,
+  reportReader,
   reservedNames,
 } from "./itemReadingReader.ts"
 import { correctedReply, type ItemReply, type PartReply } from "./itemReadingReply.ts"
@@ -101,28 +102,42 @@ async function readPart(
   return await answered(
     () => readerReply(context, directory, turn),
     (reply) => checkedPartReply(reply, partContext, checkout),
-    replacedReader(context, turn.title),
+    replacedReader(context, turn.title, task.key),
     (refusal): PartReply => ({ kind: "rejected", reason: unusablePartCause(refusal) }),
   )
 }
 
-/** Reads `pending`, then reads again the worked tasks that wait for a task this round left out. */
-async function readRounds(rounds: Rounds, pending: readonly ReadTask[]): Promise<void> {
+/**
+ * Reads `pending`, then reads again the worked tasks that wait for a task this round left out; `again`
+ * says `pending` is such a re-read. Each reader's start and end is reported as the host decides it.
+ */
+async function readRounds(
+  rounds: Rounds,
+  pending: readonly ReadTask[],
+  again = false,
+): Promise<void> {
   if (pending.length === 0) {
     return
   }
+  const { context } = rounds
   const known = new Map(rounds.left)
   const leftThisRound: string[] = []
   await parallel(
-    rounds.context.run,
+    context.run,
     pending.map((task) => async () => {
+      if (again) {
+        reportReader(context, { kind: "task-again", key: task.key })
+      }
+      reportReader(context, { kind: "task-started", key: task.key })
       const reply = await readPart(rounds, task, known)
       if (reply.kind === "rejected") {
         rounds.left.set(task.key, reply.reason)
         leftThisRound.push(task.key)
+        reportReader(context, { kind: "task-left", key: task.key, reason: reply.reason })
         return
       }
       rounds.readings.set(task.key, reply)
+      reportReader(context, { kind: "task-read", key: task.key, files: reply.touches.length })
     }),
   )
   await readRounds(
@@ -132,6 +147,7 @@ async function readRounds(rounds: Rounds, pending: readonly ReadTask[]): Promise
         !rounds.left.has(task.key) &&
         leftThisRound.some((key) => waitsFor(task, rounds.readings.get(task.key), key)),
     ),
+    true,
   )
 }
 

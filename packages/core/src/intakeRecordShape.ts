@@ -1,5 +1,7 @@
 /** The shape of an intake record, its bounds and its fail-closed validator. */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { type LeftReason, leftReasonsIssue, leftReasonsRule } from "./intakeLeftReasons.ts"
+import { boundedList, boundedText, oneOf } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import type { SourceSettings } from "./types.ts"
@@ -32,6 +34,11 @@ interface IntakeRecord {
    * each with a comment, and the item's completion comment names them. Absent when none was left out.
    */
   left?: string[]
+  /**
+   * Why each of the sub-items in `left` was left out, a reader's words on one bounded line. A
+   * record saved before the reasons were kept has none.
+   */
+  leftReasons?: LeftReason[]
   /** Why a blocked item is blocked, bounded. */
   cause?: string
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
@@ -90,14 +97,6 @@ const RECORD = "intake record"
 /** A sha256 digest in hex. */
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/u
 
-function boundedText(limit: number): (value: unknown) => boolean {
-  return (value) => typeof value === "string" && value !== "" && value.length <= limit
-}
-
-function oneOf(values: readonly string[]): (value: unknown) => boolean {
-  return (value) => typeof value === "string" && values.includes(value)
-}
-
 /** Whether `branch` names a planning branch, as a record's branch must. */
 function isPlanningBranch(value: unknown): boolean {
   return (
@@ -124,14 +123,6 @@ function isPartList(value: unknown): boolean {
     value.length <= MAX_INTAKE_PARTS &&
     value.every(boundedText(MAX_INTAKE_PART_KEY_CHARACTERS))
   )
-}
-
-/** A list of at most `limit` entries that each satisfy `entry`; an empty list is a sound one. */
-function boundedList(
-  limit: number,
-  entry: (value: unknown) => boolean,
-): (value: unknown) => boolean {
-  return (value) => Array.isArray(value) && value.length <= limit && value.every(entry)
 }
 
 /** One field: its key, whether it is required, its check and what a failed check says of the value. */
@@ -207,6 +198,7 @@ const FIELD_RULES: readonly FieldRule[] = [
     valid: isPartList,
     expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
   },
+  { key: "leftReasons", required: false, ...leftReasonsRule },
   {
     key: "cause",
     required: false,
@@ -281,6 +273,10 @@ function intakeRecordIssue(value: unknown): string | undefined {
   )
   if (issue !== undefined) {
     return issue
+  }
+  const reasons = leftReasonsIssue(value)
+  if (reasons !== undefined) {
+    return reasons
   }
   const state = value.state as IntakeState
   const missing = STATE_NEEDS[state].find((key) => value[key] === undefined)

@@ -12,6 +12,7 @@ import type { Log } from "./pluginContract.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import type { FactoryConfig } from "./types.ts"
+import { saveWatchActivity } from "./watchActivityRecord.ts"
 import type { WorkSource } from "./workSource.ts"
 
 /** The watch's name at the start of its notices. */
@@ -83,6 +84,8 @@ interface WatchActivity {
   keyedLast?: KeyedStep
   /** The keyed form of `now`, which counts only while its `said` is still `now`. */
   keyedNow?: KeyedStep
+  /** When it looks again, in milliseconds since the epoch, while it waits for that. */
+  nextLookAt?: number
 }
 
 /**
@@ -129,6 +132,40 @@ function watchActivities(): Map<string, WatchActivity> {
   return reloadSafeRegistry("watch.activities", () => new Map<string, WatchActivity>())
 }
 
+/**
+ * Keep what the watch does on disk for a view in another process. A write that fails is logged and
+ * changes nothing of the watch.
+ */
+function noteActivity(watch: Pick<WatchSession, "root" | "activity" | "log">): void {
+  saveWatchActivity(watch.root, watch.activity).catch((error: unknown) =>
+    watch.log(`${WATCH_NAME} could not keep what it does: ${errorMessage(error)}`),
+  )
+}
+
+/**
+ * Record what the watch does now. `keyed` is the same step with its tracker item named by key
+ * alone, where it names one by title; `lookAt` is when it looks again, while it waits for that.
+ */
+function doingNow(
+  watch: Pick<WatchSession, "root" | "activity" | "log">,
+  now: string,
+  options: { keyed?: string; lookAt?: number } = {},
+): void {
+  const { activity } = watch
+  activity.now = now
+  activity.nextLookAt = options.lookAt
+  if (options.keyed !== undefined) {
+    activity.keyedNow = { said: now, keyed: options.keyed }
+  }
+  noteActivity(watch)
+}
+
+/** Record the last thing the watch did, when it is no step that says its keyed form. */
+function didLast(watch: Pick<WatchSession, "root" | "activity" | "log">, last: string): void {
+  watch.activity.last = last
+  noteActivity(watch)
+}
+
 /** Give the conversation one notice; a notice that cannot be delivered is logged, never fatal. */
 async function say(watch: Pick<WatchSession, "log" | "notify">, text: string): Promise<void> {
   try {
@@ -155,13 +192,17 @@ function didSomething(watch: WatchSession, what: string, keyed = what): void {
   watch.activity.last = what
   watch.activity.keyedLast = { said: what, keyed }
   watch.said.delete(WAIT_SUBJECT)
+  noteActivity(watch)
 }
 
 export type { KeyedStep, WatchActivity, WatchHost, WatchPorts, WatchSession }
 export {
+  didLast,
   didSomething,
+  doingNow,
   itemRunName,
   keyedStep,
+  noteActivity,
   runName,
   say,
   sayOnce,

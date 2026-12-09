@@ -2,6 +2,7 @@
 import { loadFactoryConfig } from "./config.ts"
 import { BRANCH_REF_PREFIX, gitCommonDir, revParse } from "./gitRepository.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
+import type { PlanningCardPort } from "./planningCard.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { discoveryCorrectionPrompt, discoveryPrompt } from "./planningPrompts.ts"
@@ -36,9 +37,14 @@ function announceDiscovery(state: PlanningState, sessionId: string, step: string
 async function discover(
   state: PlanningState,
   sessionId: string,
-  request: { readonly objective: string; readonly signal: AbortSignal } & DiscoveryOptions,
+  request: {
+    readonly objective: string
+    readonly signal: AbortSignal
+    /** The card of a host-driven planning, bound once the run's checkout is known. */
+    readonly card?: PlanningCardPort
+  } & DiscoveryOptions,
 ): Promise<unknown> {
-  const { objective, signal, format } = request
+  const { objective, signal, format, card } = request
   if (!objective.trim()) {
     throw new Error("objective is required")
   }
@@ -60,7 +66,7 @@ async function discover(
       sessionId,
       "loading the factory settings and resolving the planner models",
     )
-    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal })
+    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal, card })
     return await discoverRun(state, { sessionId, run, objective, signal, format })
   })
 }
@@ -89,9 +95,15 @@ async function withRepositoryGuard<T>(repositoryKey: string, work: () => Promise
  */
 async function prepareRun(
   state: PlanningState,
-  request: { sessionId: string; root: string; repositoryKey: string; signal: AbortSignal },
+  request: {
+    sessionId: string
+    root: string
+    repositoryKey: string
+    signal: AbortSignal
+    card?: PlanningCardPort
+  },
 ): Promise<PlanningRun> {
-  const { sessionId, root, repositoryKey, signal } = request
+  const { sessionId, root, repositoryKey, signal, card } = request
   const config = await loadFactoryConfig(root)
   const models = await resolveRoleModels({
     api: state.api,
@@ -117,8 +129,10 @@ async function prepareRun(
     pool: new PlanningPool(config.concurrency),
     packetFiles: new Set(),
     controller: new AbortController(),
+    ...(card !== undefined && { card }),
   }
   state.lifetime.signal.throwIfAborted()
+  card?.bind(root)
   state.runs.set(sessionId, run)
   planningRegistry().owners.set(sessionId, state.owner)
   return run

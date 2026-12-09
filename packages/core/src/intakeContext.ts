@@ -38,9 +38,20 @@ function itemFields(
   record: IntakeRecord,
 ): Pick<
   IntakeRecord,
-  "source" | "key" | "url" | "title" | "digest" | "attempts" | "parts" | "left" | "posted" | "noted"
+  | "source"
+  | "key"
+  | "url"
+  | "title"
+  | "digest"
+  | "attempts"
+  | "parts"
+  | "left"
+  | "leftReasons"
+  | "posted"
+  | "noted"
 > {
-  const { source, key, url, title, digest, attempts, parts, left, posted, noted } = record
+  const { source, key, url, title, digest, attempts, parts, left, leftReasons, posted, noted } =
+    record
   return {
     source,
     key,
@@ -50,6 +61,7 @@ function itemFields(
     attempts,
     ...(parts !== undefined && { parts }),
     ...(left !== undefined && { left }),
+    ...(leftReasons !== undefined && { leftReasons }),
     ...(posted !== undefined && { posted }),
     ...(noted !== undefined && { noted }),
   }

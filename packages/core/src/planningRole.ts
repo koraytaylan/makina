@@ -1,8 +1,10 @@
 /** One planning role session: spawn and bind it to its checkout, prompt it, correct a malformed review reply and settle the session. */
+import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
+import type { PlanningRoleRow } from "./planningCard.ts"
 import { planningPermissions } from "./planningFiles.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
@@ -115,11 +117,32 @@ function roleModelTier(reviewerModel: boolean): "architect" | "reviewer" {
   return "architect"
 }
 
+/**
+ * One planning role session, reported to its run's card when the run keeps one: the role's row is
+ * queued now, runs once its session exists, and ends done or failed as the role does.
+ */
 async function role(
   state: PlanningState,
   parent: string,
   run: PlanningRun,
   options: PlanningRole,
+): Promise<string> {
+  const row = run.card?.role(options.title)
+  try {
+    const reply = await runRole(state, parent, run, { ...options, row })
+    row?.ended()
+    return reply
+  } catch (error) {
+    row?.ended(errorMessage(error))
+    throw error
+  }
+}
+
+async function runRole(
+  state: PlanningState,
+  parent: string,
+  run: PlanningRun,
+  options: PlanningRole & { row: PlanningRoleRow | undefined },
 ): Promise<string> {
   const {
     title,
@@ -152,6 +175,7 @@ async function role(
     )
     state.bindings.set(id, binding)
     planningRegistry().owners.set(id, state.owner)
+    options.row?.running(run.models[tier])
     return await roleReply(
       {
         api,

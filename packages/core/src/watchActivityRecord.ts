@@ -1,0 +1,161 @@
+/**
+ * What the watch is doing, kept beside its record (`on.json`) for a view that may run in another
+ * process: the step it does now, the last thing it did and when it looks next, in the words a person
+ * reads (`KeyedStep.said`). Nothing here is given to a model: a step that names a tracker item names
+ * it by its title. The record is an observation, so a write that fails never changes the watch.
+ */
+import { mkdir, rm } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { printableStart, printableText } from "./excerpt.ts"
+import { readBoundedStateFile } from "./fsBoundedRead.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { parseJsonText } from "./jsonSpans.ts"
+import { watchRecordPath } from "./modeControl.ts"
+import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { createKeyedSerializer, type KeyedSerializer } from "./sequential.ts"
+import { repositoryIdentity } from "./stateHome.ts"
+
+/** The file beside the watch record that holds what the watch does. */
+const WATCH_ACTIVITY_NAME = "activity.json"
+/** Cap on the activity record's size; a larger file is not one makina wrote. */
+const MAX_WATCH_ACTIVITY_BYTES = 8192
+/** Longest step the record keeps. */
+const MAX_WATCH_STEP_CHARACTERS = 400
+
+/** What the watch does, as it is kept: `startedAt` ties it to the watch record it belongs to. */
+interface WatchActivityRecord {
+  startedAt: number
+  now: string
+  last?: string
+  /** When the watch looks again, while it waits for that. */
+  nextLookAt?: number
+  updatedAt: number
+}
+
+/** What the writer of the activity record is given: the fields of `WatchActivity` the record keeps. */
+interface WatchActivityState {
+  readonly startedAt: number
+  readonly now: string
+  readonly last?: string
+  readonly nextLookAt?: number
+}
+
+const KEYS: ReadonlySet<string> = new Set(["startedAt", "now", "last", "nextLookAt", "updatedAt"])
+
+function isStep(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    value.length <= MAX_WATCH_STEP_CHARACTERS &&
+    printableText(value) === value
+  )
+}
+
+/** Why `value` is not a watch activity record, or undefined when it is one. */
+function watchActivityIssue(value: unknown): string | undefined {
+  if (!isPlainRecord(value)) {
+    return "it is not an object"
+  }
+  const unknown = Object.keys(value).find((key) => !KEYS.has(key))
+  if (unknown !== undefined) {
+    return `it has the unknown key ${JSON.stringify(unknown)}`
+  }
+  if (!(isNonNegativeSafeInteger(value.startedAt) && isNonNegativeSafeInteger(value.updatedAt))) {
+    return "startedAt and updatedAt must be whole numbers of at least 0"
+  }
+  if (!isStep(value.now)) {
+    return "now must be one printable line"
+  }
+  if (value.last !== undefined && !isStep(value.last)) {
+    return "last must be one printable line"
+  }
+  if (value.nextLookAt !== undefined && !isNonNegativeSafeInteger(value.nextLookAt)) {
+    return "nextLookAt must be a whole number of at least 0"
+  }
+  return undefined
+}
+
+async function activityPath(root: string): Promise<string> {
+  return join(dirname(watchRecordPath(await repositoryIdentity(root))), WATCH_ACTIVITY_NAME)
+}
+
+function activityWrites(): KeyedSerializer {
+  return reloadSafeRegistry("watch.activityWrites", () => createKeyedSerializer())
+}
+
+/** The record of `activity` as it is kept: its steps made one bounded line each. */
+function activityRecord(activity: WatchActivityState, at: number): WatchActivityRecord {
+  const record: WatchActivityRecord = {
+    startedAt: activity.startedAt,
+    now: printableStart(activity.now, MAX_WATCH_STEP_CHARACTERS) || "working",
+    updatedAt: at,
+  }
+  const last = printableStart(activity.last ?? "", MAX_WATCH_STEP_CHARACTERS)
+  if (last !== "") {
+    record.last = last
+  }
+  if (activity.nextLookAt !== undefined) {
+    record.nextLookAt = activity.nextLookAt
+  }
+  return record
+}
+
+/**
+ * Keep what the watch of `root`'s repository does as of now, after the writes of the same watch
+ * before it.
+ * @throws {Error} The write's own failure, for the caller to log.
+ */
+async function saveWatchActivity(root: string, activity: WatchActivityState): Promise<void> {
+  const text = `${JSON.stringify(activityRecord(activity, Date.now()))}\n`
+  await activityWrites().run(root, async () => {
+    const path = await activityPath(root)
+    await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+    await writeFileAtomic(path, text, { mode: PRIVATE_FILE_MODE })
+  })
+}
+
+/**
+ * Remove the activity record of `root`'s repository, after the writes before it; one already gone is
+ * no failure.
+ * @throws {Error} The removal's own failure, for the caller to log.
+ */
+async function removeWatchActivity(root: string): Promise<void> {
+  await activityWrites().run(root, async () => {
+    await rm(await activityPath(root), { force: true })
+  })
+}
+
+/**
+ * What the watch of `root`'s repository does, when its record is sound and belongs to the watch
+ * started at `startedAt`; undefined when there is none, it is of another watch, or it is unsound.
+ * @throws {Error} When the file cannot be read for another reason than being absent.
+ */
+async function readWatchActivity(
+  root: string,
+  startedAt: number | undefined,
+): Promise<WatchActivityRecord | undefined> {
+  const text = await readBoundedStateFile(await activityPath(root), MAX_WATCH_ACTIVITY_BYTES)
+  if (text === undefined) {
+    return undefined
+  }
+  const value = parseJsonText(text)
+  if (watchActivityIssue(value) !== undefined) {
+    return undefined
+  }
+  const record = value as WatchActivityRecord
+  if (startedAt !== undefined && record.startedAt !== startedAt) {
+    return undefined
+  }
+  return record
+}
+
+export type { WatchActivityRecord, WatchActivityState }
+export {
+  MAX_WATCH_ACTIVITY_BYTES,
+  MAX_WATCH_STEP_CHARACTERS,
+  readWatchActivity,
+  removeWatchActivity,
+  saveWatchActivity,
+  watchActivityIssue,
+}

@@ -74,6 +74,22 @@ type ItemReadingPhase =
   | { readonly phase: "recording" }
   | { readonly phase: "ready"; readonly branch: string }
 
+/**
+ * What one reader did, told as the host decides it, for a progress view: the item's reader and each
+ * task's reader start and end, a reader is replaced by a fresh one, and a task is read again because
+ * a task it waited for was left out. A task without `key` is the item's own reader. Never carries a
+ * reply: only the facts the host keeps (a count, or the reason a task is left out).
+ */
+type ItemReaderEvent =
+  | { readonly kind: "item-started"; readonly model: string }
+  | { readonly kind: "item-read"; readonly tasks: number }
+  | { readonly kind: "item-rejected"; readonly reason: string }
+  | { readonly kind: "task-again"; readonly key: string }
+  | { readonly kind: "task-started"; readonly key: string }
+  | { readonly kind: "task-read"; readonly key: string; readonly files: number }
+  | { readonly kind: "task-left"; readonly key: string; readonly reason: string }
+  | { readonly kind: "reader-replaced"; readonly key?: string }
+
 /** One reading request; `onPhase(undefined)` means it ended without a ready branch. */
 interface ItemReadingRequest {
   /** The conversation the readers run under and the report reaches. */
@@ -82,6 +98,8 @@ interface ItemReadingRequest {
   /** The item as its source read it whole, with its comments where the source reads them. */
   readonly item: WorkItem
   readonly onPhase: (phase: ItemReadingPhase | undefined) => void
+  /** Told what each reader did; a callback that throws changes nothing of the reading. */
+  readonly onReader?: (event: ItemReaderEvent) => void
   /** Stops the reading; its readers are interrupted and nothing is recorded. */
   readonly signal: AbortSignal
 }
@@ -106,6 +124,7 @@ type ItemReadingOutcome =
   | { readonly kind: "failed"; readonly cause: string }
 
 export type {
+  ItemReaderEvent,
   ItemReading,
   ItemReadingOutcome,
   ItemReadingPhase,

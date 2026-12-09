@@ -4,7 +4,7 @@
  * reply stayed invalid.
  */
 import { errorMessage } from "./errorMessage.ts"
-import type { ItemReadingRequest } from "./itemReadingTypes.ts"
+import type { ItemReaderEvent, ItemReadingRequest } from "./itemReadingTypes.ts"
 import { EXECUTION_NAMES } from "./itemRecord.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { role } from "./planningRole.ts"
@@ -82,10 +82,35 @@ async function answered<T, U = never>(
   }
 }
 
-/** The log line of a reader that was replaced, which names the reader by its session's title. */
-function replacedReader(context: ReadingContext, title: string): (cause: string) => void {
-  return (cause) =>
+/**
+ * Tell the request's reader callback `event`. A callback that throws is logged and changes nothing,
+ * since what a reader did is reported and never decides the reading.
+ */
+function reportReader(context: ReadingContext, event: ItemReaderEvent): void {
+  try {
+    context.request.onReader?.(event)
+  } catch (error) {
+    context.state.log(`item reading: a reader event was not delivered: ${errorMessage(error)}`)
+  }
+}
+
+/**
+ * What happens when a reader is replaced: the log line, which names the reader by its session's
+ * title, and the event that the reader of the task `key` (the item's own reader without one) was.
+ */
+function replacedReader(
+  context: ReadingContext,
+  title: string,
+  key?: string,
+): (cause: string) => void {
+  return (cause) => {
     context.state.log(`item reading: ${title} was replaced by a fresh reader: ${cause}`)
+    if (key === undefined) {
+      reportReader(context, { kind: "reader-replaced" })
+    } else {
+      reportReader(context, { kind: "reader-replaced", key })
+    }
+  }
 }
 
 /** The check names no reader's check may take: the settings' gates and the record's own. */
@@ -94,4 +119,4 @@ function reservedNames(run: PlanningRun): Set<string> {
 }
 
 export type { ReaderTurn, ReadingContext }
-export { answered, readerReply, replacedReader, reservedNames }
+export { answered, readerReply, replacedReader, reportReader, reservedNames }

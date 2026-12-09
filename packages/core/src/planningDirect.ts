@@ -2,6 +2,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { author, readyBranchSummary } from "./planningAuthor.ts"
+import { openPlanningCard, type PlanningCardPort } from "./planningCard.ts"
 import {
   cancelledEnding,
   type DirectPlanningOutcome,
@@ -75,9 +76,10 @@ async function runDirectPlanning(
   request: DirectPlanningRequest,
 ): Promise<DirectPlanningOutcome> {
   const { sessionId, signal, onPhase } = request
+  const card = openPlanningCard(request, state.log)
   let ending: PlanningEnding
   try {
-    ending = await planDirectly(state, request)
+    ending = await planDirectly(state, request, card)
   } catch (error) {
     onPhase(undefined)
     ending = failureEnding(error, signal)
@@ -87,23 +89,31 @@ async function runDirectPlanning(
   } catch (error) {
     state.log(`planning report for ${sessionId} was not delivered: ${errorMessage(error)}`)
   }
+  await card.end()
   return ending.outcome
 }
 
 async function planDirectly(
   state: PlanningState,
   request: DirectPlanningRequest,
+  card: PlanningCardPort,
 ): Promise<PlanningEnding> {
-  const { sessionId, objective, signal, onPhase } = request
+  const { sessionId, objective, signal } = request
+  const onPhase = (phase: DirectPlanningPhase | undefined): void => {
+    request.onPhase(phase)
+    card.phase(phase)
+  }
   onPhase({ phase: "discovering" })
-  const discovered = await discover(state, sessionId, { objective, signal, ...STRUCTURED })
+  const discovered = await discover(state, sessionId, { objective, signal, card, ...STRUCTURED })
   const run = state.runs.get(sessionId)
   if (!(run && isPlainRecord(discovered) && typeof discovered.discovery === "string")) {
     throw new Error("planning discovery returned no proposal")
   }
   const reply = discovered.discovery
   try {
-    return await operation(run, signal, () => decideAndAuthor(state, { request, run, reply }))
+    return await operation(run, signal, () =>
+      decideAndAuthor(state, { request: { ...request, onPhase }, run, reply }),
+    )
   } catch (error) {
     if (!run.record.branch) {
       throw error

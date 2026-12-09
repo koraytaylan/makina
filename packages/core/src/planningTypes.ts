@@ -1,3 +1,4 @@
+import type { PlanningCardPort } from "./planningCard.ts"
 import type { PlanningPool } from "./planningPool.ts"
 import type { PromptAttachments } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -42,4 +43,6 @@ export interface PlanningRun {
   operation?: Promise<unknown>
   /** Completed discovery outcome; retries in this invocation return it without model spend. */
   discovery?: unknown
+  /** The card of a host-driven planning, which every role session of the run reports its row to. */
+  card?: PlanningCardPort
 }

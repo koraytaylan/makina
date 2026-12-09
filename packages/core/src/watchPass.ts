@@ -25,7 +25,7 @@ import {
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
-import { didSomething, say, sayOnce, type WatchSession } from "./watchSession.ts"
+import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
 /** A plan in review: its request's URL, when its checkpoint names it, and its delivery record's state. */
 interface PlanInReview {
@@ -109,7 +109,7 @@ async function lookAtRequest(
     return
   }
   const { slug } = plan
-  watch.activity.now = `looking at the request of ${slug}`
+  doingNow(watch, `looking at the request of ${slug}`)
   const unanswered = watch.rounds.get(slug) === plan.state
   if (unanswered) {
     await sayOnce(
@@ -137,7 +137,7 @@ async function lookAtRequest(
   } catch (error) {
     text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
   }
-  watch.activity.last = `looked at the request of ${slug}`
+  didLast(watch, `looked at the request of ${slug}`)
   await sayOnce(watch, requestSubject(slug), text)
 }
 
@@ -259,10 +259,10 @@ async function runNextPlan(
   }
   watch.attempted.add(target.slug)
   didSomething(watch, `started ${target.slug}`)
-  watch.activity.now = `running ${target.slug}`
+  doingNow(watch, `running ${target.slug}`)
   await say(watch, targetNotice(watch.name, target))
   const ending = await runModeTarget(watch.mode, target)
-  watch.activity.last = `ran ${target.slug}`
+  didLast(watch, `ran ${target.slug}`)
   return afterRun(target.slug, ending)
 }
 
@@ -273,7 +273,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return unreadable
   }
   const { log, root, notify, attempted, control } = watch
-  watch.activity.now = "looking for a run under way"
+  doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(root, attempted, {
     name: watch.name,
     log,
