@@ -270,7 +270,8 @@ async function admitLockedRun(
 
 /**
  * Execute or resume an approved plan through development, gates, review, and landing.
- * Requires a clean checkout on the configured base branch and completed plan dependencies.
+ * Requires the configured base branch checked out with its plan records committed, and completed
+ * plan dependencies; any other uncommitted change in that checkout is the person's and is kept.
  * The host owns commits, worktrees, and checkpoint writes; interrupted work is preserved.
  * Test seam: awaits {@link startFactory}'s admission and background outcome;
  * production (packages/core/src/pluginAdmission.ts) calls {@link startFactory} directly. Returns a

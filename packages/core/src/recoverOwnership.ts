@@ -1,14 +1,13 @@
 /** Ownership, cleanliness and landing checks of the checkouts a saved run owns, shared by recovery, admission and preservation. */
+import { namedPaths, planRecordsRefusal } from "./baseCheckout.ts"
 import { integrationCheckout, taskCheckout } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { countOf } from "./countText.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import {
   BRANCH_REF_PREFIX,
   branchExists,
   branchHead,
-  checkoutAt,
   currentBranch,
   gitCommonDir,
   isAncestor,
@@ -85,7 +84,8 @@ async function admittedIntegrationHead(
 }
 
 /**
- * Fail closed unless the base checkout still sits clean on the expected branch and head.
+ * Fail closed unless the base checkout still sits on the expected branch and head with its plan
+ * records committed. Every other uncommitted change there is the person's and is never judged.
  * @param when Names the phase being guarded, so a stop reports its actual cause.
  */
 async function assertBaselineCheckout(
@@ -94,8 +94,12 @@ async function assertBaselineCheckout(
   head: string,
   when: string,
 ): Promise<void> {
-  if (!(await checkoutAt(root, { branch, head }))) {
+  if ((await currentBranch(root)) !== branch || (await revParse(root, "HEAD")) !== head) {
     throw new Error(`Execution baseline checkout changed ${when}`)
+  }
+  const records = await planRecordsRefusal(root)
+  if (records !== undefined) {
+    throw new Error(`Execution baseline checkout changed ${when}: ${records}`)
   }
 }
 
@@ -264,9 +268,6 @@ async function assertOwnedCheckout(
   throw new Error(dirtyCheckoutRefusal(checkout, dirty))
 }
 
-/** The most uncommitted paths a dirty-checkout refusal names before it counts the rest. */
-const MAX_NAMED_DIRTY_PATHS = 5
-
 /**
  * The refusal of a dirty owned checkout. It names the uncommitted paths and the
  * one way to clear them, because the repair that most often leaves one is a
@@ -274,11 +275,7 @@ const MAX_NAMED_DIRTY_PATHS = 5
  * task's own unlanded work and leaves it, so recovery refuses again.
  */
 function dirtyCheckoutRefusal(checkout: CheckoutPath, dirty: string[]): string {
-  let paths = dirty.slice(0, MAX_NAMED_DIRTY_PATHS).join(", ")
-  const rest = dirty.length - MAX_NAMED_DIRTY_PATHS
-  if (rest > 0) {
-    paths += ` and ${countOf(rest, "more path")}`
-  }
+  const paths = namedPaths(dirty)
   return [
     `refused: checkout is dirty and has no resumable integration edits: ${checkout.path}`,
     `(uncommitted change ${paths}).`,

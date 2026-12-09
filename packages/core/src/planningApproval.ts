@@ -1,8 +1,9 @@
 /** Approves a reviewed planning batch: an exact squash landing on the configured base, squashed and validated in a disposable checkout, retaining the planning branch. */
 
+import { forwardBase } from "./baseForward.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk } from "./git.ts"
-import { BRANCH_REF_PREFIX, checkoutAt, isAncestor, revParse } from "./gitRepository.ts"
+import { BRANCH_REF_PREFIX, isAncestor, revParse } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
 import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
@@ -152,9 +153,12 @@ interface ApprovalLanding {
 }
 
 /**
- * Squash, validate and commit the batch in the approval checkout, then fast-forward the
- * unchanged base checkout to it and record the verified landing. The batch's plans are
- * not re-proved here: the reviewed batch lands as reviewed.
+ * Squash, validate and commit the batch in the approval checkout, then fast-forward the base
+ * checkout to it ({@link forwardBase}: the person's uncommitted changes stay as they are, and a move
+ * that would change a file holding one is refused) and record the verified landing. The batch's
+ * plans are not re-proved here: the reviewed batch lands as reviewed.
+ * @throws {Error} When the approval commit moved, or the base checkout could not be forwarded; then
+ * nothing landed and nothing is recorded.
  */
 async function landApproval(landing: ApprovalLanding): Promise<string> {
   const { root, record, base, directory, signal } = landing
@@ -164,14 +168,9 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
   if ((await revParse(directory, "HEAD")) !== oid) {
     throw new Error("approval commit moved before landing; nothing landed")
   }
-  if (!(await checkoutAt(root, { branch: record.baseBranch, head: base }))) {
-    throw new Error("base checkout changed during approval; nothing landed")
-  }
-  await gitOk(root, ["merge", "--ff-only", oid])
-  if ((await revParse(root, `${BRANCH_REF_PREFIX}${record.baseBranch}`)) !== oid) {
-    throw new Error(
-      `approval landing could not be verified on ${record.baseBranch}; expected ${oid}`,
-    )
+  const forwarded = await forwardBase(root, { baseBranch: record.baseBranch, from: base, to: oid })
+  if (forwarded.kind === "refused") {
+    throw new Error(`approval of ${record.branch} did not land: ${forwarded.reason}`)
   }
   record.approvedOid = oid
   await savePlanningRecord(record)

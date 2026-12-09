@@ -766,14 +766,28 @@ reviewers must check these manually:
   without a merge before that close was seen and told: the first sighting stops
   the run on it, and only a record that says so (`closed`) lets a delivery open
   a new request (`unpublished`, `packages/core/src/deliveryRequest.ts`).
+- A person's uncommitted changes in the base checkout are theirs, and none of
+  them refuses an approval, an admission, a resume, a landing, a delivery or
+  the following of a merged request. The host builds every commit it lands in
+  a checkout of its own and never commits, stages, unstages, stashes or
+  discards a change in the person's. It moves the base branch there only by
+  `forwardBase` (`packages/core/src/baseForward.ts`): a fast-forward from the
+  commit it judged on that branch to a commit it built or proved, which Git
+  carries uncommitted changes across, staged ones and untracked files
+  included, or refuses whole when a file the move changes holds one. A refused
+  move changes nothing and names the files. The one thing the host reads from
+  that working tree for a plan is its plan records, which must be committed
+  there (`planRecordsRefusal`, `packages/core/src/baseCheckout.ts`). The
+  checkouts the host owns keep every rule of a clean checkout.
 - The host moves a person's base branch to the remote's only through
-  `followRemoteBase` (`packages/core/src/baseFollow.ts`): by a fast-forward, or
-  by a move past local commits each proven to be held by the merged request,
-  and only on a clean checkout of that branch, after the merge is proven on
-  the fetched remote base, with no other run live and no stop requested, and
-  only from the commit it judged on that branch: a move that finds the checkout
-  elsewhere is undone. In every other case it changes nothing and reports why.
-  It never merges the remote base into the local one.
+  `followRemoteBase` (`packages/core/src/baseFollow.ts`): by that fast-forward,
+  or by a move past local commits each proven to be held by the merged request,
+  which keeps uncommitted changes and is refused while one is staged, since it
+  would unstage it; after the merge is proven on the fetched remote base, with
+  no other run live and no stop requested, and only from the commit it judged
+  on that branch: a move that finds the checkout elsewhere is undone. In every
+  other case it changes nothing and reports why. It never merges the remote
+  base into the local one.
 - Intake approves in code only under `source.approve = "automatic"`, and only
   its item's own planning branch, selected by name (`selectApprovalBatches`)
   and landed by `approvePlanningBatches` under an approval control, exactly

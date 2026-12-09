@@ -9,7 +9,12 @@ import { revParse } from "@makina/core/gitRepository.ts"
 import { recoverFactoryRun } from "@makina/core/recover.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { dependencyHarness } from "./factoryE2eDependencyHelpers.ts"
-import { FACTORY_TEST_TIMEOUT_MS, RUN_LOG, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import {
+  FACTORY_TEST_TIMEOUT_MS,
+  PLAN_RECORD_PATH,
+  RUN_LOG,
+  registerFactoryE2eHooks,
+} from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
@@ -65,7 +70,7 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test("preflight refuses dirty work without changing files, index, or history", async () => {
+test("preflight refuses an uncommitted plan record without changing files, index, or history, whatever else the person has changed", async () => {
   const h = await harness("dirty", "true", {
     develop: DEVELOP,
     review: ACCEPT,
@@ -73,9 +78,12 @@ test("preflight refuses dirty work without changing files, index, or history", a
   const before = (await sh(h.root, "git rev-parse HEAD")).output.trim()
   await writeFile(join(h.root, "README.md"), "user's unfinished changes\n")
   await writeFile(join(h.root, "untracked.txt"), "user data\n")
+  await writeFile(join(h.root, PLAN_RECORD_PATH, "notes.md"), "an uncommitted record\n")
   await sh(h.root, "git add README.md")
   const status = (await sh(h.root, "git status --porcelain")).output
-  expect(await h.run()).toContain("working tree is not clean")
+  expect(await h.run()).toContain(
+    `refused: the plan records under docs/plans have uncommitted changes in ${h.root} (${PLAN_RECORD_PATH}/notes.md)`,
+  )
   expect((await sh(h.root, "git rev-parse HEAD")).output.trim()).toBe(before)
   expect((await sh(h.root, "git status --porcelain")).output).toBe(status)
   expect(await pathPresent(join(h.root, ".gitignore"))).toBe(false)
@@ -90,12 +98,14 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
   const gitModule = await import("@makina/core/git.ts")
   const original = gitModule.gitOk
   let squashes = 0
-  // Simulate a concurrent `git add` in the base checkout between the squash and its commit.
+  const squashDirectories: string[] = []
+  // Simulate a stray `git add` in the landing checkout between the squash and its commit.
   const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
     const result = await original(cwd, args, options)
     // The host's hook-free landing prefixes its own config, so match the subcommand anywhere.
     if (args.includes("merge") && args.includes("--squash")) {
       squashes += 1
+      squashDirectories.push(cwd)
       await writeFile(join(cwd, "stray-staged.txt"), "not part of the plan\n")
       await original(cwd, ["add", "--", "stray-staged.txt"])
     }
@@ -109,7 +119,7 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
   }
   expect(squashes).toBe(1)
   expect(report).toContain(
-    "the squash index does not match the plan branch; unexpected staged path(s): stray-staged.txt — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved",
+    "the squash index does not match the plan branch; unexpected staged path(s): stray-staged.txt — nothing was landed and the plan branch is preserved",
   )
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   if (!checkpoint) {
@@ -121,7 +131,10 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
   expect(await gitOk(h.root, ["branch", "--list", checkpoint.planBranch])).toContain(
     checkpoint.planBranch,
   )
-  expect(await gitOk(h.root, ["diff", "--cached", "--name-only"])).toContain("stray-staged.txt")
+  // The stray path was staged in the landing checkout, never in the person's.
+  expect(squashDirectories).not.toContain(h.root)
+  expect(await gitOk(h.root, ["diff", "--cached", "--name-only"])).toBe("")
+  expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
 })
 
 test("a run attaches its integration checkout to an existing plan branch built on its base", async () => {

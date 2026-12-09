@@ -155,7 +155,7 @@ test.each([
     const hooks = join(h.root, ".git", "makina-test-hooks")
     const ran = join(hooks, "ran")
     await mkdir(hooks, { recursive: true })
-    const rewrite = `#!/bin/sh\necho "$0" >> '${ran}'\nif ${HOOK_TARGETS[checkout](h.root)}; then\n  echo hooked >> src/mathmod.ts\n  git add src/mathmod.ts\nfi\n`
+    const rewrite = `#!/bin/sh\necho "$0" >> '${ran}'\nif ${HOOK_TARGETS[checkout]()}; then\n  echo hooked >> src/mathmod.ts\n  git add src/mathmod.ts\nfi\n`
     await Promise.all(
       ["pre-commit", "pre-merge-commit"].map((hook) =>
         writeFile(join(hooks, hook), rewrite, { mode: 0o755 }),
@@ -184,7 +184,7 @@ test.each([
     refuse: (args: string[]) => args.includes("merge") && args.includes("--no-ff"),
   },
 ])(
-  "a refused $strategy base landing leaves the base checkout clean at its base",
+  "a refused $strategy base landing is made in the host's own checkout and leaves the base checkout clean at its base",
   async ({ strategy, refuse }) => {
     const h = await harness(`refused-base-landing-${strategy}`, "true", {
       develop: DEVELOP,
@@ -193,12 +193,12 @@ test.each([
     h.config.landStrategy = strategy
     const gitModule = await import("@makina/core/git.ts")
     const original = gitModule.gitOk
-    let refused = 0
+    const refusedIn: string[] = []
     const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
-      if (cwd !== h.root || !refuse(args)) {
+      if (!(cwd.endsWith("/landing") && refuse(args))) {
         return original(cwd, args, options)
       }
-      refused += 1
+      refusedIn.push(cwd)
       if (strategy === "merge") {
         const at = args.indexOf("--no-ff") + 1
         await original(cwd, [...args.slice(0, at), "--no-commit", ...args.slice(at)], options)
@@ -212,12 +212,16 @@ test.each([
     } finally {
       stub.mockRestore()
     }
-    expect(refused).toBe(1)
+    expect(refusedIn).toHaveLength(1)
+    expect(refusedIn).not.toContain(h.root)
     expect(outcome).toContain("simulated base landing refusal")
     const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
     expect(checkpoint?.phase).not.toBe("landed")
     expect((await sh(h.root, "git rev-parse -q --verify MERGE_HEAD")).code).not.toBe(0)
     expect(await gitOk(h.root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
     expect(await revParse(h.root, "HEAD")).toBe(checkpoint?.base ?? "")
+    expect(await gitOk(h.root, ["branch", "--list", checkpoint?.planBranch ?? ""])).toContain(
+      checkpoint?.planBranch ?? "",
+    )
   },
 )

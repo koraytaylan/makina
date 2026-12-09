@@ -188,18 +188,41 @@ test(
 )
 
 test(
-  "a feedback round is refused before admission on a dirty repository, changing nothing",
+  "a feedback round is refused before admission on an uncommitted plan record, changing nothing",
   async () => {
     const h = await feedbackHarness("feedback-dirty")
     try {
       await changesRequested(h)
       const before = JSON.stringify(await h.saved())
-      await writeFile(join(h.root, "stray.txt"), "stray\n")
+      await writeFile(join(h.root, "docs/plans", FEEDBACK_SLUG, "stray.md"), "stray\n")
       const report = await h.runWithToken()
-      expect(report).toContain("refused: the working tree is not clean")
+      expect(report).toContain(
+        "refused: the plan records under docs/plans have uncommitted changes",
+      )
       expect(h.roles.architects).toHaveLength(0)
       expect(JSON.stringify(await h.saved())).toBe(before)
       expect(h.postedComments()).toHaveLength(0)
+    } finally {
+      await h.github.stop()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a feedback round runs beside the person's uncommitted changes outside the plan records and leaves them as they were",
+  async () => {
+    const h = await feedbackHarness("feedback-person-work")
+    try {
+      await changesRequested(h)
+      await writeFile(join(h.root, "stray.txt"), "stray\n")
+      await writeFile(join(h.root, "staged.txt"), "staged\n")
+      await gitOk(h.root, ["add", "--", "staged.txt"])
+      const before = await gitOk(h.root, ["status", "--porcelain"])
+      expect(await h.runWithToken(), h.logs.join("\n")).toContain(
+        "updated by feedback round 1 of 5",
+      )
+      expect(await gitOk(h.root, ["status", "--porcelain"])).toBe(before)
     } finally {
       await h.github.stop()
     }

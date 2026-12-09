@@ -1,6 +1,6 @@
 /** Intake's approval: in code only of the item's own branch, a person's approval awaited and seen, and refusals noticed once. */
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { excerpt } from "../src/excerpt.ts"
 import { gitOk } from "../src/git.ts"
@@ -97,24 +97,51 @@ test(
         script: [{ kind: "ready", slug: "math-tools" }],
       })
       const { root } = harness
-      await writeFile(join(root, "README.md"), "# Dirty\n")
+      await gitOk(root, ["switch", "-q", "-c", "elsewhere"])
       const refused = await intakeStep(harness.inputs)
       expect(refused).toMatchObject({
         kind: "awaiting-approval",
         branch: "plans/math-tools",
-        cause: "approval requires a clean checkout of configured base branch main",
+        // The cause is a posted text: the local path of the checkout is left out of it.
+        cause: "approval requires the configured base branch main checked out in .",
       })
       expect(await intakeStep(harness.inputs)).toEqual(refused)
       expect(awaitingNotices(harness.notices)).toEqual([
-        expect.stringContaining("Starting it was refused: approval requires a clean"),
+        expect.stringContaining(
+          "Starting it was refused: approval requires the configured base branch",
+        ),
       ])
       expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
         state: "ready",
         branch: "plans/math-tools",
       })
       expect(github.comments(issue).some((comment) => comment.body.includes("blocked"))).toBe(false)
-      await gitOk(root, ["checkout", "--", "README.md"])
+      await gitOk(root, ["switch", "-q", "main"])
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval in code lands past uncommitted changes in the base checkout and leaves them as they were",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      admittedIssue(github, "Add math")
+      const harness = await intakeHarness(github, {
+        script: [{ kind: "ready", slug: "math-tools" }],
+      })
+      const { root } = harness
+      await writeFile(join(root, "README.md"), "# Mine\n")
+      await writeFile(join(root, "staged.txt"), "staged\n")
+      await gitOk(root, ["add", "staged.txt"])
+      await writeFile(join(root, "untracked.txt"), "untracked\n")
+      const status = ["status", "--porcelain=v1", "--untracked-files=all"]
+      const held = await gitOk(root, status)
+      expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+      expect((await listPlanningRecords(root))[0]?.approvedOid).toBeDefined()
+      expect(await gitOk(root, status)).toBe(held)
+      expect(await readFile(join(root, "README.md"), "utf8")).toBe("# Mine\n")
     })
   },
   TEST_TIMEOUT_MS,

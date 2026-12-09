@@ -128,14 +128,14 @@ export const stagesPath = (path: string): string =>
 
 /**
  * Shell conditions selecting the one host commit a rewriting test hook targets:
- * the base landing, a task's gated review snapshot, the plan's completion
+ * the base landing (made in the host's own landing checkout), a task's gated review snapshot, the plan's completion
  * records (the only commit that stages the cross-plan roll-up), a task's landing
  * (the only merge commit made in the plan checkout), or the record of a landing
  * (a commit in the plan checkout that leaves the roll-up alone).
  */
 export const HOOK_TARGETS = {
-  base: (root: string) =>
-    `[ "$(git rev-parse --show-toplevel)" = '${root}' ] && ${stagesPath("src/mathmod.ts")}`,
+  base: () =>
+    `case "$(git rev-parse --show-toplevel)" in */landing) true ;; *) false ;; esac && ${stagesPath("src/mathmod.ts")}`,
   task: () =>
     `case "$(git rev-parse --show-toplevel)" in */wt/plan) false ;; */wt/*) true ;; *) false ;; esac && ${stagesPath("src/mathmod.ts")}`,
   completion: () => stagesPath(PLAN_ROLLUP_RECORD),

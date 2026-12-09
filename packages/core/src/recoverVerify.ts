@@ -1,10 +1,10 @@
 /** The read-only continuation proof that a repaired saved run is ready to resume. */
+import { planRecordsRefusal } from "./baseCheckout.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { currentBranch, revParse } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan } from "./plan.ts"
 import { planDirPath } from "./planPaths.ts"
@@ -55,10 +55,9 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
   ) {
     throw new Error(`Implementation cannot resume safely for ${slug}; repair its saved run first`)
   }
-  if (!(await statusClean(root))) {
-    throw new Error(
-      "Implementation cannot continue with uncommitted user changes; preserve and commit them first",
-    )
+  const records = await planRecordsRefusal(root)
+  if (records !== undefined) {
+    throw new Error(`Implementation cannot continue: ${records}`)
   }
   const plan = await loadPlan(planDirPath(root, slug))
   await assertNoGitOperation(root)

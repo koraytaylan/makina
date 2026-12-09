@@ -133,7 +133,7 @@ test("continuation proof handles absent and finished runs but refuses active or 
   await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("outside factory ownership")
 })
 
-test("continuation proof refuses unsafe targets, live locks and user edits without changing them", async () => {
+test("continuation proof refuses unsafe targets, live locks and uncommitted plan records without changing them", async () => {
   const h = await fixture()
   await recoverFactoryRun(h.root, "4")
   await expect(verifyFactoryRunRecovery(h.root, "../outside")).rejects.toThrow(
@@ -145,11 +145,25 @@ test("continuation proof refuses unsafe targets, live locks and user edits witho
   } finally {
     await release()
   }
-  await writeFile(join(h.root, "user.txt"), "keep my work\n")
+  await writeFile(join(h.root, REL, "notes.md"), "keep my record\n")
   const checkpoint = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
-  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("uncommitted user changes")
-  expect(await readFile(join(h.root, "user.txt"), "utf8")).toBe("keep my work\n")
+  await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow(
+    `Implementation cannot continue: the plan records under docs/plans have uncommitted changes in ${h.root} (${REL}/notes.md)`,
+  )
+  expect(await readFile(join(h.root, REL, "notes.md"), "utf8")).toBe("keep my record\n")
   expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(checkpoint)
+})
+
+test("continuation proof accepts the person's uncommitted changes outside the plan records and keeps them", async () => {
+  const h = await fixture()
+  await recoverFactoryRun(h.root, "4")
+  await writeFile(join(h.root, "staged.txt"), "staged work\n")
+  await gitOk(h.root, ["add", "--", "staged.txt"])
+  await writeFile(join(h.root, "user.txt"), "keep my work\n")
+  const before = await gitOk(h.root, ["status", "--porcelain"])
+  await verifyFactoryRunRecovery(h.root, SLUG)
+  expect(await readFile(join(h.root, "user.txt"), "utf8")).toBe("keep my work\n")
+  expect(await gitOk(h.root, ["status", "--porcelain"])).toBe(before)
 })
 
 test("repair recovers the stale saved baseline itself, so one architect pass and one fresh review accept it", async () => {

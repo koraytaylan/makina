@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fixtureScratchRoot } from "@makina/core/execution.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -226,14 +226,20 @@ test(
 )
 
 test(
-  "approval refuses dirty or stale branches, and dirty base work is preserved",
+  "approval refuses uncommitted plan records, dirty or stale branches, and other base work is preserved",
   async () => {
     const root = await fixture()
     const { planner } = plannerFor(root)
     await author(planner, [briefs[0]])
     const [record] = await listPlanningRecords(root)
     await writeFile(join(root, "user.txt"), "keep")
-    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow("clean checkout")
+    const mine = join(root, "docs", "plans", "0009-mine")
+    await mkdir(mine, { recursive: true })
+    await writeFile(join(mine, "PLAN.md"), "# Mine\n")
+    await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow(
+      "the plan records under docs/plans have uncommitted changes",
+    )
+    await rm(mine, { recursive: true })
     expect(await readFile(join(root, "user.txt"), "utf8")).toBe("keep")
     await writeFile(join(record.directory, "docs", "plans", "0001-math-core", "STATUS.md"), "dirty")
     await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow("dirty")

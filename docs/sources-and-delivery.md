@@ -328,8 +328,10 @@ four outcomes.
 3. Fast-forward the base checkout to the fetched base. If that is not
    possible, prove that every commit on the local base that the remote base
    lacks is an ancestor of the merged head, then move the base checkout to the
-   remote base. The base checkout must be on the base branch and clean;
-   otherwise nothing changes. The move holds only from the commit that was
+   remote base. The base checkout must be on the base branch. Its uncommitted
+   changes are carried across the move; nothing changes when a file the move
+   changes holds one (the reason names the files), or when the move past
+   merged commits would unstage a staged change. The move holds only from the commit that was
    judged: a checkout that left that commit or the base branch meanwhile is
    put back, and nothing changes.
 4. Save the phase `landed`.

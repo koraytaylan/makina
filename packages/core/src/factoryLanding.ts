@@ -1,6 +1,7 @@
+import { forwardBase } from "./baseForward.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { assertOwnedBranchCheckout, branchLabel } from "./factoryContext.ts"
@@ -10,8 +11,13 @@ import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "
 import { pathPresent } from "./fsPath.ts"
 import { gitOk, shortOid } from "./git.ts"
 import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
-import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
+import {
+  type CleanupStep,
+  runCleanupSteps,
+  serializedWorktree,
+  withDisposableScratchCheckout,
+} from "./gitWorktree.ts"
+import { logCheckoutCleanup } from "./lifecycle.ts"
 import { finalSweepChecks } from "./planChecks.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
@@ -51,12 +57,13 @@ async function assertAcceptedPlanHead(
 const LANDING_BASE_PRESERVED = "preserving user work and the unlanded plan branch"
 
 /**
- * A long implementation must never discard user edits or land against a
- * different base checkout. Each condition is checked in turn and refused with
- * its own cause, so the user knows whether to switch back, commit or stash
- * edits, or start stopped-run recovery for a moved base.
- * @throws {Error} When the base checkout is on another branch or a detached
- * HEAD, has moved from the run's base, or has uncommitted changes.
+ * A long implementation must never land against a different base checkout. Each condition is
+ * checked in turn and refused with its own cause, so the user knows whether to switch back or to
+ * start stopped-run recovery for a moved base. The person's uncommitted changes are not judged
+ * here: a landing never touches them, and the move that carries it refuses by itself when it would
+ * change a file that holds one.
+ * @throws {Error} When the base checkout is on another branch or a detached HEAD, or has moved
+ * from the run's base.
  */
 async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Promise<void> {
   const { root, config } = deps
@@ -72,16 +79,61 @@ async function assertLandingBase(deps: FactoryDeps, checkpoint: Checkpoint): Pro
       `refused: ${config.baseBranch} moved from the run's base ${shortOid(checkpoint.base)} to ${shortOid(head)} during implementation; ${LANDING_BASE_PRESERVED}`,
     )
   }
-  if (!(await statusClean(root))) {
-    throw new Error(
-      `refused: base checkout ${root} has uncommitted changes; ${LANDING_BASE_PRESERVED}`,
-    )
-  }
 }
 
 /** Posts one landing step to the invoking conversation before the step runs. */
 function announceLanding(deps: FactoryDeps, text: string): Promise<void> {
   return roleMilestone(deps.api, deps.invokingSessionID, text, { stage: "landing" })
+}
+
+/**
+ * Build the landing commit of the verified completion commit `integration.head` in a checkout of
+ * the host's own, made from the run's base, then move the base branch of the person's checkout to
+ * it by a fast-forward, which keeps every uncommitted change of theirs as it is.
+ * @returns The landing commit, which is the base branch's head.
+ * @throws {Error} A refusal, with nothing landed and the plan branch kept, when the landing does
+ * not hold the verified tree or the move would change a file that holds an uncommitted change.
+ */
+async function landOnBase(
+  deps: FactoryDeps,
+  state: FactoryExecutionState,
+  integration: IntegrationAcceptance,
+): Promise<string> {
+  const { root, plan, config } = deps
+  const { checkpoint, planBranch, runnable, skipped } = state
+  const taskLines = landedTaskLines(state)
+  const landing = await withDisposableScratchCheckout(
+    root,
+    {
+      ref: checkpoint.base,
+      name: "landing",
+      onCleanupFailure: logCheckoutCleanup("landing", deps.log),
+    },
+    async (directory) => {
+      const commit = await mergePlan({
+        directory,
+        strategy: config.landStrategy,
+        gates: finalSweepChecks(plan, config).gates,
+        planBranch,
+        plan,
+        runnable,
+        skipped,
+        integration,
+        taskLines,
+      })
+      await assertLandedTree(directory, commit, integration.head)
+      return commit
+    },
+  )
+  const moved = await forwardBase(root, {
+    baseBranch: config.baseBranch,
+    from: checkpoint.base,
+    to: landing,
+  })
+  if (moved.kind === "refused") {
+    throw new Error(refusalOf(`${moved.reason}; ${LANDING_BASE_PRESERVED}`))
+  }
+  return landing
 }
 
 /**
@@ -107,23 +159,10 @@ async function landCompletedPlan(
     total: 1,
     startedAt: landingStarted,
   })
-  const taskLines = landedTaskLines(state)
   await assertLandingBase(deps, checkpoint)
   await assertAcceptedPlanHead(deps, state, integration.head, "land the plan")
   await announceLanding(deps, `Landing plan ${plan.slug} on the base branch.`)
-  await mergePlan({
-    root,
-    strategy: config.landStrategy,
-    gates: finalSweepChecks(plan, config).gates,
-    planBranch,
-    plan,
-    runnable,
-    skipped,
-    integration,
-    taskLines,
-  })
-  await assertLandedTree(root, integration.head)
-  const landed = await revParse(root, "HEAD")
+  const landed = await landOnBase(deps, state, integration)
   // The base already holds the landing, so the landed phase is persisted
   // before any cleanup: a crash during cleanup can never leave a non-landed
   // checkpoint on a moved base.

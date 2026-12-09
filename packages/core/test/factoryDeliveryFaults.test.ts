@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DeliveryRecord } from "../src/deliveryRecord.ts"
 import { gitOk } from "../src/git.ts"
@@ -30,7 +30,6 @@ const CLOSED_PREFIX = "stopped safely; reason: "
 const KEPT_CLOSED =
   "; the plan is not landed and its delivery record is kept; running it again delivers it as a new pull request"
 const MOVED_BASE = /^refused: main moved from the run's base /u
-const DIRTY_BASE = /^refused: base checkout .* has uncommitted changes/u
 const RESUME = `the plan branch ${DELIVERY_BRANCH} is preserved; resume with /makina-implement ${DELIVERY_SLUG}`
 
 /** Run `body` against a fresh fixture and a fake GitHub, with `token` in the settings' variable. */
@@ -185,13 +184,15 @@ test(
 )
 
 test(
-  "a base checkout with uncommitted changes is refused before any network call",
+  "a base checkout with uncommitted changes does not stop a delivery, which leaves them as they are",
   withFault(TOKEN, async (fixture, github) => {
     await writeFile(join(fixture.root, "file.txt"), "edited\n")
-    await expect(fixture.deliver(githubDelivery(github.url))).rejects.toThrow(DIRTY_BASE)
-    expect(await fixture.saved()).toBeUndefined()
-    expect(github.requests).toEqual([])
-    expect(await remoteRef(fixture.remote, `refs/heads/${DELIVERY_BRANCH}`)).toBe("")
+    await writeFile(join(fixture.root, "untracked.txt"), "mine\n")
+    const before = await gitOk(fixture.root, ["status", "--porcelain"])
+    expect(await fixture.deliver(githubDelivery(github.url))).toStartWith("delivered: ")
+    expect(openings(github)).toHaveLength(1)
+    expect(await gitOk(fixture.root, ["status", "--porcelain"])).toBe(before)
+    expect(await readFile(join(fixture.root, "file.txt"), "utf8")).toBe("edited\n")
   }),
 )
 

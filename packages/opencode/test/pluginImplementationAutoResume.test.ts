@@ -28,6 +28,12 @@ import { eventually, interruptedRun, resumeNotice } from "./pluginImplementation
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
 
+/** A plan record file the person left uncommitted, which an admission refuses. */
+const STRAY_RECORD = "docs/plans/0001-result/stray.md"
+
+/** What an admission says of a plan record with an uncommitted change. */
+const RECORDS_REFUSAL = "the plan records under docs/plans have uncommitted changes"
+
 test("a refused auto-resume names its cause to the invoking conversation", async () => {
   await repository()
   const api = new CommandSessions(() => root)
@@ -74,7 +80,7 @@ test("a refused implementation admission is durably recorded under its plan with
   await repository()
   const api = new CommandSessions(() => root)
   await interruptedRun(api)
-  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  await writeFile(join(root, STRAY_RECORD), "uncommitted\n")
   await command(api)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
   const directory = attemptRecordDirectory(root, RESULT_SLUG, "admissions")
@@ -82,7 +88,7 @@ test("a refused implementation admission is durably recorded under its plan with
   expect(records).toHaveLength(1)
   const record = JSON.parse(await readFile(join(directory, records[0] ?? ""), "utf8"))
   expect(record).toMatchObject({ phase: "refused" })
-  expect(record.reason).toContain("the working tree is not clean")
+  expect(record.reason).toContain(RECORDS_REFUSAL)
   expect(resumeNotice(api)).toContain(record.reason)
 })
 
@@ -91,11 +97,11 @@ test("a factory-returned auto-resume refusal names its cause once", async () => 
   const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
-  // A dirty tree makes the factory's admission return a refusal rather than throw.
-  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  // An uncommitted plan record makes the factory's admission return a refusal rather than throw.
+  await writeFile(join(root, STRAY_RECORD), "uncommitted\n")
   await command(api)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  expect(resumeNotice(api)).toContain("auto-resume refused: the working tree is not clean")
+  expect(resumeNotice(api)).toContain(`auto-resume refused: ${RECORDS_REFUSAL}`)
   expect(resumeNotice(api)).not.toContain("refused: refused")
   expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
   // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.

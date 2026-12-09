@@ -8,6 +8,7 @@ import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
   MODELS_REVIEWER_ONLY,
+  PLAN_RECORD_PATH,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -59,9 +60,9 @@ test("a structural refusal precedes every model lookup and the preflight", async
     { develop: DEVELOP, review: ACCEPT },
     options,
   )
-  await writeFile(join(h.root, "untracked.txt"), "dirty\n")
+  await writeFile(join(h.root, PLAN_RECORD_PATH, "untracked.md"), "dirty\n")
   const report = await h.run()
-  expect(report).toStartWith("refused: the working tree is not clean")
+  expect(report).toStartWith("refused: the plan records under docs/plans have uncommitted changes")
   expect(lookups).toEqual([])
   expect(preflightStarted(h.api)).toBe(false)
   expect(h.api.created).toEqual([])

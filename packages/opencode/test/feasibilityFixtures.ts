@@ -13,6 +13,12 @@ export const SLUG = "0004-target"
 
 export const REFUSAL_PREFIX = /^refused: /u
 
+/** A file under the plan records, which an uncommitted change makes an admission refuse. */
+export const RECORD_NOTE = `docs/plans/${SLUG}/notes.txt`
+
+/** What an admission says of a plan record with an uncommitted change. */
+export const RECORDS_REFUSAL = "plan records under docs/plans have uncommitted changes"
+
 export const EXECUTION_LINE = /^execution_checks:.*\n/mu
 
 /** Generous bound for a test whose preflight witness would otherwise sleep far longer. */
@@ -114,7 +120,7 @@ export async function refusedFixture(kind: string) {
     )
   }
   if (kind === "dirty checkout") {
-    await writeFile(join(root, "user.txt"), "preserve me\n")
+    await writeFile(join(root, RECORD_NOTE), "preserve me\n")
   }
   if (kind === "wrong branch") {
     await gitOk(root, ["switch", "-c", "other"])

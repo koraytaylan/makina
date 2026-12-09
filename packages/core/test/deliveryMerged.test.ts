@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { saveCheckpoint } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
 import { answerDeliveredPlan } from "../src/deliveryStart.ts"
@@ -222,20 +220,6 @@ test("another plan's live run refuses the landing and leaves the run in review",
     } finally {
       await release()
     }
-  })
-})
-
-test("a dirty base checkout refuses the landing and changes nothing", async () => {
-  await withFakeGithub(GITHUB, async (github) => {
-    const fixture = await reviewFixture(github)
-    await merged(fixture, "squash")
-    await writeFile(join(fixture.root, "approval.txt"), "edited\n")
-    expect(await refusedSettlement(fixture)).toEqual({
-      report: `refused: plan ${fixture.slug} cannot land yet: the base checkout ${fixture.root} has uncommitted changes; nothing changed; plan ${fixture.slug} stays in review`,
-      phase: "review",
-      unchanged: true,
-      worktree: true,
-    })
   })
 })
 

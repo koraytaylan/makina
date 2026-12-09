@@ -1,7 +1,9 @@
 import { join } from "node:path"
+import { planRecordsRefusal } from "./baseCheckout.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { BASE_BRANCH_CONFIG_KEY } from "./commandText.ts"
+import { refusalOf } from "./errorMessage.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runExecutionChecks, WITNESS_SCOPE } from "./executionWitness.ts"
 import { configuredModelIssue, type ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -10,7 +12,6 @@ import { feasibilityIssue } from "./feasibilitySection.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import type { GateRunOptions } from "./gateResult.ts"
 import { currentBranch, tryRepositoryRoot } from "./gitRepository.ts"
-import { statusClean } from "./gitStatus.ts"
 import { hostRefusal } from "./hostSupport.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
@@ -90,8 +91,9 @@ async function repositoryRefusal(
   if (branch !== config.baseBranch) {
     return `refused: the repository is on '${branch}' but ${BASE_BRANCH_CONFIG_KEY} is '${config.baseBranch}' — check out the base branch first`
   }
-  if (!(await statusClean(root))) {
-    return "refused: the working tree is not clean — commit or stash before running the factory"
+  const records = await planRecordsRefusal(root)
+  if (records !== undefined) {
+    return refusalOf(records)
   }
   return await planStatusError(root, plan.slug, plan.dependsOn)
 }
@@ -254,7 +256,7 @@ async function witnessAdmission(
     plan: baseline.plan,
     directory: root,
     ref: baseline.approvalRef,
-    clean: "checkout",
+    clean: "planRecord",
     log: noop,
     signal: options.signal,
     onProgress: options.onProgress,

@@ -841,7 +841,7 @@ The host's own stage determines the next role: a rejected repair stays in
 Repair aims to make implementation safe to continue, not merely fix a document:
 before accepting any targeted plan, including a plan refused before a saved run
 exists, the host reruns the same repository admission checks as implementation:
-available configured role models, configured base branch, clean checkout,
+available configured role models, configured base branch, committed plan records,
 completed dependencies, executable proof authority and baseline feasibility
 witnesses; missing targets fail closed. A targeted plan whose only unmet
 requirement is dependencies that are readable, consistent and not yet completed
@@ -1068,6 +1068,29 @@ no repository runs to stop.
 /makina-repair                                        # host-driven repair + independent review, feedback here
 /makina-repair check why 0018-retry-metrics is blocked by 0012-retry-budget; inspect Git history and run the relevant task proofs
 ```
+
+### Your checkout while makina works
+
+makina builds everything in checkouts of its own, so uncommitted changes in
+your checkout never hold it back. Approving a plan, starting or resuming a run,
+landing a finished plan, delivering it and following a merged request all work
+while you have edits, staged changes and untracked files there. makina never
+commits, stages, unstages, stashes or discards a change of yours.
+
+- Your checkout must be on the configured base branch.
+- The plan records under `docs/plans` must be committed in it. makina reads a
+  plan from your working tree and runs it from the commit, so the two must
+  agree; a refusal names the paths. No other file of yours is looked at.
+- When makina moves your base branch (an approved plan, a landed plan, a merged
+  request), it builds the commit in a checkout of its own and fast-forwards
+  yours to it. Git carries your changes across the move, staged ones and
+  untracked files included.
+- When that commit changes a file that holds an uncommitted change of yours,
+  nothing moves and the refusal names the files: commit, stash or move them,
+  then run the command again. A finished run that could not land keeps its
+  plan branch and lands when you start the plan again.
+- A run starts from the commit your base branch is at. What you have not
+  committed is not part of it.
 
 Before approval, plan files and incremental worker commits already exist on the
 dedicated planning branch, but the invoking checkout and configured base branch
@@ -1664,7 +1687,9 @@ and that process is left running.
 is ignored by Git by default; a fresh run adds the ignore rules and untracks a
 previously committed copy without changing its working content, while a resume
 skips that migration so it never moves the saved base (landing performs it
-afterward). The file may be a symbolic link, which is read and written where it
+afterward). While your checkout holds uncommitted changes the migration waits,
+so nothing of yours is swept into its commit; until it has run, `.makina/` can
+show as untracked in your `git status`. The file may be a symbolic link, which is read and written where it
 leads; what it leads to must be a regular file of at most 1 MiB, else the
 settings are refused as unreadable. Unknown keys — obsolete keys left by an older schema — are ignored
 so existing files survive schema changes; zero caps (`caps.plan_gate_seconds` takes `0`), empty gate arrays, and
@@ -2511,8 +2536,9 @@ on the base branch. Once every task landed on the plan branch, the final plan
 gates passed and the plan's completion is recorded there, makina:
 
 1. checks the base checkout again, as a local landing does: it must be on the
-   base branch, at the run's base and clean, and the plan branch must end in
-   the commit the final gates accepted;
+   base branch and at the run's base (your uncommitted changes there are not
+   looked at), and the plan branch must end in the commit the final gates
+   accepted;
 2. reads the request the run already records, when it records one: a request
    that is merged, or that was closed without anyone being told (see
    "Following the request" below), ends the delivery here, before any fetch or
@@ -2590,7 +2616,9 @@ never changes the delivery's outcome.
   squash and a rebase all land.
 
 Nothing changes, and the plan stays in review with the reason reported, when
-the base checkout is on another branch or has uncommitted changes, when the
+the base checkout is on another branch, when a file the move changes holds an
+uncommitted change of yours (the reason names the files), when the move past
+your merged commits would unstage a staged change, when the
 local base holds a commit the merged request does not, when another plan's run
 is live, when a stop was requested, when the request was merged into another
 branch than the base, when the remote's base does not hold the merge, or when

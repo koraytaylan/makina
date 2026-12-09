@@ -148,7 +148,7 @@ test.each([
     h.checkpoint.tasks.b.landingOid = undefined
   }
   if (kind === "base-dirty") {
-    await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+    await writeFile(join(h.root, REL, "notes.md"), "an uncommitted plan record\n")
   }
   if (kind === "base-branch") {
     await gitOk(h.root, ["checkout", "-b", "other-base"])
@@ -166,7 +166,7 @@ test.each(["base-dirty", "base-branch"])(
     const h = await completedFixture()
     await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
     if (kind === "base-dirty") {
-      await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+      await writeFile(join(h.root, REL, "notes.md"), "an uncommitted plan record\n")
     }
     if (kind === "base-branch") {
       await gitOk(h.root, ["checkout", "-b", "other-base"])

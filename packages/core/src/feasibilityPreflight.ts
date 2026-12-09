@@ -28,8 +28,10 @@ function runPlanPreflight(
 
 /**
  * What a preflight requires clean in its source checkout: the whole checkout
- * for approval and admission, or only the plan's own record while sibling plans
- * are concurrently authored in a shared planning checkout.
+ * of a host-owned one (the approval checkout), or only the plan's own record of
+ * a checkout that holds more than the host's work: the person's base checkout
+ * at admission, or a planning checkout where sibling plans are concurrently
+ * authored.
  */
 type CleanScope = "checkout" | "planRecord"
 

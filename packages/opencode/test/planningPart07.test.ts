@@ -190,7 +190,9 @@ test(
       "Architect: planning discovery",
       "Architect: 0001-math-core",
     ])
-    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow("clean checkout")
+    await expect(approvePlanningBranch(root, "math-tools")).rejects.toThrow(
+      `approval requires the configured base branch main checked out in ${root}`,
+    )
   },
   TEST_TIMEOUT_MS,
 )

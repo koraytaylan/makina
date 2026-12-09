@@ -41,7 +41,7 @@ test.each([
   ["failed baseline", "Plan feasibility failed"],
   ["missing proof", "no approved lightweight proof"],
   ["conflicting proof", "conflicts with factory configuration"],
-  ["dirty checkout", "working tree is not clean"],
+  ["dirty checkout", "plan records under docs/plans have uncommitted changes"],
   ["wrong branch", "check out the base branch first"],
   ["unfinished dependency", "refused"],
 ])("repair and implementation agree before a checkpoint exists: %s", async (kind, message) => {

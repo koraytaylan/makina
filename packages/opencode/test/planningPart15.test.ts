@@ -124,24 +124,26 @@ test(
 )
 
 test(
-  "approval lands nothing when the base checkout changes during approval",
+  "an approval lands past a change the user makes to an unrelated file once it starts landing, and keeps that change",
   async () => {
     const root = await fixture()
     await author(plannerFor(root).planner, [briefs[0]])
     const before = await revParse(root, "refs/heads/main")
-    await expect(
-      approvePlanningBranch(root, "math-tools", {
-        log: (message) => {
-          // The user dirties the invoking checkout once the approval starts landing.
-          if (message.startsWith("approval of ")) {
-            writeFileSync(join(root, "concurrent.txt"), "user edit during approval")
-          }
-        },
-      }),
-    ).rejects.toThrow("base checkout changed during approval; nothing landed")
-    expect(await revParse(root, "refs/heads/main")).toBe(before)
+    const report = await approvePlanningBranch(root, "math-tools", {
+      log: (message) => {
+        // The user edits the invoking checkout once the approval starts landing.
+        if (message.startsWith("approval of ")) {
+          writeFileSync(join(root, "concurrent.txt"), "user edit during approval")
+        }
+      },
+    })
+    expect(report).toContain("Approved plans/math-tools")
+    expect(await revParse(root, "refs/heads/main")).not.toBe(before)
     expect(await readFile(join(root, "concurrent.txt"), "utf8")).toBe("user edit during approval")
-    expect((await listPlanningRecords(root))[0].approvedOid).toBeUndefined()
+    expect(await gitOk(root, ["status", "--porcelain=v1", "--untracked-files=all"])).toBe(
+      "?? concurrent.txt\n",
+    )
+    expect((await listPlanningRecords(root))[0].approvedOid).toBeDefined()
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
   },
   TEST_TIMEOUT_MS,

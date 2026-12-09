@@ -1,12 +1,18 @@
 import type { IntegrationAcceptance } from "./factoryTypes.ts"
-import { git, gitOk, shortOid } from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
-import { diffNameOnly, LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
-import { noop } from "./noop.ts"
+import { diffNameOnly } from "./gitStatus.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
 
+/**
+ * Build the landing commit of the verified completion commit `integration.head` in `directory`, a
+ * host-owned checkout of the run's base, with the configured strategy. The person's checkout is
+ * never touched: the commit is moved onto the base branch afterwards (`forwardBase`).
+ * @returns The landing commit, the checkout's HEAD.
+ * @throws {Error} When Git refuses the merge or the squash's staged paths are not exactly the plan's.
+ */
 async function mergePlan(options: {
-  root: string
+  directory: string
   strategy: FactoryConfig["landStrategy"]
   gates: FactoryConfig["gates"]
   planBranch: string
@@ -15,26 +21,22 @@ async function mergePlan(options: {
   skipped: string[]
   integration: IntegrationAcceptance
   taskLines: string
-}): Promise<void> {
-  const { root, strategy, gates, planBranch, plan, runnable, skipped, integration, taskLines } =
-    options
+}): Promise<string> {
+  const { directory, strategy, gates, planBranch, plan, runnable, skipped, integration } = options
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
   const { head } = integration
   const subject = landingSubject(strategy, plan.slug)
   if (strategy === "merge") {
-    await undoFailedLanding(
-      root,
-      ["merge", "--abort"],
-      gitOk(root, ["merge", "--no-ff", head, "-m", subject]),
-    )
-    return
+    await gitOk(directory, ["merge", "--no-ff", head, "-m", subject])
+    return await revParse(directory, "HEAD")
   }
-  await undoFailedLanding(root, SQUASH_UNDO, gitOk(root, ["merge", "--squash", head]))
+  await gitOk(directory, ["merge", "--squash", head])
   await commitSquashedPlan(
-    root,
+    directory,
     { planBranch, head },
-    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gateLines(gates)}`,
+    `${subject}\n\nPlan ${plan.relPath} is complete: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${options.taskLines}\n\nGates:\n${gateLines(gates)}`,
   )
+  return await revParse(directory, "HEAD")
 }
 
 /** The subject line of the commit a local landing of plan `slug` writes with `strategy`. */
@@ -56,25 +58,19 @@ function diffPaths(root: string, args: string[]): Promise<string[]> {
 }
 
 /**
- * Commit exactly the squash-staged changes of the verified plan `head` in the
- * base checkout. Unlike `git add -A`, this never sweeps untracked or modified
- * local files into the landing; a force-staged local settings file the plan
- * did not change is unstaged while its working copy is kept, and any other
- * index drift fails closed before a commit is written.
+ * Commit exactly the squash-staged changes of the verified plan `head` in the landing checkout.
+ * Unlike `git add -A`, this never sweeps anything else into the landing, and any index drift fails
+ * closed before a commit is written.
  * @throws {Error} When the staged paths differ from the plan branch's changes.
  */
 async function commitSquashedPlan(
-  root: string,
+  directory: string,
   landing: { planBranch: string; head: string },
   message: string,
 ): Promise<void> {
   const { planBranch, head } = landing
-  const planPaths = new Set(await diffPaths(root, ["HEAD", head]))
-  let staged = await diffPaths(root, ["--cached"])
-  if (staged.includes(LOCAL_FACTORY_SETTINGS) && !planPaths.has(LOCAL_FACTORY_SETTINGS)) {
-    await gitOk(root, ["restore", "--staged", "--", LOCAL_FACTORY_SETTINGS])
-    staged = await diffPaths(root, ["--cached"])
-  }
+  const planPaths = new Set(await diffPaths(directory, ["HEAD", head]))
+  const staged = await diffPaths(directory, ["--cached"])
   const stagedPaths = new Set(staged)
   const unexpected = staged.filter((path) => !planPaths.has(path))
   const missing = [...planPaths].filter((path) => !stagedPaths.has(path))
@@ -92,49 +88,26 @@ async function commitSquashedPlan(
       choice6 = ""
     }
     throw new Error(
-      `refusing to land ${planBranch}: the squash index does not match the plan branch${choice5}${choice6} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
+      `refusing to land ${planBranch}: the squash index does not match the plan branch${choice5}${choice6} — nothing was landed and the plan branch is preserved`,
     )
   }
-  await undoFailedLanding(root, SQUASH_UNDO, gitOk(root, ["commit", "-m", message]))
-}
-
-/** Discards a failed squash landing's staged changes; the base checkout was clean before it. */
-const SQUASH_UNDO = ["reset", "--merge"]
-
-/**
- * Await one base-landing Git step; when it fails, run `undo` (best effort, its
- * own failure ignored) before rethrowing, so a refused landing never leaves
- * MERGE_HEAD or a staged merge in the user's base checkout. Every landing
- * command runs with hooks disabled, so this covers Git's own refusals.
- */
-async function undoFailedLanding(
-  root: string,
-  undo: string[],
-  step: Promise<string>,
-): Promise<void> {
-  try {
-    await step
-  } catch (error) {
-    await git(root, undo).catch(noop)
-    throw error
-  }
+  await gitOk(directory, ["commit", "-m", message])
 }
 
 /**
- * The landing must reproduce the verified head's tree exactly: the base was
- * pinned to the run's base before landing, so either strategy yields that
- * tree, and any difference fails closed before the landed phase is recorded.
+ * The landing must reproduce the verified head's tree exactly: the landing checkout was made from
+ * the run's base, so either strategy yields that tree, and any difference fails closed before the
+ * base branch moves or the landed phase is recorded.
  * @throws {Error} Naming the landing commit and the verified head when their trees differ.
  */
-async function assertLandedTree(root: string, head: string): Promise<void> {
-  const [landed, verified] = await Promise.all([
-    revParse(root, "HEAD^{tree}"),
+async function assertLandedTree(root: string, landed: string, head: string): Promise<void> {
+  const [landedTree, verified] = await Promise.all([
+    revParse(root, `${landed}^{tree}`),
     revParse(root, `${head}^{tree}`),
   ])
-  if (landed !== verified) {
-    const landing = shortOid(await revParse(root, "HEAD"))
+  if (landedTree !== verified) {
     throw new Error(
-      `refused: the landing commit ${landing} on the base does not hold the verified tree of ${shortOid(head)}; the landing is left unrecorded for inspection and the plan branch is preserved`,
+      `refused: the landing commit ${shortOid(landed)} does not hold the verified tree of ${shortOid(head)}; nothing was landed and the plan branch is preserved`,
     )
   }
 }

@@ -18,6 +18,8 @@ import {
   feasibilityDirectories,
   fixture,
   models,
+  RECORD_NOTE,
+  RECORDS_REFUSAL,
   SLUG,
   savedRun,
   scratchDirectory,
@@ -30,16 +32,16 @@ afterEach(() => removeFixtures(feasibilityDirectories.splice(0)))
 test("admission distinguishes refusal from nothing to run by kind, not message text", async () => {
   const { root, plan } = await fixture()
   const config = parseFactoryConfig('base_branch="main"')
-  await writeFile(join(root, "user.txt"), "preserve me\n")
+  await writeFile(join(root, RECORD_NOTE), "preserve me\n")
   const refused = await implementationAdmission(root, plan, config, {
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     log: () => undefined,
   })
   expect(refused).toMatchObject({
     kind: "refused",
-    reason: expect.stringContaining("working tree is not clean"),
+    reason: expect.stringContaining(RECORDS_REFUSAL),
   })
-  await rm(join(root, "user.txt"))
+  await rm(join(root, RECORD_NOTE))
   const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
   expect(
     await implementationAdmission(root, done, config, {
@@ -143,13 +145,13 @@ test("the structural precheck refuses, finds nothing, or proceeds without any wi
   expect(
     await implementationPrecheck(root, plan, parseFactoryConfig('base_branch="trunk"')),
   ).toMatchObject({ kind: "refused", reason: expect.stringContaining("base_branch is 'trunk'") })
-  await writeFile(join(root, "user.txt"), "preserve me\n")
+  await writeFile(join(root, RECORD_NOTE), "preserve me\n")
   expect(await implementationPrecheck(root, plan, config)).toMatchObject({
     kind: "refused",
-    reason: expect.stringContaining("working tree is not clean"),
+    reason: expect.stringContaining(RECORDS_REFUSAL),
     repairable: false,
   })
-  await rm(join(root, "user.txt"))
+  await rm(join(root, RECORD_NOTE))
   const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
   expect(await implementationPrecheck(root, done, config)).toMatchObject({ kind: "nothing" })
   expect(await implementationPrecheck(root, plan, config)).toEqual({
@@ -208,16 +210,16 @@ test("admission checks the cheap structure before configured models, then refuse
     lookups.push(model)
     return Promise.resolve(false)
   }
-  await writeFile(join(root, "user.txt"), "preserve me\n")
+  await writeFile(join(root, RECORD_NOTE), "preserve me\n")
   expect(
     await implementationAdmission(root, plan, config, {
       modelGrammar: OPENCODE_MODEL_GRAMMAR,
       log: () => undefined,
       modelExists,
     }),
-  ).toMatchObject({ kind: "refused", reason: expect.stringContaining("working tree is not clean") })
+  ).toMatchObject({ kind: "refused", reason: expect.stringContaining(RECORDS_REFUSAL) })
   expect(lookups).toEqual([])
-  await rm(join(root, "user.txt"))
+  await rm(join(root, RECORD_NOTE))
   const logged: string[] = []
   expect(
     await implementationAdmission(root, plan, config, {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "@makina/core/checkpoint.ts"
 import { PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
@@ -85,7 +86,7 @@ test("a dashboard stop written after admission but before the run begins names i
   expect(h.api.created.some((entry) => String(entry.title).startsWith("Developer:"))).toBe(false)
 })
 
-test("a fresh run whose base checkout turns dirty after admission logs the deferred migration", async () => {
+test("a fresh run whose base checkout turns dirty after admission logs the deferred migration, still lands, and keeps the change", async () => {
   const h = await harness("migration-deferred", "true", {
     develop: DEVELOP,
     review: ACCEPT,
@@ -99,11 +100,13 @@ test("a fresh run whose base checkout turns dirty after admission logs the defer
     h.api.activity.push(input)
     return Promise.resolve({})
   }
-  // Landing later refuses the same dirty base instead of sweeping the edit in.
-  await expect(h.run()).rejects.toThrow("has uncommitted changes; preserving user work")
+  // The landing is built apart from the person's checkout and moves it past a file the plan does not
+  // change, so the edit is neither swept in nor refused.
+  expect(await h.run()).toStartWith("completed: plan 0001-add-math-module")
   expect(h.logs).toContain(
     "local settings migration deferred until after landing: the base checkout has uncommitted changes",
   )
+  expect(await readFile(join(h.root, "untracked.txt"), "utf8")).toBe("user data\n")
   expect(await gitOk(h.root, ["log", "--format=%s"])).not.toContain(
     "chore: ignore makina factory settings",
   )

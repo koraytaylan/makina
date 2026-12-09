@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { gitOk, shortOid } from "@makina/core/git.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
 import { PLAN_RECORD_PATH, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
@@ -52,7 +53,7 @@ test("task edits between accepted review and landing cannot bypass verification"
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
 })
 
-test.each(["user plan edit", "advanced base", "switched branch"])(
+test.each(["user edit of a plan file", "advanced base", "switched branch"])(
   "landing preserves the checkout when implementation encounters a %s",
   async (kind) => {
     const h = await harness(`base-changed-${kind.replaceAll(" ", "-")}`, "true", {
@@ -63,8 +64,8 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
     const record = h.logs.push.bind(h.logs)
     h.logs.push = (...lines: string[]): number => {
       if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
-        if (kind === "user plan edit") {
-          writeFileSync(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "User edit: preserve me.\n")
+        if (kind === "user edit of a plan file") {
+          writeFileSync(join(h.root, PLAN_RECORD_PATH, "STATUS.md"), "User edit: preserve me.\n")
         } else if (kind === "advanced base") {
           execFileSync("git", ["commit", "--allow-empty", "-qm", "test: user advanced base"], {
             cwd: h.root,
@@ -81,7 +82,7 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
       throw new Error("missing fixture checkpoint")
     }
     const refusals: Record<string, string> = {
-      "user plan edit": `refused: base checkout ${h.root} has uncommitted changes`,
+      "user edit of a plan file": `refused: the base checkout ${h.root} has uncommitted changes in 1 file that the move to `,
       "advanced base": `refused: main moved from the run's base ${shortOid(checkpoint.base)} to `,
       "switched branch": `refused: base checkout ${h.root} is on branch user-branch, not main`,
     }
@@ -90,10 +91,12 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
     expect(refusal).toContain("preserving user work and the unlanded plan branch")
     expect(checkpoint.failureReason).toContain(expected)
     const preserved: Record<string, () => Promise<void>> = {
-      "user plan edit": async () => {
-        expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
+      "user edit of a plan file": async () => {
+        expect(await readFile(join(h.root, PLAN_RECORD_PATH, "STATUS.md"), "utf8")).toBe(
           "User edit: preserve me.\n",
         )
+        expect(await gitOk(h.root, ["diff", "--cached", "--name-only"])).toBe("")
+        expect(await revParse(h.root, "HEAD")).toBe(checkpoint.base)
       },
       "advanced base": async () => {
         expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")

@@ -1,12 +1,13 @@
 /** Approval preconditions on the planning and base checkouts, the disposable approval checkout and the readiness proofs run in it. */
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
+import { planRecordsRefusal } from "./baseCheckout.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { runExecutionChecks } from "./executionWitness.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { isAbsentPathError } from "./fsPath.ts"
 import type { GateRunOptions } from "./gateResult.ts"
-import { checkoutAt } from "./gitRepository.ts"
+import { checkoutAt, currentBranch } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { planningHome } from "./planningRecords.ts"
@@ -89,7 +90,9 @@ async function canonicalPlanningCheckout(directory: string, branch: string): Pro
 
 /**
  * Check that the configured base is unchanged, the planning worktree exists at its
- * canonical path and is clean on its branch, and the user checkout is clean on the base.
+ * canonical path and is clean on its branch, and the user checkout is on the base with its plan
+ * records committed. Every other uncommitted change in the user checkout is theirs and never judged:
+ * the approval is built in a checkout of its own.
  */
 async function assertApprovalPreconditions(root: string, record: PlanningRecord): Promise<void> {
   const config = await loadFactoryConfig(root)
@@ -106,10 +109,14 @@ async function assertApprovalPreconditions(root: string, record: PlanningRecord)
   if (!(await checkoutAt(record.directory, { branch: record.branch }))) {
     throw new Error("planning checkout changed or is dirty")
   }
-  if (!(await checkoutAt(root, { branch: record.baseBranch }))) {
+  if ((await currentBranch(root)) !== record.baseBranch) {
     throw new Error(
-      `approval requires a clean checkout of configured base branch ${record.baseBranch}`,
+      `approval requires the configured base branch ${record.baseBranch} checked out in ${root}`,
     )
+  }
+  const uncommitted = await planRecordsRefusal(root)
+  if (uncommitted !== undefined) {
+    throw new Error(uncommitted)
   }
 }
 

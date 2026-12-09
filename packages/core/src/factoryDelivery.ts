@@ -255,8 +255,9 @@ async function tellDelivered(deps: FactoryDeps, published: PublishedDelivery): P
  * (`releaseDeliveredCheckout`), since the request may stay open for days and the branch holds the
  * delivered commit; a feedback round attaches a fresh one. Nothing after that save may throw: the
  * request is open, so a later failure is never reported as a failed or stopped run.
- * @throws {Error} The landing's own refusals of a moved or dirty base or a moved plan head, made
- *   before any network call, and any error that is not a delivery fault.
+ * @throws {Error} The landing's own refusals of a base checkout on another branch or moved from the
+ *   run's base, or of a moved plan head, made before any network call, and any error that is not a
+ *   delivery fault.
  */
 async function deliverCompletedPlan(
   deps: FactoryDeps,

@@ -1,5 +1,7 @@
 /** Intake through the real reading host and approval: a GitHub issue with its sub-issues becomes one approved plan. */
 import { expect, test } from "bun:test"
+import { readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { gitOk } from "@makina/core/git.ts"
 import { intakeStep } from "@makina/core/intake.ts"
 import { readIntakeRecord } from "@makina/core/intakeRecord.ts"
@@ -67,10 +69,17 @@ interface Taken extends Seeded {
   readonly notices: readonly string[]
 }
 
-/** One intake step over a seeded issue, read by the real reading host with scripted readers. */
-async function takeSeeded(github: FakeGithub): Promise<Taken> {
+/**
+ * One intake step over a seeded issue, read by the real reading host with scripted readers, after
+ * `prepare` changed the person's base checkout.
+ */
+async function takeSeeded(
+  github: FakeGithub,
+  prepare: (root: string) => Promise<void> = () => Promise.resolve(),
+): Promise<Taken> {
   const seeded = seededIssue(github)
   const { root, api, planner } = await readerFor()
+  await prepare(root)
   api.partReplies.set(String(seeded.first), [partReply("src/add.ts", { notes: READER_NOTE })])
   const notices: string[] = []
   const step = await intakeStep({
@@ -171,6 +180,30 @@ test(
       // No comment names the tool that posted it.
       const posted = [issue, first, second].flatMap((number) => bodies(github, number)).join("\n")
       expect(posted.toLowerCase()).not.toContain("makina")
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "an issue is approved in code while the base checkout holds uncommitted changes in unrelated files",
+  async () => {
+    await withFakeGithub({ repository: REPOSITORY, token: TOKEN }, async (github) => {
+      const status = ["status", "--porcelain=v1", "--untracked-files=all"]
+      let held = ""
+      const { step, root } = await takeSeeded(github, async (checkout) => {
+        await writeFile(join(checkout, "README.md"), "# Mine, unstaged\n")
+        await writeFile(join(checkout, "staged.txt"), "staged\n")
+        await gitOk(checkout, ["add", "staged.txt"])
+        await writeFile(join(checkout, "untracked.txt"), "untracked\n")
+        held = await gitOk(checkout, status)
+      })
+      expect(step.kind).toBe("planned")
+      const [batch] = await listPlanningRecords(root)
+      expect(batch?.approvedOid).toBeDefined()
+      expect(held).toBe(" M README.md\nA  staged.txt\n?? untracked.txt\n")
+      expect(await gitOk(root, status)).toBe(held)
+      expect(await readFile(join(root, "README.md"), "utf8")).toBe("# Mine, unstaged\n")
     })
   },
   TEST_TIMEOUT_MS,

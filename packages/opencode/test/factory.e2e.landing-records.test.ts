@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { gitOk } from "@makina/core/git.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "@makina/core/taskRetry.ts"
 import { INTEGRATION_WORKTREE_PATH, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
@@ -28,8 +29,8 @@ test("a landing commit whose tree differs from the verified head is never record
   // Whatever rewrites it, a sealed landing commit that drifted from the verified tree fails closed.
   const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
     const output = await original(cwd, args, options)
-    if (cwd === h.root && args.some((arg) => arg.startsWith("chore: land plan "))) {
-      await writeFile(join(h.root, "drift.txt"), "unverified\n")
+    if (cwd.endsWith("/landing") && args.some((arg) => arg.startsWith("chore: land plan "))) {
+      await writeFile(join(cwd, "drift.txt"), "unverified\n")
       await original(cwd, ["add", "--", "drift.txt"])
       await original(cwd, ["commit", "--amend", "--no-edit", "--quiet"])
     }
@@ -42,7 +43,10 @@ test("a landing commit whose tree differs from the verified head is never record
     stub.mockRestore()
   }
   expect(outcome).toContain("does not hold the verified tree")
-  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).not.toBe("landed")
+  const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
+  expect(checkpoint?.phase).not.toBe("landed")
+  // The drifted commit was built apart from the person's checkout, which never moved.
+  expect(await revParse(h.root, "HEAD")).toBe(checkpoint?.base ?? "")
 })
 
 /** Checkout removals refused during a run, and the restore of the real Git runner. */

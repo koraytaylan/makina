@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { type BaseFollow, fastForward, followRemoteBase, provenMove } from "../src/baseFollow.ts"
+import { type BaseFollow, followRemoteBase, provenMove } from "../src/baseFollow.ts"
 import { gitOk, shortOid } from "../src/git.ts"
 import { fetchRemoteCommit } from "../src/gitRemote.ts"
 import { currentBranch, revParse } from "../src/gitRepository.ts"
@@ -121,15 +121,76 @@ test("an unproven local commit after a merge-commit merge refuses too", async ()
   expect(reason).toContain(`the first ${shortOid(other)}`)
 })
 
-test("a base checkout with uncommitted changes refuses and changes nothing", async () => {
+/** Hold a staged, an unstaged and an untracked change in files no merge of the fixture changes. */
+async function holdUnrelatedChanges(root: string): Promise<string> {
+  await writeFile(join(root, "file.txt"), "unstaged\n")
+  await writeFile(join(root, "staged.txt"), "staged\n")
+  await gitOk(root, ["add", "staged.txt"])
+  await writeFile(join(root, "untracked.txt"), "untracked\n")
+  return gitOk(root, ["status", "--porcelain=v1", "--untracked-files=all"])
+}
+
+test("a merge-commit merge fast-forwards past unrelated staged, unstaged and untracked changes and leaves them as they were", async () => {
+  const fixture = await deliveredPlan()
+  const remoteBase = await mergedRemoteBase(fixture, "merge")
+  const held = await holdUnrelatedChanges(fixture.root)
+  expect(await follow(fixture, remoteBase)).toEqual({ kind: "forwarded", to: remoteBase })
+  expect(await revParse(fixture.root, "HEAD")).toBe(remoteBase)
+  expect(await gitOk(fixture.root, ["status", "--porcelain=v1", "--untracked-files=all"])).toBe(
+    held,
+  )
+  expect(await readFile(join(fixture.root, "file.txt"), "utf8")).toBe("unstaged\n")
+  expect(await gitOk(fixture.root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
+})
+
+test("a squash merge moves the base past unrelated unstaged and untracked changes and leaves them as they were", async () => {
   const fixture = await deliveredPlan()
   const remoteBase = await mergedRemoteBase(fixture, "squash")
-  await writeFile(join(fixture.root, "approval.txt"), "edited\n")
+  await writeFile(join(fixture.root, "file.txt"), "unstaged\n")
+  await writeFile(join(fixture.root, "untracked.txt"), "untracked\n")
+  const held = await gitOk(fixture.root, ["status", "--porcelain=v1", "--untracked-files=all"])
+  expect(await follow(fixture, remoteBase)).toMatchObject({ kind: "moved", to: remoteBase })
+  expect(await revParse(fixture.root, "HEAD")).toBe(remoteBase)
+  expect(await gitOk(fixture.root, ["status", "--porcelain=v1", "--untracked-files=all"])).toBe(
+    held,
+  )
+  expect(await readFile(join(fixture.root, "file.txt"), "utf8")).toBe("unstaged\n")
+})
+
+test("a fast-forward that changes a file holding an uncommitted change refuses, names it and changes nothing", async () => {
+  const fixture = await deliveredPlan()
+  const remoteBase = await mergedRemoteBase(fixture, "merge")
+  await gitOk(fixture.root, ["reset", "-q", "--hard", fixture.base])
+  await writeFile(join(fixture.root, "task.txt"), "mine\n")
+  const { reason, unchanged } = await refusal(fixture, remoteBase)
+  expect(unchanged).toBe(true)
+  expect(reason).toContain("has uncommitted changes in 1 file")
+  expect(reason).toContain("(task.txt)")
+  expect(reason).toEndWith("nothing changed")
+})
+
+test("a proven move that changes a file holding an uncommitted change refuses, names it and changes nothing", async () => {
+  const fixture = await deliveredPlan()
+  const remoteBase = await mergedRemoteBase(fixture, "squash")
+  await writeFile(join(fixture.root, "other.txt"), "untracked, and added by the merge\n")
+  await writeFile(join(fixture.root, "task.txt"), "untracked, and added by the merge\n")
+  const { reason, unchanged } = await refusal(fixture, remoteBase)
+  expect(unchanged).toBe(true)
+  expect(reason).toContain(`the base checkout ${fixture.root} has uncommitted changes in 2 files`)
+  expect(reason).toContain("(other.txt, task.txt)")
+  expect(reason).toEndWith("nothing changed")
+})
+
+test("a staged change refuses the proven move, which would unstage it, and changes nothing", async () => {
+  const fixture = await deliveredPlan()
+  const remoteBase = await mergedRemoteBase(fixture, "squash")
   await writeFile(join(fixture.root, "staged.txt"), "staged\n")
   await gitOk(fixture.root, ["add", "staged.txt"])
   const { reason, unchanged } = await refusal(fixture, remoteBase)
   expect(unchanged).toBe(true)
-  expect(reason).toBe(`the base checkout ${fixture.root} has uncommitted changes; nothing changed`)
+  expect(reason).toBe(
+    `the base checkout ${fixture.root} has staged changes, which the move to ${shortOid(remoteBase)} would unstage; commit or unstage them; nothing changed`,
+  )
 })
 
 test("a base checkout on another branch refuses and changes nothing", async () => {
@@ -169,7 +230,7 @@ test("a commit made on the base after its commits were proven is never moved pas
   expect(await staleMove(fixture, fixture.approval, remoteBase)).toEqual({
     outcome: {
       kind: "refused",
-      reason: `the base checkout ${fixture.root} was at ${shortOid(later)} on branch main when it was moved, not at the ${shortOid(fixture.approval)} of main whose commits were proven, so the move was undone; nothing changed`,
+      reason: `the base checkout ${fixture.root} was at ${shortOid(later)} on branch main when it was moved, not at the ${shortOid(fixture.approval)} of main that was judged, so the move was undone; nothing changed`,
     },
     unchanged: true,
   })
@@ -182,52 +243,7 @@ test("a checkout that left the base branch after its commits were proven is put 
   const { outcome, unchanged } = await staleMove(fixture, fixture.approval, remoteBase)
   expect(outcome).toEqual({
     kind: "refused",
-    reason: `the base checkout ${fixture.root} was at ${shortOid(fixture.approval)} on branch elsewhere when it was moved, not at the ${shortOid(fixture.approval)} of main whose commits were proven, so the move was undone; nothing changed`,
+    reason: `the base checkout ${fixture.root} was at ${shortOid(fixture.approval)} on branch elsewhere when it was moved, not at the ${shortOid(fixture.approval)} of main that was judged, so the move was undone; nothing changed`,
   })
-  expect(unchanged).toBe(true)
-})
-
-/** Run the fast-forward from `judged`, which the base checkout is no longer at: its outcome, and whether the repository is as it was. */
-async function staleForward(fixture: DeliveredPlan, judged: string, remoteBase: string) {
-  const before = await repositoryState(fixture.root)
-  const target = { baseBranch: BASE, remoteBase, mergedHead: fixture.head }
-  const outcome = await fastForward(fixture.root, judged, target)
-  return { outcome, unchanged: (await repositoryState(fixture.root)) === before }
-}
-
-test("a checkout that left the base branch after its fast-forward was judged is put back: no other branch is forwarded", async () => {
-  const fixture = await deliveredPlan()
-  const remoteBase = await mergedRemoteBase(fixture, "merge")
-  await gitOk(fixture.root, ["switch", "-q", "-c", "elsewhere"])
-  expect(await staleForward(fixture, fixture.approval, remoteBase)).toEqual({
-    outcome: {
-      kind: "refused",
-      reason: `the base checkout ${fixture.root} was at ${shortOid(fixture.approval)} on branch elsewhere when it was moved, not at the ${shortOid(fixture.approval)} of main whose commits were proven, so the move was undone; nothing changed`,
-    },
-    unchanged: true,
-  })
-  expect(await revParse(fixture.root, "refs/heads/elsewhere")).toBe(fixture.approval)
-})
-
-test("a base that was moved to another commit after its fast-forward was judged is put back there, and the move refused", async () => {
-  const fixture = await deliveredPlan()
-  const remoteBase = await mergedRemoteBase(fixture, "merge")
-  // The person took the approval off the base again: a fast-forward from there was never judged.
-  await gitOk(fixture.root, ["reset", "-q", "--keep", fixture.base])
-  expect(await staleForward(fixture, fixture.approval, remoteBase)).toEqual({
-    outcome: {
-      kind: "refused",
-      reason: `the base checkout ${fixture.root} was at ${shortOid(fixture.base)} on branch main when it was moved, not at the ${shortOid(fixture.approval)} of main whose commits were proven, so the move was undone; nothing changed`,
-    },
-    unchanged: true,
-  })
-})
-
-test("a fast-forward Git refuses changes nothing", async () => {
-  const fixture = await deliveredPlan()
-  const remoteBase = await mergedRemoteBase(fixture, "squash")
-  // After a squash the local base is no ancestor of the remote base, so Git itself refuses.
-  const { outcome, unchanged } = await staleForward(fixture, fixture.approval, remoteBase)
-  expect(outcome.kind).toBe("refused")
   expect(unchanged).toBe(true)
 })

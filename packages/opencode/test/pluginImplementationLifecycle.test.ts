@@ -100,10 +100,12 @@ test("a refusal the factory returns reads like a thrown start refusal", async ()
   await repository()
   const api = new CommandSessions(() => root)
   const { tool } = await command(api)
-  // A dirty tree makes the factory's structural precheck return a refusal rather than throw.
-  await writeFile(join(root, "stray.txt"), "uncommitted\n")
+  // An uncommitted plan record makes the factory's structural precheck return a refusal rather than throw.
+  await writeFile(join(root, "docs/plans/0001-result/stray.md"), "uncommitted\n")
   const report = await executeFactory(tool)
-  expect(report).toStartWith("Makina factory refused to start: the working tree is not clean")
+  expect(report).toStartWith(
+    "Makina factory refused to start: the plan records under docs/plans have uncommitted changes",
+  )
   expect(report).not.toContain("refused: ")
   expect(report).not.toContain("Makina factory report for")
   expect(api.children).toEqual([])
