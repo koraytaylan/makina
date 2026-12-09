@@ -8,7 +8,6 @@ import { runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import { oneLine } from "./nowViewText.ts"
-import { parsePlanNumber } from "./planNumbers.ts"
 import { isUnloadStopCause } from "./pluginResumeState.ts"
 
 /** The sentences of a run that needs a person, by what is known of how it ended. */
@@ -29,7 +28,11 @@ function repairGaveUp(plan: DashboardPlan): boolean {
   )
 }
 
-/** The sentence of a run the automatic repair gave up on: the two ways on, the repair named as the person types it. */
+/**
+ * The sentence of a run the automatic repair gave up on: the two ways on. The repair is named as the
+ * person types it, by the plan's slug, since a repair request binds a plan only by its slug or its
+ * path, never by a bare number.
+ */
 function gaveUpStep(plan: string): string {
   return `Automatic repair gave up. Resume it, or type /${REPAIR_COMMAND_NAME} ${plan} and what to change.`
 }
@@ -62,7 +65,7 @@ function needsNextStep(plan: DashboardPlan): string {
     return CLOSED_STEP
   }
   if (repairGaveUp(plan)) {
-    return oneLine(gaveUpStep(String(parsePlanNumber(plan.slug) ?? plan.slug)), NOW_NOTE_CHARACTERS)
+    return oneLine(gaveUpStep(plan.slug), NOW_NOTE_CHARACTERS)
   }
   return defaultStep(plan)
 }

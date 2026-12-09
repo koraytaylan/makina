@@ -97,7 +97,7 @@ test("a run the automatic repair gave up on, or whose request was closed, says s
     nowView(inputs({ plans: [failedPlan("0001-a", { stopReason: AUTOMATIC_REPAIR_STOP })] }), NOW),
   )
   expect(gave.sentence).toBe(
-    "Automatic repair gave up. Resume it, or type /makina-repair 1 and what to change.",
+    "Automatic repair gave up. Resume it, or type /makina-repair 0001-a and what to change.",
   )
   expect(cardsOf(gave, "needs-you")[0]?.title).toBe("Run failed · repair gave up")
   const closed = failedPlan("0001-a", { delivery: { ...DELIVERY, closed: true } })
