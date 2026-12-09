@@ -8,6 +8,7 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import {
   MAX_WATCH_ACTIVITY_BYTES,
   MAX_WATCH_STEP_CHARACTERS,
+  onWatchActivityChange,
   readWatchActivity,
   removeWatchActivity,
   saveWatchActivity,
@@ -121,4 +122,20 @@ test("a removed record is gone, and removing one that is gone is no failure", as
   await saveWatchActivity(root, STATE)
   await removeWatchActivity(root)
   expect(await readWatchActivity(root, undefined)).toBeUndefined()
+})
+
+test("a listener is told the checkout root after a save and after a removal, a throwing one is swallowed, and a stopped one is not told", async () => {
+  const root = await fixture()
+  const told: string[] = []
+  const stop = onWatchActivityChange((at) => told.push(`first ${at}`))
+  const stopThrowing = onWatchActivityChange(() => {
+    throw new Error("a listener that breaks")
+  })
+  await saveWatchActivity(root, STATE)
+  await removeWatchActivity(root)
+  expect(told).toEqual([`first ${root}`, `first ${root}`])
+  stop()
+  stopThrowing()
+  await saveWatchActivity(root, STATE)
+  expect(told).toHaveLength(2)
 })

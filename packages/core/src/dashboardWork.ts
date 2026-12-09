@@ -112,13 +112,16 @@ async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
   }
 }
 
-/** The tracker's look: a recent one reused, and one being made shared, so one look serves every reader. */
-function trackerLook(inputs: ServiceInputs, now: number): Promise<TrackerLook> {
+/**
+ * The tracker's look: a recent one reused, and one being made shared, so one look serves every reader.
+ * `freshMs` is how old a look this reader still takes; a failed one is always asked again sooner.
+ */
+function trackerLook(inputs: ServiceInputs, now: number, freshMs: number): Promise<TrackerLook> {
   const { finished, running } = looks()
   const key = lookKey(inputs.root, inputs.config)
   const known = finished.get(key)
   if (known !== undefined) {
-    let fresh = WORK_FRESH_MS
+    let fresh = freshMs
     if (known.look.error !== undefined) {
       fresh = WORK_FAILED_FRESH_MS
     }
@@ -207,11 +210,14 @@ const SERVICE_LABELS = {
 
 /**
  * The work the settings' source selects, listed with where makina has taken each item; undefined when
- * the source is the plan records themselves, which the plans list already is.
+ * the source is the plan records themselves, which the plans list already is. `freshMs` is how old a
+ * look at the tracker the caller still takes ({@link WORK_FRESH_MS} unless it says): a view that stays
+ * on screen unattended says a longer time, so it does not ask the tracker twice a minute for hours.
+ * Where makina has each item is read fresh on every call, whatever the look's age.
  */
 async function loadDashboardWork(
   root: string,
-  options: { now?: number } = {},
+  options: { now?: number; freshMs?: number } = {},
 ): Promise<DashboardWork | undefined> {
   let config: FactoryConfig
   try {
@@ -230,7 +236,7 @@ async function loadDashboardWork(
     return undefined
   }
   const [look, taken] = await Promise.all([
-    trackerLook({ root, config }, options.now ?? Date.now()),
+    trackerLook({ root, config }, options.now ?? Date.now(), options.freshMs ?? WORK_FRESH_MS),
     takenItems(root, config),
   ])
   const merged = mergedItems(look, taken.records)

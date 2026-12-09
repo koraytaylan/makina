@@ -131,6 +131,33 @@ test("a look at the tracker is reused while it is fresh and made again after, an
   })
 })
 
+test("a reader that takes an older look is not served a new one until its own time is up, and takes a newer look another reader made", async () => {
+  const patient = WORK_FRESH_MS * 10
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: "First" })
+    const look = (now: number, freshMs?: number) =>
+      withEnv(VARIABLES, () =>
+        loadDashboardWork(root, { now, ...(freshMs !== undefined && { freshMs }) }),
+      )
+    await look(START, patient)
+    const asked = jira.calls().length
+    jira.addIssue({ key: "ABC-2", summary: "Second" })
+    const kept = await look(START + patient - 1, patient)
+    expect(kept?.items.map((item) => item.key)).toEqual(["ABC-1"])
+    expect(jira.calls()).toHaveLength(asked)
+    // Another reader's own, shorter time makes a new look, which the patient reader then takes too.
+    await look(START + patient - 1)
+    const shared = await look(START + patient, patient)
+    expect(shared?.items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
+    const afterShared = jira.calls().length
+    expect(afterShared).toBeGreaterThan(asked)
+    const again = await look(START + patient * 2 - 1, patient)
+    expect(again?.items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
+    expect(jira.calls().length).toBeGreaterThan(afterShared)
+  })
+})
+
 test("a tracker that cannot be read says so and the items makina took are still listed, never a token", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     await writeSettings(root, ...settingsFor(jiraTable(jira)))

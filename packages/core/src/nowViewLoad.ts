@@ -18,7 +18,7 @@ import type { NowView } from "./nowViewTypes.ts"
 import { readFactoryActivity } from "./progress.ts"
 import { mapBounded } from "./sequential.ts"
 import { sourceSelection } from "./sourceSelection.ts"
-import { readStageRecord } from "./stageRecord.ts"
+import { readStageRecord, type StageRecord } from "./stageRecord.ts"
 import type { FactoryConfig } from "./types.ts"
 import { watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
@@ -29,12 +29,22 @@ const RUN_READ_LIMIT = 4
 /**
  * What a host may hand the loader in place of a read it already made: the plans its poll loaded
  * (`loadDashboardPlans`), the tracker's work (`loadDashboardWork`, whose look is shared for thirty
- * seconds anyway) and the clock. Whatever is absent is read here.
+ * seconds anyway) and the clock. Whatever is absent is read here; `work` handed over as undefined
+ * means the tracker is not asked at all, for a view that draws none of its open items, and
+ * `workFreshMs` is how old a look at the tracker a reader that does draw them still takes, for a view
+ * that stays on screen unattended. `stageRecord` is how a host that keeps
+ * its cards in memory and writes no stage record (Claude Code's run board) supplies a plan's record in
+ * place of the read from disk: it is asked for each plan the view draws a run of, a plan it answers
+ * nothing for has no record, and one that throws is a failure line of that run.
  */
 interface NowViewSources {
   readonly plans?: readonly DashboardPlan[]
   readonly work?: DashboardWork | undefined
+  readonly workFreshMs?: number
   readonly now?: number
+  readonly stageRecord?: (
+    slug: string,
+  ) => StageRecord | undefined | Promise<StageRecord | undefined>
 }
 
 /** The value of `read`, or `fallback` and a failure line saying `what` could not be read. */
@@ -76,11 +86,20 @@ function hasRunRecords(plan: DashboardPlan): boolean {
 }
 
 /** One run's activity snapshot and stage record, each read on its own so one that fails costs the other nothing. */
-async function runInput(root: string, slug: string): Promise<NowRunInput> {
+async function runInput(
+  root: string,
+  slug: string,
+  stageRecord: NowViewSources["stageRecord"],
+): Promise<NowRunInput> {
   const causes: string[] = []
   const [activity, record] = await Promise.all([
     guarded(causes, "the activity", undefined, () => readFactoryActivity(root, slug)),
-    guarded(causes, "the stage record", undefined, () => readStageRecord(root, slug)),
+    guarded(causes, "the stage record", undefined, async () => {
+      if (stageRecord === undefined) {
+        return await readStageRecord(root, slug)
+      }
+      return await stageRecord(slug)
+    }),
   ])
   return {
     slug,
@@ -134,8 +153,9 @@ async function workOf(
   if ("work" in sources) {
     return sources.work
   }
+  const { workFreshMs: freshMs } = sources
   return await guarded(failures, "the tracker's work", undefined, () =>
-    loadDashboardWork(root, { now }),
+    loadDashboardWork(root, { now, ...(freshMs !== undefined && { freshMs }) }),
   )
 }
 
@@ -152,7 +172,9 @@ async function loadNowViewInputs(
   const plans =
     sources.plans ?? (await guarded(failures, "the plans", [], () => loadDashboardPlans(root)))
   const [runs, intake, workCards, watch, work] = await Promise.all([
-    mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) => runInput(root, plan.slug)),
+    mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
+      runInput(root, plan.slug, sources.stageRecord),
+    ),
     intakeOf(root, config, failures),
     cardsOf(root, failures),
     watchView(root),

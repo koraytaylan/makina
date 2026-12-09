@@ -1,5 +1,5 @@
 /** The loader of the Now view over a fixture repository: what it reads on its own, and what it says it could not. */
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { loadNowView, loadNowViewInputs } from "../src/nowViewLoad.ts"
@@ -8,11 +8,12 @@ import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts
 import { captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { withFakeJira } from "./fakeJira.ts"
-import { NOW } from "./nowViewFixture.ts"
+import { NOW, plan, stage, task } from "./nowViewFixture.ts"
 import { jiraOptions } from "./sourceJiraFixture.ts"
 import { JIRA_SOURCE, jiraTable, writeSettings } from "./watchToolFixture.ts"
 import { sampleCard } from "./workCardFixture.ts"
 
+const dashboardWorkModule = await import("../src/dashboardWork.ts")
 const scratch = scratchDirectories("makina-now-view-")
 const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 const DIGEST_LENGTH = 64
@@ -86,5 +87,58 @@ test("plans the host already loaded are not read again", async () => {
     const view = await loadNowView(root, { now: NOW, plans: [], work: undefined })
     expect(view.counts.plans).toBe(0)
     expect(view.idle?.headline).toBe("Nothing is running.")
+  })
+})
+
+test("the tracker is asked only by a reader that did not hand its work over, and at that reader's own freshness", async () => {
+  await withDashboardState(scratch, "tracker", async ({ root }) => {
+    const look = spyOn(dashboardWorkModule, "loadDashboardWork").mockResolvedValue(undefined)
+    try {
+      await loadNowViewInputs(root, { now: NOW, plans: [], work: undefined })
+      expect(look).not.toHaveBeenCalled()
+      await loadNowViewInputs(root, { now: NOW, plans: [] })
+      expect(look.mock.calls).toEqual([[root, { now: NOW }]])
+      const patient = 300_000
+      await loadNowViewInputs(root, { now: NOW, plans: [], workFreshMs: patient })
+      expect(look.mock.calls.at(-1)).toEqual([root, { now: NOW, freshMs: patient }])
+    } finally {
+      look.mockRestore()
+    }
+  })
+})
+
+test("a host that supplies the stage records is asked for each run's plan in place of the disk, and a failing one is a line of failures", async () => {
+  await withDashboardState(scratch, "records", async ({ root }) => {
+    const running = plan("0001-add", {
+      execution: "running",
+      tasks: [task("T1", { status: "in_progress" })],
+    })
+    const asked: string[] = []
+    const view = await loadNowView(root, {
+      now: NOW,
+      plans: [running],
+      work: undefined,
+      stageRecord: (slug) => {
+        asked.push(slug)
+        return {
+          cards: Object.fromEntries([["T1", stage("review", { note: "round 2" })]]),
+          recent: [],
+        }
+      },
+    })
+    expect(asked).toEqual(["0001-add"])
+    expect(view.failures).toEqual([])
+    const card = view.blocks
+      .flatMap((block) => block.sections)
+      .find((entry) => entry.kind === "cards")
+    expect(card?.kind === "cards" && card.cards[0]?.who).toBe("round 2")
+    const failing = await loadNowView(root, {
+      now: NOW,
+      plans: [running],
+      work: undefined,
+      stageRecord: () => Promise.reject(new Error("the board is gone")),
+    })
+    expect(failing.failures.join(" ")).toContain("its run cannot be shown")
+    expect(failing.failures.join(" ")).toContain("the board is gone")
   })
 })

@@ -10,6 +10,7 @@ import { printableStart, printableText } from "./excerpt.ts"
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { journalFailure } from "./journal.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { watchRecordPath } from "./modeControl.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
@@ -80,6 +81,35 @@ async function activityPath(root: string): Promise<string> {
   return join(dirname(watchRecordPath(await repositoryIdentity(root))), WATCH_ACTIVITY_NAME)
 }
 
+/** Told the checkout root after every activity record written or removed in this process. */
+type WatchActivityListener = (root: string) => void
+
+function activityListeners(): Set<WatchActivityListener> {
+  return reloadSafeRegistry("watch.activityListeners", () => new Set<WatchActivityListener>())
+}
+
+/**
+ * Ask to be told, with the checkout root, after every activity record written or removed in this
+ * process, as {@link onWorkChange} (`workCards.ts`) tells of a work card. A listener that throws is
+ * journaled and swallowed. Answers the function that stops the telling.
+ */
+function onWatchActivityChange(listener: WatchActivityListener): () => void {
+  activityListeners().add(listener)
+  return () => {
+    activityListeners().delete(listener)
+  }
+}
+
+function tellActivityChange(root: string): void {
+  for (const listener of [...activityListeners()]) {
+    try {
+      listener(root)
+    } catch (error) {
+      journalFailure("watch activity listener", error)
+    }
+  }
+}
+
 function activityWrites(): KeyedSerializer {
   return reloadSafeRegistry("watch.activityWrites", () => createKeyedSerializer())
 }
@@ -103,7 +133,7 @@ function activityRecord(activity: WatchActivityState, at: number): WatchActivity
 
 /**
  * Keep what the watch of `root`'s repository does as of now, after the writes of the same watch
- * before it.
+ * before it, then tell the listeners.
  * @throws {Error} The write's own failure, for the caller to log.
  */
 async function saveWatchActivity(root: string, activity: WatchActivityState): Promise<void> {
@@ -113,17 +143,19 @@ async function saveWatchActivity(root: string, activity: WatchActivityState): Pr
     await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
     await writeFileAtomic(path, text, { mode: PRIVATE_FILE_MODE })
   })
+  tellActivityChange(root)
 }
 
 /**
- * Remove the activity record of `root`'s repository, after the writes before it; one already gone is
- * no failure.
+ * Remove the activity record of `root`'s repository, after the writes before it, then tell the
+ * listeners; one already gone is no failure.
  * @throws {Error} The removal's own failure, for the caller to log.
  */
 async function removeWatchActivity(root: string): Promise<void> {
   await activityWrites().run(root, async () => {
     await rm(await activityPath(root), { force: true })
   })
+  tellActivityChange(root)
 }
 
 /**
@@ -154,6 +186,7 @@ export type { WatchActivityRecord, WatchActivityState }
 export {
   MAX_WATCH_ACTIVITY_BYTES,
   MAX_WATCH_STEP_CHARACTERS,
+  onWatchActivityChange,
   readWatchActivity,
   removeWatchActivity,
   saveWatchActivity,
