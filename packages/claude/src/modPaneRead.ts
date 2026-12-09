@@ -10,7 +10,7 @@ import { printableExcerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import type { PaneShown, PaneState } from "./dashboardPaneView.tsx"
-import { readOpenTaskLogs } from "./modPaneLog.ts"
+import { readOpenDetails } from "./modPaneLog.ts"
 import { type HeldNow, NO_HELD_NOW, readNow } from "./modPaneNow.ts"
 import {
   type HeldPlans,
@@ -146,7 +146,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
   holder.plans = read.plans
   holder.now = read.now
   holder.state = read.shown
-  await readOpenTaskLogs(paneRequest($))
+  await readOpenDetails(paneRequest($))
   return undefined
 }
 

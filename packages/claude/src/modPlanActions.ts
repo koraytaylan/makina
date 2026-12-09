@@ -1,12 +1,12 @@
 /**
  * A press on a dashboard pane button: a plan row's, or an action of the Now tab (approve, start,
- * resume, check, take up, review, stop, retry, open a log, open the plans). A press that runs a command
- * asks the confirmation the core defines for its action (`actionSteps`), then runs exactly what the
- * typed command runs, with the same refusals, shows the outcome as a toast and on the transcript, since
- * a press has no command output row, and reads the pane again. A plan row's button is the equivalent
- * action of the Now view, so there is one table. Only the main chat runs a press. A press whose earlier
- * one is still in flight says so and runs nothing. A blocked plan's press runs nothing and shows why its
- * dependencies block it.
+ * resume, check, take up, review, stop, retry, open a log, open a plan's documents or the plans). A
+ * press that runs a command asks the confirmation the core defines for its action (`actionSteps`),
+ * then runs exactly what the typed command runs, with the same refusals, shows the outcome as a toast
+ * and on the transcript, since a press has no command output row, and reads the pane again. A plan
+ * row's button is the equivalent action of the Now view, so there is one table. Only the main chat
+ * runs a press. A press whose earlier one is still in flight says so and runs nothing. A blocked
+ * plan's press runs nothing and shows why its dependencies block it.
  */
 
 import { APPROVE_COMMAND_NAME, CONFIRM_FLAG } from "../../core/src/commandText.ts"
@@ -16,7 +16,7 @@ import { type ActionChoice, type ActionSteps, actionSteps } from "../../core/src
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import { askStep, cancelledReply } from "./commandConfirm.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
-import { openTaskDetailPress, selectTabPress } from "./modPane.ts"
+import { openPlanDetailPress, openTaskDetailPress, selectTabPress } from "./modPane.ts"
 import { refreshDashboardPane } from "./modPaneRead.ts"
 import { isMainChatSession, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
@@ -111,12 +111,16 @@ async function pressCommandAction(
 /**
  * Runs a press on an action of the Now tab. An action that lacks what its command needs (a target, a
  * plan, a task, an item) runs nothing, since a missing name would make the command act on more than was
- * shown.
+ * shown. Opening the plans lists them, or opens one plan's documents when the action names the plan.
  */
 async function pressNowAction($: ModHookContext, action: NowAction): Promise<void> {
   const { kind, plan, task } = action
   if (kind === "plans") {
-    selectTabPress($, PANE_PLANS_TAB)
+    if (plan === undefined) {
+      selectTabPress($, PANE_PLANS_TAB)
+    } else {
+      openPlanDetailPress($, plan)
+    }
     return
   }
   if (kind === "log") {

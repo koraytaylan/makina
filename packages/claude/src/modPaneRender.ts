@@ -12,16 +12,30 @@ import {
   type PaneShown,
   type PaneState,
 } from "./dashboardPaneView.tsx"
-import { closeTabPress, openTaskAgent, openTaskDetailPress, selectTabPress } from "./modPane.ts"
-import { type HeldLog, type PaneLogState, paneLogState, paneTaskKey } from "./modPaneLog.ts"
+import {
+  closeTabPress,
+  openPlanDetailPress,
+  openTaskAgent,
+  openTaskDetailPress,
+  selectTabPress,
+} from "./modPane.ts"
+import type { HeldDocs } from "./modPaneDocs.ts"
+import {
+  type HeldLog,
+  type PaneLogState,
+  type PaneTabRef,
+  paneLogState,
+  paneTabKey,
+} from "./modPaneLog.ts"
 import { paneHolder } from "./modPaneRead.ts"
 import { openNowAction, openPlanAction } from "./modPlanActions.ts"
 import { drawSettingsPane } from "./modSettings.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
-import type { PaneDetailTask } from "./paneDetailTask.ts"
+import { detailPlanOf, planTabLabel } from "./paneDetailPlan.ts"
 import { detailTaskOf } from "./paneDetailTask.ts"
-import type { PaneDetail, PaneDetailLog } from "./paneDetailView.tsx"
+import type { PaneDetail, PaneDetailLog, PaneDetailTab } from "./paneDetailView.tsx"
 import { PANE_ID } from "./paneModel.ts"
+import type { PaneDetailDocs } from "./panePlanDocView.tsx"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** The pane body's width in cells as the surface reports it, or the default width when it does not. */
@@ -53,13 +67,39 @@ function logOf(read: HeldLog | string | undefined): PaneDetailLog | undefined {
   return { lines: read.lines }
 }
 
-/** The task of the detail tab named `key`, if the view still lists it. */
-function taskOf(shown: PaneShown, logs: PaneLogState, key: string): PaneDetailTask | undefined {
-  const ref = logs.tabs.find((open) => paneTaskKey(open) === key)
-  if (ref === undefined) {
+/** The documents a plan's tab shows: its lines, its failure, or nothing while they are read for the first time. */
+function docsOf(read: HeldDocs | string | undefined): PaneDetailDocs | undefined {
+  if (read === undefined) {
     return undefined
   }
-  return detailTaskOf(shown.now, ref.plan, ref.task)
+  if (typeof read === "string") {
+    return { error: read }
+  }
+  return { lines: read.lines }
+}
+
+/** The tab strip's entry for an open detail: a task's id, or a plan's number. */
+function tabOf(ref: PaneTabRef): PaneDetailTab {
+  if ("task" in ref) {
+    return { key: paneTabKey(ref), label: ref.task, closable: true }
+  }
+  return { key: paneTabKey(ref), label: planTabLabel(ref.plan), closable: true }
+}
+
+/** What the active detail tab shows: a plan's header and documents, or the task the view still lists and its log. */
+function activeDetailOf(
+  shown: PaneShown,
+  logs: PaneLogState,
+): Pick<PaneDetail, "task" | "log" | "plan" | "docs"> {
+  const { active } = logs
+  const ref = logs.tabs.find((open) => paneTabKey(open) === active)
+  if (ref === undefined) {
+    return {}
+  }
+  if ("task" in ref) {
+    return { task: detailTaskOf(shown.now, ref.plan, ref.task), log: logOf(logs.logs.get(active)) }
+  }
+  return { plan: detailPlanOf(shown.plans, ref.plan), docs: docsOf(logs.docs.get(active)) }
 }
 
 /** The tab strip's presses and the open details the pane draws, or none while the pane shows no view. */
@@ -73,10 +113,9 @@ function paneDetailOf(
   }
   const { active } = logs
   return {
-    tabs: logs.tabs.map((ref) => ({ key: paneTaskKey(ref), label: ref.task, closable: true })),
+    tabs: logs.tabs.map(tabOf),
     active,
-    task: taskOf(state, logs, active),
-    log: logOf(logs.logs.get(active)),
+    ...activeDetailOf(state, logs),
     onSelect: (key) => selectTabPress($, key),
     onClose: (key) => closeTabPress($, key),
   }
@@ -102,6 +141,7 @@ function registerDashboardPane(on: ModOn): void {
         rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
         openDetail: (ref) => openTaskDetailPress($, ref),
+        openPlan: (plan) => openPlanDetailPress($, plan),
         detail: paneDetailOf(state, paneLogState(), $),
         planAction: (plan) => openPlanAction($, plan),
         action: (action) => openNowAction($, action),

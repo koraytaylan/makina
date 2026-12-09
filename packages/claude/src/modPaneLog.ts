@@ -1,16 +1,19 @@
 /**
- * The Claude Code mod's task details for the dashboard pane: the detail tabs the person has open, the
- * active one, and each open task's full log. A log is read page by page on each refresh and held under
- * its digest, so a log that did not change costs one page request per refresh. A log that changed while
- * its pages were read is read again on the next refresh rather than drawn half old and half new.
+ * The Claude Code mod's detail tabs for the dashboard pane: the tabs the person has open, the active one,
+ * each open task's full log and each open plan's documents. A log or a plan's documents are read page by
+ * page on each refresh and held under their digest, so one that did not change costs one page request
+ * per refresh. One that changed while its pages were read is read again on the next refresh rather than
+ * drawn half old and half new.
  */
 
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
+import { forEachSequentially } from "../../core/src/sequential.ts"
+import { type HeldDocs, type PanePlanRef, readPlanDocs } from "./modPaneDocs.ts"
+import { type HeldLines, readHeldLines, requestPage } from "./modPanePages.ts"
 import type { CommandOutcome } from "./modSupport.ts"
 import { PANE_NOW_TAB } from "./paneDetailView.tsx"
 import type { PaneLogLine } from "./paneLog.ts"
-import { type PaneLogPage, paneLogRequest, parsePaneLogPage } from "./paneTaskLogModel.ts"
+import { paneLogRequest, parsePaneLogPage } from "./paneTaskLogModel.ts"
 
 /** The line a task's log shows when Claude Code's engine sends a page that is not one. */
 const PANE_LOG_UNREADABLE_TEXT = "Claude Code sent a task log that cannot be read"
@@ -25,20 +28,22 @@ interface PaneTaskRef {
   readonly task: string
 }
 
+/** What a detail tab is open on: a task or a plan. */
+type PaneTabRef = PaneTaskRef | PanePlanRef
+
 /** A task's whole log as it was last read whole, under the digest that names it. */
-interface HeldLog {
-  readonly digest: string
-  readonly lines: readonly PaneLogLine[]
-}
+type HeldLog = HeldLines<PaneLogLine>
 
 /**
- * The detail tabs, the active tab and each open task's log: its lines, or the reason it could not be
- * read. `reading` numbers the reads of the open logs, so a read a newer one overtook changes nothing.
+ * The detail tabs, the active tab, and what each open tab holds: a task's log or a plan's documents, as
+ * their lines or the reason they could not be read. `reading` numbers the reads of the open tabs, so a
+ * read a newer one overtook changes nothing.
  */
 interface PaneLogState {
-  tabs: PaneTaskRef[]
+  tabs: PaneTabRef[]
   active: string
   logs: Map<string, HeldLog | string>
+  docs: Map<string, HeldDocs | string>
   reading: number
 }
 
@@ -47,32 +52,60 @@ function paneTaskKey(ref: PaneTaskRef): string {
   return JSON.stringify([ref.plan, ref.task])
 }
 
+/** The key of a detail tab: a task's, or a plan's, which is the slug alone and so never a task's. */
+function paneTabKey(ref: PaneTabRef): string {
+  if ("task" in ref) {
+    return paneTaskKey(ref)
+  }
+  return JSON.stringify([ref.plan])
+}
+
 /**
- * The state the dashboard pane's render hook and its presses share; a reload keeps the tabs open. A
- * state of an earlier shape stays behind under its own name, so this name changes with the shape.
+ * Registry name of the state the dashboard pane's render hook and its presses share. A state of an
+ * earlier shape stays behind under its own name, so this name changes with the shape.
  */
+const PANE_DETAIL_TABS_REGISTRY_NAME = "claude-pane-detail-tabs"
+
+/** The state the dashboard pane's render hook and its presses share; a reload keeps the tabs open. */
 function paneLogState(): PaneLogState {
   return reloadSafeRegistry(
-    "claude-pane-tabs",
-    (): PaneLogState => ({ tabs: [], active: PANE_NOW_TAB, logs: new Map(), reading: 0 }),
+    PANE_DETAIL_TABS_REGISTRY_NAME,
+    (): PaneLogState => ({
+      tabs: [],
+      active: PANE_NOW_TAB,
+      logs: new Map(),
+      docs: new Map(),
+      reading: 0,
+    }),
   )
 }
 
-/** Opens a task's detail tab, or focuses it when it is open already. */
-function openTaskDetail(ref: PaneTaskRef): void {
+/** Opens a detail tab, or focuses it when it is open already. */
+function openTab(ref: PaneTabRef): void {
   const state = paneLogState()
-  const key = paneTaskKey(ref)
-  if (!state.tabs.some((open) => paneTaskKey(open) === key)) {
+  const key = paneTabKey(ref)
+  if (!state.tabs.some((open) => paneTabKey(open) === key)) {
     state.tabs = [...state.tabs, ref]
   }
   state.active = key
 }
 
-/** Closes a detail tab and drops its log; closing the active one focuses the Now tab. */
+/** Opens a task's detail tab, or focuses it when it is open already. */
+function openTaskDetail(ref: PaneTaskRef): void {
+  openTab(ref)
+}
+
+/** Opens a plan's detail tab, which shows its documents, or focuses it when it is open already. */
+function openPlanDetail(ref: PanePlanRef): void {
+  openTab(ref)
+}
+
+/** Closes a detail tab and drops what it held; closing the active one focuses the Now tab. */
 function closeTaskDetail(key: string): void {
   const state = paneLogState()
-  state.tabs = state.tabs.filter((open) => paneTaskKey(open) !== key)
+  state.tabs = state.tabs.filter((open) => paneTabKey(open) !== key)
   state.logs.delete(key)
+  state.docs.delete(key)
   if (state.active === key) {
     state.active = PANE_NOW_TAB
   }
@@ -83,86 +116,62 @@ function selectPaneTab(key: string): void {
   paneLogState().active = key
 }
 
-/** Reads one page of a task's log, or says why it could not be read. */
-async function readPage(
-  request: (args: string) => Promise<CommandOutcome>,
-  ref: PaneTaskRef,
-  start: number,
-): Promise<PaneLogPage | string> {
-  const outcome = await request(paneLogRequest({ ...ref, start }))
-  if (!outcome.ok) {
-    return outcome.text
-  }
-  const page = parsePaneLogPage(outcome.text)
-  if (page === undefined || page.start !== start) {
-    return PANE_LOG_UNREADABLE_TEXT
-  }
-  return page
-}
-
-/**
- * A task's whole log, read page after page from the first line. A page that names another digest means
- * the log changed under the read, so the read stops with that text and the next refresh reads it again.
- * An unchanged log keeps the lines `held` holds.
- */
-async function readTaskLog(
+/** A task's whole log, read page after page from the first line. */
+function readTaskLog(
   request: (args: string) => Promise<CommandOutcome>,
   ref: PaneTaskRef,
   held: HeldLog | string | undefined,
 ): Promise<HeldLog | string> {
-  const first = await readPage(request, ref, 0)
-  if (typeof first === "string") {
-    return first
-  }
-  if (
-    typeof held === "object" &&
-    held.digest === first.digest &&
-    held.lines.length === first.total
-  ) {
-    return held
-  }
-  const lines = [...first.lines]
-  return repeatSequentially(async () => {
-    if (lines.length >= first.total) {
-      return { digest: first.digest, lines }
-    }
-    const page = await readPage(request, ref, lines.length)
-    if (typeof page === "string") {
-      return page
-    }
-    if (page.digest !== first.digest || page.lines.length === 0) {
-      return PANE_LOG_CHANGED_TEXT
-    }
-    lines.push(...page.lines)
-    return REPEAT
-  })
+  return readHeldLines(
+    (start) =>
+      requestPage(request, {
+        args: paneLogRequest({ ...ref, start }),
+        parse: parsePaneLogPage,
+        start,
+        unreadable: PANE_LOG_UNREADABLE_TEXT,
+      }),
+    held,
+    PANE_LOG_CHANGED_TEXT,
+  )
 }
 
 /**
- * Reads every open detail tab's log. A tab closed while its log was read keeps no log, a read a newer
- * one overtook keeps nothing, and a failed read is held as its text, so the pane shows the failure
- * beside the tab rather than a stale log.
+ * Reads every open detail tab: a task's log or a plan's documents. A tab closed while its read was under
+ * way keeps nothing, a read a newer one overtook keeps nothing, and a failed read is held as its text,
+ * so the pane shows the failure beside the tab rather than stale lines.
  */
-async function readOpenTaskLogs(request: (args: string) => Promise<CommandOutcome>): Promise<void> {
+async function readOpenDetails(request: (args: string) => Promise<CommandOutcome>): Promise<void> {
   const state = paneLogState()
   state.reading += 1
   const { reading } = state
   await forEachSequentially(state.tabs, async (ref) => {
-    const key = paneTaskKey(ref)
-    const read = await readTaskLog(request, ref, state.logs.get(key))
-    if (state.reading === reading && state.tabs.some((open) => paneTaskKey(open) === key)) {
-      state.logs.set(key, read)
+    const key = paneTabKey(ref)
+    const held = (): boolean =>
+      state.reading === reading && state.tabs.some((open) => paneTabKey(open) === key)
+    if ("task" in ref) {
+      const read = await readTaskLog(request, ref, state.logs.get(key))
+      if (held()) {
+        state.logs.set(key, read)
+      }
+      return
+    }
+    const read = await readPlanDocs(request, ref, state.docs.get(key))
+    if (held()) {
+      state.docs.set(key, read)
     }
   })
 }
 
-export type { HeldLog, PaneLogState, PaneTaskRef }
+export type { HeldLog, PaneLogState, PaneTabRef, PaneTaskRef }
 export {
   closeTaskDetail,
+  openPlanDetail,
   openTaskDetail,
+  PANE_DETAIL_TABS_REGISTRY_NAME,
   PANE_LOG_CHANGED_TEXT,
   paneLogState,
+  paneTabKey,
   paneTaskKey,
-  readOpenTaskLogs,
+  readOpenDetails,
   selectPaneTab,
 }

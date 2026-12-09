@@ -1,7 +1,8 @@
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model, a page
- * of its Now fragments or of its plan rows or of a task's full log, the progress band's reading for the session, the settings
- * panel's model, or an answer to or dismissal of the planning questions. Only these exact request forms
+ * of its Now fragments or of its plan rows or of a task's full log or of a plan's documents, the progress
+ * band's reading for the session, the settings panel's model, or an answer to or dismissal of the
+ * planning questions. Only these exact request forms
  * are served; any other text is refused.
  */
 
@@ -13,6 +14,7 @@ import type { CommandContext } from "./commandSupport.ts"
 import { dashboardPaneReply } from "./dashboardPane.ts"
 import { PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
 import { paneNowReply } from "./paneNow.ts"
+import { panePlanDocPageReply } from "./panePlanDoc.ts"
 import { panePlansReply } from "./panePlans.ts"
 import { paneLogPageReply } from "./paneTaskLog.ts"
 import { planQuestionReply } from "./planQuestions.ts"
@@ -20,7 +22,7 @@ import { progressBandReply } from "./progressBand.ts"
 import { settingsPaneReply } from "./settingsCommands.ts"
 import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
-/** A mod request's answer: the engine's own pane, band, settings or planning reply, or a page of a task's log. */
+/** A mod request's answer: the engine's own pane, band, settings or planning reply, or a page of a task's log or a plan's documents. */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
   if (args === PANE_REQUEST_ARGUMENT) {
     return await dashboardPaneReply(context)
@@ -35,7 +37,8 @@ async function runModRequest(args: string, context: CommandContext): Promise<str
     paneNowReply(args) ??
     panePlansReply(args) ??
     planQuestionReply(args) ??
-    (await paneLogPageReply(args, context.projectDir))
+    (await paneLogPageReply(args, context.projectDir)) ??
+    (await panePlanDocPageReply(args, context.projectDir))
   if (answered !== undefined) {
     return answered
   }

@@ -4,15 +4,18 @@
 
 /**
  * The tabs of the dashboard pane: the strip above the body, `Now`, `Plans` and `Queue` first and then
- * one tab per open task, each detail with its own close button, and a detail's body: the task's header
- * with its stage, cause, clocks and spend, the agent button when the task has an agent, then every
- * line of its full log, oldest first. A task's detail opens on a press on its card or row.
+ * one tab per open task or plan, each detail with its own close button, and a detail's body: a task's
+ * header with its stage, cause, clocks and spend, the agent button when the task has an agent, then
+ * every line of its full log, oldest first, or a plan's header and its documents (`panePlanDocView.tsx`).
+ * A task's detail opens on a press on its card or row, a plan's on a press on its row or on `open the plan`.
  */
 
 import type { ModElements, ModNode } from "./modTypes.js"
+import type { PaneDetailPlan } from "./paneDetailPlan.ts"
 import type { PaneDetailTask } from "./paneDetailTask.ts"
 import { logLineStyle } from "./paneDraw.ts"
 import type { PaneLogLine } from "./paneLog.ts"
+import { type PaneDetailDocs, planDocBody } from "./panePlanDocView.tsx"
 
 /** The keys of the three tabs that are always there; a task's detail is keyed by its plan and id, which never spell these. */
 const PANE_NOW_TAB = "now"
@@ -47,7 +50,10 @@ interface PaneDetailTab {
   readonly closable: boolean
 }
 
-/** The detail tabs the pane draws: the open ones, the active tab, the active detail's task and log, and the presses. */
+/**
+ * The detail tabs the pane draws: the open ones, the active tab, the active detail's task and log or its
+ * plan and documents, and the presses.
+ */
 interface PaneDetail {
   readonly tabs: readonly PaneDetailTab[]
   readonly active: string
@@ -55,6 +61,10 @@ interface PaneDetail {
   readonly task?: PaneDetailTask
   /** The active task's log, undefined until it is read. */
   readonly log?: PaneDetailLog
+  /** The active detail's plan, present exactly when the active tab is a plan's. */
+  readonly plan?: PaneDetailPlan
+  /** The active plan's documents, undefined until they are read. */
+  readonly docs?: PaneDetailDocs
   readonly onSelect: (key: string) => void
   readonly onClose: (key: string) => void
 }
@@ -231,13 +241,16 @@ function detailLog(elements: ModElements, log: PaneDetailLog | undefined): ModNo
   ]
 }
 
-/** The body of the active detail: its header, then its log; a task that left the model says so. */
+/** The body of the active detail: a plan's header and documents, or a task's header and log; a task that left the model says so. */
 function detailBody(
   elements: ModElements,
   detail: PaneDetail,
   openAgent: AgentPress | undefined,
 ): ModNode {
   const { Box, Text } = elements
+  if (detail.plan !== undefined) {
+    return planDocBody(elements, detail.plan, detail.docs)
+  }
   if (detail.task === undefined) {
     return <Text dimColor={true}>{MISSING_TASK_TEXT}</Text>
   }

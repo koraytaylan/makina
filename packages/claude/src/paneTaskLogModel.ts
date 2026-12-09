@@ -31,14 +31,14 @@ const PANE_LOG_LINE_CHARACTERS = MAX_TASK_LOG_FILE_CHARACTERS
 /** The request's fields, in order: the plan slug, the task id and the index of the first line wanted. */
 const REQUEST_FIELD_COUNT = 4
 
-/** A digest is the SHA-256 of the log's lines, in lowercase hex. */
-const DIGEST_LENGTH = 64
+/** The hex characters of a page digest, the SHA-256 of the lines it names. */
+const PAGE_DIGEST_LENGTH = 64
 
-/** A digest is the SHA-256 of the log's lines, in lowercase hex. */
-const DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${DIGEST_LENGTH}}$`, "u")
+/** A page digest as the engine spells one: lowercase hex. */
+const PAGE_DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${PAGE_DIGEST_LENGTH}}$`, "u")
 
 /** A request's line index: a whole number spelled without a sign or leading zero. */
-const START_PATTERN = /^(?:0|[1-9]\d*)$/u
+const PAGE_START_PATTERN = /^(?:0|[1-9]\d*)$/u
 
 /** A page's fields, exactly. */
 const PAGE_KEYS = ["digest", "total", "start", "lines"] as const
@@ -82,7 +82,7 @@ function parsePaneLogRequest(args: string): PaneLogRequest | undefined {
   if (plan === undefined || !slugPattern.test(plan) || task === undefined || task === "") {
     return undefined
   }
-  if (start === undefined || !START_PATTERN.test(start)) {
+  if (start === undefined || !PAGE_START_PATTERN.test(start)) {
     return undefined
   }
   const index = Number(start)
@@ -131,7 +131,7 @@ function parsePaneLogPage(text: string): PaneLogPage | undefined {
   const { digest, total, start, lines } = parsed.value
   if (
     typeof digest !== "string" ||
-    !DIGEST_PATTERN.test(digest) ||
+    !PAGE_DIGEST_PATTERN.test(digest) ||
     !isNonNegativeSafeInteger(total) ||
     !isNonNegativeSafeInteger(start) ||
     !Array.isArray(lines) ||
@@ -149,6 +149,8 @@ function parsePaneLogPage(text: string): PaneLogPage | undefined {
 export type { PaneLogPage, PaneLogRequest }
 export {
   encodePaneLogPage,
+  PAGE_DIGEST_PATTERN,
+  PAGE_START_PATTERN,
   PANE_LOG_LINE_CHARACTERS,
   PANE_LOG_PAGE_CHARACTERS,
   paneLogRequest,

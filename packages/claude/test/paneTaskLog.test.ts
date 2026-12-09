@@ -23,7 +23,7 @@ import {
   PANE_LOG_CHANGED_TEXT,
   paneLogState,
   paneTaskKey,
-  readOpenTaskLogs,
+  readOpenDetails,
   selectPaneTab,
 } from "../src/modPaneLog.ts"
 import { PANE_NOW_TAB } from "../src/paneDetailView.tsx"
@@ -214,13 +214,13 @@ test("the mod reads a whole log page by page through the command reply, holds ex
       return served(args)
     }
     openTaskDetail({ plan: PLAN, task: TASK })
-    await readOpenTaskLogs(counted)
+    await readOpenDetails(counted)
     const read = paneLogState().logs.get(paneTaskKey({ plan: PLAN, task: TASK }))
     expect(typeof read).toBe("object")
     expect(read).toMatchObject({ lines: await loadLines(root) })
     expect(requests).toBeGreaterThan(1)
     const before = requests
-    await readOpenTaskLogs(counted)
+    await readOpenDetails(counted)
     expect(requests - before).toBe(1)
     closeTaskDetail(paneTaskKey({ plan: PLAN, task: TASK }))
   })
@@ -242,7 +242,7 @@ test("a log that changes between its pages is not drawn half old and half new, a
     }
     const ref = { plan: PLAN, task: TASK }
     openTaskDetail(ref)
-    await readOpenTaskLogs(changing)
+    await readOpenDetails(changing)
     expect(paneLogState().logs.get(paneTaskKey(ref))).toBe(PANE_LOG_CHANGED_TEXT)
     closeTaskDetail(paneTaskKey(ref))
   })
@@ -279,10 +279,10 @@ test("of two overlapping reads of an open log, the one started later is held, wh
     }
     const ref = { plan: PLAN, task: TASK }
     openTaskDetail(ref)
-    const older = readOpenTaskLogs(held)
+    const older = readOpenDetails(held)
     await within(olderServed, "the older read's page")
     await writeLogTexts(root, ["new"])
-    await readOpenTaskLogs(served)
+    await readOpenDetails(served)
     release()
     await within(older, "the older read")
     expect(paneLogState().logs.get(paneTaskKey(ref))).toMatchObject({

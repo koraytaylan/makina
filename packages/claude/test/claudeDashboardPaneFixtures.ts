@@ -5,7 +5,7 @@ import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import type { PaneShown } from "../src/dashboardPaneView.tsx"
-import { selectPaneTab } from "../src/modPaneLog.ts"
+import { PANE_DETAIL_TABS_REGISTRY_NAME, selectPaneTab } from "../src/modPaneLog.ts"
 import { NO_HELD_NOW, readNow } from "../src/modPaneNow.ts"
 import { DASHBOARD_PANE_REGISTRY_NAME } from "../src/modPaneRead.ts"
 import type { CommandOutcome } from "../src/modSupport.ts"
@@ -175,7 +175,7 @@ export function mcpText(value: unknown): unknown {
 export function forgetPaneHolder(): void {
   const host = globalThis as typeof globalThis & Record<symbol, unknown>
   delete host[registryKey(DASHBOARD_PANE_REGISTRY_NAME)]
-  delete host[registryKey("claude-pane-tabs")]
+  delete host[registryKey(PANE_DETAIL_TABS_REGISTRY_NAME)]
 }
 
 /** Puts the pane on its Plans tab, with no detail open and none of the logs it held. */

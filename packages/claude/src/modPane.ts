@@ -1,6 +1,6 @@
 /**
  * The Claude Code mod's dashboard pane: the refresh of an open pane, the open itself, the /makina
- * command reply that opens it, and a press on a task card; the state and its read are modPaneRead.ts's,
+ * command reply that opens it, and a press on a task card or a plan row; the state and its read are modPaneRead.ts's,
  * and the render hook is modPaneRender.ts's. The
  * Pane render hook here also draws the settings panel (modSettings.ts), which a bare /makina-config
  * or /makina-model opens.
@@ -9,7 +9,7 @@
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../../core/src/commandText.ts"
 import { shownCause } from "../../core/src/errorMessage.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
-import { closeTaskDetail, openTaskDetail, selectPaneTab } from "./modPaneLog.ts"
+import { closeTaskDetail, openPlanDetail, openTaskDetail, selectPaneTab } from "./modPaneLog.ts"
 import {
   logPaneFailure,
   PANE_REFRESH_FAILED_TEXT,
@@ -124,6 +124,15 @@ function openTaskDetailPress($: ModHookContext, ref: NowTaskRef): void {
   ignoreRejection(refreshDashboardPane($))
 }
 
+/**
+ * Opens a plan's detail tab in answer to a press on its row or on the action that opens the plan, and
+ * reads its documents now rather than on the next refresh.
+ */
+function openPlanDetailPress($: ModHookContext, plan: string): void {
+  openPlanDetail({ plan })
+  ignoreRejection(refreshDashboardPane($))
+}
+
 /** Focuses a detail tab, or the run tab, in answer to a press on its tab. */
 function selectTabPress($: ModHookContext, key: string): void {
   selectPaneTab(key)
@@ -141,6 +150,7 @@ export {
   closeTabPress,
   DASHBOARD_PANE_OPENED_TEXT,
   openDashboardPane,
+  openPlanDetailPress,
   openTaskAgent,
   openTaskDetailPress,
   paneCommandReply,

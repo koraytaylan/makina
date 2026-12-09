@@ -59,6 +59,8 @@ interface PaneView {
   /** The tab strip's presses, the detail tabs open and the active tab; a drawing with nobody to press leaves it out. */
   readonly detail?: PaneDetail
   readonly planAction?: PlanPress
+  /** Opens a plan's documents in a tab on a press on its row's name. */
+  readonly openPlan?: (slug: string) => void
   /** Runs one action of a card, a row or a block of the Now view. */
   readonly action?: (action: NowAction) => void
 }
@@ -128,7 +130,12 @@ function bodyNodes(
     openDetail: view.openDetail,
   }
   if (active === PANE_PLANS_TAB) {
-    return [plansSection(elements, shown.plans, draw.columns, view.planAction)]
+    return [
+      plansSection(elements, shown.plans, draw.columns, {
+        press: view.planAction,
+        open: view.openPlan,
+      }),
+    ]
   }
   if (active === PANE_QUEUE_TAB) {
     return queueNodes(elements, shown.now.queue, draw.columns)

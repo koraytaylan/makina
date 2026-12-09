@@ -6,7 +6,7 @@
  * The dashboard pane's PLANS section: one table row per plan with its state's mark and color, its
  * name, and its status and progress lined up across the rows, the table's rows counted by the heading.
  * Where the surface draws buttons and the view handles a press, a row with an action ends in its
- * start, resume, stop or blocked button.
+ * start, resume, stop or blocked button, and a press on a row's name opens the plan's documents.
  */
 
 import type { ModElements, ModNode } from "./modTypes.js"
@@ -34,11 +34,15 @@ const PLAN_ACTION_VARIANTS: Readonly<Partial<Record<PanePlanAction, "primary">>>
 /** What a press on a plan row's button does. */
 type PlanPress = (plan: PanePlan) => void
 
-/** How the table's rows are laid out: its columns in a body `width` cells wide, and its press. */
+/** What a press on a plan row's name does: opens the plan's documents, by the plan's slug. */
+type PlanOpen = (slug: string) => void
+
+/** How the table's rows are laid out: its columns in a body `width` cells wide, and what a press on a row does. */
 interface PlanTable {
   readonly columns: PlanColumns
   readonly width: number
   readonly press: PlanPress | undefined
+  readonly open: PlanOpen | undefined
 }
 
 /** A row's button, or nothing for a row with no action or a drawing that draws no buttons. */
@@ -60,6 +64,24 @@ function actionButton(
       onPress={() => press(plan)}
     />,
   ]
+}
+
+/** A row's name, a press on which opens the plan's documents where the surface draws buttons. */
+function nameCell(
+  elements: ModElements,
+  plan: PanePlan,
+  name: ModNode,
+  open: PlanOpen | undefined,
+) {
+  const { Button } = elements
+  if (Button === undefined || open === undefined) {
+    return name
+  }
+  return (
+    <Button key={`plan-name-${plan.slug}`} onPress={() => open(plan.slug)}>
+      {name}
+    </Button>
+  )
 }
 
 /** The line under a plan that has dependencies: what it needs and what still waits on it. */
@@ -84,7 +106,7 @@ function dependencyNote(plan: PanePlan): string | undefined {
  */
 function planRow(elements: ModElements, plan: PanePlan, table: PlanTable): ModNode {
   const { Box, Text } = elements
-  const { columns, width, press } = table
+  const { columns, width, press, open } = table
   const { icon, color } = PLAN_STYLES[plan.state]
   const { slug, title } = planName(plan, planNameRoom(columns, width))
   const { status, rest } = planCells(plan, columns)
@@ -103,13 +125,16 @@ function planRow(elements: ModElements, plan: PanePlan, table: PlanTable): ModNo
       </Box>
     )
   }
+  const name = (
+    <Text wrap="truncate-end">
+      <Text color={color}>{`${icon} `}</Text>
+      <Text weight="bold">{slug}</Text>
+      <Text dimColor={true}>{title}</Text>
+    </Text>
+  )
   const rows: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
-      <Text wrap="truncate-end">
-        <Text color={color}>{`${icon} `}</Text>
-        <Text weight="bold">{slug}</Text>
-        <Text dimColor={true}>{title}</Text>
-      </Text>
+      {nameCell(elements, plan, name, open)}
       {cells}
     </Box>,
   ]
@@ -128,20 +153,26 @@ function drawsPlanActions(elements: ModElements, press: PlanPress | undefined): 
   return elements.Button !== undefined && press !== undefined
 }
 
+/** What a press on the PLANS section does: on a row's button, and on a row's name. */
+interface PlanPresses {
+  readonly press?: PlanPress
+  readonly open?: PlanOpen
+}
+
 /**
  * The PLANS section, counting every plan: its table, or why it has no rows to show. A press on a
- * row's button runs `press`, and without it no row draws one.
+ * row's button runs `press`, and without it no row draws one; a press on a row's name runs `open`.
  */
 function plansSection(
   elements: ModElements,
   plans: PanePlanIndex,
   width: number,
-  press?: PlanPress,
+  { press, open }: PlanPresses = {},
 ): ModNode {
   let rows: ModNode[] = []
   if (plans.rows.length > 0) {
     const columns = planColumns(plans.rows, width, drawsPlanActions(elements, press))
-    rows = plans.rows.map((plan) => planRow(elements, plan, { columns, width, press }))
+    rows = plans.rows.map((plan) => planRow(elements, plan, { columns, width, press, open }))
   } else if (plans.total > 0) {
     rows = [dimLine(elements, PLANS_LOADING_TEXT)]
   } else if (plans.empty !== undefined) {
@@ -150,5 +181,5 @@ function plansSection(
   return sectionBox(elements, "PLANS", plans.total, rows)
 }
 
-export type { PlanPress }
+export type { PlanOpen, PlanPress, PlanPresses }
 export { drawsPlanActions, PLANS_LOADING_TEXT, plansSection }
