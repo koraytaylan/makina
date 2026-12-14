@@ -109,3 +109,24 @@ test("a press on a task opens its detail tab with the full log, and × closes it
     expect(back).not.toContain("×")
   })
 })
+
+test("detailEntry maps settled run executions without stage cards to done instead of in_progress", async () => {
+  const { detailEntry } = await import("../src/tuiSidebarLive.ts")
+  const { INTEGRATION_CARD } = await import("@makina/core/taskStages.ts")
+  const { nowView } = await import("@makina/core/nowView.ts")
+  const { inputs, NOW, plan } = await import("@makina/core/test/nowViewFixture.ts")
+  for (const execution of ["complete", "in review"] as const) {
+    const settled = plan("0001-settled", { execution })
+    const entry = detailEntry(
+      {
+        view: nowView(inputs({ plans: [settled] }), NOW),
+        plans: [settled],
+        records: new Map(),
+        at: NOW,
+        logs: new Map(),
+      },
+      { plan: settled.slug, task: INTEGRATION_CARD },
+    )
+    expect(entry?.task.status).toBe("done")
+  }
+})

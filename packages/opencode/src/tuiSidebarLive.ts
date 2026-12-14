@@ -6,7 +6,7 @@
  */
 
 import { checkoutRoot } from "@makina/core/dashboard.ts"
-import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
+import type { DashboardPlan, DashboardTask, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { nowView } from "@makina/core/nowView.ts"
@@ -88,12 +88,18 @@ const ENDED_STAGES: Readonly<Record<string, DashboardTask["status"]>> = {
 }
 
 /** The status a run's own card stands for when no stage card was recorded yet. */
-const RUN_EXECUTION_STATUS: Readonly<Record<string, DashboardTask["status"]>> = {
-  failed: "failed",
+const RUN_EXECUTION_STATUS: Readonly<Record<RunStateLabel, DashboardTask["status"]>> = {
+  running: "in_progress",
+  "stop requested": "in_progress",
+  starting: "in_progress",
+  repairing: "in_progress",
+  "lock unverified": "unknown",
+  "not started": "unknown",
   stopped: "unknown",
   interrupted: "unknown",
-  landed: "done",
-  completed: "done",
+  failed: "failed",
+  complete: "done",
+  "in review": "done",
 }
 
 /** The task a run's own card stands for in a detail tab, or undefined when its id is not a run card. */
@@ -109,7 +115,7 @@ function runCardTask(
   let status: DashboardTask["status"]
   let stage: string
   if (card === undefined) {
-    status = RUN_EXECUTION_STATUS[plan.execution] ?? "in_progress"
+    status = RUN_EXECUTION_STATUS[plan.execution]
     stage = plan.execution
   } else {
     ;({ stage } = card)

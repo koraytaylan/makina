@@ -12,86 +12,29 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { observeRunActivity } from "@makina/core/factoryActivity.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
-import {
-  type FactoryActivity,
-  runStatusTitle,
-  type SweepStep,
-  sweepLog,
-  sweepTitle,
-} from "@makina/core/progress.ts"
+import { type FactoryActivity, runStatusTitle, sweepTitle } from "@makina/core/progress.ts"
 import { createSerializer } from "@makina/core/sequential.ts"
-import { roleMilestone } from "@makina/core/sessionActivity.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
 import {
   anchorTitle,
-  type ExecutionHold,
   type LocationAnchorOptions,
   type OpenCodeSessionApi,
-  openHeldSession,
-  releaseHeldSession,
-  STATUS_FRAME,
   startLocationAnchor,
 } from "./locationAnchor.ts"
+import {
+  closeSweepSession,
+  type HeldStatusSession,
+  recordSweepStep,
+  type Sweep,
+  startSweepSession,
+  startsNewSweep,
+} from "./runStatusSweep.ts"
 
 /** How often live titles refresh their elapsed time and ETA while nothing else changes. */
 const TITLE_REFRESH_MS = 30_000
 
 /** Minimum spacing of title updates, so a burst of fast steps does not flood the host. */
 const TITLE_MIN_INTERVAL_MS = 2000
-
-/** A held status session: its id and the hold that keeps it executing. */
-interface HeldStatusSession {
-  id: string
-  held: ExecutionHold
-}
-
-/** One host sweep and its executing status session, once that session has started. */
-interface Sweep {
-  stage: FactoryActivity["stage"]
-  startedAt: number
-  steps: SweepStep[]
-  session: Promise<HeldStatusSession | undefined>
-}
-
-/** Start one sweep's held status session, or nothing when the host cannot hold one or it fails to start. */
-async function startSweepSession(
-  api: OpenCodeSessionApi,
-  options: { [PARENT_ID_KEY]: string; title: string; report: (message: string) => void },
-): Promise<HeldStatusSession | undefined> {
-  const hold = api.holdExecution?.bind(api)
-  if (!hold) {
-    return undefined
-  }
-  try {
-    return await openHeldSession(api, hold, { ...options, frame: STATUS_FRAME })
-  } catch (error) {
-    options.report(`a sweep status session could not start: ${errorMessage(error)}`)
-    return undefined
-  }
-}
-
-/** Record `next` as the sweep's latest step, closing the step it replaces. */
-function recordStep(sweep: Sweep, next: FactoryActivity): void {
-  const last = sweep.steps.at(-1)
-  if (last?.label === next.label) {
-    last.position = next.completed + 1
-    return
-  }
-  if (last) {
-    last.endedAt = next.updatedAt
-  }
-  sweep.steps.push({
-    label: next.label,
-    position: Math.min(next.completed + 1, Math.max(next.total, 1)),
-    total: next.total,
-    startedAt: next.updatedAt,
-  })
-}
-
-/** Whether `next` belongs to a different sweep than `current`. */
-function startsNewSweep(current: Sweep | undefined, next: FactoryActivity): boolean {
-  return !current || current.stage !== next.stage || current.startedAt !== next.startedAt
-}
 
 /**
  * The live status of one background run: its anchor, retitled with the run's
@@ -101,6 +44,7 @@ class RunStatus {
   private readonly queue = createSerializer()
   private readonly anchorReady = Promise.withResolvers<string | undefined>()
   private readonly closing = new AbortController()
+  private readonly closingSweeps = new Set<Promise<void>>()
   private anchorId: string | undefined
   private activity: FactoryActivity | undefined
   private sweep: Sweep | undefined
@@ -136,10 +80,10 @@ class RunStatus {
       this.sweep = this.openSweep(next)
     }
     if (previous !== this.sweep) {
-      ignoreRejection(this.closeSweep(previous))
+      this.trackCloseSweep(previous)
     }
     if (next && this.sweep) {
-      recordStep(this.sweep, next)
+      recordSweepStep(this.sweep, next)
     }
     this.activity = next
     this.scheduleTitles()
@@ -147,6 +91,9 @@ class RunStatus {
 
   /** Refresh both titles with the current elapsed time and ETA. */
   async refreshTitles(): Promise<void> {
+    if (this.closing.signal.aborted) {
+      return
+    }
     this.lastTitled = Date.now()
     const now = this.lastTitled
     const { slug } = this.options
@@ -154,6 +101,9 @@ class RunStatus {
       await this.retitle(this.anchorId, runStatusTitle(slug, this.activity, now))
     }
     const session = await this.sweep?.session
+    if (this.closing.signal.aborted) {
+      return
+    }
     if (session && this.activity) {
       await this.retitle(session.id, sweepTitle(slug, this.activity, now))
     }
@@ -165,15 +115,20 @@ class RunStatus {
     this.anchorReady.resolve(undefined)
     if (this.pending) {
       clearTimeout(this.pending)
+      this.pending = undefined
     }
     const ended = this.sweep
     this.sweep = undefined
-    await this.closeSweep(ended)
+    this.trackCloseSweep(ended)
+    await Promise.allSettled([...this.closingSweeps])
     await this.queue(() => Promise.resolve())
   }
 
   /** Refresh at once unless titles changed very recently; then once that interval has passed. */
   private scheduleTitles(): void {
+    if (this.closing.signal.aborted) {
+      return
+    }
     const wait = this.lastTitled + TITLE_MIN_INTERVAL_MS - Date.now()
     if (wait <= 0) {
       ignoreRejection(this.refreshTitles())
@@ -186,7 +141,13 @@ class RunStatus {
   }
 
   private retitle(sessionId: string, title: string): Promise<void> {
+    if (this.closing.signal.aborted) {
+      return Promise.resolve()
+    }
     return this.queue(async () => {
+      if (this.closing.signal.aborted) {
+        return
+      }
       const update = this.api.update?.bind(this.api)
       if (!update) {
         return
@@ -214,7 +175,22 @@ class RunStatus {
       [PARENT_ID_KEY]: parentId,
       title: sweepTitle(this.options.slug, next, Date.now()),
       report: this.options.report,
+      signal: this.closing.signal,
     })
+  }
+
+  private trackCloseSweep(ended: Sweep | undefined): void {
+    if (!ended) {
+      return
+    }
+    const closing = closeSweepSession(
+      this.api,
+      this.options.slug,
+      ended,
+      this.options.report,
+    ).finally(() => this.closingSweeps.delete(closing))
+    this.closingSweeps.add(closing)
+    ignoreRejection(closing)
   }
 
   private openSweep(next: FactoryActivity): Sweep {
@@ -224,31 +200,6 @@ class RunStatus {
       steps: [],
       session: this.startChildSweep(next),
     }
-  }
-
-  /** Release an ended sweep's session, keeping it, then post its step log into its transcript. */
-  private async closeSweep(ended: Sweep | undefined): Promise<void> {
-    if (!ended) {
-      return
-    }
-    const now = Date.now()
-    const last = ended.steps.at(-1)
-    if (last && last.endedAt === undefined) {
-      last.endedAt = now
-    }
-    const session = await ended.session
-    if (!session) {
-      return
-    }
-    await releaseHeldSession(this.api, session.id, session.held, {
-      report: this.options.report,
-      keep: true,
-    })
-    // Released, the session is idle again, so the log lands in its transcript at once.
-    await roleMilestone(this.api, session.id, sweepLog(this.options.slug, ended, now), {
-      stage: ended.stage,
-      steps: ended.steps.length,
-    })
   }
 }
 
@@ -279,7 +230,6 @@ export function startRunStatus(
       options.onHeld(sessionId)
     },
     onLost: (message) => {
-      status.anchorUnavailable()
       options.onLost(message)
     },
     onFailure: (message) => {

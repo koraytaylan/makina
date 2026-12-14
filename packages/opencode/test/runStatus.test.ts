@@ -225,3 +225,72 @@ test("a failing activity observer never fails the run's activity write", async (
   // Every observer still hears every snapshot, in order, including the clearing.
   expect(seen).toEqual(["check", undefined])
 })
+
+function retryingAnchorHost() {
+  const host = statusHost()
+  let droppedFirst = false
+  let releaseSecondSweep!: () => void
+  const heldSecond = new Promise<void>((resolve) => {
+    releaseSecondSweep = resolve
+  })
+  const baseApi = host.api
+  const api = {
+    ...baseApi,
+    wait: (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) => {
+      if (input.sessionID === "held-1" && !droppedFirst) {
+        droppedFirst = true
+        return Promise.resolve()
+      }
+      return baseApi.wait(input, options)
+    },
+    interrupt: async (input: { [SESSION_ID_FIELD]: string; resume: boolean }) => {
+      if (input.sessionID === "held-3") {
+        await heldSecond
+      }
+      return baseApi.interrupt?.(input)
+    },
+  } as unknown as OpenCodeSessionApi
+  return { host, api, releaseSecondSweep: () => releaseSecondSweep() }
+}
+
+test("lost anchor retries before parenting child sweep on invoking session and stop drains closing sweeps", async () => {
+  const root = await scratch()
+  const { host, api, releaseSecondSweep } = retryingAnchorHost()
+  const stop = startRunStatus(api, {
+    [PARENT_ID_KEY]: "invoking",
+    root,
+    slug: SLUG,
+    report: () => undefined,
+    onHeld: () => undefined,
+    onLost: () => undefined,
+    onFailure: () => undefined,
+  })
+  const retryCount = 2
+  await until(() => host.created.length === retryCount, "the replacement anchor")
+  const owner = { root, plan: { slug: SLUG } as Plan }
+  await writeRunActivity(
+    owner,
+    factoryActivity({ stage: "gates", label: "check", completed: 0, total: 1, startedAt: 1 }),
+  )
+  await until(() => host.created.length === SESSIONS_WITH_REVIEW_SWEEP, "the sweep child")
+  expect(host.created[retryCount]).toMatchObject({ parentId: "held-2" })
+  await writeRunActivity(
+    owner,
+    factoryActivity({
+      stage: "review",
+      label: "diff",
+      completed: 0,
+      total: 1,
+      startedAt: retryCount,
+    }),
+  )
+  let stopped = false
+  const closing = stop().then(() => {
+    stopped = true
+  })
+  await new Promise((done) => setTimeout(done, POLL_MS))
+  expect(stopped).toBe(false)
+  releaseSecondSweep()
+  await within(closing, "stop after closing sweep drains")
+  expect(stopped).toBe(true)
+})

@@ -39,6 +39,18 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
       publish.work(seen, rootPath)
     }
   }
+  const publishProgress = async (rootPath: string): Promise<void> => {
+    try {
+      const run = await loadFactoryProgress(rootPath, sessionId)
+      if (!disposed) {
+        publish.progress(run)
+      }
+    } catch (error) {
+      if (!disposed) {
+        publish.progress(undefined, plainFailureCause(error))
+      }
+    }
+  }
   const refresh = async (): Promise<void> => {
     if (loading || disposed) {
       return
@@ -47,10 +59,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     try {
       root ??= checkoutRoot(directory).catch(() => directory)
       const rootPath = await root
-      const run = await loadFactoryProgress(rootPath, sessionId)
-      if (!disposed) {
-        publish.progress(run)
-      }
+      await publishProgress(rootPath)
       await lookAtWork(rootPath)
     } catch (error) {
       if (!disposed) {

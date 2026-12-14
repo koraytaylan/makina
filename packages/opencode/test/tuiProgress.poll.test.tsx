@@ -1,4 +1,5 @@
-import { afterEach, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
@@ -177,4 +178,36 @@ test("reads run state from the checkout root when the session opened a subdirect
   // The root is resolved once per session directory, not on every poll.
   expect(harness.resolveRoot).toHaveBeenCalledTimes(1)
   expect(harness.load).toHaveBeenCalledTimes(2)
+})
+
+test("footer poll still publishes Now view when loadFactoryProgress rejects", async () => {
+  const { startFooterPoll } = await import("../src/footerPoll.ts")
+  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
+  const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
+  const { NOW } = await import("@makina/core/test/nowViewFixture.ts")
+  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(factoryProgressModule, "loadFactoryProgress").mockRejectedValue(errnoError("EACCES"))
+  const expectedView = { at: NOW, summary: [], cards: [], settled: [] }
+  spyOn(nowViewLoadModule, "loadNowView").mockResolvedValue(expectedView as never)
+
+  const progressCalls: (readonly [unknown, string | undefined])[] = []
+  const workCalls: unknown[] = []
+  const stop = startFooterPoll("repo", "session-1", {
+    progress: (next, cause) => progressCalls.push([next, cause]),
+    work: (view) => workCalls.push(view),
+  })
+  const pollAttempts = 200
+  const pollMs = 5
+  try {
+    await pollUntil(() => workCalls.length > 0 && progressCalls.length > 0, {
+      attempts: pollAttempts,
+      intervalMs: pollMs,
+    })
+    expect(progressCalls[0]?.[0]).toBeUndefined()
+    expect(progressCalls[0]?.[1]).toBeTruthy()
+    expect(workCalls[0]).toEqual(expectedView)
+  } finally {
+    stop()
+  }
 })
