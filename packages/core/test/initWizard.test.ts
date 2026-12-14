@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { editedInitSettings } from "../src/configInitEdit.ts"
 import { runInitWizard } from "../src/initWizard.ts"
-import type { InitAsk } from "../src/initWizardAsk.ts"
+import { askVariable, type InitAsk } from "../src/initWizardAsk.ts"
 import { dialogViolations, type Script, SIGNAL, scripted } from "./initWizardFixture.ts"
 
 /** How often a refused typed answer is asked again before the wizard gives up. */
@@ -174,4 +174,27 @@ test("a declined guide stays declined when a failed check sends the person back 
     check: () => Promise.resolve(checks.shift() ?? { ok: true, lines: [] }),
   })
   expect(answers?.guide).toBe("no")
+})
+
+test("askVariable keeps token source choices when current is empty or past the kept suggestions", async () => {
+  const sources = [
+    { label: "Use gh", value: "gh" },
+    { label: "Use the system keychain", value: "keychain" },
+  ]
+  const suggestions = ["GITHUB_TOKEN", "MAKINA_GITHUB_TOKEN", "CUSTOM_FALLBACK"]
+  await Promise.all(
+    ["", "CUSTOM_FALLBACK"].map(async (current) => {
+      const { ask, asked } = scripted([["Token", "Use the system keychain"]])
+      const session = { ask, signal: SIGNAL, context: {}, draft: {} }
+      const answer = await askVariable(
+        session,
+        { header: "Token", question: "Token?", current },
+        suggestions,
+        sources,
+      )
+      expect(answer).toBe("keychain")
+      expect(asked[0]?.options).toContain("Use the system keychain")
+      expect(dialogViolations(asked)).toEqual([])
+    }),
+  )
 })

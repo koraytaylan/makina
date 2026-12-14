@@ -25,7 +25,7 @@ function folderOrUndefined(folder: string): string | undefined {
  * session with a main chat can show, so a command without one takes the defaults and never waits.
  */
 async function runInit(args: string, context: CommandContext): Promise<string> {
-  const { folder, answers, setup, skipCheck, checked } = parseInitArguments(args.trim())
+  const { folder, answers, setup, skipCheck } = parseInitArguments(args.trim())
   let wizard: InitWizardPort | undefined
   let wizardStop: AbortController | undefined
   if (context.sessionId !== undefined) {
@@ -41,7 +41,7 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
       context.projectDir,
       folderOrUndefined(folder),
       "direct",
-      { answers, setup, skipCheck, checked, wizard },
+      { answers, setup, skipCheck, wizard },
     )
     if (directory === (await canonicalPath(context.projectDir))) {
       return report

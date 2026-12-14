@@ -241,3 +241,19 @@ test("a real program receives the token on its standard input and none of the ho
   expect(await keychainToken(ACCOUNT, environment, real)).toBe(TOKEN)
   expect(await readFile(leak, "utf8")).toBe("leak=\n")
 })
+
+test("storeKeychainToken redacts both raw and security-quoted tokens from stderr, and removeKeychainToken fails fast on read errors", async () => {
+  const hard = 'a"b\\c'
+  const storeFails = ports("macos", () => exited(FAILED, "", `failed on ${hard} and "a\\"b\\\\c"`))
+  const storeMessage = await refusalOf(storeKeychainToken(ACCOUNT, hard, NO_PATH, storeFails.ports))
+  expect(storeMessage).not.toContain(hard)
+  expect(storeMessage).not.toContain('a\\"b\\\\c')
+  expect(storeMessage).toContain("[redacted]")
+
+  const readFails = ports("macos", () => exited(FAILED, "", "User interaction is not allowed."))
+  const removeMessage = await refusalOf(removeKeychainToken(ACCOUNT, NO_PATH, readFails.ports))
+  expect(removeMessage).toContain(
+    `refused: the macOS keychain could not be read for ${ACCOUNT} (exit ${FAILED}: User interaction is not allowed.)`,
+  )
+  expect(readFails.calls).toHaveLength(1)
+})

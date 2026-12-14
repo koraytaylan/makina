@@ -7,31 +7,24 @@
  * quotation intake builds: the selected items are named by key, and so is every item in a status.
  */
 import { STOP_COMMAND_NAME, WATCH_COMMAND_TEXT, WATCH_STOP_ARGUMENT } from "./commandText.ts"
-import {
-  factoryConfigPath,
-  parseFactoryConfig,
-  readFactoryConfig,
-  writeFactoryConfigText,
-} from "./config.ts"
-import {
-  editedSource,
-  missingServiceTable,
-  type ServiceKind,
-  serviceTableExample,
-  sourceNamed,
-} from "./configSourceEdit.ts"
+import { factoryConfigPath, writeFactoryConfigText } from "./config.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { asRefusal, errorMessage, refusalOf } from "./errorMessage.ts"
 import { readWatchRecord, registeredWatchOf, unverifiedWatchText } from "./modeControl.ts"
 import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import type { Log, MakinaTool, MakinaToolResult, ToolExecution } from "./pluginContract.ts"
 import { isPlainRecord } from "./record.ts"
-import { workSourceOf } from "./services.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
 import { sourceSelection } from "./sourceSelection.ts"
-import type { FactoryConfig } from "./types.ts"
 import { itemRunName } from "./watchSession.ts"
 import { watchStatusText } from "./watchStatus.ts"
+import {
+  type ProposedSettings,
+  proposedSettings,
+  rollbackProposedSettings,
+  selectedItems,
+  settingsState,
+} from "./watchToolSettings.ts"
 
 /** What one call asks for; `check` proves a source and changes nothing. */
 const WATCH_TOOL_ACTIONS = ["start", "stop", "status", "check"] as const
@@ -40,9 +33,6 @@ type WatchToolAction = (typeof WATCH_TOOL_ACTIONS)[number]
 
 /** The actions that take a `source`. */
 const SOURCE_ACTIONS: readonly WatchToolAction[] = ["start", "check"]
-
-/** The most item keys one answer lists; the rest are counted. */
-const MAX_LISTED_ITEMS = 25
 
 /** What the tool is given beyond its input. */
 interface WatchToolDependencies {
@@ -121,88 +111,6 @@ function validatedInput(raw: unknown): WatchToolInput | string {
   return { action, source: raw.source }
 }
 
-/** The settings a call would run with: the file's, or the file's with its source replaced. */
-interface ProposedSettings {
-  readonly previousText: string
-  readonly text: string
-  readonly config: FactoryConfig
-  /** Whether `text` differs from the file. */
-  readonly changed: boolean
-}
-
-/** Why a source of `kind` cannot be set here, with the table a person adds. */
-function serviceTableRefusal(kind: ServiceKind): string {
-  const example = serviceTableExample(kind)
-  return refusalOf(
-    `${sourceNamed(kind)} needs a [${kind}] table in .makina/factory.toml, and this tool never writes one, because it says where a token is sent. A person adds it, with their own values and with the variables it names set where the host starts, for example:\n${example}`,
-  )
-}
-
-/**
- * The settings the call would run with.
- * @throws {Error} A refusal when the file cannot be read or edited, or the result does not parse.
- */
-async function proposedSettings(root: string, source: unknown): Promise<ProposedSettings> {
-  const { text } = await readFactoryConfig(root)
-  if (source === undefined) {
-    return { previousText: text, text, config: parseFactoryConfig(text), changed: false }
-  }
-  const missing = missingServiceTable(text, source)
-  if (missing !== undefined) {
-    throw new Error(serviceTableRefusal(missing))
-  }
-  const edited = editedSource(text, source)
-  return { previousText: text, ...edited, changed: edited.text !== text }
-}
-
-/** The items a source selects now: how many, and the keys of the first of them. */
-interface SelectedItems {
-  readonly items: number
-  readonly keys: readonly string[]
-  /** How many selected items `keys` leaves out; absent when it names them all. */
-  readonly more?: number
-}
-
-/**
- * List the tracker `config` names once, or answer undefined when its work is the plan records.
- * @throws {Error} What the listing fails with, which never quotes a token.
- */
-async function selectedItems(
-  root: string,
-  config: FactoryConfig,
-  signal: AbortSignal,
-): Promise<SelectedItems | undefined> {
-  const source = await workSourceOf({ root, config })
-  if (source === undefined) {
-    return undefined
-  }
-  const listed = await source.items(signal, { includeParts: false })
-  const keys = listed.slice(0, MAX_LISTED_ITEMS).map((item) => item.key)
-  if (listed.length > keys.length) {
-    return { items: listed.length, keys, more: listed.length - keys.length }
-  }
-  return { items: listed.length, keys }
-}
-
-/** One start or check: the conversation, its checkout and the narrowed input. */
-interface WatchToolCall {
-  readonly sessionId: string
-  readonly root: string
-  readonly input: WatchToolInput
-  readonly signal: AbortSignal
-}
-
-/** How a call's settings relate to the file, as its answer says it. */
-function settingsState(proposal: ProposedSettings, saved: boolean): string {
-  if (!proposal.changed) {
-    return "unchanged"
-  }
-  if (saved) {
-    return "saved"
-  }
-  return "not saved"
-}
-
 /**
  * The refusal of a start while the run of one tracker item holds the watch's registration, or
  * undefined when none does: that run is not the watch, and a source saved under it would be read by
@@ -221,6 +129,36 @@ async function itemRunRefusal(root: string, running: boolean): Promise<string | 
   )
 }
 
+/** One start or check: the conversation, its checkout and the narrowed input. */
+interface WatchToolCall {
+  readonly sessionId: string
+  readonly root: string
+  readonly input: WatchToolInput
+  readonly signal: AbortSignal
+}
+
+async function startWatchAndRollback(
+  dependencies: WatchToolDependencies,
+  call: WatchToolCall,
+  proposal: ProposedSettings,
+): Promise<{ started: MakinaToolResult; savedSettings: boolean }> {
+  try {
+    const started = await dependencies.direct.watch({
+      sessionId: call.sessionId,
+      root: call.root,
+      argument: "",
+    })
+    if (!started.failed) {
+      return { started, savedSettings: proposal.changed }
+    }
+    const savedSettings = await rollbackProposedSettings(call.root, proposal, dependencies.log)
+    return { started, savedSettings }
+  } catch (error) {
+    await rollbackProposedSettings(call.root, proposal, dependencies.log)
+    throw error
+  }
+}
+
 /**
  * Prove the settings' source, then for a start save a changed source and start the watch. A watch
  * that already runs reads the settings at each pass, so a saved source needs no restart. A start
@@ -231,7 +169,7 @@ async function startOrCheck(
   dependencies: WatchToolDependencies,
   call: WatchToolCall,
 ): Promise<MakinaToolResult> {
-  const { root, input, sessionId } = call
+  const { root, input } = call
   const proposal = await proposedSettings(root, input.source)
   const selected = await selectedItems(root, proposal.config, call.signal)
   const answer = { selects: sourceSelection(proposal.config), ...selected }
@@ -259,17 +197,8 @@ async function startOrCheck(
       "the watch already runs for this repository and reads the settings at each pass, so the saved source applies from its next pass"
     return toolResult({ ok: true, started: false, settings, watch, ...answer })
   }
-  const started = await dependencies.direct.watch({ sessionId, root, argument: "" })
+  const { started, savedSettings } = await startWatchAndRollback(dependencies, call, proposal)
   if (started.failed) {
-    let savedSettings = proposal.changed
-    if (proposal.changed) {
-      try {
-        await writeFactoryConfigText(root, proposal.previousText)
-        savedSettings = false
-      } catch (error) {
-        dependencies.log(`failed to roll back ${factoryConfigPath(root)}: ${errorMessage(error)}`)
-      }
-    }
     return {
       ...toolResult({
         ok: false,
@@ -313,13 +242,13 @@ async function watchTool(
   try {
     const root = await sessionCheckoutRoot(dependencies.api, execution.sessionID, execution.signal)
     const sessionId = execution.sessionID
-    if (input.action === "status") {
-      // The status a model reads names each tracker item by key, never by its title.
-      return toolResult({ ok: true, watch: await watchStatusText(root, sessionId, "model") })
-    }
     if (input.action === "stop") {
-      const argument = WATCH_STOP_ARGUMENT
-      return relayed(await dependencies.direct.watch({ sessionId, root, argument }))
+      return relayed(
+        await dependencies.direct.watch({ sessionId, root, argument: WATCH_STOP_ARGUMENT }),
+      )
+    }
+    if (input.action === "status") {
+      return toolResult({ ok: true, watch: await watchStatusText(root, sessionId, "model") })
     }
     return await startOrCheck(dependencies, { sessionId, root, input, signal: execution.signal })
   } catch (error) {
@@ -327,5 +256,4 @@ async function watchTool(
   }
 }
 
-export type { WatchToolDependencies }
-export { MAX_LISTED_ITEMS, watchToolDefinition }
+export { type WatchToolDependencies, watchToolDefinition }

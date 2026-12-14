@@ -7,14 +7,12 @@ test("an argument with no flags is the folder, spaces kept", () => {
     answers: {},
     setup: false,
     skipCheck: false,
-    checked: false,
   })
   expect(parseInitArguments("  my new project ")).toEqual({
     folder: "my new project",
     answers: {},
     setup: false,
     skipCheck: false,
-    checked: false,
   })
 })
 
@@ -39,6 +37,7 @@ test("a folder that holds a double dash inside a word is not flags", () => {
 test("a stray word, an unknown flag, a missing value and a repeated flag are refused naming the flag", () => {
   expect(() => parseInitArguments("--source jira extra")).toThrow("unexpected word")
   expect(() => parseInitArguments("--colour red")).toThrow("unknown flag --colour")
+  expect(() => parseInitArguments("--checked")).toThrow("unknown flag --checked")
   expect(() => parseInitArguments("--source")).toThrow("--source needs a value")
   expect(() => parseInitArguments("--source --approve manual")).toThrow("--source needs a value")
   expect(() => parseInitArguments("--source jira --source github")).toThrow(

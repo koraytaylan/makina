@@ -1,5 +1,8 @@
 /** The `watch` tool's refusals of a malformed call, its stop, and the status it gives a model. */
 import { beforeEach, expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { factoryConfigPath } from "../src/config.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { watchToolDefinition } from "../src/pluginWatchTool.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -186,4 +189,36 @@ test("a session that is in no repository is refused", async () => {
     ok: false,
     error: "refused: cannot determine the session's repository directory",
   })
+})
+
+test("rollback removes a newly created factory.toml on failure/throw and skips clobbering concurrent edits", async () => {
+  const { call } = watchTool(root, { content: "Makina watch refused", failed: true })
+  const created = await call({ action: "start", source: { kind: "plans" } })
+  expect(created.value).toEqual({
+    ok: false,
+    error: "Makina watch refused",
+    settings: "not saved",
+  })
+  expect(await pathPresent(factoryConfigPath(root))).toBe(false)
+
+  const logs: string[] = []
+  const throwingTool = watchToolDefinition({
+    api: {
+      get: () => Promise.resolve({ directory: root }),
+    } as unknown as SessionApi,
+    log: (line) => logs.push(line),
+    direct: {
+      watch: async () => {
+        await writeFile(factoryConfigPath(root), 'base_branch = "main"\n# user edit\n')
+        throw new Error("watch exploded")
+      },
+    },
+  })
+  const threw = await throwingTool.execute(
+    { action: "start", source: { kind: "plans" } },
+    execution(),
+  )
+  expect(threw.failed).toBe(true)
+  expect(await savedSettings(root)).toBe('base_branch = "main"\n# user edit\n')
+  expect(logs.some((line) => line.includes("changed concurrently"))).toBe(true)
 })

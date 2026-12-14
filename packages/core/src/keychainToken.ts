@@ -154,10 +154,12 @@ async function runKeychain(
 const MAX_KEYCHAIN_STDERR_CHARACTERS = 200
 
 /** Formats a bounded, sanitized stderr suffix for a failed keychain command. */
-function stderrDetail(stderr: string, secret?: string): string {
+function stderrDetail(stderr: string, ...secrets: readonly string[]): string {
   let cleaned = stderr
-  if (secret !== undefined && secret !== "") {
-    cleaned = stderr.replaceAll(secret, "[redacted]")
+  for (const secret of secrets) {
+    if (secret !== "") {
+      cleaned = cleaned.replaceAll(secret, "[redacted]")
+    }
   }
   const trimmed = excerpt(printableText(cleaned).trim(), MAX_KEYCHAIN_STDERR_CHARACTERS)
   if (trimmed === "") {
@@ -224,7 +226,7 @@ async function storeKeychainToken(
   if (run.code !== 0) {
     throw new Error(
       asRefusal(
-        `${backend.name} refused to store the token for ${account} (exit ${run.code}${stderrDetail(run.stderr, token)})`,
+        `${backend.name} refused to store the token for ${account} (exit ${run.code}${stderrDetail(run.stderr, token, securityQuoted(token))})`,
       ),
     )
   }
@@ -244,8 +246,15 @@ async function removeKeychainToken(
 ): Promise<boolean> {
   const backend = await backendOf(environment, ports)
   const present = await runKeychain(backend, backend.read(account), { environment, ports })
-  if (present.code !== 0 && backend.absent(present)) {
-    return false
+  if (present.code !== 0) {
+    if (backend.absent(present)) {
+      return false
+    }
+    throw new Error(
+      asRefusal(
+        `${backend.name} could not be read for ${account} (exit ${present.code}${stderrDetail(present.stderr)})`,
+      ),
+    )
   }
   const run = await runKeychain(backend, backend.remove(account), { environment, ports })
   if (run.code !== 0) {

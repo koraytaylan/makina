@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { factoryConfigPath } from "../src/config.ts"
 import { removeWatchRecord, startWatchControl, writeWatchRecord } from "../src/modeControl.ts"
-import { MAX_LISTED_ITEMS } from "../src/pluginWatchTool.ts"
+import { MAX_LISTED_ITEMS } from "../src/watchToolSettings.ts"
 import { captureEnv, withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
