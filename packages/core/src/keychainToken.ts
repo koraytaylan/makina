@@ -9,6 +9,7 @@
  * quotes it.
  */
 import { asRefusal } from "./errorMessage.ts"
+import { excerpt, printableText } from "./excerpt.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { type HostPlatform, hasLinuxKernel, hostPlatform } from "./hostPlatform.ts"
 import {
@@ -149,6 +150,22 @@ async function runKeychain(
   return run
 }
 
+/** Longest sanitized keychain stderr excerpt included in a refusal. */
+const MAX_KEYCHAIN_STDERR_CHARACTERS = 200
+
+/** Formats a bounded, sanitized stderr suffix for a failed keychain command. */
+function stderrDetail(stderr: string, secret?: string): string {
+  let cleaned = stderr
+  if (secret !== undefined && secret !== "") {
+    cleaned = stderr.replaceAll(secret, "[redacted]")
+  }
+  const trimmed = excerpt(printableText(cleaned).trim(), MAX_KEYCHAIN_STDERR_CHARACTERS)
+  if (trimmed === "") {
+    return ""
+  }
+  return `: ${trimmed}`
+}
+
 /**
  * The token stored for `account`, trimmed.
  * @throws {Error} A refusal, quoting no token, when nothing is stored for the account, the keychain
@@ -172,7 +189,9 @@ async function keychainToken(
   }
   if (run.code !== 0) {
     throw new Error(
-      asRefusal(`${backend.name} could not be read for ${account} (exit ${run.code})`),
+      asRefusal(
+        `${backend.name} could not be read for ${account} (exit ${run.code}${stderrDetail(run.stderr)})`,
+      ),
     )
   }
   if (token === "" || holdsControlCharacter(token)) {
@@ -204,7 +223,9 @@ async function storeKeychainToken(
   const run = await runKeychain(backend, args, { environment, ports, input })
   if (run.code !== 0) {
     throw new Error(
-      asRefusal(`${backend.name} refused to store the token for ${account} (exit ${run.code})`),
+      asRefusal(
+        `${backend.name} refused to store the token for ${account} (exit ${run.code}${stderrDetail(run.stderr, token)})`,
+      ),
     )
   }
   if ((await keychainToken(account, environment, ports)) !== token) {
@@ -229,7 +250,9 @@ async function removeKeychainToken(
   const run = await runKeychain(backend, backend.remove(account), { environment, ports })
   if (run.code !== 0) {
     throw new Error(
-      asRefusal(`${backend.name} refused to remove the token for ${account} (exit ${run.code})`),
+      asRefusal(
+        `${backend.name} refused to remove the token for ${account} (exit ${run.code}${stderrDetail(run.stderr)})`,
+      ),
     )
   }
   return true

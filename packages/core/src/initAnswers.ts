@@ -57,16 +57,20 @@ const SETUP_FLAG = "setup"
 /** The flag that saves answers whose check failed, or that was not made; it takes no value. */
 const SKIP_CHECK_FLAG = "skip-check"
 
-/** The flags that take no value. */
-const VALUELESS_FLAGS = [SETUP_FLAG, SKIP_CHECK_FLAG] as const
+/** The flag that says the wizard's own check already passed for these exact answers; it takes no value. */
+const CHECKED_FLAG = "checked"
 
-/** What the command's argument said: a folder, answers, whether they are a whole setup, and whether the check is skipped. */
+/** The flags that take no value. */
+const VALUELESS_FLAGS = [SETUP_FLAG, SKIP_CHECK_FLAG, CHECKED_FLAG] as const
+
+/** What the command's argument said: a folder, answers, whether they are a whole setup, and how checking stands. */
 interface InitArguments {
   /** The folder, empty when none was named. */
   readonly folder: string
   readonly answers: InitAnswers
   readonly setup: boolean
   readonly skipCheck: boolean
+  readonly checked: boolean
 }
 
 /** Where the flags begin: a `--` that starts the text or follows a space, then a lower-case letter. */
@@ -144,10 +148,12 @@ function parseFlagWords(words: readonly FlagWord[]): {
   answers: InitAnswers
   setup: boolean
   skipCheck: boolean
+  checked: boolean
 } {
   const answers: Partial<Record<InitAnswerKey, string>> = {}
   let setup = false
   let skipCheck = false
+  let checked = false
   let index = 0
   while (index < words.length) {
     const word = words[index] as FlagWord
@@ -162,13 +168,15 @@ function parseFlagWords(words: readonly FlagWord[]): {
       setup = true
     } else if (name === SKIP_CHECK_FLAG) {
       skipCheck = true
+    } else if (name === CHECKED_FLAG) {
+      checked = true
     } else {
       const [key, value] = flagValue(name, words[index], answers)
       answers[key] = value
       index += 1
     }
   }
-  return { answers, setup, skipCheck }
+  return { answers, setup, skipCheck, checked }
 }
 
 /**
@@ -179,7 +187,7 @@ function parseFlagWords(words: readonly FlagWord[]): {
 function parseInitArguments(text: string): InitArguments {
   const start = text.search(FLAGS_START)
   if (start === -1) {
-    return { folder: text.trim(), answers: {}, setup: false, skipCheck: false }
+    return { folder: text.trim(), answers: {}, setup: false, skipCheck: false, checked: false }
   }
   return {
     folder: text.slice(0, start).trim(),
@@ -201,6 +209,7 @@ function initFlags(answers: InitAnswers): string {
 export type { InitAnswerKey, InitAnswers, InitArguments }
 export {
   answerFlag,
+  CHECKED_FLAG,
   GH_LOGIN_ANSWER,
   INIT_ANSWER_KEYS,
   initFlags,

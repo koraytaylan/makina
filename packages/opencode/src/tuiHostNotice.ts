@@ -22,29 +22,57 @@ function registerHostNotices(context: TuiContext): () => void {
   const started = Date.now()
   let shown = 0
   let lastFailure = ""
+  let loading = false
+  let disposed = false
+  let cachedDir: string | undefined
+  let cachedRoot: Promise<string> | undefined
+  const resolvedRoot = (): Promise<string> => {
+    const dir = invokingLocation(context).directory
+    if (cachedRoot === undefined || dir !== cachedDir) {
+      cachedDir = dir
+      cachedRoot = checkoutRoot(dir).catch((cause: unknown) => {
+        if (cachedDir === dir) {
+          cachedRoot = undefined
+        }
+        throw cause
+      })
+    }
+    return cachedRoot
+  }
   const poll = async (): Promise<void> => {
-    const root = await checkoutRoot(invokingLocation(context).directory)
+    const root = await resolvedRoot()
     const notice = await readHostNotice(root)
-    if (notice !== undefined && isFreshHostNotice(notice, started, shown)) {
+    if (!disposed && notice !== undefined && isFreshHostNotice(notice, started, shown)) {
       shown = notice.at
       context.ui.toast.show({ message: notice.text, variant: "info" })
     }
   }
   const timer = setInterval(() => {
-    poll().then(
-      () => {
-        lastFailure = ""
-      },
-      (error: unknown) => {
-        const message = errorMessage(error)
-        if (message !== lastFailure) {
-          lastFailure = message
-          appendDiagnostic(`host notice poll failed: ${message}`)
-        }
-      },
-    )
+    if (loading || disposed) {
+      return
+    }
+    loading = true
+    poll()
+      .then(
+        () => {
+          lastFailure = ""
+        },
+        (error: unknown) => {
+          const message = errorMessage(error)
+          if (message !== lastFailure) {
+            lastFailure = message
+            appendDiagnostic(`host notice poll failed: ${message}`)
+          }
+        },
+      )
+      .finally(() => {
+        loading = false
+      })
   }, HOST_NOTICE_INTERVAL_MS)
-  return () => clearInterval(timer)
+  return () => {
+    disposed = true
+    clearInterval(timer)
+  }
 }
 
 export { registerHostNotices }

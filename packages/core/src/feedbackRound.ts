@@ -159,18 +159,16 @@ type LookTaken = { report: string } | { feedback: ReviewFeedback }
  * in review and the remote named, never its URL.
  */
 function lookUnderLock(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<LookTaken> {
-  return withRequestLook<LookTaken>(
-    deps,
-    checkpoint,
-    async (service, look) => {
+  return withRequestLook<LookTaken>(deps, checkpoint, {
+    act: async (service, look) => {
       if (look.kind === "changes") {
         return { feedback: look.feedback }
       }
       const settlement = { deps, checkpoint, service, request: look.request }
       return { report: await settleLookedRequest(settlement, look, checkpoint) }
     },
-    (report) => ({ report }),
-  )
+    report: (report) => ({ report }),
+  })
 }
 
 /** Carry on from where the run found the round: look at the request again, gate or deliver. */

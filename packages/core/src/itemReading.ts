@@ -21,6 +21,7 @@ import type {
   ItemReadingRequest,
   LeftOut,
 } from "./itemReadingTypes.ts"
+import { assertTrackerDependenciesAcyclic } from "./itemRecordGraph.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { operation, prepareRun, releaseRun, withRepositoryGuard } from "./planningDiscover.ts"
 import type { PlanningState } from "./planningState.ts"
@@ -69,6 +70,7 @@ async function readWhole(
   if (refusal !== undefined) {
     throw new Error(`the item cannot be read: ${refusal}`)
   }
+  assertTrackerDependenciesAcyclic(readTasks(item))
   const root = await sessionCheckoutRoot(state.api, sessionId, signal)
   const repositoryKey = await gitCommonDir(root)
   return await withRepositoryGuard(repositoryKey, async () => {

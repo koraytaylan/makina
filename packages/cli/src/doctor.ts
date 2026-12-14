@@ -49,10 +49,13 @@ function machineProbes(directory: string = homedir()): DoctorProbes {
     platform: hostPlatform(),
     bunVersion: Bun.version,
     gitVersion: async () => (await gitOk(directory, ["--version"])).trim(),
-    sandbox: async () => ({
-      plain: await sandboxAvailable(directory),
-      checkoutOnly: await checkoutOnlySandboxAvailable(directory),
-    }),
+    sandbox: async () => {
+      const [plain, checkoutOnly] = await Promise.all([
+        sandboxAvailable(directory),
+        checkoutOnlySandboxAvailable(directory),
+      ])
+      return { plain, checkoutOnly }
+    },
     find: findProgram,
   }
 }
@@ -127,11 +130,11 @@ async function runDoctor(
   minimumBun: string,
   probes: DoctorProbes = machineProbes(),
 ): Promise<DoctorReport> {
-  const sandbox = await sandboxAnswer(probes)
+  const [sandbox, gitResult] = await Promise.all([sandboxAnswer(probes), gitLine(probes)])
   const found: DoctorLine[] = [
     platformLine(probes.platform),
     bunLine(probes.bunVersion, minimumBun),
-    await gitLine(probes),
+    gitResult,
     sandboxLine(sandbox, probes.platform),
     ...(await hostLines(paths, probes.find, sandbox)),
   ]

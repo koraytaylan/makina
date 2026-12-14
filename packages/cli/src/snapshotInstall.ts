@@ -45,7 +45,7 @@ import {
   STAGING_PREFIX,
   snapshotComplete,
 } from "./snapshotStore.ts"
-import { requireLoadablePlugins } from "./snapshotValidate.ts"
+import { requireClaudeProgram, requireLoadablePlugins } from "./snapshotValidate.ts"
 
 /** What one install serves and where its snapshot comes from: both hosts and the checkout's `HEAD` unless named. */
 interface InstallOptions {
@@ -195,24 +195,20 @@ async function installSnapshot(
   const claude = servesHost(host, "claude")
   const name = await source.name()
   if (claude) {
-    // Checked first, so a refused settings file leaves the entries and the snapshot home unchanged too.
+    // Checked first, so a refused settings file or missing claude binary leaves the entries and the snapshot home unchanged too.
     requireListable(join(paths.snapshotHome, name))
+    if (paths.validatePlugin === undefined) {
+      await requireClaudeProgram()
+    }
     await readWritablePluginDirs(paths.claudeSettings)
   }
   const previous = await pointedSnapshots(paths)
   const { target: snapshot, built } = await buildSnapshot(paths, source, name)
+  if (claude) {
+    await validateClaudeSnapshot(paths, snapshot, built, previous)
+  }
   const settings = await claudeSettingsFor(paths, snapshot, claude)
   const named = [...previous, ...(settings?.previous ?? [])]
-  if (claude) {
-    await requireLoadablePlugins(snapshot, paths.validatePlugin).catch(async (error: unknown) => {
-      // A snapshot this install built for no host goes with the refusal; a reused one or one a host may load stays
-      // for the prune.
-      if (built && !named.includes(snapshot)) {
-        await rm(snapshot, { recursive: true, force: true })
-      }
-      throw error
-    })
-  }
   // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
   // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
   const keep = [snapshot, ...named]
@@ -225,6 +221,32 @@ async function installSnapshot(
     await pruneSnapshots(paths, keep)
   }
   return snapshot
+}
+
+/** Validates a built or reused snapshot's Claude plugins and removes an unused failing snapshot. */
+async function validateClaudeSnapshot(
+  paths: SnapshotPaths,
+  snapshot: string,
+  built: boolean,
+  previous: readonly string[],
+): Promise<void> {
+  try {
+    await requireLoadablePlugins(snapshot, paths.validatePlugin)
+  } catch (error) {
+    // A snapshot this install built for no host goes with the refusal; a reused one or one a host may load stays
+    // for the prune.
+    let named = previous
+    try {
+      const currentSettings = await claudeSettingsFor(paths, snapshot, true)
+      named = [...previous, ...(currentSettings?.previous ?? [])]
+    } catch {
+      // Leave `named = previous` when settings cannot be read during failure cleanup.
+    }
+    if (built && !named.includes(snapshot)) {
+      await rm(snapshot, { recursive: true, force: true })
+    }
+    throw error
+  }
 }
 
 /** Point the entries and the Claude Code settings back at the checkout, restoring the live-reload behavior. */

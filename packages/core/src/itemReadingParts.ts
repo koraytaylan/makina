@@ -48,6 +48,8 @@ interface Rounds {
   /** The check names a task's own may not take. */
   readonly reserved: ReadonlySet<string>
   readonly readings: Map<string, PartReading>
+  /** Monotonic dependency closure: every key a task ever waited for across rounds. */
+  readonly waitedFor: Map<string, Set<string>>
   /** The reason of each task left out. */
   readonly left: Map<string, string>
 }
@@ -61,9 +63,13 @@ function reservedForParts(context: ReadingContext, answer: ItemChoice): Set<stri
   ])
 }
 
-/** Whether `task`, with the reading it has so far, waits for the task `key`. */
-function waitsFor(task: ReadTask, reading: PartReading | undefined, key: string): boolean {
-  return task.blockedBy.includes(key) || (reading?.dependsOn.includes(key) ?? false)
+/** Whether `task` has waited for `key` according to monotonic dependency closure. */
+function waitsFor(
+  task: ReadTask,
+  waited: ReadonlyMap<string, ReadonlySet<string>>,
+  key: string,
+): boolean {
+  return waited.get(task.key)?.has(key) ?? task.blockedBy.includes(key)
 }
 
 /** One reader of one task, as the rounds ask it, told of the tasks it waits for that `known` left out. */
@@ -72,7 +78,7 @@ async function readPart(
   task: ReadTask,
   known: ReadonlyMap<string, string>,
 ): Promise<PartReply> {
-  const { context, directory, answer, tasks, reserved, readings, variables } = rounds
+  const { context, directory, answer, tasks, reserved, waitedFor, variables } = rounds
   const { run, request } = context
   const partContext = {
     keys: tasks
@@ -81,7 +87,7 @@ async function readPart(
     reserved,
   }
   const left = tasks
-    .filter((other) => known.has(other.key) && waitsFor(task, readings.get(task.key), other.key))
+    .filter((other) => known.has(other.key) && waitsFor(task, waitedFor, other.key))
     .map(({ key }) => ({ key, reason: known.get(key) ?? "" }))
   const checkout = { directory, toolchains: answer.toolchains, variables }
   const turn = {
@@ -137,6 +143,12 @@ async function readRounds(
         return
       }
       rounds.readings.set(task.key, reply)
+      const waited = rounds.waitedFor.get(task.key)
+      if (waited !== undefined) {
+        for (const dep of reply.dependsOn) {
+          waited.add(dep)
+        }
+      }
       reportReader(context, { kind: "task-read", key: task.key, files: reply.touches.length })
     }),
   )
@@ -145,7 +157,7 @@ async function readRounds(
     rounds.tasks.filter(
       (task) =>
         !rounds.left.has(task.key) &&
-        leftThisRound.some((key) => waitsFor(task, rounds.readings.get(task.key), key)),
+        leftThisRound.some((key) => waitsFor(task, rounds.waitedFor, key)),
     ),
     true,
   )
@@ -212,6 +224,7 @@ async function readParts(
     variables,
     reserved: reservedForParts(context, answer),
     readings: new Map(),
+    waitedFor: new Map(tasks.map((task) => [task.key, new Set(task.blockedBy)])),
     left: new Map(),
   }
   await readRounds(rounds, tasks)

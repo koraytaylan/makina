@@ -108,7 +108,7 @@ main() {
   install_dependencies "$work/release"
 
   say "running makina $*"
-  launcher=$work/release/packages/cli/bin/makina.mjs
+  launcher=$work/release/packages/cli/src/main.ts
   status=0
   if [ -t 0 ]; then
     bun "$launcher" "$@" || status=$?

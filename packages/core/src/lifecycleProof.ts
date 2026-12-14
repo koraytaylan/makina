@@ -49,12 +49,7 @@ async function prove(
 ): Promise<string[]> {
   const { failure: prefix = LIFECYCLE_PROOF_FAILURE, ...gateOptions } = options
   // Lifecycle evidence must actually execute, never reuse a prior product proof.
-  const results = await runGates(
-    gates.map((gate) => ({ ...gate, inputs: undefined })),
-    directory,
-    log,
-    gateOptions,
-  )
+  const results = await runGates(gates, directory, log, { ...gateOptions, bypassCache: true })
   const failure = results.find((result) => !result.passed)
   if (failure) {
     throw new Error(`${prefix}:\n${failure.output}`)

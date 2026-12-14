@@ -207,7 +207,7 @@ test("Linux: secret-tool answering 1 with nothing said is no item, with a messag
   )
   const broken = ports("linux", () => exited(FAILED, "", "Cannot autolaunch D-Bus"))
   expect(await refusalOf(keychainToken(ACCOUNT, environment, broken.ports))).toBe(
-    `refused: the system keyring could not be read for github:github.com (exit ${FAILED})`,
+    `refused: the system keyring could not be read for github:github.com (exit ${FAILED}: Cannot autolaunch D-Bus)`,
   )
 })
 

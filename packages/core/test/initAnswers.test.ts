@@ -7,12 +7,14 @@ test("an argument with no flags is the folder, spaces kept", () => {
     answers: {},
     setup: false,
     skipCheck: false,
+    checked: false,
   })
   expect(parseInitArguments("  my new project ")).toEqual({
     folder: "my new project",
     answers: {},
     setup: false,
     skipCheck: false,
+    checked: false,
   })
 })
 

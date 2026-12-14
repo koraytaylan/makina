@@ -81,7 +81,7 @@ async function sourceLine(
   }
   try {
     const tracker = await provisioned(() => workSourceOf(inputs), provision)
-    const items = (await tracker?.items(reachSignal(signal))) ?? []
+    const items = (await tracker?.items(reachSignal(signal), { includeParts: false })) ?? []
     const keys = items.slice(0, MAX_CHECKED_KEYS).map((item) => item.key)
     const more = items.length - keys.length
     let named = ""

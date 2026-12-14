@@ -51,6 +51,8 @@ interface InitOptions {
   readonly setup?: boolean
   /** Save answers whose check failed, instead of refusing them. */
   readonly skipCheck?: boolean
+  /** Wizard already checked these answers and passed; skips a duplicate check without reporting skipped. */
+  readonly checked?: boolean
   /** Absent, nothing is asked and the settings stay as they are. */
   readonly wizard?: InitWizardPort
 }

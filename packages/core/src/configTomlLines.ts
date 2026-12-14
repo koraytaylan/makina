@@ -5,15 +5,141 @@ import { tomlTableHeaderPattern } from "./patterns.ts"
 /** Splits text into lines, capturing each `\n` or `\r\n` ending between them. */
 const LINE_ENDING = /(?<ending>\r?\n)/u
 
+/** Multiline TOML string state tracked across lines so headers inside strings are ignored. */
+type TomlStringMode = "none" | "basic-multi" | "literal-multi"
+
+const BASIC_TRIPLE = '"""'
+const LITERAL_TRIPLE = "'''"
+const MAX_CLOSING_QUOTES = 5
+const TRIPLE_LENGTH = 3
+
+/** End index past a closing triple quote (plus up to 2 extra quotes), or `-1` when fewer than 3 quotes sit at `start`. */
+function closingTripleEnd(line: string, start: number, quote: string): number {
+  let count = 0
+  while (count < MAX_CLOSING_QUOTES && line[start + count] === quote) {
+    count += 1
+  }
+  if (count >= TRIPLE_LENGTH) {
+    return start + count
+  }
+  return -1
+}
+
+/** Scans from `start` while inside a multiline basic string `"""..."""`. */
+function scanBasicMulti(line: string, start: number): { mode: TomlStringMode; nextIndex: number } {
+  let index = start
+  while (index < line.length) {
+    const ch = line[index]
+    if (ch === "\\") {
+      index += 2
+    } else if (ch === '"') {
+      const end = closingTripleEnd(line, index, '"')
+      if (end !== -1) {
+        return { mode: "none", nextIndex: end }
+      }
+      index += 1
+    } else {
+      index += 1
+    }
+  }
+  return { mode: "basic-multi", nextIndex: line.length }
+}
+
+/** Scans from `start` while inside a multiline literal string `'''...'''`. */
+function scanLiteralMulti(
+  line: string,
+  start: number,
+): { mode: TomlStringMode; nextIndex: number } {
+  const close = line.indexOf(LITERAL_TRIPLE, start)
+  if (close === -1) {
+    return { mode: "literal-multi", nextIndex: line.length }
+  }
+  const end = closingTripleEnd(line, close, "'")
+  return { mode: "none", nextIndex: end }
+}
+
+/** End index after a single-line basic string starting after the opening `"`. */
+function scanSingleBasic(line: string, start: number): number {
+  let index = start
+  while (index < line.length) {
+    const ch = line[index]
+    if (ch === "\\") {
+      index += 2
+    } else if (ch === '"') {
+      return index + 1
+    } else {
+      index += 1
+    }
+  }
+  return line.length
+}
+
+/** End index past a single-line literal string starting after opening `'`. */
+function scanSingleLiteral(line: string, start: number): number {
+  const close = line.indexOf("'", start)
+  if (close === -1) {
+    return line.length
+  }
+  return close + 1
+}
+
+/** Scans from `start` in top-level TOML mode (`"none"`), stopping on comment or multiline open. */
+function scanTopLevel(line: string, start: number): { mode: TomlStringMode; nextIndex: number } {
+  let index = start
+  while (index < line.length) {
+    const ch = line[index]
+    if (ch === "#") {
+      return { mode: "none", nextIndex: line.length }
+    }
+    if (line.startsWith(BASIC_TRIPLE, index)) {
+      return { mode: "basic-multi", nextIndex: index + TRIPLE_LENGTH }
+    }
+    if (line.startsWith(LITERAL_TRIPLE, index)) {
+      return { mode: "literal-multi", nextIndex: index + TRIPLE_LENGTH }
+    }
+    if (ch === '"') {
+      index = scanSingleBasic(line, index + 1)
+    } else if (ch === "'") {
+      index = scanSingleLiteral(line, index + 1)
+    } else {
+      index += 1
+    }
+  }
+  return { mode: "none", nextIndex: line.length }
+}
+
+/** Advances multiline TOML string state across `line`. */
+function advanceTomlLineState(line: string, initial: TomlStringMode): TomlStringMode {
+  let mode = initial
+  let index = 0
+  while (index < line.length) {
+    let step: { mode: TomlStringMode; nextIndex: number }
+    if (mode === "basic-multi") {
+      step = scanBasicMulti(line, index)
+    } else if (mode === "literal-multi") {
+      step = scanLiteralMulti(line, index)
+    } else {
+      step = scanTopLevel(line, index)
+    }
+    ;({ mode, nextIndex: index } = step)
+  }
+  return mode
+}
+
 /**
  * The index of the first TOML table header at or after `from`, or
  * `lines.length` when none follows: the end of the table that precedes it.
+ * Multiline strings and comments are tracked from line 0 so `[header]` text
+ * inside a multiline string is never mistaken for a table boundary.
  */
 function tableBoundary(lines: readonly string[], from = 0): number {
-  for (let i = from; i < lines.length; i += 1) {
-    if (tomlTableHeaderPattern.test(lines[i])) {
+  let mode: TomlStringMode = "none"
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] as string
+    if (i >= from && mode === "none" && tomlTableHeaderPattern.test(line)) {
       return i
     }
+    mode = advanceTomlLineState(line, mode)
   }
   return lines.length
 }

@@ -74,6 +74,8 @@ interface GateRunOptions {
    * whose changed checkout no later gate may judge.
    */
   continueAfterFailure?: boolean
+  /** Skip reading and storing cached host proofs; used by lifecycle/witness sweeps that must always execute. */
+  bypassCache?: boolean
 }
 
 /** The last {@link MAX_GATE_OUTPUT_LINES} lines of gate output. */

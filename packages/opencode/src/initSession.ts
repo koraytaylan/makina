@@ -7,6 +7,9 @@ import {
 } from "@makina/core/sessions.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 
+/** Bounded grace window for the move event stream to settle on cleanup after aborting. */
+const CONFIRMATION_DRAIN_MS = 1000
+
 /** The host session API with its `move` capability, bound and known present. */
 interface InitHost {
   api: SessionApi
@@ -44,7 +47,17 @@ async function moveInitializedSession(
   } finally {
     // The bounded move cannot cancel or drain the event subscription itself.
     controller.abort()
-    await confirmation
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      confirmation,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CONFIRMATION_DRAIN_MS)
+        timer.unref?.()
+      }),
+    ])
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
   }
 }
 

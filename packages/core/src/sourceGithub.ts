@@ -18,7 +18,7 @@ import { repliedIssue } from "./sourceGithubIssue.ts"
 import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
 import { readWorkItem } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
-import type { WorkItem, WorkSource } from "./workSource.ts"
+import type { WorkItem, WorkItemsOptions, WorkSource } from "./workSource.ts"
 
 /** What a work item key names on GitHub. */
 const ISSUE_NOUN = "issue"
@@ -37,6 +37,7 @@ async function selectedIssues(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
+  options?: WorkItemsOptions,
 ): Promise<readonly WorkItem[]> {
   const query: Record<string, string> = {
     state: "open",
@@ -58,9 +59,11 @@ async function selectedIssues(
     }
     return [issue]
   })
-  return await mapSequentially(withoutSelectedSubIssues(selected), (issue) =>
-    itemWithParts(api, issue, signal),
-  )
+  const topLevel = withoutSelectedSubIssues(selected)
+  if (options?.includeParts === false) {
+    return topLevel.map(({ key, title, body, url }) => ({ key, title, body, url }))
+  }
+  return await mapSequentially(topLevel, (issue) => itemWithParts(api, issue, signal))
 }
 
 /** The id of the comment GitHub's reply to a post describes, as text; undefined when the reply names none. */
@@ -84,7 +87,7 @@ function githubSource(
   const filter = queryableFilter(settings, "GitHub")
   return {
     name: "GitHub",
-    items: (signal) => selectedIssues(api, filter, signal),
+    items: (signal, options) => selectedIssues(api, filter, signal, options),
     read: (item, own, signal) => readWorkItem(api, item, own, signal),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)

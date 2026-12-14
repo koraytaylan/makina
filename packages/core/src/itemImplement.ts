@@ -15,7 +15,6 @@ import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { listIntakeRecords } from "./intakeRecord.ts"
 import { liveModes } from "./modeControl.ts"
-import { decimalArgumentPattern } from "./patterns.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
 import { workSourceOf } from "./services.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -24,10 +23,12 @@ import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
 import { itemRunName } from "./watchSession.ts"
 
+/** Positive base-10 issue number without leading zeros. */
+const POSITIVE_ISSUE_NUMBER = /^[1-9]\d*$/u
 /** A ticket key such as `ABC-123`. */
 const TICKET_KEY = /^[A-Z][A-Z0-9_]*-\d+$/u
 /** An issue number written with the `#` a tracker shows it with. */
-const HASHED_NUMBER = /^#(?<number>\d+)$/u
+const HASHED_NUMBER = /^#(?<number>[1-9]\d*)$/u
 
 /** One `/makina-implement <item>`: the conversation, its checkout and the key or number it was given. */
 interface ItemRequest {
@@ -46,11 +47,17 @@ function itemKeyOf(config: FactoryConfig, argument: string): string | undefined 
     return undefined
   }
   const word = argument.trim()
+  if (TICKET_KEY.test(word)) {
+    return word
+  }
+  if (config.source.kind === "jira") {
+    return undefined
+  }
   const hashed = HASHED_NUMBER.exec(word)?.groups?.number
   if (hashed !== undefined) {
     return hashed
   }
-  if (decimalArgumentPattern.test(word) || TICKET_KEY.test(word)) {
+  if (POSITIVE_ISSUE_NUMBER.test(word)) {
     return word
   }
   return undefined
@@ -93,7 +100,7 @@ async function unstartable(
     return undefined
   }
   const tracker = await workSourceOf({ root, config })
-  const items = (await tracker?.items(workflows.lifetime.signal)) ?? []
+  const items = (await tracker?.items(workflows.lifetime.signal, { includeParts: false })) ?? []
   if (items.some((candidate) => candidate.key === item)) {
     return undefined
   }

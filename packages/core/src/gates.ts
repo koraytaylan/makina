@@ -1,8 +1,8 @@
 import { excerpt } from "./excerpt.ts"
-import { failedExecution } from "./gateFingerprint.ts"
+import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
 import { checkedGate, preparationState, preparationViolation } from "./gateGuard.ts"
 import type { GateProgress, GateResult, GateRunOptions } from "./gateResult.ts"
-import { runGate } from "./gateRun.ts"
+import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { reusableProof, verifiedGate } from "./verifiedGate.ts"
@@ -102,6 +102,7 @@ async function runGates(
     onRunning,
     rejectCheckoutChanges = false,
     continueAfterFailure,
+    bypassCache = false,
   } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
@@ -114,6 +115,7 @@ async function runGates(
       prepared,
       signal,
       rejectCheckoutChanges,
+      bypassCache,
       reporter,
     })
     if (result.reused) {
@@ -144,14 +146,18 @@ async function preparedGate(
     prepared: Set<string>
     signal?: AbortSignal
     rejectCheckoutChanges: boolean
+    bypassCache: boolean
     reporter: SweepReporter
   },
 ): Promise<GateResult> {
-  const { prepared, signal, rejectCheckoutChanges, reporter } = options
+  const { prepared, signal, rejectCheckoutChanges, bypassCache, reporter } = options
   const proof = { signal, checked: rejectCheckoutChanges }
-  const lookup = await reusableProof(gate, worktree, proof)
-  if (lookup.proof) {
-    return lookup.proof
+  let lookup: Awaited<ReturnType<typeof reusableProof>> = {}
+  if (!bypassCache) {
+    lookup = await reusableProof(gate, worktree, proof)
+    if (lookup.proof) {
+      return lookup.proof
+    }
   }
   const preparationEvidence: string[] = []
   let preparationRan = false
@@ -190,8 +196,34 @@ async function preparedGate(
   if (preparationRan) {
     await reporter.announce("gate", gate.name, gate.command)
   }
-  const gateOptions = { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) }
-  const result = await verifiedGate(
+  const result = await runOrVerifyGate(gate, worktree, log, {
+    bypassCache,
+    rejectCheckoutChanges,
+    gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },
+    resultProof,
+  })
+  if (preparationEvidence.length > 0) {
+    return { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
+  }
+  return result
+}
+
+function runOrVerifyGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  options: {
+    bypassCache: boolean
+    rejectCheckoutChanges: boolean
+    gateOptions: GateCommandOptions
+    resultProof: ReturnType<typeof keyedProof>
+  },
+): Promise<GateResult> {
+  const { bypassCache, rejectCheckoutChanges, gateOptions, resultProof } = options
+  if (bypassCache) {
+    return executeUnverifiedGate(gate, worktree, log, { rejectCheckoutChanges, gateOptions })
+  }
+  return verifiedGate(
     gate,
     worktree,
     (checkout) => {
@@ -202,10 +234,22 @@ async function preparedGate(
     },
     resultProof,
   )
-  if (preparationEvidence.length > 0) {
-    return { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
+}
+
+async function executeUnverifiedGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  options: { rejectCheckoutChanges: boolean; gateOptions: GateCommandOptions },
+): Promise<GateResult> {
+  const { rejectCheckoutChanges, gateOptions } = options
+  let execution: GateExecution
+  if (rejectCheckoutChanges) {
+    execution = await checkedGate(gate, worktree, log, gateOptions)
+  } else {
+    execution = await runGate(gate, worktree, log, gateOptions)
   }
-  return result
+  return execution.result
 }
 
 /**

@@ -5,7 +5,7 @@ import type { ChangeRequest, Forge, ReviewFeedback } from "./forge.ts"
 /** Where a delivered request stands, and what its answer asks of makina. */
 type DeliveryLook =
   /** Still open, and no trusted reviewer asked for changes after the cursor. */
-  | { kind: "open"; request: ChangeRequest }
+  | { kind: "open"; request: ChangeRequest; cursor?: string }
   /** Open, and a trusted reviewer asked for changes after the cursor. */
   | { kind: "changes"; request: ChangeRequest; feedback: ReviewFeedback }
   | { kind: "merged"; request: ChangeRequest }
@@ -34,6 +34,9 @@ async function lookAtDelivery(
   const feedback = await forge.feedback(delivery.number, past, signal)
   if (feedback.changesRequested) {
     return { kind: "changes", request, feedback }
+  }
+  if (feedback.cursor !== undefined) {
+    return { kind: "open", request, cursor: feedback.cursor }
   }
   return { kind: "open", request }
 }

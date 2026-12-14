@@ -25,12 +25,21 @@ interface GraphTask {
  * then ordered, the later of a stable topological order depending on the earlier.
  * @throws {Error} Naming the keys of a cycle among the tracker's own edges.
  */
-function taskDependencies(tasks: readonly GraphTask[]): string[][] {
+/** Throws when `tasks` contain a dependency cycle among the tracker's `blockedBy` edges. */
+function assertTrackerDependenciesAcyclic(
+  tasks: readonly Pick<GraphTask, "key" | "blockedBy">[],
+): Map<string, { dependsOn: string[] }> {
   const order = new Map(tasks.map((task, index) => [task.key, index]))
   const byKey = new Map(
     tasks.map((task) => [task.key, { dependsOn: namedKeys(task.blockedBy, task, order) }]),
   )
   topologicalOrder(tasks, byKey)
+  return byKey
+}
+
+function taskDependencies(tasks: readonly GraphTask[]): string[][] {
+  const order = new Map(tasks.map((task, index) => [task.key, index]))
+  const byKey = assertTrackerDependenciesAcyclic(tasks)
   for (const task of tasks) {
     const own = byKey.get(task.key)
     for (const key of namedKeys(task.dependsOn, task, order)) {
@@ -56,7 +65,7 @@ function taskDependencies(tasks: readonly GraphTask[]): string[][] {
 /** The keys of `keys` that are other tasks of the item, once each, in the item's order. */
 function namedKeys(
   keys: readonly string[],
-  task: GraphTask,
+  task: Pick<GraphTask, "key">,
   order: ReadonlyMap<string, number>,
 ): string[] {
   return sortedByItem(
@@ -79,12 +88,12 @@ function sharesFile(left: GraphTask, right: GraphTask): boolean {
  * The tasks with each after every task it waits for, ties in the item's own order.
  * @throws {Error} Naming the keys of a dependency cycle.
  */
-function topologicalOrder(
-  tasks: readonly GraphTask[],
+function topologicalOrder<T extends Pick<GraphTask, "key">>(
+  tasks: readonly T[],
   byKey: ReadonlyMap<string, { dependsOn: string[] }>,
-): GraphTask[] {
+): T[] {
   const placed = new Set<string>()
-  const ordered: GraphTask[] = []
+  const ordered: T[] = []
   while (ordered.length < tasks.length) {
     const next = tasks.find(
       (task) =>
@@ -102,7 +111,7 @@ function topologicalOrder(
 
 /** The keys of one dependency cycle among the tasks not yet placed, as `a -> b -> a`. */
 function cycleOf(
-  tasks: readonly GraphTask[],
+  tasks: readonly Pick<GraphTask, "key">[],
   byKey: ReadonlyMap<string, { dependsOn: string[] }>,
   placed: ReadonlySet<string>,
 ): string {
@@ -120,4 +129,4 @@ function cycleOf(
 }
 
 export type { GraphTask }
-export { taskDependencies }
+export { assertTrackerDependenciesAcyclic, taskDependencies }

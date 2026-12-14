@@ -213,6 +213,17 @@ Trust other plans' lower-level details: own your plan, not the entire batch. Ind
 Feedback for this pass: ${feedback || "Initial authoring pass."}`
 }
 
+/** Concise authoring contract for a single task packet (`tasks/WWSS-slug.md`). */
+function packetContract(toolCalling: ToolCalling): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
+  return `Author ONLY tasks/WWSS-slug.md with YAML id, title, workstream (quoted four-digit string such as "0100"), kind: task, depends_on (task IDs), gated: false (never true), role: developer|architect (developer is default for shell-free work with ${verify}; declare role: architect if the task needs raw shell, install, copy or generated work from the start), touches (precise repository-relative implementation paths, no whole-tree globs), status: todo, merged_as: "", optional setup_checks (named task-scoped commands preparing ignored dependencies/build output without changing project/index/HEAD), and nonempty checks: [{name: focused-proof, command: "exact focused command"}].
+Include ordered **Steps:** (at most six steps) and exactly one falsifiable '- **Done when:**' citing the INV IDs it proves.
+Every task MUST be unattended implementation (implementation + its tests together): never set gated: true, name an external owner/human/team/verifier, or write a verification-, validation-, approval- or sign-off-only step. Use repository-relative paths, abbreviate home paths as ~, never record transient worktree/TMPDIR paths, and pass host structural validation without requiring future product files to exist yet.
+Execution feasibility: developers and reviewers have no raw shell access and request named host checks with ${verify}. checks MUST cover the Done when's executable commands, expected named tests, and output (a command spelled in backticks in Done when must be run whole by a task check or PLAN.md check, or the Done when names the check instead). Integration scope defers a check to the finished integration: never repeat repo-wide/group checks in task checks; a task-scoped check must stay green after its own task lands (update existing tests within touches when behavior changes). Declare fix: "command" on formatter/generator checks. Optional timeout_ms and complete inputs globs follow the factory gate contract (omit inputs unless the closure is known).
+${CHECK_REACH_RULE}
+${hostConfigurationRule()}`
+}
+
 /** Separate reviewer-role worker fills one packet; architectural choices belong to its parent. */
 function packetPrompt(
   plan: string,
@@ -221,7 +232,7 @@ function packetPrompt(
   toolCalling: ToolCalling,
 ): string {
   return `You are a task-packet AUTHOR on the configured reviewer model, delegated by the plan architect; read applicable guidance and docs/plans/${plan}/PLAN.md and ARCHITECTURE.md, then fill in ONLY docs/plans/${plan}/tasks/${file}.
-${planContract(toolCalling)}
+${packetContract(toolCalling)}
 Task brief:
 ${instructions}
 Research only the relevant code/APIs needed to make this task executable; assume agreed plan boundaries and interfaces, and report a concrete contradiction rather than rechecking the entire architecture or other packets. Do not edit any other file, delegate, run Git, or implement product code. The host commits your exact packet after you finish; return COMPLETE with its file and any unresolved blocker.`

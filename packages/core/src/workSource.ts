@@ -55,12 +55,18 @@ interface WorkItem {
 /** What the tracker is told about an item: work began, or the work is merged or landed. */
 type ItemMark = "started" | "done"
 
+/** Options controlling how much detail {@link WorkSource.items} fetches for each item. */
+interface WorkItemsOptions {
+  /** Whether to fetch sub-issues (`parts`) for each selected item; defaults to `true`. */
+  readonly includeParts?: boolean
+}
+
 /** One tracker's admitted items. Every operation honors `signal` and never returns unvalidated data. */
 interface WorkSource {
   /** The service's name as a person reads it. */
   readonly name: "GitHub" | "GitLab" | "Azure DevOps" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
-  readonly items: (signal?: AbortSignal) => Promise<readonly WorkItem[]>
+  readonly items: (signal?: AbortSignal, options?: WorkItemsOptions) => Promise<readonly WorkItem[]>
   /**
    * `item` read whole, the one time it is taken: with the trusted comments on it and on each of its
    * open parts, and with what each open part waits for. `own` holds the ids of the comments makina
@@ -85,4 +91,4 @@ interface WorkSource {
   readonly mark: (item: WorkItem, mark: ItemMark, signal?: AbortSignal) => Promise<void>
 }
 
-export type { ItemMark, WorkItem, WorkItemPart, WorkSource }
+export type { ItemMark, WorkItem, WorkItemPart, WorkItemsOptions, WorkSource }

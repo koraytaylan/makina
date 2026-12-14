@@ -31,7 +31,7 @@ import { shortOid } from "./git.ts"
 import { pushCommit } from "./gitRemote.ts"
 import { branchHead, revParse } from "./gitRepository.ts"
 import { HostConfigurationRefusedError } from "./hostConfigurationRefusedError.ts"
-import { deliveryService } from "./services.ts"
+import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 
@@ -156,12 +156,18 @@ function roundScene(answer: RoundAnswer, head: string): FaultScene {
  * of the note it became in the delivery record, so no later look reads it as a reviewer's. A crash
  * between the post and the save leaves a comment that a later round quotes among its notes.
  */
-async function postComment(answer: RoundAnswer, text: string): Promise<void> {
+async function postComment(
+  answer: RoundAnswer,
+  text: string,
+  existingService?: DeliveryService,
+): Promise<void> {
   const { deps, checkpoint } = answer
   const scene = roundScene(answer, checkpoint.delivery.head)
-  const service = await deliveryStep("service", scene, () =>
-    deliveryService({ root: deps.root, config: deps.config }),
-  )
+  const service =
+    existingService ??
+    (await deliveryStep("service", scene, () =>
+      deliveryService({ root: deps.root, config: deps.config }),
+    ))
   const known: FaultScene = {
     ...scene,
     urls: [service.pushUrl, service.fetchUrl],
@@ -196,7 +202,7 @@ async function assertPushable(answer: RoundAnswer, head: string): Promise<void> 
 }
 
 /** Push `head` to the request's branch by URL, never forced. */
-async function pushAnswer(answer: RoundAnswer, head: string): Promise<void> {
+async function pushAnswer(answer: RoundAnswer, head: string): Promise<DeliveryService> {
   const { deps, checkpoint } = answer
   const scene = roundScene(answer, head)
   await assertPushable(answer, head)
@@ -215,6 +221,7 @@ async function pushAnswer(answer: RoundAnswer, head: string): Promise<void> {
       deps.signal,
     ),
   )
+  return service
 }
 
 /**
@@ -245,8 +252,9 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
     `${roundName(count)}: pushing ${shortOid(head)} to ${delivery.branch} on the remote ${deps.config.delivery?.remote ?? ""} and commenting on the ${requestName(delivery)}.`,
     { stage: "delivering" },
   )
+  let service: DeliveryService
   try {
-    await pushAnswer(answer, head)
+    service = await pushAnswer(answer, head)
   } catch (error) {
     if (!(error instanceof DeliveryFaultError) || (await runStopRequested(deps))) {
       throw error
@@ -259,11 +267,15 @@ async function deliverAnswer(answer: RoundAnswer, head: string): Promise<string>
       planBranch: checkpoint.planBranch,
     })
   }
-  return recordAnswered(answer, head, await commentFault(answer, head))
+  return recordAnswered(answer, head, await commentFault(answer, head, service))
 }
 
 /** Post the answered comment; the cause of a comment that could not be posted, or undefined. */
-async function commentFault(answer: RoundAnswer, head: string): Promise<string | undefined> {
+async function commentFault(
+  answer: RoundAnswer,
+  head: string,
+  service?: DeliveryService,
+): Promise<string | undefined> {
   const { deps, checkpoint, count } = answer
   const text = answeredComment(deps.root, {
     ...count,
@@ -273,7 +285,7 @@ async function commentFault(answer: RoundAnswer, head: string): Promise<string |
     report: answer.report,
   })
   try {
-    await postComment(answer, text)
+    await postComment(answer, text, service)
     return undefined
   } catch (error) {
     if (error instanceof DeliveryFaultError) {

@@ -258,7 +258,11 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
     results.push({ ...GATE_MUTATION_RESULT })
   }
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${await planTierEvidence(context)}`
+  let planEvidence = ""
+  if (results.every((result) => result.passed) && implementationRole(context) === "architect") {
+    planEvidence = await planTierEvidence(context)
+  }
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,

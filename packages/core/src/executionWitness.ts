@@ -13,8 +13,11 @@ import {
   seedFixtures,
 } from "./lifecycleProof.ts"
 import { pendingTasks } from "./planChecks.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
+
+/** Concurrent fresh-checkout execution witness routes per check sweep. */
+const WITNESS_CONCURRENCY = 4
 
 /**
  * Options of {@link runExecutionChecks}; execution witnesses never accept
@@ -70,49 +73,50 @@ async function runExecutionChecks(
   if (baselineIssues.length > 0) {
     throw new Error(baselineIssues.join("\n"))
   }
-  const proof: string[] = []
-  await forEachSequentially(plan.executionChecks ?? [], async (check) => {
-    signal?.throwIfAborted()
+  const active = (plan.executionChecks ?? []).flatMap((check) => {
     const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
     if (!(tasks.length > 0 || integration)) {
-      return
+      return []
     }
-    let witnessRef: string
-    if (integration) {
-      witnessRef = options.integrationBaselineRef ?? baselineRef
-    } else {
-      witnessRef = baselineRef
-    }
-    const choice = setupChoice(plan, tasks, integration, check.name)
-    const route: WitnessRoute = {
-      check,
-      setup: choice,
-      constraints: applicableConstraints(check, new Set(tasks.map((task) => task.id))),
-      recordPrefix,
-      log,
-      signal,
-      onProgress,
-    }
-    // Integration feasibility was approved before the product existed; final acceptance
-    // separately runs the real integration gates on the preserved implementation.
-    const commandEvidence = await guardedCheckout(
-      root,
-      witnessRef,
-      (directory) => proveWitnessRoute(directory, route),
-      { onCleanupFailure, scope: WITNESS_SCOPE },
-    )
-    let choice2: string
-    if (integration) {
-      choice2 = "integration"
-    } else {
-      choice2 = `${tasks.length} pending task(s)`
-    }
-    const evidence = `Execution '${check.name}': ${check.role}; ${choice2}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
-    log(evidence)
-    proof.push(evidence)
+    return [{ check, tasks, integration }]
   })
-  return proof
+  return mapBounded(
+    active,
+    WITNESS_CONCURRENCY,
+    async ({ check, tasks, integration }, _index, itemSignal) => {
+      itemSignal.throwIfAborted()
+      let witnessRef = baselineRef
+      if (integration) {
+        witnessRef = options.integrationBaselineRef ?? baselineRef
+      }
+      const route: WitnessRoute = {
+        check,
+        setup: setupChoice(plan, tasks, integration, check.name),
+        constraints: applicableConstraints(check, new Set(tasks.map((task) => task.id))),
+        recordPrefix,
+        log,
+        signal: itemSignal,
+        onProgress,
+      }
+      // Integration feasibility was approved before the product existed; final acceptance
+      // separately runs the real integration gates on the preserved implementation.
+      const commandEvidence = await guardedCheckout(
+        root,
+        witnessRef,
+        (directory) => proveWitnessRoute(directory, route),
+        { onCleanupFailure, scope: WITNESS_SCOPE },
+      )
+      let choice2 = `${tasks.length} pending task(s)`
+      if (integration) {
+        choice2 = "integration"
+      }
+      const evidence = `Execution '${check.name}': ${check.role}; ${choice2}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
+      log(evidence)
+      return evidence
+    },
+    { parent: signal },
+  )
 }
 
 /** Disposable checkout scope of execution witnesses and replayed plan blockers. */

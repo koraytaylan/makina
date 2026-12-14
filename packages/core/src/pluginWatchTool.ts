@@ -176,7 +176,7 @@ async function selectedItems(
   if (source === undefined) {
     return undefined
   }
-  const listed = await source.items(signal)
+  const listed = await source.items(signal, { includeParts: false })
   const keys = listed.slice(0, MAX_LISTED_ITEMS).map((item) => item.key)
   if (listed.length > keys.length) {
     return { items: listed.length, keys, more: listed.length - keys.length }

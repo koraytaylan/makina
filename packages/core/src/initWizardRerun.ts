@@ -75,7 +75,7 @@ async function askWhatToChange(
       { label: "Nothing, just check them", value: CHANGE_CHOICES.none },
       { label: "Where work comes from", value: CHANGE_CHOICES.source },
       { label: "How a finished plan is delivered", value: CHANGE_CHOICES.delivery },
-      { label: "Land strategy, concurrency or models", value: CHANGE_CHOICES.other },
+      { label: "Land strategy or concurrency", value: CHANGE_CHOICES.other },
     ],
   })
   return Object.values(CHANGE_CHOICES).find((choice) => choice === change?.value)

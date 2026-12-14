@@ -186,28 +186,28 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
 
 interface RedrawState {
   running: boolean
-  pending: { readonly $: ModHookContext; readonly signal: AbortSignal } | undefined
+  pending: AbortSignal | undefined
 }
 
 const REDRAW_REGISTRY_NAME = "claudeModRedraw"
 
-async function drainRedraws(state: RedrawState): Promise<void> {
-  const next = state.pending
-  if (next === undefined) {
+async function drainRedraws($: ModHookContext, state: RedrawState): Promise<void> {
+  const signal = state.pending
+  if (signal === undefined) {
     state.running = false
     return
   }
   state.pending = undefined
   try {
-    if (!next.signal.aborted) {
-      await redrawRunViews(next.$, next.signal)
+    if (!signal.aborted) {
+      await redrawRunViews($, signal)
     }
   } catch (error) {
     state.running = false
     throw error
   }
   if (state.pending !== undefined) {
-    return drainRedraws(state)
+    return drainRedraws($, state)
   }
   state.running = false
 }
@@ -221,12 +221,12 @@ function scheduleRedraw($: ModHookContext, signal: AbortSignal): void {
     REDRAW_REGISTRY_NAME,
     (): RedrawState => ({ running: false, pending: undefined }),
   )
-  state.pending = { $, signal }
+  state.pending = signal
   if (state.running) {
     return
   }
   state.running = true
-  ignoreRejection(drainRedraws(state))
+  ignoreRejection(drainRedraws($, state))
 }
 
 /** One request applied by its kind; see {@link applyRequest}, which contains its failure. */

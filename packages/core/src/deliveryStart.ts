@@ -22,6 +22,7 @@ import {
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { noop } from "./noop.ts"
 import { implementInvocation } from "./permissions.ts"
+import type { DeliveryService } from "./services.ts"
 
 /**
  * Whether `saved` is a stopped run that was delivered and keeps no feedback round: the run a merge
@@ -103,6 +104,8 @@ interface StoppedDeliveryAnswer {
   readonly saved: Checkpoint | undefined
   /** The report that answers the start without a run, when the look stopped the run on a close. */
   readonly report?: string
+  /** Reused delivery service when the look restored the run to review, avoiding a second credential fetch. */
+  readonly service?: DeliveryService
 }
 
 /**
@@ -124,16 +127,16 @@ async function settleStoppedDelivery(
     return { saved }
   }
   const stopped = saved
-  const found = await withRequestLook<DeliveryLook["kind"] | undefined>(
-    deps,
-    stopped,
-    (_service, look) => Promise.resolve(look.kind),
-    () => undefined,
-  )
-  if (found === "merged") {
-    return { saved: await restStoppedRunInReview(deps, stopped) }
+  const found = await withRequestLook<
+    { readonly kind: DeliveryLook["kind"]; readonly service: DeliveryService } | undefined
+  >(deps, stopped, {
+    act: (service, look) => Promise.resolve({ kind: look.kind, service }),
+    report: () => undefined,
+  })
+  if (found?.kind === "merged") {
+    return { saved: await restStoppedRunInReview(deps, stopped), service: found.service }
   }
-  if (found === "closed" && stopped.delivery.closed !== true) {
+  if (found?.kind === "closed" && stopped.delivery.closed !== true) {
     return { saved, report: await stopOnClosedRequest(deps, stopped) }
   }
   return { saved }
@@ -195,7 +198,7 @@ async function answerDeliveredPlan(
   if (left !== undefined) {
     return left
   }
-  const { saved, report } = await settleStoppedDelivery(deps, loaded)
+  const { saved, report, service } = await settleStoppedDelivery(deps, loaded)
   if (report !== undefined) {
     return report
   }
@@ -207,7 +210,7 @@ async function answerDeliveredPlan(
     return leftByMode(deps, start, await loadCheckpoint(deps.root, deps.plan.slug))
   }
   const checkpoint: ReviewCheckpoint = { ...saved, delivery: saved.delivery }
-  const following = await followDelivery(deps, checkpoint)
+  const following = await followDelivery(deps, checkpoint, service)
   if (following.kind === "report") {
     return following.report
   }

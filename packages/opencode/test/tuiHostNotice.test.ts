@@ -35,9 +35,9 @@ function capturedPoll(): () => void {
   return () => tick()
 }
 
-test("two overlapping polls that read the same fresh notice show it once", async () => {
+test("overlapping ticks skip concurrent reads while one is in flight, and disposal drops late notices", async () => {
   const tick = capturedPoll()
-  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("root")
+  const rootSpy = spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("root")
   const reads = [Promise.withResolvers<HostNotice>(), Promise.withResolvers<HostNotice>()]
   let read = 0
   const settledReads: number[] = []
@@ -58,12 +58,19 @@ test("two overlapping polls that read the same fresh notice show it once", async
   try {
     tick()
     tick()
-    expect(await pollUntil(() => read === 2, SETTLE_BUDGET)).toBe(true)
+    expect(await pollUntil(() => read === 1, SETTLE_BUDGET)).toBe(true)
     const notice = { at: Date.now() + 1, text: "a notice" }
-    reads[1]?.resolve(notice)
     reads[0]?.resolve(notice)
-    expect(await pollUntil(() => settledReads.length === 2, SETTLE_BUDGET)).toBe(true)
+    expect(await pollUntil(() => settledReads.length === 1, SETTLE_BUDGET)).toBe(true)
     expect(await pollUntil(() => toasts.length > 0, SETTLE_BUDGET)).toBe(true)
+    expect(toasts).toEqual(["a notice"])
+    expect(read).toBe(1)
+    expect(rootSpy).toHaveBeenCalledTimes(1)
+    tick()
+    expect(await pollUntil(() => read === 2, SETTLE_BUDGET)).toBe(true)
+    stop()
+    reads[1]?.resolve({ at: Date.now() + 2, text: "after dispose" })
+    expect(await pollUntil(() => settledReads.length === 2, SETTLE_BUDGET)).toBe(true)
     expect(toasts).toEqual(["a notice"])
   } finally {
     stop()

@@ -111,7 +111,11 @@ function lookKey(root: string, config: FactoryConfig): string {
 async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
   try {
     const source = await workSourceOf(inputs)
-    return { items: (await source?.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS))) ?? [] }
+    return {
+      items:
+        (await source?.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), { includeParts: false })) ??
+        [],
+    }
   } catch (error) {
     return { items: [], error: refusalReason(errorMessage(error)) }
   }

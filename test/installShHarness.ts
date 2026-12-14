@@ -71,7 +71,7 @@ async function publish(
   const sources = await fixture()
   await writeFiles(sources, {
     ...STUB_MANIFESTS,
-    "packages/cli/bin/makina.mjs": stubLauncher(release),
+    "packages/cli/src/main.ts": stubLauncher(release),
     ...files,
   })
   const assets = join(mirror, "releases", folder)

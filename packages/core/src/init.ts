@@ -80,7 +80,13 @@ async function initializeMakina(
   } else {
     ;({ config } = editedInitSettings(settings.text, answers, { remoteForge }))
   }
-  const check = await checkedSettings({ root, config, answered, skipCheck: options.skipCheck })
+  const check = await checkedSettings({
+    root,
+    config,
+    answered,
+    skipCheck: options.skipCheck,
+    checked: options.checked,
+  })
   if (!present) {
     await mkdir(root, { recursive: true })
   }
@@ -111,10 +117,14 @@ async function checkedSettings(input: {
   config: FactoryConfig
   answered: InitAnswered
   skipCheck: boolean | undefined
+  checked?: boolean | undefined
 }): Promise<InitCheck | undefined> {
-  const { root, config, answered, skipCheck } = input
+  const { root, config, answered, skipCheck, checked } = input
   if (skipCheck === true) {
     return undefined
+  }
+  if (checked === true && answered.check === undefined) {
+    return { ok: true, lines: ["Services checked during setup."] }
   }
   const check = answered.check ?? (await checkInitSettings({ root, config }))
   if (!check.ok && answered.stated) {

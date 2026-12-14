@@ -57,6 +57,26 @@ function reportErrors(text: string): string[] {
 /** The program Claude Code runs as, whose validator reads a plugin folder. */
 const CLAUDE_PROGRAM = "claude"
 
+/** Refuses when `claude` is absent from `PATH`; returns its path when installed. */
+async function requireClaudeProgram(
+  find: ProgramFinder = findProgram,
+  pluginDir?: string,
+): Promise<string> {
+  const claude = await find(CLAUDE_PROGRAM)
+  if (claude === undefined) {
+    let target = ""
+    if (pluginDir !== undefined) {
+      target = ` ${pluginDir}`
+    }
+    throw new Error(
+      refusalOf(
+        `Claude Code is not installed here (no ${CLAUDE_PROGRAM} program on PATH), so makina cannot check that it would load${target}; install Claude Code and try again, or install makina for OpenCode alone`,
+      ),
+    )
+  }
+  return claude
+}
+
 /**
  * The load errors Claude Code reports for `pluginDir`. The report is written to a file in a private scratch directory,
  * since a shell's captured output is bounded and the report is not; the scratch directory and the plugin folder's
@@ -68,14 +88,7 @@ async function claudePluginErrors(
   pluginDir: string,
   find: ProgramFinder = findProgram,
 ): Promise<string[]> {
-  const claude = await find(CLAUDE_PROGRAM)
-  if (claude === undefined) {
-    throw new Error(
-      refusalOf(
-        `Claude Code is not installed here (no ${CLAUDE_PROGRAM} program on PATH), so makina cannot check that it would load ${pluginDir}; install Claude Code and try again, or install makina for OpenCode alone`,
-      ),
-    )
-  }
+  const claude = await requireClaudeProgram(find, pluginDir)
   const scratch = await executionEnvironment(pluginDir)
   const report = join(scratch.scratch, "validate.json")
   try {
@@ -113,4 +126,4 @@ async function requireLoadablePlugins(
 }
 
 export type { PluginValidator }
-export { claudePluginErrors, reportErrors, requireLoadablePlugins }
+export { claudePluginErrors, reportErrors, requireClaudeProgram, requireLoadablePlugins }

@@ -37,6 +37,7 @@ test("an open pull request with no review asking for changes is open", async () 
     expect(await lookAtDelivery(forge, record(number, request.url, "github"))).toEqual({
       kind: "open",
       request,
+      cursor: expect.any(String),
     })
   })
 })

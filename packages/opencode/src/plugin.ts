@@ -118,6 +118,40 @@ function sessionMover(context: PluginContext, api: SessionApi): MakinaHost["move
     moveInitializedSession({ api, move }, context.event, { sessionId, directory })
 }
 
+/** How long a model catalog listing for one directory stays fresh before re-fetching. */
+const MODEL_CATALOG_TTL_MS = 15_000
+
+type CatalogData = Awaited<ReturnType<PluginContext["model"]["list"]>>["data"]
+
+interface CatalogCacheEntry {
+  readonly expiresAt: number
+  readonly data: CatalogData
+}
+
+/** Races `work` against `signal` without aborting `work` when a single caller cancels. */
+function awaitWithinSignal<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) {
+    return work
+  }
+  if (signal.aborted) {
+    return Promise.reject(signal.reason)
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * One bounded host catalog lookup shared by planning, repair and factory runs:
  * a model is available only when enabled with the exact provider, id and
@@ -126,30 +160,56 @@ function sessionMover(context: PluginContext, api: SessionApi): MakinaHost["move
  * invalid reference throws before any catalog request is sent.
  */
 function modelLookup(context: PluginContext): ReadinessModelLookup {
-  return (model, directory, signal) => {
-    const ref = parseModelRef(model)
-    return boundedHostRequest(
+  const cache = new Map<string, CatalogCacheEntry>()
+  const inFlight = new Map<string, Promise<CatalogData>>()
+  const fetchCatalog = (directory: string): Promise<CatalogData> => {
+    const existing = inFlight.get(directory)
+    if (existing !== undefined) {
+      return existing
+    }
+    const pending = boundedHostRequest(
       (requestSignal) => context.model.list({ location: { directory } }, { signal: requestSignal }),
       HOST_REQUEST_TIMEOUT_MS,
       "host model catalog request timed out",
-      signal,
-    ).then(
-      (output) =>
-        output.data.some(
-          (entry) =>
-            entry.enabled &&
-            entry.providerID === ref.providerID &&
-            entry.id === ref.id &&
-            (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
-        ),
-      (error: unknown) => {
-        // Caller cancellation keeps its own error; only host outages are relabelled.
-        if (signal?.aborted) {
-          throw error
-        }
-        throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
-      },
     )
+      .then((output) => {
+        cache.set(directory, { expiresAt: Date.now() + MODEL_CATALOG_TTL_MS, data: output.data })
+        return output.data
+      })
+      .finally(() => {
+        if (inFlight.get(directory) === pending) {
+          inFlight.delete(directory)
+        }
+      })
+    ignoreRejection(pending)
+    inFlight.set(directory, pending)
+    return pending
+  }
+  return async (model, directory, signal) => {
+    const ref = parseModelRef(model)
+    signal?.throwIfAborted()
+    const hit = cache.get(directory)
+    try {
+      let data: CatalogData
+      if (hit !== undefined && hit.expiresAt > Date.now()) {
+        ;({ data } = hit)
+      } else {
+        data = await awaitWithinSignal(fetchCatalog(directory), signal)
+      }
+      return data.some(
+        (entry) =>
+          entry.enabled &&
+          entry.providerID === ref.providerID &&
+          entry.id === ref.id &&
+          (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+      )
+    } catch (error) {
+      // Caller cancellation keeps its own error; only host outages are relabelled.
+      if (signal?.aborted) {
+        throw error
+      }
+      throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
+    }
   }
 }
 

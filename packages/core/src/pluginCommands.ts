@@ -78,7 +78,7 @@ function initCommandDefinition(
         if (!moveSession) {
           throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
         }
-        const { folder, answers, setup, skipCheck } = parseInitArguments(
+        const { folder, answers, setup, skipCheck, checked } = parseInitArguments(
           commandArgument(input.prompt.text, initCommandPrefixPattern),
         )
         await notify.notice("Makina initialization: setting up this folder.")
@@ -88,7 +88,7 @@ function initCommandDefinition(
           await sessionLocation(api, input.sessionID),
           folder || undefined,
           toolCalling,
-          { answers, setup, skipCheck },
+          { answers, setup, skipCheck, checked },
         )
       } catch (error) {
         await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)

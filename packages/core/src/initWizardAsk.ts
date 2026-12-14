@@ -238,7 +238,19 @@ function askVariable(
   sources: readonly Choice[] = [],
 ): Promise<string | undefined> {
   const { header, question, current } = prompt
-  const choices = [...suggestions.map(plain), ...sources]
+  const sourceChoices = sources.slice(0, MAX_CHOICES)
+  let reserveCurrent = 0
+  if (
+    current !== undefined &&
+    current !== "" &&
+    !sourceChoices.some((source) => source.value === current) &&
+    !suggestions.includes(current)
+  ) {
+    reserveCurrent = 1
+  }
+  const maxSuggestions = Math.max(0, MAX_CHOICES - sourceChoices.length - reserveCurrent)
+  const keptSuggestions = suggestions.slice(0, maxSuggestions)
+  const choices = [...keptSuggestions.map(plain), ...sourceChoices]
   return pickValid(session, { header, question, choices, current }, (value) => {
     if (sources.some((source) => source.value === value)) {
       return

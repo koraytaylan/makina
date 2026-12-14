@@ -259,10 +259,17 @@ describe("factory.toml editing of multiline declarations", () => {
     ).toBe('a = 1\r\nbase_branch = "dev" # trunk\r\nconcurrency = 2\r\n')
   })
 
-  test("a declaration that never completes before the first table fails closed", () => {
+  test("ignores table headers inside multiline strings and refuses unclosed multiline declarations", () => {
+    expect(
+      editedConfig('base_branch = """\n[caps]\n"""\n', { [BASE_BRANCH_KEY]: "dev" }).text,
+    ).toBe('base_branch = "dev"\n')
+    expect(
+      editedConfig('notes = """\n[caps]\n"""\nbase_branch = "main"\n', { [BASE_BRANCH_KEY]: "dev" })
+        .text,
+    ).toBe('notes = """\n[caps]\n"""\nbase_branch = "dev"\n')
     expect(() =>
-      editedConfig('base_branch = """\n[caps]\n"""\n', { [BASE_BRANCH_KEY]: "dev" }),
-    ).toThrow("refusing to write settings that fail validation")
+      editedConfig('base_branch = """\nunclosed\n', { [BASE_BRANCH_KEY]: "dev" }),
+    ).toThrow()
   })
 })
 

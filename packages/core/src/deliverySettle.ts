@@ -3,7 +3,7 @@
  * each answer does. A merged request lands the plan, a closed one stops the run, an open one changes
  * nothing, and changes requested are answered by a feedback round, which is a run.
  */
-import { saveCheckpoint } from "./checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
@@ -14,12 +14,14 @@ import {
   requestName,
   type Settlement,
   stoppedSettlement,
+  underPlanLock,
   underRunLock,
 } from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { restReview } from "./feedbackRoundState.ts"
+import { noop } from "./noop.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
 /** What following a request in review came to: a report, or changes a feedback round answers. */
@@ -82,6 +84,31 @@ async function settleLookedRequest(
   }
 }
 
+/** Best-effort advance of the open delivery cursor while in review; skips silently if locked or no longer in review. */
+async function advanceOpenCursor(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  cursor: string,
+): Promise<void> {
+  if (deps.signal?.aborted) {
+    return
+  }
+  await underPlanLock(deps, noop, async () => {
+    const current = await loadCheckpoint(deps.root, deps.plan.slug)
+    if (
+      current?.phase !== "review" ||
+      current.delivery?.number !== checkpoint.delivery.number ||
+      current.delivery.feedbackCursor === cursor ||
+      deps.signal?.aborted
+    ) {
+      return
+    }
+    current.delivery.feedbackCursor = cursor
+    checkpoint.delivery.feedbackCursor = cursor
+    await saveCheckpoint(deps.root, current)
+  })
+}
+
 /** Act on what the look found; see {@link followDelivery}. */
 async function settle(
   deps: FactoryDeps,
@@ -94,6 +121,9 @@ async function settle(
     case "changes":
       return { kind: "round" }
     case "open":
+      if (look.cursor !== undefined && look.cursor !== checkpoint.delivery.feedbackCursor) {
+        await advanceOpenCursor(deps, checkpoint, look.cursor)
+      }
       return { kind: "report", report: openReport(settlement, checkpoint) }
     default:
       return {
@@ -114,16 +144,20 @@ async function settle(
 async function withRequestLook<T>(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
-  act: (service: DeliveryService, look: DeliveryLook) => Promise<T>,
-  report: (text: string) => T,
+  handlers: {
+    readonly act: (service: DeliveryService, look: DeliveryLook) => Promise<T>
+    readonly report: (text: string) => T
+    readonly existingService?: DeliveryService | undefined
+  },
 ): Promise<T> {
+  const { act, report, existingService } = handlers
   const { delivery } = checkpoint
   if (deps.signal?.aborted) {
     return report(stoppedSettlement(deps, delivery))
   }
-  let service: DeliveryService | undefined
+  let service: DeliveryService | undefined = existingService
   try {
-    service = await deliveryService({ root: deps.root, config: deps.config })
+    service ??= await deliveryService({ root: deps.root, config: deps.config })
     const look = await lookAtDelivery(service.forge, delivery, deps.signal)
     return await act(service, look)
   } catch (error) {
@@ -152,13 +186,13 @@ async function withRequestLook<T>(
 function followDelivery(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
+  existingService?: DeliveryService,
 ): Promise<DeliveryFollowing> {
-  return withRequestLook(
-    deps,
-    checkpoint,
-    (service, look) => settle(deps, checkpoint, service, look),
-    (report) => ({ kind: "report", report }),
-  )
+  return withRequestLook(deps, checkpoint, {
+    act: (service, look) => settle(deps, checkpoint, service, look),
+    report: (report) => ({ kind: "report", report }),
+    existingService,
+  })
 }
 
 export type { DeliveryFollowing }

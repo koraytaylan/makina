@@ -99,6 +99,8 @@ function startsNewSweep(current: Sweep | undefined, next: FactoryActivity): bool
  */
 class RunStatus {
   private readonly queue = createSerializer()
+  private readonly anchorReady = Promise.withResolvers<string | undefined>()
+  private readonly closing = new AbortController()
   private anchorId: string | undefined
   private activity: FactoryActivity | undefined
   private sweep: Sweep | undefined
@@ -116,7 +118,13 @@ class RunStatus {
   /** The anchor now holding the run's location; titles follow it. */
   anchored(sessionId: string): void {
     this.anchorId = sessionId
+    this.anchorReady.resolve(sessionId)
     this.scheduleTitles()
+  }
+
+  /** Resolves waiters when no anchor session can be held, letting sweep fallback proceed. */
+  anchorUnavailable(): void {
+    this.anchorReady.resolve(undefined)
   }
 
   /** Follow one activity snapshot, or its clearing, opening and closing sweeps as needed. */
@@ -153,6 +161,8 @@ class RunStatus {
 
   /** End the current sweep and wait for every queued title update. */
   async close(): Promise<void> {
+    this.closing.abort()
+    this.anchorReady.resolve(undefined)
     if (this.pending) {
       clearTimeout(this.pending)
     }
@@ -194,17 +204,25 @@ class RunStatus {
     })
   }
 
+  private async startChildSweep(next: FactoryActivity): Promise<HeldStatusSession | undefined> {
+    const parentId = this.anchorId ?? (await this.anchorReady.promise) ?? this.options.parentID
+    if (this.closing.signal.aborted) {
+      return undefined
+    }
+    return startSweepSession(this.api, {
+      // Under the run's anchor once it holds: a sweep that ends there wakes no conversation's model.
+      [PARENT_ID_KEY]: parentId,
+      title: sweepTitle(this.options.slug, next, Date.now()),
+      report: this.options.report,
+    })
+  }
+
   private openSweep(next: FactoryActivity): Sweep {
     return {
       stage: next.stage,
       startedAt: next.startedAt,
       steps: [],
-      session: startSweepSession(this.api, {
-        // Under the run's anchor once it holds: a sweep that ends there wakes no conversation's model.
-        [PARENT_ID_KEY]: this.anchorId ?? this.options.parentID,
-        title: sweepTitle(this.options.slug, next, Date.now()),
-        report: this.options.report,
-      }),
+      session: this.startChildSweep(next),
     }
   }
 
@@ -259,6 +277,14 @@ export function startRunStatus(
     onHeld: (sessionId) => {
       status.anchored(sessionId)
       options.onHeld(sessionId)
+    },
+    onLost: (message) => {
+      status.anchorUnavailable()
+      options.onLost(message)
+    },
+    onFailure: (message) => {
+      status.anchorUnavailable()
+      options.onFailure(message)
     },
   })
   const stopObserving = observeRunActivity(options.root, options.slug, (next) =>

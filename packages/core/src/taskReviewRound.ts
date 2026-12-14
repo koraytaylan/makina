@@ -89,6 +89,8 @@ interface ScopeReviewRequest {
   label: string
   /** Which scope of the round the reviewer's card row says it judges; none for the whole change. */
   note?: string
+  /** Item-scoped signal so cancellation of a bounded round aborts this reviewer cleanly. */
+  signal?: AbortSignal
 }
 
 /** The receipt a scope's reviewer must satisfy, and the instruction its packet carries about it. */
@@ -187,6 +189,7 @@ async function judgeReviewScope(
   const { context, pinned, packet, scope } = request
   const { deps, task, worktree, checkpoint, tstate } = context
   const { config, invokingSessionID, plan, root } = deps
+  const turnSignal = request.signal ?? deps.taskSignal
   const reviewerSessionId = await spawnTrackedSession(
     deps,
     {
@@ -197,17 +200,18 @@ async function judgeReviewScope(
       verification: taskChecks(task, config),
       model: resolvedRoleModel(config, "reviewer"),
       // The signal the reviewer's turn is bound to, so a stop ends the spawn before the host creates a session.
-      signal: deps.taskSignal,
+      signal: turnSignal,
     },
     { role: "reviewer", note: reviewerNote(request.note, attempt), sink: runCardAgentSink(deps) },
   )
   // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
+  const verdictScope = scope && { ...scope, signal: turnSignal }
   const turn = await settled(
     (async () => {
       tstate.reviewerSessionID = reviewerSessionId
       await saveCheckpoint(root, checkpoint)
       await assertReadOnlyReview(context, pinned)
-      return taskReviewVerdict(context, reviewerSessionId, packet, scope)
+      return taskReviewVerdict(context, reviewerSessionId, packet, verdictScope)
     })(),
   )
   try {
@@ -306,22 +310,35 @@ async function judgeReviewRound(
   const shown = scopeChanges(input, scopes)
   // Every scope judges the same pinned snapshot read-only, so the scopes run together; each
   // verdict is recorded as it arrives, and the results keep the scopes' order.
-  const judgements = await mapBounded(judgedScopes, REVIEWER_SLOTS, async (scope, index) => {
-    const release = await reviewerSlots().acquire(deps.taskSignal ?? new AbortController().signal)
-    try {
-      const packet = `${taskScopePacket(reviewPacketInput(input, shown[index]), scopeInput(scope))}\n\n${provenance}`
-      return await judgeDeliveredScope(context, verdicts, scope.id, {
-        context,
-        pinned,
-        packet,
-        scope: scopeReview(scope, rangeScopeIds),
-        label: scope.id,
-        note: scopeNote(scope, index, judgedScopes.length),
-      })
-    } finally {
-      release()
-    }
-  })
+  const judgements = await mapBounded(
+    judgedScopes,
+    REVIEWER_SLOTS,
+    async (scope, index, itemSignal) => {
+      const release = await reviewerSlots().acquire(itemSignal)
+      try {
+        const packet = `${taskScopePacket(reviewPacketInput(input, shown[index]), scopeInput(scope))}\n\n${provenance}`
+        return await judgeDeliveredScope(context, verdicts, scope.id, {
+          context,
+          pinned,
+          packet,
+          scope: scopeReview(scope, rangeScopeIds),
+          label: scope.id,
+          note: scopeNote(scope, index, judgedScopes.length),
+          signal: itemSignal,
+        })
+      } finally {
+        release()
+      }
+    },
+    { parent: deps.taskSignal },
+  )
+  return collectScopeFindings(judgedScopes, judgements)
+}
+
+function collectScopeFindings(
+  judgedScopes: readonly TaskReviewScope[],
+  judgements: readonly (Verdict | null)[],
+): TaskReviewRound {
   const findings: Finding[] = []
   const resolved: string[] = []
   const rejected: string[] = []

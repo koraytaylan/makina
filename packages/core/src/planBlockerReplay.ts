@@ -41,11 +41,14 @@ interface BlockerReplay {
  * any change of history; its commit stays on no ref.
  * @returns The commit, or undefined when the work conflicts with the dependencies.
  */
-function resumedRevision(
+async function resumedRevision(
   { root, plan, checkpoint, options }: BlockerReplay,
   task: Task,
   branch: string,
 ): Promise<string | undefined> {
+  if ((await landedDependenciesMissing(root, task, checkpoint, branch)).length === 0) {
+    return branch
+  }
   const { onCleanupFailure } = options
   return withDisposableScratchCheckout(
     root,

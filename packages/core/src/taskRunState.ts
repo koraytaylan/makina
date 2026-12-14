@@ -18,10 +18,15 @@ function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): 
   return announceHostStage(deps, stage, detail)
 }
 
-/** Task role turns stop with the task's own signal, not only the run's. */
-function taskTurnOptions(deps: FactoryDeps, stage: TokenStage, what: string): PromptOptions {
+/** Task role turns stop with the caller's signal (or the task's own signal), not only the run's. */
+function taskTurnOptions(
+  deps: FactoryDeps,
+  stage: TokenStage,
+  what: string,
+  signal: AbortSignal | undefined = deps.taskSignal,
+): PromptOptions {
   return {
-    ...roleTurnOptions(deps, deps.taskSignal, stage),
+    ...roleTurnOptions(deps, signal, stage),
     onNotice: (text) =>
       ignoreRejection(
         roleMilestone(deps.api, deps.invokingSessionID, `${what}: ${text}`, { stage: "wait" }),

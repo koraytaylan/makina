@@ -10,6 +10,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
 import {
+  CHECKED_FLAG,
   initFlags,
   parseInitArguments,
   SETUP_FLAG,
@@ -124,12 +125,14 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
       showCancelledToast(context)
       return
     }
-    let skipCheck = ""
+    let checkFlag = ""
     if (checked.last?.ok === false) {
-      skipCheck = `--${SKIP_CHECK_FLAG}`
+      checkFlag = `--${SKIP_CHECK_FLAG}`
+    } else if (checked.last?.ok === true && checked.last.lines.length > 0) {
+      checkFlag = `--${CHECKED_FLAG}`
     }
     // The wizard's answers are whole, so the server writes them as they are rather than over the settings.
-    text = [parsed.folder, initFlags(answers), `--${SETUP_FLAG}`, skipCheck]
+    text = [parsed.folder, initFlags(answers), `--${SETUP_FLAG}`, checkFlag]
       .filter((part) => part !== "")
       .join(" ")
   }
