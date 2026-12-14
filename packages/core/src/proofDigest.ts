@@ -3,12 +3,15 @@ import { createHash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
-import { frameRepositorySnapshot } from "./checkoutSnapshot.ts"
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { forEachSequentially, mapBounded } from "./sequential.ts"
 import { hashRegularFile, RegularFileMismatchError } from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
+
+/** Concurrent regular-file hashes while digesting declared gate inputs. */
+const INPUT_HASH_CONCURRENCY = 16
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -41,17 +44,21 @@ async function proofRead(gate: Gate, directory: string, signal?: AbortSignal): P
   return await checkoutProofRead(gate, directory)
 }
 
+/** Derive a gate proof digest from an already computed checkout {@link checkoutSnapshot}. */
+function checkoutDigestForSnapshot(gate: Gate, directory: string, snapshot: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ directory, gate, environment: sortedProcessEnvironment(), snapshot }))
+    .digest("hex")
+}
+
 /**
  * Digest the gate, its directory, the host environment and the checkout's complete content, and
  * snapshot the checkout from the same read. The digest is the proof key of a gate without declared
  * inputs, whatever inputs `gate` declares, so a caller keys only such a gate by it.
  */
 async function checkoutProofRead(gate: Gate, directory: string): Promise<CheckoutProofRead> {
-  const hash = createHash("sha256").update(
-    JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
-  )
-  const snapshot = await frameRepositorySnapshot(hash, directory)
-  return { digest: hash.digest("hex"), snapshot }
+  const snapshot = await checkoutSnapshot(directory)
+  return { digest: checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 
 /** The host environment in code-unit order, independent of the host locale. */
@@ -72,14 +79,21 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
     JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
   )
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
-  await forEachSequentially(ordered, async ([path, info]) => {
+  const hashed = await mapBounded(ordered, INPUT_HASH_CONCURRENCY, async ([path, info]) => {
     signal?.throwIfAborted()
-    hash.update(JSON.stringify([path, info.mode]))
+    let digest: Buffer | undefined
     if (info.isFile()) {
-      hash.update(await fileHash(resolve(directory, path), path, info, signal))
+      digest = await fileHash(resolve(directory, path), path, info, signal)
     }
+    return { path, mode: info.mode, digest }
   })
   signal?.throwIfAborted()
+  for (const entry of hashed) {
+    hash.update(JSON.stringify([entry.path, entry.mode]))
+    if (entry.digest !== undefined) {
+      hash.update(entry.digest)
+    }
+  }
   return hash.digest("hex")
 }
 
@@ -189,4 +203,10 @@ async function fileHash(
 }
 
 export type { CheckoutProofRead, ProofRead }
-export { checkoutProofRead, proofDigest, proofRead, sortedProcessEnvironment }
+export {
+  checkoutDigestForSnapshot,
+  checkoutProofRead,
+  proofDigest,
+  proofRead,
+  sortedProcessEnvironment,
+}

@@ -1,4 +1,5 @@
 /** Plan-tier gate proofs a role already recorded on a task's exact checkout, read back without running anything. */
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import type { GateResult } from "./gateResult.ts"
 import { acceptanceChecks, architectTaskChecks, planScopedChecks } from "./planChecks.ts"
 import { mapSequentially } from "./sequential.ts"
@@ -23,8 +24,13 @@ async function recordedPlanTierProofs(
   const gates = architectTaskChecks(plan, task, config).filter(
     (gate) => planTier.has(gate.name) && !accepted.has(gate.name),
   )
+  let sharedSnapshot: string | undefined
+  if (gates.some((gate) => gate.inputs === undefined)) {
+    signal?.throwIfAborted()
+    sharedSnapshot = await checkoutSnapshot(worktree).catch(() => undefined)
+  }
   const lookups = await mapSequentially(gates, (gate) =>
-    reusableProof(gate, worktree, { signal, checked: true }),
+    reusableProof(gate, worktree, { signal, checked: true, precomputedSnapshot: sharedSnapshot }),
   )
   return lookups
     .map((lookup) => lookup.proof)

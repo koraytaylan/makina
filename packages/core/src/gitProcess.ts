@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { writeSync } from "node:fs"
 import { type FileHandle, mkdir, open, unlink } from "node:fs/promises"
 import { join } from "node:path"
+import { errorCode } from "./errorMessage.ts"
 import { cacheRoot } from "./execution.ts"
 import { GIT_INDEX_FILE_KEY, GIT_OPTIONAL_LOCKS_KEY } from "./externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
@@ -102,6 +103,40 @@ function gitOutputDirectory(): string {
   return join(cacheRoot(), "git-output")
 }
 
+const readyOutputDirs = new Map<string, Promise<void>>()
+
+function ensureOutputDirectory(directory: string): Promise<void> {
+  const existing = readyOutputDirs.get(directory)
+  if (existing !== undefined) {
+    return existing
+  }
+  const pending = mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE }).then(
+    () => undefined,
+    (error: unknown) => {
+      if (readyOutputDirs.get(directory) === pending) {
+        readyOutputDirs.delete(directory)
+      }
+      throw error
+    },
+  )
+  readyOutputDirs.set(directory, pending)
+  return pending
+}
+
+async function openOutputFile(directory: string, path: string): Promise<FileHandle> {
+  await ensureOutputDirectory(directory)
+  try {
+    return await open(path, "wx+", PRIVATE_FILE_MODE)
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") {
+      throw error
+    }
+    readyOutputDirs.delete(directory)
+    await ensureOutputDirectory(directory)
+    return await open(path, "wx+", PRIVATE_FILE_MODE)
+  }
+}
+
 /**
  * A private read-write file for one Git output stream, made under the Makina cache rather than the
  * system temporary directory and unlinked at once, so it leaves nothing behind unless the host dies
@@ -109,9 +144,8 @@ function gitOutputDirectory(): string {
  */
 async function outputFile(): Promise<FileHandle> {
   const directory = gitOutputDirectory()
-  await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const path = join(directory, `${GIT_OUTPUT_PREFIX}${randomUUID()}`)
-  const file = await open(path, "wx+", PRIVATE_FILE_MODE)
+  const file = await openOutputFile(directory, path)
   try {
     await unlink(path)
   } catch (error) {
@@ -214,19 +248,41 @@ async function listConfiguredHooks(launch: GitLaunch): Promise<HookListingResult
   }
 }
 
+function awaitHookListingWithTimeout(
+  pending: Promise<HookListingResult>,
+  launch: GitLaunch,
+): Promise<HookListingResult> {
+  const { timeoutMs } = launch.options
+  if (timeoutMs === undefined) {
+    return pending
+  }
+  return new Promise<HookListingResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${launch.command} timed out after ${timeoutMs}ms in ${launch.cwd}`))
+    }, timeoutMs)
+    pending.then(
+      (result) => {
+        clearTimeout(timer)
+        resolve(result)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
-  const { cwd, options } = launch
+  const { cwd } = launch
   const recalled = recalledHookNames(cwd, Date.now())
   if (recalled !== undefined) {
     return Promise.resolve({ names: recalled })
   }
-  if (options.timeoutMs !== undefined) {
-    return listConfiguredHooks(launch)
-  }
   const pendingMap = inFlightHookListings<HookListingResult>()
   const existing = pendingMap.get(cwd)
   if (existing !== undefined) {
-    return existing
+    return awaitHookListingWithTimeout(existing, launch)
   }
   const pending = listConfiguredHooks(launch).finally(() => {
     if (pendingMap.get(cwd) === pending) {

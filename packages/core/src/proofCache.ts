@@ -10,9 +10,10 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import type { GateResult } from "./gateResult.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
-import { findSequentially } from "./sequential.ts"
+import { findSequentially, mapBounded } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import { makinaStateHome } from "./stateHome.ts"
 import { verificationRegistry } from "./verificationRegistry.ts"
@@ -22,6 +23,12 @@ const MAX_CACHED_PROOFS = 256
 
 /** Bound on successful proofs kept in the state home; the oldest written proof is removed first. */
 const MAX_PERSISTED_PROOFS = 1024
+
+/** Target retained count after pruning, providing hysteresis to avoid O(N log N) prune on every write. */
+const PERSISTED_PROOF_LOW_WATER = 768
+
+/** Maximum concurrent `stat`/`rm` syscalls when pruning persisted proofs. */
+const PROOF_STAT_CONCURRENCY = 32
 
 /** The cache key for one input digest under one checking mode. */
 function proofKey(digest: string, checked: boolean): string {
@@ -132,7 +139,40 @@ async function persistedProof(key: string): Promise<GateResult | undefined> {
   return undefined
 }
 
-/** Persist one successful proof, then remove the oldest beyond {@link MAX_PERSISTED_PROOFS}. */
+const PROOF_PRUNING_REGISTRY_NAME = "proofCache.pruning"
+
+function pruningDirectories(): Set<string> {
+  return reloadSafeRegistry(PROOF_PRUNING_REGISTRY_NAME, () => new Set<string>())
+}
+
+/** Remove oldest persisted proofs down to {@link PERSISTED_PROOF_LOW_WATER}, coalescing concurrent prunes. */
+async function prunePersistedProofs(directory: string): Promise<void> {
+  const pruning = pruningDirectories()
+  if (pruning.has(directory)) {
+    return
+  }
+  pruning.add(directory)
+  try {
+    const names = (await readdir(directory)).filter((name) => name.endsWith(".json"))
+    if (names.length <= MAX_PERSISTED_PROOFS) {
+      return
+    }
+    const written = await mapBounded(names, PROOF_STAT_CONCURRENCY, async (name) => {
+      const info = await unlessMissing(stat(join(directory, name)))
+      return { name, time: info?.mtimeMs ?? 0 }
+    })
+    written.sort((left, right) => left.time - right.time)
+    await mapBounded(
+      written.slice(0, names.length - PERSISTED_PROOF_LOW_WATER),
+      PROOF_STAT_CONCURRENCY,
+      ({ name }) => rm(join(directory, name), { force: true }),
+    )
+  } finally {
+    pruning.delete(directory)
+  }
+}
+
+/** Persist one successful proof, then prune down to {@link PERSISTED_PROOF_LOW_WATER} once past {@link MAX_PERSISTED_PROOFS}. */
 async function persistProof(key: string, result: GateResult): Promise<void> {
   const directory = persistedProofDirectory()
   await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -140,22 +180,7 @@ async function persistProof(key: string, result: GateResult): Promise<void> {
   await writeFileAtomic(persistedProofPath(key), JSON.stringify(record), {
     mode: PRIVATE_FILE_MODE,
   })
-  const names = (await readdir(directory)).filter((name) => name.endsWith(".json"))
-  if (names.length <= MAX_PERSISTED_PROOFS) {
-    return
-  }
-  const written = await Promise.all(
-    names.map(async (name) => {
-      const info = await unlessMissing(stat(join(directory, name)))
-      return { name, time: info?.mtimeMs ?? 0 }
-    }),
-  )
-  written.sort((left, right) => left.time - right.time)
-  await Promise.all(
-    written
-      .slice(0, names.length - MAX_PERSISTED_PROOFS)
-      .map(({ name }) => rm(join(directory, name), { force: true })),
-  )
+  await prunePersistedProofs(directory)
 }
 
 /** Cache a successful proof as the most recently used entry and persist it in the state home. */
@@ -172,6 +197,7 @@ export {
   cachedProof,
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
+  PERSISTED_PROOF_LOW_WATER,
   persistedProofDirectory,
   proofKey,
   reusedProof,

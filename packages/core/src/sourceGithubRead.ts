@@ -239,4 +239,4 @@ async function readWorkItem(
   return read
 }
 
-export { MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY, readWorkItem }
+export { itemIssue, MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY, readWorkItem }

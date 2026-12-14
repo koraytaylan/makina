@@ -23,6 +23,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { restReview } from "./feedbackRoundState.ts"
+import type { ChangeRequest } from "./forge.ts"
 import { noop } from "./noop.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
@@ -153,22 +154,17 @@ async function settle(
   }
 }
 
-/**
- * Look at the request of the run in review that `checkpoint` holds and hand the forge and what it
- * found to `act`. A stop before or during the look, and a forge, network or Git fault while looking
- * or acting before the run changed, are given to `report` as the text a person reads: the run stays
- * in review, and no text or log line holds the remote's URL or a token.
- */
-async function withRequestLook<T>(
+async function withRequestOperation<T, Result>(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
   handlers: {
-    readonly act: (service: DeliveryService, look: DeliveryLook) => Promise<T>
+    readonly read: (service: DeliveryService) => Promise<Result>
+    readonly act: (service: DeliveryService, result: Result) => Promise<T>
     readonly report: (text: string) => T
     readonly existingService?: DeliveryService | undefined
   },
 ): Promise<T> {
-  const { act, report, existingService } = handlers
+  const { read, act, report, existingService } = handlers
   const { delivery } = checkpoint
   if (deps.signal?.aborted) {
     return report(stoppedSettlement(deps, delivery))
@@ -176,8 +172,8 @@ async function withRequestLook<T>(
   let service: DeliveryService | undefined = existingService
   try {
     service ??= await deliveryService({ root: deps.root, config: deps.config })
-    const look = await lookAtDelivery(service.forge, delivery, deps.signal)
-    return await act(service, look)
+    const result = await read(service)
+    return await act(service, result)
   } catch (error) {
     if (deps.signal?.aborted) {
       return report(stoppedSettlement(deps, delivery))
@@ -192,6 +188,43 @@ async function withRequestLook<T>(
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
     return report(lookFailure(deps.plan.slug, delivery, cause))
   }
+}
+
+/** Read only the request state on the forge (skipping feedback comments) with standard delivery fault handling. */
+function withRequestRead<T>(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  handlers: {
+    readonly act: (service: DeliveryService, request: ChangeRequest) => Promise<T>
+    readonly report: (text: string) => T
+    readonly existingService?: DeliveryService | undefined
+  },
+): Promise<T> {
+  return withRequestOperation(deps, checkpoint, {
+    ...handlers,
+    read: (service) => service.forge.readRequest(checkpoint.delivery.number, deps.signal),
+  })
+}
+
+/**
+ * Look at the request of the run in review that `checkpoint` holds and hand the forge and what it
+ * found to `act`. A stop before or during the look, and a forge, network or Git fault while looking
+ * or acting before the run changed, are given to `report` as the text a person reads: the run stays
+ * in review, and no text or log line holds the remote's URL or a token.
+ */
+function withRequestLook<T>(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  handlers: {
+    readonly act: (service: DeliveryService, look: DeliveryLook) => Promise<T>
+    readonly report: (text: string) => T
+    readonly existingService?: DeliveryService | undefined
+  },
+): Promise<T> {
+  return withRequestOperation(deps, checkpoint, {
+    ...handlers,
+    read: (service) => lookAtDelivery(service.forge, checkpoint.delivery, deps.signal),
+  })
 }
 
 /**
@@ -214,4 +247,4 @@ function followDelivery(
 }
 
 export type { DeliveryFollowing }
-export { closeRequestRun, followDelivery, settleLookedRequest, withRequestLook }
+export { closeRequestRun, followDelivery, settleLookedRequest, withRequestLook, withRequestRead }

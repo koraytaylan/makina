@@ -78,6 +78,8 @@ interface WorkSource {
     own: readonly string[],
     signal?: AbortSignal,
   ) => Promise<WorkItem>
+  /** Hydrates an item returned with `includeParts: false` with its sub-items (`parts`). */
+  readonly withParts?: (item: WorkItem, signal?: AbortSignal) => Promise<WorkItem>
   /**
    * Post `text` on the item with nothing added to it. Resolves with the id of the comment it
    * became, for {@link WorkSource.read}'s `own`; undefined where the tracker gives none.

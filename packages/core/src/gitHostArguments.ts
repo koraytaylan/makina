@@ -126,31 +126,54 @@ function classifyDiffArg(word: string): "invalid" | "cached" | "ok" | "positiona
   return "positional"
 }
 
-/** Whether a `git diff` invocation compares only commits or index entries rather than the working tree. */
-function isNonWorkingTreeDiff(diffArgs: readonly string[]): boolean {
-  const doubleDash = diffArgs.indexOf("--")
-  let beforeDash = diffArgs
-  if (doubleDash >= 0) {
-    beforeDash = diffArgs.slice(0, doubleDash)
-  }
+interface DiffArgSummary {
+  readonly invalid: boolean
+  readonly cached: boolean
+  readonly positionalCount: number
+  readonly firstPositional: string
+  readonly hasRange: boolean
+}
+
+function summarizeDiffArgs(beforeDash: readonly string[]): DiffArgSummary {
   let cached = false
   let positionalCount = 0
   let firstPositional = ""
+  let hasRange = false
   for (const word of beforeDash) {
     const kind = classifyDiffArg(word)
     if (kind === "invalid") {
-      return false
+      return {
+        invalid: true,
+        cached: false,
+        positionalCount: 0,
+        firstPositional: "",
+        hasRange: false,
+      }
     }
     if (kind === "cached") {
       cached = true
     } else if (kind === "positional") {
       positionalCount += 1
-      if (positionalCount === 1) {
-        firstPositional = word
-      }
+      firstPositional ||= word
+      hasRange ||= word.includes("..")
     }
   }
-  return cached || positionalCount >= 2 || (positionalCount === 1 && firstPositional.includes(".."))
+  return { invalid: false, cached, positionalCount, firstPositional, hasRange }
+}
+
+/** Whether a `git diff` invocation compares only commits or index entries rather than the working tree. */
+function isNonWorkingTreeDiff(diffArgs: readonly string[]): boolean {
+  const doubleDash = diffArgs.indexOf("--")
+  const beforeDash = doubleDash >= 0 ? diffArgs.slice(0, doubleDash) : diffArgs
+  const summary = summarizeDiffArgs(beforeDash)
+  if (summary.invalid) {
+    return false
+  }
+  return (
+    summary.cached ||
+    (summary.positionalCount >= 2 && (doubleDash >= 0 || summary.hasRange)) ||
+    (summary.positionalCount === 1 && summary.firstPositional.includes(".."))
+  )
 }
 
 /** Whether `args` are a comparison of a working tree with the index or a commit. */
@@ -346,6 +369,7 @@ function sparseCheckoutInForce(settings: string): boolean {
 
 export type { IndexEntry }
 export {
+  commandIndex,
   comparesWorkingTree,
   END_OF_OPTIONS,
   gitlinkPaths,

@@ -106,6 +106,10 @@ async function runGates(
   } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
+  let snapshot: string | undefined
+  const onSnapshot = (next: string | undefined): void => {
+    snapshot = next
+  }
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
@@ -117,6 +121,8 @@ async function runGates(
       rejectCheckoutChanges,
       bypassCache,
       reporter,
+      snapshot,
+      onSnapshot,
     })
     if (result.reused) {
       log(`gate '${gate.name}': reused host proof for identical inputs`)
@@ -129,6 +135,49 @@ async function runGates(
     return result
   })
   return results
+}
+
+async function runSetupCommands(
+  setupCommands: readonly Gate[],
+  worktree: string,
+  log: (message: string) => void,
+  options: { prepared: Set<string>; signal?: AbortSignal; reporter: SweepReporter },
+): Promise<{
+  readonly failure?: GateResult
+  readonly evidence: readonly string[]
+  readonly ran: boolean
+}> {
+  const { prepared, signal, reporter } = options
+  const evidence: string[] = []
+  let ran = false
+  const failure = await findSequentially(
+    setupCommands,
+    async (setup): Promise<GateResult | undefined> => {
+      const key = JSON.stringify(setup)
+      if (prepared.has(key)) {
+        return
+      }
+      signal?.throwIfAborted()
+      ran = true
+      await reporter.announce("setup", setup.name, setup.command)
+      const before = await preparationState(worktree)
+      const execution = await runGate(setup, worktree, log, {
+        signal,
+        ...commandOptions(reporter, "setup", setup.name, setup.command),
+      })
+      const violation = preparationViolation(before, await preparationState(worktree))
+      if (violation) {
+        const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
+        return failedExecution(execution, message).result
+      }
+      if (!execution.result.passed) {
+        return { ...execution.result, preparation: true }
+      }
+      prepared.add(key)
+      evidence.push(execution.result.output)
+    },
+  )
+  return { failure, evidence, ran }
 }
 
 /**
@@ -148,62 +197,48 @@ async function preparedGate(
     rejectCheckoutChanges: boolean
     bypassCache: boolean
     reporter: SweepReporter
+    snapshot?: string
+    onSnapshot: (snapshot: string | undefined) => void
   },
 ): Promise<GateResult> {
-  const { prepared, signal, rejectCheckoutChanges, bypassCache, reporter } = options
-  const proof = { signal, checked: rejectCheckoutChanges }
+  const { prepared, signal, rejectCheckoutChanges, bypassCache, reporter, snapshot, onSnapshot } =
+    options
+  const proof = { signal, checked: rejectCheckoutChanges, precomputedSnapshot: snapshot }
   let lookup: Awaited<ReturnType<typeof reusableProof>> = {}
   if (!bypassCache) {
     lookup = await reusableProof(gate, worktree, proof)
+    if (lookup.snapshot !== undefined) {
+      onSnapshot(lookup.snapshot)
+    }
     if (lookup.proof) {
       return lookup.proof
     }
   }
-  const preparationEvidence: string[] = []
-  let preparationRan = false
-  const setupFailure = await findSequentially(
-    gate.setup ?? [],
-    async (setup): Promise<GateResult | undefined> => {
-      const key = JSON.stringify(setup)
-      if (prepared.has(key)) {
-        return
-      }
-      signal?.throwIfAborted()
-      preparationRan = true
-      await reporter.announce("setup", setup.name, setup.command)
-      const before = await preparationState(worktree)
-      const execution = await runGate(setup, worktree, log, {
-        signal,
-        ...commandOptions(reporter, "setup", setup.name, setup.command),
-      })
-      const violation = preparationViolation(before, await preparationState(worktree))
-      if (violation) {
-        const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
-        return failedExecution(execution, message).result
-      }
-      if (!execution.result.passed) {
-        return { ...execution.result, preparation: true }
-      }
-      prepared.add(key)
-      preparationEvidence.push(execution.result.output)
-    },
-  )
-  if (setupFailure) {
-    return { ...setupFailure, preparation: true }
+  const setup = await runSetupCommands(gate.setup ?? [], worktree, log, {
+    prepared,
+    signal,
+    reporter,
+  })
+  if (setup.failure) {
+    return { ...setup.failure, preparation: true }
   }
-  const resultProof = keyedProof(proof, lookup, preparationRan)
+  const resultProof = keyedProof(proof, lookup, setup.ran)
   // A preparation command ran after the sweep announced the gate, so the gate is announced again.
-  if (preparationRan) {
+  if (setup.ran) {
+    onSnapshot(undefined)
     await reporter.announce("gate", gate.name, gate.command)
   }
   const result = await runOrVerifyGate(gate, worktree, log, {
     bypassCache,
     rejectCheckoutChanges,
     gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },
-    resultProof,
+    resultProof: { ...resultProof, onAfterSnapshot: (after) => onSnapshot(after) },
   })
-  if (preparationEvidence.length > 0) {
-    return { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
+  if (!rejectCheckoutChanges && lookup.proof === undefined) {
+    onSnapshot(undefined)
+  }
+  if (setup.evidence.length > 0) {
+    return { ...result, output: `${setup.evidence.join("\n")}\n${result.output}` }
   }
   return result
 }
@@ -216,7 +251,7 @@ function runOrVerifyGate(
     bypassCache: boolean
     rejectCheckoutChanges: boolean
     gateOptions: GateCommandOptions
-    resultProof: ReturnType<typeof keyedProof>
+    resultProof: ReturnType<typeof keyedProof> & { onAfterSnapshot?: (snapshot: string) => void }
   },
 ): Promise<GateResult> {
   const { bypassCache, rejectCheckoutChanges, gateOptions, resultProof } = options
@@ -262,7 +297,7 @@ function keyedProof<Proof extends object>(
   preparationRan: boolean,
 ): Proof & { precomputedDigest?: string; precomputedSnapshot?: string } {
   if (preparationRan || lookup.digest === undefined) {
-    return proof
+    return { ...proof, precomputedSnapshot: undefined }
   }
   return { ...proof, precomputedDigest: lookup.digest, precomputedSnapshot: lookup.snapshot }
 }

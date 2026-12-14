@@ -53,9 +53,6 @@ export async function conflictingReadmeHarness(
 
 export const INTEGRATION_WORKTREE_PATH = `.makina/factory/${PLAN_SLUG}/wt/plan`
 
-/** Mirrors the factory's persisted per-task landing budget. */
-export const MAX_MERGE_ATTEMPTS = 9
-
 /** Plan-side landings spent before the simulated interruption. */
 export const MERGES_BEFORE_INTERRUPTION = 3
 

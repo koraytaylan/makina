@@ -76,8 +76,9 @@ interface LeftPlan {
 async function offeredPlans(
   root: string,
   filter: PlanFilter | undefined,
+  preloaded?: readonly DashboardPlan[],
 ): Promise<DashboardPlan[]> {
-  const plans = await loadDashboardPlans(root)
+  const plans = preloaded ?? (await loadDashboardPlans(root))
   return plans
     .filter(offeredForImplementation)
     .filter((plan) => planSelected(filter, plan))
@@ -112,8 +113,12 @@ function leftReason(plan: DashboardPlan): string | undefined {
  * record states it completed. Nor is a plan left for a person ({@link plansLeftForPerson}). With
  * `filter`, only the plans it selects are run.
  */
-async function autoImplementTargets(root: string, filter?: PlanFilter): Promise<AutoTarget[]> {
-  const offered = (await offeredPlans(root, filter)).filter(
+async function autoImplementTargets(
+  root: string,
+  filter?: PlanFilter,
+  preloaded?: readonly DashboardPlan[],
+): Promise<AutoTarget[]> {
+  const offered = (await offeredPlans(root, filter, preloaded)).filter(
     (plan) => leftReason(plan) === undefined,
   )
   const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution))
@@ -133,8 +138,9 @@ async function plansLeftForPerson(
   root: string,
   filter?: PlanFilter,
   only?: ReadonlySet<string>,
+  preloaded?: readonly DashboardPlan[],
 ): Promise<LeftPlan[]> {
-  const offered = await offeredPlans(root, filter)
+  const offered = await offeredPlans(root, filter, preloaded)
   return offered.flatMap((plan) => {
     const reason = leftReason(plan)
     if (reason === undefined || (only !== undefined && !only.has(plan.slug))) {
@@ -144,17 +150,29 @@ async function plansLeftForPerson(
   })
 }
 
+interface TargetSelector {
+  readonly only?: ReadonlySet<string>
+  readonly plans?: readonly DashboardPlan[]
+}
+
+function isTargetSelector(
+  value: ReadonlySet<string> | TargetSelector | undefined,
+): value is TargetSelector {
+  return value !== undefined && !(value instanceof Set)
+}
+
 /**
  * Tell, through `tell`, why each plan a mode would run is left for a person
  * ({@link plansLeftForPerson}), once per plan: `told` holds the plans already named.
  */
 async function tellLeftPlans(
   root: string,
-  filter: PlanFilter | undefined,
+  selection: { readonly filter?: PlanFilter; readonly plans?: readonly DashboardPlan[] },
   told: Set<string>,
   tell: (reason: string) => Promise<unknown>,
 ): Promise<void> {
-  const left = await plansLeftForPerson(root, filter)
+  const { filter, plans: preloaded } = selection
+  const left = await plansLeftForPerson(root, filter, undefined, preloaded)
   await forEachSequentially(
     left.filter((plan) => !told.has(plan.slug)),
     async (plan) => {
@@ -172,9 +190,16 @@ async function nextTarget(
   root: string,
   attempted: ReadonlySet<string>,
   filter?: PlanFilter,
-  only?: ReadonlySet<string>,
+  selector?: ReadonlySet<string> | TargetSelector,
 ): Promise<AutoTarget | undefined> {
-  return (await autoImplementTargets(root, filter)).find(
+  let only: ReadonlySet<string> | undefined
+  let preloaded: readonly DashboardPlan[] | undefined
+  if (isTargetSelector(selector)) {
+    ;({ only, plans: preloaded } = selector)
+  } else {
+    only = selector
+  }
+  return (await autoImplementTargets(root, filter, preloaded)).find(
     (candidate) =>
       !attempted.has(candidate.slug) && (only === undefined || only.has(candidate.slug)),
   )
@@ -184,11 +209,15 @@ async function nextTarget(
  * How many unfinished plans `filter` leaves out of what a mode would run now or once their
  * dependencies land; zero without a filter.
  */
-async function plansLeftOut(root: string, filter: PlanFilter | undefined): Promise<number> {
+async function plansLeftOut(
+  root: string,
+  filter: PlanFilter | undefined,
+  preloaded?: readonly DashboardPlan[],
+): Promise<number> {
   if (filter === undefined) {
     return 0
   }
-  const plans = await loadDashboardPlans(root)
+  const plans = preloaded ?? (await loadDashboardPlans(root))
   return plans.filter(
     (plan) =>
       !(plan.staged || planSelected(filter, plan)) &&

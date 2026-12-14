@@ -14,7 +14,7 @@ import { reviewerRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
-import { ignoreRejection } from "./noop.ts"
+import { ignoreRejection, noop } from "./noop.ts"
 import { taskChecks } from "./planChecks.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
@@ -91,6 +91,8 @@ interface ScopeReviewRequest {
   note?: string
   /** Item-scoped signal so cancellation of a bounded round aborts this reviewer cleanly. */
   signal?: AbortSignal
+  /** Serialized checkpoint save shared across concurrent scopes in one round. */
+  persist?: () => Promise<void>
 }
 
 /** The receipt a scope's reviewer must satisfy, and the instruction its packet carries about it. */
@@ -204,12 +206,22 @@ async function judgeReviewScope(
     },
     { role: "reviewer", note: reviewerNote(request.note, attempt), sink: runCardAgentSink(deps) },
   )
+  const saveRoundCheckpoint = ((): (() => Promise<void>) => {
+    let chain = Promise.resolve()
+    return () => {
+      const next = chain.then(() => saveCheckpoint(root, checkpoint))
+      chain = next.catch(noop)
+      return next
+    }
+  })()
   // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
   const verdictScope = scope && { ...scope, signal: turnSignal }
   const turn = await settled(
     (async () => {
-      tstate.reviewerSessionID = reviewerSessionId
-      await saveCheckpoint(root, checkpoint)
+      if (scope === undefined) {
+        tstate.reviewerSessionID = reviewerSessionId
+        await (request.persist ?? saveRoundCheckpoint)()
+      }
       await assertReadOnlyReview(context, pinned)
       return taskReviewVerdict(context, reviewerSessionId, packet, verdictScope)
     })(),
@@ -308,12 +320,20 @@ async function judgeReviewRound(
   }
   const { deps } = context
   const shown = scopeChanges(input, scopes)
-  // Every scope judges the same pinned snapshot read-only, so the scopes run together; each
-  // verdict is recorded as it arrives, and the results keep the scopes' order.
+  let chain = Promise.resolve()
+  const persist = (): Promise<void> => {
+    const next = chain.then(() => saveCheckpoint(deps.root, context.checkpoint))
+    chain = next.catch(() => undefined)
+    return next
+  }
   const judgements = await mapBounded(
     judgedScopes,
     REVIEWER_SLOTS,
     async (scope, index, itemSignal) => {
+      const known = reusableVerdict(verdicts, scope.id)
+      if (known !== undefined) {
+        return known
+      }
       const release = await reviewerSlots().acquire(itemSignal)
       try {
         const packet = `${taskScopePacket(reviewPacketInput(input, shown[index]), scopeInput(scope))}\n\n${provenance}`
@@ -325,6 +345,7 @@ async function judgeReviewRound(
           label: scope.id,
           note: scopeNote(scope, index, judgedScopes.length),
           signal: itemSignal,
+          persist,
         })
       } finally {
         release()
@@ -437,12 +458,13 @@ async function judgeDeliveredScope(
   if (judged === null) {
     return null
   }
+  const persist = request.persist ?? (() => saveCheckpoint(context.deps.root, context.checkpoint))
   verdicts[id] = {
     verdict: judged.verdict,
     findings: judged.findings,
     ...(judged.resolved && { resolved: judged.resolved }),
   }
-  await saveCheckpoint(context.deps.root, context.checkpoint)
+  await persist()
   return judged
 }
 

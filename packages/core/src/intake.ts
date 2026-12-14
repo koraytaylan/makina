@@ -157,25 +157,33 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
 /**
  * The first item the tracker lists that is not taken yet, or is blocked and has changed since. A
  * blocked item that a person named (`only`) is taken again as it is: what a reader asked about is
- * answered in a comment, which the digest does not cover.
+ * answered in a comment, which the digest does not cover. When the source provides `withParts`,
+ * parts are fetched only for candidate items rather than every open item in the listing.
  */
-function nextItem(
+async function nextItem(
+  context: IntakeContext,
   items: readonly WorkItem[],
   records: readonly IntakeRecord[],
-  asked: boolean,
-): { item: WorkItem; previous?: IntakeRecord } | undefined {
+): Promise<{ item: WorkItem; previous?: IntakeRecord } | undefined> {
+  const asked = context.only !== undefined
   const byKey = new Map(records.map((record) => [record.key, record]))
-  const item = items.find((candidate) => {
-    const previous = byKey.get(candidate.key)
-    return (
-      previous === undefined ||
-      (previous.state === "blocked" && (asked || previous.digest !== itemDigest(candidate)))
-    )
-  })
-  if (item === undefined) {
-    return undefined
+  const hydrate = (candidate: WorkItem): Promise<WorkItem> => {
+    if (context.source.withParts === undefined) {
+      return Promise.resolve(candidate)
+    }
+    return context.source.withParts(candidate, context.signal)
   }
-  return { item, previous: byKey.get(item.key) }
+  const found = await findSequentially(items, async (candidate) => {
+    const previous = byKey.get(candidate.key)
+    if (previous !== undefined && previous.state !== "blocked") {
+      return
+    }
+    const hydrated = await hydrate(candidate)
+    if (previous === undefined || asked || previous.digest !== itemDigest(hydrated)) {
+      return { item: hydrated, previous }
+    }
+  })
+  return found
 }
 
 async function step(context: IntakeContext): Promise<IntakeStep> {
@@ -200,10 +208,11 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   if (waiting !== undefined && !context.skipInProgress) {
     return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
   }
-  const items = (await context.source.items(context.signal)).filter(
+  const includeParts = context.source.withParts === undefined
+  const items = (await context.source.items(context.signal, { includeParts })).filter(
     (item) => context.only === undefined || item.key === context.only,
   )
-  const next = nextItem(items, records, context.only !== undefined)
+  const next = await nextItem(context, items, records)
   if (next === undefined) {
     if (waiting !== undefined) {
       return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }

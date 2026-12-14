@@ -12,11 +12,11 @@ import {
 } from "./githubApi.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
-import { mapSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
-import { repliedIssue } from "./sourceGithubIssue.ts"
+import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
-import { readWorkItem } from "./sourceGithubRead.ts"
+import { itemIssue, READ_CONCURRENCY, readWorkItem } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkItemsOptions, WorkSource } from "./workSource.ts"
 
@@ -37,8 +37,9 @@ async function selectedIssues(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  options?: WorkItemsOptions,
+  options?: WorkItemsOptions & { readonly listedIssues?: WeakMap<WorkItem, RepliedIssue> },
 ): Promise<readonly WorkItem[]> {
+  const listedIssues = options?.listedIssues
   const query: Record<string, string> = {
     state: "open",
     ...labelQuery(filter),
@@ -61,9 +62,27 @@ async function selectedIssues(
   })
   const topLevel = withoutSelectedSubIssues(selected)
   if (options?.includeParts === false) {
-    return topLevel.map(({ key, title, body, url }) => ({ key, title, body, url }))
+    return topLevel.map((issue) => {
+      const item: WorkItem = {
+        key: issue.key,
+        title: issue.title,
+        body: issue.body,
+        url: issue.url,
+      }
+      listedIssues?.set(item, issue)
+      return item
+    })
   }
-  return await mapSequentially(topLevel, (issue) => itemWithParts(api, issue, signal))
+  const bounds: { parent?: AbortSignal } = {}
+  if (signal !== undefined) {
+    bounds.parent = signal
+  }
+  return await mapBounded(
+    topLevel,
+    READ_CONCURRENCY,
+    (issue, _index, bound) => itemWithParts(api, issue, bound),
+    bounds,
+  )
 }
 
 /** The id of the comment GitHub's reply to a post describes, as text; undefined when the reply names none. */
@@ -85,9 +104,14 @@ function githubSource(
 ): WorkSource {
   const api = githubApi(connection, limits)
   const filter = queryableFilter(settings, "GitHub")
+  const listedIssues = new WeakMap<WorkItem, RepliedIssue>()
   return {
     name: "GitHub",
-    items: (signal, options) => selectedIssues(api, filter, signal, options),
+    items: (signal, options) => selectedIssues(api, filter, signal, { ...options, listedIssues }),
+    withParts: async (item, signal) => {
+      const issue = listedIssues.get(item) ?? (await itemIssue(api, item, signal))
+      return itemWithParts(api, issue, signal)
+    },
     read: (item, own, signal) => readWorkItem(api, item, own, signal),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)

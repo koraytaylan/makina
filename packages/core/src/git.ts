@@ -4,6 +4,7 @@ import { lstatIfPresent } from "./fsPath.ts"
 import { inLinkedCheckout } from "./gitDirectoryGuard.ts"
 import { GIT_ENTRY } from "./gitDirectoryNames.ts"
 import {
+  commandIndex,
   comparesWorkingTree,
   END_OF_OPTIONS,
   gitlinkPaths,
@@ -61,7 +62,10 @@ function git(cwd: string, args: string[], options: GitOptions = {}): Promise<Run
   return journaled({ cwd, args, input: options.input }, async () => {
     await refuseAdd(cwd, args, options)
     const result = await runCapturedGit(cwd, args, options)
-    if (comparesWorkingTree(args)) {
+    if (
+      comparesWorkingTree(args) &&
+      (result.code === 0 || (args[commandIndex(args)] === "diff" && result.code === 1))
+    ) {
       await refuseMarkedIndex(cwd, options)
     }
     return result

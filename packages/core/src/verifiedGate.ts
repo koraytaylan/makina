@@ -5,6 +5,7 @@ import type { GateResult } from "./gateResult.ts"
 import { acceptableKeys, cachedProof, proofKey, reusedProof, storeProof } from "./proofCache.ts"
 import {
   type CheckoutProofRead,
+  checkoutDigestForSnapshot,
   checkoutProofRead,
   type ProofRead,
   proofDigest,
@@ -21,6 +22,7 @@ import { verificationRegistry } from "./verificationRegistry.ts"
 interface ProofOptions {
   signal?: AbortSignal
   checked?: boolean
+  precomputedSnapshot?: string
 }
 
 /**
@@ -33,6 +35,7 @@ interface ProofOptions {
 interface VerifiedGateOptions extends ProofOptions {
   precomputedDigest?: string
   precomputedSnapshot?: string
+  onAfterSnapshot?: (snapshot: string) => void
 }
 
 /**
@@ -82,11 +85,18 @@ async function reusableProof(
   directory: string,
   options: ProofOptions = {},
 ): Promise<ProofLookup> {
-  const { signal, checked = false } = options
+  const { signal, checked = false, precomputedSnapshot } = options
   signal?.throwIfAborted()
   let read: ProofRead
   try {
-    read = await proofRead(gate, directory, signal)
+    if (!gate.inputs && precomputedSnapshot !== undefined) {
+      read = {
+        digest: checkoutDigestForSnapshot(gate, directory, precomputedSnapshot),
+        snapshot: precomputedSnapshot,
+      }
+    } else {
+      read = await proofRead(gate, directory, signal)
+    }
   } catch {
     signal?.throwIfAborted()
     return {}
@@ -94,7 +104,7 @@ async function reusableProof(
   const { digest, snapshot } = read
   const cached = await cachedProof(acceptableKeys(digest, checked))
   if (cached) {
-    return { proof: reusedProof(cached), digest }
+    return { proof: reusedProof(cached), digest, snapshot }
   }
   return { digest, snapshot }
 }
@@ -122,7 +132,7 @@ async function verifiedGate(
   execute: (checkout: ProofCheckout) => Promise<VerifiedExecution>,
   options: VerifiedGateOptions = {},
 ): Promise<GateResult> {
-  const { precomputedDigest, precomputedSnapshot, ...proof } = options
+  const { precomputedDigest, precomputedSnapshot, onAfterSnapshot, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
   const read = () => checkoutProofRead(gate, directory)
@@ -169,6 +179,7 @@ async function verifiedGate(
     digest,
     key,
     signal,
+    onAfterSnapshot,
   })
   state.pending.set(key, running)
   try {
@@ -217,10 +228,18 @@ async function executeVerified(
   gate: Gate,
   directory: string,
   execute: () => Promise<VerifiedExecution>,
-  options: { digest: string; key: string; signal?: AbortSignal },
+  options: {
+    digest: string
+    key: string
+    signal?: AbortSignal
+    onAfterSnapshot?: (snapshot: string) => void
+  },
 ): Promise<GateResult> {
-  const { digest, key, signal } = options
+  const { digest, key, signal, onAfterSnapshot } = options
   const execution = await execute()
+  if (execution.after !== undefined) {
+    onAfterSnapshot?.(execution.after.snapshot)
+  }
   signal?.throwIfAborted()
   let change: string | undefined
   try {

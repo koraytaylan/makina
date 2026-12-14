@@ -7,12 +7,12 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
+import { MAX_MERGE_ATTEMPTS } from "@makina/core/taskLanding.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import {
   HOOK_TARGETS,
   INTEGRATION_WORKTREE_PATH,
   isTaskLandingMerge,
-  MAX_MERGE_ATTEMPTS,
   MERGES_BEFORE_INTERRUPTION,
   PLAN_SLUG,
   simulateLandingConflicts,

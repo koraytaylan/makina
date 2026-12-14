@@ -168,10 +168,13 @@ export interface RequestMessage {
  * removed simply no longer match.
  */
 export function clearOldContext(messages: RequestMessage[], cleared: Set<string>): void {
+  let bytes = Buffer.byteLength(JSON.stringify(messages))
+  if (cleared.size === 0 && bytes <= CONTEXT_CLEAR_TRIGGER_BYTES) {
+    return
+  }
   const parts = clearableParts(messages)
   const kept = protectedRecent(parts)
   const clearable = parts.filter((part) => !kept.has(part))
-  let bytes = Buffer.byteLength(JSON.stringify(messages))
   for (const part of clearable) {
     if (cleared.has(part.key)) {
       bytes -= part.bytes

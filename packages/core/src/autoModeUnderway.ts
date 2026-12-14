@@ -45,8 +45,11 @@ interface UnderwayPlan {
  * The unfinished plans whose run or automatic repair is already under way in this process,
  * in plan-number order. Auto mode waits for each instead of passing over a plan it cannot start.
  */
-async function underwayPlans(root: string): Promise<UnderwayPlan[]> {
-  const plans = await loadDashboardPlans(root)
+async function underwayPlans(
+  root: string,
+  preloaded?: readonly DashboardPlan[],
+): Promise<UnderwayPlan[]> {
+  const plans = preloaded ?? (await loadDashboardPlans(root))
   const underway: UnderwayPlan[] = []
   for (const plan of plans) {
     const ending = runEnding(backgroundRunKey(root, plan.slug))
@@ -125,8 +128,12 @@ async function awaitUnderwayRun(
  * implement that starts nothing names these, so a plan under repair elsewhere is never
  * reported as no plan waiting at all. With `filter`, only the plans it selects are named.
  */
-async function heldPlanReasons(root: string, filter?: PlanFilter): Promise<string[]> {
-  const plans = (await loadDashboardPlans(root))
+async function heldPlanReasons(
+  root: string,
+  filter?: PlanFilter,
+  preloaded?: readonly DashboardPlan[],
+): Promise<string[]> {
+  const plans = (preloaded ?? (await loadDashboardPlans(root)))
     .filter(
       (plan) =>
         !plan.staged &&

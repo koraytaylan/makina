@@ -8,8 +8,7 @@
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import type { DeliveryLook } from "./deliveryLook.ts"
-import { closeRequestRun, followDelivery, withRequestLook } from "./deliverySettle.ts"
+import { closeRequestRun, followDelivery, withRequestRead } from "./deliverySettle.ts"
 import {
   closeSeen,
   feedbackLeft,
@@ -127,16 +126,16 @@ async function settleStoppedDelivery(
     return { saved }
   }
   const stopped = saved
-  const found = await withRequestLook<
-    { readonly kind: DeliveryLook["kind"]; readonly service: DeliveryService } | undefined
+  const found = await withRequestRead<
+    { readonly state: "open" | "merged" | "closed"; readonly service: DeliveryService } | undefined
   >(deps, stopped, {
-    act: (service, look) => Promise.resolve({ kind: look.kind, service }),
+    act: (service, request) => Promise.resolve({ state: request.state, service }),
     report: () => undefined,
   })
-  if (found?.kind === "merged") {
+  if (found?.state === "merged") {
     return { saved: await restStoppedRunInReview(deps, stopped), service: found.service }
   }
-  if (found?.kind === "closed" && stopped.delivery.closed !== true) {
+  if (found?.state === "closed" && stopped.delivery.closed !== true) {
     return { saved, report: await stopOnClosedRequest(deps, stopped) }
   }
   return { saved }

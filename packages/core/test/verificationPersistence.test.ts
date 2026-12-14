@@ -6,6 +6,7 @@ import {
   cachedProof,
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
+  PERSISTED_PROOF_LOW_WATER,
   persistedProofDirectory,
   proofKey,
   storeProof,
@@ -22,8 +23,8 @@ const scratch = scratchDirectories("makina-proof-")
 
 /** Filling the persisted bound writes over a thousand proofs. */
 const PERSISTED_BOUND_TEST_TIMEOUT_MS = 30_000
-/** The gates the bound test proves through a real checkout, before fillers take the rest of the bound. */
-const PROVEN_GATES = 2
+/** Number of oldest proofs pruned when exceeding {@link MAX_PERSISTED_PROOFS}. */
+const EVICTED_ON_PRUNE = MAX_PERSISTED_PROOFS + 1 - PERSISTED_PROOF_LOW_WATER
 
 /** The proofs a restarted host reads back beyond what its in-memory cache may hold. */
 const READ_BACK_OVERFLOW = 8
@@ -66,21 +67,26 @@ test("a persisted proof survives losing the in-memory cache and a corrupt record
   }))
 
 test(
-  "persisted proofs are bounded, oldest first",
+  "persisted proofs are bounded with hysteresis, oldest first",
   () =>
     withStateHome("makina-proof-state-", async () => {
       const h = await checkoutFixture(scratch)
       try {
         const gateFor = (index: number): Gate => ({ name: `bounded-${index}`, command: "true" })
-        await forEachSequentially(
-          Array.from({ length: PROVEN_GATES }, (_, index) => index),
-          (index) =>
-            verifiedGate(gateFor(index), h.root, () =>
-              Promise.resolve(execution({ passed: true, output: `proof ${index}` })),
-            ),
+        await verifiedGate(gateFor(0), h.root, () =>
+          Promise.resolve(execution({ passed: true, output: "proof 0" })),
         )
-        await storeFillers(0, MAX_PERSISTED_PROOFS + 1 - PROVEN_GATES)
-        expect((await readdir(persistedProofDirectory())).length).toBe(MAX_PERSISTED_PROOFS)
+        await storeFillers(0, EVICTED_ON_PRUNE - 1)
+        await verifiedGate(gateFor(1), h.root, () =>
+          Promise.resolve(execution({ passed: true, output: "proof 1" })),
+        )
+        await storeFillers(EVICTED_ON_PRUNE - 1, PERSISTED_PROOF_LOW_WATER - 1)
+        expect((await readdir(persistedProofDirectory())).length).toBe(PERSISTED_PROOF_LOW_WATER)
+        // A write below MAX_PERSISTED_PROOFS does not re-prune.
+        await storeFillers(MAX_PERSISTED_PROOFS, 1)
+        expect((await readdir(persistedProofDirectory())).length).toBe(
+          PERSISTED_PROOF_LOW_WATER + 1,
+        )
         // Neither is in the in-memory cache any more: only the oldest left the state home.
         expect((await reusableProof(gateFor(0), h.root)).proof).toBeUndefined()
         expect((await reusableProof(gateFor(1), h.root)).proof).toBeDefined()

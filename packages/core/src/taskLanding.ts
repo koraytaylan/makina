@@ -125,13 +125,18 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
     // Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
     await taskStage(deps, "land")
-    const outcome = await attemptTaskLanding(deps, options).catch(async (error: unknown) => {
-      if (isRecoverableRoleSession(error) || (await runStopRequested(deps))) {
-        tstate.mergeAttempts = attempt - 1
-        await saveCheckpoint(root, checkpoint)
-      }
-      throw error
-    })
+    const outcome = await attemptTaskLanding(deps, { ...options, attempt }).catch(
+      async (error: unknown) => {
+        if (isRecoverableRoleSession(error) || (await runStopRequested(deps))) {
+          tstate.mergeAttempts = attempt - 1
+          await saveCheckpoint(root, checkpoint)
+        }
+        throw error
+      },
+    )
+    if (outcome.kind === "exhausted") {
+      return
+    }
     if (outcome.kind === "retry") {
       return REPEAT
     }
@@ -149,9 +154,9 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
-  options: TaskLandingRun,
-): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
-  const { checkpoint, task, serialized } = options
+  options: TaskLandingRun & { readonly attempt: number },
+): Promise<{ kind: "retry" } | { kind: "exhausted" } | { kind: "landed"; oid: string }> {
+  const { checkpoint, task, serialized, attempt } = options
   const { integrationWorktree } = checkpoint
   const { worktree } = checkpoint.tasks[task.id]
   const oid = await serialized(async () => {
@@ -175,6 +180,9 @@ async function attemptTaskLanding(
     // Cleanup runs outside the landing chain so it never delays another task's landing.
     await cleanUpLandedTask(deps, options)
     return { kind: "landed", oid }
+  }
+  if (attempt >= MAX_MERGE_ATTEMPTS) {
+    return { kind: "exhausted" }
   }
   deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
   const headBefore = await revParse(worktree, "HEAD")
@@ -305,4 +313,4 @@ async function cleanUpLandedTask(
   })
 }
 
-export { cleanUpLandedTask, landTask, MAX_REFUSED_MERGE_RETRIES }
+export { cleanUpLandedTask, landTask, MAX_MERGE_ATTEMPTS, MAX_REFUSED_MERGE_RETRIES }

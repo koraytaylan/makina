@@ -18,6 +18,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { journalFailure } from "./journal.ts"
@@ -85,6 +86,28 @@ async function unfinishedPlans(root: string): Promise<string[]> {
     .sort(compareCodeUnits)
 }
 
+/** Acquire auto mode's exclusive control or return a user-facing refusal result. */
+async function acquireAutoControl(
+  dependencies: ImplementDependencies,
+  root: string,
+): Promise<{ control: BackgroundControl } | { refusal: MakinaToolResult }> {
+  try {
+    const control = await startAutoModeControl(root, dependencies.lifetime.signal, {
+      onCleanupFailure: (step, error) =>
+        dependencies.log(`${AUTO_MODE_NAME} could not ${step}: ${errorMessage(error)}`),
+    })
+    return { control }
+  } catch (error) {
+    journalFailure("auto mode start", error)
+    return {
+      refusal: {
+        content: `${AUTO_MODE_NAME} did not start: its stop control could not be registered (${errorMessage(error)}), so nothing was run. Run /${IMPLEMENT_COMMAND_NAME} again.`,
+        failed: true,
+      },
+    }
+  }
+}
+
 /**
  * Start auto mode for one conversation and answer the command's line. The work itself runs
  * detached for the plugin's lifetime: each run's report reaches the conversation as it
@@ -103,23 +126,42 @@ async function startAutoImplement(
     "Auto mode: reading the plans to choose the first one to implement.",
   )
   const { planFilter } = await loadFactoryConfig(input.root)
-  const targets = await autoImplementTargets(input.root, planFilter)
-  // A run under way in this process is waited for, so it is not "nothing to implement".
-  if (targets.length === 0 && (await underwayPlans(input.root)).length === 0) {
-    return { content: await nothingStartedText(input.root, planFilter), failed: true }
+  const acquired = await acquireAutoControl(dependencies, input.root)
+  if ("refusal" in acquired) {
+    return acquired.refusal
   }
-  startAutoModeInBackground(dependencies, { ...input, planFilter })
-  return { content: AUTO_MODE_TEXT, started: true }
+  const { control } = acquired
+  let started = false
+  try {
+    const plans = await loadDashboardPlans(input.root)
+    const targets = await autoImplementTargets(input.root, planFilter, plans)
+    // A run under way in this process is waited for, so it is not "nothing to implement".
+    if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
+      return { content: await nothingStartedText(input.root, planFilter, plans), failed: true }
+    }
+    startAutoModeInBackground(dependencies, { ...input, planFilter }, undefined, control)
+    started = true
+    return { content: AUTO_MODE_TEXT, started: true }
+  } finally {
+    if (!started) {
+      await control.dispose()
+    }
+  }
 }
 
 /**
  * Why a bare implement starts nothing: each unfinished plan it selects that waits or is left for a
  * person, and how many its filter leaves out.
  */
-async function nothingStartedText(root: string, filter: PlanFilter | undefined): Promise<string> {
-  const held = await heldPlanReasons(root, filter)
-  held.push(...(await plansLeftForPerson(root, filter)).map((plan) => plan.reason))
-  const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter))
+async function nothingStartedText(
+  root: string,
+  filter: PlanFilter | undefined,
+  plans?: readonly DashboardPlan[],
+): Promise<string> {
+  const resolved = plans ?? (await loadDashboardPlans(root))
+  const held = await heldPlanReasons(root, filter, resolved)
+  held.push(...(await plansLeftForPerson(root, filter, undefined, resolved)).map((p) => p.reason))
+  const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter, resolved))
   if (leftOut !== undefined) {
     held.push(leftOut)
   }
@@ -135,8 +177,9 @@ function startAutoModeInBackground(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
+  control?: BackgroundControl,
 ): void {
-  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input, previous)))
+  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input, previous, control)))
 }
 
 /**
@@ -148,6 +191,7 @@ async function runAutoMode(
   dependencies: ImplementDependencies,
   input: AutoModeInput,
   previous?: PreviousRun,
+  preacquiredControl?: BackgroundControl,
 ): Promise<void> {
   const { log, lifetime } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
@@ -157,18 +201,14 @@ async function runAutoMode(
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not report its end: ${errorMessage(error)}`),
       )
-  let control: BackgroundControl
-  try {
-    control = await startAutoModeControl(input.root, lifetime.signal, {
-      onCleanupFailure: (step, error) =>
-        log(`${AUTO_MODE_NAME} could not ${step}: ${errorMessage(error)}`),
-    })
-  } catch (error) {
-    journalFailure("auto mode start", error)
-    await say(
-      `${AUTO_MODE_NAME} did not start: its stop control could not be registered (${errorMessage(error)}), so nothing was run. Run /${IMPLEMENT_COMMAND_NAME} again.`,
-    )
-    return
+  let control = preacquiredControl
+  if (control === undefined) {
+    const acquired = await acquireAutoControl(dependencies, input.root)
+    if ("refusal" in acquired) {
+      await say(acquired.refusal.content)
+      return
+    }
+    ;({ control } = acquired)
   }
   try {
     const mode: AutoMode = {
@@ -237,14 +277,15 @@ function runRemainingPlans(
     await notify
       .notice("Auto mode: reading the plans to choose the next one to implement.")
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
-    await tellLeftPlans(root, mode.planFilter, told, (reason) =>
+    const plans = await loadDashboardPlans(root)
+    await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
       notify
         .notice(`${AUTO_MODE_NAME}: ${reason}.`)
         .catch((error: unknown) =>
           log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`),
         ),
     )
-    const target = await nextTarget(root, visited, mode.planFilter)
+    const target = await nextTarget(root, visited, mode.planFilter, { plans })
     if (!target) {
       return { kind: "finished" }
     }
