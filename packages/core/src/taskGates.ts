@@ -81,10 +81,13 @@ function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
     if (!blocker && developerSessionId && correctionsLeft > 0) {
       return correctGatesInSession(state, evidence, fingerprint)
     }
-    const next = await ((blocker && escalateTaskBlocker(state, "gate", blocker)) ||
-      retryTaskImplementation(state, "gate", evidence))
-    tstate.gateFailureFingerprint = fingerprint
-    return next
+    const beforeTransition = (): void => {
+      tstate.gateFailureFingerprint = fingerprint
+    }
+    if (blocker) {
+      return await escalateTaskBlocker(state, "gate", blocker, { beforeTransition })
+    }
+    return await retryTaskImplementation(state, "gate", evidence, { beforeTransition })
   })
 }
 

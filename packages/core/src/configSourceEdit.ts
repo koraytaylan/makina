@@ -10,6 +10,7 @@ import { parseFactoryConfig, parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import { MAX_SOURCE_LABELS } from "./configIssueFilter.ts"
 import {
+  findTopLevelLine,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
   spliceTomlLines,
@@ -150,7 +151,7 @@ function editedSource(text: string, input: unknown): { text: string; config: Fac
   const table = validatedSourceTable(input)
   const before = withoutSource(text)
   const split = splitTomlLines(text)
-  const header = split.lines.findIndex((line) => sourceHeaderPattern.test(line))
+  const header = findTopLevelLine(split.lines, (line) => sourceHeaderPattern.test(line))
   const body = declarations(table)
   if (header === -1) {
     if (parseToml(text).source !== undefined) {

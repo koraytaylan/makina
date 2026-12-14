@@ -121,14 +121,15 @@ function exitReason(result: RunResult): string {
   return result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`
 }
 
-/**
- * Run one remote invocation with standard input closed. `git()` cannot be killed by a signal, so
- * `signal` is honored before the invocation starts and the deadline bounds it once it runs.
- */
+/** Run one remote invocation with standard input closed, honoring `call.signal` and `call.timeoutMs`. */
 async function runRemote(call: RemoteCall): Promise<RunResult> {
   call.signal?.throwIfAborted()
   try {
-    return await git(call.root, call.args, { input: "", timeoutMs: call.timeoutMs })
+    return await git(call.root, call.args, {
+      input: "",
+      timeoutMs: call.timeoutMs,
+      signal: call.signal,
+    })
   } catch (error) {
     throw remoteFailure(call.operation, errorMessage(error))
   }

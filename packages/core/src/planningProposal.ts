@@ -31,6 +31,8 @@ const MAX_PROPOSED_OBJECTIVE_CHARACTERS = 4000
 /** How a discovery replies: prose for the invoking model by default, or the structured JSON contract. */
 interface DiscoveryOptions {
   readonly format?: "structured"
+  /** When true, discovery format correction rejects non-empty `decisions` arrays as well. */
+  readonly forbidDecisions?: boolean
 }
 
 /** A parsed discovery reply: a declined goal, or the batch slug, plan briefs and open decisions. */

@@ -10,6 +10,7 @@ import { discoveryCorrectionPrompt, discoveryPrompt } from "./planningPrompts.ts
 import {
   type DiscoveryOptions,
   declaresRejection,
+  parseDiscoveryProposal,
   proposalFormatIssue,
 } from "./planningProposal.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
@@ -159,6 +160,21 @@ async function prepareRun(
   return run
 }
 
+function discoveryIssue(reply: string, forbidDecisions: boolean): string | undefined {
+  const issue = proposalFormatIssue(reply)
+  if (issue !== undefined) {
+    return issue
+  }
+  if (!forbidDecisions) {
+    return undefined
+  }
+  const proposal = parseDiscoveryProposal(reply)
+  if (proposal.kind === "proposal" && proposal.decisions.length > 0) {
+    return 'revision after user decisions must set "decisions" to [] and ask no further decisions'
+  }
+  return undefined
+}
+
 /**
  * A structured discovery reply after at most one format correction in its own session. A corrected
  * reply that is still invalid fails closed at the caller's parse.
@@ -167,8 +183,9 @@ async function prepareRun(
 async function correctedDiscoveryReply(
   reply: string,
   ask: (prompt: string) => Promise<string>,
+  forbidDecisions = false,
 ): Promise<string> {
-  const issue = proposalFormatIssue(reply)
+  const issue = discoveryIssue(reply, forbidDecisions)
   if (!issue) {
     return reply
   }
@@ -206,7 +223,7 @@ async function runDiscovery(
   state: PlanningState,
   request: { sessionId: string; run: PlanningRun; objective: string } & DiscoveryOptions,
 ): Promise<{ discovery: string; next: string }> {
-  const { sessionId, run, objective, format } = request
+  const { sessionId, run, objective, format, forbidDecisions = false } = request
   const { root } = run.record
   await announceDiscovery(
     state,
@@ -214,9 +231,11 @@ async function runDiscovery(
     `reading the pending planning batches and creating a disposable checkout of ${run.record.baseOid.slice(0, DISPLAYED_OID_CHARACTERS)}`,
   )
   const { prompt } = await pendingDiscoveryPrompt(root, objective, format)
-  let correctReply: typeof correctedDiscoveryReply | undefined
+  let correctReply:
+    | ((reply: string, ask: (prompt: string) => Promise<string>) => Promise<string>)
+    | undefined
   if (format === "structured") {
-    correctReply = correctedDiscoveryReply
+    correctReply = (reply, ask) => correctedDiscoveryReply(reply, ask, forbidDecisions)
   }
   // Discover against the base commit the plans target, in a disposable checkout:
   // the user's live edits are neither read nor mistaken for a discovery mutation.

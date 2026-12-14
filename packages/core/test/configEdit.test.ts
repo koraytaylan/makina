@@ -151,11 +151,11 @@ describe("factory.toml editor control characters and settings", () => {
     expect(edited.config.gates).toEqual([{ name: "unit", command: "cargo test" }])
   })
 
-  test("refuses an edit that would change settings outside the editor-owned keys", () => {
+  test("does not mistake owned keys inside a multiline string for top-level declarations", () => {
     const shadowed = 'notes = """\nconcurrency = 2\n"""\n'
-    expect(() => editedConfig(shadowed, { concurrency: 3 })).toThrow(
-      "refusing to write settings that change keys outside the editor",
-    )
+    const edited = editedConfig(shadowed, { concurrency: 3 })
+    expect(edited.text).toBe('notes = """\nconcurrency = 2\n"""\nconcurrency = 3\n')
+    expect(edited.config.concurrency).toBe(EXPECTED_CRLF_CONCURRENCY)
   })
 
   test("repairs an owned key whose current TOML is invalid", () => {
@@ -269,7 +269,7 @@ describe("factory.toml editing of multiline declarations", () => {
     ).toBe('notes = """\n[caps]\n"""\nbase_branch = "dev"\n')
     expect(() =>
       editedConfig('base_branch = """\nunclosed\n', { [BASE_BRANCH_KEY]: "dev" }),
-    ).toThrow()
+    ).toThrow("factory.toml is not valid TOML")
   })
 })
 
@@ -304,4 +304,27 @@ test("changedSettings reports only the settings that differ from the current con
     concurrency: RaisedConcurrency,
   })
   expect(changedSettings(config, "main", "squash", 2)).toEqual({})
+})
+
+test("ignores table headers and key declarations inside multiline strings and multiline arrays", () => {
+  const before = [
+    'base_branch = "main"',
+    'notes = """',
+    "[models]",
+    'architect = "fake"',
+    '"""',
+    "items = [",
+    '  "[models]",',
+    '  "architect = fake",',
+    "]",
+    "",
+    "[models]",
+    'architect = "openai/gpt-5"',
+    "",
+  ].join("\n")
+  const updated = editedConfig(before, { [BASE_BRANCH_KEY]: "dev" }).text
+  expect(updated).toContain(['notes = """', "[models]", 'architect = "fake"', '"""'].join("\n"))
+  expect(updated).toContain(["items = [", '  "[models]",', '  "architect = fake",', "]"].join("\n"))
+  expect(updated).toContain('base_branch = "dev"')
+  expect(updated).toContain(["[models]", 'architect = "openai/gpt-5"'].join("\n"))
 })

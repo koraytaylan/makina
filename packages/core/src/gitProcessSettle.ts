@@ -1,7 +1,6 @@
 /** How one Git process is fed and ended: its standard input, its deadline and its exit status. */
-import process from "node:process"
 import type { Writable } from "node:stream"
-import { errorCode } from "./errorMessage.ts"
+import { signalProcessGroup } from "./processGroup.ts"
 
 /**
  * How long a successful exit waits for standard input's own completion events;
@@ -11,25 +10,10 @@ const INPUT_SETTLE_GRACE_MS = 1000
 /** Grace window between `SIGTERM` and `SIGKILL` when reaping a timed-out or orphaned Git process group. */
 const KILL_ESCALATION_MS = 1000
 
-/** Signals the detached process group `-pid` when `pid` is defined, ignoring already-exited `ESRCH`. */
-function signalProcessGroup(pid: number | undefined, sig: NodeJS.Signals): void {
-  if (pid === undefined) {
-    return
-  }
-  try {
-    process.kill(-pid, sig)
-  } catch (error) {
-    if (errorCode(error) !== "ESRCH") {
-      try {
-        process.kill(pid, sig)
-      } catch {
-        // Process already exited.
-      }
-    }
-  }
-}
-
-/** Tracks one detached Git child's group reap so timeout/cleanup escalate safely to SIGKILL once. */
+/**
+ * Tracks one detached Git child's group reap so timeout/abort escalation reaches surviving
+ * grandchildren via SIGKILL once even if the `git` leader process already exited after SIGTERM.
+ */
 function groupReaper(child: { readonly pid?: number; kill: () => boolean }): {
   reap: () => void
   disarm: () => void
@@ -37,19 +21,22 @@ function groupReaper(child: { readonly pid?: number; kill: () => boolean }): {
   let reaped = false
   let escalate: NodeJS.Timeout | undefined
   const disarm = (): void => {
-    clearTimeout(escalate)
+    if (!reaped) {
+      clearTimeout(escalate)
+    }
   }
   const reap = (): void => {
     if (reaped) {
       return
     }
     reaped = true
-    if (child.pid === undefined) {
+    const { pid } = child
+    if (pid === undefined) {
       child.kill()
     } else {
-      signalProcessGroup(child.pid, "SIGTERM")
+      signalProcessGroup(pid, "SIGTERM")
       escalate = setTimeout(() => {
-        signalProcessGroup(child.pid, "SIGKILL")
+        signalProcessGroup(pid, "SIGKILL")
       }, KILL_ESCALATION_MS)
       escalate.unref()
     }
@@ -106,8 +93,8 @@ function killAfter(
 }
 
 /**
- * Classify a reaped Git process: timeouts fail before exit-code inspection, numeric exits classify
- * normally unless input failed behind 0, and non-timeout signals throw.
+ * Classify a reaped Git process: timeouts and aborts fail before exit-code inspection, numeric exits
+ * classify normally unless input failed behind 0, and non-timeout signals throw.
  */
 function exitStatus(outcome: {
   command: string
@@ -116,13 +103,32 @@ function exitStatus(outcome: {
   signal: NodeJS.Signals | null
   timedOut: boolean
   timeoutMs?: number
+  aborted?: boolean
+  abortReason?: unknown
   inputError?: NodeJS.ErrnoException
   /** Input was supplied but its write had not finished when Git exited. */
   inputPending: boolean
 }): number {
-  const { command, cwd, code, signal, timedOut, timeoutMs, inputError, inputPending } = outcome
+  const {
+    command,
+    cwd,
+    code,
+    signal,
+    timedOut,
+    timeoutMs,
+    aborted,
+    abortReason,
+    inputError,
+    inputPending,
+  } = outcome
   if (timedOut) {
     throw new Error(`${command} timed out after ${timeoutMs}ms in ${cwd}`)
+  }
+  if (aborted) {
+    if (abortReason instanceof Error) {
+      throw abortReason
+    }
+    throw new Error(`${command} aborted in ${cwd}`)
   }
   if (code === null) {
     throw new Error(`${command} failed in ${cwd}: terminated by ${signal ?? "an unknown signal"}`)
@@ -141,4 +147,4 @@ function exitStatus(outcome: {
   return code
 }
 
-export { exitStatus, feedInput, groupReaper, killAfter, signalProcessGroup }
+export { exitStatus, feedInput, groupReaper, killAfter }

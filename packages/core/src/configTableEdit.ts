@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util"
 import { parseToml } from "./config.ts"
 import { ConfigEditError } from "./configEditValues.ts"
 import {
+  findTopLevelLine,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
   spliceTomlLines,
@@ -55,7 +56,7 @@ function replacedTable(text: string, name: string, entries: TableEntries): strin
     return [declaration(key, value)]
   })
   const split = splitTomlLines(text)
-  const header = split.lines.findIndex((line) => headerPattern(name).test(line))
+  const header = findTopLevelLine(split.lines, (line) => headerPattern(name).test(line))
   if (header === -1) {
     if (parseToml(text)[name] !== undefined) {
       throw new ConfigEditError(

@@ -95,12 +95,17 @@ async function escalateTaskBlocker(
     stalled,
     disputed,
     consult,
-  }: Pick<WorkerReroute, "planBlocker" | "stalled" | "disputed"> & { consult?: boolean } = {},
+    beforeTransition,
+  }: Pick<WorkerReroute, "planBlocker" | "stalled" | "disputed"> & {
+    consult?: boolean
+    beforeTransition?: () => void
+  } = {},
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, task, tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
+    beforeTransition?.()
     if (planBlocker || disputed) {
       return amendTaskPlan(state, evidence, { disputed })
     }
@@ -118,12 +123,14 @@ async function escalateTaskBlocker(
     )
     const consultation = await consultFailedDeveloper(state)
     if (consultation.kind === "viable") {
+      beforeTransition?.()
       return retryAfterConsultation(state, consultation.direction)
     }
     if (consultation.kind === "blocked") {
       recordConsultation(tstate, `No developer path: ${consultation.reason}`)
     }
   }
+  beforeTransition?.()
   tstate.architectTakenOver = true
   state.accepted = false
   state.acceptedHead = undefined
@@ -196,7 +203,10 @@ async function retryTaskImplementation(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
-  { unbudgeted = false }: { unbudgeted?: boolean } = {},
+  {
+    unbudgeted = false,
+    beforeTransition,
+  }: { unbudgeted?: boolean; beforeTransition?: () => void } = {},
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate } = context
@@ -209,8 +219,10 @@ async function retryTaskImplementation(
     return escalateTaskBlocker(state, stage, `Plan contract blocker at ${stage}:\n${evidence}`, {
       planBlocker: true,
       consult: true,
+      beforeTransition,
     })
   }
+  beforeTransition?.()
   recordDeveloperFailure(tstate, stage, evidence)
   const spent = Number(!unbudgeted)
   if (implementationRole(context) === "architect") {

@@ -4,6 +4,7 @@ import { ConfigEditError } from "./configEditValues.ts"
 import { MODEL_ROLES, type ModelRole, RETIRED_MODEL_ROLE } from "./configModels.ts"
 import {
   declarationLength,
+  findTopLevelLine,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
   keyDeclarationPattern,
@@ -29,7 +30,7 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
     return text
   }
   const split = splitTomlLines(text)
-  const header = split.lines.findIndex((line) => modelsHeaderPattern.test(line))
+  const header = findTopLevelLine(split.lines, (line) => modelsHeaderPattern.test(line))
   if (header === -1) {
     if (parseToml(text).models !== undefined) {
       throw new ConfigEditError(`Use a [models] table before editing the ${role} model.`)
@@ -95,14 +96,16 @@ function editModelTable(
   const { lines } = split
   const keyPattern = keyDeclarationPattern(role)
   const boundary = tableBoundary(lines, header + 1)
-  const relativeKey = lines.slice(header + 1, boundary).findIndex((line) => keyPattern.test(line))
-  if (relativeKey === -1) {
+  const key = findTopLevelLine(lines, (line) => keyPattern.test(line), {
+    from: header + 1,
+    to: boundary,
+  })
+  if (key === -1) {
     if (model !== null) {
       spliceTomlLines(split, header + 1, 0, [roleDeclaration(role, model)])
     }
     return
   }
-  const key = header + 1 + relativeKey
   const length = declarationLength(lines, key, boundary, `${role} model`)
   // A removed override takes its comment with it; a replaced one keeps it.
   const comment = trailingComment(lines.slice(key, key + length))
@@ -126,7 +129,7 @@ function withoutRetiredModel(text: string): string {
     return text
   }
   const split = splitTomlLines(text)
-  const header = split.lines.findIndex((line) => modelsHeaderPattern.test(line))
+  const header = findTopLevelLine(split.lines, (line) => modelsHeaderPattern.test(line))
   if (header === -1) {
     throw new ConfigEditError(
       `Use a [models] table before removing the retired ${RETIRED_MODEL_ROLE} model.`,

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test"
-import { reportingWait } from "../src/turnObserve.ts"
+import { SessionTransportError } from "../src/sessionTransportError.ts"
+import {
+  DEFAULT_TURN_STALL_MS,
+  readTurnMessages,
+  reportingWait,
+  type TurnContext,
+  WAIT_NOTICE_INTERVAL_MS,
+} from "../src/turnObserve.ts"
 import { pollUntil } from "./timing.ts"
 
 const TICK_MS = 5
@@ -66,4 +73,52 @@ test("a failed wait rejects with its own error and stops reporting", async () =>
   const failedCount = ticks.length
   expect(await laterTicks()).toBe(true)
   expect(ticks).toHaveLength(failedCount)
+})
+
+const STALL_MS = 25
+const STALL_SLICE_MS = 15
+
+test("waitForTurn throws a recoverable SessionTransportError when transcript activity stalls past stallTimeoutMs", async () => {
+  let waits = 0
+  let contextCalls = 0
+  const api = {
+    context: () => {
+      contextCalls += 1
+      return Promise.resolve([{ id: "m1", type: "user", text: "hi" }])
+    },
+    prompt: () => Promise.resolve({ id: "m1" }),
+    wait: (_input: unknown, options?: { signal?: AbortSignal }) => {
+      waits += 1
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        })
+      })
+    },
+  }
+  const turnContext: TurnContext = {
+    api: api as unknown as TurnContext["api"],
+    sessionId: "sess-1",
+    text: "hi",
+    recovery: false,
+    options: {
+      retries: 0,
+      backoffMs: 10,
+      requestTimeoutMs: STALL_SLICE_MS,
+      stallTimeoutMs: STALL_MS,
+    },
+    state: {
+      admissionId: "adm-1",
+      submitted: false,
+      baselineCaptured: false,
+      previousIds: new Set(),
+      countedIds: new Set(),
+    },
+  }
+  await expect(readTurnMessages(turnContext, 0, new AbortController().signal)).rejects.toThrow(
+    SessionTransportError,
+  )
+  expect(waits).toBeGreaterThanOrEqual(2)
+  expect(contextCalls).toBe(2)
+  expect(DEFAULT_TURN_STALL_MS).toBeGreaterThan(WAIT_NOTICE_INTERVAL_MS)
 })

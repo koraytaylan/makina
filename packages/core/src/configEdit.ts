@@ -9,6 +9,7 @@ import {
 } from "./configEditValues.ts"
 import {
   completeDeclarationLength,
+  findTopLevelLine,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
   keyDeclarationPattern,
@@ -51,7 +52,7 @@ function setTopLevelKey(text: string, key: string, value: string): string {
   const boundary = tableBoundary(lines)
   const pattern = keyDeclarationPattern(key)
   const declaration = `${key} = ${value}`
-  const existing = lines.slice(0, boundary).findIndex((line) => pattern.test(line))
+  const existing = findTopLevelLine(lines, (line) => pattern.test(line), { to: boundary })
   if (existing === -1) {
     spliceTomlLines(split, insertionBeforeTrailingBlanks(lines, boundary), 0, [declaration])
   } else {

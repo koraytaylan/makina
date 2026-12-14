@@ -149,7 +149,14 @@ async function decideAndAuthor(
     answers = validAnswers(decisions, answered)
     if (decisions.some((question, index) => answers[index] !== recommendedOption(question))) {
       onPhase({ phase: "discovering" })
-      const revised = await reviseProposal(state, { sessionId, run, objective, decisions, answers })
+      const revised = await reviseProposal(state, {
+        sessionId,
+        run,
+        objective,
+        proposal,
+        decisions,
+        answers,
+      })
       if (revised.kind === "rejected") {
         onPhase(undefined)
         return declinedEnding(revised.reason)
@@ -174,7 +181,7 @@ async function decideAndAuthor(
 
 /**
  * The one revision turn after the user chose against a recommendation: discovery again, under
- * the repository guard, with the decisions stated; the revision may ask nothing further.
+ * the repository guard, with the prior proposal and decisions stated; the revision may ask nothing further.
  * @throws {Error} When the revision does not parse or still asks decisions.
  */
 async function reviseProposal(
@@ -183,17 +190,19 @@ async function reviseProposal(
     sessionId: string
     run: PlanningRun
     objective: string
+    proposal: Extract<DiscoveryProposal, { readonly kind: "proposal" }>
     decisions: readonly PlanningQuestion[]
     answers: readonly string[]
   },
 ): Promise<DiscoveryProposal> {
-  const { sessionId, run, objective, decisions, answers } = revision
+  const { sessionId, run, objective, proposal: initial, decisions, answers } = revision
   const revised = await withRepositoryGuard(run.repositoryKey, () =>
     runDiscovery(state, {
       sessionId,
       run,
-      objective: `${objective}\n\nThe user has decided:\n${decisionLines(decisions, answers)}\nRevise the decomposition to honour these decisions, and reply with "decisions":[].`,
+      objective: `${objective}\n\nInitial proposal:\n${JSON.stringify({ slug: initial.slug, plans: initial.plans }, null, 2)}\n\nThe user has decided:\n${decisionLines(decisions, answers)}\nRevise the decomposition to honour these decisions, and reply with "decisions":[].`,
       ...STRUCTURED,
+      forbidDecisions: true,
     }),
   )
   const proposal = parseDiscoveryProposal(revised.discovery)

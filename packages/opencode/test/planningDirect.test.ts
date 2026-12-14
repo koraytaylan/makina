@@ -94,7 +94,11 @@ test(
 test("a revision that still asks decisions fails closed without a branch", async () => {
   const { root, api, planner } = await plannerFor()
   const before = await revParse(root, "HEAD")
-  api.discoveryReplies.push(proposal({ decisions: [width] }), proposal({ decisions: [width] }))
+  api.discoveryReplies.push(
+    proposal({ decisions: [width] }),
+    proposal({ decisions: [width] }),
+    proposal({ decisions: [width] }),
+  )
   const run = plan(planner, { ask: () => Promise.resolve(["32-bit"]) })
   await run.settled
   expect(run.asked).toHaveLength(1)

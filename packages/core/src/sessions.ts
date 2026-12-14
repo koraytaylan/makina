@@ -188,6 +188,11 @@ interface PromptOptions {
   /** Individual host requests and long-poll slices stay bounded, never the worker's execution. */
   requestTimeoutMs?: number
   /**
+   * Maximum time without any observed transcript activity before wait retries as a recoverable
+   * {@link SessionTransportError}; defaults to {@link DEFAULT_TURN_STALL_MS}.
+   */
+  stallTimeoutMs?: number
+  /**
    * Explicit role-tool cancellation. A turn has no time bound: a role works until it reports, its signal stops it,
    * or its session fails, and a command of its that deadlocks is killed rather than waited on for good.
    */

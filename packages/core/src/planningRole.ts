@@ -2,7 +2,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
-import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
+import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { PlanningRoleRow } from "./planningCard.ts"
 import { planningPermissions } from "./planningFiles.ts"
@@ -13,6 +13,7 @@ import { formatDuration } from "./progress.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { planningRoleApi, roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions, SessionApi } from "./sessions.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
 
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
 const MAX_REPLY_EXCERPT_CHARACTERS = 2000
@@ -47,11 +48,15 @@ interface PlanningRole {
 /** Reports a role turn's recovery steps and waits to the chat. */
 type TurnReport = (text: string) => void
 
-/** The turn options that route a turn's notices and long waits through `report`. */
-function turnReporting(report: TurnReport): Pick<PromptOptions, "onNotice" | "onWait"> {
+/** The turn options that route a turn's notices, long waits, and token usage. */
+function turnReporting(
+  report: TurnReport,
+  onUsage?: (tokens: TokenTotals) => void,
+): Pick<PromptOptions, "onNotice" | "onWait" | "onUsage"> {
   return {
     onNotice: report,
     onWait: (elapsedMs) => report(`still running after ${formatDuration(elapsedMs)}.`),
+    ...(onUsage !== undefined && { onUsage }),
   }
 }
 
@@ -78,7 +83,7 @@ function correctionTurn(
     retries: run.config.agentRetries,
     backoffMs: run.config.agentRetryBackoffMs,
     signal: run.controller.signal,
-    ...turnReporting(session.report),
+    ...turnReporting(session.report, run.onUsage),
   })
 }
 
@@ -176,27 +181,35 @@ async function runRole(
     state.bindings.set(id, binding)
     planningRegistry().owners.set(id, state.owner)
     options.row?.running(run.models[tier])
-    return await roleReply(
-      {
-        api,
-        id,
-        report,
-        prompt,
-        attachments: forwardAttachments ? run.attachments : undefined,
-      },
-      run,
-      options,
-    )
+    let attachments: PlanningRun["attachments"]
+    if (forwardAttachments) {
+      ;({ attachments } = run)
+    }
+    const outcome = await settled(roleReply({ api, id, report, prompt, attachments }, run, options))
+    if ("error" in outcome) {
+      run.controller.abort(outcome.error)
+    }
+    const cleanup = await settled(finish(state, { api, parent, id, binding }))
+    if ("error" in cleanup) {
+      if ("error" in outcome) {
+        throw new AggregateError(
+          [outcome.error, cleanup.error],
+          `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup.error)}`,
+        )
+      }
+      throw cleanup.error
+    }
+    if ("error" in outcome) {
+      throw outcome.error
+    }
+    return outcome.value
   } catch (error) {
-    run.controller.abort(error)
-    throw error
-  } finally {
-    if (id) {
-      await finish(state, { api, parent, id, binding })
-    } else {
+    if (!id) {
+      run.controller.abort(error)
       binding.finished = true
       binding.release?.()
     }
+    throw error
   }
 }
 
@@ -223,7 +236,7 @@ async function roleReply(
     retries: run.config.agentRetries,
     backoffMs: run.config.agentRetryBackoffMs,
     signal: run.controller.signal,
-    ...turnReporting(report),
+    ...turnReporting(report, run.onUsage),
   })
   if (options.review) {
     return await correctReview({ api, id, report }, run, { review: options.review, reply })

@@ -83,65 +83,103 @@ function scanSingleLiteral(line: string, start: number): number {
   return close + 1
 }
 
-/** Scans from `start` in top-level TOML mode (`"none"`), stopping on comment or multiline open. */
-function scanTopLevel(line: string, start: number): { mode: TomlStringMode; nextIndex: number } {
+/** TOML structural state tracked across lines so headers/keys inside strings or arrays are ignored. */
+interface TomlScanState {
+  readonly mode: TomlStringMode
+  readonly bracketDepth: number
+}
+
+function updatedBracketDepth(ch: string | undefined, bracketDepth: number): number {
+  if (ch === "[") {
+    return bracketDepth + 1
+  }
+  if (ch === "]" && bracketDepth > 0) {
+    return bracketDepth - 1
+  }
+  return bracketDepth
+}
+
+/** Scans from `start` in top-level TOML mode (`"none"`), tracking bracket depth and multiline strings. */
+function scanTopLevel(
+  line: string,
+  start: number,
+  initialDepth: number,
+): { mode: TomlStringMode; nextIndex: number; bracketDepth: number } {
   let index = start
+  let bracketDepth = initialDepth
   while (index < line.length) {
     const ch = line[index]
     if (ch === "#") {
-      return { mode: "none", nextIndex: line.length }
+      return { mode: "none", nextIndex: line.length, bracketDepth }
     }
     if (line.startsWith(BASIC_TRIPLE, index)) {
-      return { mode: "basic-multi", nextIndex: index + TRIPLE_LENGTH }
+      return { mode: "basic-multi", nextIndex: index + TRIPLE_LENGTH, bracketDepth }
     }
     if (line.startsWith(LITERAL_TRIPLE, index)) {
-      return { mode: "literal-multi", nextIndex: index + TRIPLE_LENGTH }
+      return { mode: "literal-multi", nextIndex: index + TRIPLE_LENGTH, bracketDepth }
     }
     if (ch === '"') {
       index = scanSingleBasic(line, index + 1)
     } else if (ch === "'") {
       index = scanSingleLiteral(line, index + 1)
     } else {
+      bracketDepth = updatedBracketDepth(ch, bracketDepth)
       index += 1
     }
   }
-  return { mode: "none", nextIndex: line.length }
+  return { mode: "none", nextIndex: line.length, bracketDepth }
 }
 
-/** Advances multiline TOML string state across `line`. */
-function advanceTomlLineState(line: string, initial: TomlStringMode): TomlStringMode {
-  let mode = initial
+/** Advances multiline string and bracket-depth state across `line`. */
+function advanceTomlLineState(line: string, initial: TomlScanState): TomlScanState {
+  let { mode, bracketDepth } = initial
   let index = 0
   while (index < line.length) {
-    let step: { mode: TomlStringMode; nextIndex: number }
     if (mode === "basic-multi") {
-      step = scanBasicMulti(line, index)
+      ;({ mode, nextIndex: index } = scanBasicMulti(line, index))
     } else if (mode === "literal-multi") {
-      step = scanLiteralMulti(line, index)
+      ;({ mode, nextIndex: index } = scanLiteralMulti(line, index))
     } else {
-      step = scanTopLevel(line, index)
+      ;({ mode, nextIndex: index, bracketDepth } = scanTopLevel(line, index, bracketDepth))
     }
-    ;({ mode, nextIndex: index } = step)
   }
-  return mode
+  return { mode, bracketDepth }
+}
+
+/**
+ * The index of the first line within `[from, to)` starting in top-level state (`mode === "none"` and
+ * `bracketDepth === 0`) that satisfies `predicate`, scanning from line 0; `-1` when none matches.
+ */
+function findTopLevelLine(
+  lines: readonly string[],
+  predicate: (line: string) => boolean,
+  bounds: { readonly from?: number; readonly to?: number } = {},
+): number {
+  const from = bounds.from ?? 0
+  const to = Math.min(bounds.to ?? lines.length, lines.length)
+  let state: TomlScanState = { mode: "none", bracketDepth: 0 }
+  for (let i = 0; i < to; i += 1) {
+    const line = lines[i] as string
+    if (i >= from && state.mode === "none" && state.bracketDepth === 0 && predicate(line)) {
+      return i
+    }
+    state = advanceTomlLineState(line, state)
+  }
+  return -1
 }
 
 /**
  * The index of the first TOML table header at or after `from`, or
  * `lines.length` when none follows: the end of the table that precedes it.
- * Multiline strings and comments are tracked from line 0 so `[header]` text
- * inside a multiline string is never mistaken for a table boundary.
+ * Multiline strings, arrays, and comments are tracked from line 0 so `[header]` text
+ * inside a multiline value is never mistaken for a table boundary.
  */
 function tableBoundary(lines: readonly string[], from = 0): number {
-  let mode: TomlStringMode = "none"
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] as string
-    if (i >= from && mode === "none" && tomlTableHeaderPattern.test(line)) {
-      return i
-    }
-    mode = advanceTomlLineState(line, mode)
+  const found = findTopLevelLine(lines, (line) => tomlTableHeaderPattern.test(line), { from })
+  if (found === -1) {
+    return lines.length
   }
-  return lines.length
+  return found
 }
 
 /**
@@ -298,6 +336,7 @@ export type { TomlLines }
 export {
   completeDeclarationLength,
   declarationLength,
+  findTopLevelLine,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
   keyDeclarationPattern,

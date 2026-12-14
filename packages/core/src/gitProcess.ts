@@ -90,6 +90,8 @@ interface GitOptions {
   timeoutMs?: number
   /** A private index for this invocation, so it never touches the checkout's own. */
   indexFile?: string
+  /** Optional abort signal to cancel the Git invocation and reap its process group. */
+  signal?: AbortSignal
 }
 
 /** The name every Git output file starts with for as long as it has a name. */
@@ -199,8 +201,11 @@ interface GitLaunch {
  * that has input to give; every other call reads a closed one, so no host Git process waits for input.
  */
 async function runGit(launch: GitLaunch): Promise<number> {
+  launch.options.signal?.throwIfAborted()
   await refuseRedirectedGitDirectory(launch.cwd)
+  launch.options.signal?.throwIfAborted()
   const hooks = await configuredHooks(launch)
+  launch.options.signal?.throwIfAborted()
   if ("failure" in hooks) {
     const { code, stderr } = hooks.failure
     writeSync(launch.stderr, `${HOOKS_NOT_LISTED}${stderr.trim()}`)
@@ -252,21 +257,38 @@ function awaitHookListingWithTimeout(
   pending: Promise<HookListingResult>,
   launch: GitLaunch,
 ): Promise<HookListingResult> {
-  const { timeoutMs } = launch.options
-  if (timeoutMs === undefined) {
+  const { timeoutMs, signal } = launch.options
+  if (timeoutMs === undefined && signal === undefined) {
     return pending
   }
   return new Promise<HookListingResult>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${launch.command} timed out after ${timeoutMs}ms in ${launch.cwd}`))
-    }, timeoutMs)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new Error(`${launch.command} aborted in ${launch.cwd}`))
+    }
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort)
+        reject(new Error(`${launch.command} timed out after ${timeoutMs}ms in ${launch.cwd}`))
+      }, timeoutMs)
+    }
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener("abort", onAbort, { once: true })
+    }
     pending.then(
       (result) => {
         clearTimeout(timer)
+        signal?.removeEventListener("abort", onAbort)
         resolve(result)
       },
       (error: unknown) => {
         clearTimeout(timer)
+        signal?.removeEventListener("abort", onAbort)
         reject(error)
       },
     )
@@ -290,7 +312,32 @@ function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
     }
   })
   pendingMap.set(cwd, pending)
-  return pending
+  return awaitHookListingWithTimeout(pending, launch)
+}
+
+function watchGitAbort(
+  signal: AbortSignal | undefined,
+  reap: () => void,
+): { aborted: () => boolean; reason: () => unknown; dispose: () => void } {
+  let isAborted = false
+  let abortReason: unknown
+  const onAbort = (): void => {
+    isAborted = true
+    abortReason = signal?.reason
+    reap()
+  }
+  if (signal !== undefined) {
+    if (signal.aborted) {
+      onAbort()
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true })
+    }
+  }
+  return {
+    aborted: () => isAborted,
+    reason: () => abortReason,
+    dispose: () => signal?.removeEventListener("abort", onAbort),
+  }
 }
 
 function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<number> {
@@ -306,8 +353,10 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
     detached: true,
   })
   const reaper = groupReaper(child)
+  const abortWatch = watchGitAbort(options.signal, reaper.reap)
   const { stdin } = child
   if (options.input !== undefined && !stdin) {
+    abortWatch.dispose()
     reaper.reap()
     return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
   }
@@ -332,6 +381,8 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
               signal,
               timedOut: deadline.expired(),
               timeoutMs: options.timeoutMs,
+              aborted: abortWatch.aborted(),
+              abortReason: abortWatch.reason(),
               inputError: input.error(),
               inputPending: input.pending(),
             }),
@@ -343,6 +394,7 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
     })
   }).finally(() => {
     deadline.cancel()
+    abortWatch.dispose()
     if (!exited) {
       reaper.reap()
     }
