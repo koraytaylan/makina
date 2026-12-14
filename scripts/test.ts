@@ -77,14 +77,16 @@ if (exitCode !== 0) {
   process.exit(exitCode)
 }
 
-const aggregateCoverage = /^All files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/mu.exec(report)
-if (!aggregateCoverage) {
+const aggregateCoverage = /^All files\s*\|\s*(?<functions>[\d.]+)\s*\|\s*(?<lines>[\d.]+)/mu.exec(
+  report,
+)
+if (!aggregateCoverage?.groups) {
   process.stderr.write("Coverage summary is missing; unable to verify project coverage.\n")
   process.exit(1)
 }
 
-const functionCoverage = Number(aggregateCoverage[1])
-const lineCoverage = Number(aggregateCoverage[2])
+const functionCoverage = Number(aggregateCoverage.groups.functions)
+const lineCoverage = Number(aggregateCoverage.groups.lines)
 if (functionCoverage < COVERAGE_THRESHOLD_PERCENT || lineCoverage < COVERAGE_THRESHOLD_PERCENT) {
   process.stderr.write(
     `Aggregate coverage must be at least ${COVERAGE_THRESHOLD_PERCENT}% for lines and functions; got ${lineCoverage}% lines and ${functionCoverage}% functions.\n`,

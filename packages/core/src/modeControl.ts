@@ -2,7 +2,7 @@
  * Stop control for the two modes that keep starting runs, auto mode and the watch, and the record
  * that says the watch is on. Both register with {@link startControl}, so a kill switch in any
  * process ends the mode itself and not only the run it is on: a stopped mode starts nothing further.
- * The watch is exclusive in its repository; auto mode is not.
+ * Both the watch and auto mode are exclusive in their repository.
  */
 import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"

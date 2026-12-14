@@ -164,7 +164,10 @@ function summarizeDiffArgs(beforeDash: readonly string[]): DiffArgSummary {
 /** Whether a `git diff` invocation compares only commits or index entries rather than the working tree. */
 function isNonWorkingTreeDiff(diffArgs: readonly string[]): boolean {
   const doubleDash = diffArgs.indexOf("--")
-  const beforeDash = doubleDash >= 0 ? diffArgs.slice(0, doubleDash) : diffArgs
+  let beforeDash = diffArgs
+  if (doubleDash >= 0) {
+    beforeDash = diffArgs.slice(0, doubleDash)
+  }
   const summary = summarizeDiffArgs(beforeDash)
   if (summary.invalid) {
     return false
