@@ -145,6 +145,7 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       }
       const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
       if (paneText !== undefined) {
+        ensureAttached($, session.attachment, session.ending)
         return { text: paneText }
       }
       return {

@@ -10,7 +10,7 @@
  */
 
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
-import { ensureAttached } from "./modAttach.ts"
+import { bindMainAttachment, ensureAttached } from "./modAttach.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
 import { registerDashboardPane } from "./modPaneRender.ts"
@@ -38,12 +38,17 @@ interface ModMainSessionHolder {
   current: ModMainSessionState | undefined
 }
 
-function createMainSessionState(): ModMainSessionState {
+function createMainSessionState(previous?: ModMainSessionState): ModMainSessionState {
   const controller = new AbortController()
+  let interactive = false
+  let turnId: string | undefined
+  if (previous !== undefined && !previous.controller.signal.aborted) {
+    ;({ interactive, turnId } = previous)
+  }
   return {
     started: false,
-    interactive: false,
-    turnId: undefined,
+    interactive,
+    turnId,
     attachment: { running: false },
     controller,
     ending: controller.signal,
@@ -55,12 +60,14 @@ export const register: Register = (on) => {
     MOD_MAIN_SESSION_REGISTRY_NAME,
     (): ModMainSessionHolder => ({ current: undefined }),
   )
-  if (holder.current !== undefined && !holder.current.controller.signal.aborted) {
-    holder.current.controller.abort()
+  const previous = holder.current
+  const session = createMainSessionState(previous)
+  if (previous !== undefined && !previous.controller.signal.aborted) {
+    previous.controller.abort()
   }
-  const session = createMainSessionState()
   holder.current = session
   const unload = session.controller
+  bindMainAttachment(session.attachment, unload.signal)
   registerDashboardPane(on)
   registerProgressBand(on)
   registerRoleHooks(on, unload.signal)

@@ -12,6 +12,7 @@ import {
   callEngine,
   ENGINE_ADDRESS_REGISTRY_NAME,
   engineAccess,
+  forgetEngineAddress,
   runCommandInEngine,
 } from "../src/modSupport.ts"
 import type { ModHookContext } from "../src/modTypes.js"
@@ -176,4 +177,34 @@ test("the mod connects its engine's server before host_hello, and a server that 
   await expect(engineAccess($)).rejects.toThrow("did not connect: the server exited")
   expect(connects).toEqual(["makina"])
   expect(hellos).toEqual([])
+})
+
+test("forgetEngineAddress bumps epoch so an in-flight host_hello does not write back a stale endpoint", async () => {
+  const files = new Map([
+    [ENGINE_TEST_ENDPOINT.credential, "token-one\n"],
+    [RESTARTED_ENDPOINT.credential, "token-two\n"],
+  ])
+  const { $, server } = accessContext(files)
+  let releaseHello!: () => void
+  const baseCall = $.mcp.call
+  let callIndex = 0
+  $.mcp.call = async (target, tool, input) => {
+    callIndex += 1
+    const result = await baseCall(target, tool, input)
+    if (callIndex === 1) {
+      await new Promise<void>((done) => {
+        releaseHello = done
+      })
+    }
+    return result
+  }
+  const stale = engineAccess($)
+  await Bun.sleep(0)
+  forgetEngineAddress()
+  server.endpoint = RESTARTED_ENDPOINT
+  expect((await engineAccess($)).token).toBe("token-two")
+  releaseHello()
+  expect((await stale).token).toBe("token-one")
+  // The superseded epoch-0 lookup must not overwrite the epoch-1 cached endpoint.
+  expect((await engineAccess($)).socket).toBe(RESTARTED_ENDPOINT.socket)
 })

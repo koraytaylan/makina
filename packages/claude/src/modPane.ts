@@ -16,6 +16,7 @@ import {
   openTaskDetail,
   paneLogState,
   paneTabKey,
+  readOpenDetails,
   selectPaneTab,
 } from "./modPaneLog.ts"
 import {
@@ -23,6 +24,7 @@ import {
   PANE_REFRESH_FAILED_TEXT,
   PANE_UNREADABLE_TEXT,
   paneHolder,
+  paneRequest,
   refreshDashboardPane,
 } from "./modPaneRead.ts"
 import { settingsCommandReply } from "./modSettings.ts"
@@ -137,6 +139,16 @@ function refreshAndRedraw($: ModHookContext): void {
   )
 }
 
+/** Draws the changed tab state at once, refreshes open detail tabs without a full pane read, and redraws. */
+function refreshDetailsAndRedraw($: ModHookContext): void {
+  $.ui.invalidate("ui.render")
+  ignoreRejection(
+    readOpenDetails(paneRequest($)).then(() => {
+      $.ui.invalidate("ui.render")
+    }),
+  )
+}
+
 /**
  * Opens a task's detail tab in answer to a press on its card, its row or an action that opens its log,
  * and reads its log now rather than on the next refresh.
@@ -162,15 +174,16 @@ function openPlanDetailPress($: ModHookContext, plan: string): void {
 function selectTabPress($: ModHookContext, key: string): void {
   selectPaneTab(key)
   const state = paneLogState()
-  if (
-    state.logs.has(key) ||
-    state.docs.has(key) ||
-    !state.tabs.some((tab) => paneTabKey(tab) === key)
-  ) {
+  const selected = state.tabs.find((tab) => paneTabKey(tab) === key)
+  if (selected === undefined) {
     $.ui.invalidate("ui.render")
     return
   }
-  refreshAndRedraw($)
+  if ("task" in selected || !state.docs.has(key)) {
+    refreshDetailsAndRedraw($)
+    return
+  }
+  $.ui.invalidate("ui.render")
 }
 
 /** Closes a detail tab in answer to a press on its ×. */

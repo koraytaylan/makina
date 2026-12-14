@@ -15,6 +15,7 @@ import { ignoreRejection } from "../../core/src/noop.ts"
 import { type ActionChoice, type ActionSteps, actionSteps } from "../../core/src/nowAction.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import { askStep, cancelledReply } from "./commandConfirm.ts"
+import { ensureMainAttached } from "./modAttach.ts"
 import { whileCommandRuns } from "./modDelivery.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openPlanDetailPress, openTaskDetailPress, selectTabPress } from "./modPane.ts"
@@ -117,6 +118,7 @@ async function pressCommandAction(
  * shown. Opening the plans lists them, or opens one plan's documents when the action names the plan.
  */
 async function pressNowAction($: ModHookContext, action: NowAction): Promise<void> {
+  ensureMainAttached($)
   const { kind, plan, task } = action
   if (kind === "plans") {
     if (plan === undefined) {

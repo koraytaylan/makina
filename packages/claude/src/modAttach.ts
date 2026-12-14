@@ -10,6 +10,7 @@ import { doublingBackoffMs } from "../../core/src/backoff.ts"
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
 import { asRefusal, shownCause } from "../../core/src/errorMessage.ts"
 import { excerpt } from "../../core/src/excerpt.ts"
+import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
 import {
@@ -194,6 +195,24 @@ interface Attachment {
   running: boolean
 }
 
+const MAIN_ATTACHMENT_REGISTRY_NAME = "claudeModMainAttachment"
+
+interface MainAttachmentBinding {
+  current: { readonly attachment: Attachment; readonly signal: AbortSignal } | undefined
+}
+
+function mainAttachmentHolder(): MainAttachmentBinding {
+  return reloadSafeRegistry(
+    MAIN_ATTACHMENT_REGISTRY_NAME,
+    (): MainAttachmentBinding => ({ current: undefined }),
+  )
+}
+
+/** Registers the active main session's attachment handle for mod pane actions. */
+function bindMainAttachment(attachment: Attachment, signal: AbortSignal): void {
+  mainAttachmentHolder().current = { attachment, signal }
+}
+
 /**
  * Attaches this mod instance to its engine server unless it is attached, or attaching, already. The
  * main chat calls it at its start and after each makina command, so an attachment that was given up
@@ -215,5 +234,13 @@ function ensureAttached($: ModHookContext, attachment: Attachment, signal: Abort
   )
 }
 
+/** Re-attaches the bound main session if an earlier attach gave up before a pane action. */
+function ensureMainAttached($: ModHookContext): void {
+  const bound = mainAttachmentHolder().current
+  if (bound !== undefined) {
+    ensureAttached($, bound.attachment, bound.signal)
+  }
+}
+
 export type { Attachment }
-export { ATTACH_ATTEMPTS, ensureAttached }
+export { ATTACH_ATTEMPTS, bindMainAttachment, ensureAttached, ensureMainAttached }

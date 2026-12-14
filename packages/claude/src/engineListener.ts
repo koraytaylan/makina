@@ -16,6 +16,7 @@ import {
   ATTACH_SUPERSEDED_CODE,
   AUTHORIZATION_HEADER,
   BRIDGE_CALL_PATH,
+  BRIDGE_COMMAND_CALL,
   bridgeRefusal,
   ENGINE_ATTACH_PATH,
   ENGINE_MCP_PATH,
@@ -28,7 +29,13 @@ import { frameChunks } from "./mcpMessages.ts"
 import { bearerMatches, UNAUTHORIZED_MESSAGE } from "./roleRegistry.ts"
 
 /** HTTP statuses the listener answers with. */
-const STATUS = { ok: 200, unauthorized: 401, notFound: 404, methodNotAllowed: 405 } as const
+const STATUS = {
+  ok: 200,
+  unauthorized: 401,
+  notFound: 404,
+  methodNotAllowed: 405,
+  serviceUnavailable: 503,
+} as const
 
 /** What `send` returns for a message the connection dropped. */
 const SEND_DROPPED = 0
@@ -63,6 +70,8 @@ interface EngineListenerOptions {
 
 /** A listening engine server. */
 interface EngineListener {
+  /** Rejects new MCP upgrades and `host_command` calls while closing active MCP relays; attach/replies stay open. */
+  readonly beginDrain: () => void
   /** Stops listening and closes every connection, which aborts the calls each MCP connection has in flight. */
   readonly close: () => Promise<void>
 }
@@ -162,6 +171,7 @@ async function answerBridgeCall(
   request: Request,
   pathname: string,
   engine: EngineListenerOptions["engine"],
+  isDraining: () => boolean,
 ): Promise<Response> {
   const name = pathname.slice(BRIDGE_CALL_PATH.length)
   if (!isBridgeCallName(name)) {
@@ -176,6 +186,12 @@ async function answerBridgeCall(
       bridgeRefusal("invalid-arguments", asRefusal(`${name} takes a POST`)),
     )
   }
+  if (isDraining() && name === BRIDGE_COMMAND_CALL) {
+    return jsonResponse(
+      STATUS.serviceUnavailable,
+      bridgeRefusal("closed", asRefusal("the engine server is stopping")),
+    )
+  }
   return jsonResponse(STATUS.ok, await engine.bridgeCall(name, parseJsonText(await request.text())))
 }
 
@@ -187,12 +203,19 @@ function answer(
   request: Request,
   server: Server<StreamData>,
   options: EngineListenerOptions,
+  isDraining: () => boolean,
 ): Response | undefined | Promise<Response> {
   if (!bearerMatches(request.headers.get(AUTHORIZATION_HEADER), options.token)) {
     return jsonResponse(STATUS.unauthorized, bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE))
   }
   const { pathname } = new URL(request.url)
   if (pathname === ENGINE_MCP_PATH || pathname === ENGINE_ATTACH_PATH) {
+    if (isDraining() && pathname === ENGINE_MCP_PATH) {
+      return jsonResponse(
+        STATUS.serviceUnavailable,
+        bridgeRefusal("closed", asRefusal("the engine server is stopping")),
+      )
+    }
     if (server.upgrade(request, { data: { path: pathname } })) {
       return
     }
@@ -202,7 +225,7 @@ function answer(
     )
   }
   if (pathname.startsWith(BRIDGE_CALL_PATH)) {
-    return answerBridgeCall(request, pathname, options.engine)
+    return answerBridgeCall(request, pathname, options.engine, isDraining)
   }
   return jsonResponse(
     STATUS.notFound,
@@ -216,12 +239,15 @@ function answer(
  */
 async function startEngineListener(options: EngineListenerOptions): Promise<EngineListener> {
   const relays = new Set<ServerWebSocket<StreamData>>()
+  let draining = false
+  const isDraining = (): boolean => draining
   const serving = {
     unix: options.endpoint.socket,
     // A command may take minutes to answer, so no connection is closed for being quiet.
     idleTimeout: 0,
     maxRequestBodySize: MAX_BRIDGE_BODY_BYTES,
-    fetch: (request: Request, listening: Server<StreamData>) => answer(request, listening, options),
+    fetch: (request: Request, listening: Server<StreamData>) =>
+      answer(request, listening, options, isDraining),
     websocket: {
       // A peer that ends closes its socket, which the kernel reports at once; no ping is needed to notice.
       idleTimeout: 0,
@@ -229,6 +255,10 @@ async function startEngineListener(options: EngineListenerOptions): Promise<Engi
       open: (ws: ServerWebSocket<StreamData>) => {
         if (ws.data.path === ENGINE_ATTACH_PATH) {
           attachMod(ws, options.engine)
+          return
+        }
+        if (draining) {
+          ws.close(NORMAL_CLOSE_CODE, "engine stopping")
           return
         }
         relays.add(ws)
@@ -256,7 +286,15 @@ async function startEngineListener(options: EngineListenerOptions): Promise<Engi
     await server.stop(true)
     throw error
   }
-  return { close: () => server.stop(true) }
+  return {
+    beginDrain: () => {
+      draining = true
+      for (const ws of [...relays]) {
+        ws.close(NORMAL_CLOSE_CODE, "engine stopping")
+      }
+    },
+    close: () => server.stop(true),
+  }
 }
 
 export type { EngineListener, EngineListenerOptions }

@@ -3,6 +3,7 @@ import {
   IMPLEMENT_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  STOP_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 } from "@makina/core/commandText.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
@@ -10,6 +11,7 @@ import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
+import { scheduleRedraw } from "../src/modDelivery.ts"
 import { PANE_ID, PANE_TITLE } from "../src/paneModel.ts"
 import {
   captureMod,
@@ -129,5 +131,89 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} page prints its text and opens no 
       expect(session.opened).toEqual([])
     } finally {
       await session.end()
+    }
+  }))
+
+test("scheduleRedraw uses the latest mod context for a queued redraw after reload", async () => {
+  const { ctx: firstCtx } = modContext("/tmp/repo", () => ({ ok: true }))
+  const { ctx: secondCtx } = modContext("/tmp/repo", () => ({ ok: true }))
+  let releaseFirst!: () => void
+  const firstPending = new Promise<void>((done) => {
+    releaseFirst = done
+  })
+  let firstPanes = 0
+  let secondPanes = 0
+  firstCtx.ui.panes = async () => {
+    firstPanes += 1
+    await firstPending
+    return []
+  }
+  secondCtx.ui.panes = () => {
+    secondPanes += 1
+    return Promise.resolve([])
+  }
+  const ac = new AbortController()
+  scheduleRedraw(firstCtx, ac.signal)
+  scheduleRedraw(secondCtx, ac.signal)
+  releaseFirst()
+  await Bun.sleep(0)
+  await Bun.sleep(0)
+  expect(firstPanes).toBe(1)
+  expect(secondPanes).toBe(1)
+})
+
+test("reloading live mod preserves interactive flag and turnId from superseded session", () =>
+  withStateHome("claude-mod-reload-preserves-", async () => {
+    const root = await repository(scratch)
+    const opened: unknown[] = []
+    const aborts: unknown[] = []
+    const { ctx: baseCtx } = modContext(root, (name, body) => {
+      if (name === BRIDGE_COMMAND_CALL && String(body.name) !== MOD_REQUEST_COMMAND_NAME) {
+        return { ok: true, text: "ok" }
+      }
+      return { ok: true, text: JSON.stringify({ now: null, plans: { count: 0, page: 1 } }) }
+    })
+    const ctx: typeof baseCtx = {
+      ...baseCtx,
+      turn: {
+        abort: (input: { turnId: string }) => {
+          aborts.push(input)
+          return Promise.resolve({})
+        },
+      },
+    }
+    ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    const hooks1 = captureMod()
+    await (
+      hooks1.get("session.start") as (
+        c: typeof ctx,
+        e: unknown,
+        n: typeof passThrough,
+      ) => Promise<unknown>
+    )(ctx, { cwd: root, isInteractive: true }, passThrough)
+    await (
+      hooks1.get("turn.start") as (
+        c: typeof ctx,
+        e: unknown,
+        n: typeof passThrough,
+      ) => Promise<unknown>
+    )(ctx, { turnId: "turn-42" }, passThrough)
+    const hooks2 = captureMod()
+    try {
+      await commandRunHandler(hooks2, SUMMARY_COMMAND_NAME)(ctx, { args: "" })
+      expect(opened).toContainEqual({ id: PANE_ID, title: PANE_TITLE })
+      await commandRunHandler(hooks2, STOP_COMMAND_NAME)(ctx, { args: "--yes" })
+      expect(aborts).toEqual([{ turnId: "turn-42" }])
+    } finally {
+      await (
+        hooks2.get("session.end") as (
+          c: typeof ctx,
+          e: unknown,
+          n: typeof passThrough,
+        ) => Promise<unknown>
+      )(ctx, { reason: "exit" }, passThrough)
     }
   }))

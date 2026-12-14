@@ -182,6 +182,7 @@ async function serveEngine(start: ServerStart, stateRoot: string): Promise<void>
     await disposeInOrder(
       [
         async () => {
+          listener?.beginDrain()
           await engine?.unload()
         },
         async () => {

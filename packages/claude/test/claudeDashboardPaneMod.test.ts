@@ -2,9 +2,16 @@ import { beforeEach, expect, test } from "bun:test"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
-import { openTaskAgent, refreshOpenPane } from "../src/modPane.ts"
+import {
+  openTaskAgent,
+  openTaskDetailPress,
+  refreshOpenPane,
+  selectTabPress,
+} from "../src/modPane.ts"
+import { paneLogState } from "../src/modPaneLog.ts"
 import type { PaneDetailTask } from "../src/paneDetailTask.ts"
 import { encodePaneModel, PANE_ID } from "../src/paneModel.ts"
+import { encodePaneLogPage, paneLogRequest } from "../src/paneTaskLogModel.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
 import {
   drawPane,
@@ -150,4 +157,33 @@ test("a press the host denies, or that fails, is a toast naming the task", async
   expect(toasts[0]).toContain("task T1")
   expect(toasts[0]).toContain("no agent holds the id")
   expect(toasts[1]).toContain("task T1 did not open")
+})
+
+const DIGEST_HEX_LENGTH = 64
+
+test("selectTabPress refreshes an already-loaded task tab without triggering a full --pane reload", async () => {
+  const { ctx } = paneContext()
+  const model = dashboardPaneModel([], IDLE_NOW_HEAD)
+  const logArgs = paneLogRequest({ plan: "0001-add-it", task: "T1", start: 0 })
+  const calls = engineRequests(ctx, {
+    ...paneReplies(model),
+    [logArgs]: {
+      ok: true,
+      text: encodePaneLogPage({
+        digest: "a".repeat(DIGEST_HEX_LENGTH),
+        total: 1,
+        start: 0,
+        lines: [{ kind: "stage", text: "develop" }],
+      }),
+    },
+  })
+  await refreshOpenPane(ctx, new AbortController().signal)
+  openTaskDetailPress(ctx, { plan: "0001-add-it", task: "T1" })
+  await Bun.sleep(0)
+  calls.length = 0
+  selectTabPress(ctx, JSON.stringify(["0001-add-it", "T1"]))
+  await Bun.sleep(0)
+  expect(calls.some((args) => args.includes("--pane-log"))).toBe(true)
+  expect(calls.includes("--pane")).toBe(false)
+  expect(paneLogState().logs.has(JSON.stringify(["0001-add-it", "T1"]))).toBe(true)
 })

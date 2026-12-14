@@ -64,6 +64,7 @@ interface EngineEndpointPaths {
 interface EngineAddress {
   endpoint: EngineEndpointPaths | undefined
   learning: Promise<EngineEndpointPaths> | undefined
+  epoch: number
 }
 
 /** A server's socket and the credential read for it: what one call to the server needs. */
@@ -175,27 +176,35 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 
 /** The cached engine address, shared by every hook of this process. */
 function engineAddress(): EngineAddress {
-  return reloadSafeRegistry(
-    ENGINE_ADDRESS_REGISTRY_NAME,
-    (): EngineAddress => ({ endpoint: undefined, learning: undefined }),
-  )
+  return reloadSafeRegistry(ENGINE_ADDRESS_REGISTRY_NAME, () => ({
+    endpoint: undefined,
+    learning: undefined,
+    epoch: 0,
+  }))
 }
 
 /** Drop the cached engine endpoint so the next access discovers the current server. */
 function forgetEngineAddress(): void {
-  engineAddress().endpoint = undefined
+  const address = engineAddress()
+  address.epoch += 1
+  address.endpoint = undefined
+  address.learning = undefined
 }
 
 async function fetchEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
+  const address = engineAddress()
+  const startEpoch = address.epoch
   const connected = await $.mcp.connect(MAKINA_MCP_SERVER)
   if (!connected.isConnected) {
     throw new Error(asRefusal(`the ${PRODUCT_NAME} server did not connect: ${connected.message}`))
   }
-  const hello = parseHostHelloResult(
+  const { socket, credential } = parseHostHelloResult(
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_HELLO_TOOL, {})),
   )
-  const endpoint = { socket: hello.socket, credential: hello.credential }
-  engineAddress().endpoint = endpoint
+  const endpoint = { socket, credential }
+  if (address.epoch === startEpoch) {
+    address.endpoint = endpoint
+  }
   return endpoint
 }
 
@@ -226,11 +235,8 @@ async function readCredential($: ModHookContext, endpoint: EngineEndpointPaths):
     throw new Error(asRefusal("the Claude Code connection key file is empty"))
   }
   if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
-    throw new Error(
-      asRefusal(
-        `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
-      ),
-    )
+    const tooLong = `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`
+    throw new Error(asRefusal(tooLong))
   }
   return token
 }
@@ -247,7 +253,7 @@ async function engineAccess($: ModHookContext): Promise<EngineAccess> {
     try {
       return { socket: cached.socket, token: await readCredential($, cached) }
     } catch {
-      engineAddress().endpoint = undefined
+      forgetEngineAddress()
     }
   }
   const endpoint = await learnEngineEndpoint($)
@@ -278,11 +284,11 @@ async function callEngineAt(
       timeoutMs,
     })
     .catch((error: unknown) => {
-      engineAddress().endpoint = undefined
+      forgetEngineAddress()
       throw error
     })
   if (response.status === UNAUTHORIZED_STATUS) {
-    engineAddress().endpoint = undefined
+    forgetEngineAddress()
   }
   const answer = parseJsonText(response.text)
   if (answer === undefined) {

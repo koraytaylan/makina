@@ -11,6 +11,7 @@ import {
   BRIDGE_COMMAND_CALL,
   BRIDGE_FACTS_CALL,
   BRIDGE_REPLY_CALL,
+  BRIDGE_ROLE_EVENT_CALL,
   type BridgeCallResult,
   bridgeRefusal,
   ENGINE_ATTACH_PATH,
@@ -21,7 +22,7 @@ import { createBridgeQueue } from "../src/bridgeQueue.ts"
 import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
 import { configFile, engineBridge, engineFor, repository } from "./claudeBridgeHarness.ts"
 import { closeQueues, okOrThrow } from "./claudeBridgeQueueHarness.ts"
-import { closeListeners, listening, request } from "./claudeEngineListenerHarness.ts"
+import { clientStream, closeListeners, listening, request } from "./claudeEngineListenerHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
 const scratch = scratchDirectories("el-")
@@ -31,7 +32,14 @@ afterEach(async () => {
   await closeQueues()
 })
 
-const STATUS = { ok: 200, unauthorized: 401, notFound: 404, methodNotAllowed: 405, tooLarge: 413 }
+const STATUS = {
+  ok: 200,
+  unauthorized: 401,
+  notFound: 404,
+  methodNotAllowed: 405,
+  tooLarge: 413,
+  serviceUnavailable: 503,
+}
 const UNAUTHORIZED = bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
 const AUTHORIZED = { token: BRIDGE_TEST_TOKEN }
 /** The path of one bridge call. */
@@ -172,4 +180,31 @@ test("a body past the bound is refused before the engine sees it, and one at the
   })
   expect(refused.status).toBe(STATUS.tooLarge)
   expect(calls).toHaveLength(1)
+})
+
+test("beginDrain rejects new /mcp and host_command with 503, closes MCP relays, and keeps attach/replies open", async () => {
+  const { endpoint, listener } = await listening(await scratch())
+  const mcpRelay = await clientStream(endpoint.socket, ENGINE_MCP_PATH)
+  const attach = await clientStream(endpoint.socket, ENGINE_ATTACH_PATH)
+  listener.beginDrain()
+  await Bun.sleep(0)
+  expect(mcpRelay.closes.length).toBeGreaterThan(0)
+  expect(attach.closes).toEqual([])
+  const newMcp = await request(endpoint.socket, ENGINE_MCP_PATH, { ...AUTHORIZED, method: "GET" })
+  expect(newMcp.status).toBe(STATUS.serviceUnavailable)
+  const cmd = await request(endpoint.socket, callPath(BRIDGE_COMMAND_CALL), {
+    ...AUTHORIZED,
+    body: JSON.stringify({ name: CONFIG_COMMAND_NAME, args: "" }),
+  })
+  expect(cmd.status).toBe(STATUS.serviceUnavailable)
+  const reply = await request(endpoint.socket, callPath(BRIDGE_REPLY_CALL), {
+    ...AUTHORIZED,
+    body: JSON.stringify({ id: "1", payload: {} }),
+  })
+  expect(reply.status).toBe(STATUS.ok)
+  const roleEvent = await request(endpoint.socket, callPath(BRIDGE_ROLE_EVENT_CALL), {
+    ...AUTHORIZED,
+    body: JSON.stringify({ event: "step" }),
+  })
+  expect(roleEvent.status).toBe(STATUS.ok)
 })
