@@ -153,7 +153,9 @@ async function waitPoll(watch: WatchSession, reason: string, keyed = reason): Pr
     return
   }
   const seconds = watch.config.watchPollSeconds
-  doingNow(watch, reason, { keyed })
+  watch.activity.now = reason
+  watch.activity.nextLookAt = undefined
+  watch.activity.keyedNow = { said: reason, keyed }
   const delay = watch.ports.pollMs(watch.config)
   doingNow(watch, reason, { keyed, lookAt: Date.now() + delay })
   await sayOnce(watch, WAIT_SUBJECT, `${watch.name}: ${reason}; it looks again every ${seconds} s.`)
