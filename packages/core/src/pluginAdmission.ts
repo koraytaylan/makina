@@ -55,83 +55,92 @@ type Admission =
  * admitted while unloading is tracked and aborted at once with a resume marker,
  * so its lock releases through the factory's own settlement and drain awaits it.
  */
-function admitBackgroundRun(options: {
+interface AdmitBackgroundRunOptions {
   lifetime: PluginLifetime
   modelExists: ReadinessModelLookup
   dependencies: RunDependencies
   caller?: AbortSignal
   priorAttempts?: number
   auto?: true
-}): Promise<Admission> {
-  const { lifetime, modelExists, dependencies, caller, priorAttempts, auto } = options
+  allowSelfRepair?: boolean
+}
+
+function admissionAbortError(next: CancelCause): Error {
+  if (next === "unload") {
+    return new Error(UNLOAD_REASON)
+  }
+  return new Error(INTERRUPTED_BEFORE_START)
+}
+
+function bindAbort(signal: AbortSignal | undefined, listener: () => void): void {
+  if (signal?.aborted) {
+    listener()
+  } else {
+    signal?.addEventListener("abort", listener, { once: true })
+  }
+}
+
+async function runAdmissionAttempt(options: AdmitBackgroundRunOptions): Promise<Admission> {
+  const { lifetime, modelExists, dependencies, caller, priorAttempts, auto, allowSelfRepair } =
+    options
   const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
   const controller = new AbortController()
   let cause: CancelCause | undefined
   const cancel = (next: CancelCause) => (): void => {
     cause ??= next
-    let choice2:
-      | "plugin unloaded"
-      | "stopped safely before starting: implementation was interrupted"
-    if (next === "unload") {
-      choice2 = UNLOAD_REASON
-    } else {
-      choice2 = INTERRUPTED_BEFORE_START
-    }
-    controller.abort(new Error(choice2))
+    controller.abort(admissionAbortError(next))
   }
   const onUnload = cancel("unload")
   const onInterrupt = cancel("interrupted")
-  const admit = async (): Promise<Admission> => {
-    let start: FactoryStart
-    try {
-      if (lifetime.signal.aborted) {
-        onUnload()
-      } else {
-        lifetime.signal.addEventListener("abort", onUnload, { once: true })
-      }
-      if (caller?.aborted) {
-        onInterrupt()
-      } else {
-        caller?.addEventListener("abort", onInterrupt, { once: true })
-      }
-      if (cause) {
-        return { kind: "cancelled", cause }
-      }
-      start = await startHoldingAdmission(dependencies, () =>
-        startFactory({ ...dependencies, signal: controller.signal, modelExists }),
-      )
-    } catch (error) {
-      if (cause) {
-        return { kind: "cancelled", cause }
-      }
-      journalFailure("run admission", error)
-      return { kind: "failed", error }
-    } finally {
-      lifetime.signal.removeEventListener("abort", onUnload)
-      caller?.removeEventListener("abort", onInterrupt)
-    }
-    if (start.kind === "refused") {
-      if (cause) {
-        return { kind: "cancelled", cause }
-      }
-      return start
-    }
-    await announceSupersededSnapshot(dependencies)
-    trackBackgroundRun(
-      { root: dependencies.root, slug: dependencies.plan.slug },
-      controller,
-      start.outcome,
-      { owner: lifetime, priorAttempts, auto },
-    )
-    if (lifetime.signal.aborted) {
-      abortBackgroundRun(key)
-    }
+  let start: FactoryStart
+  try {
+    bindAbort(lifetime.signal, onUnload)
+    bindAbort(caller, onInterrupt)
     if (cause) {
-      return { kind: "cancelled", cause, outcome: start.outcome }
+      return { kind: "cancelled", cause }
+    }
+    start = await startHoldingAdmission(
+      dependencies,
+      () => startFactory({ ...dependencies, signal: controller.signal, modelExists }),
+      { allowSelfRepair },
+    )
+  } catch (error) {
+    if (cause) {
+      return { kind: "cancelled", cause }
+    }
+    journalFailure("run admission", error)
+    return { kind: "failed", error }
+  } finally {
+    lifetime.signal.removeEventListener("abort", onUnload)
+    caller?.removeEventListener("abort", onInterrupt)
+  }
+  if (start.kind === "refused") {
+    if (cause) {
+      return { kind: "cancelled", cause }
     }
     return start
   }
-  return lifetime.hold(admit())
+  await announceSupersededSnapshot(dependencies)
+  trackBackgroundRun(keyDetails(dependencies), controller, start.outcome, {
+    owner: lifetime,
+    priorAttempts,
+    auto,
+  })
+  if (lifetime.signal.aborted) {
+    abortBackgroundRun(key)
+  }
+  if (cause) {
+    return { kind: "cancelled", cause, outcome: start.outcome }
+  }
+  return start
+}
+
+function admitBackgroundRun(options: AdmitBackgroundRunOptions): Promise<Admission> {
+  return options.lifetime.hold(runAdmissionAttempt(options))
+}
+
+function keyDetails(dependencies: RunDependencies): { root: string; slug: string } {
+  return { root: dependencies.root, slug: dependencies.plan.slug }
 }
 
 /**
@@ -162,11 +171,12 @@ async function announceSupersededSnapshot(
 async function startHoldingAdmission(
   dependencies: RunDependencies,
   start: () => Promise<FactoryStart>,
+  options?: { allowSelfRepair?: boolean },
 ): Promise<FactoryStart> {
   const { root, plan } = dependencies
   let release: () => Promise<void>
   try {
-    release = await acquireAdmissionLock(root, plan.slug)
+    release = await acquireAdmissionLock(root, plan.slug, options)
   } catch (error) {
     if (error instanceof LockHeldError) {
       return { kind: "refused", message: asRefusal(errorMessage(error)), repairable: false }

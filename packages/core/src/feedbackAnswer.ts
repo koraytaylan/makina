@@ -122,6 +122,7 @@ async function stopUnanswered(scope: AnswerScope, reason: string): Promise<strin
   }
   delivery.rounds += 1
   delivery.round = undefined
+  delivery.feedbackStopped = true
   checkpoint.phase = "stopped"
   checkpoint.stopReason = `${cause}${note}`
   await saveCheckpoint(deps.root, checkpoint)

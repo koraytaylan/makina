@@ -244,3 +244,29 @@ test("a move that started where it was judged stands", async () => {
   expect(await staleMoveReason(root, from, BASE)).toBeUndefined()
   expect(await revParse(root, "HEAD")).toBe(to)
 })
+
+test("a no-op forward returns moved without inspecting stale ORIG_HEAD", async () => {
+  const fixture = await moveFixture(["a.txt"])
+  const { root, from } = fixture
+  const before = await repositoryState(root)
+  expect(await forwardBase(root, { baseBranch: BASE, from, to: from })).toEqual({
+    kind: "forwarded",
+    to: from,
+  })
+  expect(await repositoryState(root)).toBe(before)
+})
+
+test("a stale move undone with staged unrelated changes preserves what was staged", async () => {
+  const fixture = await moveFixture(["a.txt"])
+  const { root, from, to } = fixture
+  await write(root, "staged.txt", "staged\n")
+  await gitOk(root, ["add", "staged.txt"])
+  await write(root, "staged.txt", "unstaged\n")
+  await gitOk(root, ["merge", "--ff-only", "--no-stat", to])
+  expect(await staleMoveReason(root, to, BASE)).toStartWith(
+    `the base checkout ${root} was at ${shortOid(from)}`,
+  )
+  expect(await revParse(root, "HEAD")).toBe(from)
+  expect(await gitOk(root, ["show", ":staged.txt"])).toBe("staged\n")
+  expect(await readFile(join(root, "staged.txt"), "utf8")).toBe("unstaged\n")
+})

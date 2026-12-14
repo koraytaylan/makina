@@ -12,6 +12,8 @@ import type { DeliveryLook } from "./deliveryLook.ts"
 import { closeRequestRun, followDelivery, withRequestLook } from "./deliverySettle.ts"
 import {
   closeSeen,
+  feedbackLeft,
+  feedbackLeftForPerson,
   leftForPerson,
   type ReviewCheckpoint,
   requestName,
@@ -59,6 +61,7 @@ function restStoppedRunInReview(
       current.phase = "review"
       current.stopReason = undefined
       current.delivery.closed = false
+      current.delivery.feedbackStopped = undefined
       await saveCheckpoint(root, current)
       log(
         `${plan.slug}: the ${requestName(stopped.delivery)} was merged while the run was stopped; the run rests in review again, so the merge lands the plan`,
@@ -161,10 +164,16 @@ function leftByMode(
   saved: Checkpoint | undefined,
 ): string | undefined {
   const delivery = saved?.delivery
-  if (start.byMode !== true || !closeSeen(delivery)) {
+  if (start.byMode !== true) {
     return undefined
   }
-  return leftForPerson(deps.plan.slug, delivery)
+  if (closeSeen(delivery)) {
+    return leftForPerson(deps.plan.slug, delivery)
+  }
+  if (feedbackLeft(delivery)) {
+    return feedbackLeftForPerson(deps.plan.slug, delivery)
+  }
+  return undefined
 }
 
 /**

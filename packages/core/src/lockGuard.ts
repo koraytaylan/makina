@@ -23,13 +23,14 @@ import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts
 const GUARD_SUFFIX = ".guard"
 
 /**
- * Attempts at a guard another process holds, a wait of {@link GUARD_WAIT_MS} plus a random part of
- * as much again apart (so contenders that backed off together do not meet again in step): about a
- * second in all, where a hold lasts about a millisecond.
+ * How long a guard is waited on before refusal, bounded by wall clock (< {@link GUARD_TRANSITION_MS}
+ * so an ownerless directory placed during a step is never treated as stale), with at least two attempts.
  */
-const GUARD_ATTEMPTS = 350
+const GUARD_WAIT_LIMIT_MS = 2000
 
 const GUARD_WAIT_MS = 2
+
+const GUARD_MIN_ATTEMPTS = 2
 
 /**
  * How long a guard without an owner file is left alone: its process is releasing or placing it,
@@ -78,13 +79,15 @@ async function underGuard<T>(guard: string, rules: GuardRules, step: () => Promi
 /** Place this process's guard at `guard` and answer its release. */
 function holdGuard(guard: string, rules: GuardRules): Promise<() => Promise<void>> {
   const owner = `${process.pid}.${crypto.randomUUID()}`
+  const startedAt = Date.now()
   return repeatSequentially(async (attempt) => {
     const holder = await guardHolder(guard, rules)
     if (holder === undefined && (await placeGuard(guard, owner))) {
       return () => releaseGuard(guard, owner)
     }
-    if (attempt + 1 >= GUARD_ATTEMPTS) {
-      throw rules.refusal(holder ?? UNTOLD_HOLDER)
+    if (attempt + 1 >= GUARD_MIN_ATTEMPTS && Date.now() - startedAt >= GUARD_WAIT_LIMIT_MS) {
+      const latestHolder = (await guardHolder(guard, rules)) ?? holder ?? UNTOLD_HOLDER
+      throw rules.refusal(latestHolder)
     }
     await delay(GUARD_WAIT_MS + Math.random() * GUARD_WAIT_MS)
     return REPEAT

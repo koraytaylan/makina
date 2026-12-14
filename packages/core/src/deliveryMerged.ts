@@ -63,11 +63,19 @@ async function mergedHead(
   delivery: ReviewCheckpoint["delivery"],
 ): Promise<string> {
   const { deps, service, request } = settlement
-  if (request.head === delivery.head && (await commitPresent(deps.root, request.head))) {
+  if (await commitPresent(deps.root, request.head)) {
     return request.head
   }
   const ref = service.forge.headRef(delivery.number)
-  const fetched = await fetchRemoteCommit(deps.root, service.fetchUrl, ref, deps.signal)
+  let fetched: string
+  try {
+    fetched = await fetchRemoteCommit(deps.root, service.fetchUrl, ref, deps.signal)
+  } catch (error) {
+    if (request.merged !== undefined && (await commitPresent(deps.root, request.merged))) {
+      return request.merged
+    }
+    throw error
+  }
   if (fetched !== request.head) {
     throw new Error(
       `${ref} on the remote ${remoteName(settlement)} names ${shortOid(fetched)}, not the head ${shortOid(request.head)} the ${requestName(delivery)} reports`,

@@ -23,7 +23,11 @@ function isFeedbackRun(saved: Checkpoint | undefined): boolean {
   if (saved?.delivery === undefined) {
     return false
   }
-  return saved.phase === "review" || saved.delivery.round !== undefined
+  return (
+    saved.phase === "review" ||
+    saved.delivery.round !== undefined ||
+    saved.delivery.feedbackStopped === true
+  )
 }
 
 /**

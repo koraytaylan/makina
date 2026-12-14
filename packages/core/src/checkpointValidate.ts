@@ -61,10 +61,12 @@ function optionalPlanCorrection(value: unknown): boolean {
   return (
     value === undefined ||
     (isPlainRecord(value) &&
-      Object.keys(value).every((key) => key === "kept" || key === "fix") &&
+      Object.keys(value).every((key) => key === "kept" || key === "fix" || key === "amendment") &&
       typeof value.kept === "string" &&
       OBJECT_ID_PATTERN.test(value.kept) &&
-      (value.fix === undefined || value.fix === true))
+      (value.fix === undefined || value.fix === true) &&
+      (value.amendment === undefined || value.amendment === true) &&
+      !(value.fix === true && value.amendment === true))
   )
 }
 

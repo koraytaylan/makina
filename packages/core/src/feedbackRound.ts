@@ -62,6 +62,7 @@ async function roundDependencies(
 
 /** Save the run in an active phase, so a crash is found and settled by the abandoned-run rule. */
 async function saveActive(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<void> {
+  checkpoint.delivery.feedbackStopped = undefined
   checkpoint.phase = "integrating"
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
@@ -82,6 +83,7 @@ async function stopSpentBudget(deps: FactoryDeps, checkpoint: ReviewCheckpoint):
   } catch (error) {
     cause += `; the comment saying so was not posted: ${errorMessage(error)}`
   }
+  checkpoint.delivery.feedbackStopped = true
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(deps.root, checkpoint)
@@ -216,6 +218,7 @@ async function settleStoppedRound(
     await discardStoppedRound(deps, checkpoint)
     return `stopped safely during ${name} of plan ${deps.plan.slug}: ${cause}; the round's changes were discarded and nothing was pushed, so ${staysInReview(deps.plan.slug)} and the next look at the ${requestName(delivery)} finds the same feedback`
   }
+  checkpoint.delivery.feedbackStopped = true
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(deps.root, checkpoint)
@@ -246,6 +249,7 @@ async function settleRoundError(
   if (checkpoint.delivery.round === undefined && checkpoint.phase === "review") {
     return refusalOf(`${cause}; ${staysInReview(deps.plan.slug)}`)
   }
+  checkpoint.delivery.feedbackStopped = true
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   await saveCheckpoint(deps.root, checkpoint)

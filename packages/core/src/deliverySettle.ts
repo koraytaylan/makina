@@ -19,6 +19,7 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { restReview } from "./feedbackRoundState.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
 /** What following a request in review came to: a report, or changes a feedback round answers. */
@@ -49,6 +50,7 @@ async function closeRequestRun(deps: FactoryDeps, checkpoint: ReviewCheckpoint):
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   checkpoint.delivery.closed = true
+  checkpoint.delivery.feedbackStopped = undefined
   await saveCheckpoint(deps.root, checkpoint)
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: "",
@@ -62,7 +64,7 @@ async function closeRequestRun(deps: FactoryDeps, checkpoint: ReviewCheckpoint):
  * Settle what a look found on a run whose lock the caller holds, with `checkpoint` read under it:
  * land a merged request, stop the run of a closed one, and change nothing while it is open.
  */
-function settleLookedRequest(
+async function settleLookedRequest(
   settlement: Settlement,
   look: SettledLook,
   checkpoint: ReviewCheckpoint,
@@ -73,7 +75,10 @@ function settleLookedRequest(
     case "closed":
       return closeRequestRun(settlement.deps, checkpoint)
     default:
-      return Promise.resolve(openReport(settlement, checkpoint))
+      if (checkpoint.phase !== "review") {
+        await restReview(settlement.deps, checkpoint)
+      }
+      return openReport(settlement, checkpoint)
   }
 }
 

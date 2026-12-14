@@ -187,7 +187,7 @@ async function selectionLine(root: string, config: FactoryConfig): Promise<strin
 async function settingsLines(root: string, reader: StatusReader): Promise<string[]> {
   let config: FactoryConfig
   try {
-    config = await loadFactoryConfig(root)
+    config = await loadFactoryConfig(root, { apply: false })
   } catch (error) {
     return [`Settings: cannot be read: ${errorMessage(error)}.`]
   }

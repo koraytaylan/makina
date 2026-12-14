@@ -57,11 +57,28 @@ async function readFactoryConfigText(root: string): Promise<string> {
 }
 
 /**
+ * Apply process-wide settings from `config`: the gate concurrency limit and service secret env
+ * names scrubbed from role and gate environments.
+ */
+function applyFactoryConfig(config: FactoryConfig): void {
+  applyGateSlotLimit(config.gateSlots)
+  registerServiceSecrets(config)
+}
+
+/**
  * Read and parse the local factory settings; only a missing file uses defaults.
+ * Applies process-wide bounds and secret scrubbing unless `options.apply` is `false`.
  * @throws {Error} A read failure other than a missing file, or invalid settings.
  */
-async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
-  return parseFactoryConfig(await readFactoryConfigText(root))
+async function loadFactoryConfig(
+  root: string,
+  options: { apply?: boolean } = {},
+): Promise<FactoryConfig> {
+  const config = parseFactoryConfig(await readFactoryConfigText(root))
+  if (options.apply !== false) {
+    applyFactoryConfig(config)
+  }
+  return config
 }
 
 /**
@@ -136,26 +153,19 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
 }
 
 /**
- * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
- * obsolete keys left over from an older schema — are ignored so existing
+ * Parse `.makina/factory.toml` text into a validated config without mutating process-wide state.
+ * Unknown keys — obsolete keys left over from an older schema — are ignored so existing
  * config files survive schema changes; known keys fail closed. The tables of
  * services, sources and delivery are newer and refuse unknown keys.
- *
- * The parsed settings also set the process-wide bound on concurrent gate
- * executions, so the gates of the run they belong to share the free slots, and
- * add the variables they name for a service's token or account to those every
- * role and gate environment goes without (`registerServiceSecrets`).
  */
 function parseFactoryConfig(text: string): FactoryConfig {
   const raw = parseToml(text)
   const config = initialConfig()
   applyBasicSettings(raw, config)
-  applyGateSlotLimit(config.gateSlots)
   applyCaps(raw.caps, config)
   applyGates(raw.gates, config)
   applyModels(raw.models, config)
   applyServices(raw, config)
-  registerServiceSecrets(config)
   applySource(raw, config)
   applyDelivery(raw, config)
   applyWatch(raw, config)
@@ -218,6 +228,7 @@ function invalidTomlError(error: unknown): Error {
 }
 
 export {
+  applyFactoryConfig,
   configuredBaseBranch,
   factoryConfigPath,
   loadFactoryConfig,

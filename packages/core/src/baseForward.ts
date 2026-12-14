@@ -17,6 +17,9 @@ const MAX_QUOTED_CHARACTERS = 200
 /** What every refusal adds: the person learns that the base checkout is as it was. */
 const NOTHING_CHANGED = "nothing changed"
 
+/** Output printed by a real `git merge --ff-only` that moved HEAD (never by an up-to-date no-op). */
+const FAST_FORWARD_RANGE = /[0-9a-f]{4,}\.\.[0-9a-f]{4,}/u
+
 /** What a fast-forward of the base checkout did. */
 type BaseForward =
   /** The base branch and its checkout are at `to`; every uncommitted change is as it was. */
@@ -91,7 +94,9 @@ async function staleMoveReason(
   if (moved === from && branch === baseBranch) {
     return undefined
   }
-  await gitOk(root, ["reset", "--keep", moved])
+  // Inverse 2-way merge + soft reset restores HEAD and moved paths while preserving unrelated staged changes.
+  await gitOk(root, ["read-tree", "-m", "-u", "HEAD", moved])
+  await gitOk(root, ["reset", "--soft", moved])
   return `the base checkout ${root} was at ${shortOid(moved)} on ${branchLabel(branch)} when it was moved, not at the ${shortOid(from)} of ${baseBranch} that was judged, so the move was undone; ${NOTHING_CHANGED}`
 }
 
@@ -126,10 +131,24 @@ async function forwardBase(root: string, target: ForwardTarget): Promise<BaseFor
   if (start !== undefined) {
     return { kind: "refused", reason: start }
   }
+  if (from === to) {
+    return { kind: "forwarded", to }
+  }
   const result = await git(root, ["merge", "--ff-only", "--no-stat", to])
   if (result.code !== 0) {
     const reason = await refusedReason(root, target, result)
     return { kind: "refused", reason: `${reason}; ${NOTHING_CHANGED}` }
+  }
+  if (!FAST_FORWARD_RANGE.test(result.stdout)) {
+    const concurrent = await startRefusal(root, target)
+    if (concurrent !== undefined) {
+      return { kind: "refused", reason: concurrent }
+    }
+    const headNow = await revParse(root, "HEAD")
+    return {
+      kind: "refused",
+      reason: `${baseBranch} was already at ${shortOid(headNow)} instead of moving from ${shortOid(from)}; ${NOTHING_CHANGED}`,
+    }
   }
   const stale = await staleMoveReason(root, from, baseBranch)
   if (stale !== undefined) {

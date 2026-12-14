@@ -3,9 +3,11 @@ import { realpath } from "node:fs/promises"
 import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import {
   MAX_TOOLCHAIN_AMENDMENTS,
+  PlanAmendmentBoundaryError,
   refundToolchainAmendment,
 } from "../src/planAmendmentEscalation.ts"
 import type { Plan } from "../src/types.ts"
+import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -61,4 +63,10 @@ test("a toolchain-only amendment past its refund budget leaves the task's one es
     })
     expect(exhausted).toEqual([])
   })
+})
+
+test("PlanAmendmentBoundaryError is an UnrestoredCheckoutError", () => {
+  const err = new PlanAmendmentBoundaryError("boundary broken")
+  expect(err).toBeInstanceOf(UnrestoredCheckoutError)
+  expect(err).toBeInstanceOf(PlanAmendmentBoundaryError)
 })

@@ -8,7 +8,7 @@ import {
   writeAutoResumeMarker,
 } from "./backgroundRun.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
-import { acquireSelfRepairLock, LockHeldError } from "./checkpointLock.ts"
+import { acquireSelfRepairLock, LockHeldError, liveRunOrAdmission } from "./checkpointLock.ts"
 import { requestStop, stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { taskCompletionCounts } from "./dashboardRun.ts"
@@ -153,8 +153,8 @@ async function repairEnd(
   const { lifetime, priorAttempts, stopCause, rejected, auto } = end
   if (exhausted !== undefined) {
     // The stop marker is what keeps a later load from adopting the run and repairing it again; one
-    // a person already wrote does that and stays theirs.
-    if (!(await stopRequested(root, slug))) {
+    // a person already wrote stays theirs, and none is written once a live run or admission holds.
+    if (!((await liveRunOrAdmission(root, slug)) || (await stopRequested(root, slug)))) {
       await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
         log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
       )
@@ -287,6 +287,10 @@ async function repairUnderLock(
       return resumed
     }
     waitTracker.settle(stopCause())
+    if (await liveRunOrAdmission(root, slug)) {
+      log(`makina leaves the repair of ${slug} to the run that holds it`)
+      return { kind: "yielded" }
+    }
     return await repairEnd(deps, resumed?.exhausted, {
       lifetime,
       priorAttempts,
@@ -307,7 +311,11 @@ async function resumeRepairedRun(
 ): Promise<SelfRepairAdmission> {
   try {
     const dependencies = await runDependencies(deps, deps.plan.relPath)
-    const admission = await admitBackgroundRun({ ...supervision, dependencies })
+    const admission = await admitBackgroundRun({
+      ...supervision,
+      dependencies,
+      allowSelfRepair: true,
+    })
     switch (admission.kind) {
       case "started":
         return { outcome: admission.outcome }

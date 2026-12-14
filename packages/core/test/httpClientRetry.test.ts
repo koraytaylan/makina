@@ -231,6 +231,27 @@ test.each([TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE])(
   },
 )
 
+test("a POST on 403 with Retry-After is retried as rate-limited", async () => {
+  let count = 0
+  await withService(
+    () => {
+      count += 1
+      if (count === 1) {
+        return new Response(JSON.stringify({ message: "secondary rate limit" }), {
+          status: FORBIDDEN,
+          headers: { "content-type": "application/json", "retry-after": "0" },
+        })
+      }
+      return jsonReply({ ok: true })
+    },
+    async (service) => {
+      const reply = await serviceRequest(request(service.url("/x"), "POST"), FAST_LIMITS)
+      expect(reply.body).toEqual({ ok: true })
+      expect(service.requests).toHaveLength(2)
+    },
+  )
+})
+
 test("a POST whose connection was refused is retried and reaches the service once it listens", async () => {
   const port = await withService(
     () => jsonReply({}),

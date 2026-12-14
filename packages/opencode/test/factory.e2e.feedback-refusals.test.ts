@@ -117,14 +117,18 @@ test(
       expect(await h.runWithToken()).toContain("produced no accepted answer")
       expect(h.roles.reviewers).toHaveLength(0)
       expect(await roundLeftovers(h)).toEqual(unanswered(before, "changed nothing"))
-      // A person resumes: the run is delivered again as it was, and the same feedback is found.
-      expect(await h.runWithToken(), h.logs.join("\n")).toStartWith("delivered: ")
-      const saved = await h.saved()
-      expect(saved?.phase).toBe("review")
-      expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 1 })
-      expect(saved?.delivery?.feedbackCursor).toBe(before.cursor)
-      await h.runWithToken()
+      // A person resumes: it enters the feedback round directly rather than re-delivering, and finds the same feedback.
+      const resumed = await h.runWithToken()
+      expect(resumed, h.logs.join("\n")).toStartWith("stopped safely in feedback round 2 of 5")
       expect(h.roles.architects.at(-1)).toContain("Rename it")
+      const saved = await h.saved()
+      expect(saved?.phase).toBe("stopped")
+      expect(saved?.delivery).toMatchObject({
+        head: before.head,
+        rounds: 2,
+        feedbackStopped: true,
+      })
+      expect(saved?.delivery?.feedbackCursor).toBe(before.cursor)
     } finally {
       await h.github.stop()
     }

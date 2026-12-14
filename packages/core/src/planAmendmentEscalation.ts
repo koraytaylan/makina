@@ -10,6 +10,7 @@ import { shortOid } from "./git.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
 import { isSessionLostError } from "./sessionFailure.ts"
 import type { Plan } from "./types.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /** Toolchain-only amendments a task may have refunded before one counts as its escalation. */
 const MAX_TOOLCHAIN_AMENDMENTS = 3
@@ -82,7 +83,7 @@ interface AmendmentScope {
  * A host boundary violation by the amendment architect that the host could not
  * undo; it always keeps the escalation spent.
  */
-class PlanAmendmentBoundaryError extends Error {
+class PlanAmendmentBoundaryError extends UnrestoredCheckoutError {
   constructor(message: string) {
     super(message)
     this.name = "PlanAmendmentBoundaryError"
@@ -90,13 +91,9 @@ class PlanAmendmentBoundaryError extends Error {
 }
 
 /**
- * Refund the escalation when the amendment was never judged: the
- * architect's session was lost after its in-call replacements were used up, or
- * a run stop interrupted it. The pre-escalation checkout is restored first, so
- * no partial amendment survives into the restarted round or a resumed run; the
- * refund is persisted only when that restore is verified. A boundary violation
- * or any other failure keeps the escalation spent, so the campaign's limit
- * still holds and a misbehaving architect cannot loop.
+ * Restore the pre-escalation integration checkout whenever a plan amendment fails outside a
+ * boundary violation, throwing {@link UnrestoredCheckoutError} if restoration fails so the landing
+ * chain halts, and refund the escalation when its result was never judged (interrupted or lost).
  */
 async function refundInterruptedEscalation(
   scope: AmendmentScope,
@@ -107,21 +104,28 @@ async function refundInterruptedEscalation(
   if (error instanceof PlanAmendmentBoundaryError) {
     return
   }
+  const restored = await restoreCheckout(integrationWorktree, before, { allowDetached: false })
+  if (!restored) {
+    const message = `integration checkout ${integrationWorktree} could not be restored to ${shortOid(before.head)} after failed plan amendment (${errorMessage(error)})`
+    deps.log(message)
+    throw new UnrestoredCheckoutError(message, { cause: error })
+  }
+  checkpoint.planCorrection = undefined
   const interrupted =
     isSessionLostError(error) ||
     error instanceof IntegrationReviewStoppedError ||
     (await runStopRequested(deps))
-  if (!interrupted) {
-    return
+  if (interrupted) {
+    refund()
+    deps.log(
+      `amendment escalation interrupted before the architect's result was judged (${errorMessage(error)}); the escalation is refunded and the checkout restored to ${shortOid(before.head)}`,
+    )
+  } else {
+    deps.log(
+      `plan amendment failed (${errorMessage(error)}); the integration checkout was restored to ${shortOid(before.head)}`,
+    )
   }
-  if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) {
-    return
-  }
-  refund()
   await saveCheckpoint(deps.root, checkpoint)
-  deps.log(
-    `amendment escalation interrupted before the architect's result was judged (${errorMessage(error)}); the escalation is refunded and the checkout restored to ${shortOid(before.head)}`,
-  )
 }
 /**
  * An amendment architect's result: `plan` is the committed amended contract,

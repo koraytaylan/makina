@@ -6,7 +6,7 @@
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { itemKeyName, itemName } from "./intakeText.ts"
-import type { IntakeStep } from "./intakeTypes.ts"
+import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import { didSomething, doingNow, say, type WatchSession } from "./watchSession.ts"
@@ -173,6 +173,12 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
     return NEXT_PASS
   }
   doingNow(watch, `taking work from ${source.name}`)
+  let scope: Pick<IntakeInputs, "only" | "skipInProgress">
+  if (watch.item === undefined) {
+    scope = { skipInProgress: true }
+  } else {
+    scope = { only: watch.item }
+  }
   try {
     const step = await ports.intake({
       root,
@@ -183,7 +189,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
       log,
       notice: (text) => say(watch, text),
       signal: control.signal,
-      ...(watch.item !== undefined && { only: watch.item }),
+      ...scope,
     })
     return intakeOutcome(watch, source, step)
   } catch (error) {

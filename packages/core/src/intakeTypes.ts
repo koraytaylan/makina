@@ -18,6 +18,8 @@ interface IntakeInputs {
   readonly signal: AbortSignal
   /** The key of the one item to work on: no other item is taken, continued or closed. */
   readonly only?: string
+  /** Skip over already-approved items that wait on human/external completion to pick the next item (for continuous watch). */
+  readonly skipInProgress?: boolean
 }
 
 /**

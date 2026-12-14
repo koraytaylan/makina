@@ -19,7 +19,7 @@ import { ignoreRejection, noop } from "./noop.ts"
 import { landedTaskUpdates } from "./planFrontmatter.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { resolveTaskConflict } from "./taskConflict.ts"
+import { resolveTaskConflict, verifyCleanConflictReplay } from "./taskConflict.ts"
 import { type TaskLandingRun, taskStage } from "./taskRunState.ts"
 import { reportTaskStage } from "./taskStages.ts"
 
@@ -177,6 +177,7 @@ async function attemptTaskLanding(
     return { kind: "landed", oid }
   }
   deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
+  const headBefore = await revParse(worktree, "HEAD")
   const replay = await mergeBranch(
     worktree,
     checkpoint.planBranch,
@@ -192,6 +193,9 @@ async function attemptTaskLanding(
     // own cause, abandoning any merge state it left so the checkout stays clean.
     await git(worktree, ["merge", "--abort"]).catch(noop)
     throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
+  }
+  if ((await revParse(worktree, "HEAD")) !== headBefore) {
+    await verifyCleanConflictReplay(deps, options)
   }
   return { kind: "retry" }
 }

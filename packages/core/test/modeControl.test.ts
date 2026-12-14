@@ -132,23 +132,22 @@ test("a stop for a watch that is not running is refused and leaves no marker", a
   expect(await readdir(dirname(watchRecordPath(root)))).toEqual(["on.json"])
 })
 
-test("each auto mode is stopped on its own, and the watch is listed before them", async () => {
-  const first = await startAutoModeControl(root, never(), POLLING)
-  const second = await startAutoModeControl(root, never(), POLLING)
+test("auto mode is exclusive in a repository, and the watch is listed before it", async () => {
+  const auto = await startAutoModeControl(root, never(), POLLING)
+  await expect(startAutoModeControl(root, never(), POLLING)).rejects.toThrow(
+    "refused: auto mode is already running for this repository",
+  )
   const watch = await startWatchControl(root, never(), POLLING)
   const modes = await liveModes(root)
-  expect(modes.map((mode) => mode.kind)).toEqual(["watch", "auto", "auto"])
+  expect(modes.map((mode) => mode.kind)).toEqual(["watch", "auto"])
   const [, target] = modes
   await requestModeStop(root, target as (typeof modes)[number])
-  await pollUntil(() => first.signal.aborted || second.signal.aborted, ABORT_WAIT)
-  const reasons = [first, second]
-    .filter((mode) => mode.signal.aborted)
-    .map((mode) => (mode.signal.reason as Error).message)
-  expect(reasons).toEqual([AUTO_MODE_STOP_REASON])
+  await pollUntil(() => auto.signal.aborted, ABORT_WAIT)
+  expect((auto.signal.reason as Error).message).toBe(AUTO_MODE_STOP_REASON)
   expect(watch.signal.aborted).toBe(false)
   await requestModeStop(root, modes[0] as (typeof modes)[number])
   await pollUntil(() => watch.signal.aborted, ABORT_WAIT)
-  await Promise.all([first.dispose(), second.dispose(), watch.dispose()])
+  await Promise.all([auto.dispose(), watch.dispose()])
   expect(await liveModes(root)).toEqual([])
 })
 

@@ -237,6 +237,22 @@ type LockWaitResult = { kind: ResumeOutcome } | DeferredResume
  * this process is awaited within that budget. Lock retries never spend the
  * host-reload attempt budget.
  */
+async function announceLockWait(input: ResumeInput, loaded: LoadedResume): Promise<void> {
+  const { root, slug } = input
+  const checkpoint = loaded.checkpoint ?? (await loadCheckpoint(root, slug).catch(() => undefined))
+  const sessionId = checkpoint?.invokingSessionID
+  if (sessionId !== undefined) {
+    ignoreRejection(
+      roleMilestone(
+        input.api,
+        sessionId,
+        `Auto-resume of ${slug} is waiting for the run lock to release.`,
+        { stage: "wait" },
+      ),
+    )
+  }
+}
+
 async function startWhenLockReleases(
   input: ResumeInput,
   loaded: LoadedResume,
@@ -245,16 +261,8 @@ async function startWhenLockReleases(
   const { root, slug } = input
   const { signal } = input.lifetime
   if (attempt > 0) {
-    if (attempt === 1 && loaded.checkpoint) {
-      // Said once, when the first wait starts, so the conversation sees the resume is waiting, not stalled.
-      ignoreRejection(
-        roleMilestone(
-          input.api,
-          loaded.checkpoint.invokingSessionID,
-          `Auto-resume of ${slug} is waiting for the run lock to release.`,
-          { stage: "wait" },
-        ),
-      )
+    if (attempt === 1) {
+      await announceLockWait(input, loaded)
     }
     await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
   }

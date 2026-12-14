@@ -236,14 +236,15 @@ test("a start beside a run of one tracker item is refused, naming that run: noth
   })
 })
 
-test("a start the watch refuses is a failed call that says whether the source was saved", async () => {
+test("a start the watch refuses rolls back any changed source and says settings were not saved", async () => {
   await withFakeJira(jiraOptions("datacenter"), async (jira) => {
-    await writeSettings(root, ...jiraTable(jira))
+    const before = await writeSettings(root, ...jiraTable(jira))
     const refusal = "Makina watch refused: auto mode is running for this repository"
     const { call } = watchTool(root, { content: refusal, failed: true })
     const result = await call({ action: "start", source: JIRA_SOURCE })
-    expect(result.value).toEqual({ ok: false, error: refusal, settings: "saved" })
+    expect(result.value).toEqual({ ok: false, error: refusal, settings: "not saved" })
     expect(result.failed).toBe(true)
+    expect(await savedSettings(root)).toBe(before)
   })
 })
 

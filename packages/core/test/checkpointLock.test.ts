@@ -237,3 +237,21 @@ test("the refusal of a run lock its live owner holds carries the owner", async (
     await release()
   }
 })
+
+test("a manual admission refuses a live automatic repair unless allowSelfRepair is set", async () => {
+  root = await scratch()
+  const repairRelease = await acquireSelfRepairLock(root, SLUG)
+  try {
+    const refusal = await rejectionOf(
+      acquireAdmissionLock(root, SLUG),
+      "refusal while automatic repair holds",
+    )
+    expect(refusal).toBeInstanceOf(LockHeldError)
+    expect((refusal as LockHeldError).owner).toBe(process.pid)
+
+    const allowed = await acquireAdmissionLock(root, SLUG, { allowSelfRepair: true })
+    await allowed()
+  } finally {
+    await repairRelease()
+  }
+})

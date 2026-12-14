@@ -1,6 +1,7 @@
 /** Prepares a task's owned checkout, the task's scripted setup: ownership checks, worktree attachment, a reviewable baseline and the task claim. */
 import { saveCheckpoint, taskBranchName, taskState, taskWorktreePath } from "./checkpoint.ts"
 import { errorMessage, isRefusal, refusalOf, refusalReason } from "./errorMessage.ts"
+import { REVIEWER_SESSION_ID_KEY } from "./externalKeys.ts"
 import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
@@ -172,6 +173,21 @@ async function restartTask(context: TaskRunContext, reason: string): Promise<voi
     architectTakenOver: false,
     rejectedWork: undefined,
     failureReason: undefined,
+    reviewLedger: undefined,
+    reviewRound: undefined,
+    reviewRejectedHead: undefined,
+    reviewRejectedWhole: undefined,
+    reviewRecoveries: 0,
+    reviewDispute: undefined,
+    disputedWork: undefined,
+    [REVIEWER_SESSION_ID_KEY]: undefined,
+    failedWork: undefined,
+    architectCorrections: 0,
+    consultations: 0,
+    minorCorrections: 0,
+    amendmentAttempts: 0,
+    toolchainAmendments: 0,
+    update: undefined,
   })
   await saveCheckpoint(root, checkpoint)
   log(

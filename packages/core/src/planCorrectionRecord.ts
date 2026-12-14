@@ -32,6 +32,9 @@ const PLAN_GATE_CORRECTION_SUBJECT = "fix: correct the plan tree for its failing
 /** How the subject of the commit of a gate's approved fix starts; the names of its gates follow. */
 const GATE_FIX_SUBJECT_LEAD = "chore: apply the approved fix of gate "
 
+/** How the subject of a task's plan-amendment commit starts; the task id follows. */
+const PLAN_AMENDMENT_SUBJECT_LEAD = "docs(plan): record architect-authorized amendment for task "
+
 /**
  * Save `record` before the work it names starts: a plan gate correction's architect, or a gate's
  * approved fix. Work inside a feedback round adds no record: the round's own already returns the
@@ -90,6 +93,9 @@ async function onlyItsCommit(
   if (record.fix) {
     return subject.startsWith(GATE_FIX_SUBJECT_LEAD)
   }
+  if (record.amendment) {
+    return subject.startsWith(PLAN_AMENDMENT_SUBJECT_LEAD)
+  }
   return subject === PLAN_GATE_CORRECTION_SUBJECT
 }
 
@@ -107,6 +113,9 @@ function unacceptedWork(checkpoint: Checkpoint, record: PlanCorrectionRecord): s
   if (record.fix) {
     return `the host ran a gate's approved fix on ${checkpoint.slug} at ${at} and its run ended before what the fix changed was committed or removed`
   }
+  if (record.amendment) {
+    return `a plan amendment of ${checkpoint.slug} started at ${at} and its run ended before the amendment settled`
+  }
   return `a plan gate correction of ${checkpoint.slug} started at ${at} and its run ended before the acceptance of that correction was recorded`
 }
 
@@ -114,6 +123,9 @@ function unacceptedWork(checkpoint: Checkpoint, record: PlanCorrectionRecord): s
 function itsCommit(record: PlanCorrectionRecord): string {
   if (record.fix) {
     return "the one commit the host made on it of what the fix changed"
+  }
+  if (record.amendment) {
+    return "the one commit the host made on it for the plan amendment"
   }
   return "the one commit the host made on it for the correction's review"
 }
@@ -155,6 +167,8 @@ function uncommittableRefusal(
   let held = `a plan gate correction of ${checkpoint.slug} that started at ${at} and whose acceptance was not recorded`
   if (record.fix) {
     held = `what a gate's approved fix changed on ${checkpoint.slug} at ${at}, which the host neither committed nor removed`
+  } else if (record.amendment) {
+    held = `a plan amendment of ${checkpoint.slug} that started at ${at} and did not settle`
   }
   return `refused: ${path} may hold ${held}, so nothing in it is committed. Return it to ${kept} (in ${path}: git reset --hard ${kept}, then git clean -fd), then run the plan again`
 }
@@ -164,6 +178,9 @@ function heldCheckout(record: PlanCorrectionRecord): string {
   if (record.fix) {
     return "the plan checkout holds what a gate's approved fix changed, which the host neither committed nor could remove, so nothing more is committed in it"
   }
+  if (record.amendment) {
+    return "the plan checkout holds an unsettled plan amendment that the host could not remove, so nothing more is committed in it"
+  }
   return "the plan checkout holds a plan gate correction whose acceptance was never recorded and that the host could not remove, so nothing more is committed in it"
 }
 
@@ -172,6 +189,9 @@ function returnedNote(branch: string, record: PlanCorrectionRecord): string {
   const back = `${branch} is back at ${shortOid(record.kept)}`
   if (record.fix) {
     return `${back}, the commit the host ran a gate's approved fix on: its run ended before what the fix changed was committed or removed, so nothing of it is kept`
+  }
+  if (record.amendment) {
+    return `${back}, the commit a plan amendment started from: its run ended before the amendment settled, so nothing of it is kept`
   }
   return `${back}, the commit a plan gate correction started from: its run ended before the acceptance of that correction was recorded, so nothing of it is kept`
 }
@@ -275,6 +295,7 @@ export {
   clearReturnedCorrection,
   GATE_FIX_SUBJECT_LEAD,
   heldCheckout,
+  PLAN_AMENDMENT_SUBJECT_LEAD,
   PLAN_GATE_CORRECTION_SUBJECT,
   recordPlanCorrection,
   settlePlanCorrection,

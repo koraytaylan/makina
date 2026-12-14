@@ -8,7 +8,12 @@ import { compareCodeUnits } from "./compare.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
-import { closeSeen, leftForPerson } from "./deliverySettlement.ts"
+import {
+  closeSeen,
+  feedbackLeft,
+  feedbackLeftForPerson,
+  leftForPerson,
+} from "./deliverySettlement.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -90,10 +95,13 @@ async function offeredPlans(
  */
 function leftReason(plan: DashboardPlan): string | undefined {
   const delivery = plan.checkpoint?.delivery
-  if (!closeSeen(delivery)) {
-    return undefined
+  if (closeSeen(delivery)) {
+    return leftForPerson(plan.slug, delivery)
   }
-  return leftForPerson(plan.slug, delivery)
+  if (feedbackLeft(delivery)) {
+    return feedbackLeftForPerson(plan.slug, delivery)
+  }
+  return undefined
 }
 
 /**

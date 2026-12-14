@@ -2,6 +2,7 @@ import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { applyFactoryConfig } from "./config.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import {
@@ -60,14 +61,44 @@ function reapRunLeftovers(deps: FactoryDeps): Promise<ReapResult> {
  * @throws {LockHeldError} When the plan's run lock is live or contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
+async function executeStartedFactory(
+  deps: FactoryDeps,
+  runDeps: FactoryDeps,
+  monitor: StopMonitor,
+  release: () => Promise<void>,
+): Promise<string> {
+  const run = await settled(
+    (async () => {
+      // Loaded once under the lock: nothing before initializeCheckpoint writes it.
+      const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+      if ((await freshRunWithoutBranch(deps, saved)) && !(await migrateLocalSettings(deps.root))) {
+        deps.log(
+          "local settings migration deferred until after landing: the base checkout has uncommitted changes",
+        )
+      }
+      return runLockedFactory(runDeps, saved)
+    })(),
+  )
+  // Nothing the run started may outlive it: kill whatever still runs in its state directory before the lock
+  // is released, so a leftover shell or dev server never keeps a settled run's checkouts busy.
+  await reapRunLeftovers(deps)
+  const suffix = await outcomeNotes(deps, monitor, release)
+  if (!("error" in run)) {
+    return `${run.value}${suffix}`
+  }
+  if (suffix === "") {
+    throw run.error
+  }
+  throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
+}
+
 async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
+  applyFactoryConfig(deps.config)
   const release = await acquireLock(deps.root, deps.plan.slug, { clearsLeftoverStop: true })
   await reapRunLeftovers(deps)
-  // The admission lock (or acquireLock, for a start without one) already cleared any leftover
-  // stop marker, so a marker written from here on targets this run and must survive.
   const sessions = new Set<string>()
   const monitor = startStopMonitor({
     root: deps.root,
@@ -87,40 +118,10 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
   } catch (error) {
     journalFailure("run setup", error, { plan: deps.plan.slug })
-    // Nothing owns the lock until the outcome exists; release it here so a
-    // setup failure cannot leave a live-looking lock for this server's pid.
     await abandonAdmission(deps, monitor, release)
     throw error
   }
-  const outcome = (async () => {
-    const run = await settled(
-      (async () => {
-        // Loaded once under the lock: nothing before initializeCheckpoint writes it.
-        const saved = await loadCheckpoint(deps.root, deps.plan.slug)
-        if (
-          (await freshRunWithoutBranch(deps, saved)) &&
-          !(await migrateLocalSettings(deps.root))
-        ) {
-          deps.log(
-            "local settings migration deferred until after landing: the base checkout has uncommitted changes",
-          )
-        }
-        return runLockedFactory(runDeps, saved)
-      })(),
-    )
-    // Nothing the run started may outlive it: kill whatever still runs in its state directory before the lock
-    // is released, so a leftover shell or dev server never keeps a settled run's checkouts busy.
-    await reapRunLeftovers(deps)
-    const suffix = await outcomeNotes(deps, monitor, release)
-    if (!("error" in run)) {
-      return `${run.value}${suffix}`
-    }
-    if (suffix === "") {
-      throw run.error
-    }
-    throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
-  })()
-  return { kind: "started", outcome }
+  return { kind: "started", outcome: executeStartedFactory(deps, runDeps, monitor, release) }
 }
 
 /**

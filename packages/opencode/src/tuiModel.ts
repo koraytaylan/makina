@@ -69,7 +69,7 @@ async function showRoleModels(
   root: string,
   focus: ModelRole | undefined,
 ): Promise<void> {
-  const config = await loadFactoryConfig(root)
+  const config = await loadFactoryConfig(root, { apply: false })
   const choice = await context.ui.dialog.select({
     title: "Makina models",
     current: focus,
@@ -144,7 +144,7 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
 /** Pick one role's model and variant, writing only that role; cancelling writes nothing. */
 async function editRoleModel(context: TuiContext, root: string, role: ModelRole): Promise<void> {
   const location = invokingLocation(context)
-  const config = await loadFactoryConfig(root)
+  const config = await loadFactoryConfig(root, { apply: false })
   await context.data.location.model.sync(location)
   const catalog = context.data.location.model.list(location)
   if (!catalog) {

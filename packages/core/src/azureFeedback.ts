@@ -100,7 +100,7 @@ function threadPlace(
 
 /** Whether `flag` marks its record deleted; a flag that is present must be true or false. */
 function isDeleted(flag: unknown, subject: string, record: string): boolean {
-  if (flag !== undefined && typeof flag !== "boolean") {
+  if (flag !== undefined && flag !== null && typeof flag !== "boolean") {
     throw replyFailure(subject, `with ${record} whose deleted flag is not true or false`)
   }
   return flag === true
@@ -124,9 +124,11 @@ function parseComment(
     throw replyFailure(subject, `with a comment of the thread ${thread.id} without its id`)
   }
   const name = commentName(thread.id, id)
-  if (
-    !(isPlainRecord(author) && typeof author.uniqueName === "string" && author.uniqueName !== "")
-  ) {
+  if (!isPlainRecord(author)) {
+    throw replyFailure(subject, `with the comment ${name} without its author's unique name`)
+  }
+  const { uniqueName } = author
+  if (uniqueName !== undefined && uniqueName !== null && typeof uniqueName !== "string") {
     throw replyFailure(subject, `with the comment ${name} without its author's unique name`)
   }
   let at: string | undefined
@@ -146,7 +148,7 @@ function parseComment(
     id: name,
     threadId: thread.id,
     commentId: id,
-    author: author.uniqueName,
+    author: uniqueName ?? "",
     at,
     body: content,
     unresolved: thread.unresolved,
@@ -164,7 +166,7 @@ function parseThreads(entries: readonly unknown[], subject: string): AzureNote[]
       throw replyFailure(subject, "with a thread without its id")
     }
     const { status } = entry
-    if (status !== undefined && typeof status !== "string") {
+    if (status !== undefined && status !== null && typeof status !== "string") {
       throw replyFailure(subject, `with the thread ${entry.id} whose status is not text`)
     }
     if (isDeleted(entry.isDeleted, subject, `the thread ${entry.id}`)) {

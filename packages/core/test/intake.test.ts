@@ -175,3 +175,21 @@ test("a Jira ticket is taken, commented and moved by its started transition", as
     })
   })
 })
+
+test("skipInProgress skips over a waiting approved item to take the next item, falling back when none remains", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const first = admittedIssue(github, "First")
+    const second = admittedIssue(github, "Second")
+    const harness = await intakeHarness(github, {
+      script: [
+        { kind: "ready", slug: "first-plan" },
+        { kind: "ready", slug: "second-plan" },
+      ],
+    })
+    expect((await intakeStep({ ...harness.inputs, skipInProgress: true })).kind).toBe("planned")
+    const next = await intakeStep({ ...harness.inputs, skipInProgress: true })
+    expect(next).toMatchObject({ kind: "planned", item: { key: String(second) } })
+    const fallback = await intakeStep({ ...harness.inputs, skipInProgress: true })
+    expect(fallback).toMatchObject({ kind: "in-progress", item: { key: String(first) } })
+  })
+})

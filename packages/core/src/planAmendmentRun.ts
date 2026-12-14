@@ -25,6 +25,7 @@ import {
   correctableRejection,
   judgeStagedAmendment,
 } from "./planAmendmentJudge.ts"
+import { clearReturnedCorrection, recordPlanCorrection } from "./planCorrectionRecord.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
 import { amendmentCorrectionPacket } from "./promptsAmendment.ts"
 import { promptAndExtract } from "./promptTurn.ts"
@@ -36,8 +37,14 @@ async function amendWithRefund(
   request: AmendmentRequest,
   refund: () => void,
 ): Promise<PlanAmendmentResult> {
+  const { deps, checkpoint, before } = scope
+  await recordPlanCorrection(deps.root, checkpoint, { kept: before.head, amendment: true })
   try {
-    return await amendApprovedPlan(scope, request)
+    const result = await amendApprovedPlan(scope, request)
+    if (result.plan === undefined) {
+      await clearReturnedCorrection(deps.root, checkpoint, before)
+    }
+    return result
   } catch (error) {
     await refundInterruptedEscalation(scope, error, refund)
     throw error
@@ -128,6 +135,7 @@ async function settlePlanAmendment(
     commitMessage,
   )
   checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
+  checkpoint.planCorrection = undefined
   await saveCheckpoint(deps.root, checkpoint)
   return { plan: amended.plan, report }
 }

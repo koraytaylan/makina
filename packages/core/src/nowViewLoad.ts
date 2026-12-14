@@ -205,7 +205,7 @@ async function loadNowViewInputs(
 ): Promise<NowViewInputs> {
   const failures: string[] = []
   const config = await guarded<FactoryConfig | undefined>(failures, "the settings", undefined, () =>
-    loadFactoryConfig(root),
+    loadFactoryConfig(root, { apply: false }),
   )
   const plans =
     sources.plans ?? (await guarded(failures, "the plans", [], () => loadDashboardPlans(root)))

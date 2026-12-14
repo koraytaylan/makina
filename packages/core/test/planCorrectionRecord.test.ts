@@ -9,6 +9,7 @@ import { branchHead, isAncestor, revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import {
   GATE_FIX_SUBJECT_LEAD,
+  PLAN_AMENDMENT_SUBJECT_LEAD,
   PLAN_GATE_CORRECTION_SUBJECT,
   settlePlanCorrection,
 } from "../src/planCorrectionRecord.ts"
@@ -222,7 +223,9 @@ const OBJECT_ID = "a".repeat(SHA1_HEX_LENGTH)
 test.each([
   ["a full object id", { kept: OBJECT_ID }, true],
   ["a full object id of a gate fix", { kept: OBJECT_ID, fix: true }, true],
+  ["a full object id of an amendment", { kept: OBJECT_ID, amendment: true }, true],
   ["a fix that is not one", { kept: OBJECT_ID, fix: false }, false],
+  ["an amendment that is also a fix", { kept: OBJECT_ID, fix: true, amendment: true }, false],
   ["a branch name", { kept: "main" }, false],
   ["no head", {}, false],
   ["an unknown key", { kept: OBJECT_ID, commit: OBJECT_ID }, false],
@@ -236,3 +239,18 @@ test.each([
     expect(validCheckpoint({ ...structuredClone(checkpoint), planCorrection }, SLUG)).toBe(valid)
   },
 )
+
+test("a recorded amendment commit and uncommitted work are discarded and told as an amendment", async () => {
+  const h = await fixture()
+  h.checkpoint.planCorrection = { kept: h.oldHead, amendment: true }
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.path, CORRECTED_FILE), "amended\n")
+  await commitAll(h.path, `${PLAN_AMENDMENT_SUBJECT_LEAD}0101`)
+  await writeFile(join(h.path, STRAY_FILE), "unfinished\n")
+  expect(await settlePlanCorrection(h.root, h.checkpoint)).toBe(
+    `${PLAN_BRANCH} is back at ${shortOid(h.oldHead)}, the commit a plan amendment started from: its run ended before the amendment settled, so nothing of it is kept`,
+  )
+  expect(await revParse(h.path, "HEAD")).toBe(h.oldHead)
+  expect(await gitOk(h.path, ["status", "--porcelain"])).toBe("")
+  expect((await loadCheckpoint(h.root, SLUG))?.planCorrection).toBeUndefined()
+})

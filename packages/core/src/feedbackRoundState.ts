@@ -101,6 +101,7 @@ async function returnPlanCheckout(checkpoint: ReviewCheckpoint, commit: string):
 /** Save the run back in review with no round under way: the next look finds the same feedback. */
 async function restReview(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise<void> {
   checkpoint.delivery.round = undefined
+  checkpoint.delivery.feedbackStopped = undefined
   checkpoint.phase = "review"
   checkpoint.stopReason = undefined
   await saveCheckpoint(deps.root, checkpoint)
@@ -149,4 +150,4 @@ async function discardStoppedRound(deps: FactoryDeps, checkpoint: ReviewCheckpoi
 }
 
 export type { RoundResume }
-export { ANSWER_SUBJECT_LEAD, discardStoppedRound, resumeInterruptedRound }
+export { ANSWER_SUBJECT_LEAD, discardStoppedRound, restReview, resumeInterruptedRound }

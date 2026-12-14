@@ -123,6 +123,7 @@ function validatedInput(raw: unknown): WatchToolInput | string {
 
 /** The settings a call would run with: the file's, or the file's with its source replaced. */
 interface ProposedSettings {
+  readonly previousText: string
   readonly text: string
   readonly config: FactoryConfig
   /** Whether `text` differs from the file. */
@@ -144,14 +145,14 @@ function serviceTableRefusal(kind: ServiceKind): string {
 async function proposedSettings(root: string, source: unknown): Promise<ProposedSettings> {
   const { text } = await readFactoryConfig(root)
   if (source === undefined) {
-    return { text, config: parseFactoryConfig(text), changed: false }
+    return { previousText: text, text, config: parseFactoryConfig(text), changed: false }
   }
   const missing = missingServiceTable(text, source)
   if (missing !== undefined) {
     throw new Error(serviceTableRefusal(missing))
   }
   const edited = editedSource(text, source)
-  return { ...edited, changed: edited.text !== text }
+  return { previousText: text, ...edited, changed: edited.text !== text }
 }
 
 /** The items a source selects now: how many, and the keys of the first of them. */
@@ -260,7 +261,23 @@ async function startOrCheck(
   }
   const started = await dependencies.direct.watch({ sessionId, root, argument: "" })
   if (started.failed) {
-    return { ...toolResult({ ok: false, error: started.content, settings }), failed: true }
+    let savedSettings = proposal.changed
+    if (proposal.changed) {
+      try {
+        await writeFactoryConfigText(root, proposal.previousText)
+        savedSettings = false
+      } catch (error) {
+        dependencies.log(`failed to roll back ${factoryConfigPath(root)}: ${errorMessage(error)}`)
+      }
+    }
+    return {
+      ...toolResult({
+        ok: false,
+        error: started.content,
+        settings: settingsState(proposal, savedSettings),
+      }),
+      failed: true,
+    }
   }
   const result = toolResult({
     ok: true,

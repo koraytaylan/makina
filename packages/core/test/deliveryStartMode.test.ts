@@ -7,7 +7,10 @@ import { expect, test } from "bun:test"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
+import { deliveryRecordIssue } from "../src/deliveryRecord.ts"
+import { feedbackLeftForPerson } from "../src/deliverySettlement.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
+import { isFeedbackRun } from "../src/feedbackAdmission.ts"
 import {
   REPOSITORY,
   type ReviewFixture,
@@ -84,5 +87,25 @@ test("a mode's start that chose the plan before another start marked its record 
       true,
     ])
     expect(github.requests.filter((request) => request.method !== "GET")).toEqual([])
+  })
+})
+
+test("a stopped feedback run is skipped by modes, recognized by isFeedbackRun, and resumed manually", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    expect(isFeedbackRun(fixture.checkpoint)).toBe(true)
+    expect(deliveryRecordIssue(fixture.checkpoint.delivery)).toBeUndefined()
+    expect(deliveryRecordIssue({ ...fixture.checkpoint.delivery, feedbackStopped: false })).toBe(
+      "delivery.feedbackStopped is not true",
+    )
+    const asked = github.requests.length
+    expect(await unchangedStart(fixture, { byMode: true })).toEqual({
+      answered: feedbackLeftForPerson(fixture.slug, fixture.checkpoint.delivery),
+      unchanged: true,
+    })
+    expect(github.requests.length).toBe(asked)
+    expect(await unchangedStart(fixture)).toEqual({ answered: undefined, unchanged: true })
   })
 })

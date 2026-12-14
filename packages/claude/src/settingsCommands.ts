@@ -53,7 +53,7 @@ async function runConfig(args: string, context: CommandContext): Promise<string>
   const root = await checkoutRoot(context.projectDir)
   const trimmed = args.trim()
   if (trimmed === "") {
-    const config = await loadFactoryConfig(root)
+    const config = await loadFactoryConfig(root, { apply: false })
     return [
       `${BASE_BRANCH_CONFIG_KEY} = ${config.baseBranch}`,
       `${LAND_STRATEGY_CONFIG_KEY} = ${config.landStrategy}`,
@@ -162,7 +162,7 @@ const SETTINGS_MODEL_OPTIONS: readonly string[] = [
  * never offers a shortened value to save back.
  */
 async function settingsPaneReply(context: CommandContext): Promise<string> {
-  const config = await loadFactoryConfig(await checkoutRoot(context.projectDir))
+  const config = await loadFactoryConfig(await checkoutRoot(context.projectDir), { apply: false })
   const values: Record<(typeof CONFIG_EDIT_KEYS)[number], string> = {
     [BASE_BRANCH_CONFIG_KEY]: config.baseBranch,
     [LAND_STRATEGY_CONFIG_KEY]: config.landStrategy,

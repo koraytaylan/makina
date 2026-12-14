@@ -97,6 +97,7 @@ async function hostConfigurationStopped(
   // The answer was never pushed and never counted: the round is discarded, as a stop before its gates
   // does, so the run keeps no round and a merge of the request settles it like any merged request.
   await discardStoppedRound(deps, checkpoint)
+  checkpoint.delivery.feedbackStopped = true
   await saveStopped(answer, cause)
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: ` in ${roundName(count)}`,
@@ -299,6 +300,7 @@ async function recordAnswered(
   delivery.feedbackCursor = cursor
   delivery.round = undefined
   if (fault !== undefined) {
+    delivery.feedbackStopped = true
     await saveStopped(answer, fault)
     return stoppedReport(deps.toolCalling, deps.plan.slug, {
       situation: ` after pushing ${roundName(count)}`,
@@ -307,6 +309,7 @@ async function recordAnswered(
       planBranch: checkpoint.planBranch,
     })
   }
+  delivery.feedbackStopped = undefined
   checkpoint.phase = "review"
   checkpoint.stopReason = undefined
   await saveCheckpoint(deps.root, checkpoint)

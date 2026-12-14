@@ -79,6 +79,8 @@ export interface PlanCorrectionRecord {
   kept: string
   /** Set when the work is a gate's approved fix, which the host runs and commits itself. */
   fix?: true
+  /** Set when a plan-amendment escalation is under way in the integration checkout. */
+  amendment?: true
 }
 
 /**

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { parseFactoryConfig } from "../src/config.ts"
+import { applyFactoryConfig, parseFactoryConfig } from "../src/config.ts"
 import { runGate } from "../src/gateRun.ts"
 import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "../src/gateSlots.ts"
 import type { Gate } from "../src/types.ts"
@@ -59,7 +59,7 @@ test("the bound lets exactly as many gates run at once as it allows", async () =
 })
 
 test("the settings set the process-wide bound on gate executions", async () => {
-  parseFactoryConfig("gate_slots = 1\n")
+  applyFactoryConfig(parseFactoryConfig("gate_slots = 1\n"))
   const directory = await scratch()
   const file = join(directory, "log")
   await Promise.all([

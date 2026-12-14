@@ -234,3 +234,39 @@ test.each([
     }, 1)
   },
 )
+
+test("out-of-order reviews are sorted chronologically and a follow-up comment from a standing reviewer requests changes", async () => {
+  await withPull(async (github, number) => {
+    // Submitted newer approval AFTER older changes-requested, added out of chronological order
+    github.submitReview(number, {
+      author: OWNER,
+      state: "APPROVED",
+      body: "Actually looks good.",
+      at: "2026-02-02T00:00:00Z",
+    })
+    github.submitReview(number, {
+      author: OWNER,
+      state: "CHANGES_REQUESTED",
+      body: "Fix this.",
+      at: "2026-02-01T00:00:00Z",
+    })
+    // MEMBER requested changes before cursor, then follows up with a conversation comment after cursor
+    github.submitReview(number, {
+      author: MEMBER,
+      state: "CHANGES_REQUESTED",
+      body: "Needs tests.",
+      at: "2026-02-01T00:00:00Z",
+    })
+    github.addComment(number, {
+      author: MEMBER,
+      body: "Still missing unit test for edge case.",
+      at: "2026-02-03T00:00:00Z",
+    })
+    const afterCursor = "2026-02-02T12:00:00Z"
+    const feedback = await feedbackOf(github, number, afterCursor)
+    expect(feedback.changesRequested).toBe(true)
+    expect(feedback.notes.map((n) => [n.author, n.body])).toEqual([
+      ["ben", "Still missing unit test for edge case."],
+    ])
+  })
+})

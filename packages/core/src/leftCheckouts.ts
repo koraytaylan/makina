@@ -7,7 +7,7 @@
  * the same way before it starts, and starts nothing for a run that only a person can free of them.
  */
 import { loadCheckpoint } from "./checkpoint.ts"
-import { acquireLock, LockHeldError } from "./checkpointLock.ts"
+import { acquireLock, admissionIsLive, LockHeldError } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage, isRefusal, refusalReason, shownCause } from "./errorMessage.ts"
 import type { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
@@ -114,6 +114,9 @@ type RepairHold = { kind: "person"; reason: string } | { kind: "live-run"; cause
 async function repairHold(deps: SettleDeps, slug: string): Promise<RepairHold | undefined> {
   let held: string | undefined
   try {
+    if (await admissionIsLive(deps.root, slug)) {
+      return { kind: "live-run", cause: `a start of plan '${slug}' is already being admitted` }
+    }
     held = await settledUnderLock(deps, slug)
   } catch (error) {
     if (error instanceof LockHeldError && error.owner !== undefined) {

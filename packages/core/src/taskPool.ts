@@ -101,7 +101,9 @@ async function retryFailedTask(
     return "unknown-task"
   }
   if (pool.failed.includes(taskId)) {
-    const refused = await leftCheckoutRetryRefusal(deps, context.checkpoint, taskId)
+    const refused =
+      (await leftCheckoutRetryRefusal(deps, context.checkpoint, taskId)) ??
+      (await retryGrantRefusal(deps, context.checkpoint, task))
     if (refused !== undefined) {
       deps.log(`task ${taskId}: retry not queued: ${refused}`)
       return { refused }
@@ -279,17 +281,17 @@ function taskOutcomeLabel(outcome: TaskOutcome): string {
 }
 
 /**
- * Grant or refuse the retry of a failed task; a granted one is recorded once the task is claimed
- * (`claimTask`). A retry that gains a landed dependency restarts the task's retry history first.
+ * Refusal if a failed task's retry budget is exhausted, or undefined when the retry is granted.
+ * A retry that gains a landed dependency restarts the task's retry history first.
  */
-async function retryGranted(
+async function retryGrantRefusal(
   { root, log }: FactoryDeps,
   checkpoint: Checkpoint,
   task: Task,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const stored = checkpoint.tasks[task.id]
   if (stored === undefined) {
-    return true
+    return undefined
   }
   const gained = await restartRetriesOnLandedDependencies(root, task, checkpoint, stored)
   if (gained.length > 0) {
@@ -297,12 +299,7 @@ async function retryGranted(
       `task ${task.id}: retry history restarted; this retry runs on landed ${gained.join(", ")}, which no earlier failure judged`,
     )
   }
-  const refusal = retryRefusal(stored)
-  if (refusal !== undefined) {
-    log(`task ${task.id}: ${refusal}`)
-    return false
-  }
-  return true
+  return retryRefusal(stored)
 }
 
 async function executeQueuedTask(
@@ -320,9 +317,15 @@ async function executeQueuedTask(
   } else {
     ;({ status } = task)
   }
-  if (status === "failed" && !(await retryGranted(deps, checkpoint, current))) {
-    pool.failed.push(task.id)
-    return
+  if (status === "failed") {
+    const refusal = await retryGrantRefusal(deps, checkpoint, current)
+    if (refusal !== undefined) {
+      log(`task ${current.id}: ${refusal}`)
+      pool.statuses.set(task.id, "failed")
+      reportTaskStage(deps, task.id, "failed")
+      pool.failed.push(task.id)
+      return
+    }
   }
   const outcome = await runTask(
     { ...deps, plan },

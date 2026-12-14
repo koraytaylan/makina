@@ -118,13 +118,13 @@ async function stagedRefusal(root: string, remoteBase: string): Promise<string |
  */
 async function provenMove(root: string, local: string, target: FollowTarget): Promise<BaseFollow> {
   const { remoteBase, baseBranch } = target
+  const proven = Number(
+    (await gitOk(root, ["rev-list", "--count", local, "--not", remoteBase])).trim(),
+  )
   const staged = await stagedRefusal(root, remoteBase)
   if (staged !== undefined) {
     return { kind: "refused", reason: staged }
   }
-  const proven = Number(
-    (await gitOk(root, ["rev-list", "--count", local, "--not", remoteBase])).trim(),
-  )
   const result = await git(root, ["reset", "--keep", remoteBase])
   if (result.code !== 0) {
     const held = await heldPathsReason(root, { baseBranch, from: local, to: remoteBase })

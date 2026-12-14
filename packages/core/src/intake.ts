@@ -197,7 +197,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
     return await retakeInterrupted(context, planning)
   }
   const [waiting] = approved
-  if (waiting !== undefined) {
+  if (waiting !== undefined && !context.skipInProgress) {
     return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
   }
   const items = (await context.source.items(context.signal)).filter(
@@ -205,6 +205,9 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   )
   const next = nextItem(items, records, context.only !== undefined)
   if (next === undefined) {
+    if (waiting !== undefined) {
+      return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
+    }
     return { kind: "idle" }
   }
   return await takeItem(context, next.item, next.previous)

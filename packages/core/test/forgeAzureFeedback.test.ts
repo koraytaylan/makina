@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS } from "../src/azureFeedback.ts"
 import { azureForge } from "../src/forgeAzure.ts"
 import { FAKE_AZURE_LIMITS, type FakeAzureRepos, withFakeAzureRepos } from "./fakeAzureRepos.ts"
-import { rejectionOf } from "./httpServer.ts"
+import { jsonReply, rejectionOf } from "./httpServer.ts"
 
 const PROJECT = "My Project"
 const REPOSITORY = "name"
@@ -250,5 +250,42 @@ test("a cursor that is no ISO 8601 time is refused before any request", async ()
     )
     expect(String(refused)).toContain("is not an ISO 8601 time")
     expect(azure.requests).toEqual([])
+  })
+})
+
+test("threads with null status or isDeleted and bot comments without uniqueName are skipped cleanly while advancing cursor", async () => {
+  await withFeedback(async (azure, forge, id) => {
+    azure.intercept((request) => {
+      if (request.path.endsWith("/threads")) {
+        return jsonReply({
+          value: [
+            {
+              id: 10,
+              status: null,
+              isDeleted: null,
+              comments: [
+                {
+                  id: 1,
+                  commentType: "text",
+                  isDeleted: null,
+                  author: { displayName: "Azure Pipelines" },
+                  publishedDate: LATER,
+                  content: "Build succeeded",
+                },
+                {
+                  id: 2,
+                  commentType: "text",
+                  author: { uniqueName: "" },
+                  publishedDate: LATER,
+                  content: "Bot check",
+                },
+              ],
+            },
+          ],
+        })
+      }
+    })
+    const feedback = await forge.feedback(id, { after: BEFORE, own: [] })
+    expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: LATER })
   })
 })

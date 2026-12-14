@@ -278,10 +278,10 @@ function statusFailure(
   body: BoundedBody,
 ): AttemptFailure {
   const { status } = response
+  const waitMs = serviceWaitMs(response.headers, Date.now())
   const rateLimited =
     status === TOO_MANY_REQUESTS_STATUS ||
-    (status === FORBIDDEN_STATUS && primaryLimitSpent(response.headers))
-  const waitMs = serviceWaitMs(response.headers, Date.now())
+    (status === FORBIDDEN_STATUS && (primaryLimitSpent(response.headers) || waitMs !== undefined))
   let message = `${label.service} refused ${namedRequest(label)} with ${status}`
   const quoted = serviceMessage(body, quotedSecrets(request))
   if (quoted !== undefined) {

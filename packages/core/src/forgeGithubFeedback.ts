@@ -145,9 +145,10 @@ async function mayWrite(
   return WRITE_PERMISSIONS.has(replyString(record, "permission", subject, "a permission"))
 }
 
-/** The people the repository's owners chose whose latest decisive review asks for changes after the cursor. */
+/** The people the repository's owners chose whose latest decisive review asks for changes after `after`, or whose standing changes request has follow-up comments after `after`. */
 function requestingAuthors(
   reviews: readonly Activity[],
+  fresh: readonly Activity[],
   after: string | undefined,
 ): ReadonlySet<string> {
   const standing = new Map<string, Activity>()
@@ -156,11 +157,17 @@ function requestingAuthors(
       standing.set(review.note.author, review)
     }
   }
-  const requests = [...standing.values()].filter(
-    ({ state, note }) =>
-      state === CHANGES_REQUESTED_STATE && isAfter(note.at, after) && note.author !== "",
+  const activeReviewers = [...standing.values()].filter(
+    ({ state, note }) => state === CHANGES_REQUESTED_STATE && note.author !== "",
   )
-  return new Set(requests.map(({ note }) => note.author))
+  const freshCommentAuthors = new Set(
+    fresh.filter(({ note }) => note.body.trim() !== "").map(({ note }) => note.author),
+  )
+  return new Set(
+    activeReviewers
+      .filter(({ note }) => isAfter(note.at, after) || freshCommentAuthors.has(note.author))
+      .map(({ note }) => note.author),
+  )
 }
 
 /** Those of `asked` whom GitHub says may write to the repository, each asked about once. */
@@ -249,6 +256,7 @@ async function githubFeedback(
   const reviewRead = wholeListing(reviews, subjects.reviews)
     .map((value) => reviewActivity(value, subjects.reviews))
     .filter((review) => review !== undefined)
+    .sort(byTimeThenId)
   const submitted = new Map(reviewRead.map(({ note }) => [note.id, note.at]))
   const read = [
     ...reviewRead,
@@ -264,7 +272,7 @@ async function githubFeedback(
     .filter(({ note }) => isAfter(note.at, after) && !posted.has(note.id))
     .sort(byTimeThenId)
   const look = { forge: "GitHub", request: `pull request ${number}` } as const
-  const requesting = requestingAuthors(reviewRead, after)
+  const requesting = requestingAuthors(reviewRead, fresh, after)
   const chosen = fresh
     .filter(({ note }) => note.author !== "")
     .map(({ note }) => ({ author: note.author, at: note.at }))

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
+import { REVIEWER_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
@@ -126,4 +127,30 @@ test("a resumed task whose work conflicts with the landed dependency restarts fr
   ).toBe(true)
   const preserved = await gitOk(root, ["for-each-ref", `refs/makina/preserved/${SLUG}/`])
   expect(preserved).toContain("bootstrap")
+})
+
+test("a restarted task clears stale reviewer session, review ledger and attempt counters", async () => {
+  const { root } = await fixture()
+  const plan = await blockerBehindDependency(root, "package.json")
+  const checkpoint = await loadCheckpoint(root, SLUG)
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
+  const staleAttempts = 2
+  Object.assign(checkpoint.tasks.bootstrap, {
+    [REVIEWER_SESSION_ID_KEY]: "stale-session",
+    gateAttempts: staleAttempts,
+    reviewAttempts: staleAttempts,
+    reviewRecoveries: staleAttempts,
+    consultations: 1,
+    architectTakenOver: true,
+  })
+  await saveCheckpoint(root, checkpoint)
+  const { context } = await resumeSaved(root, plan, "failed")
+  expect(context.tstate[REVIEWER_SESSION_ID_KEY]).toBeUndefined()
+  expect(context.tstate.gateAttempts).toBe(0)
+  expect(context.tstate.reviewAttempts).toBe(0)
+  expect(context.tstate.reviewRecoveries).toBe(0)
+  expect(context.tstate.consultations).toBe(0)
+  expect(context.tstate.architectTakenOver).toBe(false)
 })

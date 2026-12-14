@@ -59,6 +59,19 @@ function closeSeen(delivery: DeliveryRecord | undefined): delivery is DeliveryRe
   return delivery !== undefined && delivery.round === undefined && delivery.closed === true
 }
 
+/** Whether `delivery` stopped inside a feedback round and needs a person rather than a mode. */
+function feedbackLeft(delivery: DeliveryRecord | undefined): delivery is DeliveryRecord {
+  return delivery !== undefined && delivery.round === undefined && delivery.feedbackStopped === true
+}
+
+/**
+ * Why a mode leaves the plan `slug`, whose record says a feedback round stopped on it
+ * ({@link feedbackLeft}), to a person.
+ */
+function feedbackLeftForPerson(slug: string, delivery: DeliveryRecord): string {
+  return `${slug} is left for you: a feedback round on its ${requestName(delivery)} stopped and needs your decision; /${IMPLEMENT_COMMAND_NAME} ${slug} looks again and resumes it`
+}
+
 /**
  * Why a mode leaves the plan `slug`, whose record says its request's close was seen
  * ({@link closeSeen}), to a person. It says what is recorded, which was true when makina looked,
@@ -156,6 +169,8 @@ export type { ReviewCheckpoint, Settlement }
 export {
   closedRequestStop,
   closeSeen,
+  feedbackLeft,
+  feedbackLeftForPerson,
   leftForPerson,
   lookFailure,
   REQUEST_NOUNS,

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, runLockPath, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
-import { acquireLock } from "../src/checkpointLock.ts"
+import { acquireAdmissionLock, acquireLock } from "../src/checkpointLock.ts"
 import { stopRequested } from "../src/checkpointStop.ts"
 import { refusalReason } from "../src/errorMessage.ts"
 import { shortOid } from "../src/git.ts"
@@ -219,6 +219,16 @@ test("a saved run whose checkpoint cannot be read starts no automatic repair: th
 test("a saved run whose run lock a live process holds yields the repair and stops nothing", async () => {
   const h = await fixture()
   const release = await acquireLock(h.root, SLUG)
+  try {
+    expect(await repairOf(h)).toEqual({ repairs: 0, repair: { kind: "yielded" }, held: false })
+  } finally {
+    await release()
+  }
+})
+
+test("a saved run whose admission lock a live process holds yields the repair and stops nothing", async () => {
+  const h = await fixture()
+  const release = await acquireAdmissionLock(h.root, SLUG)
   try {
     expect(await repairOf(h)).toEqual({ repairs: 0, repair: { kind: "yielded" }, held: false })
   } finally {

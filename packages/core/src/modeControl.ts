@@ -52,6 +52,8 @@ const WATCH: ControlKind = {
 
 /** The watch's one lock name: a second watch of the repository finds it taken. */
 const WATCH_TOKEN = "watch"
+/** Auto mode's one lock name: a second auto mode of the repository finds it taken. */
+const AUTO_MODE_TOKEN = "auto"
 /** The file beside the watch's lock that says the watch is on, kept across a plugin reload. */
 const WATCH_RECORD_NAME = "on.json"
 /** Cap on the watch record's size; a larger file is not one makina wrote. */
@@ -84,13 +86,68 @@ const SCOPED_WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = [...WATCH_RECOR
 
 type ModeOptions = Pick<ControlOptions, "pollIntervalMs" | "onCleanupFailure">
 
-/** Register one auto mode of `checkout`'s repository, so a kill switch can end it. */
+interface ExclusiveModeSpec {
+  readonly kind: ControlKind
+  readonly modeKey: keyof typeof MODE_LABELS
+  readonly token: string
+  readonly busyText: string
+}
+
+const AUTO_MODE_SPEC: ExclusiveModeSpec = {
+  kind: AUTO_MODE,
+  modeKey: "auto",
+  token: AUTO_MODE_TOKEN,
+  busyText: "auto mode is already running for this repository",
+}
+
+const WATCH_SPEC: ExclusiveModeSpec = {
+  kind: WATCH,
+  modeKey: "watch",
+  token: WATCH_TOKEN,
+  busyText: "a watch is already running for this repository",
+}
+
+/** Register one exclusive mode lock, reaping any dead owner on EEXIST and refusing a live/unverified holder. */
+function startExclusiveControl(
+  spec: ExclusiveModeSpec,
+  checkout: string,
+  parent: AbortSignal,
+  options: ModeOptions = {},
+): Promise<BackgroundControl> {
+  const { kind, modeKey, token, busyText } = spec
+  const label = MODE_LABELS[modeKey]
+  const refusalText = (lockError: string | undefined) =>
+    unverifiedModeText(modeKey, lockError) ?? busyText
+  const register = async (reaping: boolean): Promise<BackgroundControl> => {
+    try {
+      return await startControl(kind, checkout, parent, { ...options, label, token })
+    } catch (error) {
+      if (error instanceof LockHeldError) {
+        throw new Error(asRefusal(refusalText(error.message)), { cause: error })
+      }
+      if (errorCode(error) !== FILE_EXISTS_CODE) {
+        throw error
+      }
+      if (!reaping) {
+        throw new Error(asRefusal(refusalText(undefined)), { cause: error })
+      }
+      const [listed] = await liveControls(kind, checkout)
+      if (listed !== undefined) {
+        throw new Error(asRefusal(refusalText(listed.lockError)), { cause: error })
+      }
+      return register(false)
+    }
+  }
+  return register(true)
+}
+
+/** Register the one auto mode of `checkout`'s repository, so a second auto mode is refused and a kill switch ends it. */
 function startAutoModeControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
 ): Promise<BackgroundControl> {
-  return startControl(AUTO_MODE, checkout, parent, { ...options, label: MODE_LABELS.auto })
+  return startExclusiveControl(AUTO_MODE_SPEC, checkout, parent, options)
 }
 
 /** What every surface says of a registered watch whose lock could not be judged ({@link unverifiedModeText}). */
@@ -110,41 +167,13 @@ function registeredWatch(listed: Pick<ControlTarget, "lockError">): string {
  * Register the watch of `checkout`'s repository. A lock already there is judged before the watch is
  * refused: the lock of a watch whose process no longer exists is reaped and the registration tried
  * once more, so a crashed watch never keeps the next one out.
- * @throws {Error} A refusal when a watch of the repository is already registered: by a live
- * process, or by a lock that cannot be judged, which is treated as live and named with its cause,
- * as is a lock whose guard stayed held, so that it could be neither registered nor judged.
  */
 function startWatchControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
 ): Promise<BackgroundControl> {
-  const register = async (reaping: boolean): Promise<BackgroundControl> => {
-    try {
-      return await startControl(WATCH, checkout, parent, {
-        ...options,
-        label: MODE_LABELS.watch,
-        token: WATCH_TOKEN,
-      })
-    } catch (error) {
-      if (error instanceof LockHeldError) {
-        throw new Error(asRefusal(registeredWatch({ lockError: error.message })), { cause: error })
-      }
-      if (errorCode(error) !== FILE_EXISTS_CODE) {
-        throw error
-      }
-      if (!reaping) {
-        throw new Error(asRefusal(registeredWatch({})), { cause: error })
-      }
-      // Listing reaps a dead owner's lock; whatever is still listed is live or unjudgeable.
-      const [listed] = await liveControls(WATCH, checkout)
-      if (listed !== undefined) {
-        throw new Error(asRefusal(registeredWatch(listed)), { cause: error })
-      }
-      return register(false)
-    }
-  }
-  return register(true)
+  return startExclusiveControl(WATCH_SPEC, checkout, parent, options)
 }
 
 /** The live modes of `checkout`'s repository: its watch first, then every auto mode. */
@@ -195,10 +224,17 @@ const WATCH_IMPLEMENTS = `the watch is running for this repository and already i
  */
 async function autoModeKeptOut(checkout: string): Promise<string | undefined> {
   const watch = await registeredWatchOf(checkout)
-  if (watch === undefined) {
-    return undefined
+  if (watch !== undefined) {
+    return unverifiedWatchText(watch.lockError) ?? WATCH_IMPLEMENTS
   }
-  return unverifiedWatchText(watch.lockError) ?? WATCH_IMPLEMENTS
+  const [auto] = await liveControls(AUTO_MODE, checkout)
+  if (auto !== undefined) {
+    return (
+      unverifiedModeText("auto", auto.lockError) ??
+      "auto mode is already running for this repository"
+    )
+  }
+  return undefined
 }
 
 /** Whether a watch of `checkout`'s repository is registered by a live process or an unjudgeable lock. */

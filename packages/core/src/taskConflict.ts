@@ -6,6 +6,7 @@ import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
 import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
+import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
@@ -220,4 +221,24 @@ async function verifyReplayRounds(state: TaskDriveState, advance: StageAdvance):
   return verifyReplayRounds(state, advance)
 }
 
-export { resolveTaskConflict }
+/**
+ * Verify a clean replay merge of the plan branch into a task worktree: restore the plan record,
+ * refresh task status, commit if dirty, and run fresh gates and independent review.
+ */
+async function verifyCleanConflictReplay(
+  deps: FactoryDeps,
+  options: TaskLandingRun,
+): Promise<void> {
+  const { plan } = deps
+  const { checkpoint, task } = options
+  const { worktree } = checkpoint.tasks[task.id]
+  await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
+  await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: record plan-branch replay for ${task.id}`)
+  }
+  const context = await replayTaskContext(deps, options)
+  options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay))
+}
+
+export { resolveTaskConflict, verifyCleanConflictReplay }

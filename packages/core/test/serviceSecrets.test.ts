@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { Readable } from "node:stream"
-import { parseFactoryConfig } from "../src/config.ts"
+import { applyFactoryConfig, parseFactoryConfig } from "../src/config.ts"
 import { BASH_PROGRAM } from "../src/execution.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
@@ -57,7 +57,7 @@ async function streamText(stream: Readable): Promise<string> {
 }
 
 test("every variable the service tables name is removed and every other variable kept, in order", () => {
-  parseFactoryConfig(ALL_SERVICES)
+  applyFactoryConfig(parseFactoryConfig(ALL_SERVICES))
   const environment = Object.fromEntries([
     ["PATH", "/usr/bin"],
     [GITHUB_SECRET, FAKE_TOKEN],
@@ -77,9 +77,9 @@ test("every variable the service tables name is removed and every other variable
 })
 
 test("a second repository's settings add their names and keep the earlier ones", () => {
-  parseFactoryConfig(ALL_SERVICES)
-  parseFactoryConfig(`[github]\ntoken_env = "${SECOND_REPOSITORY_SECRET}"\n`)
-  parseFactoryConfig("")
+  applyFactoryConfig(parseFactoryConfig(ALL_SERVICES))
+  applyFactoryConfig(parseFactoryConfig(`[github]\ntoken_env = "${SECOND_REPOSITORY_SECRET}"\n`))
+  applyFactoryConfig(parseFactoryConfig(""))
   const environment = Object.fromEntries([
     [GITHUB_SECRET, FAKE_TOKEN],
     [SECOND_REPOSITORY_SECRET, FAKE_TOKEN],
@@ -90,7 +90,7 @@ test("a second repository's settings add their names and keep the earlier ones",
 
 test("settings that name no service register nothing and leave an environment exactly as it was", () => {
   const before = registeredNames()
-  parseFactoryConfig('base_branch = "main"\n')
+  applyFactoryConfig(parseFactoryConfig('base_branch = "main"\n'))
   expect(registeredNames()).toEqual(before)
   const environment = Object.fromEntries([
     ["PATH", "/usr/bin"],
@@ -101,7 +101,7 @@ test("settings that name no service register nothing and leave an environment ex
 })
 
 test("a gate command never sees a service token, while the host itself still reads it", async () => {
-  parseFactoryConfig(ALL_SERVICES)
+  applyFactoryConfig(parseFactoryConfig(ALL_SERVICES))
   const directory = await scratch()
   const result = await withEnv({ [GITHUB_SECRET]: FAKE_TOKEN, [UNRELATED]: KEPT }, async () => {
     const gate = await runShell(directory, PROBE)
@@ -121,7 +121,7 @@ test("a gate command sees the same variable when no settings name it", async () 
 })
 
 test("a role process never receives a service token its spawner's environment holds", async () => {
-  parseFactoryConfig(ALL_SERVICES)
+  applyFactoryConfig(parseFactoryConfig(ALL_SERVICES))
   const directory = await scratch()
   const child = spawnRoleProcess(BASH_PROGRAM, ["-c", PROBE], {
     cwd: directory,

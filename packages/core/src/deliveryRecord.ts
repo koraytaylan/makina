@@ -36,6 +36,12 @@ interface DeliveryRecord {
    * in a record an older version wrote, which counts as not yet seen.
    */
   closed?: boolean
+  /**
+   * True when a feedback round stopped in a non-active state (unanswered, budget spent, host
+   * configuration refusal, or post-push comment fault) so a resume enters the feedback round
+   * directly instead of re-running delivery, and modes skip it for a person.
+   */
+  feedbackStopped?: true
 }
 
 /**
@@ -93,6 +99,7 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
   "round",
   "posted",
   "closed",
+  "feedbackStopped",
 ]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
@@ -196,6 +203,9 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   }
   if (value.closed !== undefined && typeof value.closed !== "boolean") {
     return `${DELIVERY_FIELD}.closed is not true or false`
+  }
+  if (value.feedbackStopped !== undefined && value.feedbackStopped !== true) {
+    return `${DELIVERY_FIELD}.feedbackStopped is not true`
   }
   return roundIssue(value.round) ?? postedIssue(value.posted) ?? urlIssue(String(value.url))
 }

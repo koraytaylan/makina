@@ -244,7 +244,7 @@ async function loadDashboardWork(
 ): Promise<DashboardWork | undefined> {
   let config: FactoryConfig
   try {
-    config = await loadFactoryConfig(root)
+    config = await loadFactoryConfig(root, { apply: false })
   } catch (error) {
     return {
       service: "Work source",
