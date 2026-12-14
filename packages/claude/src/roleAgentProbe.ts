@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto"
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
 import { errorMessage, refusalReason } from "@makina/core/errorMessage.ts"
+import { ignoreRejection } from "@makina/core/noop.ts"
 import { CHECKOUT_ONLY_RULE } from "@makina/core/roleCheckoutOnly.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
 import type { RoleRequestPayload } from "./roleWire.ts"
@@ -93,6 +94,27 @@ async function runHostProbe(
   }
 }
 
+/** Awaits `work` until it settles (resolving or rejecting) or `signal` aborts first. */
+function awaitProof(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason)
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(
+      () => {
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Creates the proof a first spawn waits on. It warns once per engine, runs at most once at a time, and holds once
  * passed; a failed probe is run again by the next role, since its cause may have passed.
@@ -107,6 +129,8 @@ function createHostProof(
   let proven = false
   let warned = false
   let running: Promise<void> | undefined
+  let activeController: AbortController | undefined
+  let waiters = 0
   const prove = async (
     role: RoleSession,
     env: Readonly<Record<string, string>>,
@@ -137,10 +161,25 @@ function createHostProof(
     if (proven) {
       return
     }
-    running ??= prove(role, env, signal).finally(() => {
-      running = undefined
-    })
-    await running
+    signal.throwIfAborted()
+    waiters += 1
+    if (running === undefined) {
+      const controller = new AbortController()
+      activeController = controller
+      running = prove(role, env, controller.signal).finally(() => {
+        running = undefined
+        activeController = undefined
+      })
+      ignoreRejection(running)
+    }
+    try {
+      await awaitProof(running, signal)
+    } finally {
+      waiters -= 1
+      if (waiters === 0 && !proven && signal.aborted) {
+        activeController?.abort(signal.reason)
+      }
+    }
   }
 }
 

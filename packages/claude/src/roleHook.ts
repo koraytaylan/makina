@@ -143,7 +143,7 @@ async function readRulesFile(seal: RulesSeal): Promise<SealedRules> {
   if (value === undefined) {
     throw new Error(asRefusal(`${path} is not valid JSON`))
   }
-  return { file: parseRoleRulesFile(value), path }
+  return { file: parseRoleRulesFile(value), path, digest }
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   type RoleSpec,
 } from "./roleContract.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
+import { writeShellScope } from "./roleHookShell.ts"
 import { roleArguments } from "./roleProcessArguments.ts"
 import { exitedBefore, groupUngroupableError } from "./roleProcessExit.ts"
 import { processIdentity } from "./roleProcessIdentity.ts"
@@ -35,7 +36,7 @@ import {
 } from "./roleProcessStateFiles.ts"
 import { attachListeners } from "./roleProcessStream.ts"
 import { requireSafeWritableTrees } from "./roleProcessWritable.ts"
-import { rulesFileDigest } from "./roleRules.ts"
+import { parseRoleRulesFile, type RoleRulesFile, rulesFileDigest } from "./roleRules.ts"
 import { requireRoleSandbox } from "./roleSandboxStart.ts"
 import {
   type ChildProcess,
@@ -150,6 +151,14 @@ function spawnChild(
   }
 }
 
+function maybeRoleRulesFile(value: unknown): RoleRulesFile | undefined {
+  try {
+    return parseRoleRulesFile(value)
+  } catch {
+    return undefined
+  }
+}
+
 async function startSession(session: Session, spec: RoleSpec, signal: AbortSignal): Promise<void> {
   if (session.spec !== undefined) {
     throw new Error(asRefusal(`role process for ${session.spec.sessionId} was already started`))
@@ -181,6 +190,10 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })
   await writeFileAtomic(paths.rules, JSON.stringify(flags.rulesFile), { mode: PRIVATE_FILE_MODE })
+  const parsedRules = maybeRoleRulesFile(flags.rulesFile)
+  if (parsedRules !== undefined) {
+    await writeShellScope(spec.stateDir, parsedRules, rulesFileDigest(flags.rulesFile))
+  }
   await writeRoleRecord(spec)
   // A stop that landed while the state files were written spawns nothing.
   throwIfStartAborted(signal)

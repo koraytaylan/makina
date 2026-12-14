@@ -81,7 +81,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     expect(await pollUntil(() => attached.closes.length > 0 && relay.closes.length > 0, WAIT)).toBe(
       true,
     )
-    // The listener goes before the engine unloads, so each stream ends once, and never as superseded:
+    // The engine unloads cleanly and closes the listener without issuing a superseding exit code:
     // the attach process then exits as closed by the server.
     expect({ attached: attached.closes.length, relay: relay.closes.length }).toEqual({
       attached: 1,

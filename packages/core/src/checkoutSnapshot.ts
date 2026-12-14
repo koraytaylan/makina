@@ -2,9 +2,10 @@ import { createHash, type Hash, randomUUID } from "node:crypto"
 import { rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
-import { gitOk, stageAll } from "./git.ts"
-import { gitlinkPaths, INDEX_LISTING, indexEntries } from "./gitHostArguments.ts"
-import { statusClean } from "./gitStatus.ts"
+import { gitOk, gitStatusWithIndex, stageAll } from "./git.ts"
+import { gitlinkPaths, type IndexEntry } from "./gitHostArguments.ts"
+import { exitFailure } from "./gitProcess.ts"
+import { MAKINA_DIR, statusClean } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import {
@@ -95,12 +96,27 @@ async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<s
 }
 
 async function snapshotRepository(hash: HashSink, directory: string): Promise<void> {
-  await frameSummarized(hash, directory, await summaryRecords(directory))
+  const { records, entries } = await summaryRecords(directory)
+  await frameSummarized(hash, directory, records, entries)
 }
 
-/** A checkout's status summary, one record per header and change. */
-async function summaryRecords(directory: string): Promise<string[]> {
-  return (await gitOk(directory, SNAPSHOT_SUMMARY)).split("\0").filter(Boolean)
+/** A checkout's status summary and its whole-index entries, read once concurrently. */
+async function summaryRecords(
+  directory: string,
+): Promise<{ readonly records: string[]; readonly entries: readonly IndexEntry[] }> {
+  const { result, entries } = await gitStatusWithIndex(directory, [...SNAPSHOT_SUMMARY])
+  if (result.code !== 0) {
+    throw exitFailure([...SNAPSHOT_SUMMARY], directory, result)
+  }
+  return { records: result.stdout.split("\0").filter(Boolean), entries }
+}
+
+function isTrackedOrHeader(record: string): boolean {
+  return !(
+    record.startsWith(SUMMARY_HEADER_PREFIX) ||
+    record.startsWith(UNTRACKED_SUMMARY_PREFIX) ||
+    record.startsWith(IGNORED_SUMMARY_PREFIX)
+  )
 }
 
 /**
@@ -112,20 +128,22 @@ async function frameSummarized(
   hash: HashSink,
   directory: string,
   records: readonly string[],
+  entries: readonly IndexEntry[],
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
   }
   const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
-  const [headDiff, indexDiff, untracked, repositories] = await Promise.all([
-    diffWhen(changes.length > 0, directory, "HEAD"),
+  const trackedChanges = records.some(isTrackedOrHeader)
+  const [headDiff, indexDiff, untracked] = await Promise.all([
+    diffWhen(trackedChanges, directory, "HEAD"),
     diffWhen(changes.some(isStagedChange), directory, "--cached"),
     untrackedWhen(
       changes.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX)),
       directory,
     ),
-    recordedRepositories(directory),
   ])
+  const repositories = gitlinkPaths(entries)
   for (const output of [...records, "", headDiff, indexDiff]) {
     frameRecord(hash, output)
   }
@@ -200,14 +218,6 @@ async function frameUntrackedEntries(
   await frameEntries(hash, directory, await untrackedPaths(directory), visit)
 }
 
-/**
- * The paths under `directory` at which its index records another repository's commit: a submodule, or
- * any repository added to the index. Git reports nothing a directory there holds, checked out or not.
- */
-async function recordedRepositories(directory: string): Promise<string[]> {
-  return gitlinkPaths(indexEntries(await gitOk(directory, [...INDEX_LISTING])))
-}
-
 /** `directory`'s untracked, non-ignored paths. Git lists an untracked repository inside it as its directory alone. */
 async function untrackedPaths(directory: string): Promise<string[]> {
   return (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
@@ -252,15 +262,18 @@ interface CheckoutState {
 
 /** Read a checkout's HEAD, branch, cleanliness and content snapshot. */
 async function checkoutState(worktree: string): Promise<CheckoutState> {
-  const records = await summaryRecords(worktree)
+  const { records, entries } = await summaryRecords(worktree)
   const hash = createHash("sha256")
-  await frameSummarized(hash, worktree, records)
-  // A summary with no change at all is clean by every rule statusClean applies, which only ever leaves changes out.
-  const changed = records.some((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
+  await frameSummarized(hash, worktree, records, entries)
+  const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
+  // A summary without any change is clean; changes outside `.makina` are dirty without re-running `statusClean`.
+  const clean =
+    changes.length === 0 ||
+    (changes.some((record) => record.includes(MAKINA_DIR)) && (await statusClean(worktree)))
   return {
     head: summaryHeader(records, SUMMARY_HEAD_PREFIX),
     branch: summaryHeader(records, SUMMARY_BRANCH_PREFIX).replace(SUMMARY_DETACHED, ""),
-    clean: !changed || (await statusClean(worktree)),
+    clean,
     snapshot: hash.digest("hex"),
   }
 }

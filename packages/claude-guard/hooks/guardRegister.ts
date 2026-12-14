@@ -43,22 +43,40 @@ async function stateRoot($: ModHookContext): Promise<string> {
   return root
 }
 
-/** The role bound to `agentId`, or undefined for an agent no role owns. */
-async function roleOfAgent($: ModHookContext, agentId: string): Promise<string | undefined> {
-  const path = `${await stateRoot($)}/${AGENT_BINDINGS_DIRECTORY}/${agentId}`
+/** Read `path` if present, tolerating concurrent removal between exists check and read. */
+async function readIfPresent($: ModHookContext, path: string): Promise<string | undefined> {
   if (!(await $.fs.exists(path))) {
     return undefined
   }
-  return boundRoleId(await $.fs.read(path))
+  try {
+    return await $.fs.read(path)
+  } catch (error) {
+    if (!(await $.fs.exists(path))) {
+      return undefined
+    }
+    throw error
+  }
+}
+
+/** The role bound to `agentId`, or undefined for an agent no role owns. */
+async function roleOfAgent($: ModHookContext, agentId: string): Promise<string | undefined> {
+  const text = await readIfPresent(
+    $,
+    `${await stateRoot($)}/${AGENT_BINDINGS_DIRECTORY}/${agentId}`,
+  )
+  if (text === undefined) {
+    return undefined
+  }
+  return boundRoleId(text)
 }
 
 /** The record of a role, or undefined when it is missing or malformed. */
 async function roleRecord($: ModHookContext, roleId: string): Promise<RoleAgentRecord | undefined> {
-  const path = `${await stateRoot($)}/${roleId}/${ROLE_RECORD_FILE}`
-  if (!(await $.fs.exists(path))) {
+  const text = await readIfPresent($, `${await stateRoot($)}/${roleId}/${ROLE_RECORD_FILE}`)
+  if (text === undefined) {
     return undefined
   }
-  return parseRoleAgentRecord(await $.fs.read(path))
+  return parseRoleAgentRecord(text)
 }
 
 /** The record of the role `agentId` serves, or undefined for the main loop and for an agent no role owns. */
@@ -156,7 +174,11 @@ export const register: Register = (on) => {
   })
   on("session.compact", async ($, e, next) => {
     const result = await next(e)
-    await recordCompaction($, e, result)
+    try {
+      await recordCompaction($, e, result)
+    } catch {
+      // Best-effort compaction accounting must never fail the compaction hook.
+    }
     return result
   })
   on("tool.check", (_context, e, next) => {

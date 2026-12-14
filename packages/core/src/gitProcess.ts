@@ -9,6 +9,7 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import {
   HOOK_LISTING,
   hookNames,
+  inFlightHookListings,
   NO_MATCH_EXIT,
   recalledHookNames,
   rememberHookNames,
@@ -16,7 +17,7 @@ import {
 } from "./gitConfiguredHooks.ts"
 import { refuseRedirectedGitDirectory } from "./gitDirectoryGuard.ts"
 import { hostArguments } from "./gitHostArguments.ts"
-import { exitStatus, feedInput, killAfter } from "./gitProcessSettle.ts"
+import { exitStatus, feedInput, groupReaper, killAfter } from "./gitProcessSettle.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
@@ -184,15 +185,10 @@ const HOOKS_NOT_LISTED = "its configured hooks could not be listed, so it was no
  * short fails as `launch` itself would. A listing Git answers with a failure is returned as that
  * failure, and no Git is started: the caller gets the listing's exit status under its own command.
  */
-async function configuredHooks({
-  cwd,
-  command,
-  options,
-}: GitLaunch): Promise<{ names: readonly string[] } | { failure: RunResult }> {
-  const recalled = recalledHookNames(cwd, Date.now())
-  if (recalled !== undefined) {
-    return { names: recalled }
-  }
+type HookListingResult = { names: readonly string[] } | { failure: RunResult }
+
+async function listConfiguredHooks(launch: GitLaunch): Promise<HookListingResult> {
+  const { cwd, command, options } = launch
   const files: FileHandle[] = []
   try {
     const stdout = await outputFile()
@@ -218,6 +214,29 @@ async function configuredHooks({
   }
 }
 
+function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
+  const { cwd, options } = launch
+  const recalled = recalledHookNames(cwd, Date.now())
+  if (recalled !== undefined) {
+    return Promise.resolve({ names: recalled })
+  }
+  if (options.timeoutMs !== undefined) {
+    return listConfiguredHooks(launch)
+  }
+  const pendingMap = inFlightHookListings<HookListingResult>()
+  const existing = pendingMap.get(cwd)
+  if (existing !== undefined) {
+    return existing
+  }
+  const pending = listConfiguredHooks(launch).finally(() => {
+    if (pendingMap.get(cwd) === pending) {
+      pendingMap.delete(cwd)
+    }
+  })
+  pendingMap.set(cwd, pending)
+  return pending
+}
+
 function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<number> {
   const { cwd, args, command, options, stdout, stderr } = launch
   let standardInput: "ignore" | "pipe" = "ignore"
@@ -228,19 +247,25 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
     cwd,
     env: withoutConfiguredHooks(invocationEnvironment(options), disabledHooks),
     stdio: [standardInput, stdout, stderr],
+    detached: true,
   })
+  const reaper = groupReaper(child)
   const { stdin } = child
   if (options.input !== undefined && !stdin) {
-    child.kill()
+    reaper.reap()
     return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
   }
   const input = feedInput(stdin, options.input)
-  const deadline = killAfter(child, options.timeoutMs)
+  const deadline = killAfter(reaper.reap, options.timeoutMs)
+  let exited = false
   return new Promise<number>((resolve, reject) => {
-    child.once("error", (error) =>
-      reject(new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error })),
-    )
+    child.once("error", (error) => {
+      reaper.reap()
+      reject(new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error }))
+    })
     child.once("exit", (code, signal) => {
+      exited = true
+      reaper.disarm()
       input.settled.then(() => {
         try {
           resolve(
@@ -262,6 +287,9 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
     })
   }).finally(() => {
     deadline.cancel()
+    if (!exited) {
+      reaper.reap()
+    }
     stdin?.destroy()
   })
 }

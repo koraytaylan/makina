@@ -3,9 +3,14 @@
  * reach, and the runtime the session API drives.
  */
 
-import { asRefusal, errorCode } from "@makina/core/errorMessage.ts"
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { appendDiagnostic } from "@makina/core/diagnostics.ts"
+import { asRefusal, errorCode, errorMessage } from "@makina/core/errorMessage.ts"
 import { canonicalPathSync } from "@makina/core/fsCanonicalPath.ts"
+import { unlessMissing } from "@makina/core/fsPath.ts"
 import { noop } from "@makina/core/noop.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import { makinaStateHome } from "@makina/core/stateHome.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
@@ -13,10 +18,36 @@ import type { ClaudeHostParts } from "./contract.ts"
 import type { ClaudeServerDeps } from "./lifecycle.ts"
 import { createRoleAgents, type RoleAgents } from "./roleAgents.ts"
 import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
+import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import type { RoleCredentials } from "./roleRegistry.ts"
 import { roleCeiling } from "./roleRuntimeSetting.ts"
+import { removeOrphanState } from "./roleStateOwner.ts"
 import { bindClaudeRoleRuntime } from "./sessionRuntime.ts"
 import { callCoreTool } from "./toolRouter.ts"
+
+/** Reaps a role process a dead engine left, then removes its state directory when that engine owned it. */
+async function reapOrphanRole(stateDir: string): Promise<void> {
+  if ((await reapRecordedRoleProcess(stateDir)) === "owned") {
+    return
+  }
+  await removeOrphanState(stateDir)
+}
+
+/**
+ * Reaps every role state directory's recorded process at engine start, before any saved run is adopted, and
+ * removes the directories a dead engine owned. A record that cannot be verified is logged and kept, with its
+ * directory; the other records are still reaped.
+ */
+async function reapOrphanRoles(stateRoot: string): Promise<void> {
+  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
+  await forEachSequentially(
+    entries.filter((entry) => entry.isDirectory()),
+    (entry) =>
+      reapOrphanRole(join(stateRoot, entry.name)).catch((error: unknown) =>
+        appendDiagnostic(`role state ${entry.name} could not be reaped: ${errorMessage(error)}`),
+      ),
+  )
+}
 
 /**
  * The canonical form of a path the roles must never reach. A path that cannot be resolved (a symbolic
@@ -122,4 +153,4 @@ function startRoleAgents(
   })
 }
 
-export { bindRoles, startRoleAgents }
+export { bindRoles, reapOrphanRoles, startRoleAgents }

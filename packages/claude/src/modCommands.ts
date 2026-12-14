@@ -115,9 +115,8 @@ async function commandRunReply(
     return cancelledReply($, name)
   }
   await postFactsBeforeCommand($)
-  const outcome = await runCommandInEngine($, name, runArgs)
-  // A lost attachment returns with the next command, and never by a timer.
   ensureAttached($, session.attachment, session.ending)
+  const outcome = await runCommandInEngine($, name, runArgs)
   $.ui.toast(toastText(outcome.text))
   if (outcome.ok && opensPaneAfterReply(spec, session.interactive)) {
     await openDashboardPane($)

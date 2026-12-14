@@ -117,7 +117,7 @@ async function launchTurn(
     await state.prove(role, env, signal)
     await launchAgent(state, start, signal)
   } else {
-    await sendTurn(state, role, agent, turn)
+    await sendTurn(state, { role, agent, turn }, signal)
   }
   if (signal.aborted) {
     await stopRunning(state, role)

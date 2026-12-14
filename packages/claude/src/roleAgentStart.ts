@@ -185,7 +185,7 @@ async function launchAgent(
       request({
         kind: "role.spawn",
         admissionId: turn.id,
-        type: await registerType(state, agent),
+        type: await registerType(state, agent, signal),
         description: roleSpawnDescription(role.title, role.sessionId),
         promptFile,
         ceiling: options.ceiling,
@@ -205,19 +205,19 @@ async function launchAgent(
 /** Delivers a later turn to a role's agent. */
 function sendTurn(
   state: AgentState,
-  role: RoleSession,
-  agent: AgentRole,
-  turn: AgentTurn,
+  target: { role: RoleSession; agent: AgentRole; turn: AgentTurn },
+  signal: AbortSignal,
 ): Promise<void> {
+  const { role, agent, turn } = target
   return withPromptFile(state, { role, turn }, agent, async (promptFile) => {
-    await registerType(state, agent)
+    await registerType(state, agent, signal)
     const request: RoleRequestPayload = {
       kind: "role.send",
       admissionId: turn.id,
       agentId: agent.agentId ?? "",
       promptFile,
     }
-    const bound = AbortSignal.timeout(state.timing.spawnWaitMs)
+    const bound = AbortSignal.any([signal, AbortSignal.timeout(state.timing.spawnWaitMs)])
     const answer = await askWhileSessionStopped(state, () => askMod(state, request), bound)
     if (answer.outcome !== "delivered") {
       throw refusal(`the host did not take a role's turn: ${answerReason(answer)}`)

@@ -77,10 +77,93 @@ const WORKING_TREE_COMPARISONS: ReadonlySet<string> = new Set(["status", "diff"]
  */
 const WITHOUT_SUBMODULE_CONTENT = "--ignore-submodules=dirty"
 
+/** Boolean `git diff` flags accepted safely without affecting positional argument counting. */
+const DIFF_BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
+  "--cached",
+  "--staged",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--binary",
+  "--quiet",
+  "--name-only",
+  "--name-status",
+  "--numstat",
+  "--stat",
+  "--shortstat",
+  "--summary",
+  "--raw",
+  "--patch",
+  "-p",
+  "-u",
+  "--full-index",
+  "-z",
+  "--exit-code",
+  "--check",
+  "-M",
+  "--find-renames",
+  "-B",
+  "--no-renames",
+])
+
+/** Flag carrying an inline `--key=value` setting that consumes no following word. */
+const INLINE_FLAG = /^--[^=]+=.+$/u
+
+/** Classifies one `git diff` argument before `--` without assuming working-tree independence on unknown flags. */
+function classifyDiffArg(word: string): "invalid" | "cached" | "ok" | "positional" {
+  if (word === "--no-index") {
+    return "invalid"
+  }
+  if (word === "--cached" || word === "--staged") {
+    return "cached"
+  }
+  if (word.startsWith("-") && word !== "-") {
+    if (DIFF_BOOLEAN_FLAGS.has(word) || INLINE_FLAG.test(word)) {
+      return "ok"
+    }
+    return "invalid"
+  }
+  return "positional"
+}
+
+/** Whether a `git diff` invocation compares only commits or index entries rather than the working tree. */
+function isNonWorkingTreeDiff(diffArgs: readonly string[]): boolean {
+  const doubleDash = diffArgs.indexOf("--")
+  let beforeDash = diffArgs
+  if (doubleDash >= 0) {
+    beforeDash = diffArgs.slice(0, doubleDash)
+  }
+  let cached = false
+  let positionalCount = 0
+  let firstPositional = ""
+  for (const word of beforeDash) {
+    const kind = classifyDiffArg(word)
+    if (kind === "invalid") {
+      return false
+    }
+    if (kind === "cached") {
+      cached = true
+    } else if (kind === "positional") {
+      positionalCount += 1
+      if (positionalCount === 1) {
+        firstPositional = word
+      }
+    }
+  }
+  return cached || positionalCount >= 2 || (positionalCount === 1 && firstPositional.includes(".."))
+}
+
 /** Whether `args` are a comparison of a working tree with the index or a commit. */
 function comparesWorkingTree(args: readonly string[]): boolean {
-  const command = args[commandIndex(args)]
-  return command !== undefined && WORKING_TREE_COMPARISONS.has(command)
+  const index = commandIndex(args)
+  const command = args[index]
+  if (command === undefined || !WORKING_TREE_COMPARISONS.has(command)) {
+    return false
+  }
+  if (command === "diff" && isNonWorkingTreeDiff(args.slice(index + 1))) {
+    return false
+  }
+  return true
 }
 
 /**

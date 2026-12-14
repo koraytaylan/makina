@@ -4,8 +4,9 @@
  * first relay of a Claude Code process and outliving every relay. It loads the engine once, listens
  * on its own Unix socket for relays and for the mod, and ends on its own once its Claude Code
  * process is gone or no relay returned (engineLifetime.ts), or at a stop signal (SIGINT, SIGTERM,
- * SIGHUP). Every ending is the same ordered stop: the listener closes, the engine unloads, and the
- * server's directory is removed. A repeated stop signal forces the exit once a bounded drain elapses.
+ * SIGHUP). Every ending is the same ordered stop: the engine unloads (stopping running roles and
+ * saving final markers while the listener is still open to serve them), the listener closes, and
+ * the server's directory is removed. A repeated stop signal forces the exit once a bounded drain elapses.
  * The server writes nothing to its standard streams: a start that fails says so on the ready pipe and
  * in the diagnostics log.
  */
@@ -181,10 +182,10 @@ async function serveEngine(start: ServerStart, stateRoot: string): Promise<void>
     await disposeInOrder(
       [
         async () => {
-          await listener?.close()
+          await engine?.unload()
         },
         async () => {
-          await engine?.unload()
+          await listener?.close()
         },
         () => releaseEndpoint(endpoint),
       ],

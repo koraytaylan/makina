@@ -9,7 +9,7 @@ import { diagnosticsPath } from "@makina/core/diagnostics.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
-import { reapOrphanRoles } from "../src/lifecycle.ts"
+import { reapOrphanRoles } from "../src/lifecycleRoles.ts"
 import { processIdentity } from "../src/roleProcessIdentity.ts"
 import { makeOwnedStateDirectory, OWNER_RECORD_FILE } from "../src/roleStateOwner.ts"
 import {

@@ -97,12 +97,30 @@ function serverReady(child: ChildProcess, timeoutMs: number): Promise<void> {
   const pipe = child.stdio[READY_FD] as Readable
   return new Promise<void>((resolve, reject) => {
     let report = ""
+    let settled = false
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      pipe.removeListener("data", onData)
+      pipe.removeListener("end", settle)
+      pipe.removeListener("error", settle)
+      child.removeListener("error", settle)
+      pipe.destroy()
+    }
     const timer = setTimeout(() => {
+      if (settled) {
+        return
+      }
+      settled = true
+      cleanup()
       child.kill()
       reject(new Error(`${SERVER_LABEL} did not start within ${timeoutMs} ms`))
     }, timeoutMs)
     const settle = (): void => {
-      clearTimeout(timer)
+      if (settled) {
+        return
+      }
+      settled = true
+      cleanup()
       const line = report.split("\n", 1)[0] ?? ""
       if (line === READY_LINE) {
         resolve()
@@ -112,10 +130,17 @@ function serverReady(child: ChildProcess, timeoutMs: number): Promise<void> {
         reject(new Error(line))
       }
     }
-    pipe.setEncoding("utf8")
-    pipe.on("data", (text: string) => {
+    const onData = (text: string): void => {
+      if (settled) {
+        return
+      }
       report = codePointPrefix(`${report}${text}`, MAX_READY_CHARACTERS)
-    })
+      if (text.includes("\n")) {
+        settle()
+      }
+    }
+    pipe.setEncoding("utf8")
+    pipe.on("data", onData)
     pipe.once("end", settle)
     pipe.once("error", settle)
     child.once("error", settle)

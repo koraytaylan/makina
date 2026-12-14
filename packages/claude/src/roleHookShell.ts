@@ -6,7 +6,15 @@
 import { dirname, join } from "node:path"
 import { BASH_PROGRAM } from "@makina/core/execution.ts"
 import { existingCanonicalEntries } from "@makina/core/existingPaths.ts"
-import { PRIVATE_FILE_MODE, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
+import {
+  lstatIfPresent,
+  PERMISSION_MODULUS,
+  PRIVATE_FILE_MODE,
+  writeFileAtomic,
+} from "@makina/core/fsPath.ts"
+import { parseJsonText } from "@makina/core/jsonSpans.ts"
+import { hasExactKeys, isPlainRecord } from "@makina/core/record.ts"
 import {
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
@@ -14,6 +22,8 @@ import {
   roleWritableScope,
 } from "@makina/core/roleCheckoutOnly.ts"
 import {
+  type CheckoutOnlyShellScope,
+  type ConfinedShellScope,
   type Confinement,
   type ConfinementMask,
   checkoutOnlyCommand,
@@ -21,28 +31,144 @@ import {
   sandboxAvailable,
 } from "@makina/core/roleConfinement.ts"
 import { environmentFileContent } from "@makina/core/roleShellEnvironment.ts"
-import type { RoleRulesFile } from "./roleRules.ts"
+import { allowsShell, MAX_RULES_FILE_BYTES, type RoleRulesFile } from "./roleRules.ts"
 import { recordedShellCommand, shellJobsDirectory } from "./roleShellJobs.ts"
 
 /** The file beside a role's rules holding the words that give its shell its recorded environment. */
 const SHELL_ENVIRONMENT_FILE = "shell-environment"
+/** Precomputed sandbox scope sidecar validated against the sealed rules digest. */
+const SHELL_SCOPE_FILE = "shell-scope.json"
+
+const SHELL_SCOPE_KEYS = ["rulesDigest", "checkoutOnly", "scope"]
+const WRITABLE_SCOPE_KEYS: ReadonlySet<string> = new Set(["writable", "held", "scratch"])
+const CHECKOUT_ONLY_SCOPE_KEYS: ReadonlySet<string> = new Set([
+  "writable",
+  "held",
+  "scratch",
+  "hidden",
+  "readable",
+])
 
 /** A role's verified rules and where they were read from. */
 interface SealedRules {
   readonly file: RoleRulesFile
   readonly path: string
+  readonly digest?: string
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string")
+}
+
+function validWritableScope(scope: unknown, checkoutOnly: boolean): scope is ConfinedShellScope {
+  if (!isPlainRecord(scope)) {
+    return false
+  }
+  let allowed = WRITABLE_SCOPE_KEYS
+  if (checkoutOnly) {
+    allowed = CHECKOUT_ONLY_SCOPE_KEYS
+  }
+  if (!Object.keys(scope).every((key) => allowed.has(key))) {
+    return false
+  }
+  if (!isStringArray(scope.writable)) {
+    return false
+  }
+  if (scope.held !== undefined && !isStringArray(scope.held)) {
+    return false
+  }
+  if (scope.scratch !== undefined && typeof scope.scratch !== "string") {
+    return false
+  }
+  if (!checkoutOnly) {
+    return true
+  }
+  if (!isStringArray(scope.hidden)) {
+    return false
+  }
+  return scope.readable === undefined || isStringArray(scope.readable)
+}
+
+/** Precomputes and atomically stores `shell-scope.json` when start gates already proved the sandbox. */
+async function writeShellScope(
+  stateDir: string,
+  rulesFile: RoleRulesFile,
+  rulesDigest: string,
+): Promise<void> {
+  if (!allowsShell(rulesFile.rules) || rulesFile.confinement === null) {
+    return
+  }
+  const checkoutOnly = confinesToCheckout(rulesFile.rules)
+  let scope: ConfinedShellScope
+  if (checkoutOnly) {
+    scope = await checkoutOnlyShellScope(rulesFile.confinement, rulesFile.environment)
+  } else {
+    ;({ scope } = await roleWritableScope(rulesFile.confinement, rulesFile.environment))
+  }
+  await writeFileAtomic(
+    join(stateDir, SHELL_SCOPE_FILE),
+    JSON.stringify({ rulesDigest, checkoutOnly, scope }),
+    { mode: PRIVATE_FILE_MODE },
+  )
+}
+
+async function readCachedShellScope(
+  sealed: SealedRules,
+  checkoutOnly: true,
+): Promise<CheckoutOnlyShellScope | undefined>
+async function readCachedShellScope(
+  sealed: SealedRules,
+  checkoutOnly: false,
+): Promise<ConfinedShellScope | undefined>
+async function readCachedShellScope(
+  sealed: SealedRules,
+  checkoutOnly: boolean,
+): Promise<CheckoutOnlyShellScope | ConfinedShellScope | undefined> {
+  if (sealed.digest === undefined) {
+    return undefined
+  }
+  const text = await readBoundedStateFile(
+    join(dirname(sealed.path), SHELL_SCOPE_FILE),
+    MAX_RULES_FILE_BYTES,
+  ).catch(() => undefined)
+  if (text === undefined) {
+    return undefined
+  }
+  const parsed = parseJsonText(text)
+  if (
+    !(
+      isPlainRecord(parsed) &&
+      hasExactKeys(parsed, SHELL_SCOPE_KEYS) &&
+      parsed.rulesDigest === sealed.digest &&
+      parsed.checkoutOnly === checkoutOnly &&
+      validWritableScope(parsed.scope, checkoutOnly)
+    )
+  ) {
+    return undefined
+  }
+  return parsed.scope
 }
 
 /**
  * Writes the role's recorded environment where the sandboxed shell's bubblewrap, or on macOS its loader, reads
- * it, rewriting it on every call, so no earlier content is ever trusted, and returns the file. It lies beside the
- * rules, in private state every role shell masks and every file tool refuses.
+ * it, skipping the atomic rewrite when a regular 0600 file already holds the exact expected bytes.
  */
 async function writeShellEnvironment(sealed: SealedRules): Promise<string> {
   const path = join(dirname(sealed.path), SHELL_ENVIRONMENT_FILE)
-  await writeFileAtomic(path, environmentFileContent(sealed.file.environment), {
-    mode: PRIVATE_FILE_MODE,
-  })
+  const expected = environmentFileContent(sealed.file.environment)
+  const expectedBytes = Buffer.byteLength(expected)
+  const info = await lstatIfPresent(path).catch(() => undefined)
+  if (
+    info?.isFile() &&
+    info.mode % PERMISSION_MODULUS === PRIVATE_FILE_MODE &&
+    info.size === expectedBytes
+  ) {
+    const existing = await readBoundedStateFile(path, expectedBytes).catch(() => undefined)
+    if (existing === expected) {
+      return path
+    }
+  }
+  await writeFileAtomic(path, expected, { mode: PRIVATE_FILE_MODE })
   return path
 }
 
@@ -61,17 +187,6 @@ async function confinementMasks(protectedPaths: readonly string[]): Promise<Conf
   })
 }
 
-/**
- * The sandboxed form of a confined role's Bash `command`, or undefined when this host cannot create the sandbox
- * the role needs, in which case the command must not run. A checkout-only role (confinesToCheckout) gets the
- * checkout-only shell, which hides the home directory and the per-user and scratch roots; it never falls back to
- * the plain sandbox, since that would show the home directory. Any other confined role gets the plain sandbox.
- * Both sandboxes mask the protected state wherever it lies, give the shell its own process namespace and replace
- * its environment with the role's recorded one, so nothing of the environment the hook runs in reaches it. Inside
- * the sandbox the command runs recorded as one of the role's shell jobs (roleShellJobs.ts), so a later call can see
- * and stop it. The static screen before this is an early refusal only; it is not what keeps the role's shell from
- * protected state.
- */
 async function roleShellCommand(
   given: string,
   sealed: SealedRules,
@@ -85,10 +200,13 @@ async function roleShellCommand(
   }
   const masks = await confinementMasks(file.protectedPaths)
   if (confinesToCheckout(file.rules)) {
-    if (!(await checkoutOnlySandboxAvailable(confinement.checkout))) {
-      return undefined
+    let scope = await readCachedShellScope(sealed, true)
+    if (scope === undefined) {
+      if (!(await checkoutOnlySandboxAvailable(confinement.checkout))) {
+        return undefined
+      }
+      scope = await checkoutOnlyShellScope(confinement, file.environment)
     }
-    const scope = await checkoutOnlyShellScope(confinement, file.environment)
     const environmentFile = await writeShellEnvironment(sealed)
     return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, {
       ...scope,
@@ -96,12 +214,21 @@ async function roleShellCommand(
       environmentFile,
     })
   }
-  if (!(await sandboxAvailable(confinement.checkout))) {
-    return undefined
+  let scope = await readCachedShellScope(sealed, false)
+  if (scope === undefined) {
+    if (!(await sandboxAvailable(confinement.checkout))) {
+      return undefined
+    }
+    ;({ scope } = await roleWritableScope(confinement, file.environment))
   }
-  const { scope } = await roleWritableScope(confinement, file.environment)
   const environmentFile = await writeShellEnvironment(sealed)
   return confinedCommand(command, BASH_PROGRAM, confinement, { ...scope, masks, environmentFile })
 }
 
-export { roleShellCommand, type SealedRules, SHELL_ENVIRONMENT_FILE }
+export {
+  roleShellCommand,
+  type SealedRules,
+  SHELL_ENVIRONMENT_FILE,
+  SHELL_SCOPE_FILE,
+  writeShellScope,
+}

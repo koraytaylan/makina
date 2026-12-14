@@ -180,6 +180,11 @@ function engineAddress(): EngineAddress {
   )
 }
 
+/** Drop the cached engine endpoint so the next access discovers the current server. */
+function forgetEngineAddress(): void {
+  engineAddress().endpoint = undefined
+}
+
 /**
  * Asks Claude Code, through host_hello, where this session's engine server listens, and caches the answer.
  * The engine's MCP server joins the session after the mod's session.start, so it is connected first: that
@@ -306,6 +311,7 @@ export {
   type EngineAccess,
   engineAccess,
   engineCommandOutcome,
+  forgetEngineAddress,
   isBridgeTool,
   isMainChatSession,
   logDebug,

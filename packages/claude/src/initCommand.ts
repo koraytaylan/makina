@@ -6,6 +6,7 @@ import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { initializeMakina } from "@makina/core/init.ts"
 import { parseInitArguments } from "@makina/core/initAnswers.ts"
 import type { InitWizardPort } from "@makina/core/initSettings.ts"
+import { ENGINE_COMMAND_TIMEOUT_MS } from "./bridgeProtocol.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { askThroughMod } from "./planQuestions.ts"
 
@@ -26,19 +27,29 @@ function folderOrUndefined(folder: string): string | undefined {
 async function runInit(args: string, context: CommandContext): Promise<string> {
   const { folder, answers, setup, skipCheck } = parseInitArguments(args.trim())
   let wizard: InitWizardPort | undefined
+  let wizardStop: AbortController | undefined
   if (context.sessionId !== undefined) {
-    wizard = { ask: askThroughMod, signal: new AbortController().signal }
+    wizardStop = new AbortController()
+    const signals = [wizardStop.signal, AbortSignal.timeout(ENGINE_COMMAND_TIMEOUT_MS)]
+    if (context.signal !== undefined) {
+      signals.push(context.signal)
+    }
+    wizard = { ask: askThroughMod, signal: AbortSignal.any(signals) }
   }
-  const { directory, report } = await initializeMakina(
-    context.projectDir,
-    folderOrUndefined(folder),
-    "direct",
-    { answers, setup, skipCheck, wizard },
-  )
-  if (directory === (await canonicalPath(context.projectDir))) {
-    return report
+  try {
+    const { directory, report } = await initializeMakina(
+      context.projectDir,
+      folderOrUndefined(folder),
+      "direct",
+      { answers, setup, skipCheck, wizard },
+    )
+    if (directory === (await canonicalPath(context.projectDir))) {
+      return report
+    }
+    return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
+  } finally {
+    wizardStop?.abort()
   }
-  return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
 }
 
 export { runInit }

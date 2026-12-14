@@ -19,6 +19,7 @@ interface CommandContext {
   readonly projectDir: string
   readonly sessionId?: string
   readonly commands?: Pick<CommandRegistry, "find">
+  readonly signal?: AbortSignal
 }
 
 /** Refuses any argument text a command does not accept; empty text is accepted. */

@@ -80,6 +80,8 @@ const MAX_LISTED_DIRECTORIES = 256
 
 /** The registry name of the remembered listings, which a test clears through {@link reloadSafeRegistry}. */
 const HOOK_LISTINGS = "git-hook-listings"
+/** Registry of in-flight unbounded hook listings keyed by `cwd` so concurrent starts share one probe. */
+const HOOK_LISTINGS_IN_FLIGHT = "git-hook-listings-in-flight"
 
 /** The hook names a directory configured, and when they were listed. */
 interface HookListing {
@@ -90,6 +92,10 @@ interface HookListing {
 /** The listings, oldest first, shared by every plugin instance of the process. */
 function hookListings(): Map<string, HookListing> {
   return reloadSafeRegistry(HOOK_LISTINGS, () => new Map<string, HookListing>())
+}
+
+function inFlightHookListings<T>(): Map<string, Promise<T>> {
+  return reloadSafeRegistry(HOOK_LISTINGS_IN_FLIGHT, () => new Map<string, Promise<T>>())
 }
 
 /**
@@ -121,7 +127,9 @@ export {
   HOOK_LISTING,
   HOOK_LISTING_TTL_MS,
   HOOK_LISTINGS,
+  HOOK_LISTINGS_IN_FLIGHT,
   hookNames,
+  inFlightHookListings,
   MAX_LISTED_DIRECTORIES,
   NO_MATCH_EXIT,
   recalledHookNames,

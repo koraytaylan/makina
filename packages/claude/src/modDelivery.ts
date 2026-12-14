@@ -184,6 +184,51 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
   }
 }
 
+interface RedrawState {
+  running: boolean
+  pending: { readonly $: ModHookContext; readonly signal: AbortSignal } | undefined
+}
+
+const REDRAW_REGISTRY_NAME = "claudeModRedraw"
+
+async function drainRedraws(state: RedrawState): Promise<void> {
+  const next = state.pending
+  if (next === undefined) {
+    state.running = false
+    return
+  }
+  state.pending = undefined
+  try {
+    if (!next.signal.aborted) {
+      await redrawRunViews(next.$, next.signal)
+    }
+  } catch (error) {
+    state.running = false
+    throw error
+  }
+  if (state.pending !== undefined) {
+    return drainRedraws(state)
+  }
+  state.running = false
+}
+
+/** Coalesce pane and progress-band redraws asynchronously without blocking the attach stream. */
+function scheduleRedraw($: ModHookContext, signal: AbortSignal): void {
+  if (signal.aborted) {
+    return
+  }
+  const state = reloadSafeRegistry(
+    REDRAW_REGISTRY_NAME,
+    (): RedrawState => ({ running: false, pending: undefined }),
+  )
+  state.pending = { $, signal }
+  if (state.running) {
+    return
+  }
+  state.running = true
+  ignoreRejection(drainRedraws(state))
+}
+
 /** One request applied by its kind; see {@link applyRequest}, which contains its failure. */
 async function applyByKind(
   $: ModHookContext,
@@ -201,7 +246,7 @@ async function applyByKind(
     return { handledBy: MOD_HANDLER, ...(await applyRoleRequest($, payload, signal)) }
   }
   const outcome = await deliverKnownRequest($, payload)
-  await redrawRunViews($, signal)
+  scheduleRedraw($, signal)
   return outcome
 }
 
@@ -227,4 +272,4 @@ async function applyRequest(
   }
 }
 
-export { applyRequest, MOD_HANDLER, redrawRunViews, whileCommandRuns }
+export { applyRequest, MOD_HANDLER, redrawRunViews, scheduleRedraw, whileCommandRuns }

@@ -7,16 +7,12 @@
  * role processes while the role bridge still serves them, then closes the bridge and the bridge queue.
  */
 
-import { readdir } from "node:fs/promises"
-import { join } from "node:path"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "@makina/core/dispose.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
-import { unlessMissing } from "@makina/core/fsPath.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import type { MakinaHost } from "@makina/core/pluginContract.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -27,7 +23,7 @@ import type {
   LineWriter,
   McpToolDefinition,
 } from "./contract.ts"
-import { bindRoles, startRoleAgents } from "./lifecycleRoles.ts"
+import { bindRoles, reapOrphanRoles, startRoleAgents } from "./lifecycleRoles.ts"
 import { waitForMainModel } from "./mainModelWait.ts"
 import type { serveMcp } from "./mcpServe.ts"
 import { type PaceTimers, startRedrawPacer } from "./redrawPace.ts"
@@ -36,14 +32,12 @@ import type { RoleAgents } from "./roleAgents.ts"
 import { createRoleChannel } from "./roleChannel.ts"
 import type { RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
-import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import {
   createMainSessionFacts,
   createRoleCredentials,
   type MainSessionFactsStore,
   type RoleCredentials,
 } from "./roleRegistry.ts"
-import { removeOrphanState } from "./roleStateOwner.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { bridgeCall, type RouterContext, serverRouter } from "./toolRouter.ts"
@@ -51,30 +45,6 @@ import { redrawOnWorkChange } from "./workRedraw.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
-
-/**
- * Reaps every role state directory's recorded process at engine start, before any saved run is adopted, and
- * removes the directories a dead engine owned. A record that cannot be verified is logged and kept, with its
- * directory; the other records are still reaped.
- */
-async function reapOrphanRoles(stateRoot: string): Promise<void> {
-  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
-  await forEachSequentially(
-    entries.filter((entry) => entry.isDirectory()),
-    (entry) =>
-      reapOrphanRole(join(stateRoot, entry.name)).catch((error: unknown) =>
-        appendDiagnostic(`role state ${entry.name} could not be reaped: ${errorMessage(error)}`),
-      ),
-  )
-}
-
-/** Reaps a role process a dead engine left, then removes its state directory when that engine owned it. */
-async function reapOrphanRole(stateDir: string): Promise<void> {
-  if ((await reapRecordedRoleProcess(stateDir)) === "owned") {
-    return
-  }
-  await removeOrphanState(stateDir)
-}
 
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
 interface ClaudeServerDeps {
@@ -170,13 +140,16 @@ function routerContext(
   config: ClaudeEngineConfig,
   parts: ClaudeHostParts,
   queue: BridgeProducer,
-  roles: Pick<LoadedEngine, "agents" | "credentials"> & { readonly facts: MainSessionFactsStore },
+  roles: Pick<LoadedEngine, "agents" | "credentials"> & {
+    readonly facts: MainSessionFactsStore
+    readonly signal?: AbortSignal
+  },
 ): RouterContext {
   // With roles as processes no agent is this engine's, so a turn end reaching this channel names something it never admitted.
   const orphanChannel = createRoleChannel(queue, (turn) => {
     ignoreRejection(appendDiagnostic(`role agent ${turn.agentId} ended a turn nothing admitted`))
   })
-  const { agents, facts, credentials } = roles
+  const { agents, facts, credentials, signal } = roles
   return {
     config,
     parts,
@@ -185,7 +158,7 @@ function routerContext(
       queue,
       commands: parts.commands,
       facts,
-      command: { projectDir: config.projectDir, sessionId: config.sessionId },
+      command: { projectDir: config.projectDir, sessionId: config.sessionId, signal },
       roleEvent: agents?.receiveEvent ?? orphanChannel.receive,
     },
     admission: createCallAdmission(),
@@ -258,6 +231,37 @@ async function loadEngine(
   }
 }
 
+/** The engine server's ordered, one-shot teardown: abort active commands, stop roles, unload Makina, close bridge and queue. */
+function serverUnload(parts: {
+  readonly serverStop: AbortController
+  readonly agents: RoleAgents | undefined
+  readonly unloadMakina: () => Promise<void>
+  readonly unbindRuntime: () => void
+  readonly roles: RoleSupervisor | undefined
+  readonly bridge: RoleBridge | undefined
+  readonly queue: BridgeProducer
+}): () => Promise<void> {
+  const { serverStop, agents, unloadMakina, unbindRuntime, roles, bridge, queue } = parts
+  // The stop markers come first and alone reach a role agent for certain. The rest mirrors plugin.ts:
+  // lifetime end, abort, settle, planning, repairs, and the sessions (which end their roles) inside
+  // unloadMakina. Then the runtime is unbound, the roles drain while the bridge still serves them, the
+  // bridge closes, and the queue closes last, after the drain's reports.
+  return unloadOnce([
+    () => Promise.resolve(serverStop.abort()),
+    async () => {
+      await agents?.markStopped()
+    },
+    unloadMakina,
+    () => Promise.resolve(agents?.close()),
+    () => Promise.resolve(unbindRuntime()),
+    () => drainRoles(roles),
+    async () => {
+      await bridge?.close()
+    },
+    () => queue.close(),
+  ])
+}
+
 /**
  * Load Makina for one Claude Code process and return its lifecycle. Each Claude Code process has its
  * own engine server, so a successor waits on the run lock, not on a predecessor's drain. A failed
@@ -280,7 +284,7 @@ async function startClaudeServer(
     return failAfterCleanup(
       error,
       [
-        () => unloadMakina(),
+        unloadMakina,
         async () => {
           await bridge?.close()
         },
@@ -289,38 +293,29 @@ async function startClaudeServer(
       SERVER_CLEANUP_LABEL,
     )
   }
-  const context = routerContext(config, parts, queue, { facts, credentials, agents })
-  // The stop markers come first and alone reach a role agent for certain. The rest mirrors plugin.ts:
-  // lifetime end, abort, settle, planning, repairs, and the sessions (which end their roles) inside
-  // unloadMakina. Then the runtime is unbound, the roles drain while the bridge still serves them, the
-  // bridge closes, and the queue closes last, after the drain's reports.
-  const unload = unloadOnce([
-    async () => {
-      await agents?.markStopped()
-    },
-    () => unloadMakina(),
-    () => {
-      agents?.close()
-      return Promise.resolve()
-    },
-    () => {
-      unbindRuntime()
-      return Promise.resolve()
-    },
-    () => drainRoles(deps.roles),
-    async () => {
-      await bridge?.close()
-    },
-    () => queue.close(),
-  ])
+  const serverStop = new AbortController()
+  const context = routerContext(config, parts, queue, {
+    facts,
+    credentials,
+    agents,
+    signal: serverStop.signal,
+  })
   return {
     serve: (input, output, signal) =>
       serveConnection({ serve: deps.serve, context }, input, output, signal),
     bridgeCall: (name, body) => bridgeCall(context, name, body),
     subscribe: (subscriber) => queue.subscribe(subscriber),
-    unload,
+    unload: serverUnload({
+      serverStop,
+      agents,
+      unloadMakina,
+      unbindRuntime,
+      roles: deps.roles,
+      bridge,
+      queue,
+    }),
   }
 }
 
 export type { ClaudeServerDeps }
-export { reapOrphanRoles, redrawingStageListener, startClaudeServer }
+export { redrawingStageListener, startClaudeServer }

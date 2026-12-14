@@ -9,7 +9,8 @@
  * registers live in the modules beside it.
  */
 
-import { type Attachment, ensureAttached } from "./modAttach.ts"
+import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
+import { ensureAttached } from "./modAttach.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
 import { registerDashboardPane } from "./modPaneRender.ts"
@@ -26,29 +27,51 @@ import { registerProgressBand } from "./progressBandHook.ts"
 /** The session end `/clear` raises: the conversation starts over, but the session, its engine and its agents go on. */
 const CLEAR_END_REASON = "clear"
 
+const MOD_MAIN_SESSION_REGISTRY_NAME = "claudeModMainSession"
+
+interface ModMainSessionState extends MainSession {
+  started: boolean
+  controller: AbortController
+}
+
+interface ModMainSessionHolder {
+  current: ModMainSessionState
+}
+
+function createMainSessionState(): ModMainSessionState {
+  const controller = new AbortController()
+  return {
+    started: false,
+    interactive: false,
+    turnId: undefined,
+    attachment: { running: false },
+    controller,
+    ending: controller.signal,
+  }
+}
+
 export const register: Register = (on) => {
-  const unload = new AbortController()
+  const holder = reloadSafeRegistry(
+    MOD_MAIN_SESSION_REGISTRY_NAME,
+    (): ModMainSessionHolder => ({ current: createMainSessionState() }),
+  )
+  if (holder.current.controller.signal.aborted) {
+    holder.current = createMainSessionState()
+  }
+  const session = holder.current
+  const unload = session.controller
   registerDashboardPane(on)
   registerProgressBand(on)
   registerRoleHooks(on, unload.signal)
-  let started = false
-  const attachment: Attachment = { running: false }
-  // Commands start no turn of their own; the main loop's turn id is the one /makina-stop aborts.
-  const session: MainSession = {
-    interactive: false,
-    turnId: undefined,
-    attachment,
-    ending: unload.signal,
-  }
   on("session.start", async ($, e, next) => {
-    if (!started) {
-      started = true
+    if (!session.started) {
+      session.started = true
       if (await isMainChatSession($)) {
         session.interactive = e.isInteractive
         // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
         $.ui.status(undefined)
         registerCommands($)
-        ensureAttached($, attachment, unload.signal)
+        ensureAttached($, session.attachment, unload.signal)
       }
     }
     return next(e)

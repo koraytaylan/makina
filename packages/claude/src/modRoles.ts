@@ -277,7 +277,9 @@ async function aimsAtRoleAgent($: ModHookContext, e: ModToolCall): Promise<boole
   const agents = await $.agent.list()
   return agents.some(
     ({ id, name, type }) =>
-      isRoleAgentType(type) && (text.includes(id) || (name !== undefined && text.includes(name))),
+      isRoleAgentType(type) &&
+      ((id !== "" && text.includes(id)) ||
+        (name !== undefined && name !== "" && text.includes(name))),
   )
 }
 

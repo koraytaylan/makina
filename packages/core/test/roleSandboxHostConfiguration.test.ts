@@ -9,6 +9,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM, shellQuote } from "../src/execution.ts"
 import {
+  caseFoldedSubpathPattern,
   HOST_CONFIGURATION_NAMES,
   hostConfigurationPattern,
 } from "../src/hostConfigurationPaths.ts"
@@ -40,7 +41,7 @@ function nameRule(...roots: string[]): string {
   return `(deny file-write* ${roots.map((root) => `(regex #"${hostConfigurationPattern(root)}")`).join(" ")})`
 }
 
-test("a Seatbelt profile refuses the declared names inside every writable tree, after the writes and the pins and before the masks, on either view", () => {
+test("a Seatbelt profile refuses the declared names inside the checkout while allowing build/scratch roots, and emits case-folded Git hold patterns", () => {
   const scope = {
     hidden: [],
     writable: ["/build"],
@@ -49,10 +50,12 @@ test("a Seatbelt profile refuses the declared names inside every writable tree, 
     masks: [{ path: "/build/state", kind: "directory" as const }],
   }
   const profile = roleSeatbeltProfile(LINKED, scope, "/Users/u")
-  // The shared Git directory is read-only to this role and the held path is read-only again: neither is a root.
-  const rule = nameRule("/repo/.makina/checkout", "/repo/.git/wt", "/build", "/build/tmp")
+  const rule = nameRule("/repo/.makina/checkout")
   expect(profile).toContain(`(deny file-write-unlink (literal "/repo/.makina/checkout") `)
-  expect(profile).toContain(` ${rule} (deny file-read* file-write* process-exec* `)
+  expect(profile).toContain(rule)
+  expect(profile).not.toContain(nameRule("/build"))
+  expect(profile).not.toContain(nameRule("/build/tmp"))
+  expect(profile).toContain(`(regex #"${caseFoldedSubpathPattern(LINKED.checkout, ".git")}")`)
   expect(profile.indexOf(rule)).toBeGreaterThan(profile.indexOf("(deny file-write-unlink"))
   const hidden = roleSeatbeltProfile(LINKED, { ...scope, hidden: ["/Users"] }, "/Users/u")
   expect(hidden).toContain(rule)

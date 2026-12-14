@@ -267,6 +267,33 @@ async function runCapturedGit(
   }
 }
 
+/**
+ * Runs a working-tree `git` command alongside a single `WHOLE_INDEX_LISTING` dump and refuses
+ * hidden index marks in linked checkouts without a duplicate `ls-files` spawn.
+ */
+async function gitStatusWithIndex(
+  cwd: string,
+  args: string[],
+  options: GitOptions = {},
+): Promise<{ result: RunResult; entries: IndexEntry[] }> {
+  let entries: IndexEntry[] = []
+  const result = await journaled({ cwd, args, input: options.input }, async () => {
+    await refuseAdd(cwd, args, options)
+    const [statusResult, listed] = await Promise.all([
+      runCapturedGit(cwd, args, options),
+      runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], options),
+    ])
+    if (listed.code === 0) {
+      entries = indexEntries(listed.stdout)
+    }
+    if (statusResult.code === 0) {
+      await refuseMarksInLinkedCheckout(cwd, entries)
+    }
+    return statusResult
+  })
+  return { result, entries }
+}
+
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
 async function gitOk(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
   const result = await git(cwd, args, options)
@@ -325,6 +352,7 @@ export {
   git,
   gitOk,
   gitOkWithInput,
+  gitStatusWithIndex,
   LITERAL_PATHSPECS,
   SPARSE_CHECK_RULES,
   shortOid,

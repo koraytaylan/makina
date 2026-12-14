@@ -12,6 +12,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { BASH_PROGRAM, shellQuote } from "./execution.ts"
 import { canonicalPathSync } from "./fsCanonicalPath.ts"
+import { caseFoldedSubpathPattern } from "./hostConfigurationPaths.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   bashWritesSharedGit,
@@ -19,6 +20,7 @@ import {
   type ConfinedShellScope,
   type Confinement,
   gitConfigurationFiles,
+  heldGitSubpaths,
   NO_WRITABLE_SCOPE,
   sharedGitPathsHeld,
   sparsePatternsHeld,
@@ -56,6 +58,8 @@ const PROBE_VIEW: SeatbeltView = {
     { path: "/private/var/empty", writable: false },
   ],
   masks: ["/private/var/empty"],
+  heldPatterns: [caseFoldedSubpathPattern("/private/var/empty", "held")],
+  hostConfigurationRoots: ["/private/var/empty"],
 }
 
 /** The write rules of a role's own trees, in the order bubblewrap mounts them (roleSandboxBubblewrap.ts). */
@@ -114,11 +118,16 @@ function roleSeatbeltProfile(
     ...sharedGitPathsHeld(confinement),
     ...sparsePatternsHeld(confinement),
   ].map((path) => ({ path, writable: false }))
+  const heldPatterns = heldGitSubpaths(confinement).map(([base, rel]) =>
+    caseFoldedSubpathPattern(base, rel),
+  )
   return seatbeltProfile({
     hidden: [...scope.hidden, ...holding],
     exposed: [...new Set([commonDirectory, ...writes.map((rule) => rule.path), ...readable])],
     writes: [...writes, ...held],
     masks: [...masks.filter((mask) => !holdsRoleTree(mask)), join(home, ...KEYCHAINS)],
+    heldPatterns,
+    hostConfigurationRoots: [checkout],
   })
 }
 

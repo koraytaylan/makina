@@ -126,8 +126,12 @@ async function stopAgent(state: AgentState, agentId: string, signal?: AbortSigna
 }
 
 /** Registers a role's type and answers its full name; a reload drops a plugin's types, so each start does this. */
-async function registerType(state: AgentState, agent: AgentRole): Promise<string> {
-  const answer = await askMod(state, { kind: "role.register", specFile: agent.specFile })
+async function registerType(
+  state: AgentState,
+  agent: AgentRole,
+  signal?: AbortSignal,
+): Promise<string> {
+  const answer = await askMod(state, { kind: "role.register", specFile: agent.specFile }, signal)
   if (answer.outcome !== "registered") {
     throw refusal(`the host did not take a role's agent type: ${answerReason(answer)}`)
   }

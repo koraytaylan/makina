@@ -185,7 +185,21 @@ function hostConfigurationPattern(root: string): string {
   return `^${[...root].map(literalPattern).join("")}/(.*/)?(${names})(/.*)?$`
 }
 
+/** Trailing slashes stripped from a canonical base before joining a relative pattern. */
+const TRAILING_SLASHES = /\/+$/u
+
+/** Leading slashes stripped from a relative subpath before joining onto a canonical base. */
+const LEADING_SLASHES = /^\/+/u
+
+/** Case-insensitive subpath regex pattern for `relative` under canonical `base`, safe for Seatbelt. */
+function caseFoldedSubpathPattern(base: string, relative: string): string {
+  const cleanBase = base.replace(TRAILING_SLASHES, "")
+  const cleanRelative = relative.replace(LEADING_SLASHES, "")
+  return `^${[...cleanBase].map(literalPattern).join("")}/${[...cleanRelative].map(foldedPattern).join("")}(/.*)?$`
+}
+
 export {
+  caseFoldedSubpathPattern,
   HOST_CONFIGURATION_NAMES,
   hostConfigurationName,
   hostConfigurationPattern,

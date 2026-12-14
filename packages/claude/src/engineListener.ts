@@ -82,23 +82,36 @@ function byteChannel(): {
   readonly end: () => void
 } {
   const holder: { controller?: ReadableStreamDefaultController<Uint8Array> } = {}
+  let ended = false
   const bytes = new ReadableStream<Uint8Array>({
     start: (controller) => {
       holder.controller = controller
     },
+    cancel: () => {
+      ended = true
+    },
   })
-  let ended = false
   return {
     bytes,
     push: (chunk) => {
-      if (!ended) {
-        holder.controller?.enqueue(chunk)
+      if (ended || holder.controller === undefined) {
+        return
+      }
+      try {
+        holder.controller.enqueue(chunk)
+      } catch {
+        ended = true
       }
     },
     end: () => {
-      if (!ended) {
-        ended = true
+      if (ended) {
+        return
+      }
+      ended = true
+      try {
         holder.controller?.close()
+      } catch {
+        // Stream consumer already closed or cancelled.
       }
     },
   }

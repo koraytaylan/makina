@@ -23,6 +23,10 @@ interface SeatbeltView {
   readonly writes: readonly SeatbeltWriteRule[]
   /** Protected paths: unreadable and unwritable wherever they lie, even inside an exposed or writable tree. */
   readonly masks: readonly string[]
+  /** Case-folded regex patterns denying writes to held Git paths on case-insensitive volumes. */
+  readonly heldPatterns?: readonly string[]
+  /** Roots where host-configuration filenames are refused; defaults to all writable roots. */
+  readonly hostConfigurationRoots?: readonly string[]
 }
 
 /** Code points below this one are control characters, which no profile string may hold. */
@@ -207,12 +211,22 @@ function pinRules(view: SeatbeltView): string[] {
  * holds a name no file has yet. It follows the write rules, so none of them undoes it.
  */
 function hostConfigurationRules(view: SeatbeltView): string[] {
-  const roots = [...new Set(view.writes.filter((rule) => rule.writable).map((rule) => rule.path))]
-  if (roots.length === 0) {
-    return []
+  const roots = [
+    ...new Set(
+      view.hostConfigurationRoots ??
+        view.writes.filter((rule) => rule.writable).map((rule) => rule.path),
+    ),
+  ]
+  const rules: string[] = []
+  if (roots.length > 0) {
+    const patterns = roots.map((root) => `(regex #"${hostConfigurationPattern(root)}")`)
+    rules.push(`(deny file-write* ${patterns.join(" ")})`)
   }
-  const patterns = roots.map((root) => `(regex #"${hostConfigurationPattern(root)}")`)
-  return [`(deny file-write* ${patterns.join(" ")})`]
+  if (view.heldPatterns !== undefined && view.heldPatterns.length > 0) {
+    const patterns = view.heldPatterns.map((pattern) => `(regex #"${pattern}")`)
+    rules.push(`(deny file-write* ${patterns.join(" ")})`)
+  }
+  return rules
 }
 
 /** The rules of the masks, which come last so that no earlier rule shows a protected path. */

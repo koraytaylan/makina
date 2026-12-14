@@ -15,6 +15,7 @@ import { ignoreRejection } from "../../core/src/noop.ts"
 import { type ActionChoice, type ActionSteps, actionSteps } from "../../core/src/nowAction.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import { askStep, cancelledReply } from "./commandConfirm.ts"
+import { whileCommandRuns } from "./modDelivery.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openPlanDetailPress, openTaskDetailPress, selectTabPress } from "./modPane.ts"
 import { refreshDashboardPane } from "./modPaneRead.ts"
@@ -75,8 +76,10 @@ async function runConfirmedAction(
     cancelledReply($, choices[0]?.name ?? action.kind)
     return
   }
-  await postFactsBeforeCommand($)
-  showOutcome($, (await runCommandInEngine($, picked.name, choiceArguments(picked))).text)
+  await whileCommandRuns($, async () => {
+    await postFactsBeforeCommand($)
+    showOutcome($, (await runCommandInEngine($, picked.name, choiceArguments(picked))).text)
+  })
   await refreshDashboardPane($)
   $.ui.invalidate("ui.render")
 }

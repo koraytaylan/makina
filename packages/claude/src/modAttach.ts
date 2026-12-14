@@ -9,6 +9,7 @@
 import { doublingBackoffMs } from "../../core/src/backoff.ts"
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
 import { asRefusal, shownCause } from "../../core/src/errorMessage.ts"
+import { excerpt } from "../../core/src/excerpt.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
 import {
@@ -19,10 +20,16 @@ import {
 } from "./bridgeProtocol.ts"
 import { parsePushedRequest } from "./bridgeReplies.ts"
 import { bindDeliveryRecord, type DeliveryTarget, deliver } from "./modAnswers.ts"
-import { redrawRunViews } from "./modDelivery.ts"
+import { scheduleRedraw } from "./modDelivery.ts"
 import { postFirstFacts } from "./modFacts.ts"
 import type { ModProcessResult } from "./modServiceTypes.js"
-import { engineAccess, logDebug, logTranscript, sleepFor } from "./modSupport.ts"
+import {
+  engineAccess,
+  forgetEngineAddress,
+  logDebug,
+  logTranscript,
+  sleepFor,
+} from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 
 /** One attach of the mod: whose requests it delivers, and whether its stream came up. */
@@ -36,7 +43,9 @@ const ATTACH_ENTRY = "packages/claude/src/attach.ts"
 /** Attaches in a row that never came up before the mod stops attaching and says so. */
 const ATTACH_ATTEMPTS = 5
 
-/** Most characters of a pushed line beside its payload: the id and the JSON around both. */
+/** Most characters of attach stderr buffered and surfaced as disconnect cause. */
+const MAX_ATTACH_STDERR_CHARACTERS = 512
+
 const PUSHED_ENVELOPE_CHARACTERS = 256
 
 /** Most characters of one pushed line: a request's payload at its bound, and its envelope. */
@@ -60,25 +69,29 @@ function pushedLines(pending: { text: string }, piece: string): string[] {
 }
 
 /**
- * Takes one line of the attach process: its first says the stream is up, which is when the main
- * session's model and effort are posted if they never were and the run views are drawn; each later
- * one is a request.
+ * Takes one line of the attach process: its first says the stream is up, which schedules facts post
+ * and run-view redraw asynchronously without stalling subsequent stream frames.
  */
 async function takeLine($: ModHookContext, session: AttachSession, line: string): Promise<void> {
   if (line === ATTACHED_LINE) {
     session.attached = true
-    await postFirstFacts($)
-    await redrawRunViews($, session.signal)
+    ignoreRejection(
+      postFirstFacts($).finally(() => {
+        scheduleRedraw($, session.signal)
+      }),
+    )
     return
   }
   await deliver($, session, parsePushedRequest(line))
 }
 
 /**
- * Runs one attach process to its end and resolves with how it ended. The session's end leaves its
- * stream, which ends the process; so does any failure to read or deliver, which is thrown.
+ * Runs one attach process to its end and resolves with how it ended plus bounded stderr.
  */
-async function readAttach($: ModHookContext, session: AttachSession): Promise<ModProcessResult> {
+async function readAttach(
+  $: ModHookContext,
+  session: AttachSession,
+): Promise<{ readonly result: ModProcessResult; readonly stderr: string }> {
   const { access, signal } = session
   const stream = $.process.spawn({
     argv: ["bun", `${$.plugin.root}/${ATTACH_ENTRY}`, access.socket],
@@ -86,9 +99,10 @@ async function readAttach($: ModHookContext, session: AttachSession): Promise<Mo
   })
   const leave = (): void => ignoreRejection(stream.return({ code: null, signal: null }))
   const pending = { text: "" }
+  let stderr = ""
   signal.addEventListener("abort", leave, { once: true })
   try {
-    return await repeatSequentially<ModProcessResult>(async () => {
+    const result = await repeatSequentially<ModProcessResult>(async () => {
       const step = await stream.next()
       if (step.done) {
         return step.value
@@ -99,9 +113,11 @@ async function readAttach($: ModHookContext, session: AttachSession): Promise<Mo
         )
       } else {
         logDebug($, `the attach process said: ${step.value.text}`)
+        stderr = excerpt(`${stderr}${step.value.text}`.trim(), MAX_ATTACH_STDERR_CHARACTERS)
       }
       return REPEAT
     })
+    return { result, stderr }
   } catch (error) {
     leave()
     throw error
@@ -123,10 +139,16 @@ async function attachOnce(
   let cause = "the engine server closed the connection"
   let superseded = false
   try {
-    const ended = await readAttach($, session)
+    const { result: ended, stderr } = await readAttach($, session)
     superseded = ended.code === ATTACH_SUPERSEDED_EXIT
+    if (!superseded && ended.code !== 0 && ended.code !== null && stderr !== "") {
+      cause = stderr
+    }
   } catch (error) {
     cause = shownCause(error)
+  }
+  if (!(session.attached || superseded)) {
+    forgetEngineAddress()
   }
   return { attached: session.attached, superseded, cause }
 }

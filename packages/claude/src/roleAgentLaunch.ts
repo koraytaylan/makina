@@ -17,6 +17,7 @@ import {
 } from "./roleAgentSpec.ts"
 import type { AgentRole, AgentTurn } from "./roleAgentTurns.ts"
 import type { RoleSpec } from "./roleContract.ts"
+import { writeShellScope } from "./roleHookShell.ts"
 import { stateFiles } from "./roleProcessStateFiles.ts"
 import { requireSafeWritableTrees } from "./roleProcessWritable.ts"
 import { rulesFileDigest } from "./roleRules.ts"
@@ -94,6 +95,7 @@ async function prepareRoleAgent(
   await (scope.checkStart ?? requireRoleStart)(spec, signal)
   const instructions = await readUserInstructions()
   const { stateDir } = spec
+  const rulesDigest = rulesFileDigest({ ...rulesFile })
   await makeOwnedStateDirectory(stateDir)
   await mkdir(join(stateDir, ROLE_COMPACTIONS_DIRECTORY), {
     recursive: true,
@@ -102,6 +104,9 @@ async function prepareRoleAgent(
   await writeFileAtomic(stateFiles(stateDir).rules, JSON.stringify(rulesFile), {
     mode: PRIVATE_FILE_MODE,
   })
+  if (scope.checkStart === undefined) {
+    await writeShellScope(stateDir, rulesFile, rulesDigest)
+  }
   await writeRoleCredential(stateDir, credential)
   await writeRoleAgentRecord(stateDir, {
     checkout: spec.cwd,
@@ -123,7 +128,7 @@ async function prepareRoleAgent(
       stopAsked: false,
       foreignTurns: 0,
     },
-    rulesDigest: rulesFileDigest({ ...rulesFile }),
+    rulesDigest,
   }
 }
 

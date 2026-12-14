@@ -152,6 +152,25 @@ function sparsePatternsHeld(confinement: Confinement): string[] {
   return [join(confinement.gitDirectory, SPARSE_PATTERNS_PATH)]
 }
 
+/** Pairs of `(base, relative)` for every Git configuration/hook/sparse path held read-only by the shell. */
+function heldGitSubpaths(confinement: Confinement): readonly (readonly [string, string])[] {
+  const { checkout, gitDirectory, commonDirectory } = confinement
+  if (bashWritesSharedGit(confinement)) {
+    return [
+      [commonDirectory, SHARED_CONFIGURATION],
+      [commonDirectory, COMMON_DIRECTORY_FILE],
+      [commonDirectory, WORKTREE_CONFIGURATION],
+      [commonDirectory, HOOKS_DIRECTORY],
+    ]
+  }
+  return [
+    [checkout, GIT_ENTRY],
+    [gitDirectory, COMMON_DIRECTORY_FILE],
+    [gitDirectory, WORKTREE_CONFIGURATION],
+    [gitDirectory, SPARSE_PATTERNS_PATH],
+  ]
+}
+
 /**
  * The directories above `path` that lie inside one of `roots`, the nearest first. A role that may write
  * such a directory could move it away and build its own tree at the old path, so each mechanism holds
@@ -177,6 +196,7 @@ export {
   bashWritesSharedGit,
   gitConfigurationFiles,
   HOOKS_DIRECTORY,
+  heldGitSubpaths,
   NO_WRITABLE_SCOPE,
   sharedGitPathsHeld,
   sparsePatternsHeld,
