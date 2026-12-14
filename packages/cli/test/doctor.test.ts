@@ -215,3 +215,41 @@ test("a command line manifest with no version or no engines.bun of the form >=x.
     `refused: ${manifest} declares no version or no engines.bun of the form >=x.y.z; reinstall makina`,
   )
 })
+
+test("runDoctor overlaps sandbox and host find probes concurrently", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  let releaseSandbox!: () => void
+  let releaseFind!: () => void
+  let arrived = 0
+  const bump = (): void => {
+    arrived += 1
+    if (arrived === 2) {
+      releaseSandbox()
+      releaseFind()
+    }
+  }
+  const report = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      sandbox: async () => {
+        await new Promise<void>((resolve) => {
+          releaseSandbox = resolve
+          bump()
+        })
+        return { plain: true, checkoutOnly: true }
+      },
+      find: async (program) => {
+        if (program === "opencode") {
+          await new Promise<void>((resolve) => {
+            releaseFind = resolve
+            bump()
+          })
+        }
+        return `/usr/bin/${program}`
+      },
+    }),
+  )
+  expect(report.ok).toBe(true)
+})

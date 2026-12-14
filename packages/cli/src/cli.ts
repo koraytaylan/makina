@@ -5,7 +5,7 @@
  */
 import { errorMessage, refusalOf } from "@makina/core/errorMessage.ts"
 import { type AuthContext, authCommand } from "./authCommand.ts"
-import type { CliManifest } from "./cliManifest.ts"
+import { type CliManifest, requireSupportedBun } from "./cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "./doctor.ts"
 import { type InstallContext, installCommand, uninstallCommand } from "./installCommand.ts"
 
@@ -14,6 +14,7 @@ interface CliContext extends InstallContext {
   readonly manifest: CliManifest
   readonly probes: DoctorProbes
   readonly auth: AuthContext
+  readonly bunVersion?: string
 }
 
 /** What a command printed and how it ended. */
@@ -68,10 +69,13 @@ async function dispatch(
 ): Promise<CliOutcome> {
   switch (command) {
     case "install":
+      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
       return succeeded(await installCommand(words, context))
     case "uninstall":
+      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
       return succeeded(await uninstallCommand(words, context))
     case "auth":
+      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
       return succeeded(await authCommand(words, context.auth))
     case "doctor": {
       const report = await runDoctor(context.paths, context.manifest.minimumBun, context.probes)

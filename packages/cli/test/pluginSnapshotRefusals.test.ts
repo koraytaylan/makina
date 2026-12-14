@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { chmod, link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import {
   OWNER_ALL,
@@ -11,11 +12,14 @@ import {
   scratchDirectories,
   UNDELETABLE_ENTRIES,
 } from "@makina/core/test/execution.ts"
+import { pointerPath } from "../src/pluginEntries.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
 import {
   checkout,
+  commitRevision,
   deployLeftovers,
+  SECOND_REVISION,
   WORKSPACE_PACKAGE,
   writeSettings,
 } from "./pluginSnapshotFixtures.ts"
@@ -133,4 +137,47 @@ test("a checkout with no installed dependencies, or no link for a workspace pack
   )
   expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
   expect(await deployLeftovers(paths)).toEqual([])
+})
+
+test("claudeSettingsFor throwing after snapshot build cleans up the newly built unused snapshot", async () => {
+  const paths = await checkout(fixture)
+  await writeSettings(paths, {})
+  const validated = {
+    ...paths,
+    validatePlugin: async () => {
+      await writeFile(paths.claudeSettings, "not json")
+      return []
+    },
+  }
+  await expect(installSnapshot(validated, { host: "all" })).rejects.toThrow("is not a JSON object")
+  expect(await deployLeftovers(paths)).toEqual([])
+})
+
+describe.skipIf(RUNS_AS_ROOT)("host all rollback", () => {
+  test("a Claude settings write failure on host all restores OpenCode's pointer and removes the new snapshot", async () => {
+    const paths = await checkout(fixture)
+    const first = await installSnapshot(paths, { host: "opencode" })
+    const prevPointer = await readFile(pointerPath(paths), "utf8")
+    await writeSettings(paths, {})
+    const directory = join(paths.claudeSettings, "..")
+    let locked = false
+    const validated = {
+      ...paths,
+      validatePlugin: async () => {
+        if (!locked) {
+          locked = true
+          await chmod(directory, UNDELETABLE_ENTRIES)
+        }
+        return []
+      },
+    }
+    try {
+      await commitRevision(paths.repository, SECOND_REVISION)
+      await expect(installSnapshot(validated, { host: "all" })).rejects.toThrow("cannot be written")
+      expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
+      expect(await pathPresent(first)).toBe(true)
+    } finally {
+      await chmod(directory, OWNER_ALL)
+    }
+  })
 })

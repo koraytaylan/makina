@@ -7,7 +7,6 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import type { HostPlatform } from "@makina/core/hostPlatform.ts"
-import { mapSequentially } from "@makina/core/sequential.ts"
 import { entryPath } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
 import { type OwnPluginDir, ownPluginDirs } from "./installedHosts.ts"
@@ -90,11 +89,10 @@ function loadable({ entry, snapshot }: OwnPluginDir): Promise<boolean> {
 async function claudeFinding(
   paths: SnapshotPaths,
   find: ProgramFinder,
-  sandbox: SandboxAnswer | string,
+  sandbox: Promise<SandboxAnswer | string> | SandboxAnswer | string,
 ): Promise<HostFinding> {
-  const program = await find("claude")
+  const [program, installed] = await Promise.all([find("claude"), claudeInstall(paths)])
   const where = programWhere("claude", program)
-  const installed = await claudeInstall(paths)
   if (typeof installed === "string") {
     return { runs: false, line: { mark: "note", text: `Claude Code (${where}): ${installed}.` } }
   }
@@ -107,7 +105,7 @@ async function claudeFinding(
       },
     }
   }
-  const present = await mapSequentially(installed, loadable)
+  const present = await Promise.all(installed.map(loadable))
   const gone = installed.filter((_, index) => !present[index]).map(({ entry }) => entry)
   if (gone.length > 0) {
     return {
@@ -128,7 +126,8 @@ async function claudeFinding(
       },
     }
   }
-  if (typeof sandbox === "string" || !sandbox.checkoutOnly) {
+  const resolvedSandbox = await sandbox
+  if (typeof resolvedSandbox === "string" || !resolvedSandbox.checkoutOnly) {
     return {
       runs: false,
       line: {
@@ -145,9 +144,8 @@ async function claudeFinding(
  * through a pointer that names a complete snapshot.
  */
 async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promise<HostFinding> {
-  const program = await find("opencode")
+  const [program, kind] = await Promise.all([find("opencode"), installedEntryKind(paths)])
   const where = programWhere("opencode", program)
-  const kind = await installedEntryKind(paths)
   if (kind === undefined) {
     return {
       runs: false,
@@ -190,9 +188,12 @@ async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promi
 async function hostLines(
   paths: SnapshotPaths,
   find: ProgramFinder,
-  sandbox: SandboxAnswer | string,
+  sandbox: Promise<SandboxAnswer | string> | SandboxAnswer | string,
 ): Promise<DoctorLine[]> {
-  const findings = [await claudeFinding(paths, find, sandbox), await openCodeFinding(paths, find)]
+  const findings = await Promise.all([
+    claudeFinding(paths, find, sandbox),
+    openCodeFinding(paths, find),
+  ])
   const lines = findings.map((finding) => finding.line)
   if (findings.some((finding) => finding.runs)) {
     return lines

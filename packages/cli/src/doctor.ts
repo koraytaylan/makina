@@ -130,13 +130,18 @@ async function runDoctor(
   minimumBun: string,
   probes: DoctorProbes = machineProbes(),
 ): Promise<DoctorReport> {
-  const [sandbox, gitResult] = await Promise.all([sandboxAnswer(probes), gitLine(probes)])
+  const sandboxPromise = sandboxAnswer(probes)
+  const [sandbox, gitResult, hosts] = await Promise.all([
+    sandboxPromise,
+    gitLine(probes),
+    hostLines(paths, probes.find, sandboxPromise),
+  ])
   const found: DoctorLine[] = [
     platformLine(probes.platform),
     bunLine(probes.bunVersion, minimumBun),
     gitResult,
     sandboxLine(sandbox, probes.platform),
-    ...(await hostLines(paths, probes.find, sandbox)),
+    ...hosts,
   ]
   const ok = found.every((line) => line.mark !== "fix")
   let verdict = "Nothing blocks a run: start a session in a repository and run /makina-init."

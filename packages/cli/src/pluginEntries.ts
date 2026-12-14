@@ -69,7 +69,6 @@ function pointerPath(paths: SnapshotPaths): string {
  */
 async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): Promise<void> {
   const pointer = pointerPath(paths)
-  await writeFileAtomic(pointer, `${pathToFileURL(snapshot).href}\n`)
   await mkdir(paths.entryDir, { recursive: true })
   await forEachSequentially(ENTRY_MODULES, async (name) => {
     const source = snapshotEntrySource(pointer, name)
@@ -80,6 +79,7 @@ async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): P
     }
     await writeFileAtomic(entry, source)
   })
+  await writeFileAtomic(pointer, `${pathToFileURL(snapshot).href}\n`)
 }
 
 /**

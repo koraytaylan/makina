@@ -5,7 +5,7 @@
  * snapshot owns everything it loads.
  */
 import { createHash } from "node:crypto"
-import { copyFile, cp, readdir, readFile } from "node:fs/promises"
+import { copyFile, cp, lstat, readdir, readFile } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import { compareCodeUnits } from "@makina/core/compare.ts"
 import { errorCode, refusalOf } from "@makina/core/errorMessage.ts"
@@ -160,9 +160,18 @@ async function bunInstall(snapshot: string): Promise<void> {
   }
 }
 
+/** Whether `modules` is an existing directory already populated for the release. */
+function hasInstalledModules(modules: string): Promise<boolean> {
+  return lstat(modules).then(
+    (entry) => entry.isDirectory(),
+    () => false,
+  )
+}
+
 /**
  * The snapshot of the release at `directory`, named `<version>-<digest>`: its served files copied, its workspace
- * manifest written back as `package.json`, and its dependencies installed by `install` inside the snapshot.
+ * manifest written back as `package.json`, and its dependencies installed by `install` (reusing an existing
+ * `node_modules` directory under `bunInstall` so `install.sh` does not run `bun install` twice).
  */
 function releaseSource(
   directory: string,
@@ -185,6 +194,11 @@ function releaseSource(
         }),
       )
       await copyFile(join(directory, RELEASE_WORKSPACE_MANIFEST), join(staging, PACKAGE_MANIFEST))
+      const modules = join(directory, NODE_MODULES)
+      if (install === bunInstall && (await hasInstalledModules(modules))) {
+        await cp(modules, join(staging, NODE_MODULES), { recursive: true, verbatimSymlinks: true })
+        return
+      }
       await install(staging)
     },
   }

@@ -1,6 +1,6 @@
 /** An install from an unpacked release: copied files, a name from its version and digest, and dependencies of its own. */
 import { expect, test } from "bun:test"
-import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -104,4 +104,19 @@ test("Bun's install runs no script of the workspace manifest, whose install scri
   const written = await readdir(scratch)
   expect(written).not.toContain("ran-install")
   expect(written).not.toContain("ran-postinstall")
+})
+
+test("releaseSource with default installer copies pre-installed node_modules without re-running bun install", async () => {
+  const paths = await unpackedRelease(fixture)
+  await mkdir(join(paths.repository, NODE_MODULES, "dependency"), { recursive: true })
+  await writeFile(
+    join(paths.repository, NODE_MODULES, "dependency", "index.js"),
+    "export default 42\n",
+  )
+  await writeFile(join(paths.repository, "bun.lock"), "{invalid lockfile if bun install runs")
+  const snapshot = await installSnapshot(paths, {
+    host: "opencode",
+    source: releaseSource(paths.repository),
+  })
+  expect(await pathPresent(join(snapshot, NODE_MODULES, "dependency", "index.js"))).toBe(true)
 })

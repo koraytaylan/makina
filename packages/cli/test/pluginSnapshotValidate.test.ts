@@ -138,6 +138,34 @@ test("a redeploy refused for an earlier snapshot it reused keeps that snapshot f
   expect(await pathPresent(join(first, COMPLETE_MARKER))).toBe(true)
 })
 
+test("unreadable validator report keeps the unreadable prefix and includes exit status and stderr", async () => {
+  const folder = await fixture()
+  const bin = await programStub("claude", "echo validator exploded >&2\nexit 7")
+  const errors = await claudePluginErrors(folder, (program) => Promise.resolve(join(bin, program)))
+  expect(errors).toHaveLength(1)
+  expect(errors[0]).toContain("claude plugin validate did not write a readable report")
+  expect(errors[0]).toContain("exit 7")
+  expect(errors[0]).toContain("validator exploded")
+})
+
+const CONCURRENT_PROBE_MS = 25
+
+test("requireLoadablePlugins validates both served folders concurrently", async () => {
+  const started: string[] = []
+  let active = 0
+  let peak = 0
+  await requireLoadablePlugins("/snapshot", async (dir) => {
+    started.push(dir)
+    active += 1
+    peak = Math.max(peak, active)
+    await new Promise((done) => setTimeout(done, CONCURRENT_PROBE_MS))
+    active -= 1
+    return []
+  })
+  expect(started).toEqual(["/snapshot", join("/snapshot", GUARD_PLUGIN_FOLDER)])
+  expect(peak).toBe(2)
+})
+
 /** How long the test waits for the fake validator to have written its report: 100 looks 50 ms apart. */
 const REPORT_WRITTEN_POLL = { attempts: 100, intervalMs: 50 }
 

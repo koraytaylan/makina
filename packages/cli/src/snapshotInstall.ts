@@ -15,12 +15,13 @@
  * asked for and leaves the other host's entries exactly as they are.
  */
 import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm } from "node:fs/promises"
+import { mkdir, readFile, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { removeBuildDirectory } from "@makina/core/execution.ts"
-import { pathPresent, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { pathPresent, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
+import { forEachSequentially } from "@makina/core/sequential.ts"
 import {
   GUARD_PLUGIN_FOLDER,
   readPluginDirs,
@@ -30,9 +31,11 @@ import {
 } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import {
+  ENTRY_MODULES,
   OPENCODE_PACKAGE,
   pointEntriesAtSnapshot,
   pointedSnapshots,
+  pointerPath,
   pointEntriesLive as writeLiveEntries,
 } from "./pluginEntries.ts"
 import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
@@ -181,6 +184,64 @@ async function claudeSettingsFor(
   }
 }
 
+/** Snapshot of the OpenCode pointer and entry files before an install overwrites them. */
+interface OpenCodeState {
+  readonly pointer: string | undefined
+  readonly entries: readonly (readonly [string, string | undefined])[]
+}
+
+/** Reads OpenCode's pointer and entries before modifying them so a later Claude failure can restore them. */
+async function readOpenCodeState(paths: SnapshotPaths): Promise<OpenCodeState> {
+  const pointer = await unlessMissing(readFile(pointerPath(paths), "utf8"))
+  const entries = await Promise.all(
+    ENTRY_MODULES.map(async (name) => {
+      const content = await unlessMissing(readFile(join(paths.entryDir, name), "utf8"))
+      return [name, content] as const
+    }),
+  )
+  return { pointer, entries }
+}
+
+/** Best-effort restores OpenCode's pointer and entries to `state`. */
+async function restoreOpenCodeState(paths: SnapshotPaths, state: OpenCodeState): Promise<void> {
+  const pointer = pointerPath(paths)
+  if (state.pointer === undefined) {
+    await rm(pointer, { force: true }).catch(() => undefined)
+  } else {
+    await writeFileAtomic(pointer, state.pointer).catch(() => undefined)
+  }
+  await forEachSequentially(state.entries, async ([name, content]) => {
+    const entry = join(paths.entryDir, name)
+    if (content === undefined) {
+      await rm(entry, { force: true }).catch(() => undefined)
+      return
+    }
+    await writeFileAtomic(entry, content).catch(() => undefined)
+  })
+}
+
+/** Removes a newly built snapshot if neither OpenCode nor Claude Code references it. */
+async function cleanupUnusedSnapshot(
+  paths: SnapshotPaths,
+  snapshot: string,
+  built: boolean,
+  previous: readonly string[],
+): Promise<void> {
+  if (!built) {
+    return
+  }
+  let named = previous
+  try {
+    const currentSettings = await claudeSettingsFor(paths, snapshot, true)
+    named = [...previous, ...(currentSettings?.previous ?? [])]
+  } catch {
+    // Leave `named = previous` when settings cannot be read during failure cleanup.
+  }
+  if (!named.includes(snapshot)) {
+    await rm(snapshot, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 /**
  * Builds the snapshot of `options.source`, pins the hosts `options.host` names to it and prunes older snapshots.
  * Everything that can refuse (a settings file, a plugin folder the list cannot hold, a snapshot that would not load in
@@ -193,6 +254,7 @@ async function installSnapshot(
 ): Promise<string> {
   const { host = "all", source = checkoutSource(paths.repository) } = options
   const claude = servesHost(host, "claude")
+  const opencode = servesHost(host, "opencode")
   const name = await source.name()
   if (claude) {
     // Checked first, so a refused settings file or missing claude binary leaves the entries and the snapshot home unchanged too.
@@ -204,49 +266,41 @@ async function installSnapshot(
   }
   const previous = await pointedSnapshots(paths)
   const { target: snapshot, built } = await buildSnapshot(paths, source, name)
-  if (claude) {
-    await validateClaudeSnapshot(paths, snapshot, built, previous)
+  let settings: ClaudeSettingsPlan | undefined
+  try {
+    if (claude) {
+      await requireLoadablePlugins(snapshot, paths.validatePlugin)
+    }
+    settings = await claudeSettingsFor(paths, snapshot, claude)
+    const named = [...previous, ...(settings?.previous ?? [])]
+    // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
+    // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
+    await renewSnapshots(paths, [snapshot, ...named])
+  } catch (error) {
+    await cleanupUnusedSnapshot(paths, snapshot, built, previous)
+    throw error
   }
-  const settings = await claudeSettingsFor(paths, snapshot, claude)
-  const named = [...previous, ...(settings?.previous ?? [])]
-  // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
-  // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
-  const keep = [snapshot, ...named]
-  await renewSnapshots(paths, keep)
-  if (servesHost(host, "opencode")) {
+  let rollbackOpenCode: OpenCodeState | undefined
+  if (opencode && settings !== undefined) {
+    rollbackOpenCode = await readOpenCodeState(paths)
+  }
+  if (opencode) {
     await pointEntriesAtSnapshot(paths, snapshot)
   }
-  await settings?.write()
+  try {
+    await settings?.write()
+  } catch (error) {
+    if (rollbackOpenCode !== undefined) {
+      await restoreOpenCodeState(paths, rollbackOpenCode)
+    }
+    await cleanupUnusedSnapshot(paths, snapshot, built, previous)
+    throw error
+  }
   if (settings !== undefined) {
+    const keep = [snapshot, ...previous, ...settings.previous]
     await pruneSnapshots(paths, keep)
   }
   return snapshot
-}
-
-/** Validates a built or reused snapshot's Claude plugins and removes an unused failing snapshot. */
-async function validateClaudeSnapshot(
-  paths: SnapshotPaths,
-  snapshot: string,
-  built: boolean,
-  previous: readonly string[],
-): Promise<void> {
-  try {
-    await requireLoadablePlugins(snapshot, paths.validatePlugin)
-  } catch (error) {
-    // A snapshot this install built for no host goes with the refusal; a reused one or one a host may load stays
-    // for the prune.
-    let named = previous
-    try {
-      const currentSettings = await claudeSettingsFor(paths, snapshot, true)
-      named = [...previous, ...(currentSettings?.previous ?? [])]
-    } catch {
-      // Leave `named = previous` when settings cannot be read during failure cleanup.
-    }
-    if (built && !named.includes(snapshot)) {
-      await rm(snapshot, { recursive: true, force: true })
-    }
-    throw error
-  }
 }
 
 /** Point the entries and the Claude Code settings back at the checkout, restoring the live-reload behavior. */

@@ -83,6 +83,28 @@ install_dependencies() {
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
 }
 
+# Refuses an unpacked release whose manifest declares an engines.bun minimum newer than the bun on PATH.
+check_bun_version() {
+  minimum=$(sed -n 's/.*"bun"[[:space:]]*:[[:space:]]*">=[[:space:]]*\([0-9][0-9.]*\)".*/\1/p' "$1/package.json" | head -n 1)
+  [ -n "$minimum" ] || return 0
+  have=$(bun --version 2>/dev/null) || fail "could not read bun --version; nothing was changed."
+  have_base=${have%%-*}
+  if ! awk -v have="$have_base" -v need="$minimum" 'BEGIN {
+    nh = split(have, h, ".")
+    nn = split(need, n, ".")
+    m = (nh > nn) ? nh : nn
+    for (i = 1; i <= m; i++) {
+      hv = (i <= nh && h[i] != "") ? h[i] + 0 : 0
+      nv = (i <= nn && n[i] != "") ? n[i] + 0 : 0
+      if (hv < nv) exit 1
+      if (hv > nv) exit 0
+    }
+    exit 0
+  }'; then
+    fail "makina runs on Bun $minimum or later, and the bun on PATH is $have; upgrade it (bun upgrade, or see https://bun.sh); nothing was changed."
+  fi
+}
+
 main() {
   require bun " (install it from https://bun.sh)"
   require curl ""
@@ -104,6 +126,7 @@ main() {
   download "$url/$tarball.sha256" "$work/$tarball.sha256"
   check_download "$work/$tarball" "$work/$tarball.sha256"
   tar -xzf "$work/$tarball" -C "$work/release" || fail "could not unpack the download; nothing was changed."
+  check_bun_version "$work/release"
   say "installing makina's dependencies from the release's lockfile"
   install_dependencies "$work/release"
 

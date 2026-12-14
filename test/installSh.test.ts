@@ -172,3 +172,23 @@ test(
   },
   SCRIPT_TEST_MS,
 )
+
+test(
+  "a release requiring a newer Bun stops before installing dependencies and leaves no temporary folder",
+  async () => {
+    const mirror = await fixture()
+    await publish(mirror, join("latest", "download"), "latest", {
+      files: {
+        "package.json": `${JSON.stringify({ name: "makina", version: "9.9.9", engines: { bun: ">=99.0.0" } })}\n`,
+        "bun.lock": "{}\n",
+      },
+    })
+    const run = await install(mirror)
+    expect(run.stderr).toContain("makina runs on Bun 99.0.0 or later")
+    expect(run.stderr).not.toContain("lockfile")
+    expect(run.stdout).not.toContain("stub")
+    expect(run.code).not.toBe(0)
+    expect(run.left).toEqual([])
+  },
+  SCRIPT_TEST_MS,
+)

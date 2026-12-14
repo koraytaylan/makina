@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { type CliContext, type CliOutcome, FAILURE_EXIT_CODE, runCommandLine } from "./cli.ts"
-import { readCliManifest } from "./cliManifest.ts"
+import { BUN_GUARDED_COMMANDS, readCliManifest, requireSupportedBun } from "./cliManifest.ts"
 import { defaultPaths, PACKAGE_ROOT } from "./deploy.ts"
 import { machineProbes } from "./doctor.ts"
 import { findProgram } from "./hosts.ts"
@@ -35,14 +35,18 @@ async function packageSource(): Promise<SnapshotSource> {
 }
 
 /** This machine's context: its default install locations, its terminal and its programs. */
-async function machineContext(): Promise<CliContext> {
+async function machineContext(command?: string): Promise<CliContext> {
+  const manifest = await readCliManifest()
+  if (command !== undefined && BUN_GUARDED_COMMANDS.has(command)) {
+    requireSupportedBun(manifest.minimumBun)
+  }
   return {
     paths: defaultPaths(),
     source: await packageSource(),
     terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     ask: askOnTerminal,
     find: findProgram,
-    manifest: await readCliManifest(),
+    manifest,
     probes: machineProbes(),
     auth: {
       secret: (prompt) => readSecret(prompt, process.stdin, process.stderr),
@@ -52,8 +56,9 @@ async function machineContext(): Promise<CliContext> {
 }
 
 if (import.meta.main) {
-  const outcome = await machineContext().then(
-    (context) => runCommandLine(process.argv.slice(2), context),
+  const words = process.argv.slice(2)
+  const outcome = await machineContext(words[0]).then(
+    (context) => runCommandLine(words, context),
     (error: unknown): CliOutcome => ({
       stdout: [],
       stderr: [errorMessage(error)],

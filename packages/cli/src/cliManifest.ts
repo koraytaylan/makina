@@ -49,5 +49,19 @@ function versionAtLeast(version: string, minimum: string): boolean {
   return differing === -1 || (have[differing] ?? 0) > (need[differing] ?? 0)
 }
 
+/** Commands that require a supported Bun version before doing work; `doctor` inspects old versions itself. */
+const BUN_GUARDED_COMMANDS = new Set(["install", "uninstall", "auth"])
+
+/** Refuses when `found` is older than `minimum`. */
+function requireSupportedBun(minimum: string, found: string = Bun.version): void {
+  if (!versionAtLeast(found, minimum)) {
+    throw new Error(
+      refusalOf(
+        `makina runs on Bun ${minimum} or later, and the bun on PATH is ${found}; upgrade it (bun upgrade, or see https://bun.sh), then run makina again.`,
+      ),
+    )
+  }
+}
+
 export type { CliManifest }
-export { readCliManifest, versionAtLeast }
+export { BUN_GUARDED_COMMANDS, readCliManifest, requireSupportedBun, versionAtLeast }

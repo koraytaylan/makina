@@ -196,3 +196,25 @@ test("install with no host where the Claude Code settings cannot be read is refu
   expect(await deployLeftovers(paths)).toEqual([])
   expect((await runCommandLine(["install", "opencode"], cli)).code).toBe(0)
 })
+
+test("an unsupported Bun refuses install, uninstall, and auth while doctor still runs", async () => {
+  const paths = await checkout(fixture)
+  const { context: cli } = await context(paths, undefined)
+  const oldBun = { ...cli, bunVersion: "1.0.0" }
+  await forEachSequentially(
+    [
+      ["install", "opencode"],
+      ["uninstall", "opencode"],
+      ["auth", "login", "github"],
+    ],
+    async (words) => {
+      const outcome = await runCommandLine(words, oldBun)
+      expect(outcome.code).toBe(FAILURE_EXIT_CODE)
+      expect(outcome.stderr[0]).toContain("makina runs on Bun")
+    },
+  )
+  expect(await deployLeftovers(paths)).toEqual([])
+  const doc = await runCommandLine(["doctor"], oldBun)
+  expect(doc.stderr).toEqual([])
+  expect(doc.stdout[0]).toContain("Platform:")
+})

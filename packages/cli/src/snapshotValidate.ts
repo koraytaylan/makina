@@ -8,11 +8,11 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { refusalOf } from "@makina/core/errorMessage.ts"
+import { excerpt } from "@makina/core/excerpt.ts"
 import { executionEnvironment, removeBuildDirectory, shellQuote } from "@makina/core/execution.ts"
 import { parseJsonTextOrError } from "@makina/core/jsonSpans.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import { runShell } from "@makina/core/runShell.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
 import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 import { findProgram, type ProgramFinder } from "./hosts.ts"
 
@@ -24,6 +24,8 @@ const VALIDATE_TIMEOUT_MS = 120_000
 
 /** The error of a report that is not the validator's JSON report. */
 const UNREADABLE_REPORT = "claude plugin validate did not write a readable report"
+/** How much of `claude plugin validate` shell output to keep when it leaves no readable report. */
+const UNREADABLE_OUTPUT_EXCERPT = 500
 
 /** The `path: message` lines of one report section's errors, or the unreadable line when it has no error list. */
 function sectionErrors(section: unknown): string[] {
@@ -92,14 +94,26 @@ async function claudePluginErrors(
   const scratch = await executionEnvironment(pluginDir)
   const report = join(scratch.scratch, "validate.json")
   try {
-    await runShell(
+    const result = await runShell(
       pluginDir,
       `${shellQuote(claude)} plugin validate --json ${shellQuote(pluginDir)} > ${shellQuote(report)}`,
       undefined,
       VALIDATE_TIMEOUT_MS,
     )
     const text = await readFile(report, "utf8").catch(() => "")
-    return reportErrors(text)
+    const errors = reportErrors(text)
+    if (
+      errors.length === 1 &&
+      errors[0] === UNREADABLE_REPORT &&
+      (result.code !== 0 || result.output.trim() !== "")
+    ) {
+      const detail = excerpt(result.output.trim(), UNREADABLE_OUTPUT_EXCERPT)
+      if (detail !== "") {
+        return [`${UNREADABLE_REPORT} (exit ${result.code}): ${detail}`]
+      }
+      return [`${UNREADABLE_REPORT} (exit ${result.code})`]
+    }
+    return errors
   } finally {
     await scratch.dispose()
     await removeBuildDirectory(pluginDir)
@@ -115,14 +129,16 @@ async function requireLoadablePlugins(
   snapshot: string,
   validate: PluginValidator = (pluginDir) => claudePluginErrors(pluginDir),
 ): Promise<void> {
-  await forEachSequentially([snapshot, join(snapshot, GUARD_PLUGIN_FOLDER)], async (pluginDir) => {
-    const errors = await validate(pluginDir)
-    if (errors.length > 0) {
-      throw new Error(
-        `refused: Claude Code would not load ${pluginDir}, so nothing was deployed: ${errors.join("; ")}`,
-      )
-    }
-  })
+  const folders = [snapshot, join(snapshot, GUARD_PLUGIN_FOLDER)]
+  const allErrors = await Promise.all(folders.map((pluginDir) => validate(pluginDir)))
+  const failedIndex = allErrors.findIndex((errors) => errors.length > 0)
+  if (failedIndex !== -1) {
+    const pluginDir = folders[failedIndex] ?? snapshot
+    const errors = allErrors[failedIndex] ?? []
+    throw new Error(
+      `refused: Claude Code would not load ${pluginDir}, so nothing was deployed: ${errors.join("; ")}`,
+    )
+  }
 }
 
 export type { PluginValidator }
