@@ -77,14 +77,23 @@ test("a failed wait rejects with its own error and stops reporting", async () =>
 
 const STALL_MS = 25
 const STALL_SLICE_MS = 15
+const EXPECTED_STALL_CONTEXT_CALLS = 3
 
-test("waitForTurn throws a recoverable SessionTransportError when transcript activity stalls past stallTimeoutMs", async () => {
+test("waitForTurn renews when transcript activity advances and throws a recoverable SessionTransportError once activity stalls", async () => {
   let waits = 0
   let contextCalls = 0
+  const baseline = [{ id: "m1", type: "user", text: "hi" }]
+  const progressed = [
+    { id: "m1", type: "user", text: "hi" },
+    { id: "m2", type: "assistant", text: "working" },
+  ]
   const api = {
     context: () => {
       contextCalls += 1
-      return Promise.resolve([{ id: "m1", type: "user", text: "hi" }])
+      if (contextCalls === 1) {
+        return Promise.resolve(baseline)
+      }
+      return Promise.resolve(progressed)
     },
     prompt: () => Promise.resolve({ id: "m1" }),
     wait: (_input: unknown, options?: { signal?: AbortSignal }) => {
@@ -118,7 +127,7 @@ test("waitForTurn throws a recoverable SessionTransportError when transcript act
   await expect(readTurnMessages(turnContext, 0, new AbortController().signal)).rejects.toThrow(
     SessionTransportError,
   )
-  expect(waits).toBeGreaterThanOrEqual(2)
-  expect(contextCalls).toBe(2)
+  expect(waits).toBeGreaterThanOrEqual(MIN_TICKS)
+  expect(contextCalls).toBe(EXPECTED_STALL_CONTEXT_CALLS)
   expect(DEFAULT_TURN_STALL_MS).toBeGreaterThan(WAIT_NOTICE_INTERVAL_MS)
 })

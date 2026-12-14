@@ -312,6 +312,7 @@ export {
   ownerlessLockCause,
   parseLockOwner,
   pidIsLive,
+  planGuardPath,
   runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,

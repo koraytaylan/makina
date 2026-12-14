@@ -22,7 +22,7 @@ import { summaryLines, summaryRows } from "./modSummary.ts"
 import { logDebug, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
-import { progressBandHolder, refreshProgressBand } from "./progressBandHook.ts"
+import { refreshProgressBand } from "./progressBandHook.ts"
 import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"
 
 /**
@@ -174,7 +174,7 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
   try {
     advancePaneSpinner()
     await refreshOpenPane($, signal)
-    if (progressBandHolder().paneShown !== true && !signal.aborted) {
+    if (!signal.aborted) {
       await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
     }
     if (!signal.aborted) {
@@ -186,14 +186,9 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
   }
 }
 
-interface PendingRedraw {
-  readonly $: ModHookContext
-  readonly signal: AbortSignal
-}
-
 interface RedrawState {
   running: boolean
-  pending: PendingRedraw | undefined
+  pending: (() => Promise<void>) | undefined
 }
 
 const REDRAW_REGISTRY_NAME = "claudeModRedraw"
@@ -206,9 +201,7 @@ async function drainRedraws(state: RedrawState): Promise<void> {
   }
   state.pending = undefined
   try {
-    if (!next.signal.aborted) {
-      await redrawRunViews(next.$, next.signal)
-    }
+    await next()
   } catch (error) {
     state.running = false
     throw error
@@ -228,7 +221,11 @@ function scheduleRedraw($: ModHookContext, signal: AbortSignal): void {
     REDRAW_REGISTRY_NAME,
     (): RedrawState => ({ running: false, pending: undefined }),
   )
-  state.pending = { $, signal }
+  state.pending = async () => {
+    if (!signal.aborted) {
+      await redrawRunViews($, signal)
+    }
+  }
   if (state.running) {
     return
   }

@@ -4,12 +4,11 @@ import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { readAutoResumeMarker, SELF_REPAIR_REASON } from "../src/backgroundRun.ts"
-import { registeredTask, saveCheckpoint, selfRepairLockPath } from "../src/checkpoint.ts"
-import { acquireSelfRepairLock } from "../src/checkpointLock.ts"
+import { registeredTask, saveCheckpoint } from "../src/checkpoint.ts"
+import { acquireSelfRepairLock, planGuardPath } from "../src/checkpointLock.ts"
 import { requestStop, stopRequested, stopRequestReason } from "../src/checkpointStop.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { DEPENDS_ON_KEY } from "../src/externalKeys.ts"
-import { GUARD_SUFFIX } from "../src/lockGuard.ts"
 import { planDirPath, planRecordDir, TASK_PACKETS_DIRECTORY } from "../src/planPaths.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { repairEnd, repairFailedRun, superviseRun } from "../src/pluginSelfRepair.ts"
@@ -107,7 +106,7 @@ test(
     const beside = await repairFailedRun(dependencies(root), BLOCKER, unreached, attempts)
     await release()
     expect(beside).toEqual({ kind: "yielded" })
-    const guard = `${selfRepairLockPath(root, SLUG)}${GUARD_SUFFIX}`
+    const guard = planGuardPath(root, SLUG)
     await plantGuard(guard, process.pid)
     const busy = `an automatic repair appears active for plan '${SLUG}'`
     expect(await repairFailedRun(dependencies(root), BLOCKER, unreached, attempts)).toEqual({
