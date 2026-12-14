@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { readdirSync, realpathSync, symlinkSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
-import { parseFactoryConfig } from "@makina/core/config.ts"
+import { applyFactoryConfig, parseFactoryConfig } from "@makina/core/config.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { PLUGIN_CODE_ROOT } from "@makina/core/roleCheckoutOnly.ts"
 import { withEnv } from "@makina/core/test/env.ts"
@@ -153,8 +153,10 @@ test("the rules file seals a shell environment without the variables the setting
   const secret = "MAKINA_ROLE_FLAGS_TEST_JIRA_TOKEN"
   const email = "MAKINA_ROLE_FLAGS_TEST_JIRA_EMAIL"
   const unrelated = "MAKINA_ROLE_FLAGS_TEST_UNRELATED"
-  parseFactoryConfig(
-    `[jira]\nsite = "https://jira.example.test"\nemail_env = "${email}"\ntoken_env = "${secret}"\n`,
+  applyFactoryConfig(
+    parseFactoryConfig(
+      `[jira]\nsite = "https://jira.example.test"\nemail_env = "${email}"\ntoken_env = "${secret}"\n`,
+    ),
   )
   const { environment } = await withEnv(
     { [secret]: "test-token", [email]: "someone@example.test", [unrelated]: "kept" },

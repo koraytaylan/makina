@@ -63,6 +63,7 @@ interface EngineEndpointPaths {
 /** The endpoint the mod last learned from host_hello, kept across reloads; undefined until learned. */
 interface EngineAddress {
   endpoint: EngineEndpointPaths | undefined
+  learning: Promise<EngineEndpointPaths> | undefined
 }
 
 /** A server's socket and the credential read for it: what one call to the server needs. */
@@ -176,7 +177,7 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 function engineAddress(): EngineAddress {
   return reloadSafeRegistry(
     ENGINE_ADDRESS_REGISTRY_NAME,
-    (): EngineAddress => ({ endpoint: undefined }),
+    (): EngineAddress => ({ endpoint: undefined, learning: undefined }),
   )
 }
 
@@ -185,13 +186,7 @@ function forgetEngineAddress(): void {
   engineAddress().endpoint = undefined
 }
 
-/**
- * Asks Claude Code, through host_hello, where this session's engine server listens, and caches the answer.
- * The engine's MCP server joins the session after the mod's session.start, so it is connected first: that
- * connection starts the relay, which starts the engine server when none runs. A server that cannot connect
- * is refused with its reason.
- */
-async function learnEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
+async function fetchEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
   const connected = await $.mcp.connect(MAKINA_MCP_SERVER)
   if (!connected.isConnected) {
     throw new Error(asRefusal(`the ${PRODUCT_NAME} server did not connect: ${connected.message}`))
@@ -202,6 +197,26 @@ async function learnEngineEndpoint($: ModHookContext): Promise<EngineEndpointPat
   const endpoint = { socket: hello.socket, credential: hello.credential }
   engineAddress().endpoint = endpoint
   return endpoint
+}
+
+/**
+ * Asks Claude Code, through host_hello, where this session's engine server listens, and caches the answer.
+ * The engine's MCP server joins the session after the mod's session.start, so it is connected first: that
+ * connection starts the relay, which starts the engine server when none runs. A server that cannot connect
+ * is refused with its reason; concurrent callers share one in-flight lookup.
+ */
+function learnEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
+  const address = engineAddress()
+  if (address.learning !== undefined) {
+    return address.learning
+  }
+  const learning = fetchEngineEndpoint($).finally(() => {
+    if (address.learning === learning) {
+      address.learning = undefined
+    }
+  })
+  address.learning = learning
+  return learning
 }
 
 /** The credential in an endpoint's file; an empty or over-long one is refused before anything sends it. */

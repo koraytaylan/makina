@@ -152,6 +152,72 @@ function awaitWithinSignal<T>(work: Promise<T>, signal: AbortSignal | undefined)
   })
 }
 
+interface InFlightCatalog {
+  readonly promise: Promise<CatalogData>
+  readonly controller: AbortController
+  waiters: number
+  settled: boolean
+}
+
+function getOrStartCatalog(
+  context: PluginContext,
+  directory: string,
+  cache: Map<string, CatalogCacheEntry>,
+  inFlight: Map<string, InFlightCatalog>,
+): InFlightCatalog {
+  const existing = inFlight.get(directory)
+  if (existing !== undefined) {
+    return existing
+  }
+  const controller = new AbortController()
+  const entry: InFlightCatalog = {
+    promise: undefined as unknown as Promise<CatalogData>,
+    controller,
+    waiters: 0,
+    settled: false,
+  }
+  const promise = boundedHostRequest(
+    (requestSignal) => context.model.list({ location: { directory } }, { signal: requestSignal }),
+    HOST_REQUEST_TIMEOUT_MS,
+    "host model catalog request timed out",
+    controller.signal,
+  )
+    .then((output) => {
+      cache.set(directory, { expiresAt: Date.now() + MODEL_CATALOG_TTL_MS, data: output.data })
+      return output.data
+    })
+    .finally(() => {
+      entry.settled = true
+      if (inFlight.get(directory) === entry) {
+        inFlight.delete(directory)
+      }
+    })
+  ignoreRejection(promise)
+  const started: InFlightCatalog = { promise, controller, waiters: 0, settled: false }
+  // Preserve `entry.settled` reference updated by `.finally` on resolution/rejection.
+  Object.assign(entry, started)
+  inFlight.set(directory, entry)
+  return entry
+}
+
+async function awaitSharedCatalog(
+  entry: InFlightCatalog,
+  directory: string,
+  inFlight: Map<string, InFlightCatalog>,
+  signal: AbortSignal | undefined,
+): Promise<CatalogData> {
+  entry.waiters += 1
+  try {
+    return await awaitWithinSignal(entry.promise, signal)
+  } finally {
+    entry.waiters -= 1
+    if (!entry.settled && entry.waiters === 0 && inFlight.get(directory) === entry) {
+      inFlight.delete(directory)
+      entry.controller.abort(signal?.reason)
+    }
+  }
+}
+
 /**
  * One bounded host catalog lookup shared by planning, repair and factory runs:
  * a model is available only when enabled with the exact provider, id and
@@ -161,30 +227,7 @@ function awaitWithinSignal<T>(work: Promise<T>, signal: AbortSignal | undefined)
  */
 function modelLookup(context: PluginContext): ReadinessModelLookup {
   const cache = new Map<string, CatalogCacheEntry>()
-  const inFlight = new Map<string, Promise<CatalogData>>()
-  const fetchCatalog = (directory: string): Promise<CatalogData> => {
-    const existing = inFlight.get(directory)
-    if (existing !== undefined) {
-      return existing
-    }
-    const pending = boundedHostRequest(
-      (requestSignal) => context.model.list({ location: { directory } }, { signal: requestSignal }),
-      HOST_REQUEST_TIMEOUT_MS,
-      "host model catalog request timed out",
-    )
-      .then((output) => {
-        cache.set(directory, { expiresAt: Date.now() + MODEL_CATALOG_TTL_MS, data: output.data })
-        return output.data
-      })
-      .finally(() => {
-        if (inFlight.get(directory) === pending) {
-          inFlight.delete(directory)
-        }
-      })
-    ignoreRejection(pending)
-    inFlight.set(directory, pending)
-    return pending
-  }
+  const inFlight = new Map<string, InFlightCatalog>()
   return async (model, directory, signal) => {
     const ref = parseModelRef(model)
     signal?.throwIfAborted()
@@ -194,7 +237,8 @@ function modelLookup(context: PluginContext): ReadinessModelLookup {
       if (hit !== undefined && hit.expiresAt > Date.now()) {
         ;({ data } = hit)
       } else {
-        data = await awaitWithinSignal(fetchCatalog(directory), signal)
+        const entry = getOrStartCatalog(context, directory, cache, inFlight)
+        data = await awaitSharedCatalog(entry, directory, inFlight, signal)
       }
       return data.some(
         (entry) =>

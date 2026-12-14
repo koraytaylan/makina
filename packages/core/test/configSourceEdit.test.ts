@@ -251,7 +251,15 @@ test("a table the edit cannot replace whole is refused, and a file that is not T
     "[not a table]",
     '"""',
   )
-  expect(refusal(multiline, JIRA_SOURCE)).not.toBe("")
+  expect(refusal(multiline, JIRA_SOURCE)).toBe("")
+  const unclosed = lines(
+    ...JIRA_TABLE,
+    "[source]",
+    'kind = "plans"',
+    'title = """',
+    "[not a table]",
+  )
+  expect(refusal(unclosed, JIRA_SOURCE)).not.toBe("")
   expect(refusal("not = [toml", JIRA_SOURCE)).not.toBe("")
 })
 

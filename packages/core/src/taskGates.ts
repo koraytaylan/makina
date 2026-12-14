@@ -259,7 +259,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     results.push({ ...GATE_MUTATION_RESULT })
   }
   let planEvidence = ""
-  if (results.every((result) => result.passed) && implementationRole(context) === "architect") {
+  if (results.every((result) => result.passed)) {
     planEvidence = await planTierEvidence(context)
   }
   context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`

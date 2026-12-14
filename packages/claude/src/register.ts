@@ -35,7 +35,7 @@ interface ModMainSessionState extends MainSession {
 }
 
 interface ModMainSessionHolder {
-  current: ModMainSessionState
+  current: ModMainSessionState | undefined
 }
 
 function createMainSessionState(): ModMainSessionState {
@@ -53,12 +53,13 @@ function createMainSessionState(): ModMainSessionState {
 export const register: Register = (on) => {
   const holder = reloadSafeRegistry(
     MOD_MAIN_SESSION_REGISTRY_NAME,
-    (): ModMainSessionHolder => ({ current: createMainSessionState() }),
+    (): ModMainSessionHolder => ({ current: undefined }),
   )
-  if (holder.current.controller.signal.aborted) {
-    holder.current = createMainSessionState()
+  if (holder.current !== undefined && !holder.current.controller.signal.aborted) {
+    holder.current.controller.abort()
   }
-  const session = holder.current
+  const session = createMainSessionState()
+  holder.current = session
   const unload = session.controller
   registerDashboardPane(on)
   registerProgressBand(on)

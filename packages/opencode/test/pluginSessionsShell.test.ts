@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { access, readdir } from "node:fs/promises"
 import { join } from "node:path"
-import { parseFactoryConfig } from "@makina/core/config.ts"
+import { applyFactoryConfig, parseFactoryConfig } from "@makina/core/config.ts"
 import { buildDirectory } from "@makina/core/execution.ts"
 import { CARGO_TARGET_DIR_KEY, SESSION_ID_FIELD, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -82,7 +82,7 @@ test("concurrent roles at the same checkout keep distinct scratch spaces without
 test("a role's shell never holds a variable the settings name for a service, while another session's shell still does", async () => {
   const secret = "MAKINA_OPENCODE_SHELL_TEST_GITLAB_TOKEN"
   const unrelated = "MAKINA_OPENCODE_SHELL_TEST_UNRELATED"
-  parseFactoryConfig(`[gitlab]\ntoken_env = "${secret}"\n`)
+  applyFactoryConfig(parseFactoryConfig(`[gitlab]\ntoken_env = "${secret}"\n`))
   const h = await fixture()
   const id = await h.spawn()
   const probe = `printf '%s|%s' "\${${secret}-unset}" "\${${unrelated}-unset}"`
