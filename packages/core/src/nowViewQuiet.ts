@@ -144,8 +144,11 @@ function alsoWaitingRows(drafts: readonly NowDraft[]): NowRow[] {
   return drafts.map((draft) => {
     const [first] = draft.block.sections
     let actions: readonly NowAction[] = []
+    let firstTask: string | undefined
     if (first?.kind === "cards") {
-      actions = first.cards[0]?.actions ?? []
+      const [firstCard] = first.cards
+      actions = firstCard?.actions ?? []
+      firstTask = firstCard?.task
     }
     const { subject } = draft.block
     return {
@@ -156,6 +159,7 @@ function alsoWaitingRows(drafts: readonly NowDraft[]): NowRow[] {
       note: draft.block.headline,
       detail: draft.block.sentence,
       ...(subject.plan !== undefined && { plan: subject.plan.slug }),
+      ...(firstTask !== undefined && { task: firstTask }),
       ...(subject.item !== undefined && { item: subject.item.key }),
       actions,
     }

@@ -47,6 +47,12 @@ test("the wait before the second automatic repair attempt shows on the plan's re
   waiting.lifetime.end()
   expect(await within(waiting.ending, "the repair's end")).toEqual({ kind: "unloaded" })
   expect(waiting.repairs()).toBe(1)
+  expect(events.at(-1)).toMatchObject({
+    root,
+    plan: SLUG,
+    task: REPAIR_CARD,
+    stage: "stopped",
+  })
 })
 
 test("a stage listener that throws on the wait report neither fails nor ends the repair", async () => {

@@ -3,9 +3,10 @@
  * records of what makina took, a look reused while it is fresh, and a tracker that cannot be read said
  * without losing the records.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
 import {
   loadDashboardWork,
+  MAX_WORK_FAILED_FRESH_MS,
   MAX_WORK_ITEMS,
   WORK_FAILED_FRESH_MS,
   WORK_FRESH_MS,
@@ -41,6 +42,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  setSystemTime()
   restoreEnv()
 })
 
@@ -98,7 +100,7 @@ test("the tracker's items are listed with where makina has them, what wants a pe
   })
 })
 
-test("a look at the tracker is reused while it is fresh and made again after, and a failed one sooner", async () => {
+test("a look at the tracker is reused while it is fresh and made again after, and a failed one backs off without shrinking a patient reader's window", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     await writeSettings(root, ...settingsFor(jiraTable(jira)))
     jira.addIssue({ key: "ABC-1", summary: "First" })
@@ -113,19 +115,31 @@ test("a look at the tracker is reused while it is fresh and made again after, an
     expect(later?.items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
     expect(jira.calls().length).toBeGreaterThan(asked)
   })
-  // A tracker that cannot be reached is asked again after a shorter wait.
+  // A tracker that cannot be reached backs off exponentially and respects a patient caller's window.
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     const other = await scratch()
     await initTestRepository(other)
     await writeSettings(other, ...settingsFor(jiraTable(jira)))
-    const unset = await loadDashboardWork(other, { now: START })
-    expect(unset?.error).toContain(JIRA_TOKEN_VARIABLE)
-    const restored = await withEnv(VARIABLES, () =>
-      loadDashboardWork(other, { now: START + WORK_FAILED_FRESH_MS - 1 }),
+    const patient = WORK_FRESH_MS * 10
+    const first = await loadDashboardWork(other, { now: START, freshMs: patient })
+    expect(first?.error).toContain(JIRA_TOKEN_VARIABLE)
+    const beforePatient = await withEnv(VARIABLES, () =>
+      loadDashboardWork(other, { now: START + patient - 1, freshMs: patient }),
     )
-    expect(restored?.error).toContain(JIRA_TOKEN_VARIABLE)
+    expect(beforePatient?.error).toContain(JIRA_TOKEN_VARIABLE)
+    // Second consecutive failure doubles the backoff window.
+    const secondFail = await loadDashboardWork(other, {
+      now: START + patient,
+      freshMs: WORK_FRESH_MS,
+    })
+    expect(secondFail?.error).toContain(JIRA_TOKEN_VARIABLE)
+    const thirdWait = Math.min(WORK_FAILED_FRESH_MS * 2, MAX_WORK_FAILED_FRESH_MS)
+    const stillHeld = await withEnv(VARIABLES, () =>
+      loadDashboardWork(other, { now: START + patient + thirdWait - 1, freshMs: WORK_FRESH_MS }),
+    )
+    expect(stillHeld?.error).toContain(JIRA_TOKEN_VARIABLE)
     const again = await withEnv(VARIABLES, () =>
-      loadDashboardWork(other, { now: START + WORK_FAILED_FRESH_MS }),
+      loadDashboardWork(other, { now: START + patient + thirdWait, freshMs: WORK_FRESH_MS }),
     )
     expect(again?.error).toBeUndefined()
   })

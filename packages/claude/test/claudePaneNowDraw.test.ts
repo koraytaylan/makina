@@ -242,3 +242,32 @@ test("a failed run at 33 columns", () => {
     "Choose an action to continue.",
   ])
 })
+
+test("a narrow row keeps at least twelve cells of its label instead of collapsing it to empty", () => {
+  const base = watchingView()
+  const narrow = paneLines(
+    {
+      ...base,
+      quiet: [
+        {
+          kind: "rows",
+          id: "waiting",
+          title: "Waiting",
+          count: 1,
+          more: 0,
+          rows: [
+            {
+              id: "row-1",
+              mark: "waiting",
+              label: "0001-my-important-plan-name",
+              note: "written, not reviewed: it cannot be approved yet",
+              actions: [{ kind: "repair", label: "review it", primary: false, target: "plans/a" }],
+            },
+          ],
+        },
+      ],
+    },
+    NARROW,
+  )
+  expect(narrow.some((line) => line.includes("0001-my-imp"))).toBe(true)
+})

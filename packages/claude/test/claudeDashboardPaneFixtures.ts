@@ -29,6 +29,7 @@ import {
 } from "../src/paneNowModel.ts"
 import { panePlansRequest, parsePanePlanPage } from "../src/panePlanModel.ts"
 import { panePlansReply, rememberPanePlans } from "../src/panePlans.ts"
+import { progressBandHolder } from "../src/progressBandHook.ts"
 import { modContext, passThrough, reasonOf, textOf } from "./claudeBridgeHarness.ts"
 import { fakeEngine } from "./claudeFakeEngine.ts"
 import { RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
@@ -176,6 +177,7 @@ export function forgetPaneHolder(): void {
   const host = globalThis as typeof globalThis & Record<symbol, unknown>
   delete host[registryKey(DASHBOARD_PANE_REGISTRY_NAME)]
   delete host[registryKey(PANE_DETAIL_TABS_REGISTRY_NAME)]
+  progressBandHolder().paneShown = undefined
 }
 
 /** Puts the pane on its Plans tab, with no detail open and none of the logs it held. */

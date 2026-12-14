@@ -29,7 +29,12 @@ async function nowBandEnvelope(root: string, now = Date.now()): Promise<BandEnve
   })
   const view = nowView(inputs, now)
   return cutText(
-    { band: view.band ?? null, opens: view.opens, pace: redrawPaceOf(view) },
+    {
+      band: view.band ?? null,
+      opens: view.opens,
+      pace: redrawPaceOf(view),
+      ...(view.failures.length > 0 && { incomplete: true as const }),
+    },
     PANE_NOW_TEXT_CHARACTERS,
   ) as BandEnvelope
 }

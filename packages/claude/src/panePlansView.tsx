@@ -9,6 +9,7 @@
  * start, resume, stop or blocked button, and a press on a row's name opens the plan's documents.
  */
 
+import { slugPattern } from "../../core/src/patterns.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import {
   PLAN_ACTION_LABELS,
@@ -74,7 +75,7 @@ function nameCell(
   open: PlanOpen | undefined,
 ) {
   const { Button } = elements
-  if (Button === undefined || open === undefined) {
+  if (Button === undefined || open === undefined || !slugPattern.test(plan.slug)) {
     return name
   }
   return (

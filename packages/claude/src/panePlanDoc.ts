@@ -5,7 +5,7 @@
  */
 
 import { countOf } from "@makina/core/countText.ts"
-import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { checkoutRoot, loadDashboardPlan } from "@makina/core/dashboard.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { lineBreakPattern } from "@makina/core/patterns.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
@@ -91,8 +91,7 @@ async function panePlanDocPageReply(args: string, projectDir: string): Promise<s
   if (request === undefined) {
     return undefined
   }
-  const plans = await loadDashboardPlans(await checkoutRoot(projectDir))
-  const plan = plans.find((listed) => listed.slug === request.plan)
+  const plan = await loadDashboardPlan(await checkoutRoot(projectDir), request.plan)
   let wire: PanePlanDocLine[] = []
   if (plan !== undefined) {
     wire = boundedLines(planDocumentLines(plan))

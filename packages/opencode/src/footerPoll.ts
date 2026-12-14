@@ -19,8 +19,8 @@ const REFRESH_INTERVAL_MS = 1000
 interface FooterPublish {
   /** A run's progress, or none; a failed read gives its cause and leaves the progress as it was. */
   readonly progress: (next: FactoryProgressSnapshot | undefined, cause?: string) => void
-  /** The Now view at the footer's latest look, or none when the look failed. */
-  readonly work: (view: NowView | undefined) => void
+  /** The Now view at the footer's latest look and its checkout root, or none when the look failed. */
+  readonly work: (view: NowView | undefined, rootPath?: string) => void
 }
 
 /**
@@ -36,7 +36,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
   const lookAtWork = async (rootPath: string) => {
     const seen = await looking.look(rootPath)
     if (seen !== "kept" && !disposed) {
-      publish.work(seen)
+      publish.work(seen, rootPath)
     }
   }
   const refresh = async (): Promise<void> => {

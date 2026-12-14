@@ -21,6 +21,9 @@ import { dimLine, noteLine, sectionBox } from "./paneSectionView.tsx"
 /** The cells a row keeps for its mark and the blanks around its value. */
 const ROW_GAPS = 3
 
+/** Minimum cells reserved for the row's left label before right-side value gives way. */
+const MIN_ROW_LABEL_CELLS = 12
+
 /** The cells a row's second line keeps for its indent. */
 const NOTE_CELLS = 2
 
@@ -29,10 +32,9 @@ function rowValue(row: NowRow): string {
   return dotted([row.ref, row.note, row.clock, row.tokens])
 }
 
-/** The text at a row's left: its tag, then its label, cut to what the value and buttons leave. */
-function rowText(row: NowRow, room: number): string {
-  const text = [row.tag, row.label].filter((part) => part !== undefined).join(" ")
-  return truncate(text, room)
+/** The full left text of a row: its tag, then its label. */
+function fullRowText(row: NowRow): string {
+  return [row.tag, row.label].filter((part) => part !== undefined).join(" ")
 }
 
 /** A row's left part, a press on which opens its task's detail where the surface draws buttons. */
@@ -60,12 +62,20 @@ function rowLeft(draw: NowDraw, row: NowRow, text: string): ModNode {
 /** One row of a list, with its detail line under it. */
 function nowRow(draw: NowDraw, row: NowRow): ModNode {
   const { Box, Text } = draw.elements
-  const value = rowValue(row)
-  const room = draw.columns - ROW_GAPS - value.length - buttonsRoom(draw, row.actions)
+  const fullText = fullRowText(row)
+  const labelFloor = Math.min(fullText.length, MIN_ROW_LABEL_CELLS)
+  const buttonsWidth = buttonsRoom(draw, row.actions)
+  let valueGap = 0
+  if (buttonsWidth > 0) {
+    valueGap = 1
+  }
+  const valueRoom = Math.max(0, draw.columns - ROW_GAPS - labelFloor - buttonsWidth - valueGap)
+  const value = truncate(rowValue(row), valueRoom)
+  const room = Math.max(labelFloor, draw.columns - ROW_GAPS - value.length - buttonsWidth)
   const buttons = actionButtons(draw, row.actions, row.id)
   const nodes: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
-      {rowLeft(draw, row, rowText(row, room))}
+      {rowLeft(draw, row, truncate(fullText, room))}
       <Box flexDirection="row" columnGap={1}>
         <Text dimColor={true}>{value}</Text>
         {buttons}

@@ -183,3 +183,15 @@ test("another panel that is open is never replaced by work that starts", async (
   await mountFooter(harness)
   expect(harness.panel.opens).toEqual([])
 })
+
+test("open memory is scoped per checkout so switching repositories does not overwrite seen reasons", async () => {
+  const harness = bandHarness()
+  await mountFooter(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  harness.panel.closeInHost()
+  const { openRunPanelAtLook } = await import("../src/runPanel.ts")
+  openRunPanelAtLook(harness.context, ["0009-other|needs"], { scope: "repo-b" })
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  openRunPanelAtLook(harness.context, scenarioView("a reading").opens, { scope: "session-root" })
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+})

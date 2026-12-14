@@ -20,6 +20,7 @@ function useFooterPanel(
   props: { context: TuiContext; sessionId?: string },
   progress: () => FactoryProgressSnapshot | undefined,
   work: () => NowView | undefined,
+  workScope?: () => string | undefined,
 ): void {
   // A session shown again after the host closed the panel on leaving it gets it back with its run live.
   createEffect(() => {
@@ -33,9 +34,15 @@ function useFooterPanel(
   // Each look at the Now view, of a run or of other work, opens the panel by the core's rule.
   createEffect(() => {
     const view = work()
+    const scope = workScope?.()
     const { sessionId } = props
     if (view && sessionId) {
-      untrack(() => openRunPanelAtLook(props.context, view.opens))
+      untrack(() =>
+        openRunPanelAtLook(props.context, view.opens, {
+          scope,
+          incomplete: view.failures.length > 0,
+        }),
+      )
     }
   })
 

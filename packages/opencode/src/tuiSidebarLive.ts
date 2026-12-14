@@ -87,17 +87,39 @@ const ENDED_STAGES: Readonly<Record<string, DashboardTask["status"]>> = {
   stopped: "unknown",
 }
 
-/** The task a run's own card stands for in a detail tab, or undefined when its card is gone. */
-function runCardTask(id: string, card: StageCard | undefined): DashboardTask | undefined {
+/** The status a run's own card stands for when no stage card was recorded yet. */
+const RUN_EXECUTION_STATUS: Readonly<Record<string, DashboardTask["status"]>> = {
+  failed: "failed",
+  stopped: "unknown",
+  interrupted: "unknown",
+  landed: "done",
+  completed: "done",
+}
+
+/** The task a run's own card stands for in a detail tab, or undefined when its id is not a run card. */
+function runCardTask(
+  id: string,
+  card: StageCard | undefined,
+  plan: DashboardPlan,
+): DashboardTask | undefined {
   const title = RUN_CARD_TITLES[id]
-  if (title === undefined || card === undefined) {
+  if (title === undefined) {
     return undefined
+  }
+  let status: DashboardTask["status"]
+  let stage: string
+  if (card === undefined) {
+    status = RUN_EXECUTION_STATUS[plan.execution] ?? "in_progress"
+    stage = plan.execution
+  } else {
+    ;({ stage } = card)
+    status = ENDED_STAGES[stage] ?? "in_progress"
   }
   return {
     id,
     title,
-    status: ENDED_STAGES[card.stage] ?? "in_progress",
-    stage: card.stage,
+    status,
+    stage,
     dependsOn: [],
     filePath: "",
   }
@@ -114,15 +136,20 @@ function detailEntry(snapshot: LiveSnapshot, ref: TaskDetailRef): TaskDetailEntr
   }
   const card = snapshot.records.get(plan.slug)?.cards[ref.task]
   const task =
-    plan.tasks.find((candidate) => candidate.id === ref.task) ?? runCardTask(ref.task, card)
+    plan.tasks.find((candidate) => candidate.id === ref.task) ?? runCardTask(ref.task, card, plan)
   if (task === undefined) {
     return undefined
+  }
+  const runCard = RUN_CARD_TITLES[task.id] !== undefined
+  let cause = plan.checkpoint?.tasks[task.id]?.failureReason
+  if (cause === undefined && runCard) {
+    cause = plan.checkpoint?.failureReason ?? plan.checkpoint?.stopReason
   }
   return {
     task,
     plan: plan.slug,
     status: sidebarTaskStatus(task),
-    cause: plan.checkpoint?.tasks[task.id]?.failureReason,
+    cause,
     detail: stageDetail(card, snapshot.at),
   }
 }
@@ -144,11 +171,11 @@ async function liveSnapshot(
   root: string,
   detailTabs: readonly TaskDetailRef[],
 ): Promise<LiveSnapshot> {
-  const at = Date.now()
   const [inputs, logs] = await Promise.all([
-    loadNowViewInputs(root, { now: at, workFreshMs: TRACKER_LOOK_FRESH_MS }),
+    loadNowViewInputs(root, { workFreshMs: TRACKER_LOOK_FRESH_MS }),
     Promise.all(detailTabs.map((ref) => readDetailLog(root, ref))),
   ])
+  const at = Date.now()
   return {
     view: nowView(inputs, at),
     plans: inputs.plans,
@@ -176,8 +203,23 @@ function useLiveView(
   const [loaded, setLoaded] = createSignal(false)
   const location = () =>
     context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
+  let cachedDir: string | undefined
+  let cachedRoot: Promise<string> | undefined
+  const resolvedRoot = (): Promise<string> => {
+    const dir = location()
+    if (cachedRoot === undefined || dir !== cachedDir) {
+      cachedDir = dir
+      cachedRoot = checkoutRoot(dir).catch((cause: unknown) => {
+        if (cachedDir === dir) {
+          cachedRoot = undefined
+        }
+        throw cause
+      })
+    }
+    return cachedRoot
+  }
   const reload = orderedReload({
-    load: async () => liveSnapshot(await checkoutRoot(location()), detailTabs()),
+    load: async () => liveSnapshot(await resolvedRoot(), detailTabs()),
     publish: (next) => {
       setSnapshot(next)
       setError("")

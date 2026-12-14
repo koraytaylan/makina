@@ -11,7 +11,7 @@ import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
 import { MAX_NOW_BLOCKS } from "../../core/src/nowViewBounds.ts"
 import type { NowBand } from "../../core/src/nowViewTypes.ts"
 import { PANE_NOW_TEXT_CHARACTERS, parseBand } from "./paneNowShapes.ts"
-import { listOf, parseShape, required, type Shape, textOf, wordOf } from "./paneShape.ts"
+import { listOf, optional, parseShape, required, type Shape, textOf, wordOf } from "./paneShape.ts"
 
 /** The argument the mod sends its internal request command to get the band reading; a typed /makina refuses it. */
 const BAND_REQUEST_ARGUMENT = "--band"
@@ -29,6 +29,7 @@ interface BandEnvelope {
   readonly band: NowBand | null
   readonly opens: readonly string[]
   readonly pace: BandPace
+  readonly incomplete?: true
 }
 
 /**
@@ -37,12 +38,18 @@ interface BandEnvelope {
  * reading that is not unavailable carries the reasons to open the pane and the engine's pace.
  */
 type BandReading =
-  | { readonly kind: "idle"; readonly opens: readonly string[]; readonly pace: BandPace }
+  | {
+      readonly kind: "idle"
+      readonly opens: readonly string[]
+      readonly pace: BandPace
+      readonly incomplete?: true
+    }
   | {
       readonly kind: "active"
       readonly band: NowBand
       readonly opens: readonly string[]
       readonly pace: BandPace
+      readonly incomplete?: true
     }
   | { readonly kind: "unavailable" }
 
@@ -50,6 +57,7 @@ const ENVELOPE_SHAPE: Shape<BandEnvelope> = {
   band: required((value) => value === null || parseBand(value) !== undefined),
   opens: required(listOf(textOf(PANE_NOW_TEXT_CHARACTERS), MAX_NOW_BLOCKS)),
   pace: required(wordOf(BAND_PACES)),
+  incomplete: optional((value) => value === true),
 }
 
 /** Encodes the envelope as the JSON text the bridge carries; nothing under way encodes its band as null. */
@@ -71,11 +79,11 @@ function parseBandReading(text: string): BandReading {
   if (envelope === undefined) {
     return { kind: "unavailable" }
   }
-  const { band, opens, pace } = envelope
+  const { band, opens, pace, incomplete } = envelope
   if (band === null) {
-    return { kind: "idle", opens, pace }
+    return { kind: "idle", opens, pace, ...(incomplete === true && { incomplete: true }) }
   }
-  return { kind: "active", band, opens, pace }
+  return { kind: "active", band, opens, pace, ...(incomplete === true && { incomplete: true }) }
 }
 
 export type { BandEnvelope, BandPace, BandReading }

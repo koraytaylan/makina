@@ -23,6 +23,7 @@ import {
   drawnElements,
   drawnText,
   RECORDING_ELEMENTS,
+  RECORDING_PRESSABLE_ELEMENTS,
   RECORDING_STYLED_ELEMENTS,
 } from "./claudeModUiHarness.ts"
 
@@ -195,4 +196,14 @@ test("the plan table is the Plans tab's alone: the Now tab never draws a plan ro
   const plans = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, shown, onPlans(NARROW)))
   expect(plans.filter((text) => text.endsWith("-plan"))).toHaveLength(2)
   expect(plans).not.toContain("Nothing is running.")
+})
+
+test("an invalid plan row slug is not rendered as a clickable open-plan button", () => {
+  const invalid: PanePlan = { ...REST_ROW, slug: "invalid planning record: broken.json" }
+  const tree = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, paneWith([invalid]), {
+    ...onPlans(WIDE),
+    openPlan: () => undefined,
+  })
+  const hasButton = JSON.stringify(tree).includes(`plan-name-${invalid.slug}`)
+  expect(hasButton).toBe(false)
 })

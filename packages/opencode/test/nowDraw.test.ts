@@ -176,15 +176,18 @@ test("an action is a line of its label and the command a press runs, for every k
   expect(drawn(PLANS)).toBe("▸ open the plan  /makina|")
 })
 
-test("a log is a press on its card and is not drawn, and an action that lacks what its command needs draws nothing", () => {
-  expect(actionLine(LOG, COMMAND_WIDTH, "")).toBeUndefined()
+test("a log draws its label without a command, and an action that lacks what it needs draws nothing", () => {
+  const logLine = actionLine(LOG, COMMAND_WIDTH, "")
+  expect(logLine && plain(logLine)).toBe("▸ log|")
+  expect(actionLine({ ...LOG, task: undefined } as NowAction, COMMAND_WIDTH, "")).toBeUndefined()
   expect(
     actionLine({ ...APPROVE, target: undefined } as NowAction, COMMAND_WIDTH, ""),
   ).toBeUndefined()
   expect(actionLine({ ...RETRY, task: undefined } as NowAction, COMMAND_WIDTH, "")).toBeUndefined()
   const lines = actionLines([LOG, STOP, APPROVE], COMMAND_WIDTH, "  ")
-  expect(lines.map((entry) => entry.action.kind)).toEqual(["stop", "approve"])
+  expect(lines.map((entry) => entry.action.kind)).toEqual(["log", "stop", "approve"])
   expect(lines.map((entry) => plain(entry.line))).toEqual([
+    "  ▸ log|",
     "  ▸ stop  /makina-stop-plan 0001-a|",
     "  ▸ approve  /makina-approve plans/x|",
   ])

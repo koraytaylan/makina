@@ -66,7 +66,12 @@ function progressColor(
 function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
   const [unreadable, setUnreadable] = createSignal<string>()
-  const [work, setWork] = createSignal<NowView>()
+  const [workState, setWorkState] = createSignal<{
+    readonly view: NowView
+    readonly scope: string
+  }>()
+  const work = () => workState()?.view
+  const workScope = () => workState()?.scope
 
   createEffect(() => {
     const { sessionId } = props
@@ -77,7 +82,7 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
     }
     setProgress(undefined)
     setUnreadable(undefined)
-    setWork(undefined)
+    setWorkState(undefined)
     if (!sessionId) {
       return
     }
@@ -89,16 +94,22 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
             setProgress(next)
           }
         },
-        work: setWork,
+        work: (view, scope) => {
+          if (view === undefined) {
+            setWorkState(undefined)
+            return
+          }
+          setWorkState({ view, scope: scope ?? directory })
+        },
       }),
     )
   })
-  return { progress, unreadable, work }
+  return { progress, unreadable, work, workScope }
 }
 
 /** The footer's progress bar for a session's run, or the Now view's band while none is read; its looks at the view open the wide run panel. */
 function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const { progress, unreadable, work } = useFactoryProgress(props)
+  const { progress, unreadable, work, workScope } = useFactoryProgress(props)
   const palette = (): ProgressPalette => ({
     error: props.context.theme.text.feedback.error.base,
     warning: props.context.theme.text.feedback.warning.base,
@@ -106,7 +117,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     info: props.context.theme.text.feedback.info.base,
   })
 
-  useFooterPanel(props, progress, work)
+  useFooterPanel(props, progress, work, workScope)
 
   return (
     <Show

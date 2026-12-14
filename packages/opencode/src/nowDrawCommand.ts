@@ -1,9 +1,9 @@
 /**
  * What the run panel draws of an action of the Now view: one line, `▸ <label>  <command>`, the label in
- * the accent color (bold when the action is primary) and the command a press runs dim after it. A press
- * on the line runs that command through its confirmation (`./tuiNowActions.ts`). `plans` opens the
- * dashboard, so its command is `/makina`; a `log` is a press on its card and draws nothing, and neither
- * does an action that lacks what its command needs.
+ * the accent color (bold when the action is primary) and the command a press runs dim after it (or just
+ * `▸ <label>` for a panel-local action such as opening a log). A press on the line runs it
+ * (`./tuiNowActions.ts`). `plans` opens the dashboard, so its command is `/makina`, and an action
+ * that lacks what it needs draws nothing.
  */
 
 import { SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
@@ -31,6 +31,15 @@ function typedCommand(action: NowAction): string | undefined {
 
 /** The line of `action` led by `indent` and cut to `width` columns, or undefined when it draws none. */
 function actionLine(action: NowAction, width: number, indent: string): DrawLine | undefined {
+  if (action.kind === "log") {
+    if (action.plan === undefined || action.task === undefined) {
+      return undefined
+    }
+    return drawLine(width, [
+      piece(`${indent}${ACTION_MARK}`, "accent"),
+      piece(action.label, "accent", { bold: action.primary }),
+    ])
+  }
   const command = typedCommand(action)
   if (command === undefined) {
     return undefined

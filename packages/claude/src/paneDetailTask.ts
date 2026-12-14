@@ -64,21 +64,43 @@ function isTask(entry: { plan?: string; task?: string }, plan: string, task: str
   return entry.plan === plan && entry.task === task
 }
 
+/** Whether a card or a row offers a log action for `task` of `plan`. */
+function hasLogAction(
+  entry: { actions: readonly { kind: string; plan?: string; task?: string }[] },
+  plan: string,
+  task: string,
+): boolean {
+  return entry.actions.some(
+    (action) => action.kind === "log" && action.plan === plan && action.task === task,
+  )
+}
+
 /** The detail of the task `task` of `plan` as the view lists it, a card before a row; undefined when it lists none. */
 function detailTaskOf(now: PaneNow, plan: string, task: string): PaneDetailTask | undefined {
-  for (const section of [
-    ...now.view.blocks.flatMap((block) => block.sections),
-    ...now.view.quiet,
+  const sections = [...now.view.blocks.flatMap((block) => block.sections), ...now.view.quiet]
+  for (const matches of [
+    (entry: {
+      plan?: string
+      task?: string
+      actions: readonly { kind: string; plan?: string; task?: string }[]
+    }) => isTask(entry, plan, task),
+    (entry: {
+      plan?: string
+      task?: string
+      actions: readonly { kind: string; plan?: string; task?: string }[]
+    }) => hasLogAction(entry, plan, task),
   ]) {
-    if (section.kind === "cards") {
-      const card = section.cards.find((entry) => isTask(entry, plan, task))
-      if (card !== undefined) {
-        return cardDetail(card, plan, task, now.agents.get(agentKey(plan, task)))
-      }
-    } else {
-      const row = section.rows.find((entry) => isTask(entry, plan, task))
-      if (row !== undefined) {
-        return rowDetail(row, plan, task)
+    for (const section of sections) {
+      if (section.kind === "cards") {
+        const card = section.cards.find(matches)
+        if (card !== undefined) {
+          return cardDetail(card, plan, task, now.agents.get(agentKey(plan, task)))
+        }
+      } else {
+        const row = section.rows.find(matches)
+        if (row !== undefined) {
+          return rowDetail(row, plan, task)
+        }
       }
     }
   }

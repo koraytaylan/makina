@@ -43,7 +43,31 @@ function needsReason(reason: string): boolean {
 function openDecision(
   memory: OpenMemory | undefined,
   opens: readonly string[],
-): { readonly open: boolean; readonly memory: OpenMemory } {
+): { readonly open: boolean; readonly memory: OpenMemory }
+function openDecision(
+  memory: OpenMemory | undefined,
+  opens: readonly string[],
+  options: { readonly incomplete?: boolean },
+): { readonly open: boolean; readonly memory: OpenMemory | undefined }
+function openDecision(
+  memory: OpenMemory | undefined,
+  opens: readonly string[],
+  options?: { readonly incomplete?: boolean },
+): { readonly open: boolean; readonly memory: OpenMemory | undefined } {
+  if (options?.incomplete === true) {
+    if (memory === undefined && opens.length === 0) {
+      return { open: false, memory: undefined }
+    }
+    const seen = memory?.seen ?? []
+    const merged = [...seen, ...opens.filter((reason) => !seen.includes(reason))]
+    let open: boolean
+    if (memory === undefined) {
+      open = opens.some((reason) => !needsReason(reason))
+    } else {
+      open = opens.some((reason) => !seen.includes(reason))
+    }
+    return { open, memory: { seen: merged } }
+  }
   const next: OpenMemory = { seen: [...opens] }
   if (memory === undefined) {
     return { open: opens.some((reason) => !needsReason(reason)), memory: next }

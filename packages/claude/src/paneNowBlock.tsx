@@ -30,6 +30,9 @@ const BAR_GAP = 1
 /** The blank cells between the aside of a subject line and its buttons, and between two buttons. */
 const BUTTON_GAP = 1
 
+/** Minimum cells reserved for the block's title before the aside gives way. */
+const MIN_SUBJECT_TITLE_CELLS = 12
+
 /** The owner of a block's own buttons, apart from the buttons of the cards it holds. */
 function headOwner(block: NowBlock): string {
   return `head-${block.id}`
@@ -37,7 +40,7 @@ function headOwner(block: NowBlock): string {
 
 /**
  * The subject line: its label and bold title at the left, its aside dim at the right, and after the
- * aside the block's own buttons (the stop of running work), which the title gives way to.
+ * aside the block's own buttons (the stop of running work), which the aside gives way to first.
  */
 function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
   const { Box, Text } = draw.elements
@@ -51,7 +54,15 @@ function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
   if (buttons.length > 0) {
     buttonCells = buttonsRoom(draw, block.actions) + BUTTON_GAP
   }
-  const room = draw.columns - front.length - aside.length - 1 - buttonCells
+  const titleFloor = Math.min(title.length, MIN_SUBJECT_TITLE_CELLS)
+  const shownAside = truncate(
+    aside,
+    Math.max(0, draw.columns - front.length - titleFloor - 1 - buttonCells),
+  )
+  const room = Math.max(
+    titleFloor,
+    draw.columns - front.length - shownAside.length - 1 - buttonCells,
+  )
   return (
     <Box flexDirection="row" justifyContent="space-between">
       <Text>
@@ -59,7 +70,7 @@ function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
         <Text weight="bold">{truncate(title, room)}</Text>
       </Text>
       <Box flexDirection="row" columnGap={BUTTON_GAP}>
-        <Text dimColor={true}>{aside}</Text>
+        <Text dimColor={true}>{shownAside}</Text>
         {buttons}
       </Box>
     </Box>

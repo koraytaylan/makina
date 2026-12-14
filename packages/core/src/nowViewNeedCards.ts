@@ -195,6 +195,7 @@ function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
     title: needsTitle(plan),
     subtitle: plan.slug,
     plan: plan.slug,
+    task: failed?.task.id ?? INTEGRATION_CARD,
     ...(scope.item !== undefined && { item: scope.item }),
     ...(saved !== undefined && resting && { clock: ageText(ctx.now, saved) }),
     stage: step,

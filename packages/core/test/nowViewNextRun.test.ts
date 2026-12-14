@@ -157,6 +157,14 @@ test("a repair a person started on a failed run is repairing, with no resume or 
   expect(block.actions).toEqual([])
 })
 
+test("a leftover waiting repair card on a failed run does not hide resume or retry actions", () => {
+  const runs = [run("0001-a", { repair: stage(REPAIR_WAIT_STAGE, { note: "waits 1m" }) })]
+  const view = nowView(inputs({ plans: [failedPlan("0001-a")], runs }), NOW)
+  const block = only(view)
+  expect([view.state, block.headline]).toEqual(["needs you", "Failed"])
+  expect(cardsOf(block, "needs-you")[0]?.actions.map((action) => action.kind)).toContain("resume")
+})
+
 test("a run that is starting says what it does before its first task", () => {
   const starting = plan("0001-a", {
     execution: "starting",

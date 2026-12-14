@@ -9,7 +9,15 @@
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../../core/src/commandText.ts"
 import { shownCause } from "../../core/src/errorMessage.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
-import { closeTaskDetail, openPlanDetail, openTaskDetail, selectPaneTab } from "./modPaneLog.ts"
+import { slugPattern } from "../../core/src/patterns.ts"
+import {
+  closeTaskDetail,
+  openPlanDetail,
+  openTaskDetail,
+  paneLogState,
+  paneTabKey,
+  selectPaneTab,
+} from "./modPaneLog.ts"
 import {
   logPaneFailure,
   PANE_REFRESH_FAILED_TEXT,
@@ -41,6 +49,7 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
     }
     await refreshDashboardPane($)
   } catch {
+    progressBandHolder().paneShown = false
     paneHolder().state = PANE_UNREADABLE_TEXT
     logPaneFailure($, PANE_REFRESH_FAILED_TEXT)
   }
@@ -54,12 +63,15 @@ async function openDashboardPane($: ModHookContext): Promise<boolean> {
   try {
     const { isPlaced } = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
     if (!isPlaced) {
+      progressBandHolder().paneShown = false
       return false
     }
   } catch (error) {
+    progressBandHolder().paneShown = false
     logDebug($, `dashboard pane did not open: ${shownCause(error)}`)
     return false
   }
+  progressBandHolder().paneShown = true
   await refreshDashboardPane($)
   $.ui.invalidate("ui.render")
   return true
@@ -115,13 +127,23 @@ function openTaskAgent($: ModHookContext, task: PaneDetailTask): void {
   )
 }
 
+/** Draws the changed tab state at once, then refreshes the pane from the engine and draws again. */
+function refreshAndRedraw($: ModHookContext): void {
+  $.ui.invalidate("ui.render")
+  ignoreRejection(
+    refreshDashboardPane($).then(() => {
+      $.ui.invalidate("ui.render")
+    }),
+  )
+}
+
 /**
  * Opens a task's detail tab in answer to a press on its card, its row or an action that opens its log,
  * and reads its log now rather than on the next refresh.
  */
 function openTaskDetailPress($: ModHookContext, ref: NowTaskRef): void {
   openTaskDetail(ref)
-  ignoreRejection(refreshDashboardPane($))
+  refreshAndRedraw($)
 }
 
 /**
@@ -129,20 +151,32 @@ function openTaskDetailPress($: ModHookContext, ref: NowTaskRef): void {
  * reads its documents now rather than on the next refresh.
  */
 function openPlanDetailPress($: ModHookContext, plan: string): void {
+  if (!slugPattern.test(plan)) {
+    return
+  }
   openPlanDetail({ plan })
-  ignoreRejection(refreshDashboardPane($))
+  refreshAndRedraw($)
 }
 
-/** Focuses a detail tab, or the run tab, in answer to a press on its tab. */
+/** Focuses a detail tab, or a fixed tab, in answer to a press on its tab. */
 function selectTabPress($: ModHookContext, key: string): void {
   selectPaneTab(key)
-  ignoreRejection(refreshDashboardPane($))
+  const state = paneLogState()
+  if (
+    state.logs.has(key) ||
+    state.docs.has(key) ||
+    !state.tabs.some((tab) => paneTabKey(tab) === key)
+  ) {
+    $.ui.invalidate("ui.render")
+    return
+  }
+  refreshAndRedraw($)
 }
 
 /** Closes a detail tab in answer to a press on its ×. */
 function closeTabPress($: ModHookContext, key: string): void {
   closeTaskDetail(key)
-  ignoreRejection(refreshDashboardPane($))
+  $.ui.invalidate("ui.render")
 }
 
 export {

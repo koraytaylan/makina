@@ -2,7 +2,7 @@
  * The agent rows and the tracks of a card in the Now view: a stage card's role sessions and gates, a
  * reading or planning card's readers and roles, and the named steps a card walks along.
  */
-import { agentEnded, type CardAgent } from "./cardAgents.ts"
+import { agentEnded, type CardAgent, MAX_CARD_AGENTS } from "./cardAgents.ts"
 import { MAX_NOW_AGENTS, NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
 import type { NowAgent, NowTrackStep } from "./nowViewTypes.ts"
@@ -208,7 +208,9 @@ function track(names: readonly string[], index: number, failed = false): NowTrac
 
 /** The track a card's gates make, one step each, or none when it knows no gate. */
 function gateTrack(card: StageCard | undefined): NowTrackStep[] | undefined {
-  const gates = (card?.agents ?? []).filter((agent) => agent.kind === "gate")
+  const gates = (card?.agents ?? [])
+    .filter((agent) => agent.kind === "gate")
+    .slice(0, MAX_CARD_AGENTS)
   if (gates.length === 0) {
     return undefined
   }

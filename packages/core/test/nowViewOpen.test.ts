@@ -64,3 +64,14 @@ test("a later look opens once for each reason it has not seen, and again after t
   expect(openDecision(failed.memory, ["0001-a|work"]).open).toBe(true)
   expect(openDecision(failed.memory, []).open).toBe(false)
 })
+
+test("an incomplete look neither drops remembered reasons nor burns the first-look guard", () => {
+  const firstIncomplete = openDecision(undefined, [], { incomplete: true })
+  expect(firstIncomplete).toEqual({ open: false, memory: undefined })
+  // Once a real look saw a failing run, an incomplete look preserves that memory so it stays closed.
+  const seen = openDecision(firstIncomplete.memory, ["0001-a|needs"], { incomplete: false })
+  expect(seen.open).toBe(false)
+  const transient = openDecision(seen.memory, [], { incomplete: true })
+  expect(transient).toEqual({ open: false, memory: { seen: ["0001-a|needs"] } })
+  expect(openDecision(transient.memory, ["0001-a|needs"]).open).toBe(false)
+})

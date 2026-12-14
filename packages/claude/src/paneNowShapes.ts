@@ -5,7 +5,7 @@
  * union, so a word the view gains and this list lacks does not compile.
  */
 
-import { MAX_NOW_LOG_LINES } from "../../core/src/nowViewBounds.ts"
+import { MAX_NOW_LOG_LINES, MAX_NOW_URL_CHARACTERS } from "../../core/src/nowViewBounds.ts"
 import type {
   NowAction,
   NowAgent,
@@ -50,7 +50,7 @@ const PANE_NOW_TEXT_CHARACTERS = 240
 
 /** Most actions a card, a row or a block holds, and most steps a rail or a track holds. */
 const MAX_PANE_NOW_ACTIONS = 4
-const MAX_PANE_NOW_STEPS = 8
+const MAX_PANE_NOW_STEPS = 12
 /** Most lines the idle view holds. */
 const MAX_PANE_NOW_IDLE_LINES = 4
 
@@ -73,6 +73,7 @@ interface PaneNowSectionHead {
 }
 
 const text = textOf(PANE_NOW_TEXT_CHARACTERS)
+const urlText = textOf(MAX_NOW_URL_CHARACTERS)
 /** The one value of a flag that is present only when set. */
 const isTrue = (value: unknown) => value === true
 const words = (list: Readonly<Record<string, true>>) => wordOf(Object.keys(list))
@@ -140,7 +141,7 @@ const ROW_SHAPE: Shape<NowRow> = {
   plan: optional(text),
   task: optional(text),
   item: optional(text),
-  url: optional(text),
+  url: optional(urlText),
   actions: required(actions),
 }
 
@@ -158,7 +159,7 @@ const ITEM_REF_SHAPE = {
   title: required(text),
   source: required(wordOf(SOURCES)),
   sourceLabel: required(text),
-  url: required(text),
+  url: required(urlText),
 }
 
 const TALLY_SHAPE = Object.fromEntries(

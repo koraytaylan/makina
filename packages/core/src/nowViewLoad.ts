@@ -157,15 +157,17 @@ async function cardsOf(root: string, failures: string[]): Promise<StoredWorkCard
 async function workOf(
   root: string,
   sources: NowViewSources,
-  now: number,
   failures: string[],
 ): Promise<DashboardWork | undefined> {
   if ("work" in sources) {
     return sources.work
   }
-  const { workFreshMs: freshMs } = sources
+  const { now, workFreshMs: freshMs } = sources
   return await guarded(failures, "the tracker's work", undefined, () =>
-    loadDashboardWork(root, { now, ...(freshMs !== undefined && { freshMs }) }),
+    loadDashboardWork(root, {
+      ...(now !== undefined && { now }),
+      ...(freshMs !== undefined && { freshMs }),
+    }),
   )
 }
 
@@ -201,7 +203,6 @@ async function loadNowViewInputs(
   root: string,
   sources: NowViewSources = {},
 ): Promise<NowViewInputs> {
-  const now = sources.now ?? Date.now()
   const failures: string[] = []
   const config = await guarded<FactoryConfig | undefined>(failures, "the settings", undefined, () =>
     loadFactoryConfig(root),
@@ -215,7 +216,7 @@ async function loadNowViewInputs(
     intakeOf(root, config, failures),
     cardsOf(root, failures),
     watchView(root),
-    workOf(root, sources, now, failures),
+    workOf(root, sources, failures),
     autoOf(root, failures),
     approvingOf(root, failures),
   ])
@@ -236,7 +237,7 @@ async function loadNowViewInputs(
 /** The Now view of the checkout at `root`. */
 async function loadNowView(root: string, sources: NowViewSources = {}): Promise<NowView> {
   const now = sources.now ?? Date.now()
-  return nowView(await loadNowViewInputs(root, { ...sources, now }), now)
+  return nowView(await loadNowViewInputs(root, sources), now)
 }
 
 export type { NowViewSources }

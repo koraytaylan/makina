@@ -57,8 +57,10 @@ const MAX_WORK_TITLE_CHARACTERS = 120
 /** How long a look at the tracker is reused. */
 const WORK_FRESH_MS = 30_000
 
-/** How long a look that failed is reused, so a tracker that is down is asked again soon and not on every poll. */
-const WORK_FAILED_FRESH_MS = 10_000
+/** Initial backoff after a failed look at the tracker, doubling up to {@link MAX_WORK_FAILED_FRESH_MS}. */
+const WORK_FAILED_FRESH_MS = 60_000
+const MAX_WORK_FAILED_FRESH_MS = 600_000
+const BACKOFF_MULTIPLIER = 2
 
 /** The longest an item's blocked cause the dashboard shows. */
 const MAX_WORK_CAUSE_CHARACTERS = 200
@@ -79,9 +81,12 @@ interface TrackerLook {
   readonly error?: string
 }
 
-/** What the looks of this process hold: each finished look and when it was made, and each look still being made. */
+/** What the looks of this process hold: each finished look and when it settled, and each look still being made. */
 interface WorkLooks {
-  readonly finished: Map<string, { readonly at: number; readonly look: TrackerLook }>
+  readonly finished: Map<
+    string,
+    { readonly at: number; readonly failures: number; readonly look: TrackerLook }
+  >
   readonly running: Map<string, Promise<TrackerLook>>
 }
 
@@ -114,16 +119,30 @@ async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
 
 /**
  * The tracker's look: a recent one reused, and one being made shared, so one look serves every reader.
- * `freshMs` is how old a look this reader still takes; a failed one is always asked again sooner.
+ * `freshMs` is how old a look this reader still takes; a failed one backs off exponentially without
+ * polling faster than `freshMs`.
  */
-function trackerLook(inputs: ServiceInputs, now: number, freshMs: number): Promise<TrackerLook> {
+function trackerLook(
+  inputs: ServiceInputs,
+  nowOption: number | undefined,
+  freshMs: number,
+): Promise<TrackerLook> {
+  let clock = Date.now
+  if (nowOption !== undefined) {
+    clock = () => nowOption
+  }
+  const now = clock()
   const { finished, running } = looks()
   const key = lookKey(inputs.root, inputs.config)
   const known = finished.get(key)
   if (known !== undefined) {
     let fresh = freshMs
     if (known.look.error !== undefined) {
-      fresh = WORK_FAILED_FRESH_MS
+      const backoff = Math.min(
+        WORK_FAILED_FRESH_MS * BACKOFF_MULTIPLIER ** Math.max(0, known.failures - 1),
+        MAX_WORK_FAILED_FRESH_MS,
+      )
+      fresh = Math.max(freshMs, backoff)
     }
     if (now - known.at < fresh) {
       return Promise.resolve(known.look)
@@ -134,7 +153,11 @@ function trackerLook(inputs: ServiceInputs, now: number, freshMs: number): Promi
     return pending
   }
   const started = lookAtTracker(inputs).then((look) => {
-    finished.set(key, { at: now, look })
+    let failures = 0
+    if (look.error !== undefined) {
+      failures = (finished.get(key)?.failures ?? 0) + 1
+    }
+    finished.set(key, { at: clock(), failures, look })
     running.delete(key)
     return look
   })
@@ -236,7 +259,7 @@ async function loadDashboardWork(
     return undefined
   }
   const [look, taken] = await Promise.all([
-    trackerLook({ root, config }, options.now ?? Date.now(), options.freshMs ?? WORK_FRESH_MS),
+    trackerLook({ root, config }, options.now, options.freshMs ?? WORK_FRESH_MS),
     takenItems(root, config),
   ])
   const merged = mergedItems(look, taken.records)
@@ -251,4 +274,10 @@ async function loadDashboardWork(
 }
 
 export type { DashboardWork, DashboardWorkItem, WorkState }
-export { loadDashboardWork, MAX_WORK_ITEMS, WORK_FAILED_FRESH_MS, WORK_FRESH_MS }
+export {
+  loadDashboardWork,
+  MAX_WORK_FAILED_FRESH_MS,
+  MAX_WORK_ITEMS,
+  WORK_FAILED_FRESH_MS,
+  WORK_FRESH_MS,
+}

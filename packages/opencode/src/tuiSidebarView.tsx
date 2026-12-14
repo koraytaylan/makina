@@ -71,7 +71,15 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
         palette={sidebarPalette(context)}
         theme={context.theme}
         onOpen={openDetail}
-        onAct={(action) => ignoreRejection(pressNowAction(context, action))}
+        onAct={(action) => {
+          if (action.kind === "log") {
+            if (action.plan !== undefined && action.task !== undefined) {
+              openDetail({ plan: action.plan, task: action.task })
+            }
+            return
+          }
+          ignoreRejection(pressNowAction(context, action))
+        }}
       />
     </box>
   )

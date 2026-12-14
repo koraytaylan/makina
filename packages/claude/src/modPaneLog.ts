@@ -146,6 +146,13 @@ async function readOpenDetails(request: (args: string) => Promise<CommandOutcome
   const { reading } = state
   await forEachSequentially(state.tabs, async (ref) => {
     const key = paneTabKey(ref)
+    let alreadyLoaded = state.docs.has(key)
+    if ("task" in ref) {
+      alreadyLoaded = state.logs.has(key)
+    }
+    if (key !== state.active && alreadyLoaded) {
+      return
+    }
     const held = (): boolean =>
       state.reading === reading && state.tabs.some((open) => paneTabKey(open) === key)
     if ("task" in ref) {

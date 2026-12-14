@@ -73,7 +73,9 @@ test("no state of the Now tab draws a Button inside a Text, the press on a card'
     openDetail: () => undefined,
     action: () => undefined,
   })
-  expect(drawnForms(tree).map((props) => props.label)).toEqual([
+  const forms = drawnForms(tree)
+  expect(forms.some((props) => props.key === "card-0001-a-t4")).toBe(true)
+  expect(forms.map((props) => props.label).filter((label) => label !== undefined)).toEqual([
     "resume",
     "retry 03",
     "open its log",

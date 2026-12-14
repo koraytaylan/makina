@@ -214,9 +214,10 @@ const restingExecutions: ReadonlySet<DashboardPlan["execution"]> = new Set([
   "interrupted",
 ])
 
-/** Whether the plan's stage record holds a repair card that has not ended. */
+/** Whether the plan's stage record holds a live repair card (a leftover backoff wait is not a live person-started repair). */
 function hasLiveRepair(ctx: NowContext, plan: DashboardPlan): boolean {
-  return liveCard(ctx, plan.slug, REPAIR_CARD) !== undefined
+  const card = liveCard(ctx, plan.slug, REPAIR_CARD)
+  return card !== undefined && card.stage !== REPAIR_WAIT_STAGE
 }
 
 /** Whether a run a person stopped: its marker's reason names a route of a person. */

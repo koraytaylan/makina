@@ -53,7 +53,7 @@ async function openPaneForWork($: ModHookContext): Promise<void> {
     return
   }
   const holder = openHolder()
-  const decision = openDecision(holder.memory, reading.opens)
+  const decision = openDecision(holder.memory, reading.opens, { incomplete: reading.incomplete })
   holder.memory = decision.memory
   if (!decision.open || progressBandHolder().paneShown === true) {
     return

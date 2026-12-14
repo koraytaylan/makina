@@ -163,6 +163,38 @@ async function reportedRepairDrive<
   }
 }
 
+/**
+ * Tracks whether the automatic repair's card currently rests in `REPAIR_WAIT_STAGE` so a stop or
+ * unload that ends the backoff wait settles the repair card as `stopped`. A failing listener is
+ * logged and never thrown.
+ */
+function repairWaitTracker(report: RepairStageReport | undefined, log?: (message: string) => void) {
+  let waiting = false
+  const emit = (stage: string, note: string): void => {
+    try {
+      report?.(stage, note)
+    } catch (error) {
+      log?.(`repair stage report failed: ${errorMessage(error)}`)
+    }
+  }
+  return {
+    wait(note: string): void {
+      waiting = true
+      emit(REPAIR_WAIT_STAGE, note)
+    },
+    beginRepair(): void {
+      waiting = false
+    },
+    settle(reason: string): void {
+      if (!waiting) {
+        return
+      }
+      waiting = false
+      emit("stopped", reason)
+    },
+  }
+}
+
 export type { RepairStageReport }
 export {
   REPAIR_WAIT_STAGE,
@@ -171,5 +203,6 @@ export {
   repairPassNote,
   repairProofReport,
   repairStageReport,
+  repairWaitTracker,
   reportedRepairDrive,
 }

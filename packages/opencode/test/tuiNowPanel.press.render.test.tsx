@@ -81,3 +81,12 @@ test("a press on a row that names no task does nothing", async () => {
   const after = await waitForFrame(panel, ["Request #41"])
   expect(after).not.toContain("×")
 })
+
+test("a press on open its log of a failed run opens the failed task's detail tab", async () => {
+  const panel = await renderScenario("a failed run")
+  const frame = await waitForFrame(panel, ["open its log"])
+  const action = locate(frame, "open its log")
+  await panel.mockMouse.click(action.x, action.y)
+  const detail = await waitForFrame(panel, ["Now", "t2 ×", "LOG"])
+  expect(detail).toContain("Task t2")
+})

@@ -1,7 +1,11 @@
 /** The Now view's wire refuses what is not exactly it: requests, heads, pages and fragments out of their place. */
 import { expect, test } from "bun:test"
+import { MAX_CARD_AGENTS } from "@makina/core/cardAgents.ts"
+import { nowView } from "@makina/core/nowView.ts"
+import { MAX_NOW_URL_CHARACTERS } from "@makina/core/nowViewBounds.ts"
+import { agent, inputs, NOW, plan, run, stage, task } from "@makina/core/test/nowViewFixture.ts"
 import { PANE_DIGEST_CHARACTERS } from "../src/paneFields.ts"
-import { paneNowParts } from "../src/paneNow.ts"
+import { cutText, paneNowParts } from "../src/paneNow.ts"
 import { assemblePaneNow } from "../src/paneNowAssemble.ts"
 import {
   encodePaneNowHead,
@@ -145,4 +149,54 @@ test("a section that lists more than its count says is not a view", () => {
     return fragment
   })
   expect(assemblePaneNow(head, shrunk)).toBeUndefined()
+})
+
+test("twelve gate track steps and fitted identifier fields survive the wire intact", () => {
+  const gates = Array.from({ length: MAX_CARD_AGENTS }, (_, i) =>
+    agent(`g-${i}`, { kind: "gate", role: `gate-${i}`, state: "done" }),
+  )
+  const view = nowView(
+    inputs({
+      plans: [
+        plan("0001-very-long-plan-slug-for-testing", { execution: "running", tasks: [task("t1")] }),
+      ],
+      runs: [
+        run("0001-very-long-plan-slug-for-testing", {
+          integration: stage("gates", { agents: gates, note: "x".repeat(LONG) }),
+        }),
+      ],
+    }),
+    NOW,
+  )
+  const agentUuid = "11111111-2222-4333-8444-555555555555"
+  const { head, fragments } = paneNowParts(view, NO_QUEUE, () => agentUuid)
+  expect(assemblePaneNow(head, fragments)?.view.blocks[0]?.sections[0]).toBeDefined()
+  const cardFragment = fragments.find((f) => f.part === "card")
+  expect(cardFragment?.part === "card" && cardFragment.card.agentId).toBe(agentUuid)
+  expect(cardFragment?.part === "card" && cardFragment.card.track).toHaveLength(MAX_CARD_AGENTS)
+  const longUrl = `https://forge.example/${"a".repeat(MAX_NOW_URL_CHARACTERS - "https://forge.example/".length)}`
+  const shortLimit = 24
+  const fittedFragment = cutText(
+    {
+      part: "row",
+      quiet: true,
+      row: {
+        id: "id-long-enough-to-keep-intact-over-24-chars",
+        mark: "waiting",
+        label: "x".repeat(LONG),
+        plan: "0001-very-long-plan-slug-for-testing",
+        task: "task-id-past-24-characters",
+        url: longUrl,
+        actions: [],
+      },
+    },
+    shortLimit,
+  ) as { row: { id: string; plan: string; task: string; url: string; label: string } }
+  expect(fittedFragment.row).toMatchObject({
+    id: "id-long-enough-to-keep-intact-over-24-chars",
+    plan: "0001-very-long-plan-slug-for-testing",
+    task: "task-id-past-24-characters",
+    url: longUrl,
+  })
+  expect(fittedFragment.row.label.length).toBeLessThanOrEqual(shortLimit)
 })

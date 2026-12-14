@@ -9,7 +9,13 @@ import { sha256Hex } from "@makina/core/sha256.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
-import { refreshOpenPane } from "../src/modPane.ts"
+import {
+  closeTabPress,
+  openDashboardPane,
+  openPlanDetailPress,
+  refreshOpenPane,
+  selectTabPress,
+} from "../src/modPane.ts"
 import { paneLogState, paneTabKey } from "../src/modPaneLog.ts"
 import { openNowAction } from "../src/modPlanActions.ts"
 import { PANE_NOW_TAB, PANE_PLANS_TAB } from "../src/paneDetailView.tsx"
@@ -18,6 +24,7 @@ import {
   type PanePlanDocLine,
   parsePanePlanDocRequest,
 } from "../src/panePlanDocModel.ts"
+import { progressBandHolder } from "../src/progressBandHook.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
 import {
   drawPane,
@@ -136,4 +143,29 @@ test("pressing the action for a plan whose tab is open focuses it again without 
   openNowAction(h.ctx, plansAction(PLAN))
   expect(paneLogState().tabs).toEqual([{ plan: PLAN }])
   expect(paneLogState().active).toBe(paneTabKey({ plan: PLAN }))
+})
+
+test("tab presses invalidate ui.render, invalid plan slugs are ignored, and openDashboardPane marks paneShown", async () => {
+  const h = harness()
+  let invalidations = 0
+  h.ctx.ui.invalidate = () => {
+    invalidations += 1
+  }
+  h.ctx.ui.open = () => Promise.resolve({ isPlaced: true })
+  expect(await openDashboardPane(h.ctx)).toBe(true)
+  expect(progressBandHolder().paneShown).toBe(true)
+  const beforeInvalidSlug = invalidations
+  openPlanDetailPress(h.ctx, "invalid slug!")
+  expect(paneLogState().tabs).toEqual([])
+  expect(invalidations).toBe(beforeInvalidSlug)
+  openPlanDetailPress(h.ctx, PLAN)
+  expect(invalidations).toBeGreaterThan(beforeInvalidSlug)
+  const key = paneTabKey({ plan: PLAN })
+  expect(await pollUntil(() => paneLogState().docs.has(key), POLL)).toBe(true)
+  expect(await pollUntil(() => invalidations >= beforeInvalidSlug + 2, POLL)).toBe(true)
+  const beforeSwitch = invalidations
+  selectTabPress(h.ctx, PANE_NOW_TAB)
+  expect(invalidations).toBe(beforeSwitch + 1)
+  closeTabPress(h.ctx, key)
+  expect(invalidations).toBe(beforeSwitch + 2)
 })

@@ -21,7 +21,7 @@ import { repairHold } from "./leftCheckouts.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
 import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
-import { REPAIR_WAIT_STAGE, repairStageReport } from "./repairCard.ts"
+import { repairStageReport, repairWaitTracker } from "./repairCard.ts"
 import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
   freshBudget,
@@ -251,8 +251,7 @@ async function repairUnderLock(
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
-  const reportStage = repairStageReport(deps, { root, scope: [slug] })
-  // The repair's own sessions: a stop interrupts exactly the ones this repair spawned.
+  const waitTracker = repairWaitTracker(repairStageReport(deps, { root, scope: [slug] }), log)
   const repairSessions = new Set<string>()
   const monitor = startStopMonitor({
     root,
@@ -262,36 +261,41 @@ async function repairUnderLock(
     parentSignal: lifetime.signal,
     log,
   })
+  const stopCause = () => parentAbortCause(monitor.controller.signal.reason)
   try {
     const resumed = await repairUntilResumed({
       planPath,
       cause,
-      repair: (instructions, signal) =>
-        repairs.repairAutomatically(root, invokingSessionId, instructions, {
+      repair: (instructions, signal) => {
+        waitTracker.beginRepair()
+        return repairs.repairAutomatically(root, invokingSessionId, instructions, {
           signal,
           tracking: trackingInto(repairSessions),
           scope: [slug],
-        }),
+        })
+      },
       resume: () => resumeRepairedRun(deps, supervision),
       notice: (text) => notifier(api, invokingSessionId).notice(text),
       log,
       signal: monitor.controller.signal,
       delay: abortableDelay,
-      reportWait: reportStage && ((note) => reportStage(REPAIR_WAIT_STAGE, note)),
+      reportWait: (note) => waitTracker.wait(note),
       resumeFirst,
       budget,
     })
     if (resumed && "outcome" in resumed) {
       return resumed
     }
+    waitTracker.settle(stopCause())
     return await repairEnd(deps, resumed?.exhausted, {
       lifetime,
       priorAttempts,
-      stopCause: () => parentAbortCause(monitor.controller.signal.reason),
+      stopCause,
       rejected: resumed?.rejected,
       auto: supervision.auto,
     })
   } finally {
+    waitTracker.settle(stopCause())
     monitor.dispose()
   }
 }

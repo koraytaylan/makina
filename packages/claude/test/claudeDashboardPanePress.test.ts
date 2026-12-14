@@ -1,6 +1,8 @@
 /** The presses the Now tab draws: a card's title and a row open the task's detail, the buttons run an action, and the detail has its own. */
+
 import { expect, test } from "bun:test"
 import type { NowAction } from "@makina/core/nowViewTypes.ts"
+import { INTEGRATION_CARD } from "@makina/core/taskStages.ts"
 import type { PaneShown } from "../src/dashboardPaneView.tsx"
 import { dashboardPaneTree } from "../src/dashboardPaneView.tsx"
 import { detailTaskOf } from "../src/paneDetailTask.ts"
@@ -162,4 +164,57 @@ test("a detail whose task left the view says so, and a log that could not be rea
     detail: detailOn(shown, { log: { error: "the log is missing" } }),
   })
   expect(drawnText(unreadable)).toContain("the log is missing")
+})
+
+test("open its log on a failed run resolves the failed task and integration cards in detailTaskOf", () => {
+  const failed = paneNowOf(failedView())
+  const taskDetail = detailTaskOf(failed, PLAN, "t4")
+  expect(taskDetail?.plan).toBe(PLAN)
+  expect(taskDetail?.task).toBe("t4")
+  const view = failedView()
+  const [baseBlock] = view.blocks
+  if (baseBlock === undefined) {
+    throw new Error("expected failed block")
+  }
+  const integrationOnly = paneNowOf({
+    ...view,
+    blocks: [
+      {
+        ...baseBlock,
+        sections: [
+          {
+            kind: "cards",
+            id: "waiting",
+            title: "Waiting",
+            count: 1,
+            more: 0,
+            cards: [
+              {
+                id: `${PLAN}/needs`,
+                tone: "failed",
+                title: "Failed",
+                plan: PLAN,
+                stage: "failed",
+                agents: [],
+                moreAgents: 0,
+                log: [],
+                actions: [
+                  {
+                    kind: "log",
+                    label: "open its log",
+                    primary: false,
+                    plan: PLAN,
+                    task: INTEGRATION_CARD,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const integrationDetail = detailTaskOf(integrationOnly, PLAN, INTEGRATION_CARD)
+  expect(integrationDetail?.plan).toBe(PLAN)
+  expect(integrationDetail?.task).toBe(INTEGRATION_CARD)
 })

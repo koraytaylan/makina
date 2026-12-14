@@ -12,6 +12,7 @@ import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { nowView } from "@makina/core/nowView.ts"
+import { MAX_NOW_URL_CHARACTERS } from "@makina/core/nowViewBounds.ts"
 import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
 import { itemLabel } from "@makina/core/nowViewText.ts"
@@ -42,6 +43,9 @@ const MAX_FRAGMENT_CHARACTERS = 3000
 /** The longest the head encodes to, which leaves the plan index room in the same reply. */
 const MAX_HEAD_CHARACTERS = 3000
 
+/** How old a look at the tracker the pane still takes before asking again. */
+const TRACKER_LOOK_FRESH_MS = 300_000
+
 /** The limits a piece's text is cut to, longest first, until its encoding fits. */
 const MEDIUM_TEXT_CHARACTERS = 120
 const SHORT_TEXT_CHARACTERS = 60
@@ -65,7 +69,39 @@ interface PaneNowKept {
 /** The part of the head that does not depend on the fragments. */
 type HeadBody = Omit<PaneNowHead, "total" | "digest">
 
-/** A value with every string in it cut to `limit` characters, as one printable line. */
+/** Protocol and enum fields whose strings must never be truncated on the wire. */
+const EXACT_CUT_KEYS = new Set([
+  "part",
+  "kind",
+  "state",
+  "tone",
+  "mark",
+  "source",
+  "step",
+  "steps",
+  "tag",
+  "pace",
+  "agentId",
+])
+
+/** Identifier fields kept at the wire bound rather than shrunk during fitting. */
+const WIRE_CAP_KEYS = new Set(["id", "plan", "task", "target", "item", "slug", "key", "opens"])
+
+/** One entry of `value` with strings cut to `limit`, protecting protocol and identifier strings. */
+function cutEntry(key: string, value: unknown, limit: number): unknown {
+  if (EXACT_CUT_KEYS.has(key)) {
+    return value
+  }
+  if (key === "url") {
+    return cutText(value, MAX_NOW_URL_CHARACTERS)
+  }
+  if (WIRE_CAP_KEYS.has(key) && (typeof value === "string" || Array.isArray(value))) {
+    return cutText(value, PANE_NOW_TEXT_CHARACTERS)
+  }
+  return cutText(value, limit)
+}
+
+/** A value with display strings in it cut to `limit` characters, as one printable line. */
 function cutText(value: unknown, limit: number): unknown {
   if (typeof value === "string") {
     return printableStart(value, limit).toWellFormed()
@@ -75,7 +111,7 @@ function cutText(value: unknown, limit: number): unknown {
   }
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, cutText(entry, limit)]),
+      Object.entries(value).map(([key, entry]) => [key, cutEntry(key, entry, limit)]),
     )
   }
   return value
@@ -261,7 +297,7 @@ async function loadPaneNow(
   plans: readonly DashboardPlan[],
   now = Date.now(),
 ): Promise<PaneNowHead> {
-  const work = await loadDashboardWork(root)
+  const work = await loadDashboardWork(root, { freshMs: TRACKER_LOOK_FRESH_MS })
   const inputs = await loadNowViewInputs(root, {
     plans,
     work,

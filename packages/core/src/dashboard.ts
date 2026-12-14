@@ -235,6 +235,33 @@ function checkpointFailureText(error: unknown): string {
   return "the checkpoint is invalid"
 }
 
+/** Load a single plan (published, legacy draft, or pending planning batch) by `slug`, without scanning all other plans. */
+async function loadDashboardPlan(root: string, slug: string): Promise<DashboardPlan | undefined> {
+  const published = await listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS)
+  if (published.slugs.includes(slug)) {
+    return readPlan(root, slug, false)
+  }
+  const invalidPublished = published.invalid.find((entry) => entry.slug === slug)
+  if (invalidPublished !== undefined) {
+    return invalidPublished
+  }
+  const staged = await listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS)
+  if (staged.slugs.includes(slug)) {
+    return readPlan(root, slug, true)
+  }
+  const invalidStaged = staged.invalid.find((entry) => entry.slug === slug)
+  if (invalidStaged !== undefined) {
+    return invalidStaged
+  }
+  const planning = await readPendingPlanningRecords(root)
+  for (const batch of planning.batches) {
+    if (batch.plans.some((plan) => plan.slug === slug)) {
+      return readPlan(root, slug, true, batch)
+    }
+  }
+  return planning.invalid.find((entry) => entry.slug === slug)
+}
+
 /** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
 async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
   const [published, staged, planning] = await Promise.all([
@@ -274,4 +301,4 @@ function sameDashboardPlans(
   return left === right || snapshot(left) === snapshot(right)
 }
 
-export { checkoutRoot, loadDashboardPlans, sameDashboardPlans }
+export { checkoutRoot, loadDashboardPlan, loadDashboardPlans, sameDashboardPlans }

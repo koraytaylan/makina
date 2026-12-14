@@ -113,12 +113,19 @@ function toggleRunPanel(context: TuiContext): void {
  * The reasons are remembered whether or not the panel opened, so a reason that found another panel open
  * does not open the run panel later.
  */
-function openRunPanelAtLook(context: TuiContext, opens: readonly string[]): void {
-  const [look, updateLook] = context.storage.memory<{ memory: OpenMemory | undefined }>(
-    OPEN_LOOK_STORAGE_KEY,
-    { initial: { memory: undefined } },
-  )
-  const decision = openDecision(look.memory, opens)
+function openRunPanelAtLook(
+  context: TuiContext,
+  opens: readonly string[],
+  options: { readonly scope?: string; readonly incomplete?: boolean } = {},
+): void {
+  let key = OPEN_LOOK_STORAGE_KEY
+  if (options.scope !== undefined) {
+    key = `${OPEN_LOOK_STORAGE_KEY}:${options.scope}`
+  }
+  const [look, updateLook] = context.storage.memory<{ memory: OpenMemory | undefined }>(key, {
+    initial: { memory: undefined },
+  })
+  const decision = openDecision(look.memory, opens, { incomplete: options.incomplete })
   updateLook((draft) => {
     draft.memory = decision.memory
   })
