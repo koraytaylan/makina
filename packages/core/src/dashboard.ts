@@ -38,6 +38,7 @@ import {
 } from "./planPaths.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
 import { blockersOf, type PlanDependencyState, planDependencyStates } from "./statusDependencies.ts"
+import { type RollupBoard, readRollupBoard } from "./statusRollup.ts"
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 async function checkoutRoot(directory: string): Promise<string> {
@@ -110,6 +111,7 @@ async function dependencyStatesOf(
   root: string,
   staged: boolean,
   scope: string,
+  getRollupBoard?: () => Promise<RollupBoard>,
 ): Promise<PlanDependencyState[]> {
   if (staged) {
     return []
@@ -118,7 +120,14 @@ async function dependencyStatesOf(
   const unreadable = dependencyIssues.map(
     (detail): PlanDependencyState => ({ dep: DEPENDS_ON_KEY, state: "unreadable", detail }),
   )
-  return [...unreadable, ...(await planDependencyStates(root, dependsOn))]
+  if (dependsOn.length === 0) {
+    return unreadable
+  }
+  let board: RollupBoard | undefined
+  if (getRollupBoard !== undefined) {
+    board = await getRollupBoard()
+  }
+  return [...unreadable, ...(await planDependencyStates(root, dependsOn, board))]
 }
 
 /**
@@ -139,8 +148,12 @@ async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
-  source?: { directory: string; branch: string; readyOid?: string },
+  options: {
+    source?: { directory: string; branch: string; readyOid?: string }
+    getRollupBoard?: () => Promise<RollupBoard>
+  } = {},
 ): Promise<DashboardPlan> {
+  const { source, getRollupBoard } = options
   const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
     readPlanCheckpoint(root, slug, staged),
     readPlanFiles(planDocumentDirectory(root, slug, staged, source)),
@@ -152,7 +165,7 @@ async function readPlan(
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
   const [observed, dependencies] = await Promise.all([
     observedRunOf(root, slug, staged, checkpoint),
-    dependencyStatesOf(root, staged, scope),
+    dependencyStatesOf(root, staged, scope, getRollupBoard),
   ])
   const dependencyBlockers = blockersOf(dependencies)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
@@ -256,30 +269,43 @@ async function loadDashboardPlan(root: string, slug: string): Promise<DashboardP
   const planning = await readPendingPlanningRecords(root)
   for (const batch of planning.batches) {
     if (batch.plans.some((plan) => plan.slug === slug)) {
-      return readPlan(root, slug, true, batch)
+      return readPlan(root, slug, true, { source: batch })
     }
   }
   return planning.invalid.find((entry) => entry.slug === slug)
 }
 
-/** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
-async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
+/**
+ * Load published plans, pending branch batches, and legacy drafts without authoring validation,
+ * sharing a single roll-up board read and optional resolved `repository` identity.
+ */
+async function loadDashboardPlansIn(root: string, repository?: string): Promise<DashboardPlan[]> {
+  let rollupBoard: Promise<RollupBoard> | undefined
+  const getRollupBoard = (): Promise<RollupBoard> => {
+    rollupBoard ??= readRollupBoard(root)
+    return rollupBoard
+  }
   const [published, staged, planning] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
-    readPendingPlanningRecords(root),
+    readPendingPlanningRecords(root, repository),
   ])
   const plans = await Promise.all([
-    ...published.slugs.map((slug) => readPlan(root, slug, false)),
+    ...published.slugs.map((slug) => readPlan(root, slug, false, { getRollupBoard })),
     ...staged.slugs.map((slug) => readPlan(root, slug, true)),
     ...planning.batches.flatMap((batch) =>
-      batch.plans.map((plan) => readPlan(root, plan.slug, true, batch)),
+      batch.plans.map((plan) => readPlan(root, plan.slug, true, { source: batch })),
     ),
   ])
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
       compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),
   )
+}
+
+/** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
+function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
+  return loadDashboardPlansIn(root)
 }
 
 const snapshots = new WeakMap<readonly DashboardPlan[], string>()
@@ -301,4 +327,10 @@ function sameDashboardPlans(
   return left === right || snapshot(left) === snapshot(right)
 }
 
-export { checkoutRoot, loadDashboardPlan, loadDashboardPlans, sameDashboardPlans }
+export {
+  checkoutRoot,
+  loadDashboardPlan,
+  loadDashboardPlans,
+  loadDashboardPlansIn,
+  sameDashboardPlans,
+}

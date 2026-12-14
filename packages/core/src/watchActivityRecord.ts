@@ -77,8 +77,9 @@ function watchActivityIssue(value: unknown): string | undefined {
   return undefined
 }
 
-async function activityPath(root: string): Promise<string> {
-  return join(dirname(watchRecordPath(await repositoryIdentity(root))), WATCH_ACTIVITY_NAME)
+async function activityPath(root: string, repository?: string): Promise<string> {
+  const resolved = repository ?? (await repositoryIdentity(root))
+  return join(dirname(watchRecordPath(resolved)), WATCH_ACTIVITY_NAME)
 }
 
 /** Told the checkout root after every activity record written or removed in this process. */
@@ -166,8 +167,12 @@ async function removeWatchActivity(root: string): Promise<void> {
 async function readWatchActivity(
   root: string,
   startedAt: number | undefined,
+  repository?: string,
 ): Promise<WatchActivityRecord | undefined> {
-  const text = await readBoundedStateFile(await activityPath(root), MAX_WATCH_ACTIVITY_BYTES)
+  const text = await readBoundedStateFile(
+    await activityPath(root, repository),
+    MAX_WATCH_ACTIVITY_BYTES,
+  )
   if (text === undefined) {
     return undefined
   }

@@ -8,10 +8,10 @@
  * handed over as none.
  */
 
-import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
 import { type BandEnvelope, encodeBandModel } from "./bandModel.ts"
+import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
 import { cutText } from "./paneNow.ts"
 import { PANE_NOW_TEXT_CHARACTERS } from "./paneNowShapes.ts"
 import { recordRedrawPace, redrawPaceOf } from "./redrawPace.ts"
@@ -41,7 +41,7 @@ async function nowBandEnvelope(root: string, now = Date.now()): Promise<BandEnve
 
 /** The encoded band answer for the session's checkout; it records the pace its view calls for. */
 async function progressBandReply(projectDir: string): Promise<string> {
-  const envelope = await nowBandEnvelope(await checkoutRoot(projectDir))
+  const envelope = await nowBandEnvelope(await cachedCheckoutRoot(projectDir))
   recordRedrawPace(envelope.pace)
   return encodeBandModel(envelope)
 }

@@ -212,19 +212,23 @@ function noopAsync(): Promise<void> {
  * stays held, leaves the lock unverifiable. Work started from any checkout of `checkout`'s
  * repository is listed.
  */
-async function liveControls(kind: ControlKind, checkout: string): Promise<ControlTarget[]> {
-  const repository = await repositoryIdentity(checkout)
-  const entries = await unlessMissing(readdir(controlDir(kind, repository)), [])
+async function liveControls(
+  kind: ControlKind,
+  checkout: string,
+  repository?: string,
+): Promise<ControlTarget[]> {
+  const resolvedRepository = repository ?? (await repositoryIdentity(checkout))
+  const entries = await unlessMissing(readdir(controlDir(kind, resolvedRepository)), [])
   const tokens = entries
     .filter((entry) => entry.endsWith(LOCK_SUFFIX))
     .map((entry) => entry.slice(0, -LOCK_SUFFIX.length))
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ControlTarget | undefined> => {
-      const path = lockPath(kind, repository, token)
+      const path = lockPath(kind, resolvedRepository, token)
       try {
         let lock = await controlLockState(path)
         if (lock.state === "dead" || lock.state === "ownerless") {
-          lock = await reapDeadControl(kind, repository, token)
+          lock = await reapDeadControl(kind, resolvedRepository, token)
         }
         if (lock.state === "live") {
           return { token, label: lock.label }

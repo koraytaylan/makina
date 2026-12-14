@@ -5,10 +5,12 @@
  */
 
 import { countOf } from "@makina/core/countText.ts"
-import { checkoutRoot, loadDashboardPlan } from "@makina/core/dashboard.ts"
-import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { loadDashboardPlan } from "@makina/core/dashboard.ts"
+import type { DashboardFile, DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { lineBreakPattern } from "@makina/core/patterns.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
+import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
 import { paneText } from "./paneFields.ts"
 import {
   encodePanePlanDocPage,
@@ -79,6 +81,67 @@ function boundedLines(lines: readonly PanePlanDocLine[]): PanePlanDocLine[] {
   }))
 }
 
+const PANE_PLAN_DOC_CACHE_NAME = "claude.panePlanDocCache"
+const MAX_CACHED_PLAN_DOCS = 64
+
+interface CachedPlanDoc {
+  readonly files: readonly DashboardFile[]
+  readonly readError: string | undefined
+  readonly digest: string
+  readonly wire: readonly PanePlanDocLine[]
+}
+
+function planDocCache(): Map<string, CachedPlanDoc> {
+  return reloadSafeRegistry(PANE_PLAN_DOC_CACHE_NAME, () => new Map<string, CachedPlanDoc>())
+}
+
+function samePlanDocSource(
+  cached: CachedPlanDoc,
+  files: readonly DashboardFile[],
+  readError: string | undefined,
+): boolean {
+  if (cached.readError !== readError || cached.files.length !== files.length) {
+    return false
+  }
+  return cached.files.every((left, index) => {
+    const right = files[index]
+    return (
+      right !== undefined &&
+      left.path === right.path &&
+      left.unreadable === right.unreadable &&
+      left.content === right.content
+    )
+  })
+}
+
+function cachedPlanDocFrames(
+  root: string,
+  slug: string,
+  plan: DashboardPlan | undefined,
+): { readonly digest: string; readonly wire: readonly PanePlanDocLine[] } {
+  const files = plan?.files ?? []
+  const readError = plan?.readError
+  const key = `${root}\0${slug}`
+  const cache = planDocCache()
+  const hit = cache.get(key)
+  if (hit !== undefined && samePlanDocSource(hit, files, readError)) {
+    return { digest: hit.digest, wire: hit.wire }
+  }
+  let wire: PanePlanDocLine[] = []
+  if (plan !== undefined) {
+    wire = boundedLines(planDocumentLines(plan))
+  }
+  const digest = sha256Hex(JSON.stringify(wire))
+  if (cache.size >= MAX_CACHED_PLAN_DOCS && !cache.has(key)) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+  cache.set(key, { files, readError, digest, wire })
+  return { digest, wire }
+}
+
 /**
  * The page a request names, encoded for the reply, or undefined when `args` is not such a request. The
  * plan is read through the dashboard's own load, so the lines are what the dashboard shows, and the whole
@@ -91,13 +154,11 @@ async function panePlanDocPageReply(args: string, projectDir: string): Promise<s
   if (request === undefined) {
     return undefined
   }
-  const plan = await loadDashboardPlan(await checkoutRoot(projectDir), request.plan)
-  let wire: PanePlanDocLine[] = []
-  if (plan !== undefined) {
-    wire = boundedLines(planDocumentLines(plan))
-  }
+  const root = await cachedCheckoutRoot(projectDir)
+  const plan = await loadDashboardPlan(root, request.plan)
+  const { digest, wire } = cachedPlanDocFrames(root, request.plan, plan)
   const frame = {
-    digest: sha256Hex(JSON.stringify(wire)),
+    digest,
     total: wire.length,
     start: request.start,
   }

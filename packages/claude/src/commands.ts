@@ -27,7 +27,7 @@ import {
   WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
-import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
@@ -50,6 +50,7 @@ import {
 } from "@makina/core/stopTargets.ts"
 import { runApprove } from "./approveCommand.ts"
 import { bridgeRefusal, type HostCommandResult, MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandName,
@@ -91,7 +92,7 @@ interface StopLine {
 async function runStop(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
   requireNoArguments(rest, commandUsage(STOP_COMMAND_NAME))
-  const root = await checkoutRoot(context.projectDir)
+  const root = await cachedCheckoutRoot(context.projectDir)
   const listing = await liveFactoryPlans(root)
   const markers = [
     ...listing.plans.map((plan) => runMarker(root, plan, [])),
@@ -167,7 +168,7 @@ async function runStopPlan(args: string, context: CommandContext): Promise<strin
   if (raw === "") {
     return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`
   }
-  const root = await checkoutRoot(context.projectDir)
+  const root = await cachedCheckoutRoot(context.projectDir)
   const slug = basename(await planDirOrRefusal(root, raw))
   await requestStopOrRefusal(root, slug)
   return `Stop requested for ${slug}: active work will be interrupted and landed work is preserved.`
@@ -187,7 +188,7 @@ async function runSummary(args: string, context: CommandContext): Promise<string
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
-  const root = await checkoutRoot(context.projectDir)
+  const root = await cachedCheckoutRoot(context.projectDir)
   const [plans, work] = await Promise.all([loadDashboardPlans(root), loadDashboardWork(root)])
   const now = Date.now()
   const view = await loadNowView(root, {

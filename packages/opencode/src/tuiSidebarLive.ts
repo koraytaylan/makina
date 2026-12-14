@@ -5,6 +5,8 @@
  * records and the work cards (`loadNowViewInputs`), and the full log of each open detail tab.
  */
 
+import { stat } from "node:fs/promises"
+import { isDeepStrictEqual } from "node:util"
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import type { DashboardPlan, DashboardTask, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
@@ -14,7 +16,7 @@ import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import type { StageCard, StageRecord } from "@makina/core/stageRecord.ts"
 import type { TaskLogLine } from "@makina/core/taskLog.ts"
-import { readTaskLog } from "@makina/core/taskLogFile.ts"
+import { readTaskLog, taskLogPath } from "@makina/core/taskLogFile.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal, onCleanup, onMount } from "solid-js"
@@ -160,26 +162,113 @@ function detailEntry(snapshot: LiveSnapshot, ref: TaskDetailRef): TaskDetailEntr
   }
 }
 
+const MAX_CACHED_DETAIL_LOGS = 64
+const RACY_LOG_WINDOW_MS = 50
+const NANOSECONDS_PER_MILLISECOND = 1_000_000n
+
+interface CachedTaskLog {
+  readonly signature: string
+  readonly read: TaskLogRead
+}
+
+function logStatSignature(st: {
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+}): string {
+  return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+}
+
+async function probeTaskLogStat(
+  path: string,
+): Promise<{ readonly signature: string; readonly racyClean: boolean } | undefined> {
+  try {
+    const st = await stat(path, { bigint: true })
+    if (!st.isFile()) {
+      return undefined
+    }
+    return {
+      signature: logStatSignature(st),
+      racyClean:
+        Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_LOG_WINDOW_MS,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function storeCachedLog(
+  cache: Map<string, CachedTaskLog>,
+  path: string,
+  entry: CachedTaskLog,
+): void {
+  if (cache.size >= MAX_CACHED_DETAIL_LOGS && !cache.has(path)) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+  cache.set(path, entry)
+}
+
 /**
  * The full log of one task, read on its own: a task whose file cannot be read reports why in its
  * own detail tab and leaves every other tab and the run view as they are.
  */
-async function readDetailLog(root: string, ref: TaskDetailRef): Promise<TaskLogRead> {
+async function readDetailLog(
+  root: string,
+  ref: TaskDetailRef,
+  cache?: Map<string, CachedTaskLog>,
+): Promise<TaskLogRead> {
+  const path = taskLogPath(root, ref.plan, ref.task)
+  let probed: { readonly signature: string; readonly racyClean: boolean } | undefined
+  if (cache !== undefined) {
+    probed = await probeTaskLogStat(path)
+    const cached = cache.get(path)
+    if (
+      probed?.racyClean === true &&
+      cached !== undefined &&
+      cached.signature === probed.signature
+    ) {
+      return cached.read
+    }
+  }
   try {
-    return { lines: (await readTaskLog(root, ref.plan, ref.task)) ?? [] }
+    const read: TaskLogRead = { lines: (await readTaskLog(root, ref.plan, ref.task)) ?? [] }
+    if (cache !== undefined && probed?.racyClean === true) {
+      storeCachedLog(cache, path, { signature: probed.signature, read })
+    }
+    return read
   } catch (error) {
+    cache?.delete(path)
     return { error: errorMessage(error) }
   }
+}
+
+function hasLiveClockBlock(view: NowView): boolean {
+  return view.blocks.some((block) => block.state === "working" || block.state === "repairing")
+}
+
+function sameIdleSnapshot(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return (
+    !(hasLiveClockBlock(left.view) || hasLiveClockBlock(right.view)) &&
+    isDeepStrictEqual(
+      { view: left.view, plans: left.plans, records: left.records, logs: left.logs },
+      { view: right.view, plans: right.plans, records: right.records, logs: right.logs },
+    )
+  )
 }
 
 /** The Now view of `root`, the records it was built from and the full logs of the open detail tabs. */
 async function liveSnapshot(
   root: string,
   detailTabs: readonly TaskDetailRef[],
+  logCache?: Map<string, CachedTaskLog>,
 ): Promise<LiveSnapshot> {
   const [inputs, logs] = await Promise.all([
     loadNowViewInputs(root, { workFreshMs: TRACKER_LOOK_FRESH_MS }),
-    Promise.all(detailTabs.map((ref) => readDetailLog(root, ref))),
+    Promise.all(detailTabs.map((ref) => readDetailLog(root, ref, logCache))),
   ])
   const at = Date.now()
   return {
@@ -207,6 +296,7 @@ function useLiveView(
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
   const [loaded, setLoaded] = createSignal(false)
+  const logCache = new Map<string, CachedTaskLog>()
   const location = () =>
     context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
   let cachedDir: string | undefined
@@ -225,9 +315,12 @@ function useLiveView(
     return cachedRoot
   }
   const reload = orderedReload({
-    load: async () => liveSnapshot(await resolvedRoot(), detailTabs()),
+    load: async () => liveSnapshot(await resolvedRoot(), detailTabs(), logCache),
     publish: (next) => {
-      setSnapshot(next)
+      const prev = snapshot()
+      if (prev === undefined || !sameIdleSnapshot(prev, next)) {
+        setSnapshot(next)
+      }
       setError("")
       setLoaded(true)
     },
@@ -235,7 +328,12 @@ function useLiveView(
       setError(errorMessage(cause))
       setLoaded(true)
     },
-    settled: () => setFrame((value) => value + 1),
+    settled: () => {
+      const current = snapshot()
+      if (current !== undefined && hasLiveClockBlock(current.view)) {
+        setFrame((value) => value + 1)
+      }
+    },
   })
   onMount(() => {
     const timer = setInterval(

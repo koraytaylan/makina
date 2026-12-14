@@ -28,8 +28,9 @@ import { repositoryIdentity } from "./stateHome.ts"
  */
 async function readPendingPlanningRecords(
   root: string,
+  repository?: string,
 ): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
-  const { bases, invalid } = await displayPlanningRecordBases(root)
+  const { bases, invalid } = await displayPlanningRecordBases(root, repository)
   const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(root, base)))
   // Bases are distinct, so valid records cannot repeat (each names its own
   // directory), but unlistable bases share the stand-in slug and same-named
@@ -80,16 +81,17 @@ function mergeInvalidRecordPlans(plans: readonly DashboardPlan[]): DashboardPlan
  */
 async function displayPlanningRecordBases(
   root: string,
+  repository?: string,
 ): Promise<{ bases: PlanningRecordBase[]; invalid: DashboardPlan[] }> {
   try {
-    return { bases: await planningRecordBases(root), invalid: [] }
+    return { bases: await planningRecordBases(root, repository), invalid: [] }
   } catch (error) {
     const own = { base: planningDirectory(root), repository: root }
     if ((await tryRepositoryRoot(root).catch(() => undefined)) === undefined) {
       return { bases: [own], invalid: [] }
     }
-    const repository = await repositoryIdentity(root).catch(() => root)
-    const shared = { base: planningDirectory(repository), repository }
+    const resolvedRepository = repository ?? (await repositoryIdentity(root).catch(() => root))
+    const shared = { base: planningDirectory(resolvedRepository), repository: resolvedRepository }
     let choice13: { base: string; repository: string }[]
     if (shared.base === own.base) {
       choice13 = [own]

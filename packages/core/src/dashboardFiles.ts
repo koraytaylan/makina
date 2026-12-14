@@ -1,11 +1,48 @@
 import type { Dirent } from "node:fs"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { DashboardFile } from "./dashboardTypes.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
 import { planDocOrder } from "./planPaths.ts"
+
+const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
+const MAX_CACHED_DOCUMENTS = 2048
+const RACY_CLEAN_WINDOW_MS = 50
+const NANOSECONDS_PER_MILLISECOND = 1_000_000n
+
+interface CachedDocument {
+  readonly signature: string
+  readonly content: string
+}
+
+function documentCache(): Map<string, CachedDocument> {
+  return reloadSafeRegistry(DOCUMENT_CACHE_NAME, () => new Map<string, CachedDocument>())
+}
+
+function statSignature(st: {
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+}): string {
+  return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+}
+
+function rememberDocument(path: string, entry: CachedDocument): void {
+  const cache = documentCache()
+  if (cache.has(path)) {
+    cache.delete(path)
+  } else if (cache.size >= MAX_CACHED_DOCUMENTS) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+  cache.set(path, entry)
+}
 
 /**
  * The kind of a plan read failure, named in plain words. The raw message is
@@ -39,9 +76,33 @@ async function readDocument(path: string): Promise<
     }
   | undefined
 > {
+  let signature: string | undefined
+  let racyClean = false
   try {
-    return { content: await readFile(path, "utf8") }
+    const st = await stat(path, { bigint: true })
+    if (st.isFile()) {
+      signature = statSignature(st)
+      racyClean =
+        Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
+      const cache = documentCache()
+      const cached = cache.get(path)
+      if (cached !== undefined && cached.signature === signature && racyClean) {
+        cache.delete(path)
+        cache.set(path, cached)
+        return { content: cached.content }
+      }
+    }
+  } catch {
+    // Missing or inaccessible files fall through so `readFile` reports the exact failure semantics.
+  }
+  try {
+    const content = await readFile(path, "utf8")
+    if (signature !== undefined && racyClean) {
+      rememberDocument(path, { signature, content })
+    }
+    return { content }
   } catch (error) {
+    documentCache().delete(path)
     if (isMissingFileError(error)) {
       return undefined
     }

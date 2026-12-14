@@ -5,8 +5,9 @@
  * the page requests and encodes the two heads, which always fit one command reply.
  */
 
-import { checkoutRoot, loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
+import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { NO_PLANS_TEXT } from "./dashboardSummary.ts"
 import { encodePaneModel, type PaneModel } from "./paneModel.ts"
@@ -33,7 +34,7 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], now: PaneNowHead): 
  * stay here as the latest snapshot, for the page requests the reply's digests name.
  */
 async function dashboardPaneReply(context: CommandContext): Promise<string> {
-  const root = await checkoutRoot(context.projectDir)
+  const root = await cachedCheckoutRoot(context.projectDir)
   const plans = await loadDashboardPlans(root)
   const model = dashboardPaneModel(plans, await loadPaneNow(root, plans))
   rememberPanePlans(model.plans)

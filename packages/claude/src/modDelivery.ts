@@ -22,7 +22,7 @@ import { summaryLines, summaryRows } from "./modSummary.ts"
 import { logDebug, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
-import { refreshProgressBand } from "./progressBandHook.ts"
+import { progressBandHolder, refreshProgressBand } from "./progressBandHook.ts"
 import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"
 
 /**
@@ -174,7 +174,9 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
   try {
     advancePaneSpinner()
     await refreshOpenPane($, signal)
-    await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
+    if (progressBandHolder().paneShown !== true && !signal.aborted) {
+      await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
+    }
     if (!signal.aborted) {
       await openPaneForWork($)
       $.ui.invalidate("ui.render")

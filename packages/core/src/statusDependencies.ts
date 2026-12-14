@@ -12,9 +12,12 @@ import { normalizePlanStatus } from "./planStatus.ts"
 import { type PlanStatusRecord, planStatusRecordProblem, readPlanStatusRecord } from "./status.ts"
 import {
   ROLLUP_STATUS_CELL,
+  type RollupBoard,
   type RollupRowLocation,
+  readRollupBoard,
   readRollupRow,
   rollupCellStatus,
+  rollupRowFromBoard,
 } from "./statusRollup.ts"
 import type { PlanStatus } from "./types.ts"
 
@@ -80,12 +83,19 @@ function missingRecordsDetail(
  * docs/plans/STATUS.md roll-up row must agree, and only then can a dependent
  * plan start. Unaligned records refuse the run rather than guessing.
  */
-async function assessPlanCompletion(root: string, slug: string): Promise<PlanStatusAssessment> {
+async function assessPlanCompletion(
+  root: string,
+  slug: string,
+  board?: RollupBoard,
+): Promise<PlanStatusAssessment> {
   const dir = planDirPath(root, slug)
-  const [record, location] = await Promise.all([
-    readPlanStatusRecord(dir),
-    readRollupRow(root, slug),
-  ])
+  let rollupLocation: Promise<RollupRowLocation>
+  if (board === undefined) {
+    rollupLocation = readRollupRow(root, slug)
+  } else {
+    rollupLocation = Promise.resolve(rollupRowFromBoard(board, slug))
+  }
+  const [record, location] = await Promise.all([readPlanStatusRecord(dir), rollupLocation])
   let own: "failed" | "todo" | "in_progress" | "completed" | undefined
   if (record.kind === "status") {
     own = record.status
@@ -129,7 +139,12 @@ type PlanDependencyState =
 async function planDependencyStates(
   root: string,
   dependsOn: readonly string[],
+  board?: RollupBoard,
 ): Promise<PlanDependencyState[]> {
+  if (dependsOn.length === 0) {
+    return []
+  }
+  const resolvedBoard = board ?? (await readRollupBoard(root))
   return await Promise.all(
     dependsOn.map(async (dep): Promise<PlanDependencyState> => {
       const directory = await planDirectoryState(root, dep)
@@ -147,7 +162,7 @@ async function planDependencyStates(
           detail: `${dep}: plan directory at ${planRecordDir(dep)} is unreadable (${directory.unreadable})`,
         }
       }
-      const assessment = await assessPlanCompletion(root, dep)
+      const assessment = await assessPlanCompletion(root, dep, resolvedBoard)
       if (assessment.completed) {
         return { dep, state: "complete" }
       }

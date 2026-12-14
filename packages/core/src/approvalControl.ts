@@ -95,8 +95,8 @@ function writeApprovalLock(
  * an unverifiable lock fails toward stopping, so it never hides a live approval.
  * Approvals started from any checkout of `checkout`'s repository are listed.
  */
-function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
-  return liveControls(APPROVAL, checkout)
+function liveApprovals(checkout: string, repository?: string): Promise<ApprovalStopTarget[]> {
+  return liveControls(APPROVAL, checkout, repository)
 }
 
 /**

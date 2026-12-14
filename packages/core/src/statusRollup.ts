@@ -95,13 +95,19 @@ type BoardRowLocation =
 /** A board row's location, or why the board itself could not be read. */
 type RollupRowLocation = BoardRowLocation | { kind: "unreadable"; code: string }
 
+/** One read of `docs/plans/STATUS.md`, shared across dependency checks in the same pass. */
+type RollupBoard =
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreadable"; readonly code: string }
+  | { readonly kind: "lines"; readonly lines: readonly string[] }
+
 /**
  * Locate a plan's row by its full slug. A row naming no plan is used by plan
  * number only when it is the board's sole row with that number; any other
  * shared number, or several rows naming the same plan, is ambiguous so the
  * caller fails closed instead of reading or overwriting another plan's row.
  */
-function locateRollupRow(lines: string[], slug: string): BoardRowLocation {
+function locateRollupRow(lines: readonly string[], slug: string): BoardRowLocation {
   const [number] = slug.split("-")
   const named: { index: number; cells: string[] }[] = []
   const numbered: { index: number; cells: string[]; plan?: string }[] = []
@@ -203,8 +209,8 @@ function boardWithRow(text: string, row: string): string {
   return lines.join("\n")
 }
 
-/** The location of a plan's row in the roll-up board, `missing` without a board, `unreadable` with its code. */
-async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
+/** Read the roll-up board once so a caller checking many slugs avoids repeating disk reads. */
+async function readRollupBoard(root: string): Promise<RollupBoard> {
   const text = await readRecordText(rollupPath(root))
   if (text === undefined) {
     return { kind: "missing" }
@@ -212,7 +218,20 @@ async function readRollupRow(root: string, slug: string): Promise<RollupRowLocat
   if (typeof text !== "string") {
     return { kind: "unreadable", code: text.unreadable }
   }
-  return locateRollupRow(text.split("\n"), slug)
+  return { kind: "lines", lines: text.split("\n") }
+}
+
+/** Locate `slug`'s row inside an already-read {@link RollupBoard}. */
+function rollupRowFromBoard(board: RollupBoard, slug: string): RollupRowLocation {
+  if (board.kind !== "lines") {
+    return board
+  }
+  return locateRollupRow(board.lines, slug)
+}
+
+/** The location of a plan's row in the roll-up board, `missing` without a board, `unreadable` with its code. */
+async function readRollupRow(root: string, slug: string): Promise<RollupRowLocation> {
+  return rollupRowFromBoard(await readRollupBoard(root), slug)
 }
 
 /**
@@ -279,5 +298,13 @@ async function recordRollupRow(
   await writeFile(path, boardWithRow(text, row))
 }
 
-export type { RollupRowLocation }
-export { ROLLUP_COMPLETE, ROLLUP_STATUS_CELL, readRollupRow, recordRollupRow, rollupCellStatus }
+export type { RollupBoard, RollupRowLocation }
+export {
+  ROLLUP_COMPLETE,
+  ROLLUP_STATUS_CELL,
+  readRollupBoard,
+  readRollupRow,
+  recordRollupRow,
+  rollupCellStatus,
+  rollupRowFromBoard,
+}

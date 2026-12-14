@@ -177,15 +177,22 @@ function startWatchControl(
 }
 
 /** The live modes of `checkout`'s repository: its watch first, then every auto mode. */
-async function liveModes(checkout: string): Promise<ModeTarget[]> {
+async function liveModes(checkout: string, repository?: string): Promise<ModeTarget[]> {
+  const resolved = repository ?? (await repositoryIdentity(checkout))
   const [watches, autoModes] = await Promise.all([
-    liveControls(WATCH, checkout),
-    liveControls(AUTO_MODE, checkout),
+    liveControls(WATCH, checkout, resolved),
+    liveControls(AUTO_MODE, checkout, resolved),
   ])
   return [
     ...watches.map(({ token, lockError }): ModeTarget => ({ kind: "watch", token, lockError })),
     ...autoModes.map(({ token, lockError }): ModeTarget => ({ kind: "auto", token, lockError })),
   ]
+}
+
+/** The live auto modes of `checkout`'s repository, without probing the watch lock. */
+async function liveAutoModes(checkout: string, repository?: string): Promise<ModeTarget[]> {
+  const autoModes = await liveControls(AUTO_MODE, checkout, repository)
+  return autoModes.map(({ token, lockError }): ModeTarget => ({ kind: "auto", token, lockError }))
 }
 
 /**
@@ -209,8 +216,9 @@ function requestModeStop(
  */
 async function registeredWatchOf(
   checkout: string,
+  repository?: string,
 ): Promise<Pick<ModeTarget, "lockError"> | undefined> {
-  const [listed] = await liveControls(WATCH, checkout)
+  const [listed] = await liveControls(WATCH, checkout, repository)
   return listed
 }
 
@@ -222,12 +230,13 @@ const WATCH_IMPLEMENTS = `the watch is running for this repository and already i
  * plans, or undefined when no watch is registered: the watch runs, or it may be running under a lock
  * that cannot be judged, which is said with its cause.
  */
-async function autoModeKeptOut(checkout: string): Promise<string | undefined> {
-  const watch = await registeredWatchOf(checkout)
+async function autoModeKeptOut(checkout: string, repository?: string): Promise<string | undefined> {
+  const resolved = repository ?? (await repositoryIdentity(checkout))
+  const watch = await registeredWatchOf(checkout, resolved)
   if (watch !== undefined) {
     return unverifiedWatchText(watch.lockError) ?? WATCH_IMPLEMENTS
   }
-  const [auto] = await liveControls(AUTO_MODE, checkout)
+  const [auto] = await liveControls(AUTO_MODE, checkout, resolved)
   if (auto !== undefined) {
     return (
       unverifiedModeText("auto", auto.lockError) ??
@@ -287,8 +296,11 @@ function watchRecordIssue(value: unknown): string | undefined {
  * @throws {Error} When the record cannot be read as one: a damaged record is named, never taken as
  * a watch that is off.
  */
-async function readWatchRecord(checkout: string): Promise<WatchRecord | undefined> {
-  const path = watchRecordPath(await repositoryIdentity(checkout))
+async function readWatchRecord(
+  checkout: string,
+  repository?: string,
+): Promise<WatchRecord | undefined> {
+  const path = watchRecordPath(repository ?? (await repositoryIdentity(checkout)))
   const text = await readBoundedStateFile(path, MAX_WATCH_RECORD_BYTES)
   if (text === undefined) {
     return undefined
@@ -350,6 +362,7 @@ export type { ModeTarget, WatchRecord }
 export {
   AUTO_MODE_STOP_REASON,
   autoModeKeptOut,
+  liveAutoModes,
   liveModes,
   MODE_LABELS,
   readWatchRecord,

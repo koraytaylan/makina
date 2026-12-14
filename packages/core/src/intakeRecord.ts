@@ -75,9 +75,13 @@ function intakeFileName(key: string): string {
 }
 
 /** The directory of the intake records of one source of the repository `root` belongs to. */
-async function intakeDirectory(root: string, source: IntakeSourceKind): Promise<string> {
-  const repository = await repositoryIdentity(root)
-  return join(makinaStateHome(), INTAKE_DIRECTORY, repoKey(repository), source)
+async function intakeDirectory(
+  root: string,
+  source: IntakeSourceKind,
+  repository?: string,
+): Promise<string> {
+  const resolved = repository ?? (await repositoryIdentity(root))
+  return join(makinaStateHome(), INTAKE_DIRECTORY, repoKey(resolved), source)
 }
 
 /** Save `record` atomically and privately, replacing the item's previous record. */
@@ -138,8 +142,12 @@ async function readIntakeRecord(
  * Every record of the source, in file-name order; a directory that does not exist holds none.
  * @throws {Error} Naming the first record that cannot be read or is invalid.
  */
-async function listIntakeRecords(root: string, source: IntakeSourceKind): Promise<IntakeRecord[]> {
-  const directory = await intakeDirectory(root, source)
+async function listIntakeRecords(
+  root: string,
+  source: IntakeSourceKind,
+  repository?: string,
+): Promise<IntakeRecord[]> {
+  const directory = await intakeDirectory(root, source, repository)
   const entries = await unlessMissing(readdir(directory), [])
   const files = entries
     .filter((entry) => entry.endsWith(INTAKE_RECORD_EXTENSION))

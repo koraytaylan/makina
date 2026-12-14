@@ -68,8 +68,9 @@ function workCardWriter(): WorkCardWriter {
 }
 
 /** The directory of the cards of the repository `root` belongs to. */
-async function workCardDirectory(root: string): Promise<string> {
-  return join(makinaStateHome(), WORK_CARD_DIRECTORY, repoKey(await repositoryIdentity(root)))
+async function workCardDirectory(root: string, repository?: string): Promise<string> {
+  const resolved = repository ?? (await repositoryIdentity(root))
+  return join(makinaStateHome(), WORK_CARD_DIRECTORY, repoKey(resolved))
 }
 
 async function workCardPath(root: string, id: string): Promise<string> {
@@ -189,8 +190,8 @@ function isStored(value: StoredWorkCard | WorkCardIssue): value is StoredWorkCar
  * A writer that cannot be probed keeps its card out and names it in `issues`; only a directory that
  * cannot be listed is rethrown by its own failure.
  */
-async function readWorkCards(root: string): Promise<WorkCardsRead> {
-  const directory = await workCardDirectory(root)
+async function readWorkCards(root: string, repository?: string): Promise<WorkCardsRead> {
+  const directory = await workCardDirectory(root, repository)
   const entries = await unlessMissing(readdir(directory), [])
   const files = entries
     .filter((entry) => entry.endsWith(WORK_CARD_EXTENSION))

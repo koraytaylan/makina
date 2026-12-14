@@ -8,14 +8,14 @@ import { liveApprovals } from "./approvalControl.ts"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { loadDashboardPlans } from "./dashboard.ts"
+import { loadDashboardPlansIn } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { intakeDirectory, intakeFileName, listIntakeRecords } from "./intakeRecord.ts"
-import { liveModes } from "./modeControl.ts"
+import { liveAutoModes } from "./modeControl.ts"
 import { nowView } from "./nowView.ts"
 import type { NowIntake, NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
 import type { NowView } from "./nowViewTypes.ts"
@@ -23,6 +23,7 @@ import { readFactoryActivity } from "./progress.ts"
 import { mapBounded } from "./sequential.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import { readStageRecord, type StageRecord } from "./stageRecord.ts"
+import { repositoryIdentity } from "./stateHome.ts"
 import type { FactoryConfig } from "./types.ts"
 import { watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
@@ -124,14 +125,16 @@ async function intakeOf(
   root: string,
   config: FactoryConfig | undefined,
   failures: string[],
+  repositoryOf: () => Promise<string>,
 ): Promise<NowIntake[]> {
   const kind = config?.source?.kind
   if (kind === undefined) {
     return []
   }
   return await guarded(failures, "the tracker's records", [], async () => {
-    const directory = await intakeDirectory(root, kind)
-    const records = await listIntakeRecords(root, kind)
+    const repository = await repositoryOf()
+    const directory = await intakeDirectory(root, kind, repository)
+    const records = await listIntakeRecords(root, kind, repository)
     return await mapBounded(records, RUN_READ_LIMIT, async (record): Promise<NowIntake> => {
       const saved = await unlessMissing(stat(join(directory, intakeFileName(record.key))))
       if (saved === undefined) {
@@ -143,9 +146,13 @@ async function intakeOf(
 }
 
 /** The work cards of readings and plannings, and a line for each file that could not be shown. */
-async function cardsOf(root: string, failures: string[]): Promise<StoredWorkCard[]> {
-  const read = await guarded(failures, "the work cards", { cards: [], issues: [] }, () =>
-    readWorkCards(root),
+async function cardsOf(
+  root: string,
+  failures: string[],
+  repositoryOf: () => Promise<string>,
+): Promise<StoredWorkCard[]> {
+  const read = await guarded(failures, "the work cards", { cards: [], issues: [] }, async () =>
+    readWorkCards(root, await repositoryOf()),
   )
   for (const issue of read.issues) {
     failures.push(`a work card cannot be shown: ${issue.cause}`)
@@ -172,11 +179,15 @@ async function workOf(
 }
 
 /** Whether auto mode is live in the checkout's repository. */
-async function autoOf(root: string, failures: string[]): Promise<boolean> {
-  const modes = await guarded<readonly { kind: string }[]>(failures, "the modes", [], () =>
-    liveModes(root),
+async function autoOf(
+  root: string,
+  failures: string[],
+  repositoryOf: () => Promise<string>,
+): Promise<boolean> {
+  const modes = await guarded<readonly { kind: string }[]>(failures, "the modes", [], async () =>
+    liveAutoModes(root, await repositoryOf()),
   )
-  return modes.some((mode) => mode.kind === "auto")
+  return modes.length > 0
 }
 
 /** The targets of the plan approvals under way, as the approval command registered them: its branches, or a legacy draft's name. */
@@ -191,9 +202,13 @@ function approvalTargets(label: string | undefined): string[] {
 }
 
 /** The targets of every approval being proven in the background. */
-async function approvingOf(root: string, failures: string[]): Promise<string[]> {
-  const approvals = await guarded(failures, "the approvals under way", [], () =>
-    liveApprovals(root),
+async function approvingOf(
+  root: string,
+  failures: string[],
+  repositoryOf: () => Promise<string>,
+): Promise<string[]> {
+  const approvals = await guarded(failures, "the approvals under way", [], async () =>
+    liveApprovals(root, await repositoryOf()),
   )
   return approvals.flatMap((approval) => approvalTargets(approval.label))
 }
@@ -204,21 +219,32 @@ async function loadNowViewInputs(
   sources: NowViewSources = {},
 ): Promise<NowViewInputs> {
   const failures: string[] = []
+  let resolvedRepository: Promise<string> | undefined
+  const repositoryOf = (): Promise<string> => {
+    resolvedRepository ??= repositoryIdentity(root)
+    return resolvedRepository
+  }
   const config = await guarded<FactoryConfig | undefined>(failures, "the settings", undefined, () =>
     loadFactoryConfig(root, { apply: false }),
   )
   const plans =
-    sources.plans ?? (await guarded(failures, "the plans", [], () => loadDashboardPlans(root)))
+    sources.plans ??
+    (await guarded(failures, "the plans", [], async () =>
+      loadDashboardPlansIn(root, await repositoryOf()),
+    ))
   const [runs, intake, workCards, watch, work, auto, approving] = await Promise.all([
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
-    intakeOf(root, config, failures),
-    cardsOf(root, failures),
-    watchView(root),
+    intakeOf(root, config, failures, repositoryOf),
+    cardsOf(root, failures, repositoryOf),
+    repositoryOf().then(
+      (repository) => watchView(root, repository),
+      () => watchView(root),
+    ),
     workOf(root, sources, failures),
-    autoOf(root, failures),
-    approvingOf(root, failures),
+    autoOf(root, failures, repositoryOf),
+    approvingOf(root, failures, repositoryOf),
   ])
   return {
     plans,

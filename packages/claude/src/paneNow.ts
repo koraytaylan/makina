@@ -31,6 +31,7 @@ import {
   parsePaneNowRequest,
 } from "./paneNowModel.ts"
 import { PANE_NOW_TEXT_CHARACTERS } from "./paneNowShapes.ts"
+import { recordRedrawPace, redrawPaceOf } from "./redrawPace.ts"
 import { replyPageEnd } from "./replyPage.ts"
 import { boardAgentOf, boardStageRecord } from "./runBoard.ts"
 
@@ -304,7 +305,9 @@ async function loadPaneNow(
     now,
     stageRecord: (slug) => boardStageRecord(slug, now),
   })
-  const parts = paneNowParts(nowView(inputs, now), queueOf(inputs))
+  const view = nowView(inputs, now)
+  recordRedrawPace(redrawPaceOf(view))
+  const parts = paneNowParts(view, queueOf(inputs))
   rememberPaneNow(parts)
   return parts.head
 }

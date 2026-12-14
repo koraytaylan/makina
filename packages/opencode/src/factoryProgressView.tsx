@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { LIVE_RUN_STATES, REASON_RUN_STATES } from "@makina/core/dashboardRun.ts"
 import { metricsLabel } from "@makina/core/dashboardTaskStatus.ts"
 import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
@@ -64,12 +65,13 @@ function progressColor(
  * cannot be read may belong to a live run; only a completed read finds no run.
  */
 function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) {
-  const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
+  const [progress, setProgress] = createSignal<FactoryProgressSnapshot | undefined>(undefined, {
+    equals: isDeepStrictEqual,
+  })
   const [unreadable, setUnreadable] = createSignal<string>()
-  const [workState, setWorkState] = createSignal<{
-    readonly view: NowView
-    readonly scope: string
-  }>()
+  const [workState, setWorkState] = createSignal<
+    { readonly view: NowView; readonly scope: string } | undefined
+  >(undefined, { equals: isDeepStrictEqual })
   const work = () => workState()?.view
   const workScope = () => workState()?.scope
 

@@ -6,6 +6,7 @@
  */
 import { errorMessage } from "./errorMessage.ts"
 import { readWatchRecord, registeredWatchOf } from "./modeControl.ts"
+import { repositoryIdentity } from "./stateHome.ts"
 import { readWatchActivity } from "./watchActivityRecord.ts"
 
 /**
@@ -29,13 +30,14 @@ type WatchView =
     }
 
 /** The watch of `root`'s repository as a view reads it. */
-async function watchView(root: string): Promise<WatchView> {
+async function watchView(root: string, repository?: string): Promise<WatchView> {
   try {
-    const registered = await registeredWatchOf(root)
+    const resolved = repository ?? (await repositoryIdentity(root))
+    const registered = await registeredWatchOf(root, resolved)
     if (registered?.lockError !== undefined) {
       return { kind: "unverified", cause: registered.lockError }
     }
-    const record = await readWatchRecord(root)
+    const record = await readWatchRecord(root, resolved)
     const scoped = { ...(record?.item !== undefined && { item: record.item }) }
     if (registered === undefined) {
       if (record === undefined) {
@@ -43,7 +45,7 @@ async function watchView(root: string): Promise<WatchView> {
       }
       return { kind: "resumes", ...scoped, since: record.startedAt }
     }
-    const activity = await readWatchActivity(root, record?.startedAt)
+    const activity = await readWatchActivity(root, record?.startedAt, resolved)
     return {
       kind: "on",
       ...scoped,

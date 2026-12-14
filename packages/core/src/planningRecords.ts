@@ -167,12 +167,17 @@ interface PlanningRecordBase {
  * saved in before that, both for every registered checkout and for every
  * registered planning worktree (whose authoring checkout may already be gone).
  */
-async function planningRecordBases(root: string): Promise<PlanningRecordBase[]> {
-  const repository = await repositoryIdentity(root)
+async function planningRecordBases(
+  root: string,
+  repository?: string,
+): Promise<PlanningRecordBase[]> {
+  const resolvedRepository = repository ?? (await repositoryIdentity(root))
   const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
   const home = planningHome()
   const realHome = await unlessMissing(realpath(home), resolve(home))
-  const bases = new Map<string, string | undefined>([[planningDirectory(repository), repository]])
+  const bases = new Map<string, string | undefined>([
+    [planningDirectory(resolvedRepository), resolvedRepository],
+  ])
   const remember = (base: string, identity: string | undefined): void => {
     if (!bases.has(base)) {
       bases.set(base, identity)
