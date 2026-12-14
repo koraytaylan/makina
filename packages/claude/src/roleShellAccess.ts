@@ -33,10 +33,10 @@
 
 import { errorCode, refusalReason } from "@makina/core/errorMessage.ts"
 import { excerpt } from "@makina/core/excerpt.ts"
-import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { canonicalPath, canonicalPathFromBase } from "@makina/core/fsCanonicalPath.ts"
 import { hostConfigurationRefusal } from "@makina/core/hostConfigurationPaths.ts"
-import { findSequentially } from "@makina/core/sequential.ts"
-import { CHANGE_DIRECTORY_COMMANDS, candidatesOf, commandBases } from "./roleShellBases.ts"
+import { findSequentially, mapBounded } from "@makina/core/sequential.ts"
+import { commandBasesFromText } from "./roleShellBases.ts"
 import {
   MAX_GLOB_EXPANSIONS,
   MAX_JUDGED_BASES,
@@ -78,12 +78,31 @@ interface JudgedWord {
   readonly written: boolean
 }
 
+/** One candidate path under test: either absolute, or relative to an already-canonicalized base. */
+interface CandidatePath {
+  readonly word: string
+  readonly candidate: string
+  readonly canonicalBase?: string
+  readonly relativeWord?: string
+}
+
+/** Concurrency bound for word path canonicalizations and glob checks. */
+const SCREEN_WORD_CONCURRENCY = 16
+
+/** Resolves a literal path (absolute or relative to its pre-canonicalized base). */
+function resolveLiteral(entry: CandidatePath, literal: string): Promise<string> {
+  if (entry.canonicalBase !== undefined && entry.relativeWord !== undefined) {
+    return canonicalPathFromBase(entry.canonicalBase, entry.relativeWord)
+  }
+  return canonicalPath(literal)
+}
+
 /** The refusal for one judged word, or undefined when the path it resolves to reaches no protected asset. */
 async function wordRefusal(
-  word: string,
-  candidate: string,
+  entry: CandidatePath,
   context: ScreenContext,
 ): Promise<string | undefined> {
+  const { word, candidate } = entry
   const procRefusal = processTreeRefusal(candidate)
   if (procRefusal !== undefined) {
     return procRefusal
@@ -95,10 +114,23 @@ async function wordRefusal(
   const wildcard = WILDCARD.exec(candidate)
   // A glob is judged by the literal text before its first wildcard, which every match starts with.
   let literal = candidate
-  if (wildcard !== null) {
+  let resolved: Promise<string>
+  if (wildcard === null) {
+    resolved = resolveLiteral(entry, literal)
+  } else {
     literal = candidate.slice(0, wildcard.index)
+    if (entry.canonicalBase !== undefined && entry.relativeWord !== undefined) {
+      const relWildcard = WILDCARD.exec(entry.relativeWord)
+      let relPrefix = entry.relativeWord
+      if (relWildcard !== null) {
+        relPrefix = entry.relativeWord.slice(0, relWildcard.index)
+      }
+      resolved = canonicalPathFromBase(entry.canonicalBase, relPrefix)
+    } else {
+      resolved = canonicalPath(literal)
+    }
   }
-  const literalRefusal = reachRefusal(named, await canonicalPath(literal), context)
+  const literalRefusal = reachRefusal(named, await resolved, context)
   if (literalRefusal !== undefined || wildcard === null) {
     return literalRefusal
   }
@@ -111,12 +143,11 @@ async function wordRefusal(
  * Every other failure propagates, that of a word holding a NUL among them: bash reads no word with one.
  */
 async function nameableWordRefusal(
-  word: string,
-  candidate: string,
+  entry: CandidatePath,
   context: ScreenContext,
 ): Promise<string | undefined> {
   try {
-    return await wordRefusal(word, candidate, context)
+    return await wordRefusal(entry, context)
   } catch (error) {
     if (errorCode(error) === NAME_TOO_LONG) {
       return undefined
@@ -232,30 +263,38 @@ async function readingRefusal(
   protection: Protection,
 ): Promise<string | undefined> {
   const context: ScreenContext = { ...protection, written: writtenWords(text) }
-  const orderedWords = text.split(WORD_SEPARATOR).filter((word) => word.length > 0)
-  const changes = orderedWords.filter((word) => CHANGE_DIRECTORY_COMMANDS.has(word)).length
+  const { changes, bases } = commandBasesFromText(text, options.cwd, options.environment.HOME)
   if (changes >= MAX_JUDGED_BASES) {
     return `Bash changes directory ${changes} times, more than this role's screen judges (${MAX_JUDGED_BASES - 1})`
   }
-  // Bases come from every word in order, so a later `cd` cannot hide behind an earlier one.
-  const bases = commandBases(orderedWords, options.cwd, options.environment.HOME)
   if (bases === undefined) {
     return `Bash changes directory in a way this role's screen cannot judge (at most ${MAX_JUDGED_BASES} directories, and only the cd options it knows)`
   }
+  const canonicalBases = await Promise.all(bases.map((base) => canonicalPath(base)))
+  const orderedWords = text.split(WORD_SEPARATOR).filter((word) => word.length > 0)
   const words = [...new Set(orderedWords)]
   if (words.length > MAX_JUDGED_WORDS) {
     return `Bash names ${words.length} words, more than this role's screen judges (${MAX_JUDGED_WORDS})`
   }
-  const judged = words.flatMap((word) =>
-    candidatesOf(word, bases).map((candidate) => ({ word, candidate })),
-  )
+  const judged: CandidatePath[] = words.flatMap((word) => {
+    if (word.startsWith("/")) {
+      return [{ word, candidate: word }]
+    }
+    return bases.map((base, index) => ({
+      word,
+      candidate: `${base}/${word}`,
+      canonicalBase: canonicalBases[index],
+      relativeWord: word,
+    }))
+  })
   if (judged.length > MAX_JUDGED_CANDIDATES) {
     return `Bash names ${judged.length} paths, more than this role's screen judges (${MAX_JUDGED_CANDIDATES})`
   }
-  // A word is judged before the whole text, so a path a word names gets its specific reason; the text catches the rest.
-  const named = await findSequentially(judged, ({ word, candidate }) =>
-    nameableWordRefusal(word, candidate, context),
+  // A word is judged in parallel but checked in input order, so the first offending path keeps its specific reason.
+  const refusals = await mapBounded(judged, SCREEN_WORD_CONCURRENCY, (entry) =>
+    nameableWordRefusal(entry, context),
   )
+  const named = refusals.find((refusal) => refusal !== undefined)
   if (named !== undefined) {
     return named
   }

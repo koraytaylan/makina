@@ -231,3 +231,15 @@ describe.skipIf(!BUBBLEWRAP)("a later call under bubblewrap", () => {
     JOB_TEST_TIMEOUT_MS,
   )
 })
+
+const NO_WATCHER_STALL_MS = 1000
+
+test("short recorded command finishes immediately without waiting for the 2s watcher poll", async () => {
+  const { f } = await jobFixture()
+  const command = await rewritten(f, "echo fast")
+  const startedAt = Date.now()
+  const result = await runCommand(command, f.checkout)
+  const elapsedMs = Date.now() - startedAt
+  expect(result.stdout.trim()).toBe("fast")
+  expect(elapsedMs).toBeLessThan(NO_WATCHER_STALL_MS)
+})

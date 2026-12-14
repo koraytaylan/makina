@@ -18,6 +18,12 @@ import { type ProgramRun, runProgram } from "@makina/core/runProgram.ts"
 const PS_PROGRAM = "/bin/ps"
 /** The columns, the command line last so its spaces stay whole; `-ww` never cuts it. */
 const PS_COLUMNS = "pid=,pgid=,stat=,lstart=,command="
+/** Lightweight start-time columns only; avoids scanning large process argument blocks. */
+const PS_START_COLUMNS = "pid=,lstart="
+/** Small byte bound for `pid=,lstart=` replies. */
+const MAX_PS_START_BYTES = 256
+const PS_START_ROW =
+  /^\s*(?<pid>\d+)\s+[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) +(?<day>\d{1,2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4}) *\n?$/u
 /** English month names for `lstart`, and a start time in UTC whatever the engine's zone. */
 const PS_ENVIRONMENT: Readonly<Record<string, string>> = { [LC_ALL_KEY]: "C", [TZ_KEY]: "UTC" }
 const PS_TIMEOUT_MS = 10_000
@@ -109,8 +115,26 @@ function parsePsRecord(text: string, pid: number): PsRecord | undefined {
   }
 }
 
-/** The record of `pid` from a `ps` run, undefined when `ps` knows no such process. */
-function psRunRecord(run: ProgramRun, pid: number): PsRecord | undefined {
+/** Runs `/bin/ps` for `pid` with `columns` and validates common failure / absent-pid outcomes. */
+async function queryPs(
+  pid: number,
+  columns: string,
+  maxBytes: number,
+  flags: readonly string[] = [],
+): Promise<string | undefined> {
+  if (pid > MACOS_PID_MAX) {
+    return undefined
+  }
+  const run = await runProgram(PS_PROGRAM, [...flags, "-o", columns, "-p", String(pid)], {
+    variables: PS_ENVIRONMENT,
+    timeoutMs: PS_TIMEOUT_MS,
+    maxBytes,
+  })
+  return unwrapPsOutput(run, pid)
+}
+
+/** Validates a completed `/bin/ps` run, returning stdout or undefined when no process holds `pid`. */
+function unwrapPsOutput(run: ProgramRun, pid: number): string | undefined {
   if (run.ended === "failed") {
     throw new Error(asRefusal(`process ${pid} could not be read with ps: ${run.reason}`))
   }
@@ -123,7 +147,16 @@ function psRunRecord(run: ProgramRun, pid: number): PsRecord | undefined {
       asRefusal(`process ${pid} could not be read with ps: exit ${run.code}: ${diagnostic}`),
     )
   }
-  const record = parsePsRecord(run.stdout, pid)
+  return run.stdout
+}
+
+/** The record of `pid` from a `ps` run, undefined when `ps` knows no such process. */
+function psRunRecord(run: ProgramRun, pid: number): PsRecord | undefined {
+  const stdout = unwrapPsOutput(run, pid)
+  if (stdout === undefined) {
+    return undefined
+  }
+  const record = parsePsRecord(stdout, pid)
   if (record === undefined) {
     throw new Error(asRefusal(`process ${pid} has a ps record that cannot be read`))
   }
@@ -132,15 +165,32 @@ function psRunRecord(run: ProgramRun, pid: number): PsRecord | undefined {
 
 /** `pid` as `ps` reports it, or undefined when no process has this pid. */
 async function readPsRecord(pid: number): Promise<PsRecord | undefined> {
-  if (pid > MACOS_PID_MAX) {
+  const stdout = await queryPs(pid, PS_COLUMNS, MAX_PS_BYTES, ["-ww"])
+  if (stdout === undefined) {
     return undefined
   }
-  const run = await runProgram(PS_PROGRAM, ["-ww", "-o", PS_COLUMNS, "-p", String(pid)], {
-    variables: PS_ENVIRONMENT,
-    timeoutMs: PS_TIMEOUT_MS,
-    maxBytes: MAX_PS_BYTES,
-  })
-  return psRunRecord(run, pid)
+  const record = parsePsRecord(stdout, pid)
+  if (record === undefined) {
+    throw new Error(asRefusal(`process ${pid} has a ps record that cannot be read`))
+  }
+  return record
 }
 
-export { parsePsRecord, psRunRecord, readPsRecord }
+/** Only the start time of `pid` from `ps` without fetching arguments; undefined when no process has this pid. */
+async function readPsStartTime(pid: number): Promise<string | undefined> {
+  const stdout = await queryPs(pid, PS_START_COLUMNS, MAX_PS_START_BYTES)
+  if (stdout === undefined) {
+    return undefined
+  }
+  const fields = PS_START_ROW.exec(stdout)?.groups
+  let startTime: string | undefined
+  if (fields !== undefined && Number(fields.pid) === pid) {
+    startTime = lstartSeconds(fields)
+  }
+  if (startTime === undefined) {
+    throw new Error(asRefusal(`process ${pid} has a ps record that cannot be read`))
+  }
+  return startTime
+}
+
+export { parsePsRecord, psRunRecord, readPsRecord, readPsStartTime }

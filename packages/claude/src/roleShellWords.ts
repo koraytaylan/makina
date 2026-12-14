@@ -250,7 +250,11 @@ function shellNormalisedTexts(
   environment: ShellEnvironment,
 ): readonly string[] {
   const { HOME: home } = environment
-  const texts = [false, true].map((legacyQuotes) => {
+  const modes = [false]
+  if (command.includes("$'")) {
+    modes.push(true)
+  }
+  const texts = modes.map((legacyQuotes) => {
     const context: WordContext = {
       variables: new Map([["PWD", cwd]]),
       environment,

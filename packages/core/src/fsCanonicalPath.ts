@@ -145,16 +145,8 @@ function canonicalPathSync(path: string): string {
   return step.reached
 }
 
-/**
- * {@link canonicalPathSync} as a promise: the same resolution and the same rejections, run on the
- * async filesystem APIs so the event loop is never blocked by a walk.
- */
-async function canonicalPath(path: string): Promise<string> {
-  const whole = await unlessAbsent(realpath(path))
-  if (whole !== undefined) {
-    return whole
-  }
-  let step = startWalk(path)
+function walkCanonical(initial: WalkStep): Promise<string> {
+  let step = initial
   return repeatSequentially(async () => {
     const entry = nextEntry(step)
     if (entry === undefined) {
@@ -168,6 +160,33 @@ async function canonicalPath(path: string): Promise<string> {
     }
     return REPEAT
   })
+}
+
+/**
+ * {@link canonicalPathSync} as a promise: the same resolution and the same rejections, run on the
+ * async filesystem APIs so the event loop is never blocked by a walk.
+ */
+async function canonicalPath(path: string): Promise<string> {
+  const whole = await unlessAbsent(realpath(path))
+  if (whole !== undefined) {
+    return whole
+  }
+  return walkCanonical(startWalk(path))
+}
+
+/**
+ * Resolves `relativePath` under `canonicalBase` (already canonicalized so it contains no symlink) without
+ * walking ancestors from `/` when the target does not exist yet.
+ */
+async function canonicalPathFromBase(canonicalBase: string, relativePath: string): Promise<string> {
+  if (relativePath === "") {
+    return canonicalBase
+  }
+  const whole = await unlessAbsent(realpath(`${canonicalBase}${sep}${relativePath}`))
+  if (whole !== undefined) {
+    return whole
+  }
+  return walkCanonical(walkStep(canonicalBase, segmentsOf(relativePath), 0))
 }
 
 /**
@@ -188,4 +207,4 @@ function symlinkChainError(path: string): Error {
   )
 }
 
-export { canonicalPath, canonicalPathSync, canonicalPaths, MAX_SYMLINK_HOPS }
+export { canonicalPath, canonicalPathFromBase, canonicalPathSync, canonicalPaths, MAX_SYMLINK_HOPS }

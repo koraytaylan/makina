@@ -160,3 +160,21 @@ describe("a Bash command reaches role state through a link or a split spelling t
     expect(String(verdict.reason)).toContain("Bash names")
   })
 })
+
+test("dotglob off keeps ls * from matching dotfile symlinks while ls .* still screens them", async () => {
+  const f = await fixture(ALLOW_ALL)
+  await symlink(f.rulesPath, join(f.checkout, ".secret-link"))
+  expect((await bash(f, "ls *")).decision).toBe("allow")
+  expect((await bash(f, "ls .*")).decision).toBe("deny")
+})
+
+test("unset variable expansion does not trigger wildcard directory glob expansion", async () => {
+  const f = await fixture(ALLOW_ALL)
+  const crowdLimit = 140
+  await Promise.all(
+    Array.from({ length: crowdLimit }, (_, index) =>
+      writeFile(join(f.checkout, `file-${index}.txt`), ""),
+    ),
+  )
+  expect((await bash(f, 'echo "$UNSET_VAR"')).decision).toBe("allow")
+})

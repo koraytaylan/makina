@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { asRefusal, errorCode } from "@makina/core/errorMessage.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { hasLinuxKernel, hostPlatform } from "@makina/core/hostPlatform.ts"
-import { readPsRecord } from "./roleProcessPs.ts"
+import { readPsRecord, readPsStartTime } from "./roleProcessPs.ts"
 
 const PROC_ROOT = "/proc"
 /** Byte bounds for the `/proc` files read for identity; a larger file fails the read closed. */
@@ -73,8 +73,8 @@ function statStartTime(stat: string): string | undefined {
   return startTime
 }
 
-/** The identity `/proc` gives a live process, or undefined when no process has this pid. */
-async function procIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+/** The start time `/proc` gives a live process, or undefined when no process has this pid. */
+async function procStartTime(pid: number): Promise<string | undefined> {
   const stat = await readProcFile(pid, "stat", MAX_PROC_STAT_BYTES)
   if (stat === undefined) {
     return undefined
@@ -82,6 +82,31 @@ async function procIdentity(pid: number): Promise<ProcessIdentity | undefined> {
   const startTime = statStartTime(stat)
   if (startTime === undefined) {
     throw new Error(asRefusal(`process ${pid} has an unreadable stat record`))
+  }
+  return startTime
+}
+
+/** The start time of a live process without reading its command line, or undefined when gone. */
+function processStartTime(pid: number): Promise<string | undefined> {
+  const platform = hostPlatform()
+  if (hasLinuxKernel(platform)) {
+    return procStartTime(pid)
+  }
+  if (platform === "macos") {
+    return readPsStartTime(pid)
+  }
+  return Promise.reject(
+    new Error(
+      asRefusal("role process identity needs Linux /proc or macOS ps to verify a recorded pid"),
+    ),
+  )
+}
+
+/** The identity `/proc` gives a live process, or undefined when no process has this pid. */
+async function procIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+  const startTime = await procStartTime(pid)
+  if (startTime === undefined) {
+    return undefined
   }
   const command = await readProcFile(pid, "cmdline", MAX_PROC_CMDLINE_BYTES)
   if (command === undefined) {
@@ -119,4 +144,4 @@ function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
 }
 
 export type { ProcessIdentity }
-export { PROC_ROOT, processIdentity, statProcessGroup, statStartTime }
+export { PROC_ROOT, processIdentity, processStartTime, statProcessGroup, statStartTime }

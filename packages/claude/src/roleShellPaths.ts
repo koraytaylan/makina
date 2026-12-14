@@ -96,7 +96,11 @@ function componentPattern(component: string): RegExp {
       source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
     }
   }
-  return new RegExp(`^${source}$`, "su")
+  let dotGuard = "(?!\\.)"
+  if (component.startsWith(".")) {
+    dotGuard = ""
+  }
+  return new RegExp(`^${dotGuard}${source}$`, "su")
 }
 
 /** The entries of the directory a base names, or none when the base is not a directory. */

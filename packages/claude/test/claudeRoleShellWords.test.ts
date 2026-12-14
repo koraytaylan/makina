@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { sh } from "@makina/core/test/execution.ts"
+import { UNKNOWN } from "../src/roleShellAnsi.ts"
 import { shellNormalisedTexts } from "../src/roleShellWords.ts"
 
 /** The first character whose UTF-8 encoding starts with a byte of five low zero bits, which `\c` reads as a NUL. */
@@ -88,7 +89,7 @@ describe("an ANSI-C quote is read as bash reads it", () => {
   )
 
   test("a control escape of a character past ASCII, whose other bytes are no text, reads as unknown", () => {
-    expect(readings(quoted(`\\c${OTHER_LEAD_CHARACTER}e`))).toEqual(["a-*ez"])
+    expect(readings(quoted(`\\c${OTHER_LEAD_CHARACTER}e`))).toEqual([`a-${UNKNOWN}ez`])
   })
 
   test("a quote the command never closes is read to the command's end", () => {

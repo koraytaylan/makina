@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import process from "node:process"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import type { ProgramRun } from "@makina/core/runProgram.ts"
 import { statProcessGroup, statStartTime } from "../src/roleProcessIdentity.ts"
@@ -95,4 +96,15 @@ test("any other ps answer it cannot read is a refusal, never a process that is g
     asRefusal(`process ${PID} has a ps record that cannot be read`),
   )
   expect(psRunRecord(exited(psReply("S", "sleep 4")), PID)?.startTime).toBe(START_SECONDS)
+})
+
+test("processStartTime matches processIdentity.startTime for self and returns undefined for a dead pid", async () => {
+  const { processIdentity, processStartTime } = await import("../src/roleProcessIdentity.ts")
+  const [identity, startTime, missing] = await Promise.all([
+    processIdentity(process.pid),
+    processStartTime(process.pid),
+    processStartTime(DEAD_PID),
+  ])
+  expect(startTime).toBe(identity?.startTime)
+  expect(missing).toBeUndefined()
 })

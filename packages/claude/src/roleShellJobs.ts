@@ -65,17 +65,19 @@ date -u +%Y-%m-%dT%H:%M:%SZ >"$job/started"
 echo running >"$job/state"
 export ${SHELL_JOB_VARIABLE}="$job"
 (
-  while sleep ${STOP_POLL_SECONDS}; do
+  trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+  while sleep ${STOP_POLL_SECONDS} & sp=$!; wait "$sp"; do
     if [ -e "$job/stop" ]; then
       echo stopped >"$job/state"
       if [ "$(cat /proc/1/comm 2>/dev/null)" = bwrap ]; then kill -KILL -1; else kill -KILL 0; fi
     fi
   done
-) 9>&- &
+) 9>&- </dev/null >/dev/null 2>&1 &
 watcher=$!
 ${BASH_PROGRAM} -c "$command"
 status=$?
 kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
 echo "exit $status" >"$job/state"
 exit "$status"`
 
@@ -98,13 +100,14 @@ printf '%s\\n' "$command" >"$job/command"
 date -u +%Y-%m-%dT%H:%M:%SZ >"$job/started"
 echo running >"$job/state"
 (
-  while sleep ${STOP_POLL_SECONDS}; do
+  trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+  while sleep ${STOP_POLL_SECONDS} & sp=$!; wait "$sp"; do
     if [ -e "$job/stop" ]; then
       echo stopped >"$job/state"
       kill -KILL 0
     fi
   done
-) &
+) </dev/null >/dev/null 2>&1 &
 watcher=$!
 ${BASH_PROGRAM} -c "$command"
 status=$?

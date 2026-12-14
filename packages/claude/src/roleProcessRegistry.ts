@@ -22,7 +22,7 @@ import {
 } from "@makina/core/processGroup.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "@makina/core/record.ts"
 import type { RoleProcess } from "./roleContract.ts"
-import { type ProcessIdentity, processIdentity } from "./roleProcessIdentity.ts"
+import { type ProcessIdentity, processIdentity, processStartTime } from "./roleProcessIdentity.ts"
 
 const REGISTRY_NAME = "claudeRoleProcesses"
 /** The pid record of a role's current process, inside its private state directory. */
@@ -90,11 +90,11 @@ async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">
 
 /** This engine process as an owner of role state, with its identity. */
 async function engineOwner(): Promise<OwnerRecord> {
-  const self = await processIdentity(process.pid)
-  if (self === undefined) {
+  const startTime = await processStartTime(process.pid)
+  if (startTime === undefined) {
     throw new Error(asRefusal("Claude Code process has no identity to record its roles under"))
   }
-  return { pid: process.pid, startTime: self.startTime }
+  return { pid: process.pid, startTime }
 }
 
 /** Removes the pid record; a failed removal is refused naming the record and its errno, with the record kept. */
@@ -147,8 +147,8 @@ function isOwnerRecord(value: unknown): value is OwnerRecord {
 
 /** Whether the engine that owns a record is still the live process it was when it started the role. */
 async function ownerIsLive(owner: OwnerRecord): Promise<boolean> {
-  const identity = await processIdentity(owner.pid)
-  return identity !== undefined && identity.startTime === owner.startTime
+  const startTime = await processStartTime(owner.pid)
+  return startTime !== undefined && startTime === owner.startTime
 }
 
 /** Whether a live process is the one a pid record describes: its start time and a command line naming the session. */

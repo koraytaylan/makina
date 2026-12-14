@@ -82,4 +82,10 @@ describe("the screen's change-directory handling is bounded and judged, and an o
     )
     expect(verdict.decision).toBe("deny")
   })
+
+  test("cd and pushd outside command position do not add bases or overflow cd count", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, "echo cd cd cd cd cd cd pushd && git diff cd pushd && ls")
+    expect(verdict.decision).toBe("allow")
+  })
 })

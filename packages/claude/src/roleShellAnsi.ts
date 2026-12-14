@@ -6,8 +6,11 @@
  * quote, and the word goes on after the closing quote.
  */
 
-/** The text a value the screen cannot know stands for: a wildcard, so the literal text before it alone decides. */
-const UNKNOWN = "*"
+/**
+ * Sentinel standing for an unknown runtime value: not a shell glob, so unexpanded variables do not
+ * trigger directory wildcard expansion while still separating paths cleanly.
+ */
+const UNKNOWN = "\ue002"
 /** The ANSI-C escapes that stand for one fixed character, keyed by their letter. */
 const ANSI_C_ESCAPES: ReadonlyMap<string, string> = new Map([
   ["a", "\x07"],
