@@ -1,9 +1,9 @@
 /** The host judges no linked checkout by what its index hides: a path marked so that Git compares it with no file, or an untracked cache. */
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutState } from "../src/checkoutSnapshot.ts"
-import { git, gitOk } from "../src/git.ts"
+import { git, gitOk, gitStatusWithIndex } from "../src/git.ts"
 import { inLinkedCheckout } from "../src/gitDirectoryGuard.ts"
 import { diffNameOnly, statusClean, uncommittedPaths } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -226,4 +226,23 @@ test("a snapshot and a status read the working tree itself, not an untracked cac
   expect(await uncommittedPaths(root)).toEqual(["kept/added.txt"])
   // The host's reads left the cache in the index as it was.
   expect((await sh(root, "git status --porcelain")).output).toBe("\n")
+})
+
+test("gitStatusWithIndex fails closed when ls-files fails behind a successful status", async () => {
+  const root = await repository()
+  const processModule = await import("../src/gitProcess.ts")
+  const realRunGit = processModule.runGit
+  const runGitSpy = spyOn(processModule, "runGit").mockImplementation((launch) => {
+    if (launch.args[0] === "ls-files") {
+      return Promise.resolve(1)
+    }
+    return realRunGit(launch)
+  })
+  try {
+    await expect(
+      gitStatusWithIndex(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]),
+    ).rejects.toThrow("git ls-files")
+  } finally {
+    runGitSpy.mockRestore()
+  }
 })

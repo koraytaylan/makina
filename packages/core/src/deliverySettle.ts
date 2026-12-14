@@ -4,6 +4,7 @@
  * nothing, and changes requested are answered by a feedback round, which is a run.
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
+import { compareCodeUnits } from "./compare.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
@@ -17,6 +18,7 @@ import {
   underPlanLock,
   underRunLock,
 } from "./deliverySettlement.ts"
+import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { stoppedReport } from "./factoryReport.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
@@ -93,20 +95,36 @@ async function advanceOpenCursor(
   if (deps.signal?.aborted) {
     return
   }
-  await underPlanLock(deps, noop, async () => {
-    const current = await loadCheckpoint(deps.root, deps.plan.slug)
-    if (
-      current?.phase !== "review" ||
-      current.delivery?.number !== checkpoint.delivery.number ||
-      current.delivery.feedbackCursor === cursor ||
-      deps.signal?.aborted
-    ) {
-      return
+  try {
+    await underPlanLock(
+      deps,
+      noop,
+      async () => {
+        const current = await loadCheckpoint(deps.root, deps.plan.slug)
+        const existingCursor = current?.delivery?.feedbackCursor
+        if (
+          current?.phase !== "review" ||
+          current.delivery?.number !== checkpoint.delivery.number ||
+          current.delivery.rounds !== checkpoint.delivery.rounds ||
+          (existingCursor !== undefined && compareCodeUnits(cursor, existingCursor) <= 0) ||
+          deps.signal?.aborted
+        ) {
+          return
+        }
+        current.delivery.feedbackCursor = cursor
+        await saveCheckpoint(deps.root, current)
+        checkpoint.delivery.feedbackCursor = cursor
+      },
+      { clearsLeftoverStop: false },
+    )
+  } catch (error) {
+    if (deps.signal?.aborted) {
+      throw error
     }
-    current.delivery.feedbackCursor = cursor
-    checkpoint.delivery.feedbackCursor = cursor
-    await saveCheckpoint(deps.root, current)
-  })
+    appendDiagnostic(
+      `open delivery cursor update for ${deps.plan.slug} failed: ${errorMessage(error)}`,
+    )
+  }
 }
 
 /** Act on what the look found; see {@link followDelivery}. */

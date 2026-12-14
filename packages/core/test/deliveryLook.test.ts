@@ -27,17 +27,30 @@ function record(number: number, url: string, forge: DeliveryRecord["forge"]): De
   return { forge, number, url, branch: BRANCH, head: HEAD, rounds: 0 }
 }
 
-test("an open pull request with no review asking for changes is open", async () => {
+test("an open pull request with no review asking for changes is open and keeps trusted comments unread", async () => {
   await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
     github.pushBranch(BRANCH, HEAD)
     const number = github.openPullRequest({ branch: BRANCH })
     const forge = githubForge(github.connection, FAST_LIMITS)
     const request = await forge.readRequest(number)
-    github.addComment(number, { author: ANA, body: "Looks fine so far" })
+    github.addComment(number, {
+      author: { login: "outside-bot", permission: "read" },
+      body: "CI passed",
+      at: "2026-02-01T00:00:00Z",
+    })
     expect(await lookAtDelivery(forge, record(number, request.url, "github"))).toEqual({
       kind: "open",
       request,
-      cursor: expect.any(String),
+      cursor: "2026-02-01T00:00:00Z",
+    })
+    github.addComment(number, {
+      author: ANA,
+      body: "Looks fine so far",
+      at: "2026-02-01T01:00:00Z",
+    })
+    expect(await lookAtDelivery(forge, record(number, request.url, "github"))).toEqual({
+      kind: "open",
+      request,
     })
   })
 })

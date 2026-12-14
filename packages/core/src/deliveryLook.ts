@@ -35,7 +35,11 @@ async function lookAtDelivery(
   if (feedback.changesRequested) {
     return { kind: "changes", request, feedback }
   }
-  if (feedback.cursor !== undefined) {
+  if (
+    feedback.notes.length === 0 &&
+    feedback.cursor !== undefined &&
+    feedback.cursor !== delivery.feedbackCursor
+  ) {
     return { kind: "open", request, cursor: feedback.cursor }
   }
   return { kind: "open", request }

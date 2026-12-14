@@ -14,11 +14,11 @@ import {
   acquireLock,
   acquireSelfRepairLock,
   LockHeldError,
+  liveRunOrAdmission,
   ownerlessLockCause,
 } from "../src/checkpointLock.ts"
 import { requestStop } from "../src/checkpointStop.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { GUARD_SUFFIX } from "../src/lockGuard.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { NO_ACCESS_MODE, PERMISSION_BITS, RUNS_AS_ROOT, scratchDirectories } from "./execution.ts"
 import { DEAD_PID } from "./factoryProgressFixtures.ts"
@@ -44,14 +44,14 @@ const GUARDED_LOCKS = [
     label: "automatic-repair",
     acquire: acquireSelfRepairLock,
     lockPath: selfRepairLockPath,
-    guardOf: (checkout: string) => `${selfRepairLockPath(checkout, SLUG)}${GUARD_SUFFIX}`,
+    guardOf: (checkout: string) => join(slugDir(checkout, SLUG), "lock.guard"),
     busy: `an automatic repair appears active for plan '${SLUG}'`,
   },
   {
     label: "admission",
     acquire: acquireAdmissionLock,
     lockPath: admissionLockPath,
-    guardOf: (checkout: string) => `${admissionLockPath(checkout, SLUG)}${GUARD_SUFFIX}`,
+    guardOf: (checkout: string) => join(slugDir(checkout, SLUG), "lock.guard"),
     busy: `a start of plan '${SLUG}' is already being admitted`,
   },
 ] as const
@@ -254,4 +254,47 @@ test("a manual admission refuses a live automatic repair unless allowSelfRepair 
   } finally {
     await repairRelease()
   }
+})
+
+test("acquireSelfRepairLock refuses live run or admission locks and serializes with concurrent admission", async () => {
+  root = await scratch()
+  const runRelease = await acquireLock(root, SLUG)
+  try {
+    const refusal = await rejectionOf(
+      acquireSelfRepairLock(root, SLUG),
+      "refusal while run lock holds",
+    )
+    expect(refusal).toBeInstanceOf(LockHeldError)
+    expect((refusal as LockHeldError).owner).toBe(process.pid)
+  } finally {
+    await runRelease()
+  }
+
+  await forEachSequentially(Array.from({ length: CONCURRENT_ACQUISITION_ROUNDS }), async () => {
+    const [admissionAttempt, repairAttempt] = await Promise.allSettled([
+      acquireAdmissionLock(root, SLUG),
+      acquireSelfRepairLock(root, SLUG),
+    ])
+    const fulfilled = [admissionAttempt, repairAttempt].filter(
+      (attempt): attempt is PromiseFulfilledResult<() => Promise<void>> =>
+        attempt.status === "fulfilled",
+    )
+    expect(fulfilled).toHaveLength(1)
+    await fulfilled[0].value()
+  })
+})
+
+describe.skipIf(RUNS_AS_ROOT)("liveRunOrAdmission", () => {
+  test("fails closed when a run or admission lock is unreadable", async () => {
+    root = await scratch()
+    const lock = runLockPath(root, SLUG)
+    await mkdir(slugDir(root, SLUG), { recursive: true })
+    await writeFile(lock, JSON.stringify({ pid: process.pid, at: Date.now(), token: "x" }))
+    await chmod(lock, NO_ACCESS_MODE)
+    try {
+      expect(await liveRunOrAdmission(root, SLUG)).toBe(true)
+    } finally {
+      await chmod(lock, PRIVATE_FILE_MODE)
+    }
+  })
 })

@@ -114,11 +114,14 @@ async function underPlanLock<T>(
   deps: FactoryDeps,
   held: (error: LockHeldError) => T,
   work: () => Promise<T>,
+  options: { readonly clearsLeftoverStop?: boolean } = {},
 ): Promise<T> {
   const { root, plan, log } = deps
   let release: () => Promise<void>
   try {
-    release = await acquireLock(root, plan.slug, { clearsLeftoverStop: true })
+    release = await acquireLock(root, plan.slug, {
+      clearsLeftoverStop: options.clearsLeftoverStop ?? true,
+    })
   } catch (error) {
     if (error instanceof LockHeldError) {
       return held(error)

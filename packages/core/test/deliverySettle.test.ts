@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import { loadCheckpoint, saveCheckpoint, stopRequestPath } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
+import { stopRequested } from "../src/checkpointStop.ts"
 import { interruptedCause } from "../src/factoryStop.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
@@ -149,5 +151,59 @@ test("a stop requested while a merged settlement waits is honored before the bas
     expect(report).toStartWith(`stopped safely before settling the pull request ${fixture.url}`)
     expect(unchanged).toBe(true)
     expect(await revParse(fixture.root, "HEAD")).toBe(fixture.approval)
+  })
+})
+
+test("advancing an open request cursor keeps stop markers, never rewinds, and tolerates save failures", async () => {
+  const checkpointModule = await import("../src/checkpoint.ts")
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    github.addComment(fixture.number, {
+      author: { login: "bot", permission: "read" },
+      body: "Lint passed",
+      at: "2026-02-01T00:00:00Z",
+    })
+    await Bun.write(stopRequestPath(fixture.root, fixture.slug), JSON.stringify({ by: "chat" }))
+    const report = await follow(fixture)
+    expect(report).toBe(
+      `nothing to run: plan ${fixture.slug} is in review; pull request ${fixture.url} is open`,
+    )
+    expect(await stopRequested(fixture.root, fixture.slug)).toBe(true)
+    expect((await savedRun(fixture))?.delivery?.feedbackCursor).toBe("2026-02-01T00:00:00Z")
+
+    // A newer cursor on disk is never rewound by a stale open-look snapshot.
+    const newer = await loadCheckpoint(fixture.root, fixture.slug)
+    if (!newer?.delivery) {
+      throw new Error("expected saved checkpoint")
+    }
+    newer.delivery.feedbackCursor = "2026-03-01T00:00:00Z"
+    await saveCheckpoint(fixture.root, newer)
+    fixture.checkpoint.delivery.feedbackCursor = "2026-01-01T00:00:00Z"
+    github.addComment(fixture.number, {
+      author: { login: "bot", permission: "read" },
+      body: "Older look",
+      at: "2026-02-15T00:00:00Z",
+    })
+    await follow(fixture)
+    expect((await savedRun(fixture))?.delivery?.feedbackCursor).toBe("2026-03-01T00:00:00Z")
+
+    // Transient save errors while advancing the open cursor degrade without failing the look.
+    fixture.checkpoint.delivery.feedbackCursor = "2026-03-01T00:00:00Z"
+    github.addComment(fixture.number, {
+      author: { login: "bot", permission: "read" },
+      body: "Newer note",
+      at: "2026-04-01T00:00:00Z",
+    })
+    const saveSpy = spyOn(checkpointModule, "saveCheckpoint").mockRejectedValueOnce(
+      new Error("disk busy"),
+    )
+    try {
+      expect(await follow(fixture)).toBe(
+        `nothing to run: plan ${fixture.slug} is in review; pull request ${fixture.url} is open`,
+      )
+      expect((await savedRun(fixture))?.delivery?.feedbackCursor).toBe("2026-03-01T00:00:00Z")
+    } finally {
+      saveSpy.mockRestore()
+    }
   })
 })

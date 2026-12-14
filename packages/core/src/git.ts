@@ -277,16 +277,21 @@ async function gitStatusWithIndex(
   options: GitOptions = {},
 ): Promise<{ result: RunResult; entries: IndexEntry[] }> {
   let entries: IndexEntry[] = []
+  const indexOptions: GitOptions = {
+    indexFile: options.indexFile,
+    timeoutMs: options.timeoutMs,
+  }
   const result = await journaled({ cwd, args, input: options.input }, async () => {
     await refuseAdd(cwd, args, options)
     const [statusResult, listed] = await Promise.all([
       runCapturedGit(cwd, args, options),
-      runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], options),
+      runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], indexOptions),
     ])
-    if (listed.code === 0) {
-      entries = indexEntries(listed.stdout)
-    }
     if (statusResult.code === 0) {
+      if (listed.code !== 0) {
+        throw exitFailure([...WHOLE_INDEX_LISTING], cwd, listed)
+      }
+      entries = indexEntries(listed.stdout)
       await refuseMarksInLinkedCheckout(cwd, entries)
     }
     return statusResult
