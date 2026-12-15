@@ -29,9 +29,10 @@ interface GateGuardState {
 async function guardRead(
   worktree: string,
   proof: ProofCheckout | undefined,
+  signal?: AbortSignal,
 ): Promise<{ snapshot: string; read?: CheckoutProofRead }> {
   if (proof === undefined) {
-    return { snapshot: await checkoutSnapshot(worktree) }
+    return { snapshot: await checkoutSnapshot(worktree, signal) }
   }
   const read = await proof.read()
   return { snapshot: read.snapshot, read }
@@ -70,7 +71,7 @@ async function checkedGate(
   options: GateCommandOptions & { proof?: ProofCheckout } = {},
 ): Promise<VerifiedExecution> {
   const { proof, ...commandOptions } = options
-  const fresh = () => guardRead(worktree, proof)
+  const fresh = () => guardRead(worktree, proof, options.signal)
   const known = proof?.before
   let first = fresh
   if (known !== undefined) {
@@ -104,7 +105,7 @@ async function checkedGate(
 /** Describe a checkout change by gate name with a locale-independent status listing. */
 async function checkoutViolation(gate: Gate, worktree: string): Promise<string> {
   const paths = await changedPathListing(worktree)
-  return `gate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(none listed; HEAD or the index changed)"}`
+  return `gate '${gate.name}' changed project files or Git state; gates may write only ignored output.\nCheckout status after the gate:\n${paths.join("\n") || "(Git lists no changes)"}`
 }
 
 interface PreparationState {
@@ -128,9 +129,9 @@ interface PreparationState {
  * registrations are never attributed to setup; every other detached
  * registration added or removed by setup is reported.
  */
-async function preparationState(worktree: string): Promise<PreparationState> {
+async function preparationState(worktree: string, signal?: AbortSignal): Promise<PreparationState> {
   const [checkout, shared, guarded, hostScratch] = await Promise.all([
-    checkoutSnapshot(worktree),
+    checkoutSnapshot(worktree, signal),
     sharedGitState(worktree),
     realOrListedPath(worktree),
     sharedHostScratchRoot(),

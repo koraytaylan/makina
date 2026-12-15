@@ -2162,8 +2162,11 @@ dependencies that affect the result. A gate without `inputs` is keyed on the
 checkout's complete content instead: HEAD plus every staged, unstaged and
 untracked byte (ignored build output excluded), so it reruns after any change to
 the checkout and is reused only for an identical one; a run that changes the
-checkout itself is never reused. For tracked files that Git reports as changed,
-Makina hashes the working bytes before line-ending conversion or clean filters.
+checkout itself is never reused. Makina hashes the working bytes of every
+tracked file before line-ending conversion or clean filters, even when Git
+reports a clean checkout. Proofs from the previous cache format run again.
+If Git lists a path that cannot be decoded as UTF-8, Makina cannot verify the
+checkout snapshot and refuses a checked gate.
 Matching includes hidden and ignored files; additions, deletions, contents,
 permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
 inputs are refused because their targets may escape the declared closure.

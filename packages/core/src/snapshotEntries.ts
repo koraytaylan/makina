@@ -1,15 +1,40 @@
 import { createHash, type Hash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { open, readdir, readlink } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
-import { BOUNDED_READ_FLAGS } from "./fsBoundedRead.ts"
+import { BOUNDED_READ_FLAGS, readSizedBytes } from "./fsBoundedRead.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import { mapBounded } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
 const SNAPSHOT_HASH_CONCURRENCY = 16
+
+/** A tracked path below a replaced directory is missing, even if a replacement link leads to a file. */
+function checkoutEntryReader(directory: string) {
+  const parents = new Map<string, Promise<boolean>>()
+  const present = async (path: string): Promise<boolean> => {
+    if (path === ".") {
+      return true
+    }
+    let check = parents.get(path)
+    if (!check) {
+      check = present(dirname(path)).then(
+        async (found) =>
+          found && (await lstatIfPresent(join(directory, path)))?.isDirectory() === true,
+      )
+      parents.set(path, check)
+    }
+    return await check
+  }
+  return async (path: string, _index: number, signal: AbortSignal): Promise<SnapshotEntry> => {
+    if (!(await present(dirname(path)))) {
+      return { path, kind: "missing" }
+    }
+    return snapshotEntry(directory, path, signal)
+  }
+}
 
 /** Content-free description of one checkout entry; `digest` covers regular-file bytes or a link target. */
 interface SnapshotEntry {
@@ -41,7 +66,11 @@ function frameRecord(hash: HashSink, value: string | Uint8Array): void {
  * memory, links record their target, and vanished entries are recorded as
  * missing rather than refused.
  */
-async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
+async function snapshotEntry(
+  root: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<SnapshotEntry> {
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
   const info = await lstatIfPresent(file)
@@ -49,7 +78,7 @@ async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry>
     return { path, kind: "missing" }
   }
   if (info.isSymbolicLink()) {
-    const target = await readlink(file)
+    const target = await readlink(file, { encoding: "buffer" })
     return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
   }
   if (info.isDirectory()) {
@@ -58,19 +87,24 @@ async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry>
   if (!info.isFile()) {
     return { path, kind: "special", mode: info.mode }
   }
-  return regularFileEntry(file, path)
+  return regularFileEntry(file, path, signal)
 }
 
 /** Every path under `directory`, relative to it, without entering a link; a directory that vanished holds none. */
-async function treePaths(directory: string, prefix = ""): Promise<string[]> {
+async function treePaths(directory: string, signal?: AbortSignal, prefix = ""): Promise<string[]> {
   const entries = await unlessAbsent(readdir(join(directory, prefix), { withFileTypes: true }), [])
-  const below = await mapBounded(entries, SNAPSHOT_HASH_CONCURRENCY, async (entry) => {
-    const path = join(prefix, entry.name)
-    if (entry.isDirectory()) {
-      return [path, ...(await treePaths(directory, path))]
-    }
-    return [path]
-  })
+  const below = await mapBounded(
+    entries,
+    SNAPSHOT_HASH_CONCURRENCY,
+    async (entry, _, childSignal) => {
+      const path = join(prefix, entry.name)
+      if (entry.isDirectory()) {
+        return [path, ...(await treePaths(directory, childSignal, path))]
+      }
+      return [path]
+    },
+    { parent: signal },
+  )
   return below.flat()
 }
 
@@ -80,11 +114,14 @@ async function treePaths(directory: string, prefix = ""): Promise<string[]> {
  * repository there is read without Git: its own Git directory is files like any other, and none of its
  * files is left out as ignored.
  */
-async function frameTree(hash: HashSink, directory: string): Promise<void> {
-  const paths = (await treePaths(directory)).sort(compareCodeUnits)
+async function frameTree(hash: HashSink, directory: string, signal?: AbortSignal): Promise<void> {
+  const paths = (await treePaths(directory, signal)).sort(compareCodeUnits)
   frameRecord(hash, String(paths.length))
-  const measured = await mapBounded(paths, SNAPSHOT_HASH_CONCURRENCY, (path) =>
-    snapshotEntry(directory, path),
+  const measured = await mapBounded(
+    paths,
+    SNAPSHOT_HASH_CONCURRENCY,
+    (path, _, childSignal) => snapshotEntry(directory, path, childSignal),
+    { parent: signal },
   )
   // Entries feed one running hash, so they are recorded strictly in sorted order.
   for (const entry of measured) {
@@ -92,9 +129,13 @@ async function frameTree(hash: HashSink, directory: string): Promise<void> {
   }
 }
 
-async function regularFileEntry(file: string, path: string): Promise<SnapshotEntry> {
+async function regularFileEntry(
+  file: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<SnapshotEntry> {
   try {
-    const { info, bytes, digest } = await hashRegularFile(file)
+    const { info, bytes, digest } = await hashRegularFile(file, { signal })
     return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
   } catch (error) {
     if (error instanceof RegularFileMismatchError) {
@@ -152,8 +193,20 @@ async function hashRegularFile(
       throw new RegularFileMismatchError(path, info)
     }
     const hash = createHash("sha256")
+    // Most tracked files fit in one chunk. Avoid allocating a stream for each of them.
+    if (info.size < READ_CHUNK_BYTES) {
+      const chunk = await readSizedBytes(handle, info.size, READ_CHUNK_BYTES)
+      signal?.throwIfAborted()
+      if (chunk.length <= READ_CHUNK_BYTES) {
+        return { info, bytes: chunk.length, digest: hash.update(chunk).digest() }
+      }
+    }
     let bytes = 0
-    const stream = handle.createReadStream({ autoClose: false, highWaterMark: READ_CHUNK_BYTES })
+    const stream = handle.createReadStream({
+      autoClose: false,
+      highWaterMark: READ_CHUNK_BYTES,
+      start: 0,
+    })
     for await (const chunk of stream as AsyncIterable<Buffer>) {
       signal?.throwIfAborted()
       hash.update(chunk)
@@ -167,4 +220,12 @@ async function hashRegularFile(
 }
 
 export type { HashSink, SnapshotEntry }
-export { frameRecord, frameTree, hashRegularFile, RegularFileMismatchError, snapshotEntry }
+export {
+  checkoutEntryReader,
+  frameRecord,
+  frameTree,
+  hashRegularFile,
+  RegularFileMismatchError,
+  SNAPSHOT_HASH_CONCURRENCY,
+  snapshotEntry,
+}

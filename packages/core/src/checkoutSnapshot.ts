@@ -9,11 +9,12 @@ import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
+  checkoutEntryReader,
   frameRecord,
   frameTree,
   type HashSink,
+  SNAPSHOT_HASH_CONCURRENCY,
   type SnapshotEntry,
-  snapshotEntry,
 } from "./snapshotEntries.ts"
 
 /**
@@ -61,9 +62,9 @@ const UNTRACKED_SUMMARY_PREFIX = "? "
  * ignored: Git is never run in it, since it would run under configuration that repository holds. Every
  * stream and entry is length-framed.
  */
-async function checkoutSnapshot(directory: string): Promise<string> {
+async function checkoutSnapshot(directory: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256")
-  await snapshotRepository(hash, directory)
+  await frameRepository(hash, directory, signal)
   return hash.digest("hex")
 }
 
@@ -74,8 +75,12 @@ async function checkoutSnapshot(directory: string): Promise<string> {
  * record and from each entry's kind.
  * @throws When the checkout has no HEAD commit.
  */
-function frameRepository(hash: HashSink, directory: string): Promise<void> {
-  return snapshotRepository(hash, directory)
+async function frameRepository(
+  hash: HashSink,
+  directory: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await frameSummarized(hash, directory, await summaryRecords(directory, signal), signal)
 }
 
 /**
@@ -97,16 +102,15 @@ async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<s
   return snapshot.digest("hex")
 }
 
-async function snapshotRepository(hash: HashSink, directory: string): Promise<void> {
-  const { records, entries } = await summaryRecords(directory)
-  await frameSummarized(hash, directory, records, entries)
-}
-
 /** A checkout's status summary and its whole-index entries, read once concurrently. */
 async function summaryRecords(
   directory: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly records: string[]; readonly entries: readonly IndexEntry[] }> {
-  const { result, entries } = await gitStatusWithIndex(directory, [...SNAPSHOT_SUMMARY])
+  const { result, entries } = await gitStatusWithIndex(directory, [...SNAPSHOT_SUMMARY], {
+    signal,
+    requireUtf8: true,
+  })
   if (result.code !== 0) {
     throw exitFailure([...SNAPSHOT_SUMMARY], directory, result)
   }
@@ -114,31 +118,38 @@ async function summaryRecords(
 }
 
 /**
- * Porcelain v2 records HEAD and index object IDs and modes, even for conflicts. Hash dirty
- * worktree entries directly because a Git diff applies clean filters and line-ending conversion.
- * Untracked repositories and gitlinks are read as plain trees.
+ * Porcelain v2 records HEAD and index object IDs and modes, even for conflicts. Read every
+ * indexed path too: clean filters and line-ending conversion can hide changes from status.
+ * Only untracked repositories and gitlinks include the entire tree under their paths.
  */
 async function frameSummarized(
   hash: HashSink,
   directory: string,
-  records: readonly string[],
-  entries: readonly IndexEntry[],
+  { records, entries }: Awaited<ReturnType<typeof summaryRecords>>,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
   }
   let untracked: string[] = []
   if (records.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX))) {
-    untracked = await untrackedPaths(directory)
+    untracked = await untrackedPaths(directory, signal)
   }
   for (const output of [...records, ""]) {
     frameRecord(hash, output)
   }
-  const paths = new Set([...trackedWorktreePaths(records), ...untracked, ...gitlinkPaths(entries)])
-  await frameEntries(hash, directory, [...paths], async (path, entry) => {
-    if (entry.kind === "directory") {
-      await frameTree(hash, join(directory, path))
-    }
+  const trees = new Set([...untracked, ...gitlinkPaths(entries)])
+  const paths = new Set([...trackedWorktreePaths(records), ...untracked])
+  for (const { path } of entries) {
+    paths.add(path)
+  }
+  await frameEntries(hash, directory, [...paths], {
+    signal,
+    visit: async (path, entry) => {
+      if (entry.kind === "directory" && trees.has(path)) {
+        await frameTree(hash, join(directory, path), signal)
+      }
+    },
   })
 }
 
@@ -194,37 +205,41 @@ async function frameUntrackedEntries(
   directory: string,
   visit: UntrackedEntryVisitor,
 ): Promise<void> {
-  await frameEntries(hash, directory, await untrackedPaths(directory), visit)
+  await frameEntries(hash, directory, await untrackedPaths(directory), { visit })
 }
 
 /** `directory`'s untracked, non-ignored paths. Git lists an untracked repository inside it as its directory alone. */
-async function untrackedPaths(directory: string): Promise<string[]> {
-  return (await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"]))
+async function untrackedPaths(directory: string, signal?: AbortSignal): Promise<string[]> {
+  return (
+    await gitOk(directory, ["ls-files", "--others", "--exclude-standard", "-z"], {
+      signal,
+      requireUtf8: true,
+    })
+  )
     .split("\0")
     .filter(Boolean)
 }
-
-/** Concurrent entry reads when fingerprinting a dirty checkout. */
-const SNAPSHOT_HASH_CONCURRENCY = 16
 
 /** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
 async function frameEntries(
   hash: HashSink,
   directory: string,
   paths: readonly string[],
-  visit: UntrackedEntryVisitor,
+  { visit, signal }: { visit: UntrackedEntryVisitor; signal?: AbortSignal },
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
   frameRecord(hash, String(sorted.length))
-  const measured = await mapBounded(sorted, SNAPSHOT_HASH_CONCURRENCY, async (path) => ({
-    path,
-    // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
-    entry: await snapshotEntry(directory, path),
-  }))
+  const measured = await mapBounded(
+    sorted,
+    SNAPSHOT_HASH_CONCURRENCY,
+    checkoutEntryReader(directory),
+    { parent: signal },
+  )
   // Entries feed one running hash, so they are recorded strictly in sorted order.
-  await forEachSequentially(measured, async ({ path, entry }) => {
+  await forEachSequentially(measured, async (entry) => {
+    signal?.throwIfAborted()
     frameRecord(hash, JSON.stringify(entry))
-    await visit(path, entry)
+    await visit(entry.path, entry)
   })
 }
 
@@ -238,10 +253,11 @@ interface CheckoutState {
 }
 
 /** Read a checkout's HEAD, branch, cleanliness and content snapshot. */
-async function checkoutState(worktree: string): Promise<CheckoutState> {
-  const { records, entries } = await summaryRecords(worktree)
+async function checkoutState(worktree: string, signal?: AbortSignal): Promise<CheckoutState> {
+  const summary = await summaryRecords(worktree, signal)
+  const { records } = summary
   const hash = createHash("sha256")
-  await frameSummarized(hash, worktree, records, entries)
+  await frameSummarized(hash, worktree, summary, signal)
   const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
   // A summary without any change is clean; changes outside `.makina` are dirty without re-running `statusClean`.
   const clean =

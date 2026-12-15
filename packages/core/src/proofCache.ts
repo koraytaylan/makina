@@ -30,7 +30,7 @@ const PERSISTED_PROOF_LOW_WATER = 768
 /** Maximum concurrent `stat`/`rm` syscalls when pruning persisted proofs. */
 const PROOF_STAT_CONCURRENCY = 32
 
-/** Version the checking-mode key so older proofs that omitted host variables cannot be reused. */
+/** Older proofs omitted host variables or the working bytes of files Git reported as clean. */
 function proofKey(digest: string, checked: boolean): string {
   let choice: "checked" | "unchecked"
   if (checked) {
@@ -38,7 +38,7 @@ function proofKey(digest: string, checked: boolean): string {
   } else {
     choice = "unchecked"
   }
-  return `v2:${choice}:${digest}`
+  return `v3:${choice}:${digest}`
 }
 
 /** Cached proofs acceptable to a request, strongest first. */

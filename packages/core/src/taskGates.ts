@@ -268,7 +268,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
       ...observers,
       beforePass: async () => {
         outsideBefore = await outOfScopeChanges(context)
-        before = await checkoutSnapshot(worktree)
+        before = await checkoutSnapshot(worktree, context.deps.taskSignal)
         afterSnapshot = undefined
         return before
       },
@@ -306,7 +306,8 @@ async function settleTaskGateResults(
   if (!results.every((result) => result.passed)) {
     return ""
   }
-  const finalSnapshot = snapshots.afterSnapshot ?? (await checkoutSnapshot(worktree))
+  const finalSnapshot =
+    snapshots.afterSnapshot ?? (await checkoutSnapshot(worktree, context.deps.taskSignal))
   if (finalSnapshot !== snapshots.before) {
     results.push({ ...GATE_MUTATION_RESULT })
     return ""

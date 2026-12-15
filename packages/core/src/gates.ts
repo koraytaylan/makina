@@ -163,12 +163,12 @@ async function runSetupCommands(
       signal?.throwIfAborted()
       ran = true
       await reporter.announce("setup", setup.name, setup.command)
-      const before = await preparationState(worktree)
+      const before = await preparationState(worktree, signal)
       const execution = await runGate(setup, worktree, log, {
         signal,
         ...commandOptions(reporter, "setup", setup.name, setup.command),
       })
-      const violation = preparationViolation(before, await preparationState(worktree))
+      const violation = preparationViolation(before, await preparationState(worktree, signal))
       if (violation) {
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
         return failedExecution(execution, message).result

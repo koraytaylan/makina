@@ -45,7 +45,7 @@ async function proofRead(gate: Gate, directory: string, signal?: AbortSignal): P
   if (gate.inputs) {
     return { digest: await inputDigest(gate, directory, signal) }
   }
-  return await checkoutProofRead(gate, directory)
+  return await checkoutProofRead(gate, directory, signal)
 }
 
 /** Derive a gate proof digest from an already computed checkout {@link checkoutSnapshot}. */
@@ -66,8 +66,12 @@ async function checkoutDigestForSnapshot(
  * snapshot the checkout from the same read. The digest is the proof key of a gate without declared
  * inputs, whatever inputs `gate` declares, so a caller keys only such a gate by it.
  */
-async function checkoutProofRead(gate: Gate, directory: string): Promise<CheckoutProofRead> {
-  const snapshot = await checkoutSnapshot(directory)
+async function checkoutProofRead(
+  gate: Gate,
+  directory: string,
+  signal?: AbortSignal,
+): Promise<CheckoutProofRead> {
+  const snapshot = await checkoutSnapshot(directory, signal)
   return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 

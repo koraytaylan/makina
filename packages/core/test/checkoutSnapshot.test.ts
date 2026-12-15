@@ -81,14 +81,14 @@ test("a restore that cannot reach the recorded branch reports failure", async ()
   expect(await restoreCheckout(root, before, { allowDetached: true })).toBe(false)
 })
 
-test("hashRegularFile streams one regular file's length and SHA-256 digest", async () => {
-  const root = await repository()
-  const path = join(root, "input")
+test("hashRegularFile returns the full length and SHA-256 digest of a large binary file", async () => {
+  const path = join(await repository(), "input")
+  const binaryBytes = 1_048_576
+  const content = Buffer.alloc(binaryBytes, "a\0b")
+  await writeFile(path, content)
   const result = await hashRegularFile(path, { expected: await lstat(path) })
-  expect(result.bytes).toBe("original\n".length)
-  expect(result.digest.toString("hex")).toBe(
-    createHash("sha256").update("original\n").digest("hex"),
-  )
+  expect(result.bytes).toBe(content.length)
+  expect(result.digest.toString("hex")).toBe(createHash("sha256").update(content).digest("hex"))
   expect(result.info.isFile()).toBe(true)
 })
 
@@ -226,6 +226,30 @@ test("a staged rename retains the exact working bytes of a destination with whit
   const before = await checkoutSnapshot(root)
   await writeFile(join(root, destination), "updated\r\n")
   expect(await checkoutSnapshot(root)).not.toBe(before)
+})
+
+test("a clean filter cannot hide a same-size change from a checkout snapshot", async () => {
+  const root = await repository()
+  await gitOk(root, ["config", "filter.lower.clean", "tr A-Z a-z"])
+  await writeFile(join(root, ".gitattributes"), "input filter=lower\n")
+  await commitAll(root, "test: normalize case")
+  const before = await checkoutState(root)
+  await writeFile(join(root, "input"), "ORIGINAL\n")
+  await gitOk(root, ["add", "input"])
+  const after = await checkoutState(root)
+  expect(after.clean).toBe(true)
+  expect(sameCheckout(before, after)).toBe(false)
+  expect(await readFile(join(root, "input"), "utf8")).toBe("ORIGINAL\n")
+})
+
+test("a directory replacing a tracked file contributes no ignored build output", async () => {
+  const root = await repository()
+  await rm(join(root, "input"))
+  const ignored = join(root, "input", "out")
+  await mkdir(ignored, { recursive: true })
+  const before = await checkoutSnapshot(root)
+  await writeFile(join(ignored, "build"), "ignored\n")
+  expect(await checkoutSnapshot(root)).toBe(before)
 })
 
 test("deletions and replacement symlinks never follow a deleted tracked file's parent", async () => {

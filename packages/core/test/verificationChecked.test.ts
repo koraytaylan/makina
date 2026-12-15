@@ -1,11 +1,15 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import { writeSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
+import { gitOk } from "../src/git.ts"
+import { statusClean } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { withJournal } from "../src/journal.ts"
 import { noop } from "../src/noop.ts"
+import { proofRead } from "../src/proofDigest.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
 import { journalOfType, testJournal } from "./journalFixture.ts"
@@ -19,6 +23,52 @@ import {
 } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
+
+test("cancelling a proof while reading a clean tracked file interrupts the snapshot", async () => {
+  const { gate, root } = await checkoutFixture(scratch)
+  const files = await import("../src/fsBoundedRead.ts")
+  const read = files.readSizedBytes
+  const controller = new AbortController()
+  const reason = new Error("stop reading tracked files")
+  const scanning = spyOn(files, "readSizedBytes").mockImplementation((...args) => {
+    controller.abort(reason)
+    return read(...args)
+  })
+  try {
+    await expect(proofRead(gate, root, controller.signal)).rejects.toBe(reason)
+    expect(await statusClean(root)).toBe(true)
+  } finally {
+    scanning.mockRestore()
+  }
+})
+
+test.each(["status", "--stage", "--others"])(
+  "a snapshot refuses an invalid UTF-8 path from %s without running the gate",
+  async (listing) => {
+    const { root } = await checkoutFixture(scratch)
+    const marker = join(root, "marker")
+    await writeFile(join(root, "untracked"), "original")
+    const gitProcess = await import("../src/gitProcess.ts")
+    const run = gitProcess.runGit
+    const malformed = spyOn(gitProcess, "runGit").mockImplementation(async (launch) => {
+      const code = await run(launch)
+      if (launch.args.includes(listing)) {
+        const invalid = 0xff
+        writeSync(launch.stdout, Buffer.from([invalid, 0]))
+      }
+      return code
+    })
+    try {
+      const gate = { name: "bytes", command: "touch marker" }
+      await expect(runGates([gate], root, noop, { rejectCheckoutChanges: true })).rejects.toThrow(
+        "invalid UTF-8",
+      )
+      expect(await Bun.file(marker).exists()).toBe(false)
+    } finally {
+      malformed.mockRestore()
+    }
+  },
+)
 
 test("an unchecked proof never satisfies a checked sweep of the same inputs", async () => {
   const { root, gate } = await gitFixture(scratch)
@@ -159,22 +209,38 @@ test("an unchecked caller reuses a pending checked proof once it passes", async 
   expect(await loose).toMatchObject({ passed: true, reused: true })
 })
 
-test("a dirty tracked file's raw line endings affect checked proof reuse and the checkout guard", async () => {
-  const { root } = await checkoutFixture(scratch)
-  const input = join(root, "input")
-  await writeFile(join(root, ".gitattributes"), "input text eol=lf\n")
-  await writeFile(input, "ok\n")
-  await commitAll(root, "test: normalize tracked line endings")
-  const gate = { name: "bytes", command: "test $(wc -c < input) -eq 3" }
-  const checked = { rejectCheckoutChanges: true }
-  await writeFile(input, "hi\n")
-  expect((await runGates([gate], root, noop, checked))[0]?.passed).toBe(true)
-  await writeFile(input, "hi\r\n")
-  const [changed] = await runGates([gate], root, noop, checked)
-  expect(changed?.reused).toBeUndefined()
-  expect(changed?.passed).toBe(false)
-  const rewrite = { name: "normalize", command: "printf 'hi\\n' > input" }
-  const [result] = await runGates([rewrite], root, noop, checked)
-  expect(result?.passed).toBe(false)
-  expect(result?.output).toContain("changed project files or Git state")
-})
+test.each([
+  ["clean", "hi\n"],
+  ["dirty", "ok\n"],
+])(
+  "a %s tracked file's raw line endings affect checked proof reuse and the checkout guard",
+  async (state, committed) => {
+    const { root } = await checkoutFixture(scratch)
+    const input = join(root, "input")
+    await writeFile(join(root, ".gitattributes"), "input text eol=lf\n")
+    await writeFile(input, committed)
+    await commitAll(root, "test: normalize tracked line endings")
+    const gate = { name: "bytes", command: "test $(wc -c < input) -eq 3" }
+    const checked = { rejectCheckoutChanges: true }
+    await writeFile(input, "hi\n")
+    expect((await runGates([gate], root, noop, checked))[0]?.passed).toBe(true)
+    expect((await runGates([gate], root, noop, checked))[0]?.reused).toBe(true)
+    await writeFile(input, "hi\r\n")
+    if (state === "clean") {
+      await gitOk(root, ["add", "input"])
+    }
+    expect(await statusClean(root)).toBe(state === "clean")
+    const [changed] = await runGates([gate], root, noop, checked)
+    expect(changed?.reused).toBeUndefined()
+    expect(changed?.passed).toBe(false)
+    const rewrite = { name: "normalize", command: "printf 'hi\\n' > input" }
+    if (state === "clean") {
+      rewrite.command += " && git add input"
+    }
+    const [result] = await runGates([rewrite], root, noop, checked)
+    expect(result?.passed).toBe(false)
+    expect(result?.output).toContain("changed project files or Git state")
+    expect(result?.output.includes("Git lists no changes")).toBe(state === "clean")
+    expect((await runGates([gate], root, noop, checked))[0]?.reused).toBe(true)
+  },
+)

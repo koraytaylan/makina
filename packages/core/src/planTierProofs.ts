@@ -28,7 +28,7 @@ async function recordedPlanTierProofs(
   let sharedSnapshot = precomputedSnapshot
   if (sharedSnapshot === undefined && gates.some((gate) => gate.inputs === undefined)) {
     signal?.throwIfAborted()
-    sharedSnapshot = await checkoutSnapshot(worktree).catch(() => undefined)
+    sharedSnapshot = await checkoutSnapshot(worktree, signal).catch(() => undefined)
   }
   const lookups = await mapSequentially(gates, (gate) =>
     reusableProof(gate, worktree, { signal, checked: true, precomputedSnapshot: sharedSnapshot }),

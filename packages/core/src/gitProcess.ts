@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { writeSync } from "node:fs"
@@ -94,6 +95,8 @@ interface GitOptions {
   indexFile?: string
   /** Optional abort signal to cancel the Git invocation and reap its process group. */
   signal?: AbortSignal
+  /** Require lossless stdout for path listings used to fingerprint the checkout. */
+  requireUtf8?: boolean
 }
 
 /** The name every Git output file starts with for as long as it has a name. */
@@ -163,13 +166,22 @@ async function outputFile(): Promise<FileHandle> {
  * Read a finished Git output file from its start (Git advanced the shared
  * offset), refusing output larger than {@link MAX_GIT_BUFFER_BYTES}.
  */
-async function readOutput(file: FileHandle, command: string, cwd: string): Promise<string> {
+async function readOutput(
+  file: FileHandle,
+  command: string,
+  cwd: string,
+  requireUtf8 = false,
+): Promise<string> {
   const { size } = await file.stat()
   if (size > MAX_GIT_BUFFER_BYTES) {
     throw new Error(`${command} failed in ${cwd}: output exceeds ${MAX_GIT_BUFFER_BYTES} bytes`)
   }
   const buffer = Buffer.alloc(size)
-  return buffer.toString("utf8", 0, await readInto(file, buffer, 0))
+  const bytes = buffer.subarray(0, await readInto(file, buffer, 0))
+  if (requireUtf8 && !isUtf8(bytes)) {
+    throw new Error(`Cannot fingerprint checkout ${cwd}: ${command} returned invalid UTF-8`)
+  }
+  return bytes.toString("utf8")
 }
 
 /** Fill `buffer` from `file` at `offset` onward; returns the bytes read before end of file. */

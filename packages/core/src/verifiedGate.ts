@@ -135,7 +135,7 @@ async function verifiedGate(
   const { precomputedDigest, precomputedSnapshot, onAfterSnapshot, ...proof } = options
   const { signal, checked = false } = proof
   signal?.throwIfAborted()
-  const read = () => checkoutProofRead(gate, directory)
+  const read = () => checkoutProofRead(gate, directory, signal)
   let keyed: ProofRead
   try {
     keyed = await proofReadOnce(gate, directory, signal, {

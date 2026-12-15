@@ -271,7 +271,10 @@ async function runCapturedGit(
   try {
     const [stdout, stderr] = files
     const code = await runGit({ cwd, args, command, options, stdout: stdout.fd, stderr: stderr.fd })
-    const [out, err] = await Promise.all(files.map((file) => readOutput(file, command, cwd)))
+    const [out, err] = await Promise.all([
+      readOutput(stdout, command, cwd, options.requireUtf8),
+      readOutput(stderr, command, cwd),
+    ])
     return { code, stdout: out, stderr: err }
   } finally {
     await Promise.allSettled(files.map((file) => file.close()))
@@ -288,8 +291,8 @@ async function gitStatusWithIndex(
   options: GitOptions = {},
 ): Promise<{ result: RunResult; entries: IndexEntry[] }> {
   let entries: IndexEntry[] = []
-  const { indexFile, timeoutMs, signal } = options
-  const indexOptions: GitOptions = { indexFile, timeoutMs, signal }
+  const { indexFile, timeoutMs, signal, requireUtf8 } = options
+  const indexOptions: GitOptions = { indexFile, timeoutMs, signal, requireUtf8 }
   const result = await journaled({ cwd, args, input: options.input }, async () => {
     await refuseAdd(cwd, args, options)
     const [statusResult, listed] = await Promise.all([
