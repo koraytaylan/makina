@@ -35,6 +35,7 @@ import {
 function readStdout(session: Session, stdout: Readable): void {
   let pending: Buffer = Buffer.alloc(0)
   stdout.on("data", (chunk: Buffer) => {
+    session.lastActivityAt = Date.now()
     // A failed process is being killed: its remaining output is drained and dropped, never buffered.
     if (session.failure !== undefined) {
       pending = Buffer.alloc(0)
@@ -252,6 +253,7 @@ export function attachListeners(session: Session, child: ChildProcess): void {
   // A decoder keeps a multi-byte character split across two stderr chunks whole.
   const stderr = new StringDecoder("utf8")
   child.stderr.on("data", (chunk: Buffer) => {
+    session.lastActivityAt = Date.now()
     session.stderrTail = excerpt(
       session.stderrTail + stderr.write(chunk),
       MAX_ROLE_SUMMARY_CHARACTERS,

@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test"
-import { SessionTransportError } from "../src/sessionTransportError.ts"
+import { isRecoverableRoleSession, roleSessionLossLabel } from "../src/factoryRoleSessions.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { SessionStallError } from "../src/sessionStallError.ts"
 import {
-  DEFAULT_TURN_STALL_MS,
   readTurnMessages,
   reportingWait,
   type TurnContext,
   WAIT_NOTICE_INTERVAL_MS,
 } from "../src/turnObserve.ts"
+import { DEFAULT_TURN_STALL_MS } from "../src/turnObserveWait.ts"
 import { pollUntil } from "./timing.ts"
 
 const TICK_MS = 5
@@ -79,7 +81,7 @@ const STALL_MS = 25
 const STALL_SLICE_MS = 15
 const EXPECTED_STALL_CONTEXT_CALLS = 3
 
-test("waitForTurn renews when transcript activity advances and throws a recoverable SessionTransportError once activity stalls", async () => {
+test("waitForTurn renews when transcript activity advances and throws a recoverable SessionStallError once activity stalls", async () => {
   let waits = 0
   let contextCalls = 0
   const baseline = [{ id: "m1", type: "user", text: "hi" }]
@@ -125,9 +127,94 @@ test("waitForTurn renews when transcript activity advances and throws a recovera
     },
   }
   await expect(readTurnMessages(turnContext, 0, new AbortController().signal)).rejects.toThrow(
-    SessionTransportError,
+    SessionStallError,
   )
   expect(waits).toBeGreaterThanOrEqual(MIN_TICKS)
   expect(contextCalls).toBe(EXPECTED_STALL_CONTEXT_CALLS)
   expect(DEFAULT_TURN_STALL_MS).toBeGreaterThan(WAIT_NOTICE_INTERVAL_MS)
+  expect(isRecoverableRoleSession(new SessionStallError("stalled"))).toBe(true)
+  expect(roleSessionLossLabel(new SessionStallError("stalled"))).toBe("stalled with no activity")
+})
+
+test("waitForTurn excludes the submitted prompt from baseline so an immediate hang fails in one stallTimeoutMs", async () => {
+  let contextCalls = 0
+  let interrupted = 0
+  const notices: string[] = []
+  const api = {
+    context: () => {
+      contextCalls += 1
+      if (contextCalls === 1) {
+        return Promise.resolve([])
+      }
+      return Promise.resolve([{ id: "prompt-1", type: "user", text: "hi" }])
+    },
+    prompt: () => Promise.resolve({ id: "prompt-1" }),
+    interrupt: () => {
+      interrupted += 1
+      return Promise.resolve()
+    },
+    wait: (_input: unknown, options?: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        })
+      }),
+  }
+  await expect(
+    promptAndExtract(api as unknown as TurnContext["api"], "sess-1", "hi", {
+      retries: 2,
+      backoffMs: 10,
+      requestTimeoutMs: STALL_SLICE_MS,
+      stallTimeoutMs: STALL_MS,
+      onNotice: (text) => notices.push(text),
+    }),
+  ).rejects.toThrow(SessionStallError)
+  expect(contextCalls).toBe(2)
+  expect(interrupted).toBe(1)
+  expect(notices).toContain("Stopping the stalled role's turn.")
+})
+
+test("waitForTurn treats advancing host activity as live progress even when transcript stays at [user]", async () => {
+  let contextCalls = 0
+  let activityToken = 1
+  let waits = 0
+  let settled = false
+  const api = {
+    activity: () => activityToken,
+    context: () => {
+      contextCalls += 1
+      if (contextCalls === 1) {
+        return Promise.resolve([])
+      }
+      const rows: Array<{ id: string; type: string; text: string; finish?: string }> = [
+        { id: "prompt-1", type: "user", text: "hi" },
+      ]
+      if (settled) {
+        rows.push({ id: "reply-1", type: "assistant", text: "done", finish: "stop" })
+      }
+      return Promise.resolve(rows)
+    },
+    prompt: () => Promise.resolve({ id: "prompt-1" }),
+    wait: (_input: unknown, options?: { signal?: AbortSignal }) => {
+      waits += 1
+      if (waits >= EXPECTED_STALL_CONTEXT_CALLS) {
+        settled = true
+        return Promise.resolve()
+      }
+      activityToken += 1
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        })
+      })
+    },
+  }
+  const reply = await promptAndExtract(api as unknown as TurnContext["api"], "sess-1", "hi", {
+    retries: 0,
+    backoffMs: 10,
+    requestTimeoutMs: STALL_SLICE_MS,
+    stallTimeoutMs: STALL_MS,
+  })
+  expect(reply).toBe("done")
+  expect(contextCalls).toBe(2)
 })

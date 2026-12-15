@@ -2,7 +2,6 @@
 
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
-import { errorMessage } from "./errorMessage.ts"
 import { PROMPT_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { journalEvent } from "./journal.ts"
 import { noop } from "./noop.ts"
@@ -18,8 +17,7 @@ import {
   type SessionApi,
   TURN_INTERRUPTED_MESSAGE,
 } from "./sessions.ts"
-import { SessionTransportError } from "./sessionTransportError.ts"
-import { TransientError } from "./transientError.ts"
+import { readHostActivity, transcriptActivityKey, waitForTurn } from "./turnObserveWait.ts"
 import type { Message } from "./turnTranscript.ts"
 
 interface TurnContext {
@@ -62,8 +60,6 @@ function turnHostRequest<T>(
 const TURN_WAIT_TICK_MS = 30_000
 /** Minimum interval between default wait-progress notices emitted to callers. */
 const WAIT_NOTICE_INTERVAL_MS = 300_000
-/** Maximum zero-activity wall-clock duration before a stalled turn fails recoverably. */
-const DEFAULT_TURN_STALL_MS = 900_000
 
 /** Runs `work` while `onTick` reports the elapsed time each interval; the tick never outlives the wait. */
 async function reportingWait(
@@ -114,82 +110,6 @@ function turnTick(context: TurnContext): (elapsedMs: number) => void {
   }
 }
 
-function transcriptActivityKey(messages: readonly TranscriptMessage[]): string {
-  const last = messages.at(-1) as Message | undefined
-  return `${messages.length}:${last?.id ?? ""}:${JSON.stringify(last ?? null).length}`
-}
-
-/** Expired wait requests only renew observation up to `stallTimeoutMs` with no transcript activity. */
-function waitForTurn(
-  api: SessionApi,
-  sessionId: string,
-  timeoutMs: number,
-  options: {
-    readonly cancellation?: AbortSignal
-    readonly stallTimeoutMs?: number
-    readonly initialActivityKey?: string
-  } = {},
-): Promise<unknown> {
-  const { cancellation, stallTimeoutMs = DEFAULT_TURN_STALL_MS, initialActivityKey } = options
-  let lastActivityAt = Date.now()
-  let lastActivityKey = initialActivityKey
-  return new Promise((resolve, reject) => {
-    const handleTimeoutSlice = (): void => {
-      if (Date.now() - lastActivityAt < stallTimeoutMs) {
-        next()
-        return
-      }
-      boundedHostRequest(
-        (signal) => api.context({ [SESSION_ID_FIELD]: sessionId }, { signal }),
-        timeoutMs,
-        HOST_REQUEST_TIMEOUT_MESSAGE,
-        cancellation,
-      ).then(
-        (messages) => {
-          const activityKey = transcriptActivityKey(messages)
-          if (lastActivityKey !== undefined && activityKey === lastActivityKey) {
-            reject(
-              new SessionTransportError(
-                `session turn stalled with no transcript activity for ${stallTimeoutMs}ms`,
-              ),
-            )
-            return
-          }
-          lastActivityKey = activityKey
-          lastActivityAt = Date.now()
-          next()
-        },
-        (probeError: unknown) => {
-          if (probeError instanceof SessionInterruptedError) {
-            reject(probeError)
-            return
-          }
-          reject(
-            new SessionTransportError(
-              `session turn stalled and activity check failed: ${errorMessage(probeError)}`,
-            ),
-          )
-        },
-      )
-    }
-    const next = (): void => {
-      boundedHostRequest(
-        (signal) => api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal }),
-        timeoutMs,
-        HOST_REQUEST_TIMEOUT_MESSAGE,
-        cancellation,
-      ).then(resolve, (error: unknown) => {
-        if (error instanceof TransientError && error.message === HOST_REQUEST_TIMEOUT_MESSAGE) {
-          handleTimeoutSlice()
-          return
-        }
-        reject(error)
-      })
-    }
-    next()
-  })
-}
-
 async function readTurnMessages(
   context: TurnContext,
   attempt: number,
@@ -206,7 +126,7 @@ async function readTurnMessages(
     for (const message of before) {
       state.previousIds.add((message as Message).id)
     }
-    state.baselineActivityKey = transcriptActivityKey(before)
+    state.baselineActivityKey = transcriptActivityKey(before, state.previousIds)
     state.baselineCaptured = true
   }
   if (!state.submitted) {
@@ -225,12 +145,19 @@ async function readTurnMessages(
     state.submitted = true
     journalEvent("prompt", { sessionId, admissionId: state.admissionId, text })
   }
+  const excludedIds = new Set<string | undefined>(state.previousIds)
+  if (state.admitted?.id !== undefined) {
+    excludedIds.add(state.admitted.id)
+  }
+  const initialHostActivity = await readHostActivity(api, sessionId)
   await reportingWait(
     turnTick(context),
     waitForTurn(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS, {
       cancellation: options.signal,
       stallTimeoutMs: options.stallTimeoutMs,
       initialActivityKey: state.baselineActivityKey ?? `${state.previousIds.size}`,
+      initialHostActivity,
+      excludedIds,
     }),
     options.waitTickMs,
   )
@@ -288,11 +215,4 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export type { TurnContext }
-export {
-  DEFAULT_TURN_STALL_MS,
-  readTurnMessages,
-  reportingWait,
-  sleep,
-  TURN_WAIT_TICK_MS,
-  WAIT_NOTICE_INTERVAL_MS,
-}
+export { readTurnMessages, reportingWait, sleep, TURN_WAIT_TICK_MS, WAIT_NOTICE_INTERVAL_MS }

@@ -89,6 +89,7 @@ const PROCESS_DRIVER: RoleDriver = {
   clearEnvironment: clearRoleEnvironment,
   remove: removeSession,
   unload: closeAndRemoveRole,
+  activity: (role) => role.roles?.process(role.sessionId)?.lastActivityAt?.(),
 }
 
 export { bindClaudeRoleRuntime, boundAgentDriver, boundRuntime, mainFacts, PROCESS_DRIVER }

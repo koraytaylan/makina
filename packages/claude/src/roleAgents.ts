@@ -43,6 +43,7 @@ import {
   runningAgentTurn,
   settleHeardTurn,
 } from "./roleAgentTurns.ts"
+import { agentActivity } from "./roleAgentWatch.ts"
 import { createRoleChannel, type RoleChannel, type RoleTurn } from "./roleChannel.ts"
 import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { refusal } from "./sessionErrors.ts"
@@ -252,6 +253,7 @@ function createRoleAgents(options: RoleAgentOptions): RoleAgents {
     clearEnvironment: (context, sessionId) => clearAgentEnvironment(state, context, sessionId),
     remove: (context, sessionId) => removeAgentRole(state, context, sessionId),
     unload: (role) => unloadAgentRole(state, role),
+    activity: agentActivity,
     receiveEvent: channel.receive,
     markStopped: () =>
       settleAll(

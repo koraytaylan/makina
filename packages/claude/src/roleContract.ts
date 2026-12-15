@@ -112,6 +112,8 @@ export interface RoleProcess {
   readonly exited: Promise<ExitEvent>
   /** Whether the exit is signalled, even before `exited` settles; such a process is leaving, not live. */
   readonly exiting: () => boolean
+  /** Timestamp of the most recent stream or turn activity observed for this process. */
+  readonly lastActivityAt?: () => number
 }
 
 /** Tests inject a stub for the executable; production passes `ROLE_EXECUTABLE` (`roleHomeTrees.ts`). */

@@ -181,6 +181,17 @@ function contextSession(context: SessionContext, sessionId: string): TranscriptM
   return role.driver.transcript(role)
 }
 
+function activitySession(
+  context: SessionContext,
+  sessionId: string,
+): string | number | undefined | Promise<string | number | undefined> {
+  if (isMainSession(context, sessionId)) {
+    return undefined
+  }
+  const role = ownedRole(context, sessionId)
+  return role.driver.activity?.(role)
+}
+
 function interruptSessionApi(
   context: SessionContext,
   sessionId: string,
@@ -231,6 +242,7 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
     wait: ({ sessionID }, options) =>
       attempt(() => waitSession(context, sessionID, options?.signal)),
     context: ({ sessionID }) => attempt(() => contextSession(context, sessionID)),
+    activity: ({ sessionID }) => attempt(() => activitySession(context, sessionID)),
     synthetic: (input) => attempt(() => notifySession(context, input)),
     interrupt: ({ sessionID }, options) =>
       attempt(() => interruptSessionApi(context, sessionID, options?.signal)),

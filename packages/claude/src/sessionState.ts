@@ -42,6 +42,10 @@ export interface RoleDriver {
   readonly remove: (context: SessionContext, sessionId: string) => Promise<void>
   /** Ends a role at unload and removes its state once it is confirmed over. */
   readonly unload: (role: RoleSession) => Promise<void>
+  /** Optional host-observed monotonic activity token or timestamp for an in-flight turn. */
+  readonly activity?: (
+    role: RoleSession,
+  ) => string | number | undefined | Promise<string | number | undefined>
 }
 
 /** Process-wide wiring every way of running roles shares: state, main-session facts and the queue to the mod. */

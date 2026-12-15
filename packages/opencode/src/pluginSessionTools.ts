@@ -79,6 +79,15 @@ const TOOLS_PAST_THE_ROLE_SESSION = [...ACTIONS_PAST_THE_ROLE_SESSION, "opencode
 /** The prefix of a path in the home directory, which OpenCode's file tools expand before they resolve it. */
 const HOME_PREFIX = "~/"
 
+function trackRoleTool<T>(role: RoleEnvironment, work: () => Promise<T>): Promise<T> {
+  role.lastActivityAt = Date.now()
+  role.activeTools = (role.activeTools ?? 0) + 1
+  return work().finally(() => {
+    role.activeTools = Math.max(0, (role.activeTools ?? 1) - 1)
+    role.lastActivityAt = Date.now()
+  })
+}
+
 /** Register the makina verification tool and the role-scoped shell and file-tool wrappers. */
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
   return context.tool.transform((editor) => {
@@ -96,20 +105,25 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         if (!role) {
           return registry.execution.run(undefined, () => execute(input, execution))
         }
-        return confinedShell(role, () =>
-          registry.execution.run(role, () => execute(foregroundShell(input), execution)),
+        return trackRoleTool(role, () =>
+          confinedShell(role, () =>
+            registry.execution.run(role, () => execute(foregroundShell(input), execution)),
+          ),
         )
       }
     })
     for (const name of WRITING_FILE_TOOLS) {
       editor.update(name, (tool) => {
         const { execute } = tool
-        tool.execute = async (input, execution) => {
+        tool.execute = (input, execution) => {
           const role = registry.sessions.get(execution.sessionID)
-          if (role) {
-            await assertRoleWrite(role, input)
+          if (!role) {
+            return execute(input, execution)
           }
-          return execute(input, execution)
+          return trackRoleTool(role, async () => {
+            await assertRoleWrite(role, input)
+            return execute(input, execution)
+          })
         }
       })
     }
@@ -118,15 +132,18 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
     for (const name of READING_FILE_TOOLS) {
       editor.update(name, (tool) => {
         const { execute } = tool
-        tool.execute = async (input, execution) => {
+        tool.execute = (input, execution) => {
           const role = registry.sessions.get(execution.sessionID)
-          if (role) {
+          if (!role) {
+            return execute(input, execution)
+          }
+          return trackRoleTool(role, async () => {
             await assertCheckoutOnly(role, input, {
               allowed: [toolOutputDirectory(), ...roleReadable(role.variables)],
               glob: name === "glob",
             })
-          }
-          return execute(input, execution)
+            return execute(input, execution)
+          })
         }
       })
     }
@@ -137,12 +154,15 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
 function judgeRolePatches(editor: ToolEditor, registry: EnvironmentRegistry): void {
   editor.update("patch", (tool) => {
     const { execute } = tool
-    tool.execute = async (input, execution) => {
+    tool.execute = (input, execution) => {
       const role = registry.sessions.get(execution.sessionID)
-      if (role) {
-        await forEachSequentially(patchPaths(input), (path) => assertRoleWrite(role, { path }))
+      if (!role) {
+        return execute(input, execution)
       }
-      return execute(input, execution)
+      return trackRoleTool(role, async () => {
+        await forEachSequentially(patchPaths(input), (path) => assertRoleWrite(role, { path }))
+        return execute(input, execution)
+      })
     }
   })
 }

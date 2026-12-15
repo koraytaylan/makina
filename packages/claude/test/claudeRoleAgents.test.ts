@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   AGENT_BINDINGS_DIRECTORY,
@@ -24,6 +24,7 @@ import { SESSION_ID_FIELD } from "../src/contract.ts"
 import { HOOK_NO_VERDICT } from "../src/roleAgentSpec.ts"
 import { RULES_FILE } from "../src/roleProcessStateFiles.ts"
 import { rulesFileDigest } from "../src/roleRules.ts"
+import { SHELL_JOBS_DIRECTORY } from "../src/roleShellJobs.ts"
 import { PLAIN_USAGE } from "./claudeFakeMod.ts"
 import {
   type AgentHarness,
@@ -35,6 +36,9 @@ import {
 
 const scratch = scratchDirectories("claude-role-agents-")
 const harnesses: AgentHarness[] = []
+const IDLE_ACTIVITY_PATTERN = /^\d+:idle$/u
+const BUSY_ACTIVITY_PATTERN = /^\d+:busy$/u
+const FUTURE_MTIME_OFFSET_MS = 10_000
 
 afterEach(() => {
   for (const h of harnesses.splice(0)) {
@@ -245,4 +249,29 @@ test("a role of a task tells the board which agent to open", async () => {
   await spawnedAgent(h)
   const { boardAgentOf } = await import("../src/runBoard.ts")
   expect(boardAgentOf("plan-a", "task-a")).toBe("agent1")
+})
+
+test("api.activity reflects rules mtime touches and running background shell jobs", async () => {
+  const h = await harness()
+  const workDir = await scratch()
+  const sessionId = await agentRole(h, undefined, undefined, join(workDir, "tmp"))
+  expect(await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })).toBeUndefined()
+  await promptedAgent(h, sessionId)
+  const initial = await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })
+  expect(initial).toMatch(IDLE_ACTIVITY_PATTERN)
+
+  const rulesPath = join(h.stateRoot, sessionId, RULES_FILE)
+  const future = new Date(Date.now() + FUTURE_MTIME_OFFSET_MS)
+  await utimes(rulesPath, future, future)
+  const touched = await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })
+  expect(touched).toMatch(IDLE_ACTIVITY_PATTERN)
+  expect(touched).not.toBe(initial)
+
+  const jobDir = join(workDir, SHELL_JOBS_DIRECTORY, "job-1")
+  await mkdir(jobDir, { recursive: true })
+  await writeFile(join(jobDir, "state"), "running\n")
+  expect(await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })).toMatch(BUSY_ACTIVITY_PATTERN)
+
+  await writeFile(join(jobDir, "state"), "exit 0\n")
+  expect(await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })).toMatch(IDLE_ACTIVITY_PATTERN)
 })

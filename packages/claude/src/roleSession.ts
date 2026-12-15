@@ -124,6 +124,8 @@ interface Session {
   finished: boolean
   drainTimer: ReturnType<typeof setTimeout> | undefined
   stderrTail: string
+  /** Timestamp of the most recent stream or turn activity observed for this process. */
+  lastActivityAt: number
 }
 
 /** The name a role process's stream is journaled under, also before it has its session. */

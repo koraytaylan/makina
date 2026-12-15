@@ -108,6 +108,7 @@ async function adoptAgent(
   }
   const { agentId, model } = spawned
   agent.agentId = agentId
+  agent.lastActivityAt = Date.now()
   state.live.set(agentId, role)
   try {
     await bindAgent(state.options, role, agentId, rulesDigest)
@@ -222,6 +223,7 @@ function sendTurn(
     if (answer.outcome !== "delivered") {
       throw refusal(`the host did not take a role's turn: ${answerReason(answer)}`)
     }
+    agent.lastActivityAt = Date.now()
     agent.turns.push(turn)
     watchTurns(state)
   })

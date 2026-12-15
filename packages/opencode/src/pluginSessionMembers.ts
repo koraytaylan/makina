@@ -89,6 +89,17 @@ function roleEnvironmentMembers(
       }
       return Promise.resolve()
     },
+    activity: (input: { [SESSION_ID_FIELD]: string }) => {
+      const role = registry.sessions.get(input.sessionID)
+      if (role === undefined) {
+        return
+      }
+      let state = "idle"
+      if ((role.activeTools ?? 0) > 0) {
+        state = "busy"
+      }
+      return `${role.lastActivityAt ?? 0}:${state}`
+    },
   }
 }
 

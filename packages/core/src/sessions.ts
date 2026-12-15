@@ -99,6 +99,14 @@ interface SessionApi {
     input: { [SESSION_ID_FIELD]: string },
     options?: { signal?: AbortSignal },
   ) => Promise<readonly TranscriptMessage[]>
+  /**
+   * Optional monotonic host-observed activity token or timestamp for an in-flight turn
+   * (tool executions, hook activity, model steps or stream bytes), independent of finalized
+   * transcript rows.
+   */
+  activity?: (input: {
+    [SESSION_ID_FIELD]: string
+  }) => string | number | undefined | Promise<string | number | undefined>
   /** Adapter-observed admission evidence, never a model claim or a host session API method. */
   ownsCompactedTurn?: (input: { [SESSION_ID_FIELD]: string; [PROMPT_ID_KEY]: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */
@@ -188,8 +196,8 @@ interface PromptOptions {
   /** Individual host requests and long-poll slices stay bounded, never the worker's execution. */
   requestTimeoutMs?: number
   /**
-   * Maximum time without any observed transcript activity before wait retries as a recoverable
-   * {@link SessionTransportError}; defaults to {@link DEFAULT_TURN_STALL_MS}.
+   * Maximum time without any observed transcript or host activity before wait raises a recoverable
+   * {@link SessionStallError}; defaults to {@link DEFAULT_TURN_STALL_MS}.
    */
   stallTimeoutMs?: number
   /**

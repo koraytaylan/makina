@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "@makina/core/compare.ts"
 import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
@@ -33,6 +33,7 @@ afterEach(removeRoleHookFixtures)
 
 const ROLE_ID = "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10"
 const AGENT_ID = "a0ca25f2c46c5fa89"
+const PAST_MTIME_OFFSET_MS = 60_000
 const MILLISECONDS_PER_SECOND = 1000
 const NESTED_AGENT_ID = "ab5f937f291981f15"
 const AGENT_FIELD = "agent_id"
@@ -283,4 +284,16 @@ test("the live state root is under the state home its environment names", async 
     Promise.resolve({ root: roleStateRoot(), home: stateHome }),
   )
   expect(root.startsWith(`${home}/`)).toBe(true)
+})
+
+test("a non-ToolSearch hook call advances rules.json mtime without adding files to stateDir", async () => {
+  const { f, bindings } = await boundRole()
+  const past = new Date(Date.now() - PAST_MTIME_OFFSET_MS)
+  await utimes(f.rulesPath, past, past)
+  const beforeEntries = await readdir(f.stateDir)
+  const beforeMtime = (await stat(f.rulesPath)).mtimeMs
+  const verdict = await agentVerdict(bindings, agentCall("Read", readReadme, f.checkout))
+  expect(verdict.decision).toBe("allow")
+  expect((await stat(f.rulesPath)).mtimeMs).toBeGreaterThan(beforeMtime)
+  expect(await readdir(f.stateDir)).toEqual(beforeEntries)
 })

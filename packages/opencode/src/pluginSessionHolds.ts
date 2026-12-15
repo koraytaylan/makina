@@ -27,6 +27,7 @@ function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
     }
     const role = registry.sessions.get(event.sessionID)
     if (role) {
+      role.lastActivityAt = Date.now()
       spendRoleStep(role)
       role.clearedContext ??= new Set()
       clearOldContext(event.messages, role.clearedContext)
@@ -79,6 +80,7 @@ function registerAdmissions(context: PluginContext, registry: EnvironmentRegistr
     const role = registry.sessions.get(event.sessionID)
     if (role) {
       role.steps = 0
+      role.lastActivityAt = Date.now()
     }
   })
 }

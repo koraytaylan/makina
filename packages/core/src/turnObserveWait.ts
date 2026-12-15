@@ -1,0 +1,153 @@
+/** Bounded stall-aware turn wait and host/transcript activity checks. */
+
+import { errorMessage } from "./errorMessage.ts"
+import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { SessionInterruptedError } from "./sessionInterruptedError.ts"
+import type { TranscriptMessage } from "./sessionShapes.ts"
+import { SessionStallError } from "./sessionStallError.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MESSAGE, type SessionApi } from "./sessions.ts"
+import { TransientError } from "./transientError.ts"
+import type { Message } from "./turnTranscript.ts"
+
+/** Maximum zero-activity wall-clock duration before a stalled turn fails recoverably. */
+const DEFAULT_TURN_STALL_MS = 900_000
+
+function transcriptActivityKey(
+  messages: readonly TranscriptMessage[],
+  excludedIds: ReadonlySet<string | undefined> = new Set(),
+): string {
+  const fresh = messages.filter((raw) => !excludedIds.has((raw as Message).id))
+  const last = fresh.at(-1) as Message | undefined
+  return `${fresh.length}:${last?.id ?? ""}:${JSON.stringify(last ?? null).length}`
+}
+
+async function readHostActivity(api: SessionApi, sessionId: string): Promise<string | undefined> {
+  if (api.activity === undefined) {
+    return undefined
+  }
+  try {
+    const value = await api.activity({ [SESSION_ID_FIELD]: sessionId })
+    if (value === undefined) {
+      return undefined
+    }
+    return String(value)
+  } catch {
+    return undefined
+  }
+}
+
+async function probeTurnActivity(
+  api: SessionApi,
+  sessionId: string,
+  state: {
+    lastActivityAt: number
+    lastActivityKey: string | undefined
+    lastHostActivity: string | undefined
+  },
+  options: {
+    readonly timeoutMs: number
+    readonly cancellation?: AbortSignal
+    readonly stallTimeoutMs: number
+    readonly excludedIds?: ReadonlySet<string | undefined>
+  },
+): Promise<void> {
+  const hostActivity = await readHostActivity(api, sessionId)
+  if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
+    state.lastHostActivity = hostActivity
+    state.lastActivityAt = Date.now()
+    return
+  }
+  let messages: readonly TranscriptMessage[]
+  try {
+    messages = await boundedHostRequest(
+      (signal) => api.context({ [SESSION_ID_FIELD]: sessionId }, { signal }),
+      options.timeoutMs,
+      HOST_REQUEST_TIMEOUT_MESSAGE,
+      options.cancellation,
+    )
+  } catch (probeError) {
+    if (probeError instanceof SessionInterruptedError) {
+      throw probeError
+    }
+    throw new SessionStallError(
+      `session turn stalled and activity check failed: ${errorMessage(probeError)}`,
+      { cause: probeError },
+    )
+  }
+  const activityKey = transcriptActivityKey(messages, options.excludedIds)
+  if (state.lastActivityKey !== undefined && activityKey === state.lastActivityKey) {
+    throw new SessionStallError(
+      `session turn stalled with no transcript activity for ${options.stallTimeoutMs}ms`,
+    )
+  }
+  state.lastActivityKey = activityKey
+  state.lastActivityAt = Date.now()
+}
+
+async function waitTurnSlice(
+  api: SessionApi,
+  sessionId: string,
+  state: {
+    lastActivityAt: number
+    lastActivityKey: string | undefined
+    lastHostActivity: string | undefined
+  },
+  options: {
+    readonly timeoutMs: number
+    readonly cancellation?: AbortSignal
+    readonly stallTimeoutMs: number
+    readonly excludedIds?: ReadonlySet<string | undefined>
+  },
+): Promise<unknown> {
+  try {
+    return await boundedHostRequest(
+      (signal) => api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal }),
+      options.timeoutMs,
+      HOST_REQUEST_TIMEOUT_MESSAGE,
+      options.cancellation,
+    )
+  } catch (error) {
+    if (!(error instanceof TransientError && error.message === HOST_REQUEST_TIMEOUT_MESSAGE)) {
+      throw error
+    }
+    if (Date.now() - state.lastActivityAt >= options.stallTimeoutMs) {
+      await probeTurnActivity(api, sessionId, state, options)
+    }
+    return waitTurnSlice(api, sessionId, state, options)
+  }
+}
+
+/** Expired wait requests only renew observation up to `stallTimeoutMs` with no transcript or host activity. */
+function waitForTurn(
+  api: SessionApi,
+  sessionId: string,
+  timeoutMs: number,
+  options: {
+    readonly cancellation?: AbortSignal
+    readonly stallTimeoutMs?: number
+    readonly initialActivityKey?: string
+    readonly initialHostActivity?: string
+    readonly excludedIds?: ReadonlySet<string | undefined>
+  } = {},
+): Promise<unknown> {
+  const {
+    cancellation,
+    stallTimeoutMs = DEFAULT_TURN_STALL_MS,
+    initialActivityKey,
+    initialHostActivity,
+    excludedIds,
+  } = options
+  const state = {
+    lastActivityAt: Date.now(),
+    lastActivityKey: initialActivityKey,
+    lastHostActivity: initialHostActivity,
+  }
+  return waitTurnSlice(api, sessionId, state, {
+    timeoutMs,
+    cancellation,
+    stallTimeoutMs,
+    excludedIds,
+  })
+}
+
+export { DEFAULT_TURN_STALL_MS, readHostActivity, transcriptActivityKey, waitForTurn }

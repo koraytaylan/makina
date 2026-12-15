@@ -16,6 +16,7 @@ import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
 import { SessionQuotaError } from "./sessionQuotaError.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
+import { SessionStallError } from "./sessionStallError.ts"
 import {
   HOST_REQUEST_TIMEOUT_MS,
   type PromptOptions,
@@ -96,9 +97,46 @@ function freshTurn(
   }
 }
 
+async function handlePromptError(
+  context: TurnContext,
+  error: unknown,
+  attempt: number,
+): Promise<string> {
+  const { api, sessionId, options, state } = context
+  throwIfSessionLost(error)
+  if (error instanceof SessionStallError) {
+    options.onNotice?.("Stopping the stalled role's turn.")
+    await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    throw error
+  }
+  if (error instanceof SessionTurnError) {
+    throw await settledQuotaRefusal(context, error)
+  }
+  if (permanentProviderError(error)) {
+    throw await settledQuotaRefusal(
+      context,
+      providerRejection(error, formatTurnError(error), { cause: error }),
+    )
+  }
+  if (error instanceof SessionInterruptedError) {
+    options.onNotice?.("Stopping the role's turn.")
+    await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    throw error
+  }
+  // A turn never delivered is admitted again on its retry, as a failed admission is.
+  if (error instanceof SessionUndeliveredError) {
+    state.submitted = false
+  }
+  if (attempt < options.retries) {
+    options.onNotice?.(`Transient failure; retrying (${attempt + 1}/${options.retries}).`)
+    return promptAttempt(context, attempt + 1)
+  }
+  return exhaustedTurn(context, error)
+}
+
 /** Retry transport work in order while retaining one admission key and the configured turn policy. */
 async function promptAttempt(context: TurnContext, attempt = 0): Promise<string> {
-  const { api, sessionId, text, options, state } = context
+  const { text, options, state } = context
   try {
     const messages = await readTurnMessages(
       context,
@@ -110,30 +148,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     assertTurnSucceeded(context, turnMessages)
     return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {
-    throwIfSessionLost(error)
-    if (error instanceof SessionTurnError) {
-      throw await settledQuotaRefusal(context, error)
-    }
-    if (permanentProviderError(error)) {
-      throw await settledQuotaRefusal(
-        context,
-        providerRejection(error, formatTurnError(error), { cause: error }),
-      )
-    }
-    if (error instanceof SessionInterruptedError) {
-      options.onNotice?.("Stopping the role's turn.")
-      await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
-      throw error
-    }
-    // A turn never delivered is admitted again on its retry, as a failed admission is.
-    if (error instanceof SessionUndeliveredError) {
-      state.submitted = false
-    }
-    if (attempt < options.retries) {
-      options.onNotice?.(`Transient failure; retrying (${attempt + 1}/${options.retries}).`)
-      return promptAttempt(context, attempt + 1)
-    }
-    return exhaustedTurn(context, error)
+    return handlePromptError(context, error, attempt)
   }
 }
 

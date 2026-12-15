@@ -26,6 +26,8 @@ const fixture = () => pluginSessionsFixture(cleanups)
 const SETTLE_MS = 20
 const UNLIMITED_ROLE_STEPS = 150
 const SHELL_TIMEOUT_MS = 5000
+const IDLE_ACTIVITY_PATTERN = /^\d+:idle$/u
+const BUSY_ACTIVITY_PATTERN = /^\d+:busy$/u
 
 /** Tool outputs in a request that the context bound must trim. */
 function oversizedRequest(): Array<{ content: unknown[] }> {
@@ -176,4 +178,40 @@ test("a role's background shell request runs in the foreground so interrupting t
     { command: "true", workdir: undefined, background: false, timeout: SHELL_TIMEOUT_MS },
     { command: "true", workdir: undefined, background: true },
   ])
+})
+
+test("api.activity reflects busy tool execution, advances after tool and step hooks, and returns undefined for unbound sessions", async () => {
+  const h = await fixture()
+  const id = await h.spawn()
+  expect(await h.isolated.api.activity?.({ [SESSION_ID_FIELD]: "unrelated" })).toBeUndefined()
+  const initial = await h.isolated.api.activity?.({ [SESSION_ID_FIELD]: id })
+  expect(initial).toMatch(IDLE_ACTIVITY_PATTERN)
+  let during: string | number | undefined
+  const hook = await h.hooks.context.shell.hook("create.before", async () => {
+    during = await h.isolated.api.activity?.({ [SESSION_ID_FIELD]: id })
+  })
+  try {
+    await Bun.sleep(2)
+    await h.hooks.shell(id, "true")
+  } finally {
+    await hook.dispose()
+  }
+  expect(during).toMatch(BUSY_ACTIVITY_PATTERN)
+  const afterTool = await h.isolated.api.activity?.({ [SESSION_ID_FIELD]: id })
+  expect(afterTool).toMatch(IDLE_ACTIVITY_PATTERN)
+  expect(afterTool).not.toBe(initial)
+
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  await adapter.api.environment?.({
+    [SESSION_ID_FIELD]: "stepped-role",
+    variables: {},
+    checkout: await committedCheckout(),
+  })
+  const beforeStep = await adapter.api.activity?.({ [SESSION_ID_FIELD]: "stepped-role" })
+  await Bun.sleep(2)
+  await Promise.all(step("stepped-role"))
+  const afterStep = await adapter.api.activity?.({ [SESSION_ID_FIELD]: "stepped-role" })
+  expect(afterStep).toMatch(IDLE_ACTIVITY_PATTERN)
+  expect(afterStep).not.toBe(beforeStep)
 })

@@ -127,6 +127,7 @@ async function prepareRoleAgent(
       compactions: new Set(),
       stopAsked: false,
       foreignTurns: 0,
+      lastActivityAt: Date.now(),
     },
     rulesDigest,
   }

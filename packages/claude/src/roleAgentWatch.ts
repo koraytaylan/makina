@@ -5,6 +5,8 @@
  * nothing.
  */
 
+import { readdir, readFile, stat } from "node:fs/promises"
+import { join } from "node:path"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import {
   type AgentState,
@@ -14,7 +16,10 @@ import {
   stopWatching,
 } from "./roleAgentState.ts"
 import { loseTurn } from "./roleAgentTurns.ts"
+import { stateFiles } from "./roleProcessStateFiles.ts"
+import { shellJobsDirectory } from "./roleShellJobs.ts"
 import { ENDED_AGENT_STATUSES, type RoleAnswer } from "./roleWireAnswers.ts"
+import type { RoleSession } from "./sessionState.ts"
 
 /** The agent statuses that say a turn is over, though a subagent ends `completed` and only a teammate idles. */
 const TURN_OVER_STATUSES: ReadonlySet<string> = new Set([...ENDED_AGENT_STATUSES, "idle"])
@@ -80,4 +85,46 @@ function watchTurns(state: AgentState): void {
   state.watch.unref()
 }
 
-export { watchTurns }
+/**
+ * Host-observed activity token for a role agent's open turn: combines the agent's last turn transition,
+ * the `rules.json` mtime touched by PreToolUse hooks, and any running background shell job.
+ */
+async function agentActivity(role: RoleSession): Promise<string | undefined> {
+  const { agent, environment } = role
+  if (agent === undefined) {
+    return undefined
+  }
+  const rulesMtime = await stat(stateFiles(agent.stateDir).rules).then(
+    (info) => Math.trunc(info.mtimeMs),
+    () => 0,
+  )
+  const busy = await hasRunningShellJob(environment)
+  let state = "idle"
+  if (busy) {
+    state = "busy"
+  }
+  return `${Math.max(agent.lastActivityAt, rulesMtime)}:${state}`
+}
+
+async function hasRunningShellJob(
+  environment: Readonly<Record<string, string>> | undefined,
+): Promise<boolean> {
+  if (environment === undefined) {
+    return false
+  }
+  const jobs = shellJobsDirectory(environment)
+  if (jobs === undefined) {
+    return false
+  }
+  try {
+    const entries = await readdir(jobs)
+    const states = await Promise.all(
+      entries.map((entry) => readFile(join(jobs, entry, "state"), "utf8").catch(() => "")),
+    )
+    return states.some((state) => state.trim() === "running")
+  } catch {
+    return false
+  }
+}
+
+export { agentActivity, watchTurns }

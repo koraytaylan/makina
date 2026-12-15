@@ -10,6 +10,7 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { SessionLostError } from "./sessionLostError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
 import { SessionQuotaError } from "./sessionQuotaError.ts"
+import { SessionStallError } from "./sessionStallError.ts"
 import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
@@ -82,6 +83,7 @@ function isRecoverableRoleSession(error: unknown): boolean {
   return (
     error instanceof SessionLostError ||
     error instanceof SessionNoReplyError ||
+    error instanceof SessionStallError ||
     error instanceof SessionTransportError ||
     error instanceof SessionQuotaError
   )
@@ -93,6 +95,9 @@ function isRecoverableRoleSession(error: unknown): boolean {
  * host no longer has.
  */
 function roleSessionLossLabel(error: unknown): string {
+  if (error instanceof SessionStallError) {
+    return "stalled with no activity"
+  }
   if (error instanceof SessionTransportError) {
     return "lost its provider connection"
   }

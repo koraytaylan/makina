@@ -7,6 +7,7 @@
  * get the role's credential stamped on them here, since those calls share the main session's server.
  */
 
+import { utimes } from "node:fs/promises"
 import { dirname } from "node:path"
 import process from "node:process"
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
@@ -16,6 +17,7 @@ import { readBoundedStateBytes } from "@makina/core/fsBoundedRead.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { type HostEnvironment, hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { parseJsonText } from "@makina/core/jsonSpans.ts"
+import { noop } from "@makina/core/noop.ts"
 import { inPathTree } from "@makina/core/planPaths.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import { sandboxMechanism } from "@makina/core/roleConfinement.ts"
@@ -157,6 +159,8 @@ async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<Hoo
   if (input.toolName === "ToolSearch") {
     return ALLOW
   }
+  const now = new Date()
+  await utimes(sealed.path, now, now).catch(noop)
   const action = actionOfTool(input.toolName)
   if (action === undefined) {
     return refuse(`${input.toolName} is not a tool of this role`)

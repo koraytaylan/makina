@@ -84,6 +84,7 @@ interface AgentRole {
   stopAsked: boolean
   /** Turns the agent ran that no admission opened: a person typing into its view. */
   foreignTurns: number
+  lastActivityAt: number
 }
 
 /** A turn admitted to its agent, not settled. */
@@ -117,14 +118,10 @@ function endTurn(turn: AgentTurn, end: AgentTurnEnd): void {
   turn.end = end
   turn.settled.resolve()
 }
-
-/** Settles a turn the agent will never report. */
 function loseTurn(turn: AgentTurn, reason: string): void {
   turn.lost = new SessionLostError(reason)
   turn.settled.resolve()
 }
-
-/** A failed end of a turn. */
 function failedEnd(error: unknown): AgentTurnEnd {
   return {
     outcome: "failed",
@@ -230,6 +227,7 @@ async function settleHeardTurn(
   heard: RoleTurn,
   pin: ClaudePin,
 ): Promise<void> {
+  agent.lastActivityAt = Date.now()
   if (heard.transcript !== null) {
     // A role's state directory is named by its session.
     await journalTranscript(basename(agent.stateDir), heard.transcript)

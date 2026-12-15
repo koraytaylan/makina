@@ -129,6 +129,7 @@ export async function sendTurn(
     throw signal.reason
   }
   // Reserved before the write, so a concurrent send is refused while this one is written.
+  session.lastActivityAt = Date.now()
   const turn = newTurn(admissionId, session.events.length)
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn

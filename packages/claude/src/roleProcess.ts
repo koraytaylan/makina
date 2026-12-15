@@ -61,6 +61,7 @@ function newRoleProcess(
     finished: false,
     drainTimer: undefined,
     stderrTail: "",
+    lastActivityAt: Date.now(),
   }
   const handle: RoleProcess = {
     // The session id is known only once start receives the spec; it reads "" before that.
@@ -76,6 +77,7 @@ function newRoleProcess(
     close: (graceMs) => closeSession(session, graceMs),
     exited,
     exiting: () => session.exitRecord !== undefined,
+    lastActivityAt: () => session.lastActivityAt,
   }
   session.handle = handle
   return handle

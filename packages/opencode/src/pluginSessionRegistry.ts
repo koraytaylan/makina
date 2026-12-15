@@ -27,6 +27,10 @@ interface RoleEnvironment {
   stepLimit?: number
   /** Model steps of the current turn. */
   steps?: number
+  /** Timestamp of the most recent model step or tool event observed for this role. */
+  lastActivityAt?: number
+  /** Count of native tool executions currently running for this role. */
+  activeTools?: number
 }
 
 /**
