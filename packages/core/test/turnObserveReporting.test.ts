@@ -218,3 +218,44 @@ test("waitForTurn treats advancing host activity as live progress even when tran
   expect(reply).toBe("done")
   expect(contextCalls).toBe(2)
 })
+
+test("waitForTurn stalls in one stallTimeoutMs after an early host-activity bump and preserves SessionStallError when interrupt fails", async () => {
+  let activityToken = 1
+  let waits = 0
+  let contextCalls = 0
+  const api = {
+    activity: () => activityToken,
+    context: () => {
+      contextCalls += 1
+      if (contextCalls === 1) {
+        return Promise.resolve([])
+      }
+      return Promise.resolve([
+        { id: "prompt-1", type: "user", text: "hi" },
+        { id: "tool-1", type: "assistant", text: "ran tool" },
+      ])
+    },
+    prompt: () => Promise.resolve({ id: "prompt-1" }),
+    interrupt: () => Promise.reject(new Error("interrupt failed")),
+    wait: (_input: unknown, options?: { signal?: AbortSignal }) => {
+      waits += 1
+      if (waits === 1) {
+        activityToken = 2
+      }
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        })
+      })
+    },
+  }
+  await expect(
+    promptAndExtract(api as unknown as TurnContext["api"], "sess-1", "hi", {
+      retries: 0,
+      backoffMs: 10,
+      requestTimeoutMs: STALL_SLICE_MS,
+      stallTimeoutMs: STALL_MS,
+    }),
+  ).rejects.toThrow(SessionStallError)
+  expect(waits).toBeLessThanOrEqual(EXPECTED_STALL_CONTEXT_CALLS + 1)
+})

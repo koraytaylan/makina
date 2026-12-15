@@ -24,6 +24,7 @@ import { errorCode, errorMessage } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { hostPlatform } from "./hostPlatform.ts"
 import { isPlainLsofPath, workingDirectories } from "./lsofDirectories.ts"
+import { mapBounded } from "./sequential.ts"
 
 const PROC_ROOT = "/proc"
 /** The suffix `/proc/<pid>/cwd` carries once the directory was removed. */
@@ -206,6 +207,9 @@ async function macProcessesMatching(
  * Live pids, other than `self`, that `match` places in the unit, and the processes of this user it could not read,
  * which neither stop the scan of the others nor count as outside the unit.
  */
+/** Maximum concurrent `/proc/<pid>` reads during a process sweep so FD usage stays bounded. */
+const PROC_SCAN_CONCURRENCY = 32
+
 async function processesMatching(
   match: ProcessMatch,
   root: string | undefined,
@@ -218,7 +222,13 @@ async function processesMatching(
     .filter((entry) => ALL_DIGITS.test(entry))
     .map(Number)
     .filter((pid) => pid !== self)
-  const reads = await Promise.allSettled(pids.map((pid) => matches(pid, match, root)))
+  const reads = await mapBounded(pids, PROC_SCAN_CONCURRENCY, async (pid) => {
+    try {
+      return { status: "fulfilled" as const, value: await matches(pid, match, root) }
+    } catch (reason) {
+      return { status: "rejected" as const, reason }
+    }
+  })
   return {
     found: pids.filter((_, index) => {
       const read = reads[index]

@@ -36,14 +36,43 @@ async function readHostActivity(api: SessionApi, sessionId: string): Promise<str
   }
 }
 
+interface WaitTurnState {
+  lastActivityAt: number
+  lastActivityKey: string | undefined
+  lastHostActivity: string | undefined
+  needsKeySync?: boolean
+}
+
+async function syncTranscriptKey(
+  api: SessionApi,
+  sessionId: string,
+  state: WaitTurnState,
+  options: {
+    readonly timeoutMs: number
+    readonly cancellation?: AbortSignal
+    readonly excludedIds?: ReadonlySet<string | undefined>
+  },
+): Promise<void> {
+  state.needsKeySync = false
+  try {
+    const messages = await boundedHostRequest(
+      (signal) => api.context({ [SESSION_ID_FIELD]: sessionId }, { signal }),
+      options.timeoutMs,
+      HOST_REQUEST_TIMEOUT_MESSAGE,
+      options.cancellation,
+    )
+    state.lastActivityKey = transcriptActivityKey(messages, options.excludedIds)
+  } catch (error) {
+    if (error instanceof SessionInterruptedError) {
+      throw error
+    }
+  }
+}
+
 async function probeTurnActivity(
   api: SessionApi,
   sessionId: string,
-  state: {
-    lastActivityAt: number
-    lastActivityKey: string | undefined
-    lastHostActivity: string | undefined
-  },
+  state: WaitTurnState,
   options: {
     readonly timeoutMs: number
     readonly cancellation?: AbortSignal
@@ -55,6 +84,7 @@ async function probeTurnActivity(
   if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
     state.lastHostActivity = hostActivity
     state.lastActivityAt = Date.now()
+    state.needsKeySync = true
     return
   }
   let messages: readonly TranscriptMessage[]
@@ -82,16 +112,13 @@ async function probeTurnActivity(
   }
   state.lastActivityKey = activityKey
   state.lastActivityAt = Date.now()
+  state.needsKeySync = false
 }
 
 async function waitTurnSlice(
   api: SessionApi,
   sessionId: string,
-  state: {
-    lastActivityAt: number
-    lastActivityKey: string | undefined
-    lastHostActivity: string | undefined
-  },
+  state: WaitTurnState,
   options: {
     readonly timeoutMs: number
     readonly cancellation?: AbortSignal
@@ -110,8 +137,17 @@ async function waitTurnSlice(
     if (!(error instanceof TransientError && error.message === HOST_REQUEST_TIMEOUT_MESSAGE)) {
       throw error
     }
+    const hostActivity = await readHostActivity(api, sessionId)
+    if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
+      state.lastHostActivity = hostActivity
+      state.lastActivityAt = Date.now()
+      state.needsKeySync = true
+      return waitTurnSlice(api, sessionId, state, options)
+    }
     if (Date.now() - state.lastActivityAt >= options.stallTimeoutMs) {
       await probeTurnActivity(api, sessionId, state, options)
+    } else if (state.needsKeySync) {
+      await syncTranscriptKey(api, sessionId, state, options)
     }
     return waitTurnSlice(api, sessionId, state, options)
   }

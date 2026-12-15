@@ -74,3 +74,18 @@ test("a cargo the build starts is the real one", async () => {
   const { home, inherited, run } = await roamingRole()
   expect((await run(home, "test")).searched).toBe(inherited)
 })
+
+test("a tool prepending an entry ahead of the cargo shim does not recurse", async () => {
+  const { home, visited, inherited } = await roamingRole()
+  const path = await cargoShimPath(home, inherited)
+  const prepended = `${await scratch()}:${path}`
+  const { output, code } = await sh(
+    visited,
+    `PATH='${prepended}' CARGO_TARGET_DIR=role-target cargo test`,
+  )
+  expect(code).toBe(0)
+  const [target, , seen, searched] = output.trim().split("|")
+  expect(target).toStartWith(`${buildDirectory(home)}/checkouts/`)
+  expect(seen).toBe("test")
+  expect(searched).toBe(`${prepended.split(":")[0]}:${inherited}`)
+})

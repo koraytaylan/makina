@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { GIT_CONFIG_COUNT_KEY } from "../src/externalKeys.ts"
-import { unlessMissing } from "../src/fsPath.ts"
+import { pathPresent, unlessMissing } from "../src/fsPath.ts"
 import { git, gitOk } from "../src/git.ts"
 import { HOOK_LISTINGS } from "../src/gitConfiguredHooks.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -14,6 +14,7 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories, sh } from "./execution.ts"
 import { programStub } from "./programStub.ts"
+import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-git-configured-hooks-")
 
@@ -278,6 +279,40 @@ exec '${real}' "$@"`,
         `timed out after ${SHORT_CALLER_TIMEOUT_MS}ms`,
       )
       expect(longCall).toEqual({ ok: true, value: head })
+    },
+  )
+})
+
+const PROBE_START_POLL = { attempts: 500, intervalMs: 5 }
+
+test("an aborted sole hook probe kills the probe and does not poison the next call", async () => {
+  const { root } = await repository()
+  const real = (await sh(root, "command -v git")).output.trim()
+  const startedFile = join(await scratch(), "probe-started")
+  const stub = await programStub(
+    "git",
+    `for arg in "$@"; do
+  if [ "$arg" = "--get-regexp" ] && [ ! -e '${startedFile}' ]; then
+    : > '${startedFile}'
+    exec sleep 5
+  fi
+done
+exec '${real}' "$@"`,
+  )
+  forgetHookListings()
+  const head = (await sh(root, "git rev-parse HEAD")).output.trim()
+  await withEnv(
+    { [PATH_KEY]: `${stub}${delimiter}${hostEnvironment()[PATH_KEY] ?? ""}` },
+    async () => {
+      const controller = new AbortController()
+      const first = gitOk(root, ["rev-parse", "HEAD"], { signal: controller.signal })
+      expect(await pollUntil(() => pathPresent(startedFile), PROBE_START_POLL)).toBe(true)
+      controller.abort(new Error("caller aborted"))
+      await expect(first).rejects.toThrow("caller aborted")
+      const answer = await gitOk(root, ["rev-parse", "HEAD"], {
+        timeoutMs: LONG_CALLER_TIMEOUT_MS,
+      })
+      expect(answer.trim()).toBe(head)
     },
   )
 })

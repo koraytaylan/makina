@@ -94,8 +94,18 @@ function hookListings(): Map<string, HookListing> {
   return reloadSafeRegistry(HOOK_LISTINGS, () => new Map<string, HookListing>())
 }
 
-function inFlightHookListings<T>(): Map<string, Promise<T>> {
-  return reloadSafeRegistry(HOOK_LISTINGS_IN_FLIGHT, () => new Map<string, Promise<T>>())
+/** Active shared configured-hook probe keyed by `cwd` with waiter ref-counting and cancellation. */
+interface InFlightHookListing<T> {
+  readonly promise: Promise<T>
+  readonly controller: AbortController
+  waiters: number
+}
+
+function inFlightHookListings<T>(): Map<string, InFlightHookListing<T>> {
+  return reloadSafeRegistry(
+    HOOK_LISTINGS_IN_FLIGHT,
+    () => new Map<string, InFlightHookListing<T>>(),
+  )
 }
 
 /**
@@ -123,6 +133,7 @@ function rememberHookNames(cwd: string, names: readonly string[], now: number): 
   }
 }
 
+export type { InFlightHookListing }
 export {
   HOOK_LISTING,
   HOOK_LISTING_TTL_MS,

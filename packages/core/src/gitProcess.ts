@@ -10,6 +10,7 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import {
   HOOK_LISTING,
   hookNames,
+  type InFlightHookListing,
   inFlightHookListings,
   NO_MATCH_EXIT,
   recalledHookNames,
@@ -20,6 +21,7 @@ import { refuseRedirectedGitDirectory } from "./gitDirectoryGuard.ts"
 import { hostArguments } from "./gitHostArguments.ts"
 import { exitStatus, feedInput, groupReaper, killAfter } from "./gitProcessSettle.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { noop } from "./noop.ts"
 
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 
@@ -206,6 +208,7 @@ async function runGit(launch: GitLaunch): Promise<number> {
   launch.options.signal?.throwIfAborted()
   await refuseRedirectedGitDirectory(launch.cwd)
   launch.options.signal?.throwIfAborted()
+  const startedAt = Date.now()
   const hooks = await configuredHooks(launch)
   launch.options.signal?.throwIfAborted()
   if ("failure" in hooks) {
@@ -213,11 +216,24 @@ async function runGit(launch: GitLaunch): Promise<number> {
     writeSync(launch.stderr, `${HOOKS_NOT_LISTED}${stderr.trim()}`)
     return code
   }
-  return await spawnGit(launch, hooks.names)
+  let remainingLaunch = launch
+  if (launch.options.timeoutMs !== undefined) {
+    const remainingMs = launch.options.timeoutMs - (Date.now() - startedAt)
+    if (remainingMs <= 0) {
+      throw new Error(
+        `${launch.command} timed out after ${launch.options.timeoutMs}ms in ${launch.cwd}`,
+      )
+    }
+    remainingLaunch = { ...launch, options: { ...launch.options, timeoutMs: remainingMs } }
+  }
+  return await spawnGit(remainingLaunch, hooks.names)
 }
 
 /** What a call that was not run says before the listing's own stderr. */
 const HOOKS_NOT_LISTED = "its configured hooks could not be listed, so it was not run: "
+
+/** Upper bound on a shared configured-hook probe so a wedged git config never leaks processes/FDs. */
+const HOOK_LISTING_TIMEOUT_MS = 30_000
 
 /**
  * The names of the hooks that the configuration Git reads where `launch` runs defines, which the process
@@ -231,7 +247,11 @@ type HookListingResult = { names: readonly string[] } | { failure: RunResult }
 /** Command label used for the deduplicated configured-hook probe shared across callers in one `cwd`. */
 const HOOK_LISTING_COMMAND = "git config --get-regexp ^hooks\\."
 
-async function listConfiguredHooks(cwd: string): Promise<HookListingResult> {
+async function listConfiguredHooks(
+  cwd: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<HookListingResult> {
   const files: FileHandle[] = []
   try {
     const stdout = await outputFile()
@@ -242,7 +262,7 @@ async function listConfiguredHooks(cwd: string): Promise<HookListingResult> {
       cwd,
       args: [...HOOK_LISTING],
       command: HOOK_LISTING_COMMAND,
-      options: {},
+      options: { signal, timeoutMs },
     }
     const code = await spawnGit({ ...listing, stdout: stdout.fd, stderr: stderr.fd }, [])
     const [out, err] = await Promise.all(
@@ -314,28 +334,48 @@ function asLaunchFailure(error: unknown, launch: GitLaunch): never {
   throw error
 }
 
-function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
+async function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
   const { cwd } = launch
   const recalled = recalledHookNames(cwd, Date.now())
   if (recalled !== undefined) {
-    return Promise.resolve({ names: recalled })
+    return { names: recalled }
   }
   const pendingMap = inFlightHookListings<HookListingResult>()
-  const existing = pendingMap.get(cwd)
-  if (existing !== undefined) {
-    return awaitHookListingWithTimeout(existing, launch).catch((error: unknown) =>
+  let entry = pendingMap.get(cwd)
+  if (entry === undefined) {
+    const controller = new AbortController()
+    const probeTimeoutMs = Math.max(HOOK_LISTING_TIMEOUT_MS, launch.options.timeoutMs ?? 0)
+    const created: InFlightHookListing<HookListingResult> = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve({ names: [] }),
+    }
+    const promise = listConfiguredHooks(cwd, controller.signal, probeTimeoutMs).finally(() => {
+      if (pendingMap.get(cwd) === created) {
+        pendingMap.delete(cwd)
+      }
+    })
+    promise.catch(noop)
+    Object.assign(created, { promise })
+    pendingMap.set(cwd, created)
+    entry = created
+  }
+  entry.waiters += 1
+  try {
+    return await awaitHookListingWithTimeout(entry.promise, launch).catch((error: unknown) =>
       asLaunchFailure(error, launch),
     )
-  }
-  const pending = listConfiguredHooks(cwd).finally(() => {
-    if (pendingMap.get(cwd) === pending) {
-      pendingMap.delete(cwd)
+  } finally {
+    entry.waiters -= 1
+    if (entry.waiters <= 0) {
+      if (pendingMap.get(cwd) === entry) {
+        pendingMap.delete(cwd)
+      }
+      entry.controller.abort(
+        new Error(`${HOOK_LISTING_COMMAND} abandoned by all callers in ${cwd}`),
+      )
     }
-  })
-  pendingMap.set(cwd, pending)
-  return awaitHookListingWithTimeout(pending, launch).catch((error: unknown) =>
-    asLaunchFailure(error, launch),
-  )
+  }
 }
 
 function watchGitAbort(

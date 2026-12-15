@@ -106,7 +106,11 @@ async function handlePromptError(
   throwIfSessionLost(error)
   if (error instanceof SessionStallError) {
     options.onNotice?.("Stopping the stalled role's turn.")
-    await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    try {
+      await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    } catch {
+      // Preserve SessionStallError so the caller recovers the stalled session rather than failing on interrupt.
+    }
     throw error
   }
   if (error instanceof SessionTurnError) {
@@ -120,7 +124,11 @@ async function handlePromptError(
   }
   if (error instanceof SessionInterruptedError) {
     options.onNotice?.("Stopping the role's turn.")
-    await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    try {
+      await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
+    } catch {
+      // Preserve SessionInterruptedError so stop/abort classification is never replaced by a transient interrupt failure.
+    }
     throw error
   }
   // A turn never delivered is admitted again on its retry, as a failed admission is.

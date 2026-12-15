@@ -26,7 +26,24 @@ const SHIM_FILE_MODE = 0o700
 function cargoShim(checkout: string, directory: string): string {
   return `#!/bin/sh
 shim=${shellQuote(join(directory, SHIM_DIRECTORY))}
-PATH=\${PATH#"$shim:"}
+rest=$PATH
+trimmed=
+first=1
+while [ -n "$rest" ]; do
+  case $rest in
+    *:*) entry=\${rest%%:*}; rest=\${rest#*:} ;;
+    *) entry=$rest; rest= ;;
+  esac
+  if [ "$entry" != "$shim" ]; then
+    if [ "$first" -eq 1 ]; then
+      trimmed=$entry
+      first=0
+    else
+      trimmed=$trimmed:$entry
+    fi
+  fi
+done
+PATH=$trimmed
 export PATH
 from=.
 previous=
