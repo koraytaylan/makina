@@ -232,7 +232,7 @@ async function cleanupUnusedSnapshot(
   }
   let named = previous
   try {
-    const currentSettings = await claudeSettingsFor(paths, snapshot, true)
+    const currentSettings = await claudeSettingsFor(paths, snapshot, false)
     named = [...previous, ...(currentSettings?.previous ?? [])]
   } catch {
     // Leave `named = previous` when settings cannot be read during failure cleanup.
@@ -281,13 +281,13 @@ async function installSnapshot(
     throw error
   }
   let rollbackOpenCode: OpenCodeState | undefined
-  if (opencode && settings !== undefined) {
+  if (opencode) {
     rollbackOpenCode = await readOpenCodeState(paths)
   }
-  if (opencode) {
-    await pointEntriesAtSnapshot(paths, snapshot)
-  }
   try {
+    if (opencode) {
+      await pointEntriesAtSnapshot(paths, snapshot)
+    }
     await settings?.write()
   } catch (error) {
     if (rollbackOpenCode !== undefined) {

@@ -5,7 +5,7 @@ import { basename, join } from "node:path"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pointerPath } from "../src/pluginEntries.ts"
-import { bunInstall, releaseSource } from "../src/releaseSource.ts"
+import { bunInstall, INSTALLED_MODULES_MARKER, releaseSource } from "../src/releaseSource.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot } from "../src/snapshotInstall.ts"
 import { COMPLETE_MARKER } from "../src/snapshotStore.ts"
@@ -109,6 +109,8 @@ test("Bun's install runs no script of the workspace manifest, whose install scri
 test("releaseSource with default installer copies pre-installed node_modules without re-running bun install", async () => {
   const paths = await unpackedRelease(fixture)
   await mkdir(join(paths.repository, NODE_MODULES, "dependency"), { recursive: true })
+  await mkdir(join(paths.repository, NODE_MODULES, "@makina", "core"), { recursive: true })
+  await writeFile(join(paths.repository, NODE_MODULES, INSTALLED_MODULES_MARKER), "ok\n")
   await writeFile(
     join(paths.repository, NODE_MODULES, "dependency", "index.js"),
     "export default 42\n",
@@ -119,4 +121,27 @@ test("releaseSource with default installer copies pre-installed node_modules wit
     source: releaseSource(paths.repository),
   })
   expect(await pathPresent(join(snapshot, NODE_MODULES, "dependency", "index.js"))).toBe(true)
+})
+
+test("releaseSource with default installer falls back to bunInstall when pre-installed node_modules lacks marker or workspace link", async () => {
+  const missingMarker = await unpackedRelease(fixture)
+  await mkdir(join(missingMarker.repository, NODE_MODULES, "@makina", "core"), { recursive: true })
+  await writeFile(join(missingMarker.repository, "bun.lock"), "{invalid lockfile")
+  await expect(
+    installSnapshot(missingMarker, {
+      host: "opencode",
+      source: releaseSource(missingMarker.repository),
+    }),
+  ).rejects.toThrow("refused: Bun could not install makina's dependencies")
+
+  const missingLink = await unpackedRelease(fixture)
+  await mkdir(join(missingLink.repository, NODE_MODULES), { recursive: true })
+  await writeFile(join(missingLink.repository, NODE_MODULES, INSTALLED_MODULES_MARKER), "ok\n")
+  await writeFile(join(missingLink.repository, "bun.lock"), "{invalid lockfile")
+  await expect(
+    installSnapshot(missingLink, {
+      host: "opencode",
+      source: releaseSource(missingLink.repository),
+    }),
+  ).rejects.toThrow("refused: Bun could not install makina's dependencies")
 })

@@ -79,6 +79,7 @@ install_dependencies() {
   mv "$1/package.json" "$1/release-package.json" &&
     cp "$1/makina-workspace.json" "$1/package.json" &&
     (cd "$1" && bun install --frozen-lockfile --production --ignore-scripts) &&
+    printf 'ok\n' > "$1/node_modules/.makina-installed" &&
     mv "$1/release-package.json" "$1/package.json" ||
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
 }

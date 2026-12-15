@@ -40,12 +40,19 @@ describe.skipIf(NODE === null)("with Node installed", () => {
     })
     const old = join(await fixture(), "bin")
     await mkdir(old)
-    await writeFile(join(old, "bun"), "#!/bin/sh\necho 1.0.0\n")
+    await writeFile(
+      join(old, "bun"),
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\necho "launched:$*"\n',
+    )
     await chmod(join(old, "bun"), EXECUTABLE_MODE)
-    expect(await launch(old, "version")).toEqual({
+    expect(await launch(old, "install")).toEqual({
       code: FAILURE_EXIT_CODE,
       output: `\nmakina runs on Bun ${minimumBun} or later, and the bun on PATH is 1.0.0; upgrade it (bun upgrade, or see https://bun.sh), then run makina again.\n`,
     })
+    const doc = await launch(old, "doctor")
+    expect(doc.code).toBe(0)
+    expect(doc.output).toContain("launched:")
+    expect(doc.output).toContain("doctor")
   })
 
   test("a command line a signal ended ends the launcher by the same signal, never with status 0", async () => {

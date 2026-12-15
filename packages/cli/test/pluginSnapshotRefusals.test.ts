@@ -1,6 +1,6 @@
 /** The Claude Code settings files a deploy refuses before it changes anything, and what it leaves untouched then. */
 import { describe, expect, test } from "bun:test"
-import { chmod, link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
@@ -178,6 +178,26 @@ describe.skipIf(RUNS_AS_ROOT)("host all rollback", () => {
       expect(await pathPresent(first)).toBe(true)
     } finally {
       await chmod(directory, OWNER_ALL)
+    }
+  })
+
+  test("an OpenCode pointer write failure restores OpenCode's pointer and removes the new snapshot without creating Claude settings", async () => {
+    const paths = await checkout(fixture)
+    const first = await installSnapshot(paths, { host: "opencode" })
+    const prevPointer = await readFile(pointerPath(paths), "utf8")
+    const beforeSnapshots = await readdir(paths.snapshotHome)
+    const claudeDir = join(paths.claudeSettings, "..")
+    await commitRevision(paths.repository, SECOND_REVISION)
+    await writeFile(join(paths.entryDir, "tui.ts"), "// stale\n")
+    await chmod(paths.entryDir, UNDELETABLE_ENTRIES)
+    try {
+      await expect(installSnapshot(paths, { host: "opencode" })).rejects.toThrow()
+      expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
+      expect(await pathPresent(first)).toBe(true)
+      expect(await readdir(paths.snapshotHome)).toEqual(beforeSnapshots)
+      expect(await pathPresent(claudeDir)).toBe(false)
+    } finally {
+      await chmod(paths.entryDir, OWNER_ALL)
     }
   })
 })

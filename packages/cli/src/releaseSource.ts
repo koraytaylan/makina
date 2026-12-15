@@ -42,6 +42,10 @@ const RELEASE_SERVED = [
 const NOT_A_DIRECTORY = "ENOTDIR"
 /** Installed dependencies, never part of what a release serves. */
 const NODE_MODULES = "node_modules"
+/** Marker written once `install.sh` finishes installing `node_modules` for a release. */
+const INSTALLED_MODULES_MARKER = ".makina-installed"
+/** Workspace link expected inside a complete release `node_modules`. */
+const CORE_WORKSPACE_LINK = join("@makina", "core")
 /** How many hexadecimal digits of the digest a snapshot's name carries. */
 const DIGEST_NAME_LENGTH = 16
 /** Byte bound for the release manifest read to learn its version. */
@@ -161,11 +165,19 @@ async function bunInstall(snapshot: string): Promise<void> {
 }
 
 /** Whether `modules` is an existing directory already populated for the release. */
-function hasInstalledModules(modules: string): Promise<boolean> {
-  return lstat(modules).then(
+async function hasInstalledModules(modules: string): Promise<boolean> {
+  const isDirectory = await lstat(modules).then(
     (entry) => entry.isDirectory(),
     () => false,
   )
+  if (!isDirectory) {
+    return false
+  }
+  const [marked, linked] = await Promise.all([
+    pathPresent(join(modules, INSTALLED_MODULES_MARKER)),
+    pathPresent(join(modules, CORE_WORKSPACE_LINK)),
+  ])
+  return marked && linked
 }
 
 /**
@@ -205,4 +217,11 @@ function releaseSource(
 }
 
 export type { DependencyInstaller }
-export { bunInstall, isRelease, RELEASE_SERVED, RELEASE_WORKSPACE_MANIFEST, releaseSource }
+export {
+  bunInstall,
+  INSTALLED_MODULES_MARKER,
+  isRelease,
+  RELEASE_SERVED,
+  RELEASE_WORKSPACE_MANIFEST,
+  releaseSource,
+}
