@@ -96,7 +96,6 @@ async function settleAmendedConflict(
     checkpoint.planBranch,
     `chore: merge plan head into ${task.id}`,
   )
-  let initialStage: "architect" | "gate" = "architect"
   if (replay.conflicts.length > 0) {
     let resolved: "resolved" | "amended" | "failed"
     try {
@@ -109,7 +108,6 @@ async function settleAmendedConflict(
     }
     if (resolved === "resolved") {
       await commitResolvedConflict(worktree, context.deps, task, checkpoint.planBranch)
-      initialStage = "gate"
     }
   } else if (replay.code === 0) {
     await restorePlanRecord(worktree, context.deps.plan.relPath, checkpoint.planBranch)
@@ -123,7 +121,7 @@ async function settleAmendedConflict(
   }
   context.instructions = await collectInstructionFiles(worktree, context.task.touches)
   options.onReplayAccepted?.(
-    await verifyConflictReplay(context, options.advanceReplay, initialStage),
+    await verifyConflictReplay(context, options.advanceReplay, "architect"),
   )
 }
 

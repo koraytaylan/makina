@@ -226,8 +226,8 @@ test("an HTTP-date Retry-After and GitLab ratelimit-reset headers are parsed for
 })
 
 test("an idempotent POST query is retried on timeout", async () => {
-  const holdMs = 60
-  const timeoutMs = 15
+  const holdMs = 250
+  const timeoutMs = 80
   let count = 0
   await withService(
     async () => {

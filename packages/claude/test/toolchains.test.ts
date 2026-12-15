@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { appendFile, chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import { gitOk } from "@makina/core/git.ts"
 import { checkoutOnlyShellScope, checkoutOnlyVariables } from "@makina/core/roleCheckoutOnly.ts"
 import { type Confinement, roleConfinement } from "@makina/core/roleConfinement.ts"
@@ -220,13 +221,26 @@ test("a signing checkout whose Git configuration cannot be read is refused, not 
 })
 
 test("the toolchain data homes a checkout-only shell keeps are one table, named by variable and default", () => {
+  let goCache = ".cache/go-build"
+  let pipCache = ".cache/pip"
+  let pnpmHome = ".local/share/pnpm"
+  if (process.platform === "darwin") {
+    goCache = "Library/Caches/go-build"
+    pipCache = "Library/Caches/pip"
+    pnpmHome = "Library/pnpm"
+  }
   expect(TOOLCHAIN_HOMES).toEqual([
     ["CARGO_HOME", ".cargo"],
     ["RUSTUP_HOME", ".rustup"],
     ["GOPATH", "go"],
-    ["GOCACHE", ".cache/go-build"],
+    ["GOCACHE", goCache],
     ["BUN_INSTALL", ".bun"],
     ["NVM_DIR", ".nvm"],
     ["NPM_CONFIG_CACHE", ".npm"],
+    ["UV_CACHE_DIR", ".cache/uv"],
+    ["UV_PYTHON_INSTALL_DIR", ".local/share/uv"],
+    ["PIP_CACHE_DIR", pipCache],
+    ["PNPM_HOME", pnpmHome],
+    ["npm_config_store_dir", join(pnpmHome, "store")],
   ])
 })

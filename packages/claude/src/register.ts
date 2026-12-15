@@ -51,14 +51,13 @@ interface ModMainSessionHolder {
 function createMainSessionState(previous?: ModMainSessionState): ModMainSessionState {
   const controller = new AbortController()
   let interactive = false
-  let chatRole: SessionRoleKind = "unknown"
   let turnId: string | undefined
   if (previous !== undefined && !previous.controller.signal.aborted) {
-    ;({ interactive, chatRole, turnId } = previous)
+    ;({ interactive, turnId } = previous)
   }
   return {
     started: false,
-    chatRole,
+    chatRole: "unknown",
     commandsRegistered: false,
     attachChecking: false,
     autoAttachAttempted: false,
