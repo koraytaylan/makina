@@ -140,14 +140,14 @@ async function registerExclusiveControl(
   spec: ExclusiveModeSpec,
   checkout: string,
   parent: AbortSignal,
-  options: ModeOptions & { readonly reaping: boolean },
+  options: ModeOptions & { readonly reaping: boolean; readonly repository: string },
 ): Promise<BackgroundControl> {
-  const { kind, modeKey, token, busyText } = spec
+  const { kind, modeKey, token, busyText, repository } = specWithRepo(spec, options)
   const label = MODE_LABELS[modeKey]
   const refusalText = (lockError: string | undefined) =>
     unverifiedModeText(modeKey, lockError) ?? busyText
   try {
-    return await startControl(kind, checkout, parent, { ...options, label, token })
+    return await startControl(kind, checkout, parent, { ...options, label, token, repository })
   } catch (error) {
     if (error instanceof LockHeldError) {
       throw new Error(asRefusal(refusalText(error.message)), { cause: error })
@@ -158,12 +158,19 @@ async function registerExclusiveControl(
     if (!options.reaping) {
       throw new Error(asRefusal(refusalText(undefined)), { cause: error })
     }
-    const [listed] = await liveControls(kind, checkout)
+    const [listed] = await liveControls(kind, checkout, repository)
     if (listed !== undefined) {
       throw new Error(asRefusal(refusalText(listed.lockError)), { cause: error })
     }
     return registerExclusiveControl(spec, checkout, parent, { ...options, reaping: false })
   }
+}
+
+function specWithRepo(
+  spec: ExclusiveModeSpec,
+  options: { readonly repository: string },
+): ExclusiveModeSpec & { readonly repository: string } {
+  return { ...spec, repository: options.repository }
 }
 
 /** Register one exclusive mode lock, reaping any dead owner on EEXIST and refusing a live/unverified holder. */
@@ -186,7 +193,11 @@ async function startExclusiveControl(
         if (conflicting !== undefined) {
           throw new Error(asRefusal(conflicting))
         }
-        return registerExclusiveControl(spec, checkout, parent, { ...options, reaping: true })
+        return registerExclusiveControl(spec, checkout, parent, {
+          ...options,
+          reaping: true,
+          repository,
+        })
       },
     )
   } catch (error) {

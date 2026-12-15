@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { factoryDir, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock, underLockGuard } from "./checkpointLock.ts"
@@ -109,8 +109,8 @@ async function acquireStartLock(
     return { release: await takeLock() }
   }
   const factoryRoot = factoryDir(deps.root)
-  await mkdir(factoryRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  const guard = join(factoryRoot, "delivery.guard")
+  await mkdir(dirname(factoryRoot), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const guard = join(dirname(factoryRoot), "factory-delivery.guard")
   return underLockGuard(guard, "another delivery start is checking in-flight plans", async () => {
     const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
     if (inFlight !== undefined) {

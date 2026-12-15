@@ -6,7 +6,7 @@ import process from "node:process"
 import { LockHeldError, underLockGuard } from "../src/checkpointLock.ts"
 import { shellQuote } from "../src/execution.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { GUARD_SUFFIX, GUARD_TRANSITION_MS } from "../src/lockGuard.ts"
+import { GUARD_SUFFIX, GUARD_TRANSITION_MS, underGuard } from "../src/lockGuard.ts"
 import { mapSequentially } from "../src/sequential.ts"
 import { scratchDirectories, sh } from "./execution.ts"
 import { DEAD_PID } from "./factoryProgressFixtures.ts"
@@ -28,6 +28,9 @@ const MIXED_RUN_MS = 2000
 const MIXED_HOLDS = 1_000_000
 /** An age past the one an ownerless guard or a staged one is left alone for. */
 const PAST_TRANSITION_MS = GUARD_TRANSITION_MS * 2
+/** Short explicit timeout for waitLimitMs refusal checks. */
+const CUSTOM_WAIT_LIMIT_MS = 20
+const CUSTOM_WAIT_MAX_MS = 500
 /** An owner file whose name tells of no process. */
 const UNTOLD_OWNER = "planted-owner"
 
@@ -240,3 +243,24 @@ test(
   },
   GUARD_TEST_TIMEOUT_MS,
 )
+
+test("underGuard honors custom waitLimitMs without waiting for the default guard ceiling", async () => {
+  const guard = await guardPath()
+  await plantGuard(guard, process.pid)
+  const startedAt = Date.now()
+  const thrown = await rejectionOf(
+    underGuard(
+      guard,
+      {
+        isLive: (pid) => pid === process.pid,
+        waitLimitMs: CUSTOM_WAIT_LIMIT_MS,
+        refusal: (holder) => new LockHeldError(`held by ${holder}`, { guard }),
+      },
+      () => Promise.resolve("unexpected"),
+    ),
+    "waitLimitMs refusal",
+  )
+  expect(thrown).toBeInstanceOf(LockHeldError)
+  expect((thrown as Error).message).toContain(`held by process ${process.pid}`)
+  expect(Date.now() - startedAt).toBeLessThan(CUSTOM_WAIT_MAX_MS)
+})

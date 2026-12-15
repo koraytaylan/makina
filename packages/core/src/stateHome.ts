@@ -8,6 +8,7 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { XDG_DATA_HOME_KEY, XDG_STATE_HOME_KEY } from "./externalKeys.ts"
 import { pathPresent } from "./fsPath.ts"
+import { COMMON_DIRECTORY_FILE } from "./gitDirectoryNames.ts"
 import { gitCommonDir, tryRepositoryRoot } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -96,10 +97,21 @@ function statSignature(st: {
 async function identityCacheSignature(root: string): Promise<string | undefined> {
   try {
     const resolved = resolve(root)
+    const gitPath = join(resolved, MAIN_GIT_DIRECTORY)
     const [rootStat, gitStat] = await Promise.all([
       lstat(resolved, { bigint: true }),
-      lstat(join(resolved, MAIN_GIT_DIRECTORY), { bigint: true }),
+      lstat(gitPath, { bigint: true }),
     ])
+    if (gitStat.isDirectory()) {
+      const common = await lstat(join(gitPath, COMMON_DIRECTORY_FILE), { bigint: true }).catch(
+        () => undefined,
+      )
+      let commonSig = "none"
+      if (common !== undefined) {
+        commonSig = statSignature(common)
+      }
+      return `${statSignature(rootStat)}|dir:${gitStat.dev}:${gitStat.ino}:${commonSig}`
+    }
     return `${statSignature(rootStat)}|${statSignature(gitStat)}`
   } catch {
     return undefined

@@ -202,3 +202,19 @@ test("a rejected interrupt is named with its cause while the other sessions stil
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
 })
+
+test("writes a stop marker for a starting plan holding admission.lock", async () => {
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title: "Factory start", status: "running" }],
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
+  })
+  const slugDir = join(h.root, ".makina", "factory", "0001-a")
+  await mkdir(slugDir, { recursive: true })
+  await writeFile(join(slugDir, "admission.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
+  h.commands.get("makina.stop")?.run()
+  await within(h.completion, STOP_COMMAND)
+  expect(h.dialogs[0]?.message).toContain("Makina will request stops for: 0001-a")
+  expect(await stopRequestReason(h.root, "0001-a")).toBe(
+    `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
+  )
+})

@@ -29,6 +29,8 @@ const GUARD_SUFFIX = ".guard"
 const GUARD_WAIT_LIMIT_MS = 2000
 
 const GUARD_WAIT_MS = 2
+const GUARD_MAX_WAIT_MS = 50
+const GUARD_BACKOFF_FACTOR = 2
 
 const GUARD_MIN_ATTEMPTS = 2
 
@@ -56,6 +58,8 @@ interface GuardRules {
   isLive: (pid: number) => boolean
   /** The refusal of a guard that stayed held, given its holder in words. */
   refusal: (holder: string) => Error
+  /** Optional wall-clock limit before refusing a held guard; defaults to {@link GUARD_WAIT_LIMIT_MS}. */
+  readonly waitLimitMs?: number
 }
 
 /**
@@ -80,16 +84,19 @@ async function underGuard<T>(guard: string, rules: GuardRules, step: () => Promi
 function holdGuard(guard: string, rules: GuardRules): Promise<() => Promise<void>> {
   const owner = `${process.pid}.${crypto.randomUUID()}`
   const startedAt = Date.now()
+  const waitLimitMs = rules.waitLimitMs ?? GUARD_WAIT_LIMIT_MS
+  let waitMs = GUARD_WAIT_MS
   return repeatSequentially(async (attempt) => {
     const holder = await guardHolder(guard, rules)
     if (holder === undefined && (await placeGuard(guard, owner))) {
       return () => releaseGuard(guard, owner)
     }
-    if (attempt + 1 >= GUARD_MIN_ATTEMPTS && Date.now() - startedAt >= GUARD_WAIT_LIMIT_MS) {
+    if (attempt + 1 >= GUARD_MIN_ATTEMPTS && Date.now() - startedAt >= waitLimitMs) {
       const latestHolder = (await guardHolder(guard, rules)) ?? holder ?? UNTOLD_HOLDER
       throw rules.refusal(latestHolder)
     }
-    await delay(GUARD_WAIT_MS + Math.random() * GUARD_WAIT_MS)
+    await delay(waitMs + Math.random() * waitMs)
+    waitMs = Math.min(waitMs * GUARD_BACKOFF_FACTOR, GUARD_MAX_WAIT_MS)
     return REPEAT
   })
 }

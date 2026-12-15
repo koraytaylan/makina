@@ -17,6 +17,7 @@ interface NowRunInput {
   readonly slug: string
   readonly activity?: FactoryActivity
   readonly record?: StageRecord
+  readonly writerLive?: boolean
   readonly error?: string
 }
 

@@ -75,6 +75,8 @@ interface ControlOptions {
   token?: string
   /** Interval between stop-marker probes. */
   pollIntervalMs?: number
+  /** Pre-resolved repository identity when the caller already computed it. */
+  readonly repository?: string
   /** Receives each failed dispose step; dispose itself never rejects. */
   onCleanupFailure?: CleanupFailure
 }
@@ -114,7 +116,7 @@ async function startControl(
   options: ControlOptions,
 ): Promise<BackgroundControl> {
   const { pollIntervalMs = STOP_POLL_INTERVAL_MS, onCleanupFailure = noop } = options
-  const repository = await repositoryIdentity(checkout)
+  const repository = options.repository ?? (await repositoryIdentity(checkout))
   const token = options.token ?? crypto.randomUUID()
   await writeControlLock(kind, repository, { token, label: options.label })
   const controller = new AbortController()

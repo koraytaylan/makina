@@ -210,9 +210,28 @@ function ownRepairDraft(
   })
 }
 
+function writerIsLive(ctx: NowContext, slug: string): boolean {
+  const run = ctx.runs.get(slug)
+  if (run === undefined) {
+    return true
+  }
+  if (run.writerLive !== undefined) {
+    return run.writerLive
+  }
+  const writer = run.record?.writer
+  if (writer === undefined) {
+    return true
+  }
+  try {
+    return pidIsLive(writer.pid)
+  } catch {
+    return true
+  }
+}
+
 /** Whether the plan's task cards have a live integration card the view can show. */
 function hasLiveIntegration(ctx: NowContext, plan: DashboardPlan): boolean {
-  return liveCard(ctx, plan.slug, INTEGRATION_CARD) !== undefined
+  return liveCard(ctx, plan.slug, INTEGRATION_CARD) !== undefined && writerIsLive(ctx, plan.slug)
 }
 
 /** The states of a run that rests and a person may repair. */
@@ -224,15 +243,11 @@ const restingExecutions: ReadonlySet<DashboardPlan["execution"]> = new Set([
 
 /** Whether the plan's stage record holds a live repair card (a leftover backoff wait or dead writer is not a live repair). */
 function hasLiveRepair(ctx: NowContext, plan: DashboardPlan): boolean {
-  const record = ctx.runs.get(plan.slug)?.record
   const card = liveCard(ctx, plan.slug, REPAIR_CARD)
   if (card === undefined || card.stage === REPAIR_WAIT_STAGE) {
     return false
   }
-  if (record?.writer !== undefined && !pidIsLive(record.writer.pid)) {
-    return false
-  }
-  return true
+  return writerIsLive(ctx, plan.slug)
 }
 
 /** Whether a run a person stopped: its marker's reason names a route of a person. */

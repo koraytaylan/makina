@@ -2,7 +2,12 @@
 
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
-import { runIsStoppable, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import {
+  admissionIsLive,
+  runIsStoppable,
+  runLockIsLive,
+  selfRepairIsLive,
+} from "./checkpointLock.ts"
 import { requestStop } from "./checkpointStop.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
@@ -205,7 +210,10 @@ async function liveFactoryPlans(
   const probed = await Promise.all(
     slugs.map(async (slug): Promise<StopPlan | undefined> => {
       try {
-        const live = (await runLockIsLive(root, slug)) || (await selfRepairIsLive(root, slug))
+        const live =
+          (await runLockIsLive(root, slug)) ||
+          (await selfRepairIsLive(root, slug)) ||
+          (await admissionIsLive(root, slug))
         if (live) {
           return { slug }
         }

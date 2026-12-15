@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { saveCheckpoint } from "../src/checkpoint.ts"
+import { factoryStateSlugs, saveCheckpoint } from "../src/checkpoint.ts"
 import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { inFlightRefusal } from "../src/deliveryInFlight.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
@@ -120,4 +120,6 @@ test("concurrent startFactory calls under request delivery serialize so only one
       text.includes("with request delivery one plan is in flight at a time"),
     ).length,
   ).toBeLessThanOrEqual(1)
+  expect(await factoryStateSlugs(root)).not.toContain("delivery.guard")
+  expect(await factoryStateSlugs(root)).not.toContain("factory-delivery.guard")
 })

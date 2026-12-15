@@ -1,4 +1,4 @@
-import { runLockIsLive } from "@makina/core/checkpointLock.ts"
+import { runIsStoppable } from "@makina/core/checkpointLock.ts"
 import { requestStop } from "@makina/core/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import {
@@ -248,7 +248,7 @@ async function requestDashboardStop(options: DashboardRunRequest): Promise<void>
   } catch (cause) {
     // Like /makina-stop, only a re-probe proving the run is gone turns a failed
     // request into "already finished"; an indeterminate probe never hides it.
-    if (await runLockIsLive(props.root, plan.slug).catch(() => true)) {
+    if (await runIsStoppable(props.root, plan.slug)) {
       props.context.ui.toast.show({
         title: "Could not request stop",
         message: errorMessage(cause),

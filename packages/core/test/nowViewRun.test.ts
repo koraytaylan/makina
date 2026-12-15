@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
 import type { FactoryActivity } from "../src/progress.ts"
+import { DEAD_PID } from "./factoryProgressFixtures.ts"
 import {
   agent,
   cardsOf,
@@ -270,4 +271,23 @@ test("a run of a plan no item owns walks implement, gates and landed", () => {
   expect(block.rail.steps).toEqual(["implement", "gates", "in review", "landed"])
   expect(block.subject.label).toBeUndefined()
   expect(block.subject.aside).toBe("0001-a")
+})
+
+test("an integration card from a dead writer PID does not present as a live run", () => {
+  const deadRecord = {
+    writer: { pid: DEAD_PID, startedAt: NOW - ACTIVITY_AGE },
+    cards: { integration: stage("gates", { agents: [agent("g1", { kind: "gate" })] }) },
+    recent: [],
+  }
+  const deadPlan = plan("0001-a", {
+    execution: "stopped",
+    checkpoint: saved("0001-a", { phase: "integrating" }),
+    tasks: [task("t1", { status: "done" })],
+  })
+  const deadView = nowView(
+    inputs({ plans: [deadPlan], runs: [{ slug: "0001-a", record: deadRecord }] }),
+    NOW,
+  )
+  expect(only(deadView).headline).toBe("Stopped")
+  expect(cardsOf(only(deadView), "working")).toEqual([])
 })

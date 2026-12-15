@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "@makina/core/checkpoint.ts"
-import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { acquireAdmissionLock, acquireLock } from "@makina/core/checkpointLock.ts"
 import { stopRequestReason } from "@makina/core/checkpointStop.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY } from "@makina/core/externalKeys.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
@@ -121,6 +121,30 @@ test("a stop marker that cannot be written for a live run is reported as a failu
     await release()
   }
 })
+test("a stop marker that cannot be written while admission.lock is held is reported as a failure", async () => {
+  await fixture([packet("a", "Ash")])
+  await servePlans((plans) => plans.map((plan) => ({ ...plan, execution: "starting" })))
+  const harness = await renderDashboard()
+  await waitFrame("Execution: starting")
+  const services = recordingRunServices(harness)
+  Object.assign(harness.context.ui, { dialog: { confirm: () => Promise.resolve(true) } })
+  const release = await acquireAdmissionLock(root, SLUG)
+  await mkdir(join(stopRequestPath(root, SLUG), "occupied"), { recursive: true })
+  try {
+    harness.run("stop")
+    await settleUntil(() => services.toasts.length > 0)
+    expect(services.toasts).toEqual([
+      expect.objectContaining({
+        title: "Could not request stop",
+        variant: "error",
+        duration: READABLE_TOAST_DURATION_MS,
+      }),
+    ])
+  } finally {
+    await release()
+  }
+})
+
 test("a run without a selected model is refused rather than using a catalog default", async () => {
   await fixture([packet("a", "Ash")])
   const harness = await renderDashboard()

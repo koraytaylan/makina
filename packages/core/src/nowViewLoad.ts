@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { liveApprovals } from "./approvalControl.ts"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { pidIsLive } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { loadDashboardPlansIn } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
@@ -113,10 +114,19 @@ async function runInput(
       return await stageRecord(slug)
     }),
   ])
+  let writerLive: boolean | undefined
+  if (record?.writer !== undefined) {
+    try {
+      writerLive = pidIsLive(record.writer.pid)
+    } catch {
+      writerLive = true
+    }
+  }
   return {
     slug,
     ...(activity !== undefined && { activity }),
     ...(record !== undefined && { record }),
+    ...(writerLive !== undefined && { writerLive }),
     ...(causes.length > 0 && { error: causes.join("; ") }),
   }
 }
