@@ -10,9 +10,12 @@
  * and arguments `ps` could not read are no command line.
  */
 
+import { dlopen, FFIType, ptr } from "bun:ffi"
+import process from "node:process"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import { excerpt } from "@makina/core/excerpt.ts"
 import { LC_ALL_KEY, TZ_KEY } from "@makina/core/externalKeys.ts"
+import { hostPlatform } from "@makina/core/hostPlatform.ts"
 import { type ProgramRun, runProgram } from "@makina/core/runProgram.ts"
 
 const PS_PROGRAM = "/bin/ps"
@@ -36,6 +39,74 @@ const PS_NO_MATCH_CODE = 1
 const MILLISECONDS_PER_SECOND = 1000
 /** The largest pid macOS gives a process (`PID_MAX`); `ps` refuses a larger one rather than finding none. */
 const MACOS_PID_MAX = 99_999
+/** macOS `sys/proc_info.h`: `PROC_PIDTBSDINFO` flavor, `struct proc_bsdinfo` size, and `pbi_start_tvsec` byte offset. */
+const PROC_PIDTBSDINFO = 3
+const PROC_BSDINFO_SIZE = 136
+const PBI_START_TVSEC_OFFSET = 120
+const SYSTEM_LIBRARY = "libSystem.B.dylib"
+const PROC_PIDINFO_SYMBOL = "proc_pidinfo"
+const ZERO_U64 = 0n
+
+function openProcPidInfo() {
+  const library = dlopen(SYSTEM_LIBRARY, {
+    [PROC_PIDINFO_SYMBOL]: {
+      args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
+      returns: FFIType.i32,
+    },
+  })
+  return library.symbols[PROC_PIDINFO_SYMBOL]
+}
+
+type ProcPidInfoFn = ReturnType<typeof openProcPidInfo>
+
+let loadedProcPidInfo: ProcPidInfoFn | undefined | null = null
+
+function loadProcPidInfo(): ProcPidInfoFn | undefined {
+  if (loadedProcPidInfo !== null) {
+    return loadedProcPidInfo
+  }
+  try {
+    loadedProcPidInfo = openProcPidInfo()
+  } catch {
+    loadedProcPidInfo = undefined
+  }
+  return loadedProcPidInfo
+}
+
+function isProcessMissing(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH"
+  }
+}
+
+/**
+ * Reads a macOS process's start time (UTC epoch seconds) directly via `proc_pidinfo(PROC_PIDTBSDINFO)`
+ * without spawning `/bin/ps`. Returns `"missing"` when the process does not exist (`ESRCH`), or
+ * `"fallback"` when `/bin/ps` is needed (for example `EPERM` or non-macOS).
+ */
+function procPidInfoStartTime(
+  pid: number,
+):
+  | { readonly status: "ok"; readonly startTime: string }
+  | { readonly status: "missing" | "fallback" } {
+  const procPidInfo = loadProcPidInfo()
+  if (procPidInfo === undefined) {
+    return { status: "fallback" }
+  }
+  const buffer = new Uint8Array(PROC_BSDINFO_SIZE)
+  const written = procPidInfo(pid, PROC_PIDTBSDINFO, ZERO_U64, ptr(buffer), PROC_BSDINFO_SIZE)
+  if (written === PROC_BSDINFO_SIZE) {
+    const seconds = new DataView(buffer.buffer).getBigUint64(PBI_START_TVSEC_OFFSET, true)
+    return { status: "ok", startTime: String(seconds) }
+  }
+  if (isProcessMissing(pid)) {
+    return { status: "missing" }
+  }
+  return { status: "fallback" }
+}
 /**
  * One `ps` row: pid, group, state, the `lstart` time (`Wed Dec  2 21:21:48 2026`) and the command line, which
  * may hold any character, newlines included.
@@ -176,8 +247,20 @@ async function readPsRecord(pid: number): Promise<PsRecord | undefined> {
   return record
 }
 
-/** Only the start time of `pid` from `ps` without fetching arguments; undefined when no process has this pid. */
+/** Only the start time of `pid`, preferring `proc_pidinfo` on macOS with `/bin/ps` fallback. */
 async function readPsStartTime(pid: number): Promise<string | undefined> {
+  if (pid <= 0 || !Number.isSafeInteger(pid) || pid > MACOS_PID_MAX) {
+    return undefined
+  }
+  if (hostPlatform() === "macos") {
+    const fast = procPidInfoStartTime(pid)
+    if (fast.status === "ok") {
+      return fast.startTime
+    }
+    if (fast.status === "missing") {
+      return undefined
+    }
+  }
   const stdout = await queryPs(pid, PS_START_COLUMNS, MAX_PS_START_BYTES)
   if (stdout === undefined) {
     return undefined
@@ -193,4 +276,4 @@ async function readPsStartTime(pid: number): Promise<string | undefined> {
   return startTime
 }
 
-export { parsePsRecord, psRunRecord, readPsRecord, readPsStartTime }
+export { parsePsRecord, procPidInfoStartTime, psRunRecord, readPsRecord, readPsStartTime }

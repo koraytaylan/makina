@@ -29,6 +29,12 @@ const WRITES: readonly [string, string][] = [
   ["touch packages/app/opencode.json", "packages/app/opencode.json"],
   ["tee .mcp.json < notes/a.md", ".mcp.json"],
   ["dd if=notes/a.md of=.mcp.json", ".mcp.json"],
+  ["echo $(rm -f opencode.json)", "opencode.json"],
+  ["env FOO=1 rm -f opencode.json", "opencode.json"],
+  ["command -- rm .mcp.json", ".mcp.json"],
+  ["git rm opencode.json", "opencode.json"],
+  ["git -C . mv notes/a.md opencode.json", "opencode.json"],
+  ['eval "rm -f opencode.json"', "opencode.json"],
 ]
 
 /** Commands that read host configuration, or write something else, which the screen lets through. */
@@ -43,6 +49,10 @@ const READS = [
   "cat AGENTS.md > CLAUDE.md",
   'git commit -m "settings -> opencode.json"',
   "git commit -m 'settings > opencode.json'",
+  'git commit -m "install opencode.json"',
+  'grep -rn "rm" .claude/settings.json',
+  'echo "cp opencode.json"',
+  "cat opencode.json | grep touch",
 ]
 
 /**

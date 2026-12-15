@@ -17,6 +17,7 @@ import { ROLE_TOOL_GUIDANCE } from "../src/roleRules.ts"
 import {
   MAX_KEPT_SHELL_JOBS,
   ROLE_SHELL_GUIDANCE,
+  recordedShellCommand,
   SHELL_JOBS_DIRECTORY,
   shellJobsDirectory,
 } from "../src/roleShellJobs.ts"
@@ -242,4 +243,19 @@ test("short recorded command finishes immediately without waiting for the 2s wat
   const elapsedMs = Date.now() - startedAt
   expect(result.stdout.trim()).toBe("fast")
   expect(elapsedMs).toBeLessThan(NO_WATCHER_STALL_MS)
+})
+
+test("recordedShellCommand reads states with builtin read, zero-pads RANDOM, and drops %N on macOS", () => {
+  const macos = recordedShellCommand("echo hi", "/build/jobs", "macos")
+  expect(macos).toContain("read -r state")
+  expect(macos).not.toContain("cat -- ")
+  expect(macos).toContain("printf -v tag")
+  expect(macos).toContain("%Y%m%dT%H%M%SZ")
+  expect(macos).not.toContain("%N")
+
+  const linux = recordedShellCommand("echo hi", "/build/jobs", "linux")
+  expect(linux).toContain("read -r state")
+  expect(linux).not.toContain("cat -- ")
+  expect(linux).toContain("printf -v tag")
+  expect(linux).toContain("%Y%m%dT%H%M%S.%NZ")
 })

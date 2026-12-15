@@ -89,3 +89,27 @@ describe("the screen's change-directory handling is bounded and judged, and an o
     expect(verdict.decision).toBe("allow")
   })
 })
+
+test("cd behind if/while, command -p, or command substitution still resolves bases", async () => {
+  const f = await fixture(ALLOW_ALL)
+  const rel = relative(f.checkout, f.stateDir)
+  const rule = ruleName(f)
+  const commands = [
+    `if cd ${rel}; then cat ${rule}; fi`,
+    `while cd ${rel}; do cat ${rule}; break; done`,
+    `command -p cd ${rel} && cat ${rule}`,
+    `echo $(cd ${rel} && cat ${rule})`,
+  ]
+  const verdicts = await Promise.all(commands.map((command) => bash(f, command)))
+  expect(verdicts.map((verdict) => verdict.decision)).toEqual(commands.map(() => "deny"))
+})
+
+test("normalized relative cd round-trips stay bounded while combinatorial cd branches fail closed", async () => {
+  const f = await fixture(ALLOW_ALL)
+  const stayDots = Array.from({ length: 10 }, () => "cd .").join(" && ")
+  expect((await bash(f, `${stayDots} && ls`)).decision).toBe("allow")
+  const roundTrip = Array.from({ length: 3 }, () => "cd sub && cd ..").join(" && ")
+  expect((await bash(f, `${roundTrip} && ls`)).decision).toBe("allow")
+  const branches = ["a", "b", "c", "d", "e", "f"].map((dir) => `cd ${dir}`).join(" && ")
+  expect((await bash(f, `${branches} && ls`)).decision).toBe("deny")
+})

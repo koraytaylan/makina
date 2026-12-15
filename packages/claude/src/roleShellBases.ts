@@ -1,4 +1,5 @@
-import { COMMAND_BOUND, REDIRECTION_MARK } from "./roleShellBounds.ts"
+import { posix } from "node:path"
+import { COMMAND_BOUND, REDIRECTION_MARK, SUBSTITUTION_BOUND } from "./roleShellBounds.ts"
 import { MAX_JUDGED_BASES } from "./roleShellLimits.ts"
 
 /** The options `cd` takes before its directory: physical, logical, error and extended-attribute modes, and the end of options. */
@@ -10,14 +11,19 @@ const LEADING_ASSIGNMENT = /^[A-Za-z_]\w*=/u
 const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
   "!",
   "time",
-  "builtin",
-  "command",
   "then",
   "do",
   "else",
+  "elif",
+  "if",
+  "while",
+  "until",
   "{",
   "coproc",
+  "exec",
 ])
+const OPTION_COMMAND_PREFIXES: ReadonlySet<string> = new Set(["command", "builtin"])
+const BOUND_SEPARATORS = new RegExp(`[${COMMAND_BOUND}${SUBSTITUTION_BOUND}]`, "u")
 const SEGMENT_SEPARATORS = new RegExp(`[\\s;&|<>=,${REDIRECTION_MARK}]+`, "u")
 const WHITE_SPACE = /\s+/u
 
@@ -55,7 +61,7 @@ function directoriesOf(
   if (target.startsWith("/")) {
     return [target]
   }
-  return bases.map((base) => `${base}/${target}`)
+  return bases.map((base) => posix.normalize(`${base}/${target}`))
 }
 
 /** Whether a word is one of the options `cd` takes before its directory. */
@@ -63,15 +69,30 @@ function isChangeDirectoryOption(word: string): boolean {
   return CHANGE_DIRECTORY_OPTIONS.has(word) || CHANGE_DIRECTORY_OPTION_CLUSTER.test(word)
 }
 
-/** Index of the command word in a single `COMMAND_BOUND`-delimited segment, skipping assignments/prefixes. */
+function skipWrapperOptions(tokens: readonly string[], start: number): number {
+  let index = start
+  while (index < tokens.length && (tokens[index] ?? "").startsWith("-")) {
+    const flag = tokens[index] ?? ""
+    index += 1
+    if (flag === "--") {
+      return index
+    }
+  }
+  return index
+}
+
+/** Index of the command word in a single delimited segment, skipping assignments/prefixes and `command`/`builtin` flags. */
 function commandWordIndex(tokens: readonly string[]): number {
   let index = 0
   while (index < tokens.length) {
     const token = tokens[index] ?? ""
-    if (!(LEADING_ASSIGNMENT.test(token) || COMMAND_PREFIXES.has(token))) {
+    if (OPTION_COMMAND_PREFIXES.has(token)) {
+      index = skipWrapperOptions(tokens, index + 1)
+    } else if (LEADING_ASSIGNMENT.test(token) || COMMAND_PREFIXES.has(token)) {
+      index += 1
+    } else {
       return index
     }
-    index += 1
   }
   return -1
 }
@@ -95,36 +116,49 @@ function segmentCdTarget(
   return { present: true, target: changeDirectoryTarget(rest, 0) }
 }
 
-/** Appends unique directory candidates to `bases` in discovery order. */
-function appendUniqueDirectories(bases: string[], dirs: readonly string[]): void {
+/** Appends unique directory candidates to `bases` in discovery order, failing closed above `MAX_JUDGED_BASES`. */
+function appendUniqueDirectories(
+  bases: string[],
+  seen: Set<string>,
+  dirs: readonly string[],
+): boolean {
   for (const dir of dirs) {
-    if (!bases.includes(dir)) {
+    if (!seen.has(dir)) {
+      if (bases.length >= MAX_JUDGED_BASES) {
+        return false
+      }
+      seen.add(dir)
       bases.push(dir)
     }
   }
+  return true
 }
 
 /**
  * Computes directory-change count and candidate bases from command-position `cd`/`pushd` invocations in a
- * normalized command text (`COMMAND_BOUND` separates commands, so non-command arguments like `echo cd` are
- * ignored while keeping sequence overflow bounds exact).
+ * normalized command text (`COMMAND_BOUND` and `SUBSTITUTION_BOUND` separate commands, so non-command
+ * arguments like `echo cd` are ignored while keeping sequence overflow bounds exact).
  */
 function commandBasesFromText(
   text: string,
   cwd: string,
   home: string | undefined,
 ): { readonly changes: number; readonly bases: string[] | undefined } {
-  const bases = [cwd]
+  const normalizedCwd = posix.normalize(cwd)
+  const bases = [normalizedCwd]
+  const seen = new Set(bases)
   let changes = 0
-  for (const segment of text.split(COMMAND_BOUND)) {
+  for (const segment of text.split(BOUND_SEPARATORS)) {
     const cd = segmentCdTarget(segment)
     if (cd.present) {
       changes += 1
-      const added = directoriesOf(cd.target, bases, home)
-      if (changes >= MAX_JUDGED_BASES || bases.length >= MAX_JUDGED_BASES || added === undefined) {
+      if (changes >= MAX_JUDGED_BASES || bases.length >= MAX_JUDGED_BASES) {
         return { changes, bases: undefined }
       }
-      appendUniqueDirectories(bases, added)
+      const added = directoriesOf(cd.target, bases, home)
+      if (added === undefined || !appendUniqueDirectories(bases, seen, added)) {
+        return { changes, bases: undefined }
+      }
     }
   }
   return { changes, bases }

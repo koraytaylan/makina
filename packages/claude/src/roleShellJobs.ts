@@ -40,7 +40,9 @@ const RECORDER = `jobs=$1 command=$2
 export ${SHELL_JOBS_VARIABLE}="$jobs"
 mkdir -p -- "$jobs" 2>/dev/null
 for dir in "$jobs"/*/; do
-  if [ "$(cat -- "\${dir}state" 2>/dev/null)" = running ] && flock -n "\${dir}lock" true 2>/dev/null; then
+  state=
+  [ -f "\${dir}state" ] && read -r state <"\${dir}state" 2>/dev/null
+  if [ "$state" = running ] && flock -n "\${dir}lock" true 2>/dev/null; then
     echo killed >"\${dir}state"
   fi
 done
@@ -51,10 +53,17 @@ for dir; do
   if [ -d "$dir" ] && flock -n "\${dir}lock" true 2>/dev/null; then rm -rf -- "$dir"; fi
   count=$((count - 1))
 done
+ts=$(date -u +%Y%m%dT%H%M%S.%NZ)
+seq=0
+for existing in "$jobs"/"$ts"-*/; do
+  [ -d "$existing" ] && seq=$((seq + 1))
+done
 job=
 for attempt in 1 2 3; do
-  candidate="$jobs/$(date -u +%Y%m%dT%H%M%S.%NZ)-$RANDOM"
+  printf -v tag '%04d-%05d' "$seq" "$RANDOM"
+  candidate="$jobs/$ts-$tag"
   if mkdir -- "$candidate" 2>/dev/null; then job=$candidate; break; fi
+  seq=$((seq + 1))
 done
 if [ -z "$job" ] || ! exec 9>"$job/lock" || ! flock 9; then
   echo "makina: this command is not recorded in $jobs" >&2
@@ -127,7 +136,9 @@ export ${SHELL_JOBS_VARIABLE}="$jobs"
 mkdir -p -- "$jobs" 2>/dev/null
 unlocked() { ${LOCK_PROGRAM} -k -s -t 0 "$1" /usr/bin/true 2>/dev/null; }
 for dir in "$jobs"/*/; do
-  if [ "$(cat -- "\${dir}state" 2>/dev/null)" = running ] && unlocked "\${dir}lock"; then
+  state=
+  [ -f "\${dir}state" ] && read -r state <"\${dir}state" 2>/dev/null
+  if [ "$state" = running ] && unlocked "\${dir}lock"; then
     echo killed >"\${dir}state"
   fi
 done
@@ -138,10 +149,17 @@ for dir; do
   if [ -d "$dir" ] && unlocked "\${dir}lock"; then rm -rf -- "$dir"; fi
   count=$((count - 1))
 done
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+seq=0
+for existing in "$jobs"/"$ts"-*/; do
+  [ -d "$existing" ] && seq=$((seq + 1))
+done
 job=
 for attempt in 1 2 3; do
-  candidate="$jobs/$(date -u +%Y%m%dT%H%M%S.%NZ)-$RANDOM"
+  printf -v tag '%04d-%05d' "$seq" "$RANDOM"
+  candidate="$jobs/$ts-$tag"
   if mkdir -- "$candidate" 2>/dev/null; then job=$candidate; break; fi
+  seq=$((seq + 1))
 done
 if [ -z "$job" ] || ! : >"$job/lock"; then
   echo "makina: this command is not recorded in $jobs" >&2

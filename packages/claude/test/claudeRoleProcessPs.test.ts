@@ -1,9 +1,17 @@
 import { expect, test } from "bun:test"
 import process from "node:process"
 import { asRefusal } from "@makina/core/errorMessage.ts"
-import type { ProgramRun } from "@makina/core/runProgram.ts"
+import { LC_ALL_KEY, TZ_KEY } from "@makina/core/externalKeys.ts"
+import { hostPlatform } from "@makina/core/hostPlatform.ts"
+import { type ProgramRun, runProgram } from "@makina/core/runProgram.ts"
 import { statProcessGroup, statStartTime } from "../src/roleProcessIdentity.ts"
-import { parsePsRecord, psRunRecord, readPsRecord } from "../src/roleProcessPs.ts"
+import {
+  parsePsRecord,
+  procPidInfoStartTime,
+  psRunRecord,
+  readPsRecord,
+  readPsStartTime,
+} from "../src/roleProcessPs.ts"
 import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
 
 /** The pid and process group of the fixtures. */
@@ -98,6 +106,12 @@ test("any other ps answer it cannot read is a refusal, never a process that is g
   expect(psRunRecord(exited(psReply("S", "sleep 4")), PID)?.startTime).toBe(START_SECONDS)
 })
 
+const MILLISECONDS_PER_SECOND = 1000
+const UNUSED_PID_PROBE = 99_997
+const PS_TIMEOUT_MS = 10_000
+const MAX_PS_START_BYTES = 256
+const LEADING_PID_PATTERN = /^\d+\s+/u
+
 test("processStartTime matches processIdentity.startTime for self and returns undefined for a dead pid", async () => {
   const { processIdentity, processStartTime } = await import("../src/roleProcessIdentity.ts")
   const [identity, startTime, missing] = await Promise.all([
@@ -108,3 +122,31 @@ test("processStartTime matches processIdentity.startTime for self and returns un
   expect(startTime).toBe(identity?.startTime)
   expect(missing).toBeUndefined()
 })
+
+if (hostPlatform() === "macos") {
+  test("proc_pidinfo start time matches /bin/ps lstart seconds for live processes and skips ps for absent pids", async () => {
+    const results = await Promise.all(
+      [process.pid, process.ppid].map(async (pid) => {
+        const fast = procPidInfoStartTime(pid)
+        const ps = await runProgram("/bin/ps", ["-o", "pid=,lstart=", "-p", String(pid)], {
+          variables: { [LC_ALL_KEY]: "C", [TZ_KEY]: "UTC" },
+          timeoutMs: PS_TIMEOUT_MS,
+          maxBytes: MAX_PS_START_BYTES,
+        })
+        if (ps.ended !== "exited") {
+          throw new Error("expected ps to exit cleanly")
+        }
+        const lstart = ps.stdout.trim().replace(LEADING_PID_PATTERN, "")
+        const psSeconds = String(Math.floor(Date.parse(`${lstart} UTC`) / MILLISECONDS_PER_SECOND))
+        const readSeconds = await readPsStartTime(pid)
+        return { fastStatus: fast.status, readSeconds, psSeconds }
+      }),
+    )
+    for (const item of results) {
+      expect(item.fastStatus).toBe("ok")
+      expect(item.readSeconds).toBe(item.psSeconds)
+    }
+    expect(procPidInfoStartTime(UNUSED_PID_PROBE).status).toBe("missing")
+    expect(await readPsStartTime(UNUSED_PID_PROBE)).toBeUndefined()
+  })
+}

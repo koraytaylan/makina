@@ -24,13 +24,37 @@
  */
 
 import { basename } from "node:path"
-import { COMMAND_BOUND, REDIRECTION_MARK } from "./roleShellBounds.ts"
+import { COMMAND_BOUND, REDIRECTION_MARK, SUBSTITUTION_BOUND } from "./roleShellBounds.ts"
 
 /** Characters that separate two words in the normalised text; the marks of a redirection and of a bound are no words. */
-const WORD_SEPARATOR = new RegExp(`[\\s;&|<>=,:${REDIRECTION_MARK}${COMMAND_BOUND}]+`, "u")
+const WORD_SEPARATOR = new RegExp(
+  `[\\s;&|<>=,:${REDIRECTION_MARK}${COMMAND_BOUND}${SUBSTITUTION_BOUND}]+`,
+  "u",
+)
 
 /** White space, which alone separates the tokens a redirection mark is looked for between. */
 const WHITE_SPACE = /\s+/u
+const LEADING_ASSIGNMENT = /^[A-Za-z_]\w*=/u
+const DURATION_TOKEN = /^\d+(?:\.\d+)?[smhd]?$/u
+const COMMAND_PREFIXES = new Set([
+  "!",
+  "time",
+  "then",
+  "do",
+  "else",
+  "elif",
+  "if",
+  "while",
+  "until",
+  "{",
+  "coproc",
+  "nohup",
+  "exec",
+])
+const OPTION_WRAPPERS = new Set(["command", "builtin", "sudo", "doas"])
+const SHELL_INTERPRETERS = new Set(["sh", "bash", "dash", "zsh", "ash", "ksh", "fish", "eval"])
+const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"])
+const GIT_WRITING_SUBCOMMANDS = new Set(["rm", "mv"])
 
 /** The programs that create, replace or remove what they are given, by the name a command runs them under. */
 const WRITING_PROGRAMS: ReadonlySet<string> = new Set([
@@ -54,14 +78,111 @@ function wordsOf(token: string): string[] {
   return token.split(WORD_SEPARATOR).filter((word) => word.length > 0)
 }
 
+function skipFlagTokens(tokens: readonly string[], start: number): number {
+  let index = start
+  while (index < tokens.length && (tokens[index] ?? "").startsWith("-")) {
+    const flag = tokens[index] ?? ""
+    index += 1
+    if (flag === "--") {
+      break
+    }
+  }
+  return index
+}
+
+function advanceWrapper(
+  tokens: readonly string[],
+  index: number,
+  head: string,
+): number | undefined {
+  if (COMMAND_PREFIXES.has(head)) {
+    return index + 1
+  }
+  if (OPTION_WRAPPERS.has(head)) {
+    return skipFlagTokens(tokens, index + 1)
+  }
+  if (head === "env") {
+    let next = skipFlagTokens(tokens, index + 1)
+    while (next < tokens.length && LEADING_ASSIGNMENT.test(tokens[next] ?? "")) {
+      next += 1
+    }
+    return next
+  }
+  if (head === "nice" || head === "timeout") {
+    const afterFlags = skipFlagTokens(tokens, index + 1)
+    if (DURATION_TOKEN.test(tokens[afterFlags] ?? "")) {
+      return afterFlags + 1
+    }
+    return afterFlags
+  }
+  return undefined
+}
+
+function commandHeadStart(tokens: readonly string[]): number {
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index] ?? ""
+    if (token === REDIRECTION_MARK) {
+      index += 2
+    } else if (LEADING_ASSIGNMENT.test(token)) {
+      index += 1
+    } else {
+      const next = advanceWrapper(tokens, index, basename(token))
+      if (next === undefined) {
+        return index
+      }
+      index = next
+    }
+  }
+  return -1
+}
+
+function gitSubcommandWrites(tokens: readonly string[], start: number): boolean {
+  let index = start
+  while (index < tokens.length) {
+    const token = tokens[index] ?? ""
+    if (GIT_VALUE_FLAGS.has(token)) {
+      index += 2
+    } else if (token.startsWith("-")) {
+      index += 1
+    } else {
+      return GIT_WRITING_SUBCOMMANDS.has(token)
+    }
+  }
+  return false
+}
+
+function subcommandWrites(subcommand: string): boolean {
+  const tokens = subcommand.split(WHITE_SPACE).filter((token) => token.length > 0)
+  const headIndex = commandHeadStart(tokens)
+  if (headIndex < 0) {
+    return false
+  }
+  const head = basename(tokens[headIndex] ?? "")
+  if (WRITING_PROGRAMS.has(head)) {
+    return true
+  }
+  if (head === "git") {
+    return gitSubcommandWrites(tokens, headIndex + 1)
+  }
+  if (SHELL_INTERPRETERS.has(head) || head === "xargs") {
+    return tokens
+      .slice(headIndex + 1)
+      .flatMap(wordsOf)
+      .some((word) => WRITING_PROGRAMS.has(basename(word)))
+  }
+  return false
+}
+
 /**
- * The words one `command` of the normalised text writes: every word when it runs a writing program, by name or
- * by path, and otherwise the words of each token that follows a redirection mark.
+ * The words one `command` of the normalised text writes: every word when a command-position program
+ * writes (including inside `$(...)` / `` `...` ``), and otherwise the words after a redirection mark.
  */
 function writtenBy(command: string): string[] {
   const tokens = command.split(WHITE_SPACE).filter((token) => token.length > 0)
   const words = tokens.flatMap(wordsOf)
-  if (words.some((word) => WRITING_PROGRAMS.has(basename(word)))) {
+  const subcommands = command.split(SUBSTITUTION_BOUND)
+  if (subcommands.some(subcommandWrites)) {
     return words
   }
   return tokens.flatMap((token, index) => {
