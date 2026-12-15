@@ -9,9 +9,10 @@
  * reload on every saved edit.
  */
 import { mkdir, readFile, rm, rmdir } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { CURRENT_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
+import { disposeInOrder } from "@makina/core/dispose.ts"
 import { errorCode } from "@makina/core/errorMessage.ts"
 import { unlessAbsent, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -61,42 +62,103 @@ function pointerPath(paths: SnapshotPaths): string {
   return join(paths.snapshotHome, CURRENT_SNAPSHOT)
 }
 
+interface OpenCodeFileWrite {
+  readonly path: string
+  readonly text: string
+}
+
+/** One successful replacement owned by the current install, with the text it replaced. */
+interface WrittenOpenCodeFile extends OpenCodeFileWrite {
+  readonly before: string | undefined
+}
+
+function fileText(path: string): Promise<string | undefined> {
+  return unlessMissing(readFile(path, "utf8"))
+}
+
+async function requireFileText(path: string, expected: string | undefined): Promise<void> {
+  if ((await fileText(path)) !== expected) {
+    throw new Error(`OpenCode file ${path} changed during the update. Retry the command.`)
+  }
+}
+
+/** Check every affected file before any replacement, and record each completed write as it happens. */
+async function writeOpenCodeFiles(
+  changes: readonly OpenCodeFileWrite[],
+  written: WrittenOpenCodeFile[],
+): Promise<void> {
+  const replacements = await Promise.all(
+    changes.map(async (change) => ({ ...change, before: await fileText(change.path) })),
+  )
+  await forEachSequentially(replacements, async (change) => {
+    const { path, text, before } = change
+    if (text !== before) {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFileAtomic(path, text, { beforeRename: () => requireFileText(path, before) })
+      written.push(change)
+    }
+  })
+}
+
+/** Restore only the files this invocation changed and whose current text it still owns. */
+async function restoreOpenCodeFiles(written: readonly WrittenOpenCodeFile[]): Promise<void> {
+  await disposeInOrder(
+    written.map(({ path, before, text }) => async () => {
+      if ((await fileText(path)) !== text) {
+        return
+      }
+      if (before === undefined) {
+        await rm(path, { force: true })
+      } else {
+        await writeFileAtomic(path, before, { beforeRename: () => requireFileText(path, text) })
+      }
+    }),
+    "OpenCode entries",
+  )
+}
+
 /**
  * Point the installed entries at the snapshot, by naming it in the pointer and
  * writing the entries that read it. An entry whose content is unchanged is
  * left alone, so its modification time — and with it the host's decision to
  * reload the plugin — does not move.
  */
-async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): Promise<void> {
+function pointEntriesAtSnapshot(
+  paths: SnapshotPaths,
+  snapshot: string,
+  written: WrittenOpenCodeFile[],
+): Promise<void> {
   const pointer = pointerPath(paths)
-  await mkdir(paths.snapshotHome, { recursive: true })
-  await writeFileAtomic(pointer, `${pathToFileURL(snapshot).href}\n`)
-  await mkdir(paths.entryDir, { recursive: true })
-  await forEachSequentially(ENTRY_MODULES, async (name) => {
-    const source = snapshotEntrySource(pointer, name)
-    const entry = join(paths.entryDir, name)
-    const existing = await unlessMissing(readFile(entry, "utf8"))
-    if (existing === source) {
-      return
-    }
-    await writeFileAtomic(entry, source)
-  })
+  return writeOpenCodeFiles(
+    [
+      { path: pointer, text: `${pathToFileURL(snapshot).href}\n` },
+      ...ENTRY_MODULES.map((name) => ({
+        path: join(paths.entryDir, name),
+        text: snapshotEntrySource(pointer, name),
+      })),
+    ],
+    written,
+  )
 }
 
 /**
  * Point the installed entries at the checkout's own OpenCode package `packageDir`, restoring the reload on every
  * saved edit.
  */
-async function pointEntriesLive(paths: SnapshotPaths, packageDir: string): Promise<void> {
-  await mkdir(paths.entryDir, { recursive: true })
-  await forEachSequentially(ENTRY_MODULES, (name) =>
-    writeFileAtomic(
-      join(paths.entryDir, name),
-      entrySource(
+function pointEntriesLive(
+  paths: SnapshotPaths,
+  packageDir: string,
+  written: WrittenOpenCodeFile[],
+): Promise<void> {
+  return writeOpenCodeFiles(
+    ENTRY_MODULES.map((name) => ({
+      path: join(paths.entryDir, name),
+      text: entrySource(
         join(packageDir, name),
         `${LIVE_ENTRY_COMMENT} edits to the checkout reload the plugin.`,
       ),
-    ),
+    })),
+    written,
   )
 }
 
@@ -205,6 +267,7 @@ async function removeEntries(paths: SnapshotPaths): Promise<string[]> {
   return removed
 }
 
+export type { WrittenOpenCodeFile }
 export {
   ENTRY_MODULES,
   entryKindDetails,
@@ -216,5 +279,6 @@ export {
   pointedSnapshots,
   pointerPath,
   removeEntries,
+  restoreOpenCodeFiles,
   snapshotEntrySource,
 }

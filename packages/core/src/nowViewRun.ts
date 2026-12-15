@@ -2,10 +2,11 @@
  * The blocks of a plan's run in the Now view: work under way, a repair, a run that needs a person and
  * a delivered request that awaits its review. A run a person stopped is no block: it is parked.
  */
-import { pidIsLive } from "./checkpointLock.ts"
+
 import { isPersonStopReason } from "./checkpointStop.ts"
 import { executionRunsTasks } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
+import { pidIsLive } from "./lockGuard.ts"
 import { NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { integrationCard, liveCard, repairCard, taskCard } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"

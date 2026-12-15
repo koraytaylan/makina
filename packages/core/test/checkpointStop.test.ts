@@ -9,7 +9,6 @@ import {
   acquireSelfRepairLock,
   admissionIsLive,
   parseLockOwner,
-  pidIsLive,
   runLockIsLive,
   selfRepairIsLive,
 } from "../src/checkpointLock.ts"
@@ -24,6 +23,7 @@ import {
   stopRequestReasonSync,
 } from "../src/checkpointStop.ts"
 import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import { pidIsLive } from "../src/lockGuard.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { NONEXISTENT_PID, OLD_LOCK_TIME } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"

@@ -10,6 +10,7 @@ import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
 import { readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
+import { underInstallGuard } from "./installGuard.ts"
 import { pointedSnapshots, removeEntries } from "./pluginEntries.ts"
 import {
   claudeNamedSnapshots,
@@ -52,7 +53,14 @@ function settingsToEdit(paths: SnapshotPaths, host: HostChoice) {
  * Removes makina from the hosts `host` names. The settings are read and checked before anything changes, so a
  * settings file makina cannot rewrite safely refuses the uninstall with every entry still in place.
  */
-async function uninstallHosts(paths: SnapshotPaths, host: HostChoice): Promise<UninstallReport> {
+function uninstallHosts(paths: SnapshotPaths, host: HostChoice): Promise<UninstallReport> {
+  return underInstallGuard(paths, host, () => removeInstalledHosts(paths, host))
+}
+
+async function removeInstalledHosts(
+  paths: SnapshotPaths,
+  host: HostChoice,
+): Promise<UninstallReport> {
   const settings = await settingsToEdit(paths, host)
   const pointed = await pointedSnapshots(paths)
   const kept = await stillNamed(paths, host, pointed)

@@ -63,6 +63,26 @@ interface GuardRules {
 }
 
 /**
+ * Whether a process with this pid exists: `EPERM` (another user's process) counts as
+ * live, `ESRCH` as dead, and any other probe error is rethrown so callers fail closed.
+ */
+function pidIsLive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === "EPERM") {
+      return true
+    }
+    if (code === "ESRCH") {
+      return false
+    }
+    throw error
+  }
+}
+
+/**
  * Run `step` while this process holds the guard directory `guard`; the guard is released whatever
  * `step` does. A guard whose process no longer exists is taken over, and one another process holds
  * is tried {@link GUARD_ATTEMPTS} times.
@@ -196,4 +216,4 @@ async function removeGuardDirectory(guard: string): Promise<void> {
 }
 
 export type { GuardRules }
-export { GUARD_SUFFIX, GUARD_TRANSITION_MS, underGuard }
+export { GUARD_SUFFIX, GUARD_TRANSITION_MS, pidIsLive, underGuard }

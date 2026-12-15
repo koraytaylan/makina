@@ -9,7 +9,6 @@
 
 import { mkdir, readdir, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { pidIsLive } from "@makina/core/checkpointLock.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
@@ -17,6 +16,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "@makina/core/fsPath.ts"
+import { pidIsLive } from "@makina/core/lockGuard.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { makinaStateHome } from "@makina/core/stateHome.ts"
 import { newCredential } from "./credential.ts"

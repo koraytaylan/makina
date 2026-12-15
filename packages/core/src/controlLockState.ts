@@ -5,11 +5,11 @@
  */
 import { readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
-import { LockHeldError, parseLockOwner, pidIsLive, underLockGuard } from "./checkpointLock.ts"
+import { LockHeldError, parseLockOwner, underLockGuard } from "./checkpointLock.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
-import { GUARD_SUFFIX } from "./lockGuard.ts"
+import { GUARD_SUFFIX, pidIsLive } from "./lockGuard.ts"
 import { isPlainRecord } from "./record.ts"
 
 /**

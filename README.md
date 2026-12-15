@@ -1245,6 +1245,11 @@ install restores the original entries and settings when it can do so safely.
 Makina rereads Claude Code settings after preparing the snapshot and keeps
 intervening edits. If it detects another edit just before replacement or
 rollback, it leaves the newer settings in place. Retry once edits have stopped.
+Snapshot installs, live deploys and uninstalls that share a destination wait
+briefly for one another. If it stays busy, retry when the other command
+finishes. Rollback also preserves newer edits it detects in OpenCode entries
+and the snapshot pointer.
+
 Then start a new Claude Code session
 or restart OpenCode, and run `/makina-init` in a repository. With no host named,
 `makina install` updates the hosts makina is installed for, and asks only where

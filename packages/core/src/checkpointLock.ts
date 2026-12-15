@@ -1,6 +1,5 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import {
   admissionLockPath,
   runLockPath,
@@ -10,7 +9,7 @@ import {
 } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
-import { underGuard } from "./lockGuard.ts"
+import { pidIsLive, underGuard } from "./lockGuard.ts"
 import {
   acquireOwnedLock,
   type LockLivenessRules,
@@ -280,26 +279,6 @@ async function acquireSelfRepairLock(root: string, slug: string): Promise<() => 
   })
 }
 
-/**
- * Whether a process with this pid exists: `EPERM` (another user's process) counts as
- * live, `ESRCH` as dead, and any other probe error is rethrown so callers fail closed.
- */
-function pidIsLive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    if (code === "EPERM") {
-      return true
-    }
-    if (code === "ESRCH") {
-      return false
-    }
-    throw error
-  }
-}
-
 export {
   acquireAdmissionLock,
   acquireLock,
@@ -311,7 +290,6 @@ export {
   liveRunOrAdmission,
   ownerlessLockCause,
   parseLockOwner,
-  pidIsLive,
   planGuardPath,
   runIsStoppable,
   runLockIsLive,
