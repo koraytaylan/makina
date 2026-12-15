@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises"
 import { basename } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
-import { plainFailureCause } from "./errorMessage.ts"
+import { plainFailureCause, shownCause } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { PLANNING_RECORD_EXTENSION } from "./planningRecords.ts"
@@ -86,13 +86,14 @@ function unreadableDirectoryPlan(directory: UnreadableDirectory, error: unknown)
 }
 
 /**
- * List plan directory slugs. Only a missing directory reads as empty; any other
- * listing failure becomes one visible entry, so the other readable sources still
- * load and the dashboard never claims "no plans" over a hidden cause.
+ * Only a missing directory reads as empty. The dashboard shows a listing
+ * failure as an entry beside the readable sources. A required listing fails
+ * with its cause so a scheduler cannot take a failed read for an empty list.
  */
 async function listPlanDirectories(
   dir: string,
   unreadable: UnreadableDirectory,
+  required = false,
 ): Promise<{ slugs: string[]; invalid: DashboardPlan[] }> {
   try {
     const entries = await readdir(dir, { withFileTypes: true })
@@ -103,16 +104,13 @@ async function listPlanDirectories(
       invalid: [],
     }
   } catch (error) {
-    let choice15: DashboardPlan[]
     if (isMissingFileError(error)) {
-      choice15 = []
-    } else {
-      choice15 = [unreadableDirectoryPlan(unreadable, error)]
+      return { slugs: [], invalid: [] }
     }
-    return {
-      slugs: [],
-      invalid: choice15,
+    if (required) {
+      throw new Error(`${unreadable.label} unreadable: ${shownCause(error)}`, { cause: error })
     }
+    return { slugs: [], invalid: [unreadableDirectoryPlan(unreadable, error)] }
   }
 }
 

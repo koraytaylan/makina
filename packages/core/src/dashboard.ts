@@ -344,7 +344,7 @@ async function loadDashboardPlansIn(
   }
   const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
   const [published, staged, planning] = await Promise.all([
-    listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS),
+    listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
   ])
@@ -367,7 +367,7 @@ async function loadDashboardPlansIn(
 // Drop packet and nested document contents with the snapshot that already displays them.
 const detailSnapshots = new WeakMap<readonly DashboardPlan[], DetailPoll["current"]>()
 
-/** Schedulers need only status and scope. Detail panels pass their last snapshot, initially empty. */
+/** Schedulers need only status and scope and require a readable published plan list. */
 async function loadDashboardPlans(
   root: string,
   read?: "schedule" | { previous: readonly DashboardPlan[] },

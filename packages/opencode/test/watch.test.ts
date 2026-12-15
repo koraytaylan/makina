@@ -3,10 +3,11 @@
  * once, and a failure that is waited out with the poll delay, never retried in a tight loop.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { cp, writeFile } from "node:fs/promises"
+import { cp, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { commitAll } from "@makina/core/gitTree.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
+import { plansDirPath } from "@makina/core/planPaths.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { watchStatusText } from "@makina/core/watchStatus.ts"
@@ -100,6 +101,27 @@ test("a plan approved while the watch waits is implemented on the next pass", as
     ),
   ).toBe(true)
   await stopWatch(probe)
+})
+
+test("an unreadable published plan directory makes the watch wait before looking at the tracker", async () => {
+  await repository()
+  const plans = plansDirPath(root)
+  await rename(plans, `${plans}-saved`)
+  await writeFile(plans, "a regular file in place of the plans directory")
+  const probe = await startWatch()
+  try {
+    expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
+    expect(probe.notices).toEqual([
+      expect.stringContaining(
+        "could not read the plans: published plans unreadable: a state path is not a directory",
+      ),
+    ])
+    expect(probe.starts).toEqual([])
+    expect(probe.intakes).toEqual([])
+    expect(probe.sourceReads).toBe(0)
+  } finally {
+    await stopWatch(probe)
+  }
 })
 
 test("a failing tracker is said once and waited out with the poll delay, never read in a tight loop", async () => {

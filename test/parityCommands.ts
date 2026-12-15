@@ -14,6 +14,7 @@ import { acquireAdmissionLock, acquireLock } from "@makina/core/checkpointLock.t
 import { stopRequested } from "@makina/core/checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
@@ -41,6 +42,7 @@ import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { WATCH_NAME } from "@makina/core/watchSession.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
+import { autoModeListingScenarios } from "./parityAutoMode.ts"
 import type { Hosted } from "./parityHosts.ts"
 
 /** The one task of the parity plan. */
@@ -215,6 +217,7 @@ function commandScenarios(
   hostName: string,
   hostFor: (name: string, proof: boolean) => Promise<Hosted>,
 ): void {
+  autoModeListingScenarios(hostName, hostFor, (host) => toldBy(host, IMPLEMENT_COMMAND_NAME, ""))
   test(
     "auto mode leaves a plan unattempted when another admission wins after selection",
     async () => {

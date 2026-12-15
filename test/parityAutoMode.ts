@@ -1,0 +1,117 @@
+/** Auto mode reports published plan listing failures on both hosts. */
+import { expect, test } from "bun:test"
+import { rename, writeFile } from "node:fs/promises"
+import { MAIN_CHAT, PARITY_TEST_TIMEOUT_MS, PLAN_SLUG } from "@makina/claude/test/parityFixtures.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
+import { liveModes } from "@makina/core/modeControl.ts"
+import { noop } from "@makina/core/noop.ts"
+import { plansDirPath } from "@makina/core/planPaths.ts"
+import { startAutoModeInBackground } from "@makina/core/pluginAutoImplement.ts"
+import type { RunEnding } from "@makina/core/pluginContract.ts"
+import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
+import type { SessionApi } from "@makina/core/sessions.ts"
+import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
+import type { Hosted } from "./parityHosts.ts"
+
+const UNREADABLE_PLANS = "published plans unreadable: a state path is not a directory"
+const READ_FAILURE = "Makina auto mode ended after 1 plan attempted."
+
+async function replacePlansWithFile(root: string): Promise<void> {
+  const plans = plansDirPath(root)
+  await rename(plans, `${plans}-saved`)
+  await writeFile(plans, "this is a file, not a plan directory")
+}
+
+/** Continue auto mode from a settled run, with the plans listing becoming unreadable. */
+async function backgroundNotice(
+  host: Hosted,
+  ending: RunEnding,
+  failAfterSelection: boolean,
+): Promise<string | undefined> {
+  if (!failAfterSelection) {
+    await replacePlansWithFile(host.root)
+  }
+  const lifetime = new PluginLifetime()
+  const notices: string[] = []
+  const api: SessionApi = {
+    ...host.api,
+    synthetic: async (input) => {
+      const text = String(input.description)
+      notices.push(text)
+      if (failAfterSelection && text.includes("choose the next one")) {
+        await replacePlansWithFile(host.root)
+      }
+      await host.api.synthetic?.(input)
+    },
+  }
+  try {
+    startAutoModeInBackground(
+      {
+        ...supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair"))),
+        api,
+        log: noop,
+        toolCalling: "code-mode",
+        onTaskStage: undefined,
+        keepRunLocationLoaded: undefined,
+      },
+      { root: host.root, sessionId: MAIN_CHAT },
+      { slug: PLAN_SLUG, ending: Promise.resolve(ending) },
+    )
+    await within(lifetime.settled(), "auto mode read failure", STEP_WAIT_MS)
+    return notices.at(-1)
+  } finally {
+    lifetime.end()
+  }
+}
+
+function autoModeListingScenarios(
+  hostName: string,
+  hostFor: (name: string, proof: boolean) => Promise<Hosted>,
+  implement: (host: Hosted) => Promise<string>,
+): void {
+  test(
+    "auto mode refuses a bare implement when the published plans cannot be listed",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const head = await revParse(host.root, "HEAD")
+      await replacePlansWithFile(host.root)
+      const notice = await implement(host)
+      expect(notice).toContain(
+        `Makina auto mode refused: could not read the plans: ${UNREADABLE_PLANS}`,
+      )
+      expect(notice).not.toContain("No unfinished plan")
+      expect(host.calls.creates).toBe(0)
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+      expect(await liveModes(host.root)).toEqual([])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test.each([
+    ["next selection", "landed", false, READ_FAILURE],
+    ["final count", "landed", true, READ_FAILURE],
+    [
+      "a provider halt",
+      "halted",
+      false,
+      `Makina auto mode aborted: the provider rejected the automatic repair of ${PLAN_SLUG}`,
+    ],
+  ] as const)(
+    "auto mode reports unreadable published plans at %s",
+    async (_when, ending, failAfterSelection, prefix) => {
+      const host = await hostFor(hostName, true)
+      const head = await revParse(host.root, "HEAD")
+      const notice = await backgroundNotice(host, ending, failAfterSelection)
+      expect(notice).toStartWith(prefix)
+      expect(notice).toContain(UNREADABLE_PLANS)
+      expect(notice).not.toContain("no unfinished plan is left")
+      expect(host.calls.creates).toBe(0)
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+      expect(await liveModes(host.root)).toEqual([])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+export { autoModeListingScenarios }

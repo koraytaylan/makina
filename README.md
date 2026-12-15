@@ -1078,6 +1078,11 @@ no repository runs to stop.
 /makina-repair check why 0018-retry-metrics is blocked by 0012-retry-budget; inspect Git history and run the relevant task proofs
 ```
 
+If `docs/plans` cannot be listed, `/makina-implement` in auto mode reports
+the cause and starts no further plan. If it cannot check what remains at the
+end, its report says so. The watch reports the listing error and waits for its
+next pass before looking for plans or taking tracker work again.
+
 ### Your checkout while makina works
 
 makina builds everything in checkouts of its own, so uncommitted changes in

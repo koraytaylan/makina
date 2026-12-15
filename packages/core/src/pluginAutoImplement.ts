@@ -68,6 +68,16 @@ const AUTO_MODE_NAME = "Makina auto mode"
 const AUTO_MODE_TEXT =
   "Makina auto mode started: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left."
 
+class AutoPlanReadError extends Error {}
+
+async function readAutoPlans(root: string): Promise<DashboardPlan[]> {
+  try {
+    return await loadDashboardPlans(root, "schedule")
+  } catch (error) {
+    throw new AutoPlanReadError(errorMessage(error), { cause: error })
+  }
+}
+
 /**
  * The plans auto mode leaves unfinished: the ones it would run next, the ones a dependency
  * keeps from starting and the ones in review, whose request awaits its merge, so a plan that
@@ -75,7 +85,7 @@ const AUTO_MODE_TEXT =
  * it awaits an approval, not an implementation.
  */
 async function unfinishedPlans(root: string): Promise<string[]> {
-  const plans = await loadDashboardPlans(root, "schedule")
+  const plans = await readAutoPlans(root)
   return plans
     .filter((plan) => !plan.staged && plan.execution !== "complete")
     .filter(
@@ -135,7 +145,7 @@ async function startAutoImplement(
   const { control } = acquired
   let started = false
   try {
-    const plans = await loadDashboardPlans(input.root, "schedule")
+    const plans = await readAutoPlans(input.root)
     const targets = await autoImplementTargets(input.root, planFilter, plans)
     // A run under way in this process is waited for, so it is not "nothing to implement".
     if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
@@ -144,6 +154,15 @@ async function startAutoImplement(
     startAutoModeInBackground(dependencies, { ...input, planFilter }, undefined, control)
     started = true
     return { content: AUTO_MODE_TEXT, started: true }
+  } catch (error) {
+    if (!(error instanceof AutoPlanReadError)) {
+      throw error
+    }
+    const cause = autoPlanReadFailure(dependencies.log, error)
+    return {
+      content: `${AUTO_MODE_NAME} refused: could not read the plans: ${cause}`,
+      failed: true,
+    }
   } finally {
     if (!started) {
       await control.dispose()
@@ -158,12 +177,11 @@ async function startAutoImplement(
 async function nothingStartedText(
   root: string,
   filter: PlanFilter | undefined,
-  plans?: readonly DashboardPlan[],
+  plans: readonly DashboardPlan[],
 ): Promise<string> {
-  const resolved = plans ?? (await loadDashboardPlans(root, "schedule"))
-  const held = await heldPlanReasons(root, filter, resolved)
-  held.push(...(await plansLeftForPerson(root, filter, undefined, resolved)).map((p) => p.reason))
-  const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter, resolved))
+  const held = await heldPlanReasons(root, filter, plans)
+  held.push(...(await plansLeftForPerson(root, filter, undefined, plans)).map((p) => p.reason))
+  const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter, plans))
   if (leftOut !== undefined) {
     held.push(leftOut)
   }
@@ -243,7 +261,20 @@ async function autoModeEnding(
       ending: await previous.ending,
     })
   }
-  end ??= await runRemainingPlans(mode, ended, visited)
+  if (end === undefined) {
+    try {
+      end = await runRemainingPlans(mode, ended, visited)
+    } catch (error) {
+      if (!(error instanceof AutoPlanReadError)) {
+        throw error
+      }
+      const cause = autoPlanReadFailure(mode.log, error)
+      end = autoInterruption(mode, ended)
+      if (end === undefined) {
+        return autoUnreadableNotice(visited.size, cause)
+      }
+    }
+  }
   return autoEndNotice(mode.log, mode.root, visited, end)
 }
 
@@ -267,7 +298,7 @@ function runRemainingPlans(
     if (interruption) {
       return interruption
     }
-    const read = plansForPass(() => loadDashboardPlans(root, "schedule"))
+    const read = plansForPass(() => readAutoPlans(root))
     const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
     if (underway !== undefined) {
       return (await endAfter(log, root, underway)) ?? REPEAT
@@ -320,6 +351,16 @@ function autoFinishedNotice(runs: number, remaining: readonly string[]): string 
   return `Makina auto mode finished: ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}.`
 }
 
+function autoPlanReadFailure(log: Log, error: unknown): string {
+  const cause = errorMessage(error)
+  log(`${AUTO_MODE_NAME} could not read the plans: ${cause}`)
+  return cause
+}
+
+function autoUnreadableNotice(runs: number, cause: string): string {
+  return `${AUTO_MODE_NAME} ended after ${countOf(runs, "plan")} attempted. It could not read the plans: ${cause}. Run /${IMPLEMENT_COMMAND_NAME} again when the plans are readable.`
+}
+
 /**
  * The notice of the end of auto mode: it finished the plans it could, the plugin unloaded
  * under it, a person stopped it, a delivered plan's request holds the one place in flight, or
@@ -345,14 +386,23 @@ async function autoEndNotice(
   if (end.kind === "delivered") {
     return autoDeliveredNotice(end, countOf(runs, "plan"))
   }
-  const remaining = await unfinishedPlans(root).catch((error: unknown) => {
-    log(`${AUTO_MODE_NAME} could not read the remaining plans: ${errorMessage(error)}`)
-    return [] as string[]
-  })
+  const remaining = await unfinishedPlans(root).then(
+    (plans) => ({ plans }),
+    (error: unknown) => ({ cause: autoPlanReadFailure(log, error) }),
+  )
   if (end.kind === "finished") {
-    return autoFinishedNotice(runs, remaining)
+    if ("cause" in remaining) {
+      return autoUnreadableNotice(runs, remaining.cause)
+    }
+    return autoFinishedNotice(runs, remaining.plans)
   }
-  return `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
+  let summary: string
+  if ("cause" in remaining) {
+    summary = `the remaining plans could not be read: ${remaining.cause}`
+  } else {
+    summary = `these are still unfinished: ${remaining.plans.join(", ")}`
+  }
+  return `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; ${summary}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
 /**
