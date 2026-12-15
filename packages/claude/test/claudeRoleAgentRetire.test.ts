@@ -6,7 +6,7 @@ import { AGENT_BINDINGS_DIRECTORY, boundRoleId } from "@makina/claude-guard/hook
 import { OWNER_ALL, scratchDirectories, UNDELETABLE_ENTRIES } from "@makina/core/test/execution.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
-import { boundRoleSeal } from "../src/roleAgentBinding.ts"
+import { boundRoleSeal, ROLE_STOPPED_FILE } from "../src/roleAgentBinding.ts"
 import { ROLE_SESSION_ID_PATTERN } from "../src/roleContract.ts"
 import {
   type AgentHarness,
@@ -79,7 +79,7 @@ test("every finished role's agent is bound to the engine's one retired role", as
   expect(roles).toEqual([(await boundRole(h, first.agent.id)) ?? ""])
 })
 
-test("an unload writes no stop marker for a finished role, and removing that role forgets its binding", async () => {
+test("an unload writes no stop marker for a finished role, and removing that role keeps its retired binding", async () => {
   const h = await harness()
   const { sessionId, agent, stateDir } = await finishedRole(h)
   await h.agents.markStopped()
@@ -87,7 +87,12 @@ test("an unload writes no stop marker for a finished role, and removing that rol
   const stops = h.mod.requestsOf("role.stop").length
   await h.api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(h.mod.requestsOf("role.stop")).toHaveLength(stops)
-  expect(existsSync(join(h.stateRoot, AGENT_BINDINGS_DIRECTORY, agent.id))).toBe(false)
+  const bindingPath = join(h.stateRoot, AGENT_BINDINGS_DIRECTORY, agent.id)
+  expect(existsSync(bindingPath)).toBe(true)
+  const retiredId = await boundRole(h, agent.id)
+  expect(retiredId).toBeDefined()
+  expect(retiredId).not.toBe(sessionId)
+  expect(existsSync(join(h.stateRoot, retiredId ?? "", ROLE_STOPPED_FILE))).toBe(true)
   expect(existsSync(stateDir)).toBe(false)
 })
 

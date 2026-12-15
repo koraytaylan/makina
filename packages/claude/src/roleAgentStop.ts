@@ -139,12 +139,6 @@ function retireRole(state: AgentState, role: RoleSession): Promise<void> {
   )
 }
 
-/** Forgets a role whose agent is over: its credential, its binding and its state. */
-function forgetRole(state: AgentState, role: RoleSession): Promise<void> {
-  const bindings = join(state.options.stateRoot, AGENT_BINDINGS_DIRECTORY)
-  return releaseRole(state, role, (agentId) => rm(join(bindings, agentId), { force: true }))
-}
-
 /** Removes a role; one whose stop could not be confirmed stays mapped, so a retried removal reaches it. */
 async function removeAgentRole(
   state: AgentState,
@@ -162,7 +156,7 @@ async function removeAgentRole(
     context.roles.set(sessionId, role)
     throw error
   }
-  await forgetRole(state, role)
+  await retireRole(state, role)
 }
 
 /**

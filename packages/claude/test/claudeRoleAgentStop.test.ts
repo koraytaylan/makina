@@ -127,7 +127,7 @@ test("clearing the environment refuses while a turn runs, keeping the role's sta
   await expect(refused).rejects.toThrow("has no environment")
 })
 
-test("removing a role stops its agent, then removes its binding, credential and state", async () => {
+test("removing a role stops its agent, retires its binding, and removes its credential and state", async () => {
   const h = await harness()
   const sessionId = await agentRole(h)
   const agent = await promptedAgent(h, sessionId)
