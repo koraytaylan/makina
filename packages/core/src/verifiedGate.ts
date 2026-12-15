@@ -28,7 +28,7 @@ interface ProofOptions {
 /**
  * Options for {@link verifiedGate}. `precomputedDigest` is the input digest a
  * caller computed with {@link reusableProof} when nothing has executed in the
- * checkout since, and `precomputedSnapshot` the checkout snapshot of that read; they
+ * checkout since, and `precomputedSnapshot` the sweep's unchanged checkout baseline; they
  * replace only the first cache lookup and the snapshot that execution is first given,
  * while every later lookup and the post-execution change check read the checkout again.
  */
@@ -41,8 +41,8 @@ interface VerifiedGateOptions extends ProofOptions {
 
 /**
  * What a gate's execution is given of its checkout: the snapshot (checkoutSnapshot.ts) of
- * the read its proof key was just taken from, when the gate keys on its checkout and nothing
- * ran since, and a reader that keys the checkout exactly as this proof does.
+ * the sweep's initial read when no intervening command went unchecked, and a reader
+ * that keys the checkout exactly as this proof does.
  */
 interface ProofCheckout {
   readonly before?: string

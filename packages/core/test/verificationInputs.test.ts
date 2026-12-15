@@ -197,3 +197,24 @@ test.each(["echo changed > dep", "rm dep && ln -s input dep"])(
     expect(reported).toEqual(["first"])
   },
 )
+
+test("declared gates share the pass baseline and read the checkout after each command and once at acceptance", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const gates = ["first", "second", "third"].map((name) => ({
+    name,
+    command: "grep -q original input",
+    inputs: ["input"],
+  }))
+  const initialSnapshot = await checkoutSnapshot(root)
+  const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
+  try {
+    const results = await runGates(gates, root, noop, {
+      rejectCheckoutChanges: true,
+      initialSnapshot,
+    })
+    expect(results.every((result) => result.passed && !result.reused)).toBe(true)
+    expect(reads).toHaveBeenCalledTimes(gates.length + 1)
+  } finally {
+    reads.mockRestore()
+  }
+})

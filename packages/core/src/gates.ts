@@ -241,7 +241,7 @@ async function preparedGate(
   }
   if (!setup.ran && lookup.digest !== undefined) {
     resultProof.precomputedDigest = lookup.digest
-    resultProof.precomputedSnapshot = lookup.snapshot
+    resultProof.precomputedSnapshot = lookup.snapshot ?? snapshot
   }
   // A preparation command ran after the sweep announced the gate, so the gate is announced again.
   if (setup.ran) {

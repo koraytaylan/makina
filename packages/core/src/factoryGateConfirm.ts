@@ -33,8 +33,14 @@ async function confirmFailures(
 ): Promise<{ results: GateResult[]; unstable: string[] }> {
   const { integrationWorktree, pass } = checkout
   const unstable: string[] = []
-  const judged = pass !== undefined && sameCheckout(pass, await checkoutState(integrationWorktree))
-  if (!judged || results.some((result) => result.violation)) {
+  if (
+    !pass ||
+    results.some((result) => result.violation) ||
+    results.every((result) => result.passed || result.preparation || result.timedOut)
+  ) {
+    return { results, unstable }
+  }
+  if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
     return { results, unstable }
   }
   const confirmed = await mapSequentially(results, async (result, index) => {

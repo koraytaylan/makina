@@ -63,9 +63,8 @@ async function gateGuardState(
  * user's own fetches or stashes legitimately move them while a gate runs.
  *
  * `options.proof`, the checkout its verified proof gives it (verifiedGate.ts), must read `worktree`
- * itself: its snapshot of the moment the proof was keyed stands for the checkout before the
- * command, and the read after the command goes back to the proof, which keys it rather than
- * reading the checkout once more.
+ * itself. Its unchanged sweep baseline stands for the checkout before the command. The fresh
+ * read after the command goes back to the proof, so checkout-keyed gates can reuse that read.
  */
 async function checkedGate(
   gate: Gate,

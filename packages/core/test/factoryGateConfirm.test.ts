@@ -122,3 +122,25 @@ test("a passing confirmation cannot invalidate an earlier declared input", async
   })
   expect(confirmed.results[0]).toMatchObject({ passed: false, violation: true })
 })
+
+test("a passing sweep skips the confirmation checkout scan", async () => {
+  const worktree = await checkout()
+  const pass = await checkoutState(worktree)
+  const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutState")
+  try {
+    const initial = [{ passed: true, output: "ok" }]
+    const confirmed = await confirmFailures(
+      {} as FactoryDeps,
+      [{ name: "first", command: "true" }],
+      initial,
+      {
+        integrationWorktree: worktree,
+        pass,
+      },
+    )
+    expect(confirmed.results).toEqual(initial)
+    expect(reads).not.toHaveBeenCalled()
+  } finally {
+    reads.mockRestore()
+  }
+})
