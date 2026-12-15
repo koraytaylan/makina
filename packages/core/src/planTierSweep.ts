@@ -21,7 +21,7 @@ import { confirmFailures } from "./factoryGateConfirm.ts"
 import { integrationGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
 import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
-import type { GateResult } from "./gateResult.ts"
+import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
@@ -124,9 +124,8 @@ function runPlanTier(
 }
 
 /**
- * Hand the gates whose own command failed to an in-run correction. A timeout, a failed setup, a
- * refused fix and a host-detected violation are not a defect of the tree, so they are never
- * corrected. A violation invalidates the checkout for the whole pass, including earlier failures.
+ * Hand only failures of completed gate commands to an in-run correction.
+ * A violation invalidates the checkout for the whole pass, including earlier failures.
  */
 function correctFailedGates(
   deps: FactoryDeps,
@@ -137,10 +136,7 @@ function correctFailedGates(
   if (failed.sweep.failures.some(({ result }) => result.violation)) {
     return Promise.resolve(undefined)
   }
-  const own = failed.sweep.failures.filter(
-    ({ result }) =>
-      !(result.violation || result.timedOut || result.preparation || result.fixRefused),
-  )
+  const own = failed.sweep.failures.filter(({ result }) => gateCommandFailed(result))
   if (own.length === 0) {
     return Promise.resolve(undefined)
   }

@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutState } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -10,7 +10,7 @@ import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
 import { removeFixtures } from "./execution.ts"
-import { checkout, gatesDirectories } from "./gatesFixtures.ts"
+import { checkout, gatesDirectories, SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
 
 const gatesModule = await import("../src/gates.ts")
 
@@ -56,17 +56,82 @@ test("a refused fix stands on an unchanged checkout even when another failure is
   expect(await readFile(join(worktree, "out/count"), "utf8")).toBe("first\n")
 })
 
-test("confirmFailures bypasses cache and preserves violation and output when confirmation mutates checkout", async () => {
+test.each([
+  {
+    name: "timeout",
+    gate: { command: "sleep 5", timeoutMs: SHORT_GATE_TIMEOUT_MS },
+    flags: { timedOut: true, terminated: true },
+    diagnostic: "gate timed out after",
+  },
+  {
+    name: "setup failure",
+    gate: {
+      command: "touch out/unprepared",
+      setup: [{ name: "prepare", command: "echo preparation-failed; exit 1" }],
+    },
+    flags: { preparation: true },
+    diagnostic: "preparation-failed",
+  },
+  {
+    name: "signal",
+    gate: { command: "kill -TERM $$" },
+    flags: { terminated: true },
+    diagnostic: "gate process killed by SIGTERM",
+  },
+])(
+  "a confirmation ending in a $name keeps both attempts and leaves the gate inconclusive",
+  async ({ gate, flags, diagnostic }) => {
+    const worktree = await checkout()
+    await mkdir(join(worktree, "out"))
+    const confirmed = await confirmFailures(
+      confirmationDeps(worktree),
+      [{ name: "lint", ...gate, setup: gate.setup?.slice() }],
+      [{ passed: false, output: "first failure" }],
+      { integrationWorktree: worktree, pass: await checkoutState(worktree) },
+    )
+    const [result] = confirmed.results
+    expect(result).toMatchObject({ passed: false, ...flags })
+    expect(result?.output).toContain("first failure")
+    expect(result?.output).toContain(diagnostic)
+    expect(result?.output).toContain("inconclusive")
+    expect(result?.output).not.toContain("failed again")
+    expect(confirmed.unstable).toEqual([])
+    expect(await readdir(join(worktree, "out"))).toEqual([])
+  },
+)
+
+test("a terminated gate receives neither its approved fix nor a confirmation", async () => {
+  const worktree = await checkout()
+  await mkdir(join(worktree, "out"))
+  const pass = await checkoutState(worktree)
+  const deps = confirmationDeps(worktree)
+  const gates = [
+    { name: "lint", command: "echo run >> out/count; kill -TERM $$", fix: "touch out/fix" },
+  ]
+  const sweep = await runGatesApplyingFixes(gates, worktree, deps.log)
+  const confirmed = await confirmFailures(deps, gates, sweep.results, {
+    integrationWorktree: worktree,
+    pass,
+  })
+  expect(confirmed.results[0]).toMatchObject({ passed: false, terminated: true })
+  expect(confirmed.results[0]?.output).toContain("gate process killed by SIGTERM")
+  expect(await readFile(join(worktree, "out/count"), "utf8")).toBe("run\n")
+  expect(await readdir(join(worktree, "out"))).toEqual(["count"])
+})
+
+test("a confirmation that changes the checkout keeps both diagnostics and stops later confirmations", async () => {
   const worktree = await checkout()
   const pass = await checkoutState(worktree)
   await mkdir(join(worktree, "out"), { recursive: true })
   await writeFile(join(worktree, "out", "mutate"), "1\n")
   const gates = [
     { name: "dirty-on-recheck", command: "test -f out/mutate && echo dirty >> input; exit 1" },
+    { name: "later", command: "touch out/later" },
   ]
   const deps = confirmationDeps(worktree)
   const initial = [
     { name: "dirty-on-recheck", passed: false, output: "initial fail", durationMs: 5 },
+    { name: "later", passed: false, output: "later failed" },
   ]
   const spy = spyOn(gatesModule, "runGates")
   try {
@@ -79,9 +144,11 @@ test("confirmFailures bypasses cache and preserves violation and output when con
       passed: false,
       violation: true,
     })
-    expect(confirmed.results[0]?.output).toContain(
-      "The host ran this gate a second time on the same tree and it failed again.",
-    )
+    expect(confirmed.results[0]?.output).toContain("initial fail")
+    expect(confirmed.results[0]?.output).toContain("changed project files or Git state")
+    expect(confirmed.results[0]?.output).toContain("inconclusive")
+    expect(confirmed.results[1]).toEqual(initial[1])
+    expect(await readdir(join(worktree, "out"))).toEqual(["mutate"])
   } finally {
     spy.mockRestore()
   }

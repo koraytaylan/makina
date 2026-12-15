@@ -5,7 +5,7 @@
  * failure a deterministic command corrects.
  */
 import { failAfterCleanup } from "./dispose.ts"
-import type { GateResult, GateRunOptions } from "./gateResult.ts"
+import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
 import { commandOptions, runGates, type SweepReporter, sweepReporter } from "./gates.ts"
 import { revParse } from "./gitRepository.ts"
@@ -44,15 +44,6 @@ interface FixingSweepOptions extends GateRunOptions {
 interface FixRefusal {
   reason: string
   violation?: true
-}
-
-/** Whether `result` is a failure of the gate's own command, which its fix may correct. */
-function isFixableFailure(gate: Gate, result: GateResult | undefined): boolean {
-  return (
-    gate.fix !== undefined &&
-    result !== undefined &&
-    !(result.passed || result.violation || result.preparation || result.timedOut)
-  )
 }
 
 /**
@@ -159,8 +150,8 @@ function notedFixes(gates: readonly Gate[], results: GateResult[], fixes: readon
  * every gate judges the tree the fix left. Each gate's fix is applied at most
  * once per call, which bounds the passes; a fix that fails, moves HEAD or
  * changes shared Git state, or that `settleFixes` refuses, ends the sweep with
- * that gate failed. A failure a host boundary detected, a failed setup or a
- * timeout is never fixed.
+ * that gate failed. A host violation, a failed setup or a command that did
+ * not complete is never fixed.
  */
 function runGatesApplyingFixes(
   gates: Gate[],
@@ -183,7 +174,13 @@ function runGatesApplyingFixes(
       return { results: notedFixes(gates, results, fixes), fixes }
     }
     const fixable = gates.flatMap((gate, index) => {
-      if (attempted.has(gate.name) || !isFixableFailure(gate, results[index])) {
+      const result = results[index]
+      if (
+        gate.fix === undefined ||
+        attempted.has(gate.name) ||
+        !result ||
+        !gateCommandFailed(result)
+      ) {
         return []
       }
       return [{ gate: gate as Gate & { fix: string }, index }]

@@ -2228,10 +2228,10 @@ planning contract and every plan amendment packet tell the author to run such
 a check on the baseline, and then to add every file it fails on to the task's
 touches or to scope the command so it cannot reach them.
 
-- Only the host runs a fix, and only when the gate's own command failed in a
-  sweep that judges work: a task's acceptance sweep or the final plan gates. A
-  timeout, a failed setup and a gate the host itself failed are never fixed, and
-  each gate's fix runs at most once per sweep. If any gate violates the
+- Only the host runs a fix, and only when the gate's own command exits with a
+  failure during task acceptance or the final plan gates. A failed setup or a
+  command that never started, timed out or was terminated receives no fix.
+  Each gate's fix runs at most once per sweep. If any gate violates the
   checkout or input rules, the host skips every fix and architect correction
   for that pass, including fixes for earlier failures.
 - After a fix the sweep starts again from its first gate, so every gate judges
@@ -3469,7 +3469,12 @@ and may not even be callable).
   counts as passed and is named as not deterministic in the log and the final
   report, so a noisy timing proof does not send the plan into a repair. A gate whose
   failed run took longer than `caps.gate_confirm_seconds` is not run again; its first
-  failure stands. A standing failure of a gate's own command is corrected in the run
+  failure stands. If setup fails or a command never starts, times out or is
+  terminated, the host skips both confirmation and architect correction for
+  that gate. If this happens during confirmation, the gate stays failed and
+  the report shows both attempts with an inconclusive result. A checkout or
+  input violation ends confirmation for the entire sweep.
+  A standing failure of a gate's own command is corrected in the run
   by an architect whose correction a fresh reviewer must accept, and the sweep runs
   again on the corrected tree. A
   failure no correction cleared fails the plan closed: nothing is merged to the base branch, every task

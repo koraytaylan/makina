@@ -101,6 +101,33 @@ test(
 )
 
 test(
+  "a terminated confirmation reports both attempts and spends no plan correction",
+  async () => {
+    let architects = 0
+    const h = await harness("final-gate-inconclusive", "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integrationFix: () => {
+        architects += 1
+        return "Nothing to do."
+      },
+    })
+    h.config.planGateSeconds = 0
+    h.config.gates.push({ name: "budget", command: `${failsOnce(h.root)}; kill -TERM $$` })
+    const report = await h.run()
+    expect(report).toStartWith("failed: final plan gates did not pass")
+    expect(report).toContain("\nmeasured-over-budget\n")
+    expect(report).toContain("gate process killed by SIGTERM")
+    expect(report).toContain("inconclusive")
+    expect(report).not.toContain("failed again")
+    expect(runs(h.logs, "budget")).toBe(2)
+    expect(architects).toBe(0)
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planGateCorrections).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a final plan gate that timed out is not run again and is never handed to a correction",
   async () => {
     let architects = 0

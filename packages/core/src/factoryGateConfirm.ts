@@ -11,6 +11,19 @@ import type { Gate } from "./types.ts"
 
 const MILLISECONDS_PER_SECOND = 1000
 
+function confirmationNote(again: GateResult): string {
+  if (again.passed) {
+    return "This gate failed once and passed when the host ran it again on the same tree."
+  }
+  if (gateCommandFailed(again)) {
+    return "The host ran this gate a second time on the same tree and it failed again."
+  }
+  if (again.preparation) {
+    return "Confirmation was inconclusive because setup failed before the gate could run."
+  }
+  return "Confirmation was inconclusive. The host could not verify this gate's first failure."
+}
+
 /**
  * Run every gate whose own command failed once more on the unchanged tree,
  * unless it ran longer than `gateConfirmSeconds`: a second run of a long gate
@@ -19,7 +32,9 @@ const MILLISECONDS_PER_SECOND = 1000
  * time proved the tree can pass, so it counts as passed and is named as
  * unstable, never silently. Nothing is confirmed on a tree that is no longer the one the pass
  * judged (a host-detected violation, or a refused fix's leftovers), and a
- * refused fix stands even when it left the checkout unchanged.
+ * refused fix stands even when it left the checkout unchanged. The second
+ * attempt determines whether a failure can be corrected. A violation ends
+ * confirmation for the entire sweep.
  */
 async function confirmFailures(
   deps: FactoryDeps,
@@ -39,9 +54,10 @@ async function confirmFailures(
   if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
     return { results, unstable }
   }
+  let violation = false
   const confirmed = await mapSequentially(results, async (result, index) => {
     const gate = gates[index]
-    if (gate === undefined || !gateCommandFailed(result)) {
+    if (violation || gate === undefined || !gateCommandFailed(result)) {
       return result
     }
     const limitMs = deps.config.gateConfirmSeconds * MILLISECONDS_PER_SECOND
@@ -62,25 +78,21 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       `Final plan gates: '${gate.name}' failed; running it once more to confirm.`,
       { stage: "gate" },
     )
-    const [again] = await runGates([gate], integrationWorktree, deps.log, {
+    const [again] = (await runGates([gate], integrationWorktree, deps.log, {
       signal: deps.signal,
       rejectCheckoutChanges: true,
       bypassCache: true,
-    })
-    if (!again?.passed) {
-      return {
-        ...result,
-        ...(again?.violation && { violation: true }),
-        output: `${(again?.violation && again.output) || result.output}\nThe host ran this gate a second time on the same tree and it failed again.`,
-      }
+    })) as [GateResult]
+    violation = again.violation === true
+    if (again.passed) {
+      deps.log(
+        `gate '${gate.name}': passed when run again on the same tree; its proof is not deterministic`,
+      )
+      unstable.push(gate.name)
     }
-    deps.log(
-      `gate '${gate.name}': passed when run again on the same tree; its proof is not deterministic`,
-    )
-    unstable.push(gate.name)
     return {
       ...again,
-      output: `${again.output}\nThis gate failed once and passed when the host ran it again on the same tree.`,
+      output: `${result.output}\nSecond attempt\n${again.output}\n${confirmationNote(again)}`,
     }
   })
   if (unstable.length > 0) {

@@ -15,6 +15,8 @@ interface GateResult {
   output: string
   fingerprint?: string
   timedOut?: boolean
+  /** The host or a signal ended the process, or it never started. */
+  terminated?: boolean
   /**
    * How long the gate's own command ran: on a reused proof, the run that produced it, or absent once the
    * proof was read back from the state home.
@@ -153,6 +155,7 @@ function gateCommandFailed(result: GateResult): boolean {
     result.violation ||
     result.preparation ||
     result.timedOut ||
+    result.terminated ||
     result.fixRefused
   )
 }

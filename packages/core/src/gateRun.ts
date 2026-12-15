@@ -66,6 +66,7 @@ async function runGate(
       output: choice4,
       ...choice5,
       timedOut: result.timedOut,
+      terminated: result.terminated,
       durationMs: Date.now() - started,
     }
     log(`gate '${gate.name}': exit ${result.code} after ${evidence.durationMs} ms`)
