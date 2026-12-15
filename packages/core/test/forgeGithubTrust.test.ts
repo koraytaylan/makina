@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { AUTHOR_ASSOCIATION_KEY, SUBMITTED_AT_KEY } from "../src/externalKeys.ts"
 import { githubForge } from "../src/forgeGithub.ts"
@@ -72,10 +73,10 @@ test("each person the owners chose is asked about once per read; a bot, a delete
     const feedback = await feedbackOf(github, number)
     expect(feedback.changesRequested).toBe(false)
     expect(feedback.notes.map((note) => note.body)).toEqual(["One.", "Three."])
-    expect(askedAbout(github)).toEqual(["ben", "cleo"])
+    expect(askedAbout(github).toSorted(compareCodeUnits)).toEqual(["ben", "cleo"])
     const again = await feedbackOf(github, number, feedback.cursor)
     expect(again.notes).toEqual([])
-    expect(askedAbout(github)).toEqual(["ben", "cleo"])
+    expect(askedAbout(github).toSorted(compareCodeUnits)).toEqual(["ben", "cleo"])
   })
 })
 

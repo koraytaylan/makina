@@ -1,5 +1,6 @@
 /** The lookup cap of a GitHub feedback read: whom it asks about first, where its cursor stops and when it fails. */
 import { expect, test } from "bun:test"
+import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
 import { clearGithubTrustedAuthorsCache } from "../src/forgeGithubTrust.ts"
@@ -59,7 +60,7 @@ test("a request for changes by a person who may write is reported at once, howev
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.changesRequested).toBe(true)
     expect(second.notes.map((note) => note.body)).toEqual(["Split it."])
-    expect(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS)).toEqual([
+    expect(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS).toSorted(compareCodeUnits)).toEqual([
       "ana",
       `dev${MAX_AUTHOR_LOOKUPS - 1}`,
     ])
@@ -146,6 +147,12 @@ test("more people asking for changes than the lookup cap fail the look when none
     const feedback = await feedbackOf(github, number)
     expect(feedback.changesRequested).toBe(true)
     expect(feedback.notes.map((note) => note.body)).toEqual(["Split it."])
-    expect(askedAbout(github).at(-1)).toBe(`dev${MAX_AUTHOR_LOOKUPS - 2}`)
+    // Selection is ordered, but concurrent permission requests can reach the server in any order.
+    const expected = [WRITER, ...developers(MAX_AUTHOR_LOOKUPS - 1, "read")].map(
+      ({ login }) => login,
+    )
+    expect(askedAbout(github).toSorted(compareCodeUnits)).toEqual(
+      expected.toSorted(compareCodeUnits),
+    )
   })
 })
