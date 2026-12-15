@@ -2931,6 +2931,10 @@ watch and let active runs finish before reconciling those files.
    uncertain records untouched until you can verify them. Restart the watch
    once all old records for that service have been reconciled.
 
+`/makina-implement <item>` reads only the named item's intake record and
+refuses to proceed if that record is damaged. `/makina-watch` reads the
+whole tracker queue and reports a damaged record anywhere in that queue.
+
 ### How a tracker item is read
 
 With a tracker as the source, makina reads an item and never plans it. The item

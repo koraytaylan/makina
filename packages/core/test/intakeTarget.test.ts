@@ -78,6 +78,7 @@ test("an unbound legacy record requires reconciliation even if its web link matc
     await writeFile(file, text)
     const refusal = `intake record ${file} has no verified tracker`
     await expect(intakeStep(inputs)).rejects.toThrow(refusal)
+    await expect(intakeStep({ ...inputs, only: String(issue) })).rejects.toThrow(refusal)
     expect(
       await planFollowers({ ...inputs, slug: PLAN, environment: { [TOKEN_VARIABLE]: TOKEN } }),
     ).toBeUndefined()
@@ -85,6 +86,33 @@ test("an unbound legacy record requires reconciliation even if its web link matc
     expect(logs[0]).toContain(tracker)
     expect(github.requests).toEqual([])
     expect(await Bun.file(file).text()).toBe(text)
+  })
+})
+
+test("scoped intake reads only its own record and refuses it if it is damaged", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Selected")
+    const unrelated = admittedIssue(github, "Unrelated")
+    const { root, inputs } = await intakeHarness(github)
+    const directory = await intakeDirectory(root, inputs.source.target)
+    await saveIntakeRecord(root, approvedRecord(github, issue, PLAN))
+    const damage = "{"
+    const otherFile = join(directory, intakeFileName(String(unrelated)))
+    await writeFile(otherFile, damage)
+
+    const scoped = { ...inputs, only: String(issue) }
+    expect(await intakeStep(scoped)).toMatchObject({
+      kind: "in-progress",
+      item: { key: String(issue) },
+    })
+    await expect(intakeStep(inputs)).rejects.toThrow(`invalid intake record ${otherFile}`)
+
+    const ownFile = join(directory, intakeFileName(String(issue)))
+    await writeFile(ownFile, damage)
+    await expect(intakeStep(scoped)).rejects.toThrow(`invalid intake record ${ownFile}`)
+    expect(await Bun.file(ownFile).text()).toBe(damage)
+    expect(await Bun.file(otherFile).text()).toBe(damage)
+    expect(github.requests).toEqual([])
   })
 })
 

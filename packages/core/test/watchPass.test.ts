@@ -1,9 +1,13 @@
 /** Focused tests verifying `watchStep` deduplicates plan reads across one pass. */
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
-import { parseFactoryConfig } from "../src/config.ts"
+import { parseFactoryConfig, writeFactoryConfigText } from "../src/config.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { intakeStep } from "../src/intake.ts"
+import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import { noop } from "../src/noop.ts"
 import { startImplementationRun } from "../src/pluginImplementTool.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
@@ -12,6 +16,15 @@ import type { WatchSession } from "../src/watchSession.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
+import { withFakeGithub } from "./fakeGithub.ts"
+import {
+  admittedIssue,
+  approvedRecord,
+  intakeSource,
+  LABEL,
+  REPOSITORY,
+  TOKEN,
+} from "./intakeFixture.ts"
 
 const scratch = scratchDirectories("makina-watch-pass-")
 const spies: Array<{ mockRestore: () => void }> = []
@@ -75,6 +88,41 @@ test("idle watchStep pass loads dashboard plans only once across underway check,
     reason: "nothing to do: no plan is waiting to be implemented",
   })
   expect(loadSpy).toHaveBeenCalledTimes(1)
+})
+
+test("a scoped watch finds its item's plans even if an unrelated intake record is damaged", async () => {
+  await withFakeGithub({ repository: REPOSITORY, token: TOKEN }, async (github) => {
+    const issue = admittedIssue(github, "Selected")
+    const unrelated = admittedIssue(github, "Unrelated")
+    const root = await scratch()
+    await initTestRepository(root)
+    await writeFactoryConfigText(
+      root,
+      [
+        ...githubLines(github.url),
+        "[source]",
+        'kind = "github"',
+        'approve = "manual"',
+        `labels = ["${LABEL}"]`,
+        "",
+      ].join("\n"),
+    )
+    const source = intakeSource(github)
+    const slug = "0001-add"
+    await saveIntakeRecord(root, approvedRecord(github, issue, slug))
+    const directory = await intakeDirectory(root, source.target)
+    await writeFile(join(directory, intakeFileName(String(unrelated))), "{")
+    const session = watchSessionFixture(root)
+    expect(
+      await watchStep({
+        ...session,
+        item: String(issue),
+        tracker: source.target.tracker,
+        ports: { ...session.ports, intake: intakeStep, source: () => Promise.resolve(source) },
+      }),
+    ).toMatchObject({ kind: "ended", notice: expect.stringContaining(`its plans (${slug})`) })
+    expect(github.requests).toEqual([])
+  })
 })
 
 test("watchStep polls unclosed feedbackStopped plans with withoutRound=true in followRequests", async () => {

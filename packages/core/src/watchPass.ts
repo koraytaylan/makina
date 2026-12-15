@@ -14,7 +14,7 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
-import { listIntakeRecords } from "./intakeRecord.ts"
+import { readIntakeRecord } from "./intakeRecord.ts"
 import {
   nextTarget,
   plansLeftForPerson,
@@ -262,12 +262,11 @@ async function itemPlans(
   watch: WatchSession,
   scoped: ResolvedTracker | undefined,
 ): Promise<ReadonlySet<string> | undefined> {
-  if (scoped === undefined) {
+  const { item, root } = watch
+  if (scoped === undefined || item === undefined) {
     return undefined
   }
-  const record = (await listIntakeRecords(watch.root, scoped.target)).find(
-    (candidate) => candidate.key === watch.item,
-  )
+  const record = await readIntakeRecord(root, scoped.target, item)
   return new Set(record?.plans ?? [])
 }
 

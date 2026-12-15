@@ -1,9 +1,10 @@
 /** Intake's close of an item whose plans are complete, its retry after a tracker failure, and the read-only views. */
 
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { intakeStatus, planItem } from "../src/intakeStatus.ts"
+import { rollupPath } from "../src/planPaths.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
 import type { WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
@@ -28,29 +29,6 @@ const PLAN = "0001-add"
 const COMPLETED = "---\nstatus: completed\n---\n"
 const COMPLETE_ROW = `| 0001 | Add | ${ROLLUP_COMPLETE} | 1/1 | ok | [status](${PLAN}/STATUS.md) |`
 
-test("an approved item whose plans are complete in both records is commented, closed and saved done", async () => {
-  await withFakeGithub(GITHUB, async (github) => {
-    const issue = admittedIssue(github, "Add math")
-    admittedIssue(github, "Next")
-    const harness = await intakeHarness(github)
-    await saveIntakeRecord(harness.root, approvedRecord(github, issue, PLAN))
-    await publishPlan(harness.root, PLAN, COMPLETED)
-    await board(harness.root, COMPLETE_ROW)
-    expect(await intakeStep(harness.inputs)).toMatchObject({
-      kind: "closed",
-      item: { key: String(issue) },
-      plans: [PLAN],
-    })
-    expect(github.issue(issue).state).toBe("closed")
-    expect(github.comments(issue).at(-1)?.body).toContain(
-      `Every plan of this item is complete: ${PLAN}.`,
-    )
-    expect(await harness.record(issue)).toMatchObject({
-      state: "done",
-    })
-  })
-})
-
 test("a plan complete in only one record keeps the item in progress and the queue waiting", async () => {
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
@@ -70,6 +48,53 @@ test("a plan complete in only one record keeps the item in progress and the queu
     })
     expect(github.issue(issue).state).toBe("open")
     expect(github.comments(next)).toEqual([])
+  })
+})
+
+test("approved items share one roll-up read per step and close in record order when every plan agrees", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const waiting = admittedIssue(github, "Waiting")
+    const next = admittedIssue(github, "Next")
+    const later = admittedIssue(github, "Later")
+    const { root, inputs, record } = await intakeHarness(github)
+    const other = "0002-other"
+    await saveIntakeRecord(root, {
+      ...approvedRecord(github, waiting, PLAN),
+      plans: [PLAN, other],
+    })
+    await saveIntakeRecord(root, approvedRecord(github, next, PLAN))
+    await saveIntakeRecord(root, approvedRecord(github, later, PLAN))
+    await publishPlan(root, PLAN, COMPLETED)
+    await publishPlan(root, other, COMPLETED)
+    await board(root, COMPLETE_ROW)
+    const read = spyOn(await import("../src/status.ts"), "readRecordText")
+    try {
+      expect(await intakeStep(inputs)).toMatchObject({
+        kind: "closed",
+        item: { key: String(next) },
+        plans: [PLAN],
+      })
+      expect(read.mock.calls.filter(([path]) => path === rollupPath(root))).toHaveLength(1)
+      expect(github.issue(next).state).toBe("closed")
+      expect(github.comments(next).at(-1)?.body).toContain(
+        `Every plan of this item is complete: ${PLAN}.`,
+      )
+      expect(await record(next)).toMatchObject({ state: "done" })
+      expect(github.issue(waiting).state).toBe("open")
+      expect(github.issue(later).state).toBe("open")
+      await board(
+        root,
+        `${COMPLETE_ROW}\n| 0002 | Other | ${ROLLUP_COMPLETE} | 1/1 | ok | [status](${other}/STATUS.md) |`,
+      )
+      expect(await intakeStep(inputs)).toMatchObject({
+        kind: "closed",
+        item: { key: String(waiting) },
+      })
+      expect(read.mock.calls.filter(([path]) => path === rollupPath(root))).toHaveLength(2)
+      expect(github.issue(later).state).toBe("open")
+    } finally {
+      read.mockRestore()
+    }
   })
 })
 

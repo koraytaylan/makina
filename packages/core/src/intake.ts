@@ -16,14 +16,21 @@ import {
   recordItem,
   tell,
 } from "./intakeContext.ts"
-import { intakeDirectory, listIntakeRecords, saveIntakeRecord } from "./intakeRecord.ts"
+import {
+  intakeDirectory,
+  listIntakeRecords,
+  readIntakeRecord,
+  saveIntakeRecord,
+} from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
 import { takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
-import { findSequentially } from "./sequential.ts"
+import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
+import { findSequentially, mapBounded } from "./sequential.ts"
 import { assessPlanCompletion } from "./statusDependencies.ts"
+import { readRollupBoard } from "./statusRollup.ts"
 import type { FactoryConfig, SourceSettings } from "./types.ts"
 import type { WorkItem } from "./workSource.ts"
 
@@ -43,11 +50,27 @@ function trackerSource(config: FactoryConfig): Extract<SourceSettings, { kind: I
   return source
 }
 
-/** Whether every plan of an approved record is complete, by both of its completion records. */
-async function plansComplete(root: string, record: IntakeRecord): Promise<boolean> {
-  const plans = record.plans ?? []
-  const assessed = await Promise.all(plans.map((slug) => assessPlanCompletion(root, slug)))
-  return plans.length > 0 && assessed.every((assessment) => assessment.completed)
+/** The first approved item whose plans all agree with the same roll-up board that they are complete. */
+async function completedItem(
+  { root, signal }: IntakeContext,
+  approved: readonly IntakeRecord[],
+): Promise<IntakeRecord | undefined> {
+  const slugs = [...new Set(approved.flatMap((record) => record.plans ?? []))]
+  if (slugs.length === 0) {
+    return undefined
+  }
+  const board = await readRollupBoard(root)
+  const assessments = await mapBounded(
+    slugs,
+    PLAN_DOCUMENT_READ_LIMIT,
+    async (slug) => [slug, (await assessPlanCompletion(root, slug, board)).completed] as const,
+    { parent: signal },
+  )
+  const completed = new Map(assessments)
+  return approved.find(
+    ({ plans }) =>
+      plans !== undefined && plans.length > 0 && plans.every((slug) => completed.get(slug)),
+  )
 }
 
 /** A call of a close that the tracker refused: what was asked of it, and why it failed. */
@@ -186,13 +209,21 @@ async function nextItem(
   return found
 }
 
+async function stepRecords({ root, source, only }: IntakeContext): Promise<IntakeRecord[]> {
+  if (only === undefined) {
+    return await listIntakeRecords(root, source.target)
+  }
+  const record = await readIntakeRecord(root, source.target, only)
+  if (record === undefined) {
+    return []
+  }
+  return [record]
+}
+
 async function step(context: IntakeContext): Promise<IntakeStep> {
-  const records = (await listIntakeRecords(context.root, context.source.target)).filter(
-    (record) => context.only === undefined || record.key === context.only,
-  )
+  const records = await stepRecords(context)
   const approved = records.filter((record) => record.state === "approved")
-  const complete = await Promise.all(approved.map((record) => plansComplete(context.root, record)))
-  const finished = approved.find((_record, index) => complete[index])
+  const finished = await completedItem(context, approved)
   if (finished !== undefined) {
     return await closeItem(context, finished)
   }

@@ -13,7 +13,7 @@ import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from 
 import { loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
-import { listIntakeRecords } from "./intakeRecord.ts"
+import { readIntakeRecord } from "./intakeRecord.ts"
 import { liveModes } from "./modeControl.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
@@ -91,9 +91,7 @@ async function admitItem(
     return "factory.toml sets no tracker as the source of work"
   }
   const tracker = await resolveTracker({ root, config }, source)
-  const record = (await listIntakeRecords(root, tracker.target)).find(
-    (candidate) => candidate.key === item,
-  )
+  const record = await readIntakeRecord(root, tracker.target, item)
   if (record?.state === "done") {
     return `item ${item} is already complete and closed`
   }

@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { saveIntakeRecord } from "../src/intakeRecord.ts"
+import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { itemKeyOf, startItemIfNamed } from "../src/itemImplement.ts"
 import {
@@ -101,9 +101,10 @@ test("an item the settings do not select is refused with the selection in force 
     expect(result?.content).toContain(LABEL)
   }))
 
-test("an item that an earlier run closed is refused as complete", () =>
+test("an item that an earlier run closed is refused as complete even if an unrelated record is damaged", () =>
   withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Done already")
+    const unrelated = admittedIssue(github, "Unrelated")
     const harness = await intakeHarness(github)
     await writeSettings(harness.root, github)
     await saveIntakeRecord(harness.root, {
@@ -117,6 +118,8 @@ test("an item that an earlier run closed is refused as complete", () =>
       branch: "plans/done",
       plans: ["0001-done"],
     })
+    const directory = await intakeDirectory(harness.root, harness.inputs.source.target)
+    await writeFile(join(directory, intakeFileName(String(unrelated))), "{")
     const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
       startItemIfNamed(workflows(), {
         sessionId: "s",
@@ -126,6 +129,7 @@ test("an item that an earlier run closed is refused as complete", () =>
     )
     expect(result).toMatchObject({ failed: true })
     expect(result?.content).toContain("already complete and closed")
+    expect(github.requests).toEqual([])
   }))
 
 test.each([
