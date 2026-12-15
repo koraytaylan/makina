@@ -3,6 +3,7 @@
  * merges, what looks at it meanwhile, and the action that looks at it now when nothing else does.
  */
 
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { MAX_NOW_URL_CHARACTERS, NOW_NOTE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
@@ -36,7 +37,7 @@ function mergeDetail(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | un
     return `once it is merged into ${mergeBase(plan)}, ${NOTHING_LOOKS}`
   }
   let lands = WATCH_LANDS_PLAN
-  if (owner !== undefined) {
+  if (owner !== undefined && ctx.watchCovers(owner.key)) {
     lands = WATCH_LANDS_ITEM
   }
   return `once it is merged into ${mergeBase(plan)}, ${lands}`
@@ -44,11 +45,17 @@ function mergeDetail(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | un
 
 /** The dim second line of a request's row. */
 function requestDetail(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | undefined): string {
+  if (owner !== undefined && watchLooks(ctx) && !ctx.watchCovers(owner.key)) {
+    return oneLine(
+      `After this watch ends, run /${IMPLEMENT_COMMAND_NAME} ${owner.key} to close the item. The watch follows the merge into ${mergeBase(plan)}.`,
+      NOW_NOTE_CHARACTERS,
+    )
+  }
   if (!roundLive(plan) && plan.execution === "in review") {
     return oneLine(mergeDetail(ctx, plan, owner), NOW_NOTE_CHARACTERS)
   }
   let then = "the plan lands"
-  if (owner !== undefined) {
+  if (owner !== undefined && ctx.watchCovers(owner.key)) {
     then = "the item closes by itself"
   }
   return oneLine(`merges into ${mergeBase(plan)}, then ${then}`, NOW_NOTE_CHARACTERS)

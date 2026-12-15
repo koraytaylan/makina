@@ -275,3 +275,25 @@ test("a live re-delivery of a plan whose earlier request closed renders task car
   expect(block.rail.steps).not.toContain("in review")
   expect(cardsOf(block, "working")).toHaveLength(1)
 })
+
+test("a scoped watch follows every request but closes only its own item", () => {
+  const detail = (item: string, execution: "in review" | "running") => {
+    const view = nowView(
+      inputs({
+        plans: [inReview("0001-a", { execution })],
+        intake: OWNED,
+        watch: { kind: "on", item },
+      }),
+      NOW,
+    )
+    const [row] = waitingRows(only(view))
+    expect(row?.actions).toEqual([])
+    return row?.detail
+  }
+  expect(detail("9", "in review")).toBe(
+    "After this watch ends, run /makina-implement 128 to close the item. The watch follows the merge into main.",
+  )
+  expect(detail("9", "running")).toContain("run /makina-implement 128 to close the item")
+  expect(detail("128", "in review")).toContain("closes the item")
+  expect(detail("128", "running")).toContain("the item closes by itself")
+})
