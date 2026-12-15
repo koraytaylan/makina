@@ -56,7 +56,7 @@ async function backgroundNotice(
         keepRunLocationLoaded: undefined,
       },
       { root: host.root, sessionId: MAIN_CHAT },
-      { slug: PLAN_SLUG, ending: Promise.resolve(ending) },
+      { slug: PLAN_SLUG, ending: Promise.resolve(ending), visited: new Set() },
     )
     await within(lifetime.settled(), "auto mode read failure", STEP_WAIT_MS)
     return notices.at(-1)

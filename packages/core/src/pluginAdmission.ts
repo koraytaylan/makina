@@ -61,7 +61,7 @@ interface AdmitBackgroundRunOptions {
   dependencies: RunDependencies
   caller?: AbortSignal
   priorAttempts?: number
-  auto?: true
+  auto?: ReadonlySet<string>
   allowSelfRepair?: boolean
 }
 

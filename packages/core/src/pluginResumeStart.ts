@@ -123,7 +123,7 @@ function continueAutoModeIfNeeded(
   input: ResumeInput,
   dependencies: RunDependencies,
   ending: Promise<RunEnding>,
-  auto: boolean | undefined,
+  auto: ReadonlySet<string> | undefined,
 ): void {
   if (!auto) {
     return
@@ -135,7 +135,7 @@ function continueAutoModeIfNeeded(
       root: input.root,
       planFilter: dependencies.config.planFilter,
     },
-    { slug: input.slug, ending },
+    { slug: input.slug, ending, visited: auto },
   )
 }
 

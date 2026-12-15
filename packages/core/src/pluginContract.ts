@@ -166,8 +166,8 @@ type ImplementDependencies = Pick<
 
 /** How one start of a plan differs from a person's `/makina-implement <plan>`. */
 interface StartMode {
-  /** Auto mode starts the run. */
-  readonly auto?: true | undefined
+  /** Plans already attempted by the auto mode starting this run. */
+  readonly auto?: ReadonlySet<string> | undefined
   /** A delivered plan's request is only looked at: requested changes start no feedback round. */
   readonly withoutRound?: boolean | undefined
   /**
@@ -214,8 +214,8 @@ type RunSupervision = Pick<
   PluginWorkflows,
   "modelExists" | "lifetime" | "repairs" | "keepRunLocationLoaded"
 > & {
-  /** Set when auto mode started the run: an unload's resume marker then carries auto mode on. */
-  readonly auto?: true
+  /** Plans already attempted by the auto mode that started the run. */
+  readonly auto?: ReadonlySet<string>
   /** Invoked once self-repair acquires its lock, so a yielded lock contention keeps the resume marker. */
   readonly onRepairLockAcquired?: () => void
 }

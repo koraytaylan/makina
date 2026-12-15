@@ -235,7 +235,7 @@ async function plansLeftOut(
 function planStart(
   dependencies: ImplementDependencies,
   input: { readonly sessionId: string; readonly root: string },
-  auto?: true,
+  auto?: ReadonlySet<string>,
 ): PlanStart {
   const { api, log, toolCalling, onTaskStage } = dependencies
   return async (slug, signal, withoutRound) => {

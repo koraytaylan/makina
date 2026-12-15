@@ -225,7 +225,7 @@ test("a plugin reload during auto mode resumes the interrupted run and carries a
   expect(await reloadDuringAutoMode(api)).toBe(
     `${INTERRUPTED_AUTO_MODE} after 1 plan attempted; the next load resumes ${FIRST_SLUG}, and auto mode then carries on with the remaining plans.`,
   )
-  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ auto: true })
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ auto: new Set() })
   expect(noticeTexts(api).some((text) => text.includes("auto mode finished"))).toBe(false)
   await command(api)
   const finished = await api.waitForNoticeContaining("Makina auto mode finished")
@@ -234,6 +234,28 @@ test("a plugin reload during auto mode resumes the interrupted run and carries a
   )
   expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${SECOND_SLUG}.`)
   expect(api.reports.some((text) => text.includes("completed: plan 0001-result"))).toBe(true)
+})
+
+test("auto mode remembers a refused plan across a reload until a new invocation", async () => {
+  await repository()
+  await secondPlan("# no frontmatter\n")
+  await stoppedRun(SECOND_SLUG)
+  const api = new CommandSessions(() => root)
+  await reloadDuringAutoMode(api)
+  await command(api)
+  const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+  const attempt = `Makina auto mode: resuming ${SECOND_SLUG}.`
+  expect(noticeTexts(api).filter((text) => text === attempt)).toHaveLength(1)
+  expect(String(finished.description)).toContain("2 plans attempted")
+  const next = new CommandSessions(() => root)
+  const { command: implement } = await command(next)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  await next.waitForNoticeContaining("Makina auto mode finished")
+  expect(noticeTexts(next)).toContain(attempt)
 })
 
 test("a reload that left no resume marker tells the person to run auto mode again and starts no other plan", async () => {
@@ -256,7 +278,7 @@ test("an auto-resume refused for an unavailable model keeps auto mode on its ret
   await reloadDuringAutoMode(api)
   await command(api, false)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ attempts: 2, auto: true })
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ attempts: 2, auto: new Set() })
 })
 
 test("an automatic repair that a reload interrupts keeps auto mode on its marker only for a run auto mode started", async () => {
@@ -265,17 +287,17 @@ test("an automatic repair that a reload interrupts keeps auto mode on its marker
   await repository(FAILING_PROOF_SETTINGS)
   const unloaded = new AbortController()
   unloaded.abort()
-  const interrupted = (auto?: true) =>
+  const interrupted = (auto?: ReadonlySet<string>) =>
     repairEnd({ log, root, plan } as unknown as RunDependencies, undefined, {
       lifetime: { signal: unloaded.signal } as PluginLifetime,
       priorAttempts: 0,
       stopCause: () => "unused",
       auto,
     })
-  expect(await interrupted(true)).toEqual({ kind: "unloaded" })
+  expect(await interrupted(new Set([SECOND_SLUG]))).toEqual({ kind: "unloaded" })
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
     reason: SELF_REPAIR_REASON,
-    auto: true,
+    auto: new Set([SECOND_SLUG]),
   })
   expect(await interrupted()).toEqual({ kind: "unloaded" })
   expect(readAutoResumeMarker(root, RESULT_SLUG)).not.toHaveProperty("auto")

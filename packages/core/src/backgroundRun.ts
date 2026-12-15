@@ -13,6 +13,7 @@ import { isMissingFileError, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from ".
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
+import { planDirectoryPattern } from "./patterns.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 interface BackgroundRun {
@@ -20,8 +21,8 @@ interface BackgroundRun {
   readonly root: string
   /** Plan slug this run executes; locates its resume marker. */
   readonly slug: string
-  /** Set when auto mode started the run, so its unload marker lets the next instance carry auto mode on. */
-  readonly auto?: true
+  /** Auto mode’s earlier attempts, shared until unload to avoid copying the history per plan. */
+  readonly auto?: ReadonlySet<string>
   /**
    * Plugin instance that admitted the run. The registry is process-wide and
    * survives module reloads, so two instances never start the same plan twice,
@@ -75,12 +76,12 @@ interface AutoResumeMarker {
   at: number
   attempts: number
   reason: string
-  auto?: true
+  auto?: ReadonlySet<string>
 }
 
-/** The marker field that keeps auto mode attached to a run across reloads; empty unless `auto` is exactly true. */
-function autoModeField(auto: unknown): { auto?: true } {
-  if (auto === true) {
+/** An empty set starts auto mode with no prior attempts. Absence denotes a standalone or watch run. */
+function autoModeField(auto: ReadonlySet<string> | undefined): { auto?: ReadonlySet<string> } {
+  if (auto !== undefined) {
     return { auto }
   }
   return {}
@@ -142,11 +143,21 @@ function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | un
     isNonNegativeSafeInteger(record.attempts) &&
     typeof record.reason === "string"
   ) {
+    // Older markers have only the flag. Never discard corrupt history and retry the whole queue.
+    const { visited = [] } = record
+    if (
+      !(
+        Array.isArray(visited) &&
+        visited.every((entry) => typeof entry === "string" && planDirectoryPattern.test(entry))
+      )
+    ) {
+      return undefined
+    }
     return {
       at: record.at,
       attempts: record.attempts,
       reason: record.reason,
-      ...autoModeField(record.auto),
+      ...(record.auto === true && { auto: new Set<string>(visited) }),
     }
   }
   return undefined
@@ -162,7 +173,9 @@ function writeAutoResumeMarker(root: string, slug: string, marker: AutoResumeMar
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
     mkdirSync(slugDir(root, slug), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-    writeFileSync(temporary, JSON.stringify(marker), { mode: PRIVATE_FILE_MODE })
+    const { auto, ...fields } = marker
+    const record = { ...fields, ...(auto !== undefined && { auto: true, visited: [...auto] }) }
+    writeFileSync(temporary, JSON.stringify(record), { mode: PRIVATE_FILE_MODE })
     renameSync(temporary, path)
     return true
   } catch {
@@ -195,7 +208,7 @@ function trackBackgroundRun(
   plan: { root: string; slug: string },
   controller: AbortController,
   outcome: Promise<string>,
-  options: { owner: object; priorAttempts?: number; auto?: true },
+  options: { owner: object; priorAttempts?: number; auto?: ReadonlySet<string> },
 ): void {
   const key = backgroundRunKey(plan.root, plan.slug)
   const run: BackgroundRun = {

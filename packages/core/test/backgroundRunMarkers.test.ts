@@ -84,7 +84,7 @@ test("an unloaded run keeps auto mode on its marker, and only a literal true cou
   const root = await fixture()
   const ordinary = await fixture()
   const settlers: Array<(value: string) => void> = []
-  const track = (where: string, options: { auto?: true }): Promise<string> => {
+  const track = (where: string, options: { auto?: ReadonlySet<string> }): Promise<string> => {
     const { promise, resolve } = Promise.withResolvers<string>()
     settlers.push(resolve)
     trackBackgroundRun({ root: where, slug: SLUG }, new AbortController(), promise, {
@@ -93,11 +93,14 @@ test("an unloaded run keeps auto mode on its marker, and only a literal true cou
     })
     return promise
   }
-  track(root, { auto: true })
+  track(root, { auto: new Set(["0002-prior"]) })
   track(ordinary, {})
   abortBackgroundRun(backgroundRunKey(root, SLUG))
   abortBackgroundRun(backgroundRunKey(ordinary, SLUG))
-  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({ reason: "plugin unloaded", auto: true })
+  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({
+    reason: "plugin unloaded",
+    auto: new Set(["0002-prior"]),
+  })
   expect(readAutoResumeMarker(ordinary, SLUG)).not.toHaveProperty("auto")
   await writeFile(
     join(slugDir(root, SLUG), "auto-resume.json"),
@@ -111,6 +114,19 @@ test("an unloaded run keeps auto mode on its marker, and only a literal true cou
   for (const settle of settlers) {
     settle("stopped")
   }
+})
+
+test("auto mode accepts a legacy marker but never restarts with malformed attempt history", async () => {
+  const root = await fixture()
+  const marker = { at: 1, attempts: 1, reason: "plugin unloaded", auto: true }
+  await mkdir(slugDir(root, SLUG), { recursive: true })
+  const path = join(slugDir(root, SLUG), "auto-resume.json")
+  await writeFile(path, JSON.stringify(marker))
+  expect(readAutoResumeMarker(root, SLUG)?.auto).toEqual(new Set())
+  await writeFile(path, JSON.stringify({ ...marker, visited: null }))
+  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+  await writeFile(path, JSON.stringify({ ...marker, visited: ["bogus"] }))
+  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
 })
 
 test("a freshly evaluated module copy shares the registry and sees a predecessor's run", async () => {

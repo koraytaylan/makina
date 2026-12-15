@@ -145,7 +145,7 @@ async function repairEnd(
     priorAttempts: number | undefined
     stopCause: () => string
     rejected?: true
-    auto?: true
+    auto?: ReadonlySet<string>
   },
 ): Promise<RepairEnd> {
   const { log, root } = deps

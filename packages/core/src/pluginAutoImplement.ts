@@ -53,10 +53,11 @@ interface AutoModeInput {
 }
 
 /** Auto mode as the plans it runs see it, with the plan filter it chooses them by. */
-type AutoMode = ModeRun & Pick<AutoModeInput, "planFilter">
+type AutoMode = ModeRun & Pick<AutoModeInput, "planFilter"> & { readonly visited: Set<string> }
 
 /** The run auto mode carries on from after a plugin reload: its plan, and how it settles. */
 interface PreviousRun {
+  readonly visited: ReadonlySet<string>
   readonly slug: string
   readonly ending: Promise<RunEnding>
 }
@@ -231,12 +232,14 @@ async function runAutoMode(
     ;({ control } = acquired)
   }
   try {
+    const visited = new Set(previous?.visited)
     const mode: AutoMode = {
+      visited,
       name: AUTO_MODE_NAME,
       root: input.root,
       log,
       notify,
-      start: planStart(dependencies, input, true),
+      start: planStart(dependencies, input, visited),
       stop: personStop(control.signal, lifetime.signal),
       planFilter: input.planFilter,
     }
@@ -252,7 +255,7 @@ async function autoModeEnding(
   ended: AbortSignal,
   previous: PreviousRun | undefined,
 ): Promise<string> {
-  const visited = new Set<string>()
+  const { visited } = mode
   let end: AutoModeEnd | undefined
   if (previous) {
     visited.add(previous.slug)
@@ -420,7 +423,7 @@ function autoModeResumingPlan(
     return undefined
   }
   try {
-    if (readAutoResumeMarker(root, last)?.auto === true) {
+    if (readAutoResumeMarker(root, last)?.auto !== undefined) {
       return last
     }
   } catch (error) {
