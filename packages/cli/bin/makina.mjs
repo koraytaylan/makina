@@ -44,10 +44,7 @@ if (probe.error !== undefined || probe.status !== 0) {
 }
 const found = probe.stdout.trim()
 const [, , command] = process.argv
-if (
-  (command === undefined || BUN_GUARDED_COMMANDS.has(command)) &&
-  !versionAtLeast(found, minimum)
-) {
+if (command !== undefined && BUN_GUARDED_COMMANDS.has(command) && !versionAtLeast(found, minimum)) {
   refuse(
     `makina runs on Bun ${minimum} or later, and the bun on PATH is ${found}; upgrade it (bun upgrade, or see ${BUN_SITE}), then run makina again.`,
   )

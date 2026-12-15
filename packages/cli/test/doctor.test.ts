@@ -253,3 +253,32 @@ test("runDoctor overlaps sandbox and host find probes concurrently", async () =>
   )
   expect(report.ok).toBe(true)
 })
+
+test("incomplete plugin pairs, gone live guard entries, and partial OpenCode entries are caught", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  await rm(join(paths.entryDir, "tui.ts"))
+  const partialOpenCode = await runDoctor(paths, MINIMUM_BUN, healthy())
+  expect(partialOpenCode.lines[OPENCODE_LINE]).toContain("makina is not installed")
+
+  const pairOnly = await checkout(fixture)
+  const pairSnapshot = await installSnapshot(pairOnly, { host: "claude" })
+  await writeSettings(pairOnly, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, pairSnapshot]]))
+  const incomplete = await runDoctor(pairOnly, MINIMUM_BUN, healthy())
+  expect(incomplete.ok).toBe(false)
+  expect(incomplete.lines[CLAUDE_LINE]).toContain("plugin pair")
+
+  const liveBroken = await checkout(fixture)
+  await writeSettings(
+    liveBroken,
+    Object.fromEntries([
+      [
+        CLAUDE_CODE_PLUGIN_DIRS_KEY,
+        [liveBroken.repository, join(liveBroken.repository, GUARD_PLUGIN_FOLDER)].join(":"),
+      ],
+    ]),
+  )
+  const missingLiveGuard = await runDoctor(liveBroken, MINIMUM_BUN, healthy())
+  expect(missingLiveGuard.ok).toBe(false)
+  expect(missingLiveGuard.lines[CLAUDE_LINE]).toContain("no longer exist")
+})

@@ -5,9 +5,10 @@
  * leaves no temporary folder behind.
  */
 import { expect, test } from "bun:test"
-import { readFile } from "node:fs/promises"
+import { chmod, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PATH_KEY } from "@makina/core/externalKeys.ts"
+import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { within } from "@makina/core/test/timing.ts"
 import { RELEASE_TARBALL } from "../scripts/releaseAssets.ts"
@@ -30,6 +31,7 @@ import {
 const ANSWER_TIMEOUT_MS = 15_000
 /** How many hexadecimal digits a SHA-256 has. */
 const SHA256_DIGITS = 64
+const EXECUTABLE_MODE = 0o755
 
 test(
   "with no words the script installs the latest release from an empty directory, and removes what it downloaded",
@@ -189,6 +191,53 @@ test(
     expect(run.stdout).not.toContain("stub")
     expect(run.code).not.toBe(0)
     expect(run.left).toEqual([])
+  },
+  SCRIPT_TEST_MS,
+)
+
+test(
+  "install.sh allows doctor/version on older Bun, refuses native Windows, and preserves piped stdin when run as a file",
+  async () => {
+    const mirror = await fixture()
+    await publish(mirror, join("latest", "download"), "latest", {
+      files: {
+        "package.json": `${JSON.stringify({ name: "makina", version: "9.9.9", engines: { bun: ">=99.0.0" } })}\n`,
+        "packages/cli/src/main.ts":
+          'import process from "node:process"\nconst body = process.argv[2] === "read-stdin" ? await new Response(Bun.stdin.stream()).text() : ""\nconsole.log(["stub", process.argv.slice(2).join(","), body].join(":"))\n',
+      },
+    })
+    const doc = await install(mirror, { words: ["version"] })
+    expect({ code: doc.code, stdout: doc.stdout.trim() }).toMatchObject({ code: 0 })
+    expect(doc.stdout).toContain("stub:version:")
+
+    const winBin = await fixture()
+    const uname = join(winBin, "uname")
+    await writeFile(uname, "#!/bin/sh\necho MINGW64_NT-10.0\n")
+    await chmod(uname, EXECUTABLE_MODE)
+    const win = await install(mirror, {
+      variables: Object.fromEntries([[PATH_KEY, `${winBin}:${hostEnvironment()[PATH_KEY] ?? ""}`]]),
+    })
+    expect(win.code).not.toBe(0)
+    expect(win.stderr).toContain("WSL 2")
+
+    const stdinMirror = await fixture()
+    await publish(stdinMirror, join("latest", "download"), "latest", {
+      files: {
+        "packages/cli/src/main.ts":
+          'import process from "node:process"\nconst body = process.argv[2] === "read-stdin" ? await new Response(Bun.stdin.stream()).text() : ""\nconsole.log(["stub", process.argv.slice(2).join(","), body].join(":"))\n',
+      },
+    })
+    const { env, temporary } = await machine(stdinMirror)
+    const child = Bun.spawn(["/bin/sh", SCRIPT, "read-stdin"], {
+      env,
+      stdin: new TextEncoder().encode("piped-secret\n"),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+    expect(code).toBe(0)
+    expect(stdout).toContain("stub:read-stdin:piped-secret")
+    expect(await leftIn(temporary)).toEqual([])
   },
   SCRIPT_TEST_MS,
 )

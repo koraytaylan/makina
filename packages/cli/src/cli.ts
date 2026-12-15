@@ -4,6 +4,8 @@
  * command is refused with the help.
  */
 import { errorMessage, refusalOf } from "@makina/core/errorMessage.ts"
+import { type HostPlatform, hostPlatform } from "@makina/core/hostPlatform.ts"
+import { unsupportedHostRefusal } from "@makina/core/hostSupport.ts"
 import { type AuthContext, authCommand } from "./authCommand.ts"
 import { type CliManifest, requireSupportedBun } from "./cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "./doctor.ts"
@@ -15,6 +17,7 @@ interface CliContext extends InstallContext {
   readonly probes: DoctorProbes
   readonly auth: AuthContext
   readonly bunVersion?: string
+  readonly platform?: HostPlatform
 }
 
 /** What a command printed and how it ended. */
@@ -61,6 +64,14 @@ function succeeded(lines: readonly string[]): CliOutcome {
   return { stdout: lines, stderr: [], code: 0 }
 }
 
+function requireMutatingHostAndBun(context: CliContext): void {
+  const unsupported = unsupportedHostRefusal(context.platform ?? hostPlatform())
+  if (unsupported !== undefined) {
+    throw new Error(unsupported)
+  }
+  requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
+}
+
 /** Runs one command, letting a refusal or failure reach runCommandLine. */
 async function dispatch(
   command: string | undefined,
@@ -69,13 +80,13 @@ async function dispatch(
 ): Promise<CliOutcome> {
   switch (command) {
     case "install":
-      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
+      requireMutatingHostAndBun(context)
       return succeeded(await installCommand(words, context))
     case "uninstall":
-      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
+      requireMutatingHostAndBun(context)
       return succeeded(await uninstallCommand(words, context))
     case "auth":
-      requireSupportedBun(context.manifest.minimumBun, context.bunVersion)
+      requireMutatingHostAndBun(context)
       return succeeded(await authCommand(words, context.auth))
     case "doctor": {
       const report = await runDoctor(context.paths, context.manifest.minimumBun, context.probes)

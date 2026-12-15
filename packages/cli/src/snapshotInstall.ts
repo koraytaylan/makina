@@ -155,10 +155,18 @@ async function planClaudeSettings(
   return {
     previous: judged.flatMap(({ snapshot }) => snapshot ?? []),
     write: async () => {
-      if (entries.join() !== read.entries.join()) {
+      const changed = entries.join() !== read.entries.join()
+      if (changed) {
         await writePluginDirs(read, entries)
       }
-      await recordClaudeSnapshot(paths, pluginDir)
+      try {
+        await recordClaudeSnapshot(paths, pluginDir)
+      } catch (error) {
+        if (changed) {
+          await writePluginDirs(read, read.entries).catch(() => undefined)
+        }
+        throw error
+      }
     },
   }
 }

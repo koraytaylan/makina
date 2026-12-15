@@ -218,3 +218,23 @@ test("an unsupported Bun refuses install, uninstall, and auth while doctor still
   expect(doc.stderr).toEqual([])
   expect(doc.stdout[0]).toContain("Platform:")
 })
+
+test("native Windows platform refuses install, uninstall, and auth while version/help still run", async () => {
+  const paths = await checkout(fixture)
+  const { context: cli } = await context(paths, undefined)
+  const win = { ...cli, platform: "windows" as const }
+  await forEachSequentially(
+    [
+      ["install", "opencode"],
+      ["uninstall", "opencode"],
+      ["auth", "login", "github"],
+    ],
+    async (words) => {
+      const outcome = await runCommandLine(words, win)
+      expect(outcome.code).toBe(FAILURE_EXIT_CODE)
+      expect(outcome.stderr[0]).toContain("Windows")
+    },
+  )
+  expect(await deployLeftovers(paths)).toEqual([])
+  expect((await runCommandLine(["version"], win)).code).toBe(0)
+})

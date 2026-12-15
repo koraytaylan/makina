@@ -107,6 +107,9 @@ check_bun_version() {
 }
 
 main() {
+  case "$(uname -s 2>/dev/null || true)" in
+    MINGW*|MSYS*|CYGWIN*) fail "makina does not run on Windows itself; install WSL 2 and run makina inside its Linux; nothing was changed." ;;
+  esac
   require bun " (install it from https://bun.sh)"
   require curl ""
   require tar ""
@@ -127,14 +130,24 @@ main() {
   download "$url/$tarball.sha256" "$work/$tarball.sha256"
   check_download "$work/$tarball" "$work/$tarball.sha256"
   tar -xzf "$work/$tarball" -C "$work/release" || fail "could not unpack the download; nothing was changed."
-  check_bun_version "$work/release"
+  case "$1" in
+    doctor|version|--version|help|--help) ;;
+    *) check_bun_version "$work/release" ;;
+  esac
   say "installing makina's dependencies from the release's lockfile"
   install_dependencies "$work/release"
 
   say "running makina $*"
   launcher=$work/release/packages/cli/src/main.ts
   status=0
-  if [ -t 0 ]; then
+  is_piped_script=0
+  if [ -f "$0" ]; then
+    case ${0##*/} in
+      sh|-sh|bash|-bash|dash|-dash|zsh|-zsh|ksh|-ksh|ash|-ash) ;;
+      *) is_piped_script=1 ;;
+    esac
+  fi
+  if [ -t 0 ] || [ "$is_piped_script" = 1 ]; then
     bun "$launcher" "$@" || status=$?
   elif [ -t 1 ]; then
     # Under `curl | sh` standard input is this script, so answers come from the terminal standard output writes to.

@@ -53,6 +53,9 @@ describe.skipIf(NODE === null)("with Node installed", () => {
     expect(doc.code).toBe(0)
     expect(doc.output).toContain("launched:")
     expect(doc.output).toContain("doctor")
+    const bare = await launch(old, "")
+    expect(bare.code).toBe(0)
+    expect(bare.output).toContain("launched:")
   })
 
   test("a command line a signal ended ends the launcher by the same signal, never with status 0", async () => {

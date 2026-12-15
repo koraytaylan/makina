@@ -7,7 +7,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import type { HostPlatform } from "@makina/core/hostPlatform.ts"
-import { entryPath } from "./claudeSettings.ts"
+import { entryPath, GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
 import { type OwnPluginDir, ownPluginDirs } from "./installedHosts.ts"
 import { installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
@@ -113,6 +113,17 @@ async function claudeFinding(
       line: {
         mark: "fix",
         text: `Claude Code (${where}): ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings} names makina folders that no longer exist (${gone.join(", ")}); run makina install claude.`,
+      },
+    }
+  }
+  const resolved = installed.map(({ entry }) => entryPath(entry) ?? entry)
+  const hasPairedGuard = resolved.some((dir) => resolved.includes(join(dir, GUARD_PLUGIN_FOLDER)))
+  if (!hasPairedGuard) {
+    return {
+      runs: false,
+      line: {
+        mark: "fix",
+        text: `Claude Code (${where}): ${CLAUDE_CODE_PLUGIN_DIRS_KEY} of ${paths.claudeSettings} is missing part of makina's plugin pair (both makina and ${GUARD_PLUGIN_FOLDER} are required); run makina install claude.`,
       },
     }
   }

@@ -141,14 +141,15 @@ async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
 /** Which entries an install left for OpenCode: snapshot entries, live entries naming a checkout, or none of makina's. */
 type EntryKind = "snapshot" | "live" | undefined
 
-/** The kind of makina entry the server entry module in the entry directory is, judged by how it begins. */
+/** The kind of makina entries the entry directory holds when every entry module matches, or undefined. */
 async function installedEntryKind(paths: SnapshotPaths): Promise<EntryKind> {
-  const [server = ""] = ENTRY_MODULES
-  const text = await unlessMissing(readFile(join(paths.entryDir, server), "utf8"))
-  if (text?.startsWith(SNAPSHOT_ENTRY_HEAD)) {
+  const texts = await Promise.all(
+    ENTRY_MODULES.map((name) => unlessMissing(readFile(join(paths.entryDir, name), "utf8"))),
+  )
+  if (texts.every((text) => text?.startsWith(SNAPSHOT_ENTRY_HEAD) === true)) {
     return "snapshot"
   }
-  if (text?.startsWith(LIVE_ENTRY_HEAD)) {
+  if (texts.every((text) => text?.startsWith(LIVE_ENTRY_HEAD) === true)) {
     return "live"
   }
   return undefined

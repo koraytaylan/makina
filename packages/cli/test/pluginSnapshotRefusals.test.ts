@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test"
 import { chmod, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
+import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -200,4 +201,19 @@ describe.skipIf(RUNS_AS_ROOT)("host all rollback", () => {
       await chmod(paths.entryDir, OWNER_ALL)
     }
   })
+})
+
+test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude settings change restores both", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths, { host: "opencode" })
+  const prevPointer = await readFile(pointerPath(paths), "utf8")
+  await writeSettings(paths, { env: Object.fromEntries([["KEEP_ME", "yes"]]) })
+  const originalSettings = await readFile(paths.claudeSettings, "utf8")
+  await commitRevision(paths.repository, SECOND_REVISION)
+  const blockingPointer = join(paths.snapshotHome, CURRENT_CLAUDE_SNAPSHOT)
+  await mkdir(blockingPointer, { recursive: true })
+  await expect(installSnapshot(paths, { host: "all" })).rejects.toThrow()
+  expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(originalSettings)
+  expect(await pathPresent(first)).toBe(true)
 })
