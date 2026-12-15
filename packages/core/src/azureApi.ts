@@ -130,14 +130,34 @@ function azureRequest(
   call: AzureCall,
   method: "GET" | "POST" | "PATCH",
   url: string,
-  payload: { readonly body?: unknown; readonly contentType?: string } = {},
+  payload: {
+    readonly body?: unknown
+    readonly contentType?: string
+    readonly idempotent?: boolean
+  } = {},
 ): ServiceRequest {
   const headers = {
     [AUTHORIZATION_HEADER]: basicAuthorization("", call.connection.token),
     [USER_AGENT_HEADER]: USER_AGENT,
     [X_TFS_FEDAUTHREDIRECT_HEADER]: SUPPRESS_SIGN_IN,
   }
-  return { service: AZURE_SERVICE, method, url, headers, ...payload, signal: call.signal }
+  const request: ServiceRequest = {
+    service: AZURE_SERVICE,
+    method,
+    url,
+    headers,
+    signal: call.signal,
+  }
+  if (payload.body !== undefined) {
+    Object.assign(request, { body: payload.body })
+  }
+  if (payload.contentType !== undefined) {
+    Object.assign(request, { contentType: payload.contentType })
+  }
+  if (payload.idempotent !== undefined) {
+    Object.assign(request, { idempotent: payload.idempotent })
+  }
+  return request
 }
 
 /** The JSON body of `GET url`. */
@@ -146,8 +166,18 @@ async function azureGet(call: AzureCall, url: string): Promise<unknown> {
 }
 
 /** The JSON body of `POST url` with `body`. */
-async function azurePost(call: AzureCall, url: string, body: unknown): Promise<unknown> {
-  return (await serviceRequest(azureRequest(call, "POST", url, { body }), call.limits)).body
+async function azurePost(
+  call: AzureCall,
+  url: string,
+  body: unknown,
+  options: { readonly idempotent?: boolean } = {},
+): Promise<unknown> {
+  return (
+    await serviceRequest(
+      azureRequest(call, "POST", url, { body, idempotent: options.idempotent }),
+      call.limits,
+    )
+  ).body
 }
 
 /** The JSON body of `PATCH url` with the JSON Patch document `operations`. */

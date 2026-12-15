@@ -107,3 +107,16 @@ test("concurrent fetches in one repository each answer their own ref's commit", 
   ])
   expect(fetched).toEqual([first, second, first, second])
 })
+
+test("a fetch returns immediately when the advertised commit already exists locally, and falls back to fetching the ref when raw-OID fetch is refused", async () => {
+  const fixture = await remoteFixture()
+  await pushCommit(fixture.root, { url: fixture.remote, commit: fixture.base, branch: "main" })
+  expect(await fetchRemoteCommit(fixture.root, fixture.remote, MAIN)).toBe(fixture.base)
+
+  const allowAny = "allowAny"
+  const allowTip = "allowTip"
+  await gitOk(fixture.remote, ["config", `uploadpack.${allowAny}SHA1InWant`, "false"])
+  await gitOk(fixture.remote, ["config", `uploadpack.${allowTip}SHA1InWant`, "false"])
+  const foreign = await foreignCommit(fixture, { branch: "main", ref: MAIN, name: "fallback" })
+  expect(await fetchRemoteCommit(fixture.root, fixture.remote, MAIN)).toBe(foreign)
+})

@@ -26,6 +26,8 @@ interface ServiceRequest {
   readonly body?: unknown
   /** The media type the body is sent as, when the service wants a JSON dialect such as JSON Patch. */
   readonly contentType?: string
+  /** Override whether failed/timed-out attempts may be retried, e.g. for read-only POST queries. */
+  readonly idempotent?: boolean
   readonly signal?: AbortSignal
 }
 

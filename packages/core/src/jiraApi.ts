@@ -120,11 +120,18 @@ async function jiraCall(
   options: {
     readonly query?: Readonly<Record<string, string>>
     readonly body?: unknown
+    readonly idempotent?: boolean
     readonly signal: AbortSignal | undefined
   },
 ): Promise<unknown> {
   const url = apiUrl(context, path, options.query)
-  const request = { ...jiraRequest(context, method, url, options.signal), body: options.body }
+  const request: ServiceRequest = {
+    ...jiraRequest(context, method, url, options.signal),
+    body: options.body,
+  }
+  if (options.idempotent !== undefined) {
+    Object.assign(request, { idempotent: options.idempotent })
+  }
   return (await serviceRequest(request, context.limits)).body
 }
 

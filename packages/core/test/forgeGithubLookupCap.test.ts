@@ -28,11 +28,13 @@ test("a look asks about no more people than the lookup cap, oldest first, and st
     const times = commentBy(github, number, developers(MAX_AUTHOR_LOOKUPS + 1, "write"))
     const first = await feedbackOf(github, number)
     expect(first.notes.map((note) => note.author)).toEqual(logins.slice(0, MAX_AUTHOR_LOOKUPS))
-    expect(askedAbout(github)).toEqual(logins.slice(0, MAX_AUTHOR_LOOKUPS))
+    expect(new Set(askedAbout(github))).toEqual(new Set(logins.slice(0, MAX_AUTHOR_LOOKUPS)))
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 1])
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.notes.map((note) => note.author)).toEqual(logins.slice(MAX_AUTHOR_LOOKUPS))
-    expect(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS)).toEqual(logins.slice(MAX_AUTHOR_LOOKUPS))
+    expect(new Set(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS))).toEqual(
+      new Set(logins.slice(MAX_AUTHOR_LOOKUPS)),
+    )
     expect(second.cursor).toBe(times.at(-1))
   })
 })
@@ -45,7 +47,7 @@ test("a request for changes by a person who may write is reported at once, howev
     expect(first.changesRequested).toBe(true)
     expect(first.notes.map((note) => note.body)).toEqual(["Split it."])
     expect(askedAbout(github)).toHaveLength(MAX_AUTHOR_LOOKUPS)
-    expect(askedAbout(github)[0]).toBe("ana")
+    expect(askedAbout(github)).toContain("ana")
     // One commenter was not asked about, so the cursor stops before that comment and the next look
     // reads it, and with it the request that still stands after the cursor.
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 2])
@@ -72,11 +74,11 @@ test("what a person asked about wrote after the stop is answered now and read ag
     const times = github.comments(number).map((comment) => comment.createdAt)
     const first = await feedbackOf(github, number)
     expect(first.notes.map((note) => note.body)).toEqual([...logins, "Again."])
-    expect(askedAbout(github)).toEqual(logins)
+    expect(new Set(askedAbout(github))).toEqual(new Set(logins))
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 1])
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.notes.map((note) => note.body)).toEqual(["Late.", "Again."])
-    expect(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS)).toEqual(["ben", "dev0"])
+    expect(new Set(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS))).toEqual(new Set(["ben", "dev0"]))
     expect(second.cursor).toBe(times.at(-1))
   })
 })

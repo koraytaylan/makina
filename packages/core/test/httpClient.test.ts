@@ -5,11 +5,13 @@ import {
   BAD_REQUEST,
   CREATED,
   FAST_LIMITS,
+  FORBIDDEN,
   jsonReply,
   NO_CONTENT,
   NOT_FOUND,
   OK,
   rejectionOf,
+  SERVICE_UNAVAILABLE,
   UNAUTHORIZED,
   UNPROCESSABLE_CONTENT,
   withService,
@@ -182,6 +184,66 @@ test("a request body is sent as JSON unless the request names its own media type
       expect(json?.headers.get("content-type")).toBe("application/json")
       expect(jsonPatch?.headers.get("content-type")).toBe("application/json-patch+json")
       expect(JSON.parse(jsonPatch?.body ?? "")).toEqual(operations)
+    },
+  )
+})
+
+test("an HTTP-date Retry-After and GitLab ratelimit-reset headers are parsed for backoff", async () => {
+  const oneSecondMs = 1000
+  const expectedRequests = 3
+  const pastHttpDate = new Date(Date.now() - oneSecondMs).toUTCString()
+  let count = 0
+  await withService(
+    () => {
+      count += 1
+      if (count === 1) {
+        return new Response(JSON.stringify({ message: "slow down" }), {
+          status: SERVICE_UNAVAILABLE,
+          headers: { "content-type": "application/json", "retry-after": pastHttpDate },
+        })
+      }
+      if (count === 2) {
+        return new Response(JSON.stringify({ message: "gitlab limit" }), {
+          status: FORBIDDEN,
+          headers: {
+            "content-type": "application/json",
+            "ratelimit-remaining": "0",
+            "ratelimit-reset": String(Math.floor(Date.now() / oneSecondMs)),
+          },
+        })
+      }
+      return jsonReply({ ok: true })
+    },
+    async (service) => {
+      const reply = await serviceRequest(get(service.url("/limit")), {
+        ...FAST_LIMITS,
+        attempts: expectedRequests,
+      })
+      expect(reply.body).toEqual({ ok: true })
+      expect(service.requests).toHaveLength(expectedRequests)
+    },
+  )
+})
+
+test("an idempotent POST query is retried on timeout", async () => {
+  const holdMs = 60
+  const timeoutMs = 15
+  let count = 0
+  await withService(
+    async () => {
+      count += 1
+      if (count === 1) {
+        await Bun.sleep(holdMs)
+      }
+      return jsonReply({ ok: true })
+    },
+    async (service) => {
+      const reply = await serviceRequest(
+        get(service.url("/wiql"), { method: "POST", body: { query: "x" }, idempotent: true }),
+        { ...FAST_LIMITS, timeoutMs, attempts: 2 },
+      )
+      expect(reply.body).toEqual({ ok: true })
+      expect(service.requests).toHaveLength(2)
     },
   )
 })

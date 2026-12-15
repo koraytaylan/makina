@@ -123,7 +123,7 @@ async function listedIds(call: AzureCall, query: string): Promise<readonly numbe
   const url = azureUrl(call.connection, "/wit/wiql", {
     [TOP_PARAMETER]: String(MAX_LISTED_ITEMS + 1),
   })
-  const reply = await azurePost(call, url, { query })
+  const reply = await azurePost(call, url, { query }, { idempotent: true })
   if (!(isPlainRecord(reply) && Array.isArray(reply.workItems))) {
     throw replyFailure(LISTING, "without a list of work items")
   }
@@ -151,7 +151,9 @@ async function batchItems(
   ids: readonly number[],
 ): Promise<readonly RepliedWorkItem[]> {
   const body = { ids, fields: ITEM_FIELDS, errorPolicy: "omit" }
-  const reply = await azurePost(call, azureUrl(call.connection, "/wit/workitemsbatch"), body)
+  const reply = await azurePost(call, azureUrl(call.connection, "/wit/workitemsbatch"), body, {
+    idempotent: true,
+  })
   const address = projectAddress(call.connection)
   const asked = new Set(ids)
   const seen = new Set<number>()

@@ -6,7 +6,9 @@
 import { asRefusal } from "./errorMessage.ts"
 import {
   DETAILED_MERGE_STATUS_KEY,
+  DIFF_REFS_KEY,
   HAS_CONFLICTS_KEY,
+  HEAD_SHA_KEY,
   MERGE_COMMIT_SHA_KEY,
   PER_PAGE_KEY,
   PRIVATE_TOKEN_HEADER,
@@ -140,8 +142,16 @@ async function gitlabList(
   call: GitlabCall,
   path: string,
   query: Readonly<Record<string, string>>,
-  listing: string,
+  target: string | { readonly subject: string; readonly allowTruncated?: boolean },
 ): Promise<readonly unknown[]> {
+  let listing: string
+  let allowTruncated = false
+  if (typeof target === "string") {
+    listing = target
+  } else {
+    listing = target.subject
+    allowTruncated = target.allowTruncated === true
+  }
   const url = projectUrl(call.connection, path, { ...query, [PER_PAGE_KEY]: String(PAGE_SIZE) })
   const { pages, truncated } = await servicePages(
     gitlabRequest(call, "GET", url),
@@ -154,7 +164,7 @@ async function gitlabList(
     },
     call.limits,
   )
-  if (truncated) {
+  if (truncated && !allowTruncated) {
     throw new Error(`GitLab listed ${listing} on more than ${MAX_SERVICE_PAGES} pages`)
   }
   return pages.flatMap((page) => {
@@ -191,14 +201,32 @@ function mergedCommit(reply: Record<string, unknown>, subject: string, head: str
 /** Whether GitLab positively reports that the merge request conflicts with its target branch. */
 function reportsConflict(reply: Record<string, unknown>, subject: string): boolean {
   const hasConflicts = reply[HAS_CONFLICTS_KEY]
-  if (typeof hasConflicts !== "boolean") {
+  if (hasConflicts !== undefined && hasConflicts !== null && typeof hasConflicts !== "boolean") {
     throw replyFailure(subject, "without a conflict flag")
   }
   const detailed = reply[DETAILED_MERGE_STATUS_KEY]
   if (detailed !== undefined && detailed !== null && typeof detailed !== "string") {
     throw replyFailure(subject, "with a detailed merge status that is not text")
   }
-  return hasConflicts || detailed === CONFLICT_STATUS
+  return hasConflicts === true || detailed === CONFLICT_STATUS
+}
+
+/** The head commit id of a merge request, falling back to `diff_refs.head_sha` when `sha` is null. */
+function headCommit(reply: Record<string, unknown>, subject: string): string {
+  const { sha } = reply
+  if (typeof sha === "string" && OBJECT_ID_PATTERN.test(sha)) {
+    return sha
+  }
+  if (sha === undefined || sha === null) {
+    const diffRefs = reply[DIFF_REFS_KEY]
+    if (isPlainRecord(diffRefs)) {
+      const refSha = diffRefs[HEAD_SHA_KEY]
+      if (typeof refSha === "string" && OBJECT_ID_PATTERN.test(refSha)) {
+        return refSha
+      }
+    }
+  }
+  throw replyFailure(subject, "without a head commit")
 }
 
 /** The merge request record in `value`, its iid and web address, or the failure naming what is missing. */
@@ -227,10 +255,7 @@ function parseMergeRequest(value: unknown, subject: string): ChangeRequest {
   if (typeof reply.state !== "string" || state === undefined) {
     throw replyFailure(subject, "without a known state")
   }
-  const head = reply.sha
-  if (typeof head !== "string" || !OBJECT_ID_PATTERN.test(head)) {
-    throw replyFailure(subject, "without a head commit")
-  }
+  const head = headCommit(reply, subject)
   const target = reply[TARGET_BRANCH_KEY]
   if (typeof target !== "string" || target === "") {
     throw replyFailure(subject, "without a target branch")

@@ -3,11 +3,15 @@ import {
   ACCESS_LEVEL_KEY,
   CREATED_AT_KEY,
   DETAILED_MERGE_STATUS_KEY,
+  DIFF_REFS_KEY,
   HAS_CONFLICTS_KEY,
+  HEAD_SHA_KEY,
   MEMBERSHIP_STATE_KEY,
   MERGE_COMMIT_SHA_KEY,
   NEW_LINE_KEY,
   NEW_PATH_KEY,
+  OLD_LINE_KEY,
+  OLD_PATH_KEY,
   SOURCE_PROJECT_ID_KEY,
   SQUASH_COMMIT_SHA_KEY,
   TARGET_BRANCH_KEY,
@@ -219,5 +223,46 @@ test("no failure message quotes the token", async () => {
     const error = await rejectionOf(forge.readRequest(1), "readRequest")
     expect(String(error)).toContain("GitLab refused GET")
     expect(String(error)).not.toContain(TOKEN)
+  })
+})
+
+test("merge request accepts null has_conflicts and diff_refs.head_sha fallback, and diff notes fall back to old_path/old_line", async () => {
+  await withForge(async (gitlab, forge) => {
+    const valid = mergeRequestJson(gitlab.mergeRequest(1), 1, "https://gitlab.test/g")
+    const tip = valid.sha as string
+    gitlab.intercept((request) => {
+      if (request.path.endsWith("/merge_requests/1")) {
+        return jsonReply({
+          ...valid,
+          sha: null,
+          [DIFF_REFS_KEY]: { [HEAD_SHA_KEY]: tip },
+          [HAS_CONFLICTS_KEY]: null,
+        })
+      }
+      if (request.path.endsWith("/discussions")) {
+        return jsonReply([
+          {
+            id: "d1",
+            notes: [
+              {
+                id: 9,
+                body: "Removed file",
+                author: ADA,
+                [CREATED_AT_KEY]: AT,
+                system: false,
+                resolvable: true,
+                resolved: false,
+                position: { [OLD_PATH_KEY]: "src/old.ts", [OLD_LINE_KEY]: 4 },
+              },
+            ],
+          },
+        ])
+      }
+    })
+    const mr = await forge.readRequest(1)
+    expect(mr.head).toBe(tip)
+    expect(mr.conflicted).toBeUndefined()
+    const feedback = await forge.feedback(1, { after: undefined, own: [] })
+    expect(feedback.notes[0]).toMatchObject({ file: "src/old.ts", line: 4 })
   })
 })

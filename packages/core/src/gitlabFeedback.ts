@@ -10,7 +10,7 @@ import { type GitlabNote, noteName, parseDiscussions, utcTimestamp } from "./git
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
-import { mapSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 
 /** Cap on one note's text in the feedback. */
 const MAX_NOTE_CHARACTERS = 4000
@@ -62,13 +62,25 @@ async function memberTrusted(call: GitlabCall, userId: number): Promise<boolean>
   return grantsDeveloper(reply, userId)
 }
 
-/** The trusted among `asked`, each looked up once. */
+/** Concurrent membership checks when judging feedback authors. */
+const TRUST_CONCURRENCY = 4
+
+/** The trusted among `asked`, each looked up once with bounded concurrency. */
 async function trustedAuthors(
   call: GitlabCall,
   asked: ReadonlySet<number>,
 ): Promise<ReadonlySet<number>> {
   const authors = [...asked]
-  const verdicts = await mapSequentially(authors, (userId) => memberTrusted(call, userId))
+  const bounds: { parent?: AbortSignal } = {}
+  if (call.signal !== undefined) {
+    bounds.parent = call.signal
+  }
+  const verdicts = await mapBounded(
+    authors,
+    TRUST_CONCURRENCY,
+    (userId) => memberTrusted(call, userId),
+    bounds,
+  )
   return new Set(authors.filter((_, index) => verdicts[index]))
 }
 

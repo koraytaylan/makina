@@ -6,7 +6,7 @@ import { mapSequentially } from "../src/sequential.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import { READ_CONCURRENCY } from "../src/sourceGithubRead.ts"
 import type { WorkItem } from "../src/workSource.ts"
-import { FAST_LIMITS, jsonReply, rejectionOf, withService } from "./httpServer.ts"
+import { FAST_LIMITS, jsonReply, NOT_FOUND, rejectionOf, withService } from "./httpServer.ts"
 import { required } from "./required.ts"
 import {
   failureOf,
@@ -201,4 +201,20 @@ test("read stops when its signal aborts, in flight or before it starts", async (
       await rejectionOf(readOf(source, item, [], controller.signal), "the read in flight")
     },
   )
+})
+
+test("dependencies 404/410 is cached across open sub-issues on the same source instance", async () => {
+  await withGithub(async (github) => {
+    github.refuseDependencies(NOT_FOUND)
+    itemWithParts(github, PARTS_OF_TWO)
+    const source = sourceOf(github)
+    const item = await onlyItem(source)
+    await readOf(source, item)
+    const afterFirstRead = github.requests.length
+    await readOf(source, item)
+    const secondReadBlockedBy = github.requests
+      .slice(afterFirstRead)
+      .filter((request) => request.path.endsWith("/dependencies/blocked_by"))
+    expect(secondReadBlockedBy).toEqual([])
+  })
 })

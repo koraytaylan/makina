@@ -90,7 +90,7 @@ test("an unresolved thread by a member who may push is a request for changes at 
     expect(first.changesRequested).toBe(true)
     expect(first.notes.map((note) => note.body)).toEqual(["Rename it"])
     expect(lookedUp(gitlab)).toHaveLength(MAX_AUTHOR_LOOKUPS)
-    expect(lookedUp(gitlab)[0]).toBe(ADA.id)
+    expect(lookedUp(gitlab)).toContain(ADA.id)
     expect(first.cursor).toBe(noteTime(MAX_AUTHOR_LOOKUPS - 2))
     const second = await forge.feedback(iid, { after: first.cursor, own: [] })
     expect(second.changesRequested).toBe(true)

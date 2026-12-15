@@ -253,6 +253,18 @@ function commentJson(comment: FakeComment): Record<string, unknown> {
   }
 }
 
+/** Stable number assignment for every milestone title in `store`. */
+function milestoneTable(store: FakeStore): Map<string, number> {
+  const numbers = new Map<string, number>()
+  const sorted = [...store.issues.values()].sort((left, right) => left.number - right.number)
+  for (const issue of sorted) {
+    if (issue.milestone !== null && !numbers.has(issue.milestone)) {
+      numbers.set(issue.milestone, numbers.size + 1)
+    }
+  }
+  return numbers
+}
+
 export type {
   FakeComment,
   FakeIssue,
@@ -268,6 +280,7 @@ export {
   fakeStore,
   issueJson,
   listedPullJson,
+  milestoneTable,
   pullJson,
   reviewCommentJson,
   reviewJson,

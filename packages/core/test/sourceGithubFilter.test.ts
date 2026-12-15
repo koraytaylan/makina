@@ -35,7 +35,7 @@ const FIXED_QUERY = { state: "open", sort: "created", direction: "asc", [PER_PAG
 
 /** The query of the issues listing's first request. */
 function firstQuery(github: FakeGithub): Readonly<Partial<Record<string, string>>> | undefined {
-  return github.requests[0]?.query
+  return github.requests.find((request) => request.path.endsWith("/issues"))?.query
 }
 
 test("several labels are asked for comma-joined and an issue must carry every one", async () => {
@@ -64,7 +64,7 @@ test("a milestone alone is matched on the issues returned, exactly, and a missin
     github.addIssue({ title: "Lowercase", milestone: "sprint 12" })
     github.addIssue({ title: "None" })
     expect(await titles(github, { labels: [], milestone: "Sprint 12" })).toEqual(["In it"])
-    expect(firstQuery(github)).toEqual(FIXED_QUERY)
+    expect(firstQuery(github)).toEqual({ ...FIXED_QUERY, milestone: "1" })
   })
 })
 
@@ -98,7 +98,11 @@ test("every condition combined must hold, across pages, and a pull request is st
       title: "billing",
     }
     expect(await titles(github, filter)).toEqual(["billing one", "billing three"])
-    expect(github.requests.map((request) => request.query.page)).toEqual([undefined, "2", "3"])
+    expect(
+      github.requests
+        .filter((request) => request.path.endsWith("/issues"))
+        .map((request) => request.query.page),
+    ).toEqual([undefined, "2"])
   })
 })
 
@@ -113,22 +117,18 @@ function withIssuesPastTheCap<T>(body: (github: FakeGithub) => Promise<T>): Prom
   })
 }
 
-test("a listing cut at the page cap fails closed when a milestone or a title is matched only on what was returned", async () => {
+test("a listing cut at the page cap resolves milestones server-side and fails closed when a title is matched only on what was returned", async () => {
   await withIssuesPastTheCap(async (github) => {
-    const filters = [
-      { labels: [], milestone: "v2" },
-      { labels: ["makina"], milestone: "v2" },
-      { labels: ["makina"], title: "billing" },
-    ]
-    const failures = await Promise.all(
-      filters.map(async (filter) =>
-        errorMessage(
-          await rejectionOf(githubSource(github.connection, filter, LIMITS).items(), "items"),
-        ),
+    expect(await titles(github, { labels: [], milestone: "v2" })).toEqual(["billing, new"])
+    expect(await titles(github, { labels: ["makina"], milestone: "v2" })).toEqual(["billing, new"])
+    const failure = errorMessage(
+      await rejectionOf(
+        githubSource(github.connection, { labels: ["makina"], title: "billing" }, LIMITS).items(),
+        "items",
       ),
     )
     const cut = `GitHub listed more than ${MAX_SERVICE_PAGES} pages of the open issues the source's filter selects, so they cannot all be read`
-    expect(failures).toEqual([cut, cut, cut])
+    expect(failure).toBe(cut)
     expect(new Set(github.requests.map((request) => request.method))).toEqual(new Set(["GET"]))
   })
 })

@@ -124,7 +124,10 @@ function issueQuery(filter: IssueFilter): Record<string, string> {
  * GitLab returns, the title among them, by the rule the GitHub source keeps too.
  */
 async function selectedIssues(call: GitlabCall, filter: IssueFilter): Promise<readonly WorkItem[]> {
-  const entries = await gitlabList(call, "/issues", issueQuery(filter), LISTING)
+  const entries = await gitlabList(call, "/issues", issueQuery(filter), {
+    subject: LISTING,
+    allowTruncated: filter.title === undefined,
+  })
   return entries.flatMap((entry) => {
     const issue = listedIssue(entry)
     if (!issueSelected(filter, issue.facts)) {

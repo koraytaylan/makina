@@ -7,7 +7,13 @@
  * enhanced search.
  */
 import { excerpt } from "./excerpt.ts"
-import { type ServiceReply, type ServiceRequest, servicePages } from "./httpClient.ts"
+import {
+  MAX_SERVICE_PAGES,
+  type ServiceReply,
+  type ServiceRequest,
+  servicePages,
+  serviceRequest,
+} from "./httpClient.ts"
 import {
   apiUrl,
   isIssueKey,
@@ -20,6 +26,7 @@ import {
 } from "./jiraApi.ts"
 import { requireAcceptedQuery } from "./jiraQuery.ts"
 import { isNonNegativeSafeInteger } from "./record.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { WorkItem } from "./workSource.ts"
 
 /** Issues asked for per page: the default page size of both searches, which each deployment serves whole. */
@@ -34,6 +41,9 @@ const OLDEST_FIRST = "ORDER BY created ASC"
 const SEARCH_OPERATION = "the issue search"
 const CLOUD_SEARCH_PATH = "/search/jql"
 const DATACENTER_SEARCH_PATH = "/search"
+/** Longest JQL sent in a GET query string before switching to POST to avoid HTTP 414 URI Too Long. */
+const MAX_GET_JQL_LENGTH = 1500
+const SEARCH_FIELD_LIST = SEARCH_FIELDS.split(",")
 
 /** An `ORDER BY` clause, its words in any case and separated by any whitespace. */
 const ORDER_BY_CLAUSE = /\border\s+by\b/iu
@@ -113,11 +123,11 @@ function issueItem(site: string, value: unknown, index: number): WorkItem {
 /** The first request of the search for `jql` on the context's deployment. */
 function firstSearchRequest(
   context: JiraContext,
-  jql: string,
+  ordered: string,
   signal: AbortSignal | undefined,
 ): ServiceRequest {
   const query = {
-    jql: orderedQuery(jql),
+    jql: ordered,
     fields: SEARCH_FIELDS,
     maxResults: String(SEARCH_PAGE_SIZE),
   }
@@ -126,6 +136,73 @@ function firstSearchRequest(
   }
   const offset = { ...query, startAt: "0" }
   return jiraRequest(context, "GET", apiUrl(context, DATACENTER_SEARCH_PATH, offset), signal)
+}
+
+/** First page body for a POST search when JQL exceeds {@link MAX_GET_JQL_LENGTH}. */
+function firstPostBody(
+  deployment: JiraContext["deployment"],
+  ordered: string,
+): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    jql: ordered,
+    fields: SEARCH_FIELD_LIST,
+    maxResults: SEARCH_PAGE_SIZE,
+  }
+  if (deployment === "datacenter") {
+    base.startAt = 0
+  }
+  return base
+}
+
+/** Next page token/offset body update for POST searches, or undefined on the last page. */
+function nextPostBody(
+  deployment: JiraContext["deployment"],
+  reply: ServiceReply,
+  currentBody: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
+  if (deployment === "cloud") {
+    const token = page.nextPageToken
+    if (token === undefined || token === null) {
+      return undefined
+    }
+    return { ...currentBody, nextPageToken: textOf(token, SEARCH_OPERATION, "nextPageToken") }
+  }
+  const { startAt, total } = page
+  if (!(isNonNegativeSafeInteger(startAt) && isNonNegativeSafeInteger(total))) {
+    throw replyFailure(SEARCH_OPERATION, "startAt and total", "whole numbers")
+  }
+  const read = listOf(page.issues, SEARCH_OPERATION, "issues").length
+  const next = startAt + read
+  if (read === 0 || next >= total) {
+    return undefined
+  }
+  return { ...currentBody, startAt: next }
+}
+
+/** Runs a paged POST search for long JQL strings without overflowing URL length limits. */
+function postSearchPages(
+  context: JiraContext,
+  ordered: string,
+  signal: AbortSignal | undefined,
+): Promise<readonly ServiceReply[]> {
+  let path = DATACENTER_SEARCH_PATH
+  if (context.deployment === "cloud") {
+    path = CLOUD_SEARCH_PATH
+  }
+  const base = { ...jiraRequest(context, "POST", apiUrl(context, path), signal), idempotent: true }
+  let body = firstPostBody(context.deployment, ordered)
+  const pages: ServiceReply[] = []
+  return repeatSequentially(async () => {
+    const reply = await serviceRequest({ ...base, body }, context.limits)
+    pages.push(reply)
+    const following = nextPostBody(context.deployment, reply, body)
+    if (following === undefined || pages.length >= MAX_SERVICE_PAGES) {
+      return pages
+    }
+    body = following
+    return REPEAT
+  })
 }
 
 /**
@@ -139,16 +216,22 @@ async function searchIssues(
   jql: string,
   signal: AbortSignal | undefined,
 ): Promise<readonly WorkItem[]> {
+  const ordered = orderedQuery(jql)
   let next = datacenterNextPage
   if (context.deployment === "cloud") {
-    await requireAcceptedQuery(context, orderedQuery(jql), signal)
+    await requireAcceptedQuery(context, ordered, signal)
     next = cloudNextPage
   }
-  const { pages } = await servicePages(
-    firstSearchRequest(context, jql, signal),
-    next,
-    context.limits,
-  )
+  let pages: readonly ServiceReply[]
+  if (ordered.length > MAX_GET_JQL_LENGTH) {
+    pages = await postSearchPages(context, ordered, signal)
+  } else {
+    ;({ pages } = await servicePages(
+      firstSearchRequest(context, ordered, signal),
+      next,
+      context.limits,
+    ))
+  }
   const issues = pages.flatMap((page) => {
     const body = recordOf(page.body, SEARCH_OPERATION, "a page")
     return listOf(body.issues, SEARCH_OPERATION, "issues")
@@ -156,4 +239,10 @@ async function searchIssues(
   return issues.map((issue, index) => issueItem(context.site, issue, index))
 }
 
-export { MAX_JIRA_BODY_CHARACTERS, OLDEST_FIRST, SEARCH_PAGE_SIZE, searchIssues }
+export {
+  MAX_GET_JQL_LENGTH,
+  MAX_JIRA_BODY_CHARACTERS,
+  OLDEST_FIRST,
+  SEARCH_PAGE_SIZE,
+  searchIssues,
+}

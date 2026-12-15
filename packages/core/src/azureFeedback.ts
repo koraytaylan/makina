@@ -92,7 +92,13 @@ function threadPlace(
   if (start === undefined || start === null) {
     return { file }
   }
-  if (!(isPlainRecord(start) && isPositiveSafeInteger(start.line))) {
+  if (!isPlainRecord(start)) {
+    throw replyFailure(subject, "with a thread context whose line is not a line number")
+  }
+  if (start.line === 0) {
+    return { file }
+  }
+  if (!isPositiveSafeInteger(start.line)) {
     throw replyFailure(subject, "with a thread context whose line is not a line number")
   }
   return { file, line: start.line }

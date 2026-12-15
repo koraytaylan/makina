@@ -8,6 +8,9 @@ import {
   type GithubConnection,
   githubApi,
   githubKeyNumber,
+  replyInteger,
+  replyRecord,
+  replyString,
   truncatedListing,
 } from "./githubApi.ts"
 import type { HttpLimits } from "./httpClient.ts"
@@ -16,7 +19,12 @@ import { mapBounded } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
-import { itemIssue, READ_CONCURRENCY, readWorkItem } from "./sourceGithubRead.ts"
+import {
+  type DependenciesState,
+  itemIssue,
+  READ_CONCURRENCY,
+  readGithubWorkItem,
+} from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
 import type { WorkItem, WorkItemsOptions, WorkSource } from "./workSource.ts"
 
@@ -25,32 +33,83 @@ const ISSUE_NOUN = "issue"
 /** How every failure names the listing. */
 const LISTING = "the open issues the source's filter selects"
 
+type MilestoneResolution =
+  | { readonly kind: "found"; readonly number: number }
+  | { readonly kind: "missing" }
+  | { readonly kind: "truncated" }
+
+/**
+ * Resolves a milestone title to its repository number via `GET /milestones?state=all`, caching
+ * resolved milestone numbers for the source's lifetime.
+ */
+async function resolveMilestone(
+  api: GithubApi,
+  title: string,
+  cache: Map<string, number>,
+  signal: AbortSignal | undefined,
+): Promise<MilestoneResolution> {
+  const cached = cache.get(title)
+  if (cached !== undefined) {
+    return { kind: "found", number: cached }
+  }
+  const subject = "the milestones of the repository"
+  const listed = await api.list("/milestones", { state: "all" }, subject, signal)
+  for (const entry of listed.items) {
+    const record = replyRecord(entry, subject, "a milestone")
+    const entryTitle = replyString(record, "title", subject, "a milestone title")
+    const number = replyInteger(record, "number", subject, "a milestone number")
+    cache.set(entryTitle, number)
+  }
+  const resolved = cache.get(title)
+  if (resolved !== undefined) {
+    return { kind: "found", number: resolved }
+  }
+  if (listed.truncated) {
+    return { kind: "truncated" }
+  }
+  return { kind: "missing" }
+}
+
 /**
  * The open issues `filter` selects, oldest first, within the client's page cap. GitHub is asked for
- * the labels and the assignee; every condition is checked again on each issue it returns. An issue
- * with sub-issues is read with them, one listing after another, and a selected issue that is a
- * sub-issue of another selected one is that one's part, not an item.
- * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a milestone
- * or a title, which are matched only on the issues returned: the selected ones may all lie past it.
+ * the labels, the assignee and the resolved milestone number; every condition is checked again on
+ * each issue it returns. An issue with sub-issues is read with them, one listing after another, and
+ * a selected issue that is a sub-issue of another selected one is that one's part, not an item.
+ * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a title, or
+ * a milestone could not be resolved because the milestones listing hit the page cap.
  */
 async function selectedIssues(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  options?: WorkItemsOptions & { readonly listedIssues?: WeakMap<WorkItem, RepliedIssue> },
+  options?: WorkItemsOptions & {
+    readonly listedIssues?: WeakMap<WorkItem, RepliedIssue>
+    readonly milestones?: Map<string, number>
+  },
 ): Promise<readonly WorkItem[]> {
   const listedIssues = options?.listedIssues
+  const milestones = options?.milestones ?? new Map<string, number>()
   const query: Record<string, string> = {
     state: "open",
     ...labelQuery(filter),
     sort: "created",
     direction: "asc",
   }
+  let milestoneResolution: MilestoneResolution | undefined
+  if (filter.milestone !== undefined) {
+    milestoneResolution = await resolveMilestone(api, filter.milestone, milestones, signal)
+    if (milestoneResolution.kind === "missing") {
+      return []
+    }
+    if (milestoneResolution.kind === "found") {
+      query.milestone = String(milestoneResolution.number)
+    }
+  }
   if (filter.assignee !== undefined) {
     query.assignee = filter.assignee
   }
   const { items, truncated } = await api.list("/issues", query, LISTING, signal)
-  if (truncated && (filter.milestone !== undefined || filter.title !== undefined)) {
+  if (truncated && (filter.title !== undefined || milestoneResolution?.kind === "truncated")) {
     throw truncatedListing(LISTING)
   }
   const selected = items.flatMap((value) => {
@@ -105,14 +164,22 @@ function githubSource(
   const api = githubApi(connection, limits)
   const filter = queryableFilter(settings, "GitHub")
   const listedIssues = new WeakMap<WorkItem, RepliedIssue>()
+  const milestones = new Map<string, number>()
+  const dependenciesState: DependenciesState = { unavailable: false }
   return {
     name: "GitHub",
-    items: (signal, options) => selectedIssues(api, filter, signal, { ...options, listedIssues }),
+    items: (signal, options) =>
+      selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),
     withParts: async (item, signal) => {
       const issue = listedIssues.get(item) ?? (await itemIssue(api, item, signal))
       return itemWithParts(api, issue, signal)
     },
-    read: (item, own, signal) => readWorkItem(api, item, own, signal),
+    read: (item, own, signal) =>
+      readGithubWorkItem(
+        api,
+        { item, ownIds: own, knownIssue: listedIssues.get(item), dependenciesState },
+        signal,
+      ),
     comment: async (item, text, signal) => {
       const number = githubKeyNumber(item.key, ISSUE_NOUN)
       const reply = await api.send("POST", `/issues/${number}/comments`, { body: text }, signal)

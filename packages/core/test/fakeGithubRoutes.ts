@@ -8,6 +8,7 @@ import {
   commentJson,
   type FakeStore,
   listedPullJson,
+  milestoneTable,
   pullJson,
   reviewCommentJson,
   reviewJson,
@@ -201,12 +202,39 @@ function assigneeAllows(request: RepositoryRequest, assignees: readonly string[]
   return assignees.some((login) => login.toLowerCase() === wanted.toLowerCase())
 }
 
+function milestoneAllows(
+  request: RepositoryRequest,
+  issueMilestone: string | null,
+  numbers: ReadonlyMap<string, number>,
+): boolean {
+  const wanted = request.url.searchParams.get("milestone")
+  if (wanted === null) {
+    return true
+  }
+  for (const [title, number] of numbers) {
+    if (String(number) === wanted) {
+      return issueMilestone === title
+    }
+  }
+  return false
+}
+
+const listMilestones: Handler = (request, _number, context) => {
+  const entries = [...milestoneTable(context.store).entries()].map(([title, number]) => ({
+    number,
+    title,
+  }))
+  return paged(entries, request, context)
+}
+
 const listIssues: Handler = (request, _number, context) => {
   const labels = (request.url.searchParams.get("labels") ?? "").split(",").filter((l) => l !== "")
+  const numbers = milestoneTable(context.store)
   const issues = [...context.store.issues.values()]
     .filter((issue) => stateAllows(request, issue.state) && sinceAllows(request, issue.updatedAt))
     .filter((issue) => labels.every((label) => issue.labels.includes(label)))
     .filter((issue) => assigneeAllows(request, issue.assignees))
+    .filter((issue) => milestoneAllows(request, issue.milestone, numbers))
     .sort((left, right) => left.number - right.number)
   if (newestFirst(request)) {
     issues.reverse()
@@ -266,6 +294,7 @@ const ROUTES: readonly Route[] = [
   { method: "GET", pattern: /^\/pulls\/(?<number>\d+)\/comments$/u, handler: listReviewComments },
   { method: "GET", pattern: /^\/collaborators\/[^/]+\/permission$/u, handler: readPermission },
   { method: "GET", pattern: /^\/issues$/u, handler: listIssues },
+  { method: "GET", pattern: /^\/milestones$/u, handler: listMilestones },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)$/u, handler: readIssue },
   { method: "PATCH", pattern: /^\/issues\/(?<number>\d+)$/u, handler: updateIssue },
   { method: "GET", pattern: /^\/issues\/(?<number>\d+)\/sub_issues$/u, handler: listSubIssues },

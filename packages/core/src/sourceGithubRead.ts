@@ -7,7 +7,6 @@ import {
   type GithubApi,
   type GithubListing,
   githubKeyNumber,
-  malformedReply,
   optionalReplyString,
   replyInteger,
   replyRecord,
@@ -20,6 +19,11 @@ import { mapBounded } from "./sequential.ts"
 import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import { inRepositoryOf } from "./sourceGithubParts.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
+
+/** Cached repository-level capabilities discovered while reading issues. */
+interface DependenciesState {
+  unavailable: boolean
+}
 
 /** Requests in flight at once while an item is read. */
 const READ_CONCURRENCY = 4
@@ -102,9 +106,12 @@ async function trustedComments(
 async function blockingParts(
   api: GithubApi,
   key: string,
-  scope: PartScope,
+  context: { readonly scope: PartScope; readonly dependenciesState?: DependenciesState },
   signal: AbortSignal,
 ): Promise<string[]> {
+  if (context.dependenciesState?.unavailable) {
+    return []
+  }
   const subject = `the issues blocking issue ${key}`
   let listed: GithubListing
   try {
@@ -114,6 +121,9 @@ async function blockingParts(
       error instanceof HttpRequestError &&
       DEPENDENCIES_UNAVAILABLE_STATUSES.has(error.status ?? 0)
     ) {
+      if (context.dependenciesState !== undefined) {
+        context.dependenciesState.unavailable = true
+      }
       return []
     }
     throw error
@@ -124,34 +134,77 @@ async function blockingParts(
   const blockers = new Set(
     listed.items.flatMap((value) => {
       const blocker = repliedIssue(value, subject)
-      if (blocker === undefined || !inRepositoryOf(scope.issue, blocker)) {
+      if (blocker === undefined || !inRepositoryOf(context.scope.issue, blocker)) {
         return []
       }
       return [blocker.key]
     }),
   )
-  return scope.openKeys.filter((other) => other !== key && blockers.has(other))
+  return context.scope.openKeys.filter((other) => other !== key && blockers.has(other))
 }
 
-/** One issue to read: the item itself, with no scope, or one of its open parts. */
-interface ReadUnit {
-  readonly key: string
-  readonly scope: PartScope | undefined
-}
+/** One HTTP read task for either the comments of a unit or the blockers of an open part. */
+type ReadTask =
+  | { readonly kind: "comments"; readonly key: string; readonly number: number }
+  | { readonly kind: "blockedBy"; readonly key: string }
 
-/** What one unit's reading found: its comments, and for a part also what it waits for. */
-async function readUnit(
+/** Collects comments and blockers for the item and all open parts under one concurrency bound. */
+async function readAllUnits(
   api: GithubApi,
-  unit: ReadUnit,
-  own: ReadonlySet<string>,
-  signal: AbortSignal,
-): Promise<IssueReading> {
-  const number = githubKeyNumber(unit.key, ISSUE_NOUN)
-  const comments = await trustedComments(api, number, own, signal)
-  if (unit.scope === undefined) {
-    return { comments, blockedBy: [] }
+  item: WorkItem,
+  context: {
+    readonly own: ReadonlySet<string>
+    readonly scope: PartScope | undefined
+    readonly dependenciesState: DependenciesState | undefined
+  },
+  signal: AbortSignal | undefined,
+): Promise<{ readonly itemComments: string[]; readonly partReadings: Map<string, IssueReading> }> {
+  const { scope, dependenciesState } = context
+  const openKeys = scope?.openKeys ?? []
+  const tasks: ReadTask[] = [
+    { kind: "comments", key: item.key, number: githubKeyNumber(item.key, ISSUE_NOUN) },
+  ]
+  for (const key of openKeys) {
+    tasks.push({ kind: "comments", key, number: githubKeyNumber(key, ISSUE_NOUN) })
+    if (scope !== undefined) {
+      tasks.push({ kind: "blockedBy", key })
+    }
   }
-  return { comments, blockedBy: await blockingParts(api, unit.key, unit.scope, signal) }
+  const bounds: { parent?: AbortSignal } = {}
+  if (signal !== undefined) {
+    bounds.parent = signal
+  }
+  const results = await mapBounded(
+    tasks,
+    READ_CONCURRENCY,
+    (task, _index, bound) => {
+      if (task.kind === "comments") {
+        return trustedComments(api, task.number, context.own, bound)
+      }
+      if (scope === undefined) {
+        return Promise.resolve([])
+      }
+      return blockingParts(api, task.key, { scope, dependenciesState }, bound)
+    },
+    bounds,
+  )
+  const commentsByKey = new Map<string, string[]>()
+  const blockersByKey = new Map<string, string[]>()
+  tasks.forEach((task, index) => {
+    const value = results[index] ?? []
+    if (task.kind === "comments") {
+      commentsByKey.set(task.key, value)
+    } else {
+      blockersByKey.set(task.key, value)
+    }
+  })
+  const partReadings = new Map<string, IssueReading>(
+    openKeys.map((key) => [
+      key,
+      { comments: commentsByKey.get(key) ?? [], blockedBy: blockersByKey.get(key) ?? [] },
+    ]),
+  )
+  return { itemComments: commentsByKey.get(item.key) ?? [], partReadings }
 }
 
 /** `part` with what its reading found, each kept only when there is any. */
@@ -177,9 +230,21 @@ async function itemIssue(
   const reply = await api.send("GET", `/issues/${number}`, undefined, signal)
   const issue = repliedIssue(reply, subject)
   if (issue === undefined) {
-    throw malformedReply(subject, "an issue rather than a pull request")
+    throw new HttpRequestError(
+      "GitHub",
+      "malformed",
+      `GitHub answered ${subject} without an issue rather than a pull request`,
+    )
   }
   return issue
+}
+
+/** What reading a GitHub work item needs, including optional pre-listed metadata and shared cache state. */
+interface GithubWorkItemRead {
+  readonly item: WorkItem
+  readonly ownIds: readonly string[]
+  readonly knownIssue?: RepliedIssue | undefined
+  readonly dependenciesState?: DependenciesState | undefined
 }
 
 /**
@@ -189,12 +254,12 @@ async function itemIssue(
  * @throws {HttpRequestError} When a request fails (a server that has no dependencies API excepted), a
  * listing stops at the page cap or an entry is malformed.
  */
-async function readWorkItem(
+async function readGithubWorkItem(
   api: GithubApi,
-  item: WorkItem,
-  ownIds: readonly string[],
+  input: GithubWorkItemRead,
   signal: AbortSignal | undefined,
 ): Promise<WorkItem> {
+  const { item, ownIds, knownIssue, dependenciesState } = input
   if (item.refusal !== undefined) {
     return item
   }
@@ -203,29 +268,20 @@ async function readWorkItem(
   const openKeys = parts.filter((part) => part.open).map((part) => part.key)
   let scope: PartScope | undefined
   if (openKeys.length > 0) {
-    scope = { issue: await itemIssue(api, item, signal), openKeys }
+    scope = { issue: knownIssue ?? (await itemIssue(api, item, signal)), openKeys }
   }
-  const units: ReadUnit[] = [
-    { key: item.key, scope: undefined },
-    ...openKeys.map((key) => ({ key, scope })),
-  ]
-  const bounds: { parent?: AbortSignal } = {}
-  if (signal !== undefined) {
-    bounds.parent = signal
-  }
-  const [itemReading, ...partReadings] = await mapBounded(
-    units,
-    READ_CONCURRENCY,
-    (unit, _index, bound) => readUnit(api, unit, own, bound),
-    bounds,
+  const { itemComments, partReadings } = await readAllUnits(
+    api,
+    item,
+    { own, scope, dependenciesState },
+    signal,
   )
-  const readings = new Map(openKeys.map((key, index) => [key, partReadings[index]]))
   let read: WorkItem = item
   if (item.parts !== undefined) {
     read = {
       ...read,
       parts: parts.map((part) => {
-        const reading = readings.get(part.key)
+        const reading = partReadings.get(part.key)
         if (!part.open || reading === undefined) {
           return part
         }
@@ -233,10 +289,27 @@ async function readWorkItem(
       }),
     }
   }
-  if (itemReading !== undefined && itemReading.comments.length > 0) {
-    read = { ...read, comments: itemReading.comments }
+  if (itemComments.length > 0) {
+    read = { ...read, comments: itemComments }
   }
   return read
 }
 
-export { itemIssue, MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY, readWorkItem }
+function readWorkItem(
+  api: GithubApi,
+  item: WorkItem,
+  ownIds: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<WorkItem> {
+  return readGithubWorkItem(api, { item, ownIds }, signal)
+}
+
+export type { DependenciesState }
+export {
+  itemIssue,
+  MAX_COMMENT_CHARACTERS,
+  MAX_COMMENTS,
+  READ_CONCURRENCY,
+  readGithubWorkItem,
+  readWorkItem,
+}

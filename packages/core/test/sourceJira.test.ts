@@ -2,7 +2,12 @@ import { expect, test } from "bun:test"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { MAX_ISSUE_KEY_LENGTH } from "../src/jiraApi.ts"
-import { MAX_JIRA_BODY_CHARACTERS, OLDEST_FIRST, SEARCH_PAGE_SIZE } from "../src/jiraSearch.ts"
+import {
+  MAX_GET_JQL_LENGTH,
+  MAX_JIRA_BODY_CHARACTERS,
+  OLDEST_FIRST,
+  SEARCH_PAGE_SIZE,
+} from "../src/jiraSearch.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { JiraDeployment } from "../src/types.ts"
 import { type FakeJira, withFakeJira } from "./fakeJira.ts"
@@ -16,7 +21,9 @@ const SMALL_PAGE = 2
 const LISTED_ISSUES = 5
 /** Issues that take two pages of SMALL_PAGE. */
 const TWO_PAGES_OF_ISSUES = SMALL_PAGE + 1
-/** A project key longer than any key makina accepts. */
+/** Number of clauses used to exceed the GET JQL length threshold in tests. */
+const LONG_JQL_CONDITIONS = 100
+/** Project key used in the long JQL pagination test. */
 const OVERLONG_PROJECT_KEY = "B".repeat(MAX_ISSUE_KEY_LENGTH)
 /** Issues past the client's page cap at one issue per page. */
 const PAST_THE_CAP = MAX_SERVICE_PAGES + 2
@@ -240,3 +247,23 @@ test.each([
     expect(jira.requests).toEqual([])
   })
 })
+
+test.each(DEPLOYMENTS)(
+  "%s: JQL longer than MAX_GET_JQL_LENGTH switches to paginated POST search",
+  async (deployment) => {
+    await withFakeJira({ ...jiraOptions(deployment), pageSize: 1 }, async (jira) => {
+      jira.addIssue({ key: "ABC-1", summary: "First" })
+      jira.addIssue({ key: "ABC-2", summary: "Second" })
+      const clauses = Array.from({ length: LONG_JQL_CONDITIONS }, (_, i) => `labels = l${i}`).join(
+        " OR ",
+      )
+      const longJql = `project = ABC AND (${clauses})`
+      expect(longJql.length).toBeGreaterThan(MAX_GET_JQL_LENGTH)
+      const items = await jiraSource(jira.connection, { jql: longJql }, JIRA_LIMITS).items()
+      expect(items.map((item) => item.key)).toEqual(["ABC-1", "ABC-2"])
+      const searchRequests = jira.requests.filter((request) => request.path.includes("/search"))
+      expect(searchRequests).toHaveLength(TWO_PAGES_OF_ISSUES - 1)
+      expect(searchRequests.every((request) => request.method === "POST")).toBe(true)
+    })
+  },
+)

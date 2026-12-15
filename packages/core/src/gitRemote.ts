@@ -189,11 +189,22 @@ async function fetchRemoteCommit(
   if (advertised === undefined) {
     throw new Error(`${call.operation} failed: the remote has no ref ${ref}`)
   }
-  await runRemoteOk({
+  const present = await resolveRevision(root, `${advertised}^{commit}`)
+  if (present !== undefined) {
+    return present
+  }
+  const byObject = await runRemote({
     ...call,
     args: [...config, "fetch", ...FETCH_OPTIONS, "--end-of-options", url, advertised],
     timeoutMs: FETCH_TIMEOUT_MS,
   })
+  if (byObject.code !== 0) {
+    await runRemoteOk({
+      ...call,
+      args: [...config, "fetch", ...FETCH_OPTIONS, "--end-of-options", url, ref],
+      timeoutMs: FETCH_TIMEOUT_MS,
+    })
+  }
   const commit = await resolveRevision(root, `${advertised}^{commit}`)
   if (commit === undefined) {
     throw new Error(`${call.operation} failed: ${ref} on the remote names no commit`)

@@ -80,19 +80,33 @@ function issueFields(issue: FakeJiraIssue, fields: string | null): Record<string
   return Object.fromEntries(Object.entries(all).filter(([field]) => wanted.includes(field)))
 }
 
+function searchParam(request: FakeJiraRequest, name: string): unknown {
+  if (request.method === "POST" && request.body !== null && typeof request.body === "object") {
+    return (request.body as Record<string, unknown>)[name]
+  }
+  return request.query.get(name) ?? undefined
+}
+
 function listedIssues(state: FakeJiraState, request: FakeJiraRequest, start: number): unknown[] {
-  const requested = Number(request.query.get("maxResults") ?? DEFAULT_PAGE_SIZE)
+  const requested = Number(searchParam(request, "maxResults") ?? DEFAULT_PAGE_SIZE)
   const size = Math.min(requested, state.pageSize ?? DEFAULT_PAGE_SIZE)
-  state.queries.push(request.query.get("jql") ?? "")
+  state.queries.push(String(searchParam(request, "jql") ?? ""))
+  const rawFields = searchParam(request, "fields")
+  let fieldsText: string | null = null
+  if (Array.isArray(rawFields)) {
+    fieldsText = rawFields.join(",")
+  } else if (typeof rawFields === "string") {
+    fieldsText = rawFields
+  }
   return state.issues.slice(start, start + size).map((issue) => ({
     id: issue.key,
     key: issue.key,
-    fields: issueFields(issue, request.query.get("fields")),
+    fields: issueFields(issue, fieldsText),
   }))
 }
 
 function cloudSearch(state: FakeJiraState, request: FakeJiraRequest): Response {
-  const token = request.query.get("nextPageToken") ?? `${PAGE_TOKEN_PREFIX}0`
+  const token = String(searchParam(request, "nextPageToken") ?? `${PAGE_TOKEN_PREFIX}0`)
   const start = Number(token.slice(PAGE_TOKEN_PREFIX.length))
   const issues = listedIssues(state, request, start)
   const next = start + issues.length
@@ -103,7 +117,7 @@ function cloudSearch(state: FakeJiraState, request: FakeJiraRequest): Response {
 }
 
 function datacenterSearch(state: FakeJiraState, request: FakeJiraRequest): Response {
-  const startAt = Number(request.query.get("startAt") ?? "0")
+  const startAt = Number(searchParam(request, "startAt") ?? "0")
   const issues = listedIssues(state, request, startAt)
   return jsonReply({ startAt, maxResults: issues.length, total: state.issues.length, issues })
 }
@@ -184,13 +198,20 @@ function issueRoute(
 /** The fake's answer to an authorized `request`. */
 function fakeJiraReply(state: FakeJiraState, request: FakeJiraRequest): Response {
   const cloud = state.deployment === "cloud"
-  if (request.method === "GET" && request.path === `${API_ROOT}/search/jql` && cloud) {
+  if (
+    (request.method === "GET" || request.method === "POST") &&
+    request.path === `${API_ROOT}/search/jql` &&
+    cloud
+  ) {
     return cloudSearch(state, request)
   }
   if (request.method === "POST" && request.path === PARSE_PATH && cloud) {
     return parseQueries(state, request)
   }
-  if (request.method === "GET" && request.path === `${API_ROOT}/search`) {
+  if (
+    (request.method === "GET" || request.method === "POST") &&
+    request.path === `${API_ROOT}/search`
+  ) {
     if (cloud) {
       return jiraError("The requested API has been removed. Please migrate to /search/jql", GONE)
     }

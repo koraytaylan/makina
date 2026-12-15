@@ -4,6 +4,8 @@ import { printableExcerpt } from "./excerpt.ts"
 import {
   CONTENT_LENGTH_HEADER,
   PRIVATE_TOKEN_HEADER,
+  RATELIMIT_REMAINING_HEADER,
+  RATELIMIT_RESET_HEADER,
   RETRY_AFTER_HEADER,
   X_RATELIMIT_REMAINING_HEADER,
   X_RATELIMIT_RESET_HEADER,
@@ -188,24 +190,51 @@ function serviceMessage(body: BoundedBody, secrets: QuotedSecrets): string | und
 }
 
 /**
- * The wait, in milliseconds, the service asked for: `Retry-After` in seconds, or else, when GitHub's
- * `x-ratelimit-remaining` is 0, the time left until its `x-ratelimit-reset` (UTC epoch seconds).
+ * The wait, in milliseconds, the service asked for: `Retry-After` (in seconds or as an HTTP-date),
+ * else when GitHub's `x-ratelimit-remaining` or GitLab's `ratelimit-remaining` is 0, the time left
+ * until the matching `*-reset` header (UTC epoch seconds).
  */
 function serviceWaitMs(headers: Headers, now: number): number | undefined {
   const retryAfter = headers.get(RETRY_AFTER_HEADER)?.trim()
-  if (retryAfter !== undefined && WHOLE_SECONDS.test(retryAfter)) {
-    return Number(retryAfter) * MS_PER_SECOND
+  if (retryAfter !== undefined) {
+    if (WHOLE_SECONDS.test(retryAfter)) {
+      return Number(retryAfter) * MS_PER_SECOND
+    }
+    const parsedDate = Date.parse(retryAfter)
+    if (!Number.isNaN(parsedDate)) {
+      return Math.max(0, parsedDate - now)
+    }
   }
-  const reset = headers.get(X_RATELIMIT_RESET_HEADER)?.trim()
-  if (primaryLimitSpent(headers) && reset !== undefined && WHOLE_SECONDS.test(reset)) {
-    return Math.max(0, Number(reset) * MS_PER_SECOND - now)
+  const reset =
+    resetTimestamp(headers, X_RATELIMIT_REMAINING_HEADER, X_RATELIMIT_RESET_HEADER) ??
+    resetTimestamp(headers, RATELIMIT_REMAINING_HEADER, RATELIMIT_RESET_HEADER)
+  if (reset !== undefined) {
+    return Math.max(0, reset - now)
   }
   return undefined
 }
 
-/** Whether GitHub says its primary rate limit is spent (`x-ratelimit-remaining: 0`). */
+function resetTimestamp(
+  headers: Headers,
+  remainingHeader: string,
+  resetHeader: string,
+): number | undefined {
+  if (headers.get(remainingHeader)?.trim() !== "0") {
+    return undefined
+  }
+  const reset = headers.get(resetHeader)?.trim()
+  if (reset !== undefined && WHOLE_SECONDS.test(reset)) {
+    return Number(reset) * MS_PER_SECOND
+  }
+  return undefined
+}
+
+/** Whether GitHub or GitLab says its primary rate limit is spent (`*-ratelimit-remaining: 0`). */
 function primaryLimitSpent(headers: Headers): boolean {
-  return headers.get(X_RATELIMIT_REMAINING_HEADER)?.trim() === "0"
+  return (
+    headers.get(X_RATELIMIT_REMAINING_HEADER)?.trim() === "0" ||
+    headers.get(RATELIMIT_REMAINING_HEADER)?.trim() === "0"
+  )
 }
 
 export type { BoundedBody }

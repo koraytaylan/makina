@@ -175,7 +175,7 @@ test("a malformed thread fails naming the pull request's threads and the field",
       [threads({ threadContext: "src/a.ts" }), read],
       [threads({ threadContext: { filePath: "" } }), read],
       [threads({ threadContext: { filePath: false } }), read],
-      [threads({ threadContext: { filePath: "/src/a.ts", rightFileStart: { line: 0 } } }), read],
+      [threads({ threadContext: { filePath: "/src/a.ts", rightFileStart: { line: -1 } } }), read],
       [threads({ threadContext: { filePath: "/src/a.ts", rightFileStart: "3" } }), read],
     ] as const
     const matches = (path: string) => path.endsWith("/threads")
@@ -254,5 +254,20 @@ test("fields makina does not read, and a system comment without an author or an 
     const feedback = await forge.feedback(1, { after: undefined, own: [] })
     expect(feedback.notes.map((note) => note.id)).toEqual(["3:1"])
     expect(feedback.changesRequested).toBe(true)
+  })
+})
+
+test("a thread context whose rightFileStart line is 0 is kept as a file-level comment", async () => {
+  await withForge(async (azure, forge) => {
+    azure.intercept((request) => {
+      if (request.path.endsWith("/threads")) {
+        return jsonReply(
+          threads({ threadContext: { filePath: "/src/a.ts", rightFileStart: { line: 0 } } }),
+        )
+      }
+    })
+    const feedback = await forge.feedback(1, { after: undefined, own: [] })
+    expect(feedback.notes[0]).toMatchObject({ file: "src/a.ts" })
+    expect(feedback.notes[0]?.line).toBeUndefined()
   })
 })

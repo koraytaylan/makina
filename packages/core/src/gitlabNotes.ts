@@ -2,7 +2,13 @@
  * The guards of a GitLab merge request's discussions and notes, the UTC form of GitLab's timestamps,
  * and the form in which a text is given to GitLab so none of its lines is a quick action.
  */
-import { CREATED_AT_KEY, NEW_LINE_KEY, NEW_PATH_KEY } from "./externalKeys.ts"
+import {
+  CREATED_AT_KEY,
+  NEW_LINE_KEY,
+  NEW_PATH_KEY,
+  OLD_LINE_KEY,
+  OLD_PATH_KEY,
+} from "./externalKeys.ts"
 import { replyFailure } from "./gitlabApi.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 
@@ -42,7 +48,7 @@ function utcTimestamp(text: string): string | undefined {
   return time.toISOString()
 }
 
-/** The new-version file and line a diff note's position names; neither for a note on no diff line. */
+/** The file and line a diff note's position names (falling back to `old_path`/`old_line`); neither for a note on no diff line. */
 function notePlace(
   value: unknown,
   subject: string,
@@ -53,8 +59,14 @@ function notePlace(
   if (!isPlainRecord(value)) {
     throw replyFailure(subject, "with a diff note position that is not an object")
   }
-  const file = value[NEW_PATH_KEY]
-  const line = value[NEW_LINE_KEY]
+  let file = value[NEW_PATH_KEY]
+  let line = value[NEW_LINE_KEY]
+  if (typeof file !== "string" || file === "") {
+    file = value[OLD_PATH_KEY]
+    if (line === undefined || line === null) {
+      line = value[OLD_LINE_KEY]
+    }
+  }
   if (typeof file !== "string" || file === "") {
     throw replyFailure(subject, "with a diff note position without its file")
   }

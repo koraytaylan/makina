@@ -17,7 +17,7 @@ import {
 import { chosenAuthor } from "./githubAuthor.ts"
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
-import { mapSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 
 /** Cap on one note's body, in UTF-16 code units. */
 const MAX_NOTE_CHARACTERS = 4000
@@ -170,14 +170,26 @@ function requestingAuthors(
   )
 }
 
-/** Those of `asked` whom GitHub says may write to the repository, each asked about once. */
+/** Concurrent repository permission checks when judging feedback authors. */
+const TRUST_CONCURRENCY = 4
+
+/** Those of `asked` whom GitHub says may write to the repository, looked up with bounded concurrency. */
 async function trustedAuthors(
   api: GithubApi,
   asked: ReadonlySet<string>,
   signal: AbortSignal | undefined,
 ): Promise<ReadonlySet<string>> {
   const authors = [...asked]
-  const verdicts = await mapSequentially(authors, (login) => mayWrite(api, login, signal))
+  const bounds: { parent?: AbortSignal } = {}
+  if (signal !== undefined) {
+    bounds.parent = signal
+  }
+  const verdicts = await mapBounded(
+    authors,
+    TRUST_CONCURRENCY,
+    (login, _index, bound) => mayWrite(api, login, bound),
+    bounds,
+  )
   return new Set(authors.filter((_, index) => verdicts[index]))
 }
 

@@ -104,7 +104,7 @@ function requestLabel(request: ServiceRequest, url: URL): RequestLabel {
     service: request.service,
     method: request.method,
     path: url.pathname,
-    idempotent: IDEMPOTENT_METHODS.has(request.method),
+    idempotent: request.idempotent ?? IDEMPOTENT_METHODS.has(request.method),
   }
 }
 

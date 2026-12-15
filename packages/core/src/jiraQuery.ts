@@ -36,7 +36,12 @@ async function queryErrors(
 ): Promise<readonly string[]> {
   const body = { queries: [jql] }
   const reply = recordOf(
-    await jiraCall(context, "POST", PARSE_PATH, { query: STRICT_VALIDATION, body, signal }),
+    await jiraCall(context, "POST", PARSE_PATH, {
+      query: STRICT_VALIDATION,
+      body,
+      idempotent: true,
+      signal,
+    }),
     PARSE_OPERATION,
     "a reply",
   )
