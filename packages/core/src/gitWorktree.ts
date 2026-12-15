@@ -152,18 +152,15 @@ async function disposeWorktree(
   onCleanupFailure: CleanupFailure,
 ): Promise<void> {
   const { directory, attached } = checkout
-  let needsPrune = !attached
-  if (attached) {
-    await gitOk(root, ["worktree", "remove", "--force", directory]).catch((error: unknown) => {
-      needsPrune = true
-      onCleanupFailure("remove worktree", error)
-    })
-  }
   const steps: CleanupStep[] = [
     ["delete checkout", () => rm(directory, { recursive: true, force: true })],
+    ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
   ]
-  if (needsPrune) {
-    steps.push(["prune worktrees", () => gitOk(root, ["worktree", "prune"])])
+  if (attached) {
+    steps.unshift([
+      "remove worktree",
+      () => gitOk(root, ["worktree", "remove", "--force", directory]),
+    ])
   }
   await runCleanupSteps(steps, onCleanupFailure)
 }

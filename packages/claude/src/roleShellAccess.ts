@@ -261,7 +261,6 @@ interface ScreenOptions {
   readonly protectedPaths: readonly string[]
   readonly checkout: string | undefined
   readonly environment: ShellEnvironment
-  readonly canonicalProtectedPaths?: boolean
 }
 
 /**
@@ -332,14 +331,8 @@ export async function protectedShellRefusal(
   if (options.checkout !== undefined) {
     checkout = await canonicalPath(options.checkout)
   }
-  let protectedPaths: readonly string[]
-  if (options.canonicalProtectedPaths) {
-    ;({ protectedPaths } = options)
-  } else {
-    protectedPaths = await Promise.all(options.protectedPaths.map((path) => canonicalPath(path)))
-  }
   const protection: Protection = {
-    protectedPaths,
+    protectedPaths: await Promise.all(options.protectedPaths.map((path) => canonicalPath(path))),
     checkout,
   }
   const readings = shellNormalisedReadings(command, options.cwd, options.environment)

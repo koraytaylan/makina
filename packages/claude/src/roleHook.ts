@@ -186,7 +186,6 @@ async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<Hoo
     protectedPaths: file.protectedPaths,
     checkout: file.confinement.checkout,
     environment: file.environment,
-    canonicalProtectedPaths: true,
   })
   if (named !== undefined) {
     return refuse(named)

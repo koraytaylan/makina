@@ -73,10 +73,12 @@ test("a replay merge Git refuses without conflicts fails closed instead of spawn
   })
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   const landing = await simulateLandingConflicts(h.root, {
-    // A plan-side file the task checkout holds untracked makes the real replay refuse to start.
-    replay: async (real, cwd, branch, message) => {
+    // A plan-side file committed before planTip capture that the task checkout also holds untracked makes the real replay refuse to start.
+    onPlanMerge: async () => {
       await writeFile(join(integration, "blocker.txt"), "plan\n")
       await sh(integration, "git add blocker.txt && git commit -qm 'chore: plan-side blocker'")
+    },
+    replay: async (real, cwd, branch, message) => {
       await writeFile(join(cwd, "blocker.txt"), "task\n")
       return real(cwd, branch, message)
     },

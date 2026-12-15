@@ -184,6 +184,7 @@ async function planningRecordBases(
     }
   }
   remember(planningDirectory(root), root)
+  const realHome = await unlessMissing(realpath(home), resolve(home))
   const homeEntries = await unlessMissing(readdir(home, { withFileTypes: true }), [])
   const hasOtherDirectories = homeEntries.some(
     (entry) => entry.name !== sharedKey && entry.name !== ownKey,
@@ -201,7 +202,6 @@ async function planningRecordBases(
     }
   }
   const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
-  const realHome = await unlessMissing(realpath(home), resolve(home))
   for (const worktree of worktrees) {
     // A planning worktree sits at <home>/<key>/<name>; its key directory holds its record.
     if (dirname(dirname(worktree)) === realHome) {

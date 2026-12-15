@@ -84,6 +84,23 @@ install_dependencies() {
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
 }
 
+# Returns 0 when the unpacked release declares non-workspace npm dependencies that must be installed before running any command.
+needs_dependencies() {
+  MAKINA_RELEASE_DIR=$1 bun -e '
+    import { join } from "node:path"
+    for (const rel of ["packages/cli/package.json", "packages/core/package.json"]) {
+      const file = Bun.file(join(process.env.MAKINA_RELEASE_DIR ?? "", rel))
+      if (!(await file.exists())) continue
+      const manifest = await file.json()
+      const deps = manifest?.dependencies ?? {}
+      for (const value of Object.values(deps)) {
+        if (typeof value === "string" && !value.startsWith("workspace:")) process.exit(0)
+      }
+    }
+    process.exit(1)
+  '
+}
+
 # Refuses an unpacked release whose manifest declares an engines.bun minimum newer than the bun on PATH.
 check_bun_version() {
   minimum=$(sed -n 's/.*"bun"[[:space:]]*:[[:space:]]*">=[[:space:]]*\([0-9][0-9.]*\)".*/\1/p' "$1/package.json" | head -n 1)
@@ -141,7 +158,7 @@ main() {
     doctor|version|--version|help|--help) ;;
     *) check_bun_version "$work/release" ;;
   esac
-  if [ "$1" = install ]; then
+  if [ "$1" = install ] || needs_dependencies "$work/release"; then
     say "installing makina's dependencies from the release's lockfile"
     install_dependencies "$work/release"
   fi
