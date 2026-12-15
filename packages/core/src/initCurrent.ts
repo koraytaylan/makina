@@ -36,6 +36,7 @@ const DELIVERY_SETTING_KEYS = [
   "delivery",
   "forge",
   "forge-token-env",
+  "forge-api-url",
   "remote",
   "draft",
 ] as const satisfies readonly InitAnswerKey[]
@@ -206,6 +207,9 @@ function forgeTableAnswers(
     answers["forge-token-env"] = own["token-env"]
   }
   if (forge !== "azure") {
+    if (own["api-url"] !== undefined) {
+      answers["forge-api-url"] = own["api-url"]
+    }
     return answers
   }
   for (const key of AZURE_DELIVERY_KEYS) {

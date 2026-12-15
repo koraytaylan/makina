@@ -19,7 +19,7 @@ import {
   type InitAnswered,
   type InitOptions,
   PLAN_GUIDE_FILE,
-  remoteForgeOf,
+  remoteForgeFor,
   saveSettings,
 } from "./initSettings.ts"
 import { checkInitSettings } from "./initVerify.ts"
@@ -67,7 +67,7 @@ async function initializeMakina(
   // A folder that is not yet a repository root has no remote of its own: an enclosing one is not read.
   let remoteForge: ForgeKind | undefined
   if (isRoot) {
-    remoteForge = await remoteForgeOf(root)
+    remoteForge = await remoteForgeFor(root, options)
   }
   const answered = await answersFor(root, remoteForge, options)
   const { answers } = answered

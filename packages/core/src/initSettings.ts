@@ -5,7 +5,12 @@
  * the local settings file, which Git ignores, so the settings are never a commit.
  */
 import { join } from "node:path"
-import { factoryConfigPath, readFactoryConfigText, writeFactoryConfigText } from "./config.ts"
+import {
+  factoryConfigPath,
+  parseToml,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { editedInitSettings } from "./configInitEdit.ts"
 import { errorMessage, refusalOf } from "./errorMessage.ts"
@@ -21,6 +26,7 @@ import { runInitWizard } from "./initWizard.ts"
 import type { InitAsk, InitCheck, InitWizardContext } from "./initWizardAsk.ts"
 import { carriedAnswers } from "./initWizardRerun.ts"
 import { plansDirPath } from "./planPaths.ts"
+import { isPlainRecord } from "./record.ts"
 import { forgeOfHost, parseRemoteUrl } from "./remoteRepository.ts"
 import type { ForgeKind } from "./types.ts"
 
@@ -71,9 +77,27 @@ function guidePresent(root: string): Promise<boolean> {
   return pathPresent(join(plansDirPath(root), PLAN_GUIDE_FILE))
 }
 
-/** The forge the repository's `origin` remote is on, when its host names one. */
-async function remoteForgeOf(root: string): Promise<ForgeKind | undefined> {
-  const result = await git(root, ["remote", "get-url", "origin"])
+/** The delivery remote named in `text`, when `.makina/factory.toml` sets one. */
+function configuredDeliveryRemote(text: string): string | undefined {
+  let raw: Record<string, unknown>
+  try {
+    raw = parseToml(text)
+  } catch {
+    return undefined
+  }
+  if (isPlainRecord(raw.delivery) && typeof raw.delivery.remote === "string") {
+    return raw.delivery.remote
+  }
+  return undefined
+}
+
+/** The forge the repository's delivery remote (or `origin`) is on, when its host names one. */
+async function remoteForgeOf(root: string, remote = "origin"): Promise<ForgeKind | undefined> {
+  let target = remote
+  if (target === "") {
+    target = "origin"
+  }
+  const result = await git(root, ["remote", "get-url", target])
   if (result.code !== 0) {
     return undefined
   }
@@ -82,6 +106,15 @@ async function remoteForgeOf(root: string): Promise<ForgeKind | undefined> {
     return undefined
   }
   return forgeOfHost(repository.host)
+}
+
+/** The forge for `options`'s stated or configured delivery remote. */
+async function remoteForgeFor(root: string, options: InitOptions): Promise<ForgeKind | undefined> {
+  let remote = options.answers?.remote
+  if (remote === undefined && options.setup !== true) {
+    remote = configuredDeliveryRemote(await readFactoryConfigText(root))
+  }
+  return remoteForgeOf(root, remote)
 }
 
 /**
@@ -241,4 +274,13 @@ async function saveSettings(
 }
 
 export type { InitAnswered, InitOptions, InitWizardPort, WizardChecks }
-export { answersFor, guidePresent, PLAN_GUIDE_FILE, remoteForgeOf, saveSettings, wizardContext }
+export {
+  answersFor,
+  configuredDeliveryRemote,
+  guidePresent,
+  PLAN_GUIDE_FILE,
+  remoteForgeFor,
+  remoteForgeOf,
+  saveSettings,
+  wizardContext,
+}

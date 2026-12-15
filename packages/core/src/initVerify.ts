@@ -7,6 +7,7 @@
 import { countOf } from "./countText.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { pathPresent } from "./fsPath.ts"
 import type { CredentialSetup } from "./initCredentials.ts"
 import type { InitCheck } from "./initWizardAsk.ts"
 import { MissingKeychainTokenError } from "./keychainMissingError.ts"
@@ -69,6 +70,22 @@ async function provisioned<T>(
   }
 }
 
+/** Whether `source` derives its repository or project from a Git remote when none is configured. */
+function sourceNeedsRepositoryRemote(inputs: ServiceInputs): boolean {
+  const { config } = inputs
+  const kind = config.source?.kind
+  if (kind === "github") {
+    return config.github?.repository === undefined
+  }
+  if (kind === "gitlab") {
+    return config.gitlab?.project === undefined
+  }
+  if (kind === "azure") {
+    return config.azure?.project === undefined
+  }
+  return false
+}
+
 /** The line of the work source: what it selects now, or why it could not be read. */
 async function sourceLine(
   inputs: ServiceInputs,
@@ -78,6 +95,12 @@ async function sourceLine(
   const { source } = inputs.config
   if (source === undefined) {
     return undefined
+  }
+  if (sourceNeedsRepositoryRemote(inputs) && !(await pathPresent(inputs.root))) {
+    return {
+      ok: false,
+      line: `Work source ${source.kind} cannot be read: ${inputs.root} does not exist yet.`,
+    }
   }
   try {
     const tracker = await provisioned(() => workSourceOf(inputs), provision)
@@ -109,6 +132,12 @@ async function deliveryLine(
   const { delivery } = inputs.config
   if (delivery === undefined) {
     return undefined
+  }
+  if (!(await pathPresent(inputs.root))) {
+    return {
+      ok: false,
+      line: `Delivery as a request cannot be reached: ${inputs.root} does not exist yet.`,
+    }
   }
   try {
     const { forge } = await provisioned(() => deliveryService(inputs), provision)

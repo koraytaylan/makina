@@ -12,7 +12,7 @@ import {
   otherCurrentAnswers,
   sectionOf,
 } from "./initCurrent.ts"
-import { type InitCheck, pick, type Session } from "./initWizardAsk.ts"
+import { type InitCheck, pickChoice, type Session } from "./initWizardAsk.ts"
 import { SERVICE_NAMES } from "./initWizardServices.ts"
 import type { ForgeKind } from "./types.ts"
 
@@ -68,7 +68,7 @@ async function askWhatToChange(
   session: Session,
   current: InitAnswers,
 ): Promise<ChangeChoice | undefined> {
-  const change = await pick(session, {
+  const change = await pickChoice(session, {
     header: "Setup",
     question: `The settings now: ${describe(current)}. What would you like to change?`,
     choices: [
@@ -131,15 +131,16 @@ function keptAfterAsking(
 /** The answers of a delivery that its forge's table holds, besides those that say how the request is opened. */
 const FORGE_TABLE_KEYS = [
   "forge-token-env",
+  "forge-api-url",
   ...AZURE_DELIVERY_KEYS,
 ] as const satisfies readonly InitAnswerKey[]
 
 /**
  * Whether a delivery that is kept carries the answers of its forge's table once `source` is the work's
  * source. It does not when the file names no forge, or names the old source's own service and the
- * source moves: that table is left as written. A forge token is not carried for a delivery to the
- * source's own forge, which uses the source's token, and an Azure DevOps location only when the delivery
- * reads it beside that source.
+ * source moves: that table is left as written. A forge token or address is not carried for a delivery
+ * to the source's own forge, which uses the source's token and address, and an Azure DevOps location
+ * only when the delivery reads it beside that source.
  */
 function carriesForgeAnswer(current: InitAnswers, key: InitAnswerKey, source: string): boolean {
   const { forge } = current
@@ -147,7 +148,7 @@ function carriesForgeAnswer(current: InitAnswers, key: InitAnswerKey, source: st
   if (forge === undefined || (forge === from && source !== from)) {
     return false
   }
-  if (key === "forge-token-env") {
+  if (key === "forge-token-env" || key === "forge-api-url") {
     return forge !== source
   }
   return (azureDeliveryAnswers(source) as readonly string[]).includes(key)
@@ -202,7 +203,7 @@ async function askAfterFailedCheck(
   if (canChange) {
     choices.unshift(CHANGE_CHOICE)
   }
-  const decision = await pick(session, {
+  const decision = await pickChoice(session, {
     header: "Check",
     question: `The check did not pass: ${problems} What now?`,
     choices,

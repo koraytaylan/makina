@@ -32,10 +32,10 @@ const KEPT_SERVICE_SETTINGS: Readonly<Record<ForgeKind | "jira", readonly string
   jira: [],
 }
 
-/** What the table of a GitHub or GitLab delivery's forge holds that the delivery's answers do not state: its address, version and repository. */
+/** What the table of a GitHub or GitLab delivery's forge holds that the delivery's answers do not state: its API version and repository or project. */
 const KEPT_FORGE_SETTINGS: Readonly<Record<Exclude<ForgeKind, "azure">, readonly string[]>> = {
-  github: ["api_url", "api_version", "repository"],
-  gitlab: ["api_url", "project"],
+  github: ["api_version", "repository"],
+  gitlab: ["project"],
 }
 
 /** The `[azure]` setting each answer about its location and reviewers is. */
@@ -144,10 +144,24 @@ function keptForgeSettings(forge: ForgeKind, source: string): readonly string[] 
   )
 }
 
+/** The API URL stated for a GitHub or GitLab delivery forge, reading `--forge-api-url` first or `--api-url` when no tracker claims it. */
+function forgeApiUrl(answers: InitAnswers, source: string): string | undefined {
+  if (answers["forge-api-url"] !== undefined) {
+    return answers["forge-api-url"]
+  }
+  if (source === "plans" || source === "jira") {
+    return answers["api-url"]
+  }
+  return undefined
+}
+
 /** The settings of the table of the forge a request is delivered to, whose token the answers name. */
 function forgeEntries(forge: ForgeKind, tokenEnv: string, answers: InitAnswers): TableEntries {
   if (forge !== "azure") {
-    return [tokenEntry(forge, tokenEnv)]
+    return [
+      tokenEntry(forge, tokenEnv),
+      ["api_url", forgeApiUrl(answers, answers.source ?? "plans")],
+    ]
   }
   const own: Partial<Record<InitAnswerKey, string>> = {}
   for (const key of azureDeliveryAnswers(answers.source ?? "plans")) {
@@ -174,7 +188,7 @@ function fillsAzureTable(answers: InitAnswers): boolean {
 }
 
 /** The answers only a delivery as a request reads. */
-const REQUEST_ANSWERS = ["forge", "forge-token-env", "remote", "draft"] as const
+const REQUEST_ANSWERS = ["forge", "forge-token-env", "forge-api-url", "remote", "draft"] as const
 
 /**
  * The forge the delivery table names: none when the table already names none and no answer does, so the
@@ -214,6 +228,48 @@ function withLocalDelivery(text: string, answers: InitAnswers, written: unknown)
   return replacedTableKeeping(text, "delivery", [["kind", "local"]], [])
 }
 
+function withForgeTable(text: string, forge: ForgeKind, answers: InitAnswers): string {
+  const forgeToken = answers["forge-token-env"]
+  if (answers.source === forge) {
+    if (forgeToken !== undefined) {
+      throw new ConfigEditError(
+        `${answerFlag("forge-token-env")} does not apply: the ${forge} source's token is used`,
+      )
+    }
+    if (answers["forge-api-url"] !== undefined) {
+      throw new ConfigEditError(
+        `${answerFlag("forge-api-url")} does not apply: the ${forge} source's address is used`,
+      )
+    }
+    return text
+  }
+  if (forge === "azure" && answers["forge-api-url"] !== undefined) {
+    throw new ConfigEditError(
+      `${answerFlag("forge-api-url")} applies only to github or gitlab delivery; use ${answerFlag("api-url")} for azure`,
+    )
+  }
+  if (forgeToken !== undefined) {
+    return replacedTableKeeping(
+      text,
+      forge,
+      forgeEntries(forge, forgeToken, answers),
+      keptForgeSettings(forge, answers.source ?? "plans"),
+    )
+  }
+  if (answers["forge-api-url"] !== undefined) {
+    throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
+  }
+  if (forge === "azure" && fillsAzureTable(answers)) {
+    throw new ConfigEditError(
+      `${answerFlag("forge-token-env")} is needed to deliver to azure, whose table the answers about its location and reviewers fill`,
+    )
+  }
+  if (parseToml(text)[forge] === undefined) {
+    throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
+  }
+  return text
+}
+
 /**
  * `text` with the delivery table and the forge's service table that the answers call for.
  * @throws {ConfigEditError} When an answer is malformed, or one only a request reads is given for a local delivery,
@@ -231,28 +287,7 @@ function withDelivery(text: string, answers: InitAnswers, context: InitSettingsC
     return withLocalDelivery(text, answers, written)
   }
   const forge = deliveryForge(answers, context)
-  let next = text
-  const forgeToken = answers["forge-token-env"]
-  if (answers.source === forge) {
-    if (forgeToken !== undefined) {
-      throw new ConfigEditError(
-        `${answerFlag("forge-token-env")} does not apply: the ${forge} source's token is used`,
-      )
-    }
-  } else if (forgeToken !== undefined) {
-    next = replacedTableKeeping(
-      next,
-      forge,
-      forgeEntries(forge, forgeToken, answers),
-      keptForgeSettings(forge, answers.source ?? "plans"),
-    )
-  } else if (forge === "azure" && fillsAzureTable(answers)) {
-    throw new ConfigEditError(
-      `${answerFlag("forge-token-env")} is needed to deliver to azure, whose table the answers about its location and reviewers fill`,
-    )
-  } else if (parseToml(next)[forge] === undefined) {
-    throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
-  }
+  const next = withForgeTable(text, forge, answers)
   return replacedTableKeeping(
     next,
     "delivery",
@@ -272,6 +307,7 @@ export {
   azureEntries,
   commaList,
   deliversToAzure,
+  impliedForge,
   KEPT_SERVICE_SETTINGS,
   tokenEntry,
   withDelivery,

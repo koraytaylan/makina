@@ -10,7 +10,7 @@ import {
   askVariable,
   currentFor,
   notBlank,
-  pick,
+  pickChoice,
   pickValid,
   plain,
   type Session,
@@ -27,29 +27,43 @@ import {
 /** Where a server a company hosts serves its API. */
 const API_PATHS = { github: "api/v3", gitlab: "api/v4" } as const
 
-/** Which server the settings reach: the hosted one unless an address is set; undefined when the source is not the one set. */
-function currentServer(session: Session): string | undefined {
+/** Which server the settings reach: the hosted one unless an address is set; undefined when that section does not match. */
+function currentServer(
+  session: Session,
+  service: "github" | "gitlab",
+  key: "api-url" | "forge-api-url",
+): string | undefined {
   const { current } = session.context
-  if (current === undefined || current.source !== session.draft.source) {
+  let expected: string | undefined
+  if (key === "api-url") {
+    expected = current?.source
+  } else {
+    expected = current?.forge
+  }
+  if (current === undefined || expected !== service) {
     return undefined
   }
-  if (current["api-url"] === undefined) {
+  if (current[key] === undefined) {
     return "hosted"
   }
   return "own"
 }
 
 /** Whether the service is the hosted one or a server the person's company runs, and then its API's address. */
-async function askServer(session: Session, service: "github" | "gitlab"): Promise<boolean> {
+async function askServer(
+  session: Session,
+  service: "github" | "gitlab",
+  key: "api-url" | "forge-api-url" = "api-url",
+): Promise<boolean> {
   const name = SERVICE_NAMES[service]
-  const server = await pick(session, {
+  const server = await pickChoice(session, {
     header: "Server",
     question: `Which ${name} do you use?`,
     choices: [
       { label: `${service}.com (the hosted service)`, value: "hosted" },
       { label: `A ${name} server my company hosts`, value: "own" },
     ],
-    current: currentServer(session),
+    current: currentServer(session, service, key),
   })
   if (server === undefined) {
     return false
@@ -63,14 +77,14 @@ async function askServer(session: Session, service: "github" | "gitlab"): Promis
       header: "API address",
       question: "What is the address of its API?",
       example: `https://${service}.example.com/${API_PATHS[service]}`,
-      current: currentFor(session, "api-url"),
+      current: currentFor(session, key),
     },
     address,
   )
   if (url === undefined) {
     return false
   }
-  session.draft["api-url"] = url
+  session.draft[key] = url
   return true
 }
 
@@ -149,7 +163,7 @@ async function askAzureSource(session: Session): Promise<boolean> {
 
 /** Who approves the work an item was read into, before it starts. */
 async function askApproval(session: Session): Promise<boolean> {
-  const approve = await pick(session, {
+  const approve = await pickChoice(session, {
     header: "Approval",
     question: "Who approves the work read from an item before it starts?",
     choices: [
@@ -179,7 +193,7 @@ const OTHER_TRACKERS = "other"
 
 /** Which of the trackers that a first question has no room for the work comes from; undefined when dismissed. */
 async function askOtherTracker(session: Session): Promise<string | undefined> {
-  const tracker = await pick(session, {
+  const tracker = await pickChoice(session, {
     header: "Tracker",
     question: "Which tracker does makina take its work from?",
     choices: [
@@ -193,7 +207,7 @@ async function askOtherTracker(session: Session): Promise<string | undefined> {
 
 /** Where the work comes from, and the service it is read from. */
 async function askSource(session: Session): Promise<boolean> {
-  const first = await pick(session, {
+  const first = await pickChoice(session, {
     header: "Source",
     question: "Where does makina take its work from?",
     choices: [
@@ -227,4 +241,4 @@ async function askSource(session: Session): Promise<boolean> {
   return true
 }
 
-export { askSource }
+export { askServer, askSource }

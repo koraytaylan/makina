@@ -14,8 +14,8 @@ import {
   azureDeliveryAnswers,
   azureEntries,
   commaList,
-  deliversToAzure,
   type InitSettingsContext,
+  impliedForge,
   KEPT_SERVICE_SETTINGS,
   tokenEntry,
   withDelivery,
@@ -91,8 +91,16 @@ function checkSourceAnswers(answers: InitAnswers, context: InitSettingsContext):
     )
   }
   let taken = sourceAnswers
-  if (deliversToAzure(answers, context)) {
-    taken = [...sourceAnswers, ...azureDeliveryAnswers(source)]
+  if (answers.delivery === "pull_request") {
+    const forge = impliedForge(answers, context)
+    if (forge === "azure") {
+      taken = [...sourceAnswers, ...azureDeliveryAnswers(source)]
+    } else if (
+      (forge === "github" || forge === "gitlab") &&
+      (source === "plans" || source === "jira")
+    ) {
+      taken = [...sourceAnswers, "api-url"]
+    }
   }
   const misplaced = ALL_SOURCE_ANSWERS.find(
     (key) => answers[key] !== undefined && !taken.includes(key),

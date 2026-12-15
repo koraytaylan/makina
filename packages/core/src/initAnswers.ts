@@ -26,6 +26,7 @@ const INIT_ANSWER_KEYS = [
   "delivery",
   "forge",
   "forge-token-env",
+  "forge-api-url",
   "remote",
   "draft",
   "land-strategy",

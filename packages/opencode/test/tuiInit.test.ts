@@ -3,7 +3,10 @@ import { join } from "node:path"
 import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { withEnv } from "../../core/test/env.ts"
 import { initTestRepository, scratchDirectories } from "../../core/test/execution.ts"
+import { withFakeJira } from "../../core/test/fakeJira.ts"
+import { TOKEN } from "../../core/test/sourceJiraFixture.ts"
 import { runInit } from "../src/tuiInit.ts"
 
 const fixture = scratchDirectories("makina-tui-init-")
@@ -156,4 +159,48 @@ test("a repository that is already set up is asked what to change, and answers k
   expect(text).toContain('--source "jira"')
   expect(text).toContain('--jql "project = ABC"')
   expect(text).toEndWith("--setup --skip-check")
+})
+
+test("malformed flags show an error toast without throwing, and --skip-check or --setup bypasses the wizard", async () => {
+  const invalid = tui({ picks: {}, typed: [] })
+  await runInit(invalid.context, "--bogus-flag value")
+  expect(invalid.sent).toEqual([])
+  expect(invalid.toasts[0]).toMatchObject({ title: "Makina init failed", variant: "error" })
+
+  const skipped = tui({ picks: {}, typed: [] })
+  await runInit(skipped.context, "--skip-check")
+  expect(skipped.titles).toEqual([])
+  expect((skipped.sent[0] as { text: string }).text).toBe("--skip-check")
+})
+
+test("Nothing, just check them shows a toast and skips sending a redundant command when the check passes", async () => {
+  const jiraTokenEnv = "MAKINA_TUI_INIT_JIRA_TOKEN"
+  await withFakeJira({ deployment: "datacenter", token: TOKEN }, async (jira) => {
+    const root = await fixture()
+    await initTestRepository(root)
+    const settings = [
+      "[jira]",
+      `site = "${jira.connection.site}"`,
+      'deployment = "datacenter"',
+      `token_env = "${jiraTokenEnv}"`,
+      "",
+      "[source]",
+      'kind = "jira"',
+      'approve = "manual"',
+      'jql = "project = ABC"',
+      "",
+    ].join("\n")
+    await Bun.write(join(root, ".makina/factory.toml"), settings)
+    const { context, sent, toasts } = tui(
+      {
+        picks: { "Setup:": "Nothing, just check them" },
+        typed: [],
+      },
+      undefined,
+      root,
+    )
+    await withEnv({ [jiraTokenEnv]: TOKEN }, () => runInit(context, ""))
+    expect(sent).toEqual([])
+    expect(toasts[0]).toMatchObject({ title: "Makina settings checked", variant: "success" })
+  })
 })

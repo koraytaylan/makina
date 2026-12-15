@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test"
-import { DISPLAY_KEY, PATH_KEY } from "../src/externalKeys.ts"
+import {
+  DISPLAY_KEY,
+  PATH_KEY,
+  SSH_CLIENT_KEY,
+  SSH_CONNECTION_KEY,
+  SSH_TTY_KEY,
+} from "../src/externalKeys.ts"
 import type { HostPlatform } from "../src/hostPlatform.ts"
 import type { ProgramOptions, ProgramRun } from "../src/runProgram.ts"
 import { askSecret, type SecretPromptPorts } from "../src/securePrompt.ts"
@@ -92,4 +98,14 @@ test("another system has no prompt", async () => {
   const fake = ports("windows", exited(0, SECRET))
   expect(await askSecret(PROMPT, {}, fake.ports)).toBeUndefined()
   expect(fake.calls).toEqual([])
+})
+
+test("macOS: an SSH session skips osascript and returns no secret immediately", async () => {
+  await Promise.all(
+    [SSH_CONNECTION_KEY, SSH_CLIENT_KEY, SSH_TTY_KEY].map(async (key) => {
+      const fake = ports("macos", exited(0, `${SECRET}\n`))
+      expect(await askSecret(PROMPT, { [key]: "1" }, fake.ports)).toBeUndefined()
+      expect(fake.calls).toEqual([])
+    }),
+  )
 })

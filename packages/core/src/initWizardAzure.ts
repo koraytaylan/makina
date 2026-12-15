@@ -8,7 +8,7 @@ import {
   askText,
   currentFor,
   notBlank,
-  pick,
+  pickChoice,
   pickValid,
   plain,
   type Session,
@@ -82,7 +82,7 @@ function currentAzureServer(session: Session): string | undefined {
  * @returns false when a question was dismissed.
  */
 async function askAzureLocation(session: Session, repository: boolean): Promise<boolean> {
-  const server = await pick(session, {
+  const server = await pickChoice(session, {
     header: "Server",
     question: "Which Azure DevOps do you use?",
     choices: [

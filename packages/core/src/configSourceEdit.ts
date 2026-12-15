@@ -15,6 +15,7 @@ import {
   joinTomlLines,
   spliceTomlLines,
   splitTomlLines,
+  tableBodyEnd,
   tableBoundary,
 } from "./configTomlLines.ts"
 import { isPlainRecord } from "./record.ts"
@@ -164,8 +165,8 @@ function editedSource(text: string, input: unknown): { text: string; config: Fac
     const separator = [""].slice(0, Math.min(insertAt, 1))
     spliceTomlLines(split, insertAt, 0, [...separator, "[source]", ...body])
   } else {
-    // Blank lines before the next table stay where they are.
-    const end = insertionBeforeTrailingBlanks(split.lines, tableBoundary(split.lines, header + 1))
+    // Blank lines and section comments before the next table stay where they are.
+    const end = tableBodyEnd(split.lines, header + 1, tableBoundary(split.lines, header + 1))
     spliceTomlLines(split, header + 1, Math.max(0, end - header - 1), body)
   }
   const next = joinTomlLines(split)

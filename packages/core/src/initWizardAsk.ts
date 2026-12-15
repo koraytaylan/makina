@@ -118,6 +118,30 @@ async function pick(session: Session, prompt: Prompt): Promise<Picked | undefine
   return { value: chosen.value, typed: false }
 }
 
+/** The reason shown when typed text matches no listed option of a fixed-choice question. */
+const INVALID_CHOICE = "Choose one of the listed options"
+
+/**
+ * Asks a closed-set question until the person picks an offered option (or types its exact value or
+ * label) or spends the attempts; unknown typed text is rejected rather than silently coerced.
+ */
+function pickChoice(session: Session, prompt: Prompt): Promise<Picked | undefined> {
+  const choices = withCurrent(prompt.choices, prompt.current)
+  const matched = (value: string) =>
+    choices.find((choice) => choice.value === value || choice.label.trim() === value)
+  return pickValid(session, prompt, (value) => {
+    if (matched(value) !== undefined) {
+      return
+    }
+    return INVALID_CHOICE
+  }).then((chosen) => {
+    if (chosen === undefined) {
+      return
+    }
+    return { value: matched(chosen)?.value ?? chosen, typed: false }
+  })
+}
+
 /** What the option that keeps a current answer begins with. */
 const KEEP_PREFIX = "Keep "
 
@@ -299,4 +323,15 @@ function wholeNumber(value: string): string | undefined {
 }
 
 export type { Choice, InitAsk, InitCheck, InitWizardContext, Session }
-export { address, askText, askVariable, currentFor, notBlank, pick, pickValid, plain, wholeNumber }
+export {
+  address,
+  askText,
+  askVariable,
+  currentFor,
+  notBlank,
+  pick,
+  pickChoice,
+  pickValid,
+  plain,
+  wholeNumber,
+}

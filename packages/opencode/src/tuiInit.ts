@@ -5,6 +5,7 @@
  * writes the settings, so the server stays the one writer and keeps working where no dialog exists.
  */
 
+import { isDeepStrictEqual } from "node:util"
 import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
@@ -102,7 +103,6 @@ async function repositoryContext(
  */
 async function runInit(context: TuiContext, input: string | undefined): Promise<void> {
   const typed = (input ?? "").trim()
-  const parsed = parseInitArguments(typed)
   const sessionId = currentSessionId(context)
   if (sessionId === undefined) {
     context.ui.toast.show({
@@ -112,28 +112,41 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
     })
     return
   }
-  let text = typed
-  if (Object.keys(parsed.answers).length === 0) {
-    const checked: WizardChecks = {}
-    let wizard: InitWizardContext = {}
-    if (parsed.folder === "") {
-      wizard = await repositoryContext(context, checked)
-    }
-    const answers = await runInitWizard(dialogAsk(context), new AbortController().signal, wizard)
-    if (answers === undefined) {
-      showCancelledToast(context)
-      return
-    }
-    let checkFlag = ""
-    if (checked.last?.ok === false) {
-      checkFlag = `--${SKIP_CHECK_FLAG}`
-    }
-    // The wizard's answers are whole, so the server writes them as they are rather than over the settings.
-    text = [parsed.folder, initFlags(answers), `--${SETUP_FLAG}`, checkFlag]
-      .filter((part) => part !== "")
-      .join(" ")
-  }
   try {
+    const parsed = parseInitArguments(typed)
+    let text = typed
+    if (Object.keys(parsed.answers).length === 0 && !parsed.setup && !parsed.skipCheck) {
+      const checked: WizardChecks = {}
+      let wizard: InitWizardContext = {}
+      if (parsed.folder === "") {
+        wizard = await repositoryContext(context, checked)
+      }
+      const answers = await runInitWizard(dialogAsk(context), new AbortController().signal, wizard)
+      if (answers === undefined) {
+        showCancelledToast(context)
+        return
+      }
+      if (
+        wizard.current !== undefined &&
+        checked.last?.ok === true &&
+        isDeepStrictEqual(answers, wizard.current)
+      ) {
+        context.ui.toast.show({
+          title: "Makina settings checked",
+          message: checked.last.lines.join(" ") || "Settings checked — nothing changed.",
+          variant: "success",
+        })
+        return
+      }
+      let checkFlag = ""
+      if (checked.last?.ok === false) {
+        checkFlag = `--${SKIP_CHECK_FLAG}`
+      }
+      // The wizard's answers are whole, so the server writes them as they are rather than over the settings.
+      text = [parsed.folder, initFlags(answers), `--${SETUP_FLAG}`, checkFlag]
+        .filter((part) => part !== "")
+        .join(" ")
+    }
     await context.client.session.command({
       [SESSION_ID_FIELD]: sessionId,
       name: INIT_COMMAND_TEXT.name,

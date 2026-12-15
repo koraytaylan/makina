@@ -16,7 +16,7 @@ import {
   currentFor,
   type InitAsk,
   type InitWizardContext,
-  pick,
+  pickChoice,
   pickValid,
   plain,
   type Session,
@@ -33,7 +33,7 @@ import {
   keptBeforeAsking,
 } from "./initWizardRerun.ts"
 import { TOKEN_SUGGESTIONS, tokenQuestion, tokenSourceChoices } from "./initWizardServices.ts"
-import { askSource } from "./initWizardSource.ts"
+import { askServer, askSource } from "./initWizardSource.ts"
 import { findSequentially } from "./sequential.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
@@ -47,7 +47,7 @@ function forgeOf(value: string): ForgeKind | undefined {
 
 /** Whether the request is opened as a draft; false when the question is dismissed. */
 async function askDraft(session: Session): Promise<boolean> {
-  const draft = await pick(session, {
+  const draft = await pickChoice(session, {
     header: "Draft",
     question: "How should the request be opened?",
     choices: [
@@ -78,7 +78,7 @@ function currentDelivery(session: Session): string | undefined {
 
 /** How a finished plan leaves the machine. */
 async function askDelivery(session: Session): Promise<boolean> {
-  const delivery = await pick(session, {
+  const delivery = await pickChoice(session, {
     header: "Delivery",
     question: "How should a finished plan be delivered?",
     choices: [
@@ -100,6 +100,12 @@ async function askDelivery(session: Session): Promise<boolean> {
   session.draft.delivery = "pull_request"
   session.draft.forge = forge
   if (session.draft.source !== forge) {
+    if (
+      (forge === "github" || forge === "gitlab") &&
+      !(await askServer(session, forge, "forge-api-url"))
+    ) {
+      return false
+    }
     const token = await askVariable(
       session,
       {
@@ -126,7 +132,7 @@ async function askLandStrategy(session: Session): Promise<boolean> {
   if (session.draft.delivery !== "local") {
     return true
   }
-  const land = await pick(session, {
+  const land = await pickChoice(session, {
     header: "Landing",
     question: "How should finished work land on the base branch?",
     choices: [
@@ -166,7 +172,7 @@ async function askGuide(session: Session): Promise<boolean> {
   if (session.draft.source !== "plans" || session.context.guideExists === true) {
     return true
   }
-  const guide = await pick(session, {
+  const guide = await pickChoice(session, {
     header: "Guide",
     question: "Add the plan authoring guide to the repository?",
     choices: [
@@ -229,7 +235,7 @@ async function runInitWizard(
     keepSettings(session, keptAfterAsking(session, current, change))
   }
   if (change !== CHANGE_CHOICES.none) {
-    const confirmed = await pick(session, {
+    const confirmed = await pickChoice(session, {
       header: "Confirm",
       question: `Write these settings to .makina/factory.toml? ${describe(session.draft)}.`,
       choices: [

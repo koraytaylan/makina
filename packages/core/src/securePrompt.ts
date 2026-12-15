@@ -7,7 +7,13 @@
  * answer, and the caller falls back to `makina auth login` alike. The answer is held in memory by the caller and never printed or logged here.
  */
 
-import { DISPLAY_KEY, WAYLAND_DISPLAY_KEY } from "./externalKeys.ts"
+import {
+  DISPLAY_KEY,
+  SSH_CLIENT_KEY,
+  SSH_CONNECTION_KEY,
+  SSH_TTY_KEY,
+  WAYLAND_DISPLAY_KEY,
+} from "./externalKeys.ts"
 import type { HostEnvironment } from "./hostEnvironment.ts"
 import { type HostPlatform, hasLinuxKernel, hostPlatform } from "./hostPlatform.ts"
 import {
@@ -104,6 +110,15 @@ async function linuxPrompt(
  * Asks for a secret in the system's own hidden-input prompt.
  * @returns The secret, or undefined when the person declined or no prompt could be shown.
  */
+const SSH_ENVIRONMENT_KEYS = [SSH_CONNECTION_KEY, SSH_CLIENT_KEY, SSH_TTY_KEY] as const
+
+function isSshSession(environment: HostEnvironment): boolean {
+  return SSH_ENVIRONMENT_KEYS.some((key) => {
+    const value = environment[key]
+    return value !== undefined && value !== ""
+  })
+}
+
 async function askSecret(
   prompt: SecretPrompt,
   environment: HostEnvironment,
@@ -111,6 +126,9 @@ async function askSecret(
 ): Promise<string | undefined> {
   const platform = ports.platform()
   if (platform === "macos") {
+    if (isSshSession(environment)) {
+      return undefined
+    }
     return await shown(OSASCRIPT_PROGRAM, ["-e", appleScript(prompt)], environment, ports)
   }
   if (hasLinuxKernel(platform)) {

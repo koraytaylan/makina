@@ -145,3 +145,63 @@ test("a table the file writes another way is refused rather than rewritten", () 
     "[jira] table",
   )
 })
+
+test("self-hosted GitHub and GitLab delivery accepts --forge-api-url (or --api-url when unclaimed) and refuses conflicts", () => {
+  const { config: githubDelivery } = editedInitSettings("", {
+    ...JIRA_CLOUD,
+    delivery: "pull_request",
+    forge: "github",
+    "forge-token-env": "GITHUB_TOKEN",
+    "forge-api-url": "https://ghe.example.com/api/v3",
+  })
+  expect(githubDelivery.github?.apiUrl).toBe("https://ghe.example.com/api/v3")
+
+  const { config: plansToGitlab } = editedInitSettings("", {
+    source: "plans",
+    delivery: "pull_request",
+    forge: "gitlab",
+    "forge-token-env": "GITLAB_TOKEN",
+    "api-url": "https://gitlab.example.com/api/v4",
+  })
+  expect(plansToGitlab.gitlab?.apiUrl).toBe("https://gitlab.example.com/api/v4")
+
+  expect(
+    refusal({
+      source: "github",
+      approve: "manual",
+      "token-env": "GITHUB_TOKEN",
+      delivery: "pull_request",
+      "forge-api-url": "https://ghe.example.com/api/v3",
+    }),
+  ).toContain("--forge-api-url does not apply")
+  expect(
+    refusal({
+      source: "plans",
+      delivery: "pull_request",
+      forge: "azure",
+      "forge-token-env": "AZURE_TOKEN",
+      "forge-api-url": "https://dev.azure.com/org",
+    }),
+  ).toContain("--forge-api-url applies only to github or gitlab delivery")
+})
+
+test("editing [source] or a service table keeps trailing comment headers belonging to following tables or EOF", () => {
+  const withComments = [
+    "[source]",
+    'kind = "plans"',
+    "",
+    "# Delivery settings",
+    "[delivery]",
+    'kind = "local"',
+    "",
+    "# Future notes",
+    "",
+  ].join("\n")
+  const edited = editedInitSettings(withComments, {
+    delivery: "pull_request",
+    forge: "github",
+    "forge-token-env": "GITHUB_TOKEN",
+  }).text
+  expect(edited).toContain("# Delivery settings\n[delivery]")
+  expect(edited).toContain("# Future notes\n")
+})

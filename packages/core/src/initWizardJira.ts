@@ -6,7 +6,7 @@ import {
   askVariable,
   currentFor,
   notBlank,
-  pick,
+  pickChoice,
   type Session,
 } from "./initWizardAsk.ts"
 import { TOKEN_SUGGESTIONS, tokenQuestion, tokenSourceChoices } from "./initWizardServices.ts"
@@ -37,7 +37,7 @@ async function askJiraToken(session: Session): Promise<boolean> {
 
 /** The questions of a Jira source. */
 async function askJira(session: Session): Promise<boolean> {
-  const deployment = await pick(session, {
+  const deployment = await pickChoice(session, {
     header: "Jira",
     question: "Which Jira do you use?",
     choices: [

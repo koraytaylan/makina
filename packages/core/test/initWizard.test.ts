@@ -32,6 +32,7 @@ test("a Jira source delivered as a GitHub request is asked as valid dialog quest
     ["Issues", JIRA_QUERY],
     ["Approval", "A person, with /makina-approve"],
     ["Delivery", "Open a pull request on GitHub"],
+    ["Server", "github.com (the hosted service)"],
     ["Token", "GITHUB_TOKEN"],
     ["Draft", "As a draft"],
     ["Concurrency", String(TWO_TASKS)],
@@ -154,6 +155,7 @@ test("a declined guide stays declined when a failed check sends the person back 
   const { ask } = scripted([
     ["Source", "Plans written in this repository"],
     ["Delivery", "Open a pull request on GitHub"],
+    ["Server", "github.com (the hosted service)"],
     ["Token", "GITHUB_TOKEN"],
     ["Draft", "Ready for review"],
     ["Concurrency", "1"],
@@ -162,6 +164,7 @@ test("a declined guide stays declined when a failed check sends the person back 
     ["Check", "Change the answers"],
     ["Setup", "How a finished plan is delivered"],
     ["Delivery", "Open a pull request on GitHub (current)"],
+    ["Server", "github.com (the hosted service) (current)"],
     ["Token", "GITHUB_TOKEN (current)"],
     ["Draft", "Ready for review (current)"],
     ["Confirm", "Write them"],
@@ -197,4 +200,29 @@ test("askVariable keeps token source choices when current is empty or past the k
       expect(dialogViolations(asked)).toEqual([])
     }),
   )
+})
+
+test("fixed-choice questions reject unknown typed text instead of falling back, and self-hosted delivery records forge-api-url", async () => {
+  const { ask, asked } = scripted([
+    ["Source", "Plans written in this repository"],
+    ["Delivery", "typo-delivery"],
+    ["Delivery", "Open a merge request on GitLab"],
+    ["Server", "A GitLab server my company hosts"],
+    ["API address", "https://gitlab.example.com/api/v4"],
+    ["Token", "GITLAB_TOKEN"],
+    ["Draft", "Ready for review"],
+    ["Concurrency", "1"],
+    ["Guide", "No, commit nothing"],
+    ["Confirm", "Write them"],
+  ])
+  const answers = await runInitWizard(ask, SIGNAL)
+  expect(answers).toMatchObject({
+    delivery: "pull_request",
+    forge: "gitlab",
+    "forge-api-url": "https://gitlab.example.com/api/v4",
+    "forge-token-env": "GITLAB_TOKEN",
+  })
+  const deliveries = asked.filter((question) => question.header === "Delivery")
+  expect(deliveries).toHaveLength(2)
+  expect(deliveries[1]?.question).toContain("Choose one of the listed options")
 })

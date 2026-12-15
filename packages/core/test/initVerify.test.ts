@@ -4,7 +4,10 @@
  * is put in words that never quote the token.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test"
+import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
+import { gitOk } from "../src/git.ts"
+import { remoteForgeOf } from "../src/initSettings.ts"
 import { checkInitSettings } from "../src/initVerify.ts"
 import { captureEnv, withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -136,4 +139,36 @@ test("a delivery whose remote does not exist fails the check and names the remot
   expect(check.ok).toBe(false)
   expect(check.lines[0]).toContain("Delivery as a request cannot be reached")
   expect(check.lines[0]).toContain("elsewhere")
+})
+
+test("a directory that does not exist yet fails cleanly without spawning git, and remoteForgeOf inspects the requested remote", async () => {
+  const missing = join(await scratch(), "does-not-exist")
+  const config = parseFactoryConfig(
+    [
+      "[github]",
+      'token_env = "GITHUB_TOKEN"',
+      "",
+      "[source]",
+      'kind = "github"',
+      'approve = "manual"',
+      'labels = ["makina"]',
+      "",
+      "[delivery]",
+      'kind = "pull_request"',
+      'forge = "github"',
+      "",
+    ].join("\n"),
+  )
+  const check = await withEnv({ [GITHUB_TOKEN_VARIABLE]: TOKEN }, () =>
+    checkInitSettings({ root: missing, config }),
+  )
+  expect(check.ok).toBe(false)
+  expect(check.lines[0]).toContain("does not exist yet")
+  expect(check.lines[1]).toContain("does not exist yet")
+
+  const repo = await scratch()
+  await initTestRepository(repo)
+  await gitOk(repo, ["remote", "add", "upstream", "https://gitlab.com/group/project.git"])
+  expect(await remoteForgeOf(repo, "upstream")).toBe("gitlab")
+  expect(await remoteForgeOf(repo)).toBeUndefined()
 })

@@ -332,6 +332,29 @@ function insertionBeforeTrailingBlanks(lines: readonly string[], end: number): n
   return insertAt
 }
 
+/**
+ * The index just past the last line belonging to the table starting at `start` before `boundary`:
+ * trailing blank lines stay in place, as do trailing `#` comment blocks immediately before a
+ * following table header or after a blank line at the end of the file.
+ */
+function tableBodyEnd(lines: readonly string[], start: number, boundary: number): number {
+  let end = insertionBeforeTrailingBlanks(lines, boundary)
+  if (boundary < lines.length) {
+    while (end > start && lines[end - 1].trimStart().startsWith("#")) {
+      end -= 1
+    }
+    return insertionBeforeTrailingBlanks(lines, end)
+  }
+  let cursor = end
+  while (cursor > start && lines[cursor - 1].trimStart().startsWith("#")) {
+    cursor -= 1
+  }
+  if (cursor < end && cursor > start && lines[cursor - 1].trim() === "") {
+    return insertionBeforeTrailingBlanks(lines, cursor)
+  }
+  return end
+}
+
 export type { TomlLines }
 export {
   completeDeclarationLength,
@@ -342,6 +365,7 @@ export {
   keyDeclarationPattern,
   spliceTomlLines,
   splitTomlLines,
+  tableBodyEnd,
   tableBoundary,
   trailingComment,
 }
