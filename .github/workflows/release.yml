@@ -55,6 +55,12 @@ jobs:
           fi
           echo "RELEASE_TAG=$(cat "$RUNNER_TEMP/assets/release-tag")" >> "$GITHUB_ENV"
 
+      - name: Provision Claude Code for plugin validation
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.345
+          "$RUNNER_TEMP/claude/bin/claude" --version
+          echo "$RUNNER_TEMP/claude/bin" >> "$GITHUB_PATH"
+
       # The assets are installed the way a person installs them, from a copy laid out as the release will be, into a
       # home of their own, so a tarball that cannot be installed is never published.
       - name: Install from the assets
