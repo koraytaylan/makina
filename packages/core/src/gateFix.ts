@@ -4,6 +4,7 @@
  * in a sweep that judges work. No model turn, retry or repair is spent on a
  * failure a deterministic command corrects.
  */
+import { failAfterCleanup } from "./dispose.ts"
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
 import { commandOptions, runGates, type SweepReporter, sweepReporter } from "./gates.ts"
@@ -26,6 +27,8 @@ interface FixedSweep {
 
 /** What a fixing sweep adds to a plain one. */
 interface FixingSweepOptions extends GateRunOptions {
+  /** Reconcile a task fix even if the command failed or was interrupted. */
+  checkFix?: (fix: AppliedFix) => Promise<string | undefined>
   /** Runs before every pass of the sweep, optionally returning a fresh initial checkout snapshot. */
   beforePass?: () => Promise<string | undefined> | Promise<void>
   /** Runs before the first fix of a pass is applied, so a caller can record that fixes are under way. */
@@ -91,6 +94,34 @@ async function applyFix(
   return undefined
 }
 
+async function checkedFix(
+  gate: Gate & { fix: string },
+  worktree: string,
+  log: (message: string) => void,
+  options: {
+    signal?: AbortSignal
+    reporter: SweepReporter
+    checkFix?: FixingSweepOptions["checkFix"]
+  },
+): Promise<FixRefusal | undefined> {
+  const { checkFix } = options
+  const fix = { gate: gate.name, command: gate.fix }
+  let refusal: FixRefusal | undefined
+  try {
+    refusal = await applyFix(gate, worktree, log, options)
+  } catch (error) {
+    if (checkFix) {
+      return failAfterCleanup(error, [() => checkFix(fix)], gate.name)
+    }
+    throw error
+  }
+  const outside = await checkFix?.(fix)
+  if (outside === undefined) {
+    return refusal
+  }
+  return { reason: [refusal?.reason, outside].filter(Boolean).join("\n"), violation: true }
+}
+
 /** `results` with the gate at `index` failed for `refusal`, keeping its own evidence. */
 function refusedFix(results: GateResult[], index: number, refusal: FixRefusal): GateResult[] {
   return results.map((result, at) => {
@@ -137,7 +168,7 @@ function runGatesApplyingFixes(
   log: (message: string) => void,
   options: FixingSweepOptions = {},
 ): Promise<FixedSweep> {
-  const { beforePass, beforeFixes, settleFixes, ...sweep } = options
+  const { beforePass, beforeFixes, checkFix, settleFixes, ...sweep } = options
   const fixes: AppliedFix[] = []
   const attempted = new Set<string>()
   return repeatSequentially(async () => {
@@ -161,7 +192,11 @@ function runGatesApplyingFixes(
     const refused = await findSequentially(fixable, async ({ gate, index }) => {
       attempted.add(gate.name)
       const reporter = sweepReporter(sweep.onProgress, gates, index, sweep.onRunning)
-      const refusal = await applyFix(gate, worktree, log, { signal: sweep.signal, reporter })
+      const refusal = await checkedFix(gate, worktree, log, {
+        signal: sweep.signal,
+        reporter,
+        checkFix,
+      })
       if (refusal !== undefined) {
         return { index, refusal }
       }

@@ -9,7 +9,7 @@ import { GATE_CORRECTION_LEAD } from "@makina/core/prompts.ts"
 import { INTEGRATION_WORKTREE_PATH, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, DEVELOP } from "./factoryE2eScripts.ts"
 import { everCommitted, PLAN_BRANCH, runWithoutRestore } from "./factoryE2eUnrestored.ts"
 
 registerFactoryE2eHooks()
@@ -209,6 +209,50 @@ test(
     const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
     expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
     expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("failed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a failing task fix restores staged deletions and stray files before architect takeover",
+  async () => {
+    let status: string | undefined
+    const h = await harness(
+      "failed-task-fix",
+      "true",
+      {
+        develop: DEVELOP,
+        takeover: async (input) => {
+          status ??= await gitOk(checkoutOf(input.prompt), [
+            "status",
+            "--porcelain",
+            "--",
+            "README.md",
+            LEFTOVER,
+          ])
+          return DEVELOP(input)
+        },
+        review: ACCEPT,
+      },
+      {
+        prepare: async (root) => {
+          await Bun.write(join(root, "README.md"), "keep this")
+        },
+      },
+    )
+    h.config.gates.push({
+      name: "style",
+      scope: "task",
+      command: `test -f ${LEFTOVER}`,
+      fix: `git rm -q README.md && echo stray > ${LEFTOVER} && false`,
+    })
+    await h.run()
+    expect(status).toBe("")
+    const takeover = h.api.prompts.find((prompt) => prompt.startsWith("You are the task architect"))
+    expect(takeover).toContain("The approved fix of gate 'style' failed")
+    expect(takeover).toContain("the host undid those changes")
+    expect(await readFile(join(h.root, "README.md"), "utf8")).toBe("keep this")
+    expect(await Bun.file(join(h.root, LEFTOVER)).exists()).toBe(false)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

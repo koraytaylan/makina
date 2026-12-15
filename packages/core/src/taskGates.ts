@@ -131,16 +131,16 @@ async function correctGatesInSession(
  * checkout: host configuration, whoever made it and whatever the touches claim, and a developer's
  * changes outside its task's exact touches. The plan record, Makina's own state and lockfiles are
  * host-protected and never count. Architect takeover is exempt from the touches only: an architect
- * owns the implementation it takes over, but never host configuration.
+ * owns the implementation it takes over, but never host configuration. A fix has no such exemption.
  */
-async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
+async function outOfScopeChanges(context: TaskRunContext, forFix = false): Promise<string[]> {
   const { deps, checkpoint, task, worktree, tstate } = context
   const { base } = await reviewBaseline(worktree, {
     planBranch: checkpoint.planBranch,
     planPath: deps.plan.relPath,
   })
   const configuration = await hostConfigurationChanged(worktree, base)
-  if (tstate.architectTakenOver) {
+  if (tstate.architectTakenOver && !forFix) {
     return configuration
   }
   const changed = [
@@ -162,25 +162,32 @@ async function outOfScopeChanges(context: TaskRunContext): Promise<string[]> {
  * must not ride into review. The paths were unchanged before the fix, so they return to HEAD.
  * @returns The refusal naming the fixes and paths, or undefined when the fixes stayed in scope.
  */
-async function undoFixesOutsideTouches(
+async function undoFixOutsideTouches(
   context: TaskRunContext,
-  fixes: readonly AppliedFix[],
+  fix: AppliedFix,
   outsideBefore: readonly string[],
 ): Promise<string | undefined> {
   const { worktree } = context
   const known = new Set(outsideBefore)
-  const outside = (await outOfScopeChanges(context)).filter((path) => !known.has(path))
+  const outside = (await outOfScopeChanges(context, true)).filter((path) => !known.has(path))
   if (outside.length === 0) {
     return undefined
   }
   const paths = ["--", ...outside]
+  await gitOk(worktree, [LITERAL_PATHSPECS, "reset", "-q", "HEAD", ...paths])
   const tracked = await gitOk(worktree, [LITERAL_PATHSPECS, "ls-files", "-z", ...paths])
   if (tracked !== "") {
     const restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"]
     await gitOk(worktree, [LITERAL_PATHSPECS, ...restore, ...tracked.split("\0").filter(Boolean)])
   }
   await gitOk(worktree, [LITERAL_PATHSPECS, "clean", "-f", "-q", ...paths])
-  const names = fixes.map((fix) => `'${fix.gate}' (${fix.command})`).join(", ")
+  const remaining = (await outOfScopeChanges(context, true)).filter((path) => !known.has(path))
+  if (remaining.length > 0) {
+    throw new Error(
+      `The fix for gate '${fix.gate}' left changes the host could not undo: ${remaining.join(", ")}`,
+    )
+  }
+  const names = `'${fix.gate}' (${fix.command})`
   return `The approved fix of gate ${names} changed files outside this task's touches (${outside.join(", ")}), and the host undid those changes. A fix must rewrite only what its gate checks.`
 }
 
@@ -267,12 +274,14 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
       },
       ...observers,
       beforePass: async () => {
-        outsideBefore = await outOfScopeChanges(context)
         before = await checkoutSnapshot(worktree, context.deps.taskSignal)
         afterSnapshot = undefined
         return before
       },
-      settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
+      beforeFixes: async () => {
+        outsideBefore = await outOfScopeChanges(context, true)
+      },
+      checkFix: (fix) => undoFixOutsideTouches(context, fix, outsideBefore),
     }),
   )
   const planEvidence = await settleTaskGateResults(context, results, {

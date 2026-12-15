@@ -2232,7 +2232,8 @@ touches or to scope the command so it cannot reach them.
 - On a task, the fix's edits are part of the work: the independent review reads
   them in the task's diff and they land with it. A fix spends no gate
   correction and no retry. A fix that changes a file outside the task's
-  `touches` is undone by the host, exactly those changes, and refused: no
+  `touches` is refused even if the command fails or is interrupted. The host
+  undoes the out-of-scope changes and verifies the cleanup. No
   developer could keep or remove them, so the task goes straight to an
   architect with the refusal instead of spending developer corrections and
   retries. Scope a fix to what its gate checks.

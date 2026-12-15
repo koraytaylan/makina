@@ -239,3 +239,25 @@ test.each(["setup_checks", "preflight_checks", "execution_checks[0].actions"])(
     ).toThrow(`${field}[0] (prepare) cannot declare fix; only checks judge work a fix can correct`)
   },
 )
+
+test("a stop during a fix still reconciles its writes and preserves the stop", async () => {
+  const root = await checkout()
+  const controller = new AbortController()
+  const stop = new Error("stop during fix")
+  const checked: string[] = []
+  await expect(
+    runGatesApplyingFixes([STYLE], root, () => undefined, {
+      signal: controller.signal,
+      onRunning: ({ phase }) => {
+        if (phase === "fix") {
+          controller.abort(stop)
+        }
+      },
+      checkFix: (fix) => {
+        checked.push(fix.gate)
+        return Promise.resolve(undefined)
+      },
+    }),
+  ).rejects.toBe(stop)
+  expect(checked).toEqual([STYLE.name])
+})
