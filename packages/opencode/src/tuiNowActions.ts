@@ -175,7 +175,8 @@ async function chosenStep(
 /** Open the dashboard, on `action`'s plan when it names one the dashboard knows. */
 function openDashboard(context: TuiContext, action: NowAction): void {
   if (action.plan !== undefined) {
-    askDashboardToSelect(context, action.plan)
+    const scope = scopeOf(context, context.ui.panel.current()?.sessionID)
+    askDashboardToSelect(context, action.plan, scope)
   }
   context.keymap.dispatch(DASHBOARD_OPEN_COMMAND_ID)
 }

@@ -58,24 +58,26 @@ function scheduleAdaptiveSidebarPoll(
   pollDelay: () => number,
   runPoll: () => Promise<void>,
   startLoad: () => Promise<void>,
-): void {
-  onMount(() => {
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const scheduleNext = (): void => {
+): { poke: () => void } {
+  let mounted = false
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const scheduleNext = (): void => {
+    if (!mounted || disposed) {
+      return
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+    timer = setTimeout(() => {
       if (disposed) {
         return
       }
-      if (timer !== undefined) {
-        clearTimeout(timer)
-      }
-      timer = setTimeout(() => {
-        if (disposed) {
-          return
-        }
-        ignoreRejection(runPoll().finally(scheduleNext))
-      }, pollDelay())
-    }
+      ignoreRejection(runPoll().finally(scheduleNext))
+    }, pollDelay())
+  }
+  onMount(() => {
+    mounted = true
     onCleanup(() => {
       disposed = true
       if (timer !== undefined) {
@@ -85,6 +87,7 @@ function scheduleAdaptiveSidebarPoll(
     scheduleNext()
     ignoreRejection(startLoad())
   })
+  return { poke: scheduleNext }
 }
 
 /** Resets held state and forces an immediate reload whenever `sessionId` changes after mount. */

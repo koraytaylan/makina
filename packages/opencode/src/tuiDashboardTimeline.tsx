@@ -94,7 +94,8 @@ function dashboardTimelineNavigation(options: {
     enter,
     right,
     left,
-    browsing: () => selection.activeItem()?.kind === "timeline" && !state.timelineFile(),
+    browsing: () =>
+      !state.showWork() && selection.activeItem()?.kind === "timeline" && !state.timelineFile(),
     collapsed,
     selected,
     move: (delta: number) => {

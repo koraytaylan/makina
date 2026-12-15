@@ -83,3 +83,14 @@ test("a request that waited longer than its grace is dropped and selects nothing
   await waitFrame(`Plan: ${NEWER_PLAN}`)
   expect(takeDashboardFocus(harness.context)).toBeUndefined()
 })
+
+test("root-scoped focus request is preserved across another root and consumed only by its target root", () => {
+  const harness = dashboardHarness(false)
+  askDashboardToSelect(harness.context, SLUG, "/repo-a")
+  expect(takeDashboardFocus(harness.context, "/repo-b")).toBeUndefined()
+  expect(takeDashboardFocus(harness.context, "/repo-a")).toBe(SLUG)
+  expect(harness.remembered.get(DASHBOARD_FOCUS_STORAGE_KEY)).toEqual({
+    plan: undefined,
+    at: undefined,
+  })
+})

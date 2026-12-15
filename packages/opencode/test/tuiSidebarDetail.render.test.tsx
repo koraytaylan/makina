@@ -130,3 +130,48 @@ test("detailEntry maps settled run executions without stage cards to done instea
     expect(entry?.task.status).toBe("done")
   }
 })
+
+test("switching sessions resets open detail tabs back to the Now tab and reloads", async () => {
+  await withDashboardState(scratch, "sidebar-switch", async ({ root, stateBase }) => {
+    await useDashboardFixtures(root, stateBase)
+    const events = rounds(root)
+    const record = events.reduce<StageRecord>((value, event) => recordedStage(value, event), {
+      cards: {},
+      recent: [],
+    })
+    await writeFile(stageRecordPath(root, PLAN), JSON.stringify(record))
+    const { createSignal } = await import("solid-js")
+    const { RUN_PANEL_NAME } = await import("../src/runPanel.ts")
+    const { registerRunSidebar } = await import("../src/tuiSidebarRun.tsx")
+    const [session, setSession] = createSignal("session-a")
+    let rendered: (() => unknown) | undefined
+    const context = {
+      ...sidebarContext(root),
+      ui: {
+        slot: (spec: unknown) => {
+          const entry = spec as { render: (input: Record<string, string>) => unknown }
+          rendered = () =>
+            entry.render({
+              name: RUN_PANEL_NAME,
+              get [SESSION_ID_FIELD]() {
+                return session()
+              },
+            })
+          return () => undefined
+        },
+      },
+    } as unknown as Parameters<typeof registerRunSidebar>[0]
+    registerRunSidebar(context)
+    setup = await testRender(() => (rendered?.() ?? null) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const overview = await waitForFrame(setup, ["WORKING", "Build widget"])
+    const card = locate(overview, "Build widget")
+    await setup?.mockMouse.click(card.x, card.y)
+    await waitForFrame(setup, ["LOG"])
+    setSession("session-b")
+    const afterSwitch = await waitForFrame(setup, ["WORKING", "Build widget"])
+    expect(afterSwitch).not.toContain("×")
+  })
+})

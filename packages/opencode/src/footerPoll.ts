@@ -66,16 +66,15 @@ interface FooterPublish {
 function startFooterPoll(directory: string, sessionId: string, publish: FooterPublish): () => void {
   let disposed = false
   let loading = false
-  let active = true
+  let runActive = true
+  let lastActiveWork = false
   let root: Promise<string> | undefined
   const looking = workLook()
   const scheduler = createAdaptiveSchedule(() => ignoreRejection(refresh()))
   const lookAtWork = async (rootPath: string) => {
     const seen = await looking.look(rootPath)
     if (seen !== "kept" && !disposed) {
-      if (isActiveNowView(seen)) {
-        active = true
-      }
+      lastActiveWork = isActiveNowView(seen)
       publish.work(seen, rootPath)
     }
   }
@@ -83,11 +82,11 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     try {
       const run = await loadFactoryProgress(rootPath, sessionId)
       if (!disposed) {
-        active = run !== undefined
+        runActive = run !== undefined
         publish.progress(run)
       }
     } catch (error) {
-      active = true
+      runActive = true
       if (!disposed) {
         publish.progress(undefined, plainFailureCause(error))
       }
@@ -96,7 +95,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
   const scheduleNext = (): void => {
     if (!disposed) {
       let delay = IDLE_REFRESH_INTERVAL_MS
-      if (active) {
+      if (runActive || lastActiveWork) {
         delay = REFRESH_INTERVAL_MS
       }
       scheduler.schedule(delay)
@@ -113,7 +112,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
       await publishProgress(rootPath)
       await lookAtWork(rootPath)
     } catch (error) {
-      active = true
+      runActive = true
       if (!disposed) {
         publish.progress(undefined, plainFailureCause(error))
       }

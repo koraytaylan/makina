@@ -7,6 +7,7 @@ import { type CliRenderer, type RGBA, SyntaxStyle } from "@opentui/core"
 import { onCleanup } from "solid-js"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
+const DASHBOARD_IDLE_REFRESH_INTERVAL_MS = 10_000
 /** Sidebar suffix for a plan still on an unapproved planning branch. */
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 /** Sidebar suffix for a planning branch whose authoring has no reviewed head yet. */
@@ -197,6 +198,7 @@ function planCount(count: number): string {
 export type { DashboardTheme }
 export {
   DASHBOARD_FOOTER_HINT,
+  DASHBOARD_IDLE_REFRESH_INTERVAL_MS,
   DASHBOARD_REFRESH_INTERVAL_MS,
   DASHBOARD_TITLE,
   DASHBOARD_WORK_HINT,

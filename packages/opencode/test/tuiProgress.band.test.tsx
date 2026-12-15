@@ -195,3 +195,44 @@ test("open memory is scoped per checkout so switching repositories does not over
   openRunPanelAtLook(harness.context, scenarioView("a reading").opens, { scope: "session-root" })
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
 })
+
+test("footerPoll retains active cadence across kept work ticks while work stays active", async () => {
+  const { IDLE_REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, startFooterPoll } = await import(
+    "../src/footerPoll.ts"
+  )
+  const { WORKING_VIEW } = await import("./tuiProgressFixture.ts")
+  const { spyOn } = await import("bun:test")
+  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
+  const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
+  const delays: number[] = []
+  let tickHandler: (() => void) | undefined
+  spyOn(globalThis, "setTimeout").mockImplementation(
+    new Proxy(globalThis.setTimeout, {
+      apply(_target, _receiver, args: unknown[]) {
+        const [handler, delay] = args
+        if (delay === REFRESH_INTERVAL_MS || delay === IDLE_REFRESH_INTERVAL_MS) {
+          delays.push(delay)
+          tickHandler = handler as () => void
+          return { ref: () => undefined, unref: () => undefined }
+        }
+        return Reflect.apply(globalThis.setTimeout, globalThis, args)
+      },
+    }),
+  )
+  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  spyOn(factoryProgressModule, "loadFactoryProgress").mockResolvedValue(undefined)
+  spyOn(nowViewLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW as never)
+  const stop = startFooterPoll("repo", "session-1", {
+    progress: () => undefined,
+    work: () => undefined,
+  })
+  try {
+    expect(await pollUntil(() => delays.length > 0, POLL)).toBe(true)
+    tickHandler?.()
+    expect(await pollUntil(() => delays.length >= 2, POLL)).toBe(true)
+    expect(delays).toEqual([REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS])
+  } finally {
+    stop()
+  }
+})

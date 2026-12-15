@@ -316,14 +316,6 @@ function useLiveView(
       }
     },
   })
-  watchSessionSwitch(sessionId, () => {
-    roots.reset()
-    logCache.clear()
-    setSnapshot(undefined)
-    setError("")
-    setLoaded(false)
-    ignoreRejection(reload())
-  })
   const pollDelay = (): number => {
     const current = snapshot()
     if (!loaded() || error() !== "" || (current !== undefined && hasLiveClockBlock(current.view))) {
@@ -331,12 +323,31 @@ function useLiveView(
     }
     return SIDEBAR_IDLE_REFRESH_INTERVAL_MS
   }
-  scheduleAdaptiveSidebarPoll(
+  const { poke } = scheduleAdaptiveSidebarPoll(
     pollDelay,
     () => reload({ poll: true }),
     () => reload(),
   )
-  return { snapshot, frame, error, loaded, reload: () => reload() }
+  watchSessionSwitch(sessionId, () => {
+    roots.reset()
+    logCache.clear()
+    setSnapshot(undefined)
+    setError("")
+    setLoaded(false)
+    poke()
+    ignoreRejection(reload())
+  })
+  return {
+    snapshot,
+    frame,
+    error,
+    loaded,
+    reload: () => {
+      const next = reload()
+      poke()
+      return next
+    },
+  }
 }
 
 export type { LiveSnapshot, TaskDetailEntry, TaskDetailRef, TaskLogRead }

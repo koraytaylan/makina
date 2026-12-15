@@ -5,18 +5,22 @@
  * writes the settings, so the server stays the one writer and keeps working where no dialog exists.
  */
 
+import { resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { INIT_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
+import { pathPresent } from "@makina/core/fsPath.ts"
 import { tryRepositoryRoot } from "@makina/core/gitRepository.ts"
+import { expandInitializationPath } from "@makina/core/init.ts"
 import {
   initFlags,
   parseInitArguments,
   SETUP_FLAG,
   SKIP_CHECK_FLAG,
 } from "@makina/core/initAnswers.ts"
-import { remoteForgeOf, type WizardChecks, wizardContext } from "@makina/core/initSettings.ts"
+import { remoteForgeFor, type WizardChecks, wizardContext } from "@makina/core/initSettings.ts"
 import { runInitWizard } from "@makina/core/initWizard.ts"
 import type { InitAsk, InitWizardContext } from "@makina/core/initWizardAsk.ts"
 import { findSequentially } from "@makina/core/sequential.ts"
@@ -82,16 +86,29 @@ function dialogAsk(context: TuiContext): InitAsk {
   }
 }
 
-/** What the wizard is told of the repository the session is in: its settings as defaults, and the check of the answers. */
+/** What the wizard is told of the repository the session or folder targets: its settings as defaults, and the check of the answers. */
 async function repositoryContext(
   context: TuiContext,
+  folder: string,
   checked: WizardChecks,
 ): Promise<InitWizardContext> {
-  const root = await tryRepositoryRoot(invokingLocation(context).directory)
-  if (root === undefined) {
+  const baseDir = invokingLocation(context).directory
+  if (folder === "") {
+    const root = await tryRepositoryRoot(baseDir)
+    if (root === undefined) {
+      return {}
+    }
+    return wizardContext(root, await remoteForgeFor(root, {}), checked)
+  }
+  const candidate = await canonicalPath(resolve(baseDir, expandInitializationPath(folder)))
+  if (!(await pathPresent(candidate))) {
     return {}
   }
-  return wizardContext(root, await remoteForgeOf(root), checked)
+  const found = await tryRepositoryRoot(candidate)
+  if (found !== candidate) {
+    return {}
+  }
+  return wizardContext(found, await remoteForgeFor(found, {}), checked)
 }
 
 /**
@@ -117,10 +134,7 @@ async function runInit(context: TuiContext, input: string | undefined): Promise<
     let text = typed
     if (Object.keys(parsed.answers).length === 0 && !parsed.setup && !parsed.skipCheck) {
       const checked: WizardChecks = {}
-      let wizard: InitWizardContext = {}
-      if (parsed.folder === "") {
-        wizard = await repositoryContext(context, checked)
-      }
+      const wizard = await repositoryContext(context, parsed.folder, checked)
       const answers = await runInitWizard(dialogAsk(context), new AbortController().signal, wizard)
       if (answers === undefined) {
         showCancelledToast(context)

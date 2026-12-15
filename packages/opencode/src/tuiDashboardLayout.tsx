@@ -193,8 +193,15 @@ function planTreeOption(
   }
 }
 
+function detailMarkdownContent(options: DashboardLayoutOptions): string {
+  if (options.showWork()) {
+    return options.detail()
+  }
+  return options.timeline.fileDetail() ?? options.detail()
+}
+
 function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
-  const { theme, syntaxStyle, focusedPane, detail } = layoutProps.options
+  const { theme, syntaxStyle, focusedPane } = layoutProps.options
   let scroll: ScrollBoxRenderable | undefined
   useTimelineSelection(layoutProps.options, () => scroll)
   return (
@@ -210,13 +217,17 @@ function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
       paddingRight={DETAIL_PADDING_RIGHT}
     >
       <markdown
-        content={layoutProps.options.timeline.fileDetail() ?? detail()}
+        content={detailMarkdownContent(layoutProps.options)}
         syntaxStyle={syntaxStyle}
         fg={theme.fg}
         width="100%"
       />
       <Show
-        when={layoutProps.options.activeItem()?.kind === "plan" && layoutProps.options.current()}
+        when={
+          !layoutProps.options.showWork() &&
+          layoutProps.options.activeItem()?.kind === "plan" &&
+          layoutProps.options.current()
+        }
       >
         {(plan) => (
           <markdown
@@ -229,6 +240,7 @@ function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
       </Show>
       <Show
         when={
+          !layoutProps.options.showWork() &&
           layoutProps.options.activeItem()?.kind === "timeline" &&
           !layoutProps.options.timeline.fileDetail()
         }

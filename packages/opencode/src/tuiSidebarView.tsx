@@ -27,6 +27,7 @@ import {
   taskDetailKey,
   useLiveView,
 } from "./tuiSidebarLive.ts"
+import { watchSessionSwitch } from "./tuiSidebarPoll.ts"
 import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 
 /**
@@ -37,6 +38,10 @@ import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
   const { context } = props
   const detail = useDetailTabs()
+  watchSessionSwitch(
+    () => props.sessionID,
+    () => detail.reset(),
+  )
   const { snapshot, frame, error, reload } = useLiveView(
     context,
     () => props.sessionID,
@@ -82,7 +87,7 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
             }
             return
           }
-          ignoreRejection(pressNowAction(context, action))
+          ignoreRejection(pressNowAction(context, action).then(() => reload()))
         }}
       />
     </box>

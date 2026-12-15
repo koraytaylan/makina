@@ -22,6 +22,8 @@ interface DetailTabs {
   readonly open: (ref: TaskDetailRef) => void
   /** Closes a detail tab; closing the active one focuses the Now tab. */
   readonly close: (key: string) => void
+  /** Closes all detail tabs and returns focus to the Now tab, used when switching sessions. */
+  readonly reset: () => void
 }
 
 /** The detail tabs of a run panel, empty and focused on the Now tab. */
@@ -43,6 +45,10 @@ function useDetailTabs(): DetailTabs {
       setActive(OVERVIEW_TAB)
     }
   }
+  const reset = () => {
+    setRefs([])
+    setActive(OVERVIEW_TAB)
+  }
   return {
     refs,
     tabs,
@@ -51,6 +57,7 @@ function useDetailTabs(): DetailTabs {
     activeRef,
     open,
     close,
+    reset,
   }
 }
 

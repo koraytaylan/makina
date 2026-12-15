@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { loadCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -318,23 +319,15 @@ function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
   return loadDashboardPlansIn(root)
 }
 
-const snapshots = new WeakMap<readonly DashboardPlan[], string>()
-
-function snapshot(plans: readonly DashboardPlan[]): string {
-  let value = snapshots.get(plans)
-  if (value === undefined) {
-    value = JSON.stringify(plans)
-    snapshots.set(plans, value)
-  }
-  return value
-}
-
 /** Structural equality for polled snapshots, so an unchanged poll does not rebuild every view. */
 function sameDashboardPlans(
   left: readonly DashboardPlan[],
   right: readonly DashboardPlan[],
 ): boolean {
-  return left === right || snapshot(left) === snapshot(right)
+  if (left === right) {
+    return true
+  }
+  return left.length === right.length && isDeepStrictEqual(left, right)
 }
 
 export {

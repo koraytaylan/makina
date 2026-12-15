@@ -49,16 +49,31 @@ function taskLogPath(root: string, plan: string, task: string): string {
   return join(slugDir(root, plan), TASK_LOG_DIRECTORY, `${task}.json`)
 }
 
+interface TaskLogSource {
+  readonly text: string
+  readonly fromHashed: boolean
+}
+
 /** The text of the task's log file, or of the hashed file an earlier version left, or undefined. */
-async function readTaskLogText(
+async function readTaskLogSource(
   root: string,
   plan: string,
   task: string,
-): Promise<string | undefined> {
-  return (
-    (await readBoundedStateFile(taskLogPath(root, plan, task), MAX_TASK_LOG_FILE_BYTES)) ??
-    (await readBoundedStateFile(hashedTaskLogPath(root, plan, task), MAX_TASK_LOG_FILE_BYTES))
-  )
+): Promise<TaskLogSource | undefined> {
+  const path = taskLogPath(root, plan, task)
+  const primary = await readBoundedStateFile(path, MAX_TASK_LOG_FILE_BYTES)
+  if (primary !== undefined) {
+    return { text: primary, fromHashed: false }
+  }
+  const hashed = hashedTaskLogPath(root, plan, task)
+  if (hashed === path) {
+    return undefined
+  }
+  const legacy = await readBoundedStateFile(hashed, MAX_TASK_LOG_FILE_BYTES)
+  if (legacy === undefined) {
+    return undefined
+  }
+  return { text: legacy, fromHashed: true }
 }
 
 /** The log lines `text` holds for `task`, or undefined when it is not a task log this module wrote. */
@@ -87,20 +102,29 @@ async function readTaskLog(
   plan: string,
   task: string,
 ): Promise<readonly TaskLogLine[] | undefined> {
-  const text = await readTaskLogText(root, plan, task)
-  if (text === undefined) {
+  const source = await readTaskLogSource(root, plan, task)
+  if (source === undefined) {
     return undefined
   }
-  return parseTaskLog(text, task)
+  return parseTaskLog(source.text, task)
+}
+
+interface ExistingTaskLog {
+  readonly lines: readonly TaskLogLine[]
+  readonly fromHashed: boolean
 }
 
 /** The lines the task's log holds: none when it is absent, undefined when it is not a task log. */
-async function readExistingLog(event: TaskStageEvent): Promise<readonly TaskLogLine[] | undefined> {
-  const text = await readTaskLogText(event.root, event.plan, event.task)
-  if (text === undefined) {
-    return []
+async function readExistingLog(event: TaskStageEvent): Promise<ExistingTaskLog | undefined> {
+  const source = await readTaskLogSource(event.root, event.plan, event.task)
+  if (source === undefined) {
+    return { lines: [], fromHashed: false }
   }
-  return parseTaskLog(text, event.task)
+  const lines = parseTaskLog(source.text, event.task)
+  if (lines === undefined) {
+    return undefined
+  }
+  return { lines, fromHashed: source.fromHashed }
 }
 
 /**
@@ -124,14 +148,13 @@ function taskLogRecorder(log: (message: string) => void): (event: TaskCardEvent)
           throw new Error(`${path} is not a task log this module wrote`)
         }
         const line = taskLogLineOf(event, MAX_TASK_LOG_FILE_CHARACTERS)
-        const lines = [...existing, line].slice(-MAX_TASK_LOG_FILE_LINES)
+        const lines = [...existing.lines, line].slice(-MAX_TASK_LOG_FILE_LINES)
         await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
         await writeFileAtomic(path, JSON.stringify({ task: event.task, lines }), {
           mode: PRIVATE_FILE_MODE,
         })
-        const hashed = hashedTaskLogPath(event.root, event.plan, event.task)
-        if (hashed !== path) {
-          await rm(hashed, { force: true })
+        if (existing.fromHashed) {
+          await rm(hashedTaskLogPath(event.root, event.plan, event.task), { force: true })
         }
       })
       .catch((error: unknown) =>

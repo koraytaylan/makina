@@ -256,13 +256,13 @@ function withForgeTable(text: string, forge: ForgeKind, answers: InitAnswers): s
       keptForgeSettings(forge, answers.source ?? "plans"),
     )
   }
-  if (answers["forge-api-url"] !== undefined) {
-    throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
-  }
   if (forge === "azure" && fillsAzureTable(answers)) {
     throw new ConfigEditError(
       `${answerFlag("forge-token-env")} is needed to deliver to azure, whose table the answers about its location and reviewers fill`,
     )
+  }
+  if (forgeApiUrl(answers, answers.source ?? "plans") !== undefined) {
+    throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)
   }
   if (parseToml(text)[forge] === undefined) {
     throw new ConfigEditError(`${answerFlag("forge-token-env")} is needed to deliver to ${forge}`)

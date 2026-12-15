@@ -205,3 +205,23 @@ test("editing [source] or a service table keeps trailing comment headers belongi
   expect(edited).toContain("# Delivery settings\n[delivery]")
   expect(edited).toContain("# Future notes\n")
 })
+
+test("rejects --api-url without --forge-token-env for github delivery even when [github] exists in TOML", () => {
+  const existing = [
+    "[github]",
+    'token_env = "GITHUB_TOKEN"',
+    'api_url = "https://github.example.com/api/v3"',
+    "",
+  ].join("\n")
+  expect(
+    refusal(
+      {
+        source: "plans",
+        delivery: "pull_request",
+        forge: "github",
+        "api-url": "https://other.example.com/api/v3",
+      },
+      existing,
+    ),
+  ).toContain("--forge-token-env is needed to deliver to github")
+})

@@ -32,7 +32,7 @@ function MakinaDashboard(props: MakinaDashboardProps) {
   const selection = dashboardSelection({ ...state, views })
   const timeline = dashboardTimelineNavigation({ state, selection, views })
   const reload = dashboardReloader({ props, state, selection, timeline })
-  refreshDashboardPeriodically(reload)
+  refreshDashboardPeriodically(reload, state, () => props.root)
   const actions = dashboardActions({ props, state, selection, reload })
   registerDashboardKeys({
     props,

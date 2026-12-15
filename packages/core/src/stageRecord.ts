@@ -113,28 +113,36 @@ function recordedAgent(record: StageRecord, event: TaskAgentEvent): StageRecord 
 
 /**
  * `record` after `event`. A stage report replaces the task's card with its log extended and its
- * agents kept as its stage allows, and is appended to the recent events, all bounded; an agent report
+ * agents kept as its stage allows, preserves the stage start clock across same-stage updates, and
+ * appends non-output or stage-changing events to the recent list, all bounded; an agent report
  * changes only its card's agents.
  */
 function recordedStage(record: StageRecord, event: TaskCardEvent): StageRecord {
   if ("agent" in event) {
     return recordedAgent(record, event)
   }
-  const card = cardOf(event)
-  const cards = { ...record.cards }
   const previous = record.cards[event.task]
+  const sameStage = previous !== undefined && previous.stage === event.stage
+  let card = cardOf(event)
+  if (sameStage) {
+    card = { ...card, at: previous.at }
+  }
+  const cards = { ...record.cards }
   const log = appendTaskLog(previous?.log, taskLogLineOf(event))
   delete cards[event.task]
   cards[event.task] = {
     ...card,
     log,
-    ...agentsAfterStage(previous?.agents, previous !== undefined && previous.stage !== event.stage),
+    ...agentsAfterStage(previous?.agents, previous !== undefined && !sameStage),
   }
   const names = Object.keys(cards)
   for (const name of names.slice(0, Math.max(0, names.length - MAX_STAGE_CARDS))) {
     delete cards[name]
   }
-  const recent = [...record.recent, { task: event.task, ...card }].slice(-MAX_RECENT_STAGES)
+  let { recent } = record
+  if (!(sameStage && event.logKind === "output")) {
+    recent = [...record.recent, { task: event.task, ...card }].slice(-MAX_RECENT_STAGES)
+  }
   return { cards, recent }
 }
 

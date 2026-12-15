@@ -204,3 +204,31 @@ test("Nothing, just check them shows a toast and skips sending a redundant comma
     expect(toasts[0]).toMatchObject({ title: "Makina settings checked", variant: "success" })
   })
 })
+
+test("an explicit existing repository folder loads its configured defaults in the wizard", async () => {
+  const target = await fixture()
+  await initTestRepository(target)
+  const settings = [
+    "[jira]",
+    'site = "https://example.atlassian.net"',
+    'email_env = "MAKINA_TUI_INIT_UNSET_EMAIL"',
+    'token_env = "MAKINA_TUI_INIT_UNSET_TOKEN"',
+    "",
+    "[source]",
+    'kind = "jira"',
+    'approve = "manual"',
+    'jql = "project = ABC"',
+    "",
+  ].join("\n")
+  await Bun.write(join(target, ".makina/factory.toml"), settings)
+  const { context, sent, titles } = tui({
+    picks: {
+      "Setup:": "Nothing, just check them",
+      "Check:": "Save them anyway, I will fix it",
+    },
+    typed: [],
+  })
+  await runInit(context, target)
+  expect(titles[0]).toStartWith("Setup:")
+  expect((sent[0] as { text: string }).text).toStartWith(`${target} `)
+})

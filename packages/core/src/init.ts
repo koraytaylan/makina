@@ -85,6 +85,7 @@ async function initializeMakina(
     config,
     answered,
     skipCheck: options.skipCheck,
+    present,
   })
   if (!present) {
     await mkdir(root, { recursive: true })
@@ -116,10 +117,17 @@ async function checkedSettings(input: {
   config: FactoryConfig
   answered: InitAnswered
   skipCheck: boolean | undefined
+  present: boolean
 }): Promise<InitCheck | undefined> {
-  const { root, config, answered, skipCheck } = input
+  const { root, config, answered, skipCheck, present } = input
   if (skipCheck === true) {
     return undefined
+  }
+  if (!present && answered.check === undefined) {
+    if ((config.source?.kind ?? "plans") !== "plans" || config.delivery?.kind === "pull_request") {
+      return undefined
+    }
+    return { ok: true, lines: [] }
   }
   const check = answered.check ?? (await checkInitSettings({ root, config }))
   if (!check.ok && answered.stated) {

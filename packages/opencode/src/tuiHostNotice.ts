@@ -20,7 +20,7 @@ const HOST_NOTICE_INTERVAL_MS = 2000
  */
 function registerHostNotices(context: TuiContext): () => void {
   const started = Date.now()
-  let shown = 0
+  const shownByRoot = new Map<string, number>()
   let lastFailure = ""
   let loading = false
   let disposed = false
@@ -42,8 +42,9 @@ function registerHostNotices(context: TuiContext): () => void {
   const poll = async (): Promise<void> => {
     const root = await resolvedRoot()
     const notice = await readHostNotice(root)
+    const shown = shownByRoot.get(root) ?? 0
     if (!disposed && notice !== undefined && isFreshHostNotice(notice, started, shown)) {
-      shown = notice.at
+      shownByRoot.set(root, notice.at)
       context.ui.toast.show({ message: notice.text, variant: "info" })
     }
   }

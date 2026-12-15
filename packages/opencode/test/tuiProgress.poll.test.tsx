@@ -1,10 +1,11 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
 import { FactoryProgress } from "../src/factoryProgressView.tsx"
+import { WORK_LOOK_INTERVAL_MS } from "../src/footerWork.ts"
 import { deferredProgress, footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
 
 /** A state read failing with an errno code, as a state directory the footer cannot list does. */
@@ -15,6 +16,7 @@ let setup: TestRendererSetup | undefined
 afterEach(async () => {
   await setup?.dispose().catch(() => undefined)
   setup = undefined
+  setSystemTime()
   mock.restore()
 })
 
@@ -264,6 +266,7 @@ test("footer poll backs off from active to idle cadence when no run or active wo
 
     progressSpy.mockResolvedValueOnce(undefined)
     viewSpy.mockResolvedValueOnce(NOTHING_RUNNING as never)
+    setSystemTime(new Date(Date.now() + WORK_LOOK_INTERVAL_MS + 1))
     nextHandler?.()
     await pollUntil(() => delays.length >= 2, { attempts: attemptCap, intervalMs: pollGapMs })
     expect(delays[1]).toBe(IDLE_REFRESH_INTERVAL_MS)

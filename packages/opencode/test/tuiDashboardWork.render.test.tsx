@@ -76,3 +76,13 @@ test("a tracker that cannot be read is said in the header and the page, and the 
   expect(workMarkdown(undefined)).toContain("approved plans")
   expect(workMarkdown({ ...WORK, items: [], more: 0 })).toContain("No open items match")
 })
+
+test("toggling w hides plan scope and timeline details while tracker work is displayed", async () => {
+  await fixture([packet("a", "Ash")])
+  await serveWork(WORK)
+  const harness = await renderDashboard()
+  await waitFrame("Build the widget.")
+  harness.run("work")
+  const workFrame = await waitFrame("Work from Jira")
+  expect(workFrame).not.toContain("Build the widget.")
+})

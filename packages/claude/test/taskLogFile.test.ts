@@ -197,3 +197,18 @@ test("the Claude host writes every task stage into that task's full log", async 
     { kind: "stage", text: "develop · round 1", at: FIRST_AT },
   ])
 })
+
+test("normal appends to a named log file leave a stray file at the hashed path untouched", async () => {
+  const root = await scratch()
+  const path = taskLogPath(root, PLAN, "widget")
+  const hashed = join(dirname(path), `${sha256Hex("widget")}.json`)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, JSON.stringify({ task: "widget", lines: [] }))
+  await writeFile(hashed, "keep")
+  taskLogRecorder(() => undefined)(event(root, { note: "next" }))
+  await within(
+    logWhen(root, "widget", (value) => value.length === 1),
+    "append to settle",
+  )
+  expect(await readFile(hashed, "utf8")).toBe("keep")
+})

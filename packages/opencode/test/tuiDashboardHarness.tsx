@@ -9,6 +9,10 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { MakinaDashboard } from "../src/tuiDashboard.tsx"
+import {
+  DASHBOARD_IDLE_REFRESH_INTERVAL_MS,
+  DASHBOARD_REFRESH_INTERVAL_MS,
+} from "../src/tuiDashboardTheme.tsx"
 import { dashboardTokens } from "./tuiDashboardTokens.ts"
 import { memoryStorage } from "./tuiMemory.ts"
 
@@ -79,23 +83,29 @@ async function waitFrame(
  */
 function captureDashboardPoll(): { run: () => void } {
   const poll = { run: noop }
-  const originalSetInterval = globalThis.setInterval
-  spyOn(globalThis, "setInterval").mockImplementation(
-    new Proxy(originalSetInterval, {
-      apply(target, receiver: unknown, args: unknown[]) {
-        const [handler, interval, ...parameters] = args
-        if (interval !== POLL_INTERVAL_MS) {
-          return Reflect.apply(target, receiver, args)
-        }
-        poll.run = () => {
-          if (typeof handler === "function") {
-            Reflect.apply(handler, receiver, parameters)
+  const isDashboardTimer = (interval: unknown): boolean =>
+    interval === POLL_INTERVAL_MS ||
+    interval === DASHBOARD_REFRESH_INTERVAL_MS ||
+    interval === DASHBOARD_IDLE_REFRESH_INTERVAL_MS
+  for (const timerMethod of ["setInterval", "setTimeout"] as const) {
+    const original = globalThis[timerMethod]
+    spyOn(globalThis, timerMethod).mockImplementation(
+      new Proxy(original, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          const [handler, interval, ...parameters] = args
+          if (!isDashboardTimer(interval)) {
+            return Reflect.apply(target, receiver, args)
           }
-        }
-        return Reflect.apply(target, receiver, [noop, interval])
-      },
-    }),
-  )
+          poll.run = () => {
+            if (typeof handler === "function") {
+              Reflect.apply(handler, receiver, parameters)
+            }
+          }
+          return Reflect.apply(target, receiver, [noop, interval])
+        },
+      }),
+    )
+  }
   return poll
 }
 

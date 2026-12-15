@@ -147,3 +147,14 @@ test("a record written before cards had agents reads as it is, and a card with m
   )
   expect(await readStageRecord(root, PLAN)).toBeUndefined()
 })
+
+test("same-stage output preserves the stage clock and does not flood recent events", () => {
+  const start = recordedStage(EMPTY, stageEvent("/run", { stage: "gate", at: FIRST_AT }))
+  const updated = recordedStage(
+    start,
+    stageEvent("/run", { stage: "gate", logKind: "output", note: "line 1", at: LATER_AT }),
+  )
+  expect(updated.cards.widget.at).toBe(FIRST_AT)
+  expect(updated.recent).toHaveLength(1)
+  expect(updated.cards.widget.log?.map((line) => line.text)).toEqual(["gate", "line 1"])
+})

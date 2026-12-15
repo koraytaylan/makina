@@ -6,7 +6,7 @@ import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
-import { onCleanup, onMount } from "solid-js"
+import { createEffect, onCleanup, onMount } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { takeDashboardFocus } from "./tuiDashboardFocus.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
@@ -25,7 +25,10 @@ import {
   expandDashboardSelection,
 } from "./tuiDashboardSelection.tsx"
 import type { DashboardTheme } from "./tuiDashboardTheme.tsx"
-import { DASHBOARD_REFRESH_INTERVAL_MS } from "./tuiDashboardTheme.tsx"
+import {
+  DASHBOARD_IDLE_REFRESH_INTERVAL_MS,
+  DASHBOARD_REFRESH_INTERVAL_MS,
+} from "./tuiDashboardTheme.tsx"
 import type { DashboardTimelineNavigation } from "./tuiDashboardTimeline.tsx"
 
 /**
@@ -72,7 +75,7 @@ function publishDashboardPlans(options: {
   timeline: DashboardTimelineNavigation
 }): void {
   const { plans, state, selection, timeline } = options
-  const asked = takeDashboardFocus(options.props.context)
+  const asked = takeDashboardFocus(options.props.context, options.props.root)
   const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
   const timelineItem = timeline.selected()
   state.setPlans(plans)
@@ -172,15 +175,99 @@ function renderDashboardLayout(options: {
   )
 }
 
-/** Start polling when mounted and clear the interval on component teardown. */
-function refreshDashboardPeriodically(reload: DashboardReload): void {
+function hasActiveDashboardRun(plans: readonly DashboardPlan[]): boolean {
+  return plans.some(
+    (plan) =>
+      plan.execution === "running" ||
+      plan.execution === "starting" ||
+      plan.execution === "repairing" ||
+      plan.execution === "stop requested",
+  )
+}
+
+function resetDashboardState(state: DashboardSignals): void {
+  state.setPlans([])
+  state.setWork(undefined)
+  state.setShowWork(false)
+  state.setSelected(0)
+  state.setExpanded([])
+  state.setBranches([])
+  state.setTimelineSelected(0)
+  state.setTimelineFile(undefined)
+  state.setCollapsedWorkstreams([])
+  state.setFocusedPane("plans")
+  state.setLoading(true)
+  state.setError("")
+}
+
+function dashboardPollDelay(state: DashboardSignals | undefined): number {
+  if (
+    state === undefined ||
+    state.loading() ||
+    state.error() !== "" ||
+    hasActiveDashboardRun(state.plans())
+  ) {
+    return DASHBOARD_REFRESH_INTERVAL_MS
+  }
+  return DASHBOARD_IDLE_REFRESH_INTERVAL_MS
+}
+
+function watchDashboardRoot(
+  root: () => string,
+  state: DashboardSignals,
+  onChange: () => void,
+): void {
+  let previousRoot = root()
+  createEffect(() => {
+    const nextRoot = root()
+    if (nextRoot === previousRoot) {
+      return
+    }
+    previousRoot = nextRoot
+    resetDashboardState(state)
+    onChange()
+  })
+}
+
+/** Start adaptive polling when mounted, reset on root changes, and clear pending timers on teardown. */
+function refreshDashboardPeriodically(
+  reload: DashboardReload,
+  state?: DashboardSignals,
+  root?: () => string,
+): void {
+  let mounted = false
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const scheduleNext = (): void => {
+    if (!mounted || disposed) {
+      return
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+    timer = setTimeout(() => {
+      if (disposed) {
+        return
+      }
+      ignoreRejection(reload({ poll: true }).finally(scheduleNext))
+    }, dashboardPollDelay(state))
+  }
+  if (root !== undefined && state !== undefined) {
+    watchDashboardRoot(root, state, () => {
+      scheduleNext()
+      ignoreRejection(reload())
+    })
+  }
   onMount(() => {
+    mounted = true
+    onCleanup(() => {
+      disposed = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+    })
+    scheduleNext()
     ignoreRejection(reload())
-    const timer = setInterval(
-      () => ignoreRejection(reload({ poll: true })),
-      DASHBOARD_REFRESH_INTERVAL_MS,
-    )
-    onCleanup(() => clearInterval(timer))
   })
 }
 

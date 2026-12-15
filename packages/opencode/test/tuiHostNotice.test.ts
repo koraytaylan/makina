@@ -76,3 +76,40 @@ test("overlapping ticks skip concurrent reads while one is in flight, and dispos
     stop()
   }
 })
+
+test("notices are tracked per repository root so an older timestamp in repo B still shows after repo A", async () => {
+  const tick = capturedPoll()
+  let currentDir = "repo-a"
+  spyOn(dashboardModule, "checkoutRoot").mockImplementation((dir) => Promise.resolve(dir))
+  const noticeAt = (offset: number): HostNotice => ({
+    at: Date.now() + offset,
+    text: `notice-${offset}`,
+  })
+  spyOn(hostNoticeModule, "readHostNotice").mockImplementation((root) => {
+    if (root === "repo-a") {
+      return Promise.resolve(noticeAt(2))
+    }
+    return Promise.resolve(noticeAt(1))
+  })
+  const toasts: string[] = []
+  const context = {
+    location: {
+      get directory() {
+        return currentDir
+      },
+    },
+    data: { location: { default: () => ({ directory: currentDir }) } },
+    ui: { toast: { show: (toast: { message: string }) => toasts.push(toast.message) } },
+  } as unknown as TuiContext
+  const stop = registerHostNotices(context)
+  try {
+    tick()
+    expect(await pollUntil(() => toasts.length === 1, SETTLE_BUDGET)).toBe(true)
+    currentDir = "repo-b"
+    tick()
+    expect(await pollUntil(() => toasts.length === 2, SETTLE_BUDGET)).toBe(true)
+    expect(toasts).toEqual(["notice-2", "notice-1"])
+  } finally {
+    stop()
+  }
+})

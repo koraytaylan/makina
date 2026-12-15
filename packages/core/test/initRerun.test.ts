@@ -269,3 +269,19 @@ test("a rerun with no flags and no dialog commits nothing in a folder whose work
   expect(await gitOk(root, ["rev-list", "--count", "HEAD"])).toBe("1\n")
   expect(await pathPresent(join(root, "docs/plans/README.md"))).toBe(false)
 })
+
+test("initializing a new non-existent folder with external service answers skips pre-mkdir check instead of failing missing directory", async () => {
+  const parent = await scratch()
+  const target = join(parent, "brand-new")
+  const { directory, report } = await initializeMakina(parent, target, "code-mode", {
+    answers: {
+      source: "plans",
+      delivery: "pull_request",
+      forge: "github",
+      "forge-token-env": "GITHUB_TOKEN",
+    },
+    setup: true,
+  })
+  expect(directory).toBe(target)
+  expect(report).toContain("Check skipped:")
+})
