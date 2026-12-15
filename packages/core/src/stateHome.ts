@@ -3,13 +3,14 @@
  * state beneath it; every path stays outside every repository checkout.
  */
 import { createHash } from "node:crypto"
-import { realpath } from "node:fs/promises"
+import { lstat, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { XDG_DATA_HOME_KEY, XDG_STATE_HOME_KEY } from "./externalKeys.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitCommonDir, tryRepositoryRoot } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 
@@ -74,18 +75,38 @@ async function withoutRepository(root: string, failure: unknown): Promise<undefi
 
 /** Basename of a non-bare repository's shared Git directory inside its main worktree. */
 const MAIN_GIT_DIRECTORY = ".git"
+/** Registry name and bound of the stat-validated repository identity cache. */
+const IDENTITY_CACHE_NAME = "stateHome.repositoryIdentity"
+const MAX_IDENTITY_CACHE = 64
 
-/**
- * One identity for every checkout of a repository, keyed on its shared Git
- * directory: the main worktree that owns `.git` (spelled exactly as `root`
- * when `root` is that worktree, so existing per-repository state keeps its
- * key), or the common Git directory itself for a bare or separately located
- * repository. A linked worktree therefore shares its main checkout's identity.
- * A path that does not exist, or that Git answers lies in no repository, keeps
- * the per-checkout identity `root`.
- * @throws {Error} When Git cannot run in `root`, which is never read as no repository.
- */
-async function repositoryIdentity(root: string): Promise<string> {
+interface CachedRepositoryIdentity {
+  readonly signature: string
+  readonly identity: string
+}
+
+function statSignature(st: {
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+}): string {
+  return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+}
+
+async function identityCacheSignature(root: string): Promise<string | undefined> {
+  try {
+    const resolved = resolve(root)
+    const [rootStat, gitStat] = await Promise.all([
+      lstat(resolved, { bigint: true }),
+      lstat(join(resolved, MAIN_GIT_DIRECTORY), { bigint: true }),
+    ])
+    return `${statSignature(rootStat)}|${statSignature(gitStat)}`
+  } catch {
+    return undefined
+  }
+}
+
+async function resolveRepositoryIdentity(root: string): Promise<string> {
   const common = await gitCommonDir(root).catch((failure: unknown) =>
     withoutRepository(root, failure),
   )
@@ -101,6 +122,46 @@ async function repositoryIdentity(root: string): Promise<string> {
     return root
   }
   return main
+}
+
+/**
+ * One identity for every checkout of a repository, keyed on its shared Git
+ * directory: the main worktree that owns `.git` (spelled exactly as `root`
+ * when `root` is that worktree, so existing per-repository state keeps its
+ * key), or the common Git directory itself for a bare or separately located
+ * repository. A linked worktree therefore shares its main checkout's identity.
+ * A path that does not exist, or that Git answers lies in no repository, keeps
+ * the per-checkout identity `root`.
+ * @throws {Error} When Git cannot run in `root`, which is never read as no repository.
+ */
+async function repositoryIdentity(root: string): Promise<string> {
+  const cache = reloadSafeRegistry(
+    IDENTITY_CACHE_NAME,
+    () => new Map<string, CachedRepositoryIdentity>(),
+  )
+  const signature = await identityCacheSignature(root)
+  if (signature === undefined) {
+    cache.delete(root)
+  } else {
+    const cached = cache.get(root)
+    if (cached !== undefined && cached.signature === signature) {
+      cache.delete(root)
+      cache.set(root, cached)
+      return cached.identity
+    }
+  }
+  const identity = await resolveRepositoryIdentity(root)
+  if (signature !== undefined) {
+    cache.delete(root)
+    cache.set(root, { signature, identity })
+    if (cache.size > MAX_IDENTITY_CACHE) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) {
+        cache.delete(oldest)
+      }
+    }
+  }
+  return identity
 }
 
 export {

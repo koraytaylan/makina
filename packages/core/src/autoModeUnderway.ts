@@ -92,6 +92,7 @@ async function awaitUnderwayRun(
   root: string,
   visited: Set<string>,
   mode: WaitingMode,
+  preloaded?: readonly DashboardPlan[],
 ): Promise<{ readonly slug: string; readonly ending: RunEnding } | undefined> {
   const { log, notify } = mode
   const say = (text: string): Promise<void> =>
@@ -100,14 +101,19 @@ async function awaitUnderwayRun(
       .catch((error: unknown) =>
         log(`${mode.name} could not say "${text}": ${errorMessage(error)}`),
       )
-  if (autoResumePassPending()) {
+  const settledPending = autoResumePassPending()
+  if (settledPending) {
     await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
     await untilAborted(autoResumePassesSettled(), mode.signal)
   }
   if (mode.signal.aborted) {
     return undefined
   }
-  const run = (await underwayPlans(root)).find((plan) => !visited.has(plan.slug))
+  let plans: readonly DashboardPlan[] | undefined
+  if (!settledPending) {
+    plans = preloaded
+  }
+  const run = (await underwayPlans(root, plans)).find((plan) => !visited.has(plan.slug))
   if (run === undefined) {
     return undefined
   }

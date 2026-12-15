@@ -92,6 +92,8 @@ interface GitOptions {
   indexFile?: string
   /** Optional abort signal to cancel the Git invocation and reap its process group. */
   signal?: AbortSignal
+  /** Set when the caller already verified whole-index marks in the same snapshot sequence. */
+  indexVerified?: boolean
 }
 
 /** The name every Git output file starts with for as long as it has a name. */
@@ -299,6 +301,19 @@ function awaitHookListingWithTimeout(
   })
 }
 
+function asLaunchFailure(error: unknown, launch: GitLaunch): never {
+  const prefix = `${HOOK_LISTING_COMMAND} failed in ${launch.cwd}: `
+  if (error instanceof Error && error.message.startsWith(prefix)) {
+    throw new Error(
+      `${launch.command} failed in ${launch.cwd}: ${error.message.slice(prefix.length)}`,
+      {
+        cause: error.cause ?? error,
+      },
+    )
+  }
+  throw error
+}
+
 function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
   const { cwd } = launch
   const recalled = recalledHookNames(cwd, Date.now())
@@ -308,7 +323,9 @@ function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
   const pendingMap = inFlightHookListings<HookListingResult>()
   const existing = pendingMap.get(cwd)
   if (existing !== undefined) {
-    return awaitHookListingWithTimeout(existing, launch)
+    return awaitHookListingWithTimeout(existing, launch).catch((error: unknown) =>
+      asLaunchFailure(error, launch),
+    )
   }
   const pending = listConfiguredHooks(cwd).finally(() => {
     if (pendingMap.get(cwd) === pending) {
@@ -316,7 +333,9 @@ function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
     }
   })
   pendingMap.set(cwd, pending)
-  return awaitHookListingWithTimeout(pending, launch)
+  return awaitHookListingWithTimeout(pending, launch).catch((error: unknown) =>
+    asLaunchFailure(error, launch),
+  )
 }
 
 function watchGitAbort(

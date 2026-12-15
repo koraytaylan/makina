@@ -271,3 +271,17 @@ test("without rejectCheckoutChanges a witness action may create project files", 
   const results = await runGates([{ name: "lockfile", command: "touch bun.lock" }], root, noop)
   expect(results).toMatchObject([{ passed: true }])
 })
+
+test("runGates forwards initialSnapshot to onFinalSnapshot when all checked gates preserve checkout", async () => {
+  const root = await checkout()
+  let finalSnapshot: string | undefined
+  const results = await runGates([], root, noop, {
+    rejectCheckoutChanges: true,
+    initialSnapshot: "precomputed-snap",
+    onFinalSnapshot: (snap) => {
+      finalSnapshot = snap
+    },
+  })
+  expect(results).toEqual([])
+  expect(finalSnapshot).toBe("precomputed-snap")
+})

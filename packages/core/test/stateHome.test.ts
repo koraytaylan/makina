@@ -3,7 +3,7 @@
  * per-repository state beneath it.
  */
 import { describe, expect, test } from "bun:test"
-import { mkdir, realpath, symlink } from "node:fs/promises"
+import { mkdir, realpath, rm, symlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { fixtureScratchRoot } from "../src/execution.ts"
@@ -147,4 +147,20 @@ describe("repository identity", () => {
       )
     })
   })
+})
+
+test("repositoryIdentity stat-validated cache avoids repeating git queries while invalidating when .git changes", async () => {
+  const parent = await scratch()
+  const root = await repository(parent)
+  const other = await repository(await scratch())
+  const linked = join(parent, "linked")
+  await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
+  expect(await repositoryIdentity(linked)).toBe(root)
+  const failing = await programStub("git", "echo should-not-run >&2; exit 1")
+  await withEnv({ [PATH_KEY]: failing }, async () => {
+    expect(await repositoryIdentity(linked)).toBe(root)
+  })
+  await rm(linked, { recursive: true, force: true })
+  await gitOk(other, ["worktree", "add", "-q", "-b", "rebound", linked])
+  expect(await repositoryIdentity(linked)).toBe(other)
 })

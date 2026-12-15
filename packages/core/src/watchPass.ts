@@ -24,6 +24,7 @@ import {
 } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { autoResumePassPending } from "./supervisedRuns.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
@@ -151,10 +152,17 @@ async function lookAtRequest(
 async function followRequests(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
-): Promise<PlanInReview[]> {
-  const reviews = inReview(await readPlans(watch.root))
+  preloaded?: readonly DashboardPlan[],
+): Promise<{ readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }> {
+  let initialPlans: readonly DashboardPlan[]
+  if (preloaded === undefined) {
+    initialPlans = await readPlans(watch.root)
+  } else {
+    initialPlans = preloaded
+  }
+  const reviews = inReview(initialPlans)
   if (reviews.length === 0) {
-    return []
+    return { held: [], plans: initialPlans }
   }
   await forEachSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
   const plans = await readPlans(watch.root)
@@ -164,7 +172,7 @@ async function followRequests(
       watch.attempted.add(plan.slug)
     }
   }
-  return inReview(plans)
+  return { held: inReview(plans), plans }
 }
 
 /** The wait of a watch whose delivered request holds the one place in flight. */
@@ -223,9 +231,10 @@ async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | und
 async function sayLeftPlans(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
+  preloaded?: readonly DashboardPlan[],
 ): Promise<void> {
   const left = await named("read the plans", () =>
-    plansLeftForPerson(watch.root, watch.config.planFilter, own),
+    plansLeftForPerson(watch.root, watch.config.planFilter, own, preloaded),
   )
   await forEachSequentially(left, (plan) =>
     sayOnce(watch, leftSubject(plan.slug), `${watch.name}: ${plan.reason}.`),
@@ -242,10 +251,14 @@ async function sayLeftPlans(
 async function runNextPlan(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
+  preloaded?: readonly DashboardPlan[],
 ): Promise<PassStep | undefined> {
-  await sayLeftPlans(watch, own)
+  await sayLeftPlans(watch, own, preloaded)
   const target = await named("read the plans", () =>
-    nextTarget(watch.root, watch.attempted, watch.config.planFilter, own),
+    nextTarget(watch.root, watch.attempted, watch.config.planFilter, {
+      only: own,
+      plans: preloaded,
+    }),
   )
   if (target === undefined) {
     return undefined
@@ -273,13 +286,17 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return unreadable
   }
   const { log, root, notify, attempted, control } = watch
+  let plans: readonly DashboardPlan[] | undefined
+  if (!autoResumePassPending()) {
+    plans = await readPlans(root)
+  }
   doingNow(watch, "looking for a run under way")
-  const underway = await awaitUnderwayRun(root, attempted, {
-    name: watch.name,
-    log,
-    notify,
-    signal: control.signal,
-  })
+  const underway = await awaitUnderwayRun(
+    root,
+    attempted,
+    { name: watch.name, log, notify, signal: control.signal },
+    plans,
+  )
   if (underway !== undefined) {
     didSomething(watch, `waited for ${underway.slug} to settle`)
     return afterRun(underway.slug, underway.ending)
@@ -287,15 +304,19 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   if (control.signal.aborted) {
     return NEXT_PASS
   }
+  plans ??= await readPlans(root)
   const own = await named("read the item's plans", () => itemPlans(watch))
-  const [held] = await followRequests(watch, own)
+  const {
+    held: [held],
+    plans: latestPlans,
+  } = await followRequests(watch, own, plans)
   if (control.signal.aborted) {
     return NEXT_PASS
   }
   if (watch.config.delivery !== undefined && held !== undefined) {
     return { kind: "wait", reason: reviewWait(held) }
   }
-  return (await runNextPlan(watch, own)) ?? intakePass(watch)
+  return (await runNextPlan(watch, own, latestPlans)) ?? intakePass(watch, latestPlans)
 }
 
 /** One pass's step; a step that failed is a wait that names its cause, never the end of the watch. */

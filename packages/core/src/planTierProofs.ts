@@ -18,14 +18,15 @@ async function recordedPlanTierProofs(
   { plan, task, config }: { plan: Plan; task: Task; config: FactoryConfig },
   worktree: string,
   signal?: AbortSignal,
+  precomputedSnapshot?: string,
 ): Promise<GateResult[]> {
   const planTier = new Set(planScopedChecks(plan, config).map((gate) => gate.name))
   const accepted = new Set(acceptanceChecks(task, config).map((gate) => gate.name))
   const gates = architectTaskChecks(plan, task, config).filter(
     (gate) => planTier.has(gate.name) && !accepted.has(gate.name),
   )
-  let sharedSnapshot: string | undefined
-  if (gates.some((gate) => gate.inputs === undefined)) {
+  let sharedSnapshot = precomputedSnapshot
+  if (sharedSnapshot === undefined && gates.some((gate) => gate.inputs === undefined)) {
     signal?.throwIfAborted()
     sharedSnapshot = await checkoutSnapshot(worktree).catch(() => undefined)
   }

@@ -228,43 +228,31 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
   let before = ""
+  let afterSnapshot: string | undefined
   let outsideBefore: string[] = []
   const gates = acceptanceChecks(context.task, config)
   const { results } = await withGateRows(context, (observers) =>
     runGatesApplyingFixes(gates, worktree, context.deps.log, {
       signal: context.deps.taskSignal,
       rejectCheckoutChanges: true,
+      onFinalSnapshot: (snapshot) => {
+        afterSnapshot = snapshot
+      },
       ...observers,
       beforePass: async () => {
         outsideBefore = await outOfScopeChanges(context)
         before = await checkoutSnapshot(worktree)
+        afterSnapshot = undefined
+        return before
       },
       settleFixes: (fixes) => undoFixesOutsideTouches(context, fixes, outsideBefore),
     }),
   )
-  // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
-  // self-ignoring record can hide a gate-created plan-record file from this refusal.
-  const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)
-  if (recordsDirty || (await revParse(worktree, "HEAD")) !== gateHead) {
-    await restorePlanRecord(worktree, context.deps.plan.relPath)
-    throw new Error("Task gate changed the approved plan record; its proof is invalid")
-  }
-  const outside = await outOfScopeChanges(context)
-  if (outside.length > 0) {
-    results.push({
-      passed: false,
-      output: taskScopeRefusal(worktree, outside, context.task.touches),
-    })
-  }
-  // Each executed gate already fails itself on a checkout change; this sweep-wide check only
-  // catches a change no gate was charged with, so one cause never yields two failures.
-  if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
-    results.push({ ...GATE_MUTATION_RESULT })
-  }
-  let planEvidence = ""
-  if (results.every((result) => result.passed)) {
-    planEvidence = await planTierEvidence(context)
-  }
+  const planEvidence = await settleTaskGateResults(context, results, {
+    gateHead,
+    before,
+    afterSnapshot,
+  })
   context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
   await roleMilestone(
     context.deps.api,
@@ -277,6 +265,39 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     },
   )
   return results
+}
+
+async function settleTaskGateResults(
+  context: TaskRunContext,
+  results: GateResult[],
+  snapshots: { gateHead: string; before: string; afterSnapshot?: string },
+): Promise<string> {
+  const { worktree } = context
+  // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
+  // self-ignoring record can hide a gate-created plan-record file from this refusal.
+  const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)
+  if (recordsDirty || (await revParse(worktree, "HEAD")) !== snapshots.gateHead) {
+    await restorePlanRecord(worktree, context.deps.plan.relPath)
+    throw new Error("Task gate changed the approved plan record; its proof is invalid")
+  }
+  const outside = await outOfScopeChanges(context)
+  if (outside.length > 0) {
+    results.push({
+      passed: false,
+      output: taskScopeRefusal(worktree, outside, context.task.touches),
+    })
+  }
+  // Each executed gate already fails itself on a checkout change; this sweep-wide check only
+  // catches a change no gate was charged with, so one cause never yields two failures.
+  if (!results.every((result) => result.passed)) {
+    return ""
+  }
+  const finalSnapshot = snapshots.afterSnapshot ?? (await checkoutSnapshot(worktree))
+  if (finalSnapshot !== snapshots.before) {
+    results.push({ ...GATE_MUTATION_RESULT })
+    return ""
+  }
+  return await planTierEvidence(context, finalSnapshot)
 }
 
 /**
@@ -317,12 +338,16 @@ function planTierNote({ deps }: TaskRunContext): string {
  * verify, reported beside the task gates so a review that needs them reads the
  * host's recorded result instead of asking for a run it cannot request.
  */
-async function planTierEvidence(context: TaskRunContext): Promise<string> {
+async function planTierEvidence(
+  context: TaskRunContext,
+  precomputedSnapshot?: string,
+): Promise<string> {
   const { deps, task, worktree } = context
   const proofs = await recordedPlanTierProofs(
     { plan: deps.plan, task, config: deps.config },
     worktree,
     deps.taskSignal,
+    precomputedSnapshot,
   )
   if (proofs.length === 0) {
     return ""

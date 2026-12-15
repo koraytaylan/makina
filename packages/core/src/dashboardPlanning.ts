@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
   invalidPlanningRecordPlan,
@@ -8,7 +9,7 @@ import {
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
-import { branchExists, tryRepositoryRoot } from "./gitRepository.ts"
+import { branchExists, existingBranches, tryRepositoryRoot } from "./gitRepository.ts"
 import {
   PLANNING_RECORD_EXTENSION,
   type PlanningRecordBase,
@@ -31,16 +32,21 @@ async function readPendingPlanningRecords(
   repository?: string,
 ): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
   const { bases, invalid } = await displayPlanningRecordBases(root, repository)
-  const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(root, base)))
+  const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(base)))
+  const { batches, invalid: branchInvalid } = await resolvePendingBranches(
+    root,
+    listings.flatMap((listing) => listing.candidates),
+  )
   // Bases are distinct, so valid records cannot repeat (each names its own
   // directory), but unlistable bases share the stand-in slug and same-named
   // invalid files share one visible slug; such entries merge into one whose
   // cause names every distinct failure, so no checkout's cause is hidden.
   return {
-    batches: listings.flatMap((listing) => listing.batches),
+    batches,
     invalid: mergeInvalidRecordPlans([
       ...invalid,
       ...listings.flatMap((listing) => listing.invalid),
+      ...branchInvalid,
     ]),
   }
 }
@@ -105,11 +111,16 @@ async function displayPlanningRecordBases(
   }
 }
 
-/** One planning directory's pending batches; only a missing directory reads as empty. */
-async function readPendingPlanningBase(
-  root: string,
-  { base, repository }: PlanningRecordBase,
-): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
+interface UnapprovedPlanningRecord {
+  readonly file: string
+  readonly batch: PlanningRecord
+}
+
+/** One planning directory's unapproved record candidates; only a missing directory reads as empty. */
+async function readPendingPlanningBase({ base, repository }: PlanningRecordBase): Promise<{
+  candidates: UnapprovedPlanningRecord[]
+  invalid: DashboardPlan[]
+}> {
   let entries: string[]
   try {
     entries = await readdir(base)
@@ -121,7 +132,7 @@ async function readPendingPlanningBase(
       choice14 = [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)]
     }
     return {
-      batches: [],
+      candidates: [],
       invalid: choice14,
     }
   }
@@ -130,16 +141,16 @@ async function readPendingPlanningBase(
       .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
       .toSorted(compareCodeUnits)
       .map((file) =>
-        readPendingPlanningRecord(root, repository, base, file).then(
-          (batch) => ({ batch }),
+        readUnapprovedPlanningRecord(repository, base, file).then(
+          (candidate) => ({ candidate }),
           (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
         ),
       ),
   )
   return {
-    batches: results.flatMap((result) => {
-      if ("batch" in result && result.batch) {
-        return [result.batch]
+    candidates: results.flatMap((result) => {
+      if ("candidate" in result && result.candidate !== undefined) {
+        return [result.candidate]
       }
       return []
     }),
@@ -152,24 +163,67 @@ async function readPendingPlanningBase(
   }
 }
 
-/**
- * A pending batch from the strict planning reader, or undefined once approved
- * or when its branch is gone; branches are shared, so `root` answers for every checkout.
- */
-async function readPendingPlanningRecord(
+async function resolvePendingBranches(
   root: string,
+  candidates: readonly UnapprovedPlanningRecord[],
+): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
+  if (candidates.length === 0) {
+    return { batches: [], invalid: [] }
+  }
+  let branches: ReadonlySet<string> | undefined
+  if (candidates.length > 1) {
+    branches = await existingBranches(root, PLANNING_BRANCH_PREFIX)
+  }
+  if (branches !== undefined) {
+    return {
+      batches: candidates
+        .filter(({ batch }) => branches.has(batch.branch))
+        .map(({ batch }) => batch),
+      invalid: [],
+    }
+  }
+  const checked = await Promise.all(
+    candidates.map(({ file, batch }) =>
+      branchExists(root, batch.branch).then(
+        (exists) => {
+          if (exists) {
+            return { batch }
+          }
+          return {}
+        },
+        (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
+      ),
+    ),
+  )
+  return {
+    batches: checked.flatMap((entry) => {
+      if ("batch" in entry && entry.batch !== undefined) {
+        return [entry.batch]
+      }
+      return []
+    }),
+    invalid: checked.flatMap((entry) => {
+      if ("invalid" in entry && entry.invalid !== undefined) {
+        return [invalidPlanningRecordPlan(entry.invalid)]
+      }
+      return []
+    }),
+  }
+}
+
+/**
+ * An unapproved batch from the strict planning reader, or undefined once approved.
+ */
+async function readUnapprovedPlanningRecord(
   repository: string | undefined,
   base: string,
   file: string,
-): Promise<PlanningRecord | undefined> {
+): Promise<UnapprovedPlanningRecord | undefined> {
   const batch = await readPlanningRecord(repository, base, file)
   if (batch.approvedOid) {
     return undefined
   }
-  if (await branchExists(root, batch.branch)) {
-    return batch
-  }
-  return undefined
+  return { file, batch }
 }
 
 /**

@@ -289,6 +289,31 @@ async function branchExists(cwd: string, branch: string): Promise<boolean> {
 }
 
 /**
+ * Local branches under `refs/heads/<prefix>` in one Git query, or undefined when Git cannot list
+ * them so callers can fall back per branch and surface any per-reference failure.
+ */
+async function existingBranches(
+  cwd: string,
+  prefix: string,
+): Promise<ReadonlySet<string> | undefined> {
+  const result = await git(cwd, [
+    "for-each-ref",
+    "--format=%(refname)",
+    `${BRANCH_REF_PREFIX}${prefix}`,
+  ])
+  if (result.code !== 0) {
+    return undefined
+  }
+  return new Set(
+    result.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith(BRANCH_REF_PREFIX))
+      .map((line) => line.slice(BRANCH_REF_PREFIX.length)),
+  )
+}
+
+/**
  * Resolve a local branch to its commit by its full `refs/heads/` name, never by
  * short name: Git resolves an ambiguous short name to a same-named tag first, so
  * a tag could otherwise silently stand in for the branch.
@@ -330,6 +355,7 @@ export {
   checkoutAt,
   commonDirectoryAndOwner,
   currentBranch,
+  existingBranches,
   GIT_CONFIG_UNSET_EXIT_CODE,
   gitCommonDir,
   headAndBranch,

@@ -3,7 +3,8 @@
  * records of what makina took, a look reused while it is fresh, and a tracker that cannot be read said
  * without losing the records.
  */
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test"
+import { loadFactoryConfig } from "../src/config.ts"
 import {
   loadDashboardWork,
   MAX_WORK_FAILED_FRESH_MS,
@@ -211,5 +212,33 @@ test("titles are cut to one printable line and a long list is capped and counted
     const first = work?.items.find((item) => item.key === "ABC-1")
     expect(first?.title).not.toContain("\n")
     expect(first?.title.length).toBeLessThan(LONG_TITLE.length)
+  })
+})
+
+test("preloaded config and intakeRecords skip duplicate reads", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: "Preloaded work" })
+    const configModule = await import("../src/config.ts")
+    const intakeModule = await import("../src/intakeRecord.ts")
+    const preloadedConfig = await loadFactoryConfig(root, { apply: false })
+    const preloadedIntake = [record("ABC-1", "planning")]
+    const loadConfigSpy = spyOn(configModule, "loadFactoryConfig")
+    const listIntakeSpy = spyOn(intakeModule, "listIntakeRecords")
+    try {
+      const work = await withEnv(VARIABLES, () =>
+        loadDashboardWork(root, {
+          now: START,
+          config: preloadedConfig,
+          intakeRecords: preloadedIntake,
+        }),
+      )
+      expect(loadConfigSpy).not.toHaveBeenCalled()
+      expect(listIntakeSpy).not.toHaveBeenCalled()
+      expect(work?.items.map((item) => [item.key, item.state])).toEqual([["ABC-1", "planning"]])
+    } finally {
+      loadConfigSpy.mockRestore()
+      listIntakeSpy.mockRestore()
+    }
   })
 })

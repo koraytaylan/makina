@@ -4,6 +4,7 @@
  * item at once and leaves the item for the next watch.
  */
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
@@ -139,10 +140,13 @@ function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep
  * The wait of a watch whose source is the plan records and that found no plan to run, naming the
  * unfinished plans the plan filter leaves out, so a person never wonders why nothing runs.
  */
-async function nothingWaitingReason(watch: WatchSession): Promise<string> {
+async function nothingWaitingReason(
+  watch: WatchSession,
+  preloaded?: readonly DashboardPlan[],
+): Promise<string> {
   const reason = "nothing to do: no plan is waiting to be implemented"
   const filter = watch.config.planFilter
-  const leftOut = plansLeftOutText(filter, await plansLeftOut(watch.root, filter))
+  const leftOut = plansLeftOutText(filter, await plansLeftOut(watch.root, filter, preloaded))
   if (leftOut === undefined) {
     return reason
   }
@@ -155,7 +159,10 @@ async function nothingWaitingReason(watch: WatchSession): Promise<string> {
  * that cannot be reached or a step that fails is a wait naming its cause; a step a stop interrupted
  * starts the next pass, which ends the watch.
  */
-async function intakePass(watch: WatchSession): Promise<PassStep> {
+async function intakePass(
+  watch: WatchSession,
+  preloaded?: readonly DashboardPlan[],
+): Promise<PassStep> {
   const { config, root, sessionId, log, control, ports } = watch
   let source: WorkSource | undefined
   try {
@@ -167,7 +174,7 @@ async function intakePass(watch: WatchSession): Promise<PassStep> {
     if (watch.item !== undefined) {
       return { kind: "ended", notice: trackerGone(watch.name, watch.item) }
     }
-    return waitFor(await nothingWaitingReason(watch))
+    return waitFor(await nothingWaitingReason(watch, preloaded))
   }
   if (control.signal.aborted) {
     return NEXT_PASS

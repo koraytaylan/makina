@@ -5,7 +5,7 @@ import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { pathPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
-import { branchExists } from "./gitRepository.ts"
+import { branchExists, existingBranches } from "./gitRepository.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { planDirectoryPattern } from "./patterns.ts"
@@ -203,27 +203,45 @@ async function planningRecordFiles(base: string): Promise<string[]> {
     .toSorted(compareCodeUnits)
 }
 
+async function keepExistingBranchRecords(
+  root: string,
+  records: readonly PlanningRecord[],
+): Promise<PlanningRecord[]> {
+  if (records.length === 0) {
+    return []
+  }
+  let branches: ReadonlySet<string> | undefined
+  if (records.length > 1) {
+    branches = await existingBranches(root, PLANNING_BRANCH_PREFIX)
+  }
+  if (branches !== undefined) {
+    return records.filter((record) => branches.has(record.branch))
+  }
+  const present = await Promise.all(records.map((record) => branchExists(root, record.branch)))
+  return records.filter((_record, index) => present[index])
+}
+
 /**
  * Read only host-owned records at the expected paths of every checkout of this
  * repository, cross-checking Git ownership; any invalid record fails closed.
  */
 async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
   const bases = await planningRecordBases(root)
-  const records = await Promise.all(
-    bases.map(async ({ base, repository }) =>
-      Promise.all(
-        (await planningRecordFiles(base)).map(async (file) => {
-          const record = await readPlanningRecord(repository, base, file)
-          if (await branchExists(root, record.branch)) {
-            return record
-          }
-        }),
+  const parsed = (
+    await Promise.all(
+      bases.map(async ({ base, repository }) =>
+        Promise.all(
+          (
+            await planningRecordFiles(base)
+          ).map((file) => readPlanningRecord(repository, base, file)),
+        ),
       ),
-    ),
-  )
+    )
+  ).flat()
+  const records = await keepExistingBranchRecords(root, parsed)
   const seen = new Set<string>()
-  return records.flat().filter((record): record is PlanningRecord => {
-    if (!record || seen.has(record.directory)) {
+  return records.filter((record) => {
+    if (seen.has(record.directory)) {
       return false
     }
     seen.add(record.directory)

@@ -1,5 +1,5 @@
 import { excerpt } from "./excerpt.ts"
-import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
+import { failedExecution } from "./gateFingerprint.ts"
 import { checkedGate, preparationState, preparationViolation } from "./gateGuard.ts"
 import type { GateProgress, GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
@@ -103,10 +103,12 @@ async function runGates(
     rejectCheckoutChanges = false,
     continueAfterFailure,
     bypassCache = false,
+    initialSnapshot,
+    onFinalSnapshot,
   } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
-  let snapshot: string | undefined
+  let snapshot: string | undefined = initialSnapshot
   const onSnapshot = (next: string | undefined): void => {
     snapshot = next
   }
@@ -134,6 +136,7 @@ async function runGates(
     }
     return result
   })
+  onFinalSnapshot?.(snapshot)
   return results
 }
 
@@ -220,6 +223,7 @@ async function preparedGate(
     reporter,
   })
   if (setup.failure) {
+    onSnapshot(undefined)
     return { ...setup.failure, preparation: true }
   }
   const resultProof = keyedProof(proof, lookup, setup.ran)
@@ -234,7 +238,7 @@ async function preparedGate(
     gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },
     resultProof: { ...resultProof, onAfterSnapshot: (after) => onSnapshot(after) },
   })
-  if (!rejectCheckoutChanges && lookup.proof === undefined) {
+  if (bypassCache || (!rejectCheckoutChanges && lookup.proof === undefined)) {
     onSnapshot(undefined)
   }
   if (setup.evidence.length > 0) {
@@ -243,7 +247,7 @@ async function preparedGate(
   return result
 }
 
-function runOrVerifyGate(
+async function runOrVerifyGate(
   gate: Gate,
   worktree: string,
   log: (message: string) => void,
@@ -256,7 +260,10 @@ function runOrVerifyGate(
 ): Promise<GateResult> {
   const { bypassCache, rejectCheckoutChanges, gateOptions, resultProof } = options
   if (bypassCache) {
-    return executeUnverifiedGate(gate, worktree, log, { rejectCheckoutChanges, gateOptions })
+    if (rejectCheckoutChanges) {
+      return (await checkedGate(gate, worktree, log, gateOptions)).result
+    }
+    return (await runGate(gate, worktree, log, gateOptions)).result
   }
   return verifiedGate(
     gate,
@@ -269,22 +276,6 @@ function runOrVerifyGate(
     },
     resultProof,
   )
-}
-
-async function executeUnverifiedGate(
-  gate: Gate,
-  worktree: string,
-  log: (message: string) => void,
-  options: { rejectCheckoutChanges: boolean; gateOptions: GateCommandOptions },
-): Promise<GateResult> {
-  const { rejectCheckoutChanges, gateOptions } = options
-  let execution: GateExecution
-  if (rejectCheckoutChanges) {
-    execution = await checkedGate(gate, worktree, log, gateOptions)
-  } else {
-    execution = await runGate(gate, worktree, log, gateOptions)
-  }
-  return execution.result
 }
 
 /**

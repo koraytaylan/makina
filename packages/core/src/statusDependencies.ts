@@ -87,6 +87,7 @@ async function assessPlanCompletion(
   root: string,
   slug: string,
   board?: RollupBoard,
+  preloadedRecord?: PlanStatusRecord,
 ): Promise<PlanStatusAssessment> {
   const dir = planDirPath(root, slug)
   let rollupLocation: Promise<RollupRowLocation>
@@ -95,7 +96,10 @@ async function assessPlanCompletion(
   } else {
     rollupLocation = Promise.resolve(rollupRowFromBoard(board, slug))
   }
-  const [record, location] = await Promise.all([readPlanStatusRecord(dir), rollupLocation])
+  const [record, location] = await Promise.all([
+    preloadedRecord ?? readPlanStatusRecord(dir),
+    rollupLocation,
+  ])
   let own: "failed" | "todo" | "in_progress" | "completed" | undefined
   if (record.kind === "status") {
     own = record.status
@@ -131,6 +135,20 @@ type PlanDependencyState =
       readonly detail: string
     }
 
+function cachedStatusRecord(
+  root: string,
+  slug: string,
+  cache: Map<string, Promise<PlanStatusRecord>> | undefined,
+): Promise<PlanStatusRecord> {
+  const existing = cache?.get(slug)
+  if (existing !== undefined) {
+    return existing
+  }
+  const read = readPlanStatusRecord(planDirPath(root, slug))
+  cache?.set(slug, read)
+  return read
+}
+
 /**
  * Where each dependency of a plan stands, in the order `dependsOn` names them: complete when it lives
  * under docs/plans/ and is marked complete in both its own STATUS.md and the roll-up board, else the
@@ -140,6 +158,7 @@ async function planDependencyStates(
   root: string,
   dependsOn: readonly string[],
   board?: RollupBoard,
+  statusRecords?: Map<string, Promise<PlanStatusRecord>>,
 ): Promise<PlanDependencyState[]> {
   if (dependsOn.length === 0) {
     return []
@@ -162,7 +181,8 @@ async function planDependencyStates(
           detail: `${dep}: plan directory at ${planRecordDir(dep)} is unreadable (${directory.unreadable})`,
         }
       }
-      const assessment = await assessPlanCompletion(root, dep, resolvedBoard)
+      const statusRecord = await cachedStatusRecord(root, dep, statusRecords)
+      const assessment = await assessPlanCompletion(root, dep, resolvedBoard, statusRecord)
       if (assessment.completed) {
         return { dep, state: "complete" }
       }

@@ -15,6 +15,7 @@ import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { intakeDirectory, intakeFileName, listIntakeRecords } from "./intakeRecord.ts"
+import type { IntakeRecord } from "./intakeRecordShape.ts"
 import { liveAutoModes } from "./modeControl.ts"
 import { nowView } from "./nowView.ts"
 import type { NowIntake, NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
@@ -120,21 +121,44 @@ async function runInput(
   }
 }
 
-/** The tracker's own records of the items it took, when the settings name a tracker. */
-async function intakeOf(
+/** The tracker's raw records when the settings name a tracker, shared with {@link workOf}. */
+async function rawIntakeOf(
   root: string,
   config: FactoryConfig | undefined,
   failures: string[],
   repositoryOf: () => Promise<string>,
-): Promise<NowIntake[]> {
+): Promise<readonly IntakeRecord[] | undefined> {
   const kind = config?.source?.kind
   if (kind === undefined) {
+    return undefined
+  }
+  return await guarded<readonly IntakeRecord[] | undefined>(
+    failures,
+    "the tracker's records",
+    undefined,
+    async () => listIntakeRecords(root, kind, await repositoryOf()),
+  )
+}
+
+/** The tracker's own records of the items it took, from the pre-loaded `rawIntake` list. */
+async function intakeOf(
+  root: string,
+  context: {
+    readonly config: FactoryConfig | undefined
+    readonly failures: string[]
+    readonly repositoryOf: () => Promise<string>
+    readonly rawIntake: Promise<readonly IntakeRecord[] | undefined>
+  },
+): Promise<NowIntake[]> {
+  const { config, failures, repositoryOf, rawIntake } = context
+  const kind = config?.source?.kind
+  const records = await rawIntake
+  if (kind === undefined || records === undefined) {
     return []
   }
   return await guarded(failures, "the tracker's records", [], async () => {
     const repository = await repositoryOf()
     const directory = await intakeDirectory(root, kind, repository)
-    const records = await listIntakeRecords(root, kind, repository)
     return await mapBounded(records, RUN_READ_LIMIT, async (record): Promise<NowIntake> => {
       const saved = await unlessMissing(stat(join(directory, intakeFileName(record.key))))
       if (saved === undefined) {
@@ -164,18 +188,34 @@ async function cardsOf(
 async function workOf(
   root: string,
   sources: NowViewSources,
-  failures: string[],
+  context: {
+    readonly config: FactoryConfig | undefined
+    readonly failures: string[]
+    readonly repositoryOf: () => Promise<string>
+    readonly rawIntake: Promise<readonly IntakeRecord[] | undefined>
+  },
 ): Promise<DashboardWork | undefined> {
   if ("work" in sources) {
     return sources.work
   }
+  const { config, failures, repositoryOf, rawIntake } = context
+  if (config !== undefined && config.source === undefined) {
+    return undefined
+  }
   const { now, workFreshMs: freshMs } = sources
-  return await guarded(failures, "the tracker's work", undefined, () =>
-    loadDashboardWork(root, {
+  return await guarded(failures, "the tracker's work", undefined, async () => {
+    const [repository, intakeRecords] = await Promise.all([
+      repositoryOf().catch(() => undefined),
+      rawIntake,
+    ])
+    return loadDashboardWork(root, {
       ...(now !== undefined && { now }),
       ...(freshMs !== undefined && { freshMs }),
-    }),
-  )
+      ...(config !== undefined && { config }),
+      ...(repository !== undefined && { repository }),
+      ...(intakeRecords !== undefined && { intakeRecords }),
+    })
+  })
 }
 
 /** Whether auto mode is live in the checkout's repository. */
@@ -232,17 +272,19 @@ async function loadNowViewInputs(
     (await guarded(failures, "the plans", [], async () =>
       loadDashboardPlansIn(root, await repositoryOf()),
     ))
+  const rawIntake = rawIntakeOf(root, config, failures, repositoryOf)
+  const sharedContext = { config, failures, repositoryOf, rawIntake }
   const [runs, intake, workCards, watch, work, auto, approving] = await Promise.all([
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
-    intakeOf(root, config, failures, repositoryOf),
+    intakeOf(root, sharedContext),
     cardsOf(root, failures, repositoryOf),
     repositoryOf().then(
       (repository) => watchView(root, repository),
       () => watchView(root),
     ),
-    workOf(root, sources, failures),
+    workOf(root, sources, sharedContext),
     autoOf(root, failures, repositoryOf),
     approvingOf(root, failures, repositoryOf),
   ])

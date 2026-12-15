@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
@@ -70,4 +71,21 @@ test("a failed repo-wide proof and the task's own gates are never reported as re
   expect(await verifyByName(config, root, "check")).toMatchObject([{ passed: false }])
   expect(await verifyByName(config, root, "focused")).toMatchObject([{ passed: true }])
   expect(await recordedPlanTierProofs({ plan, task, config }, root)).toEqual([])
+})
+
+test("recordedPlanTierProofs reuses precomputedSnapshot without re-snapshotting the checkout", async () => {
+  const root = await checkout()
+  const config = configWith("cat input # plan-tier precomputed snapshot")
+  expect(await verifyByName(config, root, "check")).toMatchObject([{ passed: true }])
+  const snapshotModule = await import("../src/checkoutSnapshot.ts")
+  const snapshot = await checkoutSnapshot(root)
+  const snapshotSpy = spyOn(snapshotModule, "checkoutSnapshot")
+  try {
+    const proofs = await recordedPlanTierProofs({ plan, task, config }, root, undefined, snapshot)
+    expect(snapshotSpy).not.toHaveBeenCalled()
+    expect(proofs).toHaveLength(1)
+    expect(proofs[0]).toMatchObject({ passed: true, reused: true })
+  } finally {
+    snapshotSpy.mockRestore()
+  }
 })

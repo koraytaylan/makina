@@ -7,7 +7,7 @@ import { gitlinkPaths, type IndexEntry } from "./gitHostArguments.ts"
 import { exitFailure } from "./gitProcess.ts"
 import { MAKINA_DIR, statusClean } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
   frameRecord,
   frameTree,
@@ -159,7 +159,7 @@ async function diffWhen(changed: boolean, directory: string, against: string): P
   if (!changed) {
     return ""
   }
-  return await gitOk(directory, [...SNAPSHOT_DIFF, against])
+  return await gitOk(directory, [...SNAPSHOT_DIFF, against], { indexVerified: true })
 }
 
 /** Whether a status summary's change touches the index: a tracked entry staged in its first column, or any rename or conflict. */
@@ -233,6 +233,9 @@ async function untrackedWhen(untracked: boolean, directory: string): Promise<str
   return await untrackedPaths(directory)
 }
 
+/** Concurrent entry reads when fingerprinting untracked or unmerged directories. */
+const SNAPSHOT_HASH_CONCURRENCY = 16
+
 /** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
 async function frameEntries(
   hash: HashSink,
@@ -242,10 +245,13 @@ async function frameEntries(
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
   frameRecord(hash, String(sorted.length))
-  // Entries feed one running hash, so they are recorded strictly in sorted order.
-  await forEachSequentially(sorted, async (path) => {
+  const measured = await mapBounded(sorted, SNAPSHOT_HASH_CONCURRENCY, async (path) => ({
+    path,
     // Never follows links or blocks on a FIFO, and streams file bytes with bounded memory.
-    const entry = await snapshotEntry(directory, path)
+    entry: await snapshotEntry(directory, path),
+  }))
+  // Entries feed one running hash, so they are recorded strictly in sorted order.
+  await forEachSequentially(measured, async ({ path, entry }) => {
     frameRecord(hash, JSON.stringify(entry))
     await visit(path, entry)
   })

@@ -111,7 +111,10 @@ async function dependencyStatesOf(
   root: string,
   staged: boolean,
   scope: string,
-  getRollupBoard?: () => Promise<RollupBoard>,
+  shared: {
+    getRollupBoard?: () => Promise<RollupBoard>
+    statusRecords?: Map<string, Promise<PlanStatusRecord>>
+  } = {},
 ): Promise<PlanDependencyState[]> {
   if (staged) {
     return []
@@ -124,10 +127,13 @@ async function dependencyStatesOf(
     return unreadable
   }
   let board: RollupBoard | undefined
-  if (getRollupBoard !== undefined) {
-    board = await getRollupBoard()
+  if (shared.getRollupBoard !== undefined) {
+    board = await shared.getRollupBoard()
   }
-  return [...unreadable, ...(await planDependencyStates(root, dependsOn, board))]
+  return [
+    ...unreadable,
+    ...(await planDependencyStates(root, dependsOn, board, shared.statusRecords)),
+  ]
 }
 
 /**
@@ -151,9 +157,10 @@ async function readPlan(
   options: {
     source?: { directory: string; branch: string; readyOid?: string }
     getRollupBoard?: () => Promise<RollupBoard>
+    statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
 ): Promise<DashboardPlan> {
-  const { source, getRollupBoard } = options
+  const { source, getRollupBoard, statusRecords } = options
   const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
     readPlanCheckpoint(root, slug, staged),
     readPlanFiles(planDocumentDirectory(root, slug, staged, source)),
@@ -165,7 +172,7 @@ async function readPlan(
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
   const [observed, dependencies] = await Promise.all([
     observedRunOf(root, slug, staged, checkpoint),
-    dependencyStatesOf(root, staged, scope, getRollupBoard),
+    dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords }),
   ])
   const dependencyBlockers = blockersOf(dependencies)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
@@ -285,13 +292,16 @@ async function loadDashboardPlansIn(root: string, repository?: string): Promise<
     rollupBoard ??= readRollupBoard(root)
     return rollupBoard
   }
+  const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
   const [published, staged, planning] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
   ])
   const plans = await Promise.all([
-    ...published.slugs.map((slug) => readPlan(root, slug, false, { getRollupBoard })),
+    ...published.slugs.map((slug) =>
+      readPlan(root, slug, false, { getRollupBoard, statusRecords }),
+    ),
     ...staged.slugs.map((slug) => readPlan(root, slug, true)),
     ...planning.batches.flatMap((batch) =>
       batch.plans.map((plan) => readPlan(root, plan.slug, true, { source: batch })),

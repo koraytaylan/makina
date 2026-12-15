@@ -93,17 +93,44 @@ test("plans the host already loaded are not read again", async () => {
   })
 })
 
-test("the tracker is asked only by a reader that did not hand its work over, and at that reader's own freshness", async () => {
+test("the tracker is asked only by a reader that did not hand its work over, when a source is configured, and at that reader's own freshness", async () => {
   await withDashboardState(scratch, "tracker", async ({ root }) => {
     const look = spyOn(dashboardWorkModule, "loadDashboardWork").mockResolvedValue(undefined)
     try {
-      await loadNowViewInputs(root, { now: NOW, plans: [], work: undefined })
-      expect(look).not.toHaveBeenCalled()
       await loadNowViewInputs(root, { now: NOW, plans: [] })
-      expect(look.mock.calls).toEqual([[root, { now: NOW }]])
-      const patient = 300_000
-      await loadNowViewInputs(root, { now: NOW, plans: [], workFreshMs: patient })
-      expect(look.mock.calls.at(-1)).toEqual([root, { now: NOW, freshMs: patient }])
+      expect(look).not.toHaveBeenCalled()
+      await withFakeJira(jiraOptions("cloud"), async (jira) => {
+        const source = Object.entries(JIRA_SOURCE).map(
+          ([key, value]) => `${key} = ${JSON.stringify(value)}`,
+        )
+        await writeSettings(root, ...jiraTable(jira), "", "[source]", ...source)
+        await loadNowViewInputs(root, { now: NOW, plans: [], work: undefined })
+        expect(look).not.toHaveBeenCalled()
+        await loadNowViewInputs(root, { now: NOW, plans: [] })
+        expect(look.mock.calls).toEqual([
+          [
+            root,
+            expect.objectContaining({
+              now: NOW,
+              config: expect.objectContaining({
+                source: expect.objectContaining({ kind: "jira" }),
+              }),
+              intakeRecords: [],
+            }),
+          ],
+        ])
+        const patient = 300_000
+        await loadNowViewInputs(root, { now: NOW, plans: [], workFreshMs: patient })
+        expect(look.mock.calls.at(-1)).toEqual([
+          root,
+          expect.objectContaining({
+            now: NOW,
+            freshMs: patient,
+            config: expect.objectContaining({ source: expect.objectContaining({ kind: "jira" }) }),
+            intakeRecords: [],
+          }),
+        ])
+      })
     } finally {
       look.mockRestore()
     }

@@ -173,13 +173,18 @@ function trackerLook(
 async function takenItems(
   root: string,
   config: FactoryConfig,
+  intakeRecords?: readonly IntakeRecord[],
+  repository?: string,
 ): Promise<{ records: readonly IntakeRecord[]; error?: string }> {
+  if (intakeRecords !== undefined) {
+    return { records: intakeRecords }
+  }
   const kind = config.source?.kind
   if (kind === undefined) {
     return { records: [] }
   }
   try {
-    return { records: await listIntakeRecords(root, kind) }
+    return { records: await listIntakeRecords(root, kind, repository) }
   } catch (error) {
     return { records: [], error: refusalReason(errorMessage(error)) }
   }
@@ -242,29 +247,52 @@ const SERVICE_LABELS = {
  * on screen unattended says a longer time, so it does not ask the tracker twice a minute for hours.
  * Where makina has each item is read fresh on every call, whatever the look's age.
  */
-async function loadDashboardWork(
+interface DashboardWorkOptions {
+  readonly now?: number
+  readonly freshMs?: number
+  readonly config?: FactoryConfig
+  readonly repository?: string
+  readonly intakeRecords?: readonly IntakeRecord[]
+}
+
+async function resolveWorkConfig(
   root: string,
-  options: { now?: number; freshMs?: number } = {},
-): Promise<DashboardWork | undefined> {
-  let config: FactoryConfig
+  preloaded: FactoryConfig | undefined,
+): Promise<{ readonly config: FactoryConfig } | { readonly broken: DashboardWork }> {
+  if (preloaded !== undefined) {
+    return { config: preloaded }
+  }
   try {
-    config = await loadFactoryConfig(root, { apply: false })
+    return { config: await loadFactoryConfig(root, { apply: false }) }
   } catch (error) {
     return {
-      service: "Work source",
-      selection: "",
-      items: [],
-      more: 0,
-      error: refusalReason(errorMessage(error)),
+      broken: {
+        service: "Work source",
+        selection: "",
+        items: [],
+        more: 0,
+        error: refusalReason(errorMessage(error)),
+      },
     }
   }
+}
+
+async function loadDashboardWork(
+  root: string,
+  options: DashboardWorkOptions = {},
+): Promise<DashboardWork | undefined> {
+  const resolved = await resolveWorkConfig(root, options.config)
+  if ("broken" in resolved) {
+    return resolved.broken
+  }
+  const { config } = resolved
   const { source } = config
   if (source === undefined) {
     return undefined
   }
   const [look, taken] = await Promise.all([
     trackerLook({ root, config }, options.now, options.freshMs ?? WORK_FRESH_MS),
-    takenItems(root, config),
+    takenItems(root, config, options.intakeRecords, options.repository),
   ])
   const merged = mergedItems(look, taken.records)
   const errors = [look.error, taken.error].filter((error) => error !== undefined)

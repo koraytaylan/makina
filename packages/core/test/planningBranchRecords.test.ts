@@ -6,6 +6,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
+import { readPendingPlanningRecords } from "../src/dashboardPlanning.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
@@ -156,4 +157,26 @@ test("records saved per linked checkout before repository keying stay visible to
     { ...mathCore, slug: "math-ui" },
   ])
   expect(next.plans.map((plan) => plan.slug)).toEqual(["0002-math-ui"])
+})
+
+test("multiple planning records batch branch existence checks across listPlanningRecords and readPendingPlanningRecords", async () => {
+  const root = await fixture()
+  const first = await createPlanningBranch(root, "first-batch", "main", [mathCore])
+  const second = await createPlanningBranch(root, "second-batch", "main", [
+    { ...mathCore, slug: "second-core" },
+  ])
+  expect((await listPlanningRecords(root)).map((record) => record.branch)).toEqual([
+    first.branch,
+    second.branch,
+  ])
+  expect((await readPendingPlanningRecords(root)).batches.map((record) => record.branch)).toEqual([
+    first.branch,
+    second.branch,
+  ])
+  await gitOk(root, ["worktree", "remove", "--force", first.directory])
+  await gitOk(root, ["branch", "-D", first.branch])
+  expect((await listPlanningRecords(root)).map((record) => record.branch)).toEqual([second.branch])
+  expect((await readPendingPlanningRecords(root)).batches.map((record) => record.branch)).toEqual([
+    second.branch,
+  ])
 })

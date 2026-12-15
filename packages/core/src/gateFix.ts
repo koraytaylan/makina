@@ -26,8 +26,8 @@ interface FixedSweep {
 
 /** What a fixing sweep adds to a plain one. */
 interface FixingSweepOptions extends GateRunOptions {
-  /** Runs before every pass of the sweep, the first included. */
-  beforePass?: () => Promise<void>
+  /** Runs before every pass of the sweep, optionally returning a fresh initial checkout snapshot. */
+  beforePass?: () => Promise<string | undefined> | Promise<void>
   /** Runs before the first fix of a pass is applied, so a caller can record that fixes are under way. */
   beforeFixes?: () => Promise<void>
   /**
@@ -141,8 +141,12 @@ function runGatesApplyingFixes(
   const fixes: AppliedFix[] = []
   const attempted = new Set<string>()
   return repeatSequentially(async () => {
-    await beforePass?.()
-    const results = await runGates(gates, worktree, log, sweep)
+    const passSnapshot = await beforePass?.()
+    let passSweep = sweep
+    if (typeof passSnapshot === "string") {
+      passSweep = { ...sweep, initialSnapshot: passSnapshot }
+    }
+    const results = await runGates(gates, worktree, log, passSweep)
     const fixable = gates.flatMap((gate, index) => {
       if (attempted.has(gate.name) || !isFixableFailure(gate, results[index])) {
         return []

@@ -24,7 +24,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
 import { runTokens } from "./runTokens.ts"
-import { findSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 
 /** Tasks read from one plan's packets, as the dashboard reads them. */
@@ -137,6 +137,9 @@ async function selectCheckpoints(
   return { own: own[0], candidates: [...own, ...others] }
 }
 
+/** Concurrent checkpoint liveness probes per progress poll. */
+const CHECKPOINT_LIVENESS_CONCURRENCY = 8
+
 /**
  * The run the footer shows: the first live run of the checkout in candidate order, so this
  * session's own live run leads, and this session's newest run only when none is live. Liveness is
@@ -146,24 +149,22 @@ async function selectRun(
   root: string,
   memo: ProgressMemo,
 ): Promise<{ checkpoint: Checkpoint; observed: ObservedRunState } | undefined> {
-  let ownObserved: ObservedRunState | undefined
-  const live = await findSequentially(memo.candidates, async (checkpoint) => {
-    const observed = await observeRunState(root, checkpoint.slug, checkpoint)
-    if (checkpoint === memo.own) {
-      ownObserved = observed
-    }
-    if (!executionMayBeLive(RUN_STATE_LABELS[observed.state])) {
-      return
-    }
-    return { checkpoint, observed }
-  })
-  if (live) {
+  const checked = await mapBounded(
+    memo.candidates,
+    CHECKPOINT_LIVENESS_CONCURRENCY,
+    async (checkpoint) => ({
+      checkpoint,
+      observed: await observeRunState(root, checkpoint.slug, checkpoint),
+    }),
+  )
+  const live = checked.find(({ observed }) => executionMayBeLive(RUN_STATE_LABELS[observed.state]))
+  if (live !== undefined) {
     return live
   }
-  if (memo.own === undefined || ownObserved === undefined) {
+  if (memo.own === undefined) {
     return undefined
   }
-  return { checkpoint: memo.own, observed: ownObserved }
+  return checked.find(({ checkpoint }) => checkpoint === memo.own)
 }
 
 /** The session's memos of this process, keyed by checkout and session. */

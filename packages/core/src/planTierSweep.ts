@@ -252,6 +252,7 @@ async function runTierGates(
       continueAfterFailure: true,
       beforePass: async () => {
         pass = await checkoutState(integrationWorktree)
+        return pass.snapshot
       },
       beforeFixes: async () => {
         if (pass?.clean) {

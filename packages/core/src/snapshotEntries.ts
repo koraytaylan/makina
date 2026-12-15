@@ -5,10 +5,11 @@ import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { BOUNDED_READ_FLAGS } from "./fsBoundedRead.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
-import { forEachSequentially, mapSequentially } from "./sequential.ts"
+import { mapBounded, mapSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
+const SNAPSHOT_HASH_CONCURRENCY = 16
 
 /** Content-free description of one checkout entry; `digest` covers regular-file bytes or a link target. */
 interface SnapshotEntry {
@@ -82,10 +83,13 @@ async function treePaths(directory: string, prefix = ""): Promise<string[]> {
 async function frameTree(hash: HashSink, directory: string): Promise<void> {
   const paths = (await treePaths(directory)).sort(compareCodeUnits)
   frameRecord(hash, String(paths.length))
+  const measured = await mapBounded(paths, SNAPSHOT_HASH_CONCURRENCY, (path) =>
+    snapshotEntry(directory, path),
+  )
   // Entries feed one running hash, so they are recorded strictly in sorted order.
-  await forEachSequentially(paths, async (path) => {
-    frameRecord(hash, JSON.stringify(await snapshotEntry(directory, path)))
-  })
+  for (const entry of measured) {
+    frameRecord(hash, JSON.stringify(entry))
+  }
 }
 
 async function regularFileEntry(file: string, path: string): Promise<SnapshotEntry> {

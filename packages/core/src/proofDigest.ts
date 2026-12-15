@@ -111,6 +111,25 @@ async function inputClosure(
   const root = resolve(directory)
   const canonical = await realpath(directory)
   const closure = new Map<string, Stats>()
+  const expandDirectory = async (dirPath: string): Promise<void> => {
+    signal?.throwIfAborted()
+    const entries = (await readdir(resolve(root, dirPath))).sort()
+    const unseen = entries.filter((entry) => !closure.has(join(dirPath, entry)))
+    const checked = await mapBounded(unseen, INPUT_HASH_CONCURRENCY, async (entry) => {
+      signal?.throwIfAborted()
+      const childPath = join(dirPath, entry)
+      const info = await checkedDirectChild(childPath, root)
+      return { childPath, info }
+    })
+    const subdirs: string[] = []
+    for (const { childPath, info } of checked) {
+      closure.set(childPath, info)
+      if (info.isDirectory()) {
+        subdirs.push(childPath)
+      }
+    }
+    await forEachSequentially(subdirs, expandDirectory)
+  }
   const visit = async (path: string): Promise<void> => {
     signal?.throwIfAborted()
     if (closure.has(path)) {
@@ -118,14 +137,34 @@ async function inputClosure(
     }
     const info = await checkedInput(path, { root, canonical })
     closure.set(path, info)
-    if (!info.isDirectory()) {
-      return
+    if (info.isDirectory()) {
+      await expandDirectory(path)
     }
-    const entries = (await readdir(resolve(root, path))).sort()
-    await forEachSequentially(entries, (entry) => visit(join(path, entry)))
   }
   await forEachSequentially(matches, visit)
   return closure
+}
+
+function assertValidInputStat(path: string, info: Stats): Stats {
+  if (info.isSymbolicLink()) {
+    // Symlink targets may be outside the declared closure; refuse unsafe reuse.
+    throw new Error(
+      `verification input '${path}' is a symlink; declare regular-file inputs instead`,
+    )
+  }
+  if (!(info.isFile() || info.isDirectory())) {
+    throw new Error(`verification input '${path}' is not a regular file or directory`)
+  }
+  return info
+}
+
+/** Validate a direct child under an already symlink-free canonical directory inside `root`. */
+async function checkedDirectChild(path: string, root: string): Promise<Stats> {
+  const absolute = resolve(root, path)
+  if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
+    throw new Error(`verification input '${path}' is outside the checkout`)
+  }
+  return assertValidInputStat(path, await lstat(absolute))
 }
 
 /** Validate one input path as a regular file or directory reached without symlinks inside the checkout. */
@@ -137,20 +176,11 @@ async function checkedInput(
   if (absolute !== checkout.root && !absolute.startsWith(`${checkout.root}${sep}`)) {
     throw new Error(`verification input '${path}' is outside the checkout`)
   }
-  const info = await lstat(absolute)
-  if (info.isSymbolicLink()) {
-    // Symlink targets may be outside the declared closure; refuse unsafe reuse.
-    throw new Error(
-      `verification input '${path}' is a symlink; declare regular-file inputs instead`,
-    )
-  }
+  const info = assertValidInputStat(path, await lstat(absolute))
   if ((await realpath(absolute)) !== join(checkout.canonical, path)) {
     throw new Error(
       `verification input '${path}' traverses a symlink; declare regular-file inputs instead`,
     )
-  }
-  if (!(info.isFile() || info.isDirectory())) {
-    throw new Error(`verification input '${path}' is not a regular file or directory`)
   }
   return info
 }
