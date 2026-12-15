@@ -94,8 +94,6 @@ interface GitOptions {
   indexFile?: string
   /** Optional abort signal to cancel the Git invocation and reap its process group. */
   signal?: AbortSignal
-  /** Set when the caller already verified whole-index marks in the same snapshot sequence. */
-  indexVerified?: boolean
 }
 
 /** The name every Git output file starts with for as long as it has a name. */

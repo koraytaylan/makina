@@ -1,5 +1,34 @@
 import { gitOk } from "./git.ts"
 
+// With rename folding disabled a tracked path has just one NUL-terminated record.
+// Capture the worktree mode and everything after the last fixed field, including whitespace.
+const ORDINARY_CHANGE = /^1 (?:[^ ]+ ){4}(?<mode>[^ ]+) (?:[^ ]+ ){2}(?<path>.+)$/su
+const UNMERGED_CHANGE = /^u (?:[^ ]+ ){5}(?<mode>[^ ]+) (?:[^ ]+ ){3}(?<path>.+)$/su
+const MISSING_MODE = "000000"
+
+const NON_TRACKED_RECORD = /^[#?!] /u
+
+/**
+ * Dirty tracked paths in a NUL-split porcelain v2 summary with --no-renames.
+ * Skip deletions, including files under a parent replaced with a link outside the checkout.
+ * @throws When Git reports a change whose worktree path cannot be determined.
+ */
+function trackedWorktreePaths(records: readonly string[]): string[] {
+  const paths: string[] = []
+  for (const record of records) {
+    if (!NON_TRACKED_RECORD.test(record)) {
+      const fields = (ORDINARY_CHANGE.exec(record) ?? UNMERGED_CHANGE.exec(record))?.groups
+      if (!fields?.path) {
+        throw new Error("unrecognized Git status record while fingerprinting the checkout")
+      }
+      if (fields.mode !== MISSING_MODE) {
+        paths.push(fields.path)
+      }
+    }
+  }
+  return paths
+}
+
 const STATUS_PATH_OFFSET = 3
 
 /** Width of the `XY` status code on a porcelain v1 status record. */
@@ -172,6 +201,7 @@ export {
   MAKINA_DIR,
   porcelainPaths,
   statusClean,
+  trackedWorktreePaths,
   uncommittedPaths,
   unresolvedPaths,
 }

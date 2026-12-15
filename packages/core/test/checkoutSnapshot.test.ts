@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   checkoutSnapshot,
@@ -10,8 +10,9 @@ import {
   restoreCheckout,
   sameCheckout,
 } from "../src/checkoutSnapshot.ts"
-import { gitOk } from "../src/git.ts"
+import { git, gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
+import { trackedWorktreePaths } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
 import {
   frameRecord,
@@ -214,4 +215,62 @@ test("clean content identity matches after dirtied then committed without an exc
   const dirty = await contentIdentity(root, "record")
   await commitAll(root, "test: commit v2")
   expect(await contentIdentity(root, "record")).toBe(dirty)
+})
+
+test("a staged rename retains the exact working bytes of a destination with whitespace", async () => {
+  const root = await repository()
+  const destination = " spaced \nname.txt"
+  await writeFile(join(root, ".gitattributes"), "*.txt text eol=lf\n")
+  await gitOk(root, ["mv", "input", destination])
+  await writeFile(join(root, destination), "updated\n")
+  const before = await checkoutSnapshot(root)
+  await writeFile(join(root, destination), "updated\r\n")
+  expect(await checkoutSnapshot(root)).not.toBe(before)
+})
+
+test("deletions and replacement symlinks never follow a deleted tracked file's parent", async () => {
+  const root = await repository()
+  const nested = join(root, "nested")
+  await mkdir(nested)
+  await writeFile(join(nested, "child"), "tracked\n")
+  await commitAll(root, "test: track nested file")
+  const before = await checkoutSnapshot(root)
+  await rm(nested, { recursive: true })
+  const deleted = await checkoutSnapshot(root)
+  expect(deleted).not.toBe(before)
+  await mkdir(join(root, "out"))
+  await symlink("out", nested)
+  const linked = await checkoutSnapshot(root)
+  expect(linked).not.toBe(deleted)
+  await writeFile(join(root, "out", "child"), "ignored\n")
+  expect(await checkoutSnapshot(root)).toBe(linked)
+  await gitOk(root, ["add", "-A"])
+  const staged = await checkoutSnapshot(root)
+  expect(staged).not.toBe(linked)
+  await rm(nested)
+  await symlink("input", nested)
+  expect(await checkoutSnapshot(root)).not.toBe(staged)
+})
+
+test("a conflicted file contributes its current working bytes", async () => {
+  const root = await repository()
+  const path = join(root, "input")
+  await gitOk(root, ["checkout", "-b", "side"])
+  await writeFile(path, "side\n")
+  await commitAll(root, "test: side edit")
+  await gitOk(root, ["checkout", "main"])
+  await writeFile(path, "main\n")
+  await commitAll(root, "test: main edit")
+  expect((await git(root, ["merge", "side"])).code).toBe(1)
+  const conflict = await checkoutSnapshot(root)
+  await writeFile(path, "resolved\n")
+  expect(await checkoutSnapshot(root)).not.toBe(conflict)
+})
+
+test("a malformed tracked status record aborts fingerprinting without altering the summary", () => {
+  const records = Object.freeze(["1 .M N..."])
+  expect(() => trackedWorktreePaths(records)).toThrow(
+    "unrecognized Git status record while fingerprinting the checkout",
+  )
+  expect(records).toEqual(["1 .M N..."])
 })

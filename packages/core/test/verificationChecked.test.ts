@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { withJournal } from "../src/journal.ts"
 import { noop } from "../src/noop.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
@@ -154,4 +157,24 @@ test("an unchecked caller reuses a pending checked proof once it passes", async 
   complete({ passed: true, output: "strict proof" })
   expect((await strict).reused).toBeUndefined()
   expect(await loose).toMatchObject({ passed: true, reused: true })
+})
+
+test("a dirty tracked file's raw line endings affect checked proof reuse and the checkout guard", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const input = join(root, "input")
+  await writeFile(join(root, ".gitattributes"), "input text eol=lf\n")
+  await writeFile(input, "ok\n")
+  await commitAll(root, "test: normalize tracked line endings")
+  const gate = { name: "bytes", command: "test $(wc -c < input) -eq 3" }
+  const checked = { rejectCheckoutChanges: true }
+  await writeFile(input, "hi\n")
+  expect((await runGates([gate], root, noop, checked))[0]?.passed).toBe(true)
+  await writeFile(input, "hi\r\n")
+  const [changed] = await runGates([gate], root, noop, checked)
+  expect(changed?.reused).toBeUndefined()
+  expect(changed?.passed).toBe(false)
+  const rewrite = { name: "normalize", command: "printf 'hi\\n' > input" }
+  const [result] = await runGates([rewrite], root, noop, checked)
+  expect(result?.passed).toBe(false)
+  expect(result?.output).toContain("changed project files or Git state")
 })

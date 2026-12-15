@@ -184,7 +184,7 @@ async function refuseMarksInLinkedCheckout(
  * comparison trusted none.
  */
 async function refuseMarkedIndex(cwd: string, options: GitOptions): Promise<void> {
-  if (options.indexVerified || !(await inLinkedCheckout(cwd))) {
+  if (!(await inLinkedCheckout(cwd))) {
     return
   }
   const { indexFile, timeoutMs, signal } = options

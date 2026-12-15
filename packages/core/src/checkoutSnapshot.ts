@@ -5,7 +5,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { gitOk, gitStatusWithIndex, stageAll } from "./git.ts"
 import { gitlinkPaths, type IndexEntry } from "./gitHostArguments.ts"
 import { exitFailure } from "./gitProcess.ts"
-import { MAKINA_DIR, statusClean } from "./gitStatus.ts"
+import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
@@ -40,18 +40,20 @@ const DIRTY_STREAMS = [
  * repository checked out inside it, which Git would enter to read (WITHOUT_SUBMODULE_CONTENT in
  * gitHostArguments.ts) and a snapshot reads as plain files instead. No `status.*` setting narrows it.
  */
-const SNAPSHOT_SUMMARY = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]
+const SNAPSHOT_SUMMARY = [
+  "status",
+  "--porcelain=v2",
+  "--branch",
+  "-z",
+  "--untracked-files=normal",
+  "--no-renames",
+]
 const SUMMARY_HEADER_PREFIX = "# "
 const SUMMARY_HEAD_PREFIX = "# branch.oid "
 const SUMMARY_BRANCH_PREFIX = "# branch.head "
 const SUMMARY_DETACHED = /^\(detached\)$/u
 const UNBORN_SUMMARY = `${SUMMARY_HEAD_PREFIX}(initial)`
 const UNTRACKED_SUMMARY_PREFIX = "? "
-const IGNORED_SUMMARY_PREFIX = "! "
-/** In a summary's tracked change `1 XY ...`, the offset of X, the index's column, and its unchanged mark. */
-const STAGED_COLUMN = 2
-const UNCHANGED_COLUMN = "."
-
 /**
  * Fingerprint HEAD, branch, staged, unstaged and untracked state; ignored dependency/build output is
  * intentionally excluded. A repository inside the checkout, untracked or at a path where the index
@@ -111,18 +113,10 @@ async function summaryRecords(
   return { records: result.stdout.split("\0").filter(Boolean), entries }
 }
 
-function isTrackedOrHeader(record: string): boolean {
-  return !(
-    record.startsWith(SUMMARY_HEADER_PREFIX) ||
-    record.startsWith(UNTRACKED_SUMMARY_PREFIX) ||
-    record.startsWith(IGNORED_SUMMARY_PREFIX)
-  )
-}
-
 /**
- * Frame a repository from its status summary, reading only what the summary shows is there, then its
- * untracked entries and every path at which its index records another repository, which no summary
- * shows whole: each directory among them is framed as the plain files it holds.
+ * Porcelain v2 records HEAD and index object IDs and modes, even for conflicts. Hash dirty
+ * worktree entries directly because a Git diff applies clean filters and line-ending conversion.
+ * Untracked repositories and gitlinks are read as plain trees.
  */
 async function frameSummarized(
   hash: HashSink,
@@ -133,41 +127,19 @@ async function frameSummarized(
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
   }
-  const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
-  const trackedChanges = records.some(isTrackedOrHeader)
-  const [headDiff, indexDiff, untracked] = await Promise.all([
-    diffWhen(trackedChanges, directory, "HEAD"),
-    diffWhen(changes.some(isStagedChange), directory, "--cached"),
-    untrackedWhen(
-      changes.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX)),
-      directory,
-    ),
-  ])
-  const repositories = gitlinkPaths(entries)
-  for (const output of [...records, "", headDiff, indexDiff]) {
+  let untracked: string[] = []
+  if (records.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX))) {
+    untracked = await untrackedPaths(directory)
+  }
+  for (const output of [...records, ""]) {
     frameRecord(hash, output)
   }
-  await frameEntries(hash, directory, [...untracked, ...repositories], async (path, entry) => {
+  const paths = new Set([...trackedWorktreePaths(records), ...untracked, ...gitlinkPaths(entries)])
+  await frameEntries(hash, directory, [...paths], async (path, entry) => {
     if (entry.kind === "directory") {
       await frameTree(hash, join(directory, path))
     }
   })
-}
-
-/** One diff stream, or the empty text Git would answer when the summary shows it has no change. */
-async function diffWhen(changed: boolean, directory: string, against: string): Promise<string> {
-  if (!changed) {
-    return ""
-  }
-  return await gitOk(directory, [...SNAPSHOT_DIFF, against], { indexVerified: true })
-}
-
-/** Whether a status summary's change touches the index: a tracked entry staged in its first column, or any rename or conflict. */
-function isStagedChange(record: string): boolean {
-  if (record.startsWith(UNTRACKED_SUMMARY_PREFIX) || record.startsWith(IGNORED_SUMMARY_PREFIX)) {
-    return false
-  }
-  return record.charAt(STAGED_COLUMN) !== UNCHANGED_COLUMN
 }
 
 /**
@@ -232,15 +204,7 @@ async function untrackedPaths(directory: string): Promise<string[]> {
     .filter(Boolean)
 }
 
-/** {@link untrackedPaths}, or none without a Git process when the summary shows nothing untracked. */
-async function untrackedWhen(untracked: boolean, directory: string): Promise<string[]> {
-  if (!untracked) {
-    return []
-  }
-  return await untrackedPaths(directory)
-}
-
-/** Concurrent entry reads when fingerprinting untracked or unmerged directories. */
+/** Concurrent entry reads when fingerprinting a dirty checkout. */
 const SNAPSHOT_HASH_CONCURRENCY = 16
 
 /** Frame the count of `paths` and then each path's entry record in sorted order, `visit` seeing each after it. */
