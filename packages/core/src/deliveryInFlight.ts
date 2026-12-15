@@ -3,11 +3,12 @@
  * the repository is in review or running, so each request is built on a base its predecessor's
  * merge already holds.
  */
-import { readdir } from "node:fs/promises"
-import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
+import { realpath } from "node:fs/promises"
+import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { admissionIsLive, runIsStoppable, selfRepairIsLive } from "./checkpointLock.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing } from "./fsPath.ts"
+import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
+import { mapBounded } from "./sequential.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** What a refusal says the rule is. */
@@ -20,21 +21,17 @@ type InFlight =
   | { readonly kind: "admitting"; readonly slug: string }
   | { readonly kind: "running"; readonly slug: string }
 
-/** The run state directories of the repository's plans other than `slug`. */
-async function otherRunSlugs(root: string, slug: string): Promise<string[]> {
-  const entries = await unlessMissing(readdir(factoryDir(root), { withFileTypes: true }), [])
-  return entries
-    .filter((entry) => entry.isDirectory() && entry.name !== slug)
-    .map((entry) => entry.name)
-}
+/** Limit concurrent filesystem probes across large worktree and checkpoint histories. */
+const STATE_READ_WIDTH = 8
 
 /** Whether `slug`'s run is in review or live under its run, self-repair, or admission lock. */
 async function inFlightOf(root: string, slug: string): Promise<InFlight | undefined> {
-  const checkpoint = await loadCheckpoint(root, slug)
-  if (checkpoint?.phase === "review" && checkpoint.delivery !== undefined) {
-    return { kind: "review", slug, url: checkpoint.delivery.url }
-  }
+  // A run publishes its review before releasing the lock. Read the checkpoint last.
   if (!(await runIsStoppable(root, slug))) {
+    const checkpoint = await loadCheckpoint(root, slug)
+    if (checkpoint?.phase === "review" && checkpoint.delivery !== undefined) {
+      return { kind: "review", slug, url: checkpoint.delivery.url }
+    }
     return undefined
   }
   const [repairing, admitting] = await Promise.all([
@@ -66,7 +63,7 @@ function inFlightText(slug: string, other: InFlight): string {
 /**
  * The refusal of starting or resuming `slug` while another plan of the repository at `root` is in
  * review or live under its run lock, or undefined when none is or the settings deliver locally.
- * The plan's own state never refuses it. A state that cannot be read refuses, naming why, since a
+ * Only the same slug in the current checkout is exempt. A state that cannot be read refuses, naming why, since a
  * plan in flight might hide behind it.
  */
 async function inFlightRefusal(
@@ -78,13 +75,30 @@ async function inFlightRefusal(
     return undefined
   }
   try {
-    const slugs = await otherRunSlugs(root, slug)
-    const states = await Promise.all(slugs.map((candidate) => inFlightOf(root, candidate)))
-    const holder = states.find((state) => state !== undefined)
-    if (holder === undefined) {
-      return undefined
-    }
-    return inFlightText(slug, holder)
+    const [current, listing] = await Promise.all([realpath(root), listWorktrees(root)])
+    const roots = new Set([current, ...parseWorktreeListing(listing).map(({ path }) => path)])
+    const plans = await mapBounded([...roots], STATE_READ_WIDTH, async (checkout) => {
+      const slugs = await factoryStateSlugs(checkout)
+      return slugs
+        .filter((candidate) => checkout !== current || candidate !== slug)
+        .map((candidate) => ({ checkout, candidate }))
+    })
+    const refusals = await mapBounded(
+      plans.flat(),
+      STATE_READ_WIDTH,
+      async ({ checkout, candidate }) => {
+        const holder = await inFlightOf(checkout, candidate)
+        if (holder === undefined) {
+          return
+        }
+        const refusal = inFlightText(slug, holder)
+        if (checkout === current) {
+          return refusal
+        }
+        return `${refusal} (other checkout: ${checkout})`
+      },
+    )
+    return refusals.find((refusal) => refusal !== undefined)
   } catch (error) {
     return `refused: could not tell whether another plan is in flight (${errorMessage(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`
   }

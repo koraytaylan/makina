@@ -1,7 +1,7 @@
-import { mkdir } from "node:fs/promises"
+import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
-import { factoryDir, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock, underLockGuard } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { applyFactoryConfig } from "./config.ts"
@@ -29,6 +29,7 @@ import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 /**
  * Separator placed before the activity delivery warnings appended to a settled
@@ -108,9 +109,9 @@ async function acquireStartLock(
   if (deps.config.delivery === undefined) {
     return { release: await takeLock() }
   }
-  const factoryRoot = factoryDir(deps.root)
-  await mkdir(dirname(factoryRoot), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  const guard = join(dirname(factoryRoot), "factory-delivery.guard")
+  const repository = await repositoryIdentity(await realpath(deps.root))
+  const guard = join(makinaStateHome(), "delivery", `${repoKey(repository)}.guard`)
+  await mkdir(dirname(guard), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   return underLockGuard(guard, "another delivery start is checking in-flight plans", async () => {
     const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
     if (inFlight !== undefined) {

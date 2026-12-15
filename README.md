@@ -2737,8 +2737,9 @@ were not part of the merged request. A stopped run that still keeps a feedback r
 answer is carried on from that round instead.
 
 **One plan in flight.** With request delivery a plan does not start or resume
-while another plan of the repository is in review or running: the refusal
-names the other plan and its request, and the plan starts after that request
+while another plan of the repository is in review or running. This includes
+every worktree registered with Git. The refusal names the plan, its checkout
+if different, and its request if open. The next plan starts after that request
 is merged. Auto mode ends after a delivery with one notice naming the
 request, starts nothing more while it is open, and `/makina-implement <slug>`
 looks at the request once it is merged. Local delivery keeps none of these
