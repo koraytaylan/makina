@@ -71,6 +71,21 @@ test("a failed run keeps its step, tones failed and offers resume, retry, log an
   expect(view.band?.text).toBe("needs you: run failed")
 })
 
+test("retry from either a failed card or its sibling row counts every runnable failure", () => {
+  const tasks = [
+    task("first", { status: "failed" }),
+    task("second", { status: "failed" }),
+    task("excluded", { status: "failed", gated: true }),
+  ]
+  const block = only(
+    nowView(inputs({ plans: [plan("0001-a", { execution: "failed", tasks })] }), NOW),
+  )
+  const [card] = cardsOf(block, "needs-you")
+  const other = section(block, "failed")
+  expect(card?.actions.find((action) => action.kind === "retry")?.failedCount).toBe(2)
+  expect(other?.kind === "rows" && other.rows[0]?.actions[0]?.failedCount).toBe(2)
+})
+
 test("a run the host stopped needs you; a run a person stopped is parked", () => {
   const view = nowView(
     inputs({

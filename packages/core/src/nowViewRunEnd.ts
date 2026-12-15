@@ -10,7 +10,7 @@ import { requestRows, roundLive } from "./nowViewRequest.ts"
 import { draftOf, hasRequest, leftSections, runStep, stopActions } from "./nowViewRunParts.ts"
 import { cardsSection, rowsSection } from "./nowViewSections.ts"
 import { reviewSentence } from "./nowViewSentences.ts"
-import { doneRows, failedFact, failedRows, planScope, waitingRows } from "./nowViewTasks.ts"
+import { doneRows, failedRows, planScope, waitingRows } from "./nowViewTasks.ts"
 import { ageText, clockOfMs } from "./nowViewText.ts"
 import type { NowBlockState, NowCard, NowTone } from "./nowViewTypes.ts"
 
@@ -30,7 +30,7 @@ function needsHeadline(plan: DashboardPlan): string {
 function needsDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | undefined): NowDraft {
   const scope = planScope(plan, owner)
   const step = runStep(plan)
-  const named = failedFact(scope)?.task.id
+  const named = scope.failed[0]?.task.id
   const state: NowBlockState = "needs you"
   return draftOf(
     plan,

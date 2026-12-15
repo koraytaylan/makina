@@ -107,11 +107,11 @@ function harness(
 
 test("a confirmed retry runs the typed retry command for the plan and task, shows its line and redraws", async () => {
   const h = harness([RETRY_CONFIRM_LABEL])
-  openNowAction(h.ctx, action("retry", { plan: PLAN, task: TASK }))
+  openNowAction(h.ctx, action("retry", { plan: PLAN, task: TASK, failedCount: 3 }))
   expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
   expect(h.asked).toEqual([
     {
-      question: `Retry task ${TASK} of ${PLAN} with a fresh budget?`,
+      question: `Retry ${TASK} of ${PLAN}? A live run retries only this task. Otherwise the plan resumes and retries all failed tasks (3 currently failed). Each retry gets a fresh budget.`,
       options: [RETRY_CONFIRM_LABEL, CANCEL_LABEL],
       header: PANE_TITLE,
     },

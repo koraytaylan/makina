@@ -35,7 +35,7 @@ function fourTasks() {
   ]
 }
 
-test("implementing: a task in a scoped review beside a gate that waits for a slot", () => {
+function scopedReviewView() {
   const record = run("0001-a", {
     t2: stage("review", {
       note: "round 2",
@@ -46,7 +46,7 @@ test("implementing: a task in a scoped review beside a gate that waits for a slo
       ],
     }),
   })
-  const view = nowView(
+  return nowView(
     inputs({
       plans: [
         plan("0001-a", {
@@ -59,6 +59,10 @@ test("implementing: a task in a scoped review beside a gate that waits for a slo
     }),
     NOW,
   )
+}
+
+test("implementing: a task in a scoped review beside a gate that waits for a slot", () => {
+  const view = scopedReviewView()
   const block = only(view)
   expect(view.state).toBe("working")
   expect(block.state).toBe("working")
@@ -84,8 +88,9 @@ test("implementing: a task in a scoped review beside a gate that waits for a slo
   expect(failed?.kind === "rows" && failed.rows.map((row) => [row.label, row.mark])).toEqual([
     ["Task t4", "failed"],
   ])
+  const retry = { kind: "retry", label: "retry 04", primary: false } as const
   expect(failed?.kind === "rows" && failed.rows[0]?.actions).toEqual([
-    { kind: "retry", label: "retry 04", primary: false, plan: "0001-a", task: "t4" },
+    { ...retry, plan: "0001-a", task: "t4", failedCount: 1 },
   ])
   expect(block.sections.map((entry) => entry.id)).toEqual(["working", "failed", "up-next", "done"])
   expect(block.actions).toEqual([{ kind: "stop", label: "stop", primary: false, plan: "0001-a" }])

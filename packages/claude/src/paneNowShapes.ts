@@ -84,6 +84,7 @@ const ACTION_SHAPE: Shape<NowAction> = {
   primary: required(isBoolean),
   plan: optional(text),
   task: optional(text),
+  failedCount: optional(isCount),
   target: optional(text),
   item: optional(text),
   start: optional(isTrue),

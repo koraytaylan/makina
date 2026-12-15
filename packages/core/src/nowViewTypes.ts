@@ -91,6 +91,8 @@ interface NowAction {
   readonly primary: boolean
   readonly plan?: string
   readonly task?: string
+  /** Failed runnable tasks at display time. The live run can end before confirmation. */
+  readonly failedCount?: number
   /** The argument of an approval or a repair: the planning branch, a legacy draft's reference, or a proposal's reference. */
   readonly target?: string
   /** The key of the tracker item an `item` action takes up. */

@@ -32,6 +32,7 @@ interface TaskFact {
 interface TaskScope {
   readonly plan: DashboardPlan
   readonly facts: readonly TaskFact[]
+  readonly failed: readonly TaskFact[]
   readonly item?: string
 }
 
@@ -40,9 +41,11 @@ function planScope(
   plan: DashboardPlan,
   owner: Pick<NowIntake, "key" | "parts"> | undefined,
 ): TaskScope {
+  const facts = taskFacts(plan, taskRefs(owner))
   return {
     plan,
-    facts: taskFacts(plan, taskRefs(owner)),
+    facts,
+    failed: facts.filter((fact) => fact.task.status === "failed"),
     ...(owner !== undefined && { item: owner.key }),
   }
 }
@@ -236,8 +239,8 @@ function doneRows(scope: TaskScope, how: { past: boolean; gatesPassed: boolean }
  * retries it. `named` is the task the run's card names, if any.
  */
 function failedRows(scope: TaskScope, named: string | undefined): NowRow[] {
-  return scope.facts
-    .filter((fact) => fact.task.status === "failed" && fact.task.id !== named)
+  return scope.failed
+    .filter((fact) => fact.task.id !== named)
     .map((fact) => {
       const cause = scope.plan.checkpoint?.tasks[fact.task.id]?.failureReason
       let detail: string | undefined
@@ -248,22 +251,20 @@ function failedRows(scope: TaskScope, named: string | undefined): NowRow[] {
         mark: "failed",
         detail,
         ...spent(fact),
-        actions: [
-          {
-            kind: "retry",
-            label: `retry ${fact.tag}`,
-            primary: false,
-            plan: scope.plan.slug,
-            task: fact.task.id,
-          },
-        ],
+        actions: [retryAction(scope, fact)],
       })
     })
 }
 
-/** The first failed task of the plan, which the person may retry. */
-function failedFact(scope: TaskScope): TaskFact | undefined {
-  return scope.facts.find((fact) => fact.task.status === "failed")
+function retryAction(scope: TaskScope, fact: TaskFact): NowAction {
+  return {
+    kind: "retry",
+    label: `retry ${fact.tag}`,
+    primary: false,
+    plan: scope.plan.slug,
+    task: fact.task.id,
+    failedCount: scope.failed.length,
+  }
 }
 
 /** `03 Usage chart`, a task named as a sentence names it. */
@@ -275,11 +276,11 @@ export type { TaskFact, TaskScope }
 export {
   afterRepairRows,
   doneRows,
-  failedFact,
   failedRows,
   isWorking,
   planRows,
   planScope,
+  retryAction,
   taskFacts,
   taskName,
   taskRefs,

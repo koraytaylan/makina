@@ -96,6 +96,15 @@ function actionCommand(action: NowAction): ActionCommand | undefined {
   }
 }
 
+/** The command may be queued, so describe both outcomes even when the view shows a live run. */
+function retryEffect(failedCount?: number): string {
+  let count = ""
+  if (failedCount !== undefined) {
+    count = ` (${failedCount} currently failed)`
+  }
+  return `A live run retries only this task. Otherwise the plan resumes and retries all failed tasks${count}. Each retry gets a fresh budget.`
+}
+
 /** The question and the confirming label of an action that has one choice, by its kind. */
 function singleStep(action: NowAction, command: ActionCommand): [string, string] | undefined {
   switch (action.kind) {
@@ -110,7 +119,7 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       ]
     case "retry":
       return [
-        `Retry task ${action.task} of ${action.plan} with a fresh budget?`,
+        `Retry ${action.task} of ${action.plan}? ${retryEffect(action.failedCount)}`,
         RETRY_CONFIRM_LABEL,
       ]
     case "check":
@@ -197,6 +206,7 @@ export {
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,
   RUN_ADMISSION_GRACE_MS,
+  retryEffect,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
 }

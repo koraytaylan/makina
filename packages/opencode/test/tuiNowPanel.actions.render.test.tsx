@@ -121,7 +121,9 @@ test("the retry line is the typed command and sends it for the task", async () =
   expect(frame).not.toContain("press t")
   await press("▸ retry 02")
   expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
-  expect(host.confirms[0]?.title).toBe("Retry task t2 of 0001-a with a fresh budget?")
+  expect(host.confirms[0]?.title).toBe(
+    "Retry t2 of 0001-a? A live run retries only this task. Otherwise the plan resumes and retries all failed tasks (1 currently failed). Each retry gets a fresh budget.",
+  )
   expect(host.sent[0]).toMatchObject({ name: "makina-retry-task", text: "0001-a t2" })
 })
 

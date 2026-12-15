@@ -1,5 +1,6 @@
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
+import { retryEffect } from "@makina/core/nowAction.ts"
 import { requestTaskRetry } from "@makina/core/taskRetryRequest.ts"
 import { READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
 import type { DashboardReload, MakinaDashboardProps } from "./tuiDashboardModel.tsx"
@@ -33,8 +34,7 @@ async function retryDashboardTask(options: DashboardTaskRetry): Promise<void> {
   const { slug } = plan
   const confirmed = await props.context.ui.dialog.confirm({
     title: `Retry ${task.id} of ${slug}?`,
-    message:
-      "The failed task retries with a fresh budget: inside its live run while that run can still take it back, else by resuming the run, which retries every failed task.",
+    message: retryEffect(plan.tasks.filter((candidate) => retryableTask(plan, candidate)).length),
     label: { confirm: "Retry it ✓", cancel: "Cancel" },
   })
   if (!confirmed) {

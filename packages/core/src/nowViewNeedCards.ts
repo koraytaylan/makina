@@ -10,7 +10,7 @@ import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_CAUSE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
 import { repairGaveUp } from "./nowViewNext.ts"
-import { failedFact, type TaskScope, taskName } from "./nowViewTasks.ts"
+import { retryAction, type TaskScope, taskName } from "./nowViewTasks.ts"
 import { ageText, dotted, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowStep, NowTone } from "./nowViewTypes.ts"
 import { shownTaskLog, TASK_LOG_GLYPHS } from "./taskLog.ts"
@@ -147,19 +147,13 @@ function needsCause(plan: DashboardPlan): string {
 
 /** The actions of a run that waits for a person: resume it, retry its failed task, open a log, stop a run that may be live. */
 function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
-  const failed = failedFact(scope)
+  const [failed] = scope.failed
   const actions: NowAction[] = []
   if (runRefusal(plan) === undefined) {
     actions.push({ kind: "resume", label: "resume", primary: true, plan: plan.slug })
   }
   if (failed !== undefined) {
-    actions.push({
-      kind: "retry",
-      label: `retry ${failed.tag}`,
-      primary: false,
-      plan: plan.slug,
-      task: failed.task.id,
-    })
+    actions.push(retryAction(scope, failed))
   }
   actions.push({
     kind: "log",
@@ -177,7 +171,7 @@ function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
 /** The newest log lines of the card of the failed task, else of the integration, for a run that stopped. */
 function needsLog(scope: TaskScope, ctx: NowContext): string[] {
   const cards = ctx.runs.get(scope.plan.slug)?.record?.cards
-  const card = cards?.[failedFact(scope)?.task.id ?? INTEGRATION_CARD]
+  const card = cards?.[scope.failed[0]?.task.id ?? INTEGRATION_CARD]
   return shownTaskLog(card?.log)
     .slice(-2)
     .map((line) => `${TASK_LOG_GLYPHS[line.kind]} ${oneLine(line.text, NOW_CAUSE_CHARACTERS)}`)
@@ -186,7 +180,7 @@ function needsLog(scope: TaskScope, ctx: NowContext): string[] {
 /** The card of a run that failed, was interrupted or stopped for a cause that is not a person's request. */
 function needsCard(scope: TaskScope, ctx: NowContext, step: NowStep): NowCard {
   const { plan } = scope
-  const failed = failedFact(scope)
+  const [failed] = scope.failed
   const saved = plan.checkpoint?.updatedAt
   const resting = plan.execution !== "lock unverified"
   return {
