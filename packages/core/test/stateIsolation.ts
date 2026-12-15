@@ -51,6 +51,11 @@ for (const name of readdirSync(cache)) {
 }
 const run = mkdtempSync(join(cache, "run-"))
 Bun.env.XDG_STATE_HOME = run
+// A role without an explicit execution environment inherits TMPDIR and can write
+// its parent. Keep both below a private build directory, apart from the fixtures.
+const scratch = join(run, "build", "tmp")
+mkdirSync(scratch, { recursive: true })
+Bun.env.TMPDIR = scratch
 // The developer's own Git hooks and templates are no part of what a fixture proves, and they start
 // a process for every commit of the thousands the suite makes.
 Bun.env.GIT_CONFIG_GLOBAL = "/dev/null"

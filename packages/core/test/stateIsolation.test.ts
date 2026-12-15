@@ -2,12 +2,16 @@ import { expect, test } from "bun:test"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { errorCode } from "../src/errorMessage.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import {
   hostEnvironment,
   TEST_ISOLATION_KEY,
   TEST_ISOLATION_VALUE,
 } from "../src/hostEnvironment.ts"
+import { inPathTree } from "../src/planPaths.ts"
+import { roleBuildDirectories } from "../src/roleCheckoutOnlyRoots.ts"
 import { makinaStateHome } from "../src/stateHome.ts"
+import { required } from "./required.ts"
 import { within } from "./timing.ts"
 
 /** An unroutable documentation address (TEST-NET-3): a direct connection would hang, never refuse. */
@@ -18,6 +22,12 @@ const REFUSED_CONNECTION = "ECONNREFUSED"
 const REFUSED_EXIT_CODE = 127
 /** A variable name that holds a credential. */
 const CREDENTIAL_NAME = /(?:API_KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|_TOKEN|SECRET)$/u
+
+test("the inherited role build directory excludes fixtures and private host state", () => {
+  const build = required(roleBuildDirectories(hostEnvironment())[0], "test build directory")
+  expect(inPathTree(fixtureScratchRoot(), build)).toBe(false)
+  expect(inPathTree(makinaStateHome(), build)).toBe(false)
+})
 
 /** The code `fetch` of `url` failed with, or undefined when it was answered. */
 function failureCode(url: string, init?: RequestInit): Promise<string | undefined> {
