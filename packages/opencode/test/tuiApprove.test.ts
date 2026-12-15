@@ -84,7 +84,10 @@ test("a typed approve asks the approval's question, and a confirmation sends the
 test("the start flag the person typed is kept, and a bare approve asks about every pending batch", async () => {
   const started = tui()
   await runApprove(started.context, "  plans/usage --start ")
-  expect(started.confirms[0]).toMatchObject({ title: QUESTION })
+  expect(started.confirms[0]).toMatchObject({
+    title: `${QUESTION} If approval publishes exactly one plan, Makina will start implementing it automatically.`,
+    label: { confirm: "Approve and start ✓" },
+  })
   expect(started.sent[0]).toMatchObject({ text: "plans/usage --start" })
   const bare = tui()
   await runApprove(bare.context, undefined)

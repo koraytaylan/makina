@@ -8,6 +8,8 @@
 import { describe, expect, test } from "bun:test"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { confirmedArguments } from "@makina/claude/commandConfirm.ts"
+import type { ModHookContext } from "@makina/claude/modTypes.js"
 import { API_FAILURE_TEXT } from "@makina/claude/test/fixtures/claudeStubRecords.ts"
 import {
   DRAFT_NAME,
@@ -26,8 +28,10 @@ import {
 } from "@makina/claude/test/parityFixtures.ts"
 import { approvePlan, startPlanAuthor } from "@makina/core/author.ts"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
 import { draftsDir, listDrafts } from "@makina/core/drafts.ts"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { runFactory } from "@makina/core/factory.ts"
 import { isRecoverableRoleSession } from "@makina/core/factoryRoleSessions.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -47,6 +51,7 @@ import { withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
+import { runApprove } from "@makina/opencode/tuiApprove.ts"
 import { commandScenarios, confirmedItem, retryScenarios } from "./parityCommands.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journalScenarios } from "./parityJournal.ts"
@@ -303,3 +308,39 @@ for (const hostName of [OPENCODE, SECOND_HOST]) {
     commandScenarios(hostName, hostFor)
   })
 }
+
+test("both hosts confirm automatic implementation for a bare approval with --start", async () => {
+  const dialogs: string[][] = []
+  const claude = {
+    ui: {
+      ask: (title: string, { options }: { options: string[] }) => {
+        dialogs.push([title, ...options])
+        return Promise.resolve("Cancel")
+      },
+    },
+  } as unknown as ModHookContext
+  expect(await confirmedArguments(claude, APPROVE_COMMAND_NAME, "--start", true)).toBeUndefined()
+  const openCode = {
+    ui: {
+      router: { current: () => ({ type: "session", [SESSION_ID_FIELD]: "session" }) },
+      dialog: {
+        confirm: ({
+          title,
+          label,
+        }: {
+          title: string
+          label: { confirm: string; cancel: string }
+        }) => {
+          dialogs.push([title, label.confirm, label.cancel])
+          return Promise.resolve(false)
+        },
+      },
+      toast: { show: noop },
+    },
+  } as unknown as Parameters<typeof runApprove>[0]
+  await runApprove(openCode, "--start")
+  expect(dialogs).toHaveLength(2)
+  expect(dialogs[0]).toEqual(dialogs[1])
+  expect(dialogs[0]?.[0]).toContain("exactly one plan")
+  expect(dialogs[0]?.[1]).toBe("Approve and start ✓")
+})

@@ -8,7 +8,7 @@
  * only local modules and no package, so the mod can load it inside Claude's loader.
  */
 
-import { approvalArguments } from "../../core/src/approvalWording.ts"
+import { approvalConfirmation } from "../../core/src/approvalWording.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -17,7 +17,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_SCOPE_TEXT,
 } from "../../core/src/commandText.ts"
-import { APPROVE_CONFIRM_LABEL, approveQuestion, CANCEL_LABEL } from "../../core/src/nowAction.ts"
+import { CANCEL_LABEL } from "../../core/src/nowAction.ts"
 import { commandLabel, parseConfirmation } from "./commandCatalog.ts"
 import { toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
@@ -45,15 +45,9 @@ async function askStep(
   }
 }
 
-/**
- * One destructive command's dialog: its question for the argument text it would run with, the label
- * that confirms it, and whether it takes a target (a command without one runs bare text only, so its
- * extra text passes through to the engine's refusal).
- */
 interface Confirmation {
-  readonly question: (target: string) => string
+  readonly question: string
   readonly confirmLabel: string
-  readonly targeted: boolean
 }
 
 /**
@@ -71,25 +65,15 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirm
   [
     STOP_COMMAND_NAME,
     {
-      question: () => `Stop ${STOP_SCOPE_TEXT}?`,
+      question: `Stop ${STOP_SCOPE_TEXT}?`,
       confirmLabel: STOP_CONFIRM_LABEL,
-      targeted: false,
     },
   ],
   [
     MODEL_RESET_COMMAND_NAME,
     {
-      question: () => `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model?`,
+      question: `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model?`,
       confirmLabel: RESET_CONFIRM_LABEL,
-      targeted: false,
-    },
-  ],
-  [
-    APPROVE_COMMAND_NAME,
-    {
-      question: (rest) => approveQuestion(approvalArguments(rest).target),
-      confirmLabel: APPROVE_CONFIRM_LABEL,
-      targeted: true,
     },
   ],
 ])
@@ -106,18 +90,20 @@ async function confirmedArguments(
   args: string,
   interactive: boolean,
 ): Promise<string | undefined> {
-  const confirmation = CONFIRMATIONS.get(name)
-  if (confirmation === undefined || !interactive) {
+  if (!interactive) {
     return args
   }
   const { confirmed, rest } = parseConfirmation(args)
-  if (confirmed || (rest !== "" && !confirmation.targeted)) {
+  if (confirmed) {
     return args
   }
-  const answer = await askStep($, confirmation.question(rest), [
-    confirmation.confirmLabel,
-    CANCEL_LABEL,
-  ])
+  let confirmation = CONFIRMATIONS.get(name)
+  if (name === APPROVE_COMMAND_NAME) {
+    confirmation = approvalConfirmation(rest)
+  } else if (rest !== "" || confirmation === undefined) {
+    return args
+  }
+  const answer = await askStep($, confirmation.question, [confirmation.confirmLabel, CANCEL_LABEL])
   if (answer === confirmation.confirmLabel) {
     return `${rest} ${CONFIRM_FLAG}`.trimStart()
   }

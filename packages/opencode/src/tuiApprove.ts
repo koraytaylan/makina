@@ -8,10 +8,10 @@
  * press reach by `client.session.command`.
  */
 
-import { approvalArguments } from "@makina/core/approvalWording.ts"
+import { approvalConfirmation } from "@makina/core/approvalWording.ts"
 import { APPROVE_COMMAND_NAME, CONFIRM_FLAG } from "@makina/core/commandText.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
-import { APPROVE_CONFIRM_LABEL, approveQuestion, CANCEL_LABEL } from "@makina/core/nowAction.ts"
+import { CANCEL_LABEL } from "@makina/core/nowAction.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { routeSessionId } from "./runPanel.ts"
 import { READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"
@@ -40,7 +40,7 @@ function withoutConfirmFlag(text: string): { readonly words: string; readonly co
 }
 
 /**
- * Run a typed `/makina-approve`: refuse with no session, ask `approveQuestion` unless the confirm flag
+ * Run a typed `/makina-approve`: refuse with no session, confirm the requested action unless the confirm flag
  * was typed, then send the server's command with the typed arguments to the session. A cancel or a
  * dismissal changes nothing.
  */
@@ -53,10 +53,11 @@ async function runApprove(context: TuiContext, input: string | undefined): Promi
   const { words, confirmed } = withoutConfirmFlag(input ?? "")
   const command = { name: APPROVE_COMMAND_NAME, args: words }
   if (!confirmed) {
+    const { question, confirmLabel } = approvalConfirmation(words)
     const answer = await context.ui.dialog.confirm({
-      title: approveQuestion(approvalArguments(words).target),
+      title: question,
       message: `Sends ${typed(command)} to this session.`,
-      label: { confirm: APPROVE_CONFIRM_LABEL, cancel: CANCEL_LABEL },
+      label: { confirm: confirmLabel, cancel: CANCEL_LABEL },
     })
     if (answer !== true) {
       showCancelled(context, APPROVE_LABEL)

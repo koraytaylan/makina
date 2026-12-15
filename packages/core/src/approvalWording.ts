@@ -4,7 +4,12 @@ import {
   IMPLEMENT_COMMAND_NAME,
   STOP_COMMAND_NAME,
 } from "./commandText.ts"
-import { APPROVE_START_FLAG } from "./nowAction.ts"
+import {
+  APPROVE_AND_START_LABEL,
+  APPROVE_CONFIRM_LABEL,
+  APPROVE_START_FLAG,
+  approveQuestion,
+} from "./nowAction.ts"
 
 /** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
 const LEGACY_APPROVAL_PREFIX = "legacy/"
@@ -51,7 +56,7 @@ const TRAILING_WHITESPACE = /\s$/u
 /**
  * An approval's argument text as its target and whether it asks for the run to start: the target is
  * everything before a final `--start`, so the flag is read only as the last word. A bare `--start` has
- * no target, which keeps the approval's own refusal of a missing target.
+ * no target, so approval considers every pending batch.
  */
 function approvalArguments(text: string): { readonly target: string; readonly start: boolean } {
   const argument = text.trim()
@@ -65,6 +70,19 @@ function approvalArguments(text: string): { readonly target: string; readonly st
   return { target: before.trim(), start: true }
 }
 
+/** The typed command has already selected whether to start, so confirm that exact choice. */
+function approvalConfirmation(text: string): { question: string; confirmLabel: string } {
+  const { target, start } = approvalArguments(text)
+  const question = approveQuestion(target)
+  if (start) {
+    return {
+      question: `${question} If approval publishes exactly one plan, Makina will start implementing it automatically.`,
+      confirmLabel: APPROVE_AND_START_LABEL,
+    }
+  }
+  return { question, confirmLabel: APPROVE_CONFIRM_LABEL }
+}
+
 export {
   APPROVAL_LANDING,
   APPROVAL_NOT_STARTED_CLAUSE,
@@ -72,6 +90,7 @@ export {
   APPROVAL_STOP_TEXT,
   APPROVE_COMMAND_TEXT,
   approvalArguments,
+  approvalConfirmation,
   LEGACY_APPROVAL_PREFIX,
   reportBeforeStart,
 }

@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test"
 import { APPROVE_COMMAND_NAME, CONFIRM_FLAG, STOP_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
-import { APPROVE_CONFIRM_LABEL, APPROVE_START_FLAG, CANCEL_LABEL } from "@makina/core/nowAction.ts"
+import {
+  APPROVE_AND_START_LABEL,
+  APPROVE_CONFIRM_LABEL,
+  APPROVE_START_FLAG,
+  CANCEL_LABEL,
+} from "@makina/core/nowAction.ts"
 import { createPlanningBranch } from "@makina/core/planningBranch.ts"
 import type { MakinaCommand } from "@makina/core/pluginContract.ts"
 import type { CommandRequest } from "@makina/core/sessions.ts"
@@ -183,15 +188,19 @@ test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or every pendi
   )
   expect(await confirmedArguments($, APPROVE_COMMAND_NAME, "2", false)).toBe("2")
   // The start flag is kept for the command, and never named as part of the target.
-  answers.push(APPROVE_CONFIRM_LABEL)
+  answers.push(APPROVE_AND_START_LABEL, APPROVE_CONFIRM_LABEL)
   expect(
     await confirmedArguments($, APPROVE_COMMAND_NAME, `plans/widgets ${APPROVE_START_FLAG}`, true),
   ).toBe(`plans/widgets ${APPROVE_START_FLAG} ${CONFIRM_FLAG}`)
+  expect(
+    await confirmedArguments($, APPROVE_COMMAND_NAME, APPROVE_START_FLAG, true),
+  ).toBeUndefined()
   expect(questions).toEqual([
     "Approve plans/widgets and squash-merge it into the configured base branch?",
     "Approve every pending planning batch and squash-merge them into the configured base branch?",
     "Approve plans/widgets and squash-merge it into the configured base branch?",
-    "Approve plans/widgets and squash-merge it into the configured base branch?",
+    "Approve plans/widgets and squash-merge it into the configured base branch? If approval publishes exactly one plan, Makina will start implementing it automatically.",
+    "Approve every pending planning batch and squash-merge them into the configured base branch? If approval publishes exactly one plan, Makina will start implementing it automatically.",
   ])
 })
 
