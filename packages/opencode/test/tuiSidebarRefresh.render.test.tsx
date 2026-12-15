@@ -97,7 +97,10 @@ test("the panel takes a look at the tracker minutes old, since it stays open and
   const load = serveNowInputs().mockResolvedValue(watching("waiting for work"))
   const panel = await renderPanel()
   await waitForFrame(panel, REST_MESSAGE)
-  expect(load.mock.calls[0]).toEqual(["repo", { workFreshMs: TRACKER_LOOK_FRESH_MS }])
+  expect(load.mock.calls[0]).toEqual([
+    "repo",
+    { workFreshMs: TRACKER_LOOK_FRESH_MS, backgroundTracker: true },
+  ])
   expect(TRACKER_LOOK_FRESH_MS).toBeGreaterThanOrEqual(MINUTE_MS)
 })
 

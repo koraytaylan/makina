@@ -51,6 +51,7 @@ interface NowViewSources {
   readonly plans?: readonly DashboardPlan[]
   readonly work?: DashboardWork | undefined
   readonly workFreshMs?: number
+  readonly backgroundTracker?: boolean
   readonly now?: number
   readonly stageRecord?: (
     slug: string,
@@ -220,6 +221,7 @@ async function workOf(
     ])
     return loadDashboardWork(root, {
       ...(now !== undefined && { now }),
+      ...(sources.backgroundTracker && { background: true }),
       ...(freshMs !== undefined && { freshMs }),
       ...(config !== undefined && { config }),
       ...(repository !== undefined && { repository }),

@@ -20,6 +20,9 @@ function workHeaderNote(work?: DashboardWork): string {
   if (work === undefined) {
     return ""
   }
+  if (work.refresh !== undefined) {
+    return work.refresh
+  }
   if (work.error !== undefined && work.items.length === 0) {
     return `${work.service}: unreadable`
   }
@@ -44,12 +47,15 @@ function workMarkdown(work?: DashboardWork): string {
     return "# Work\n\nThe settings take work from the approved plans, so there is no tracker to list."
   }
   const lines = [`# Work from ${plainMarkdown(work.service)}`, plainMarkdown(work.selection)]
+  if (work.refresh !== undefined) {
+    lines.push(plainMarkdown(work.refresh))
+  }
   if (work.error !== undefined) {
     lines.push(
       `**Cannot read ${plainMarkdown(work.service)} in full:** ${plainMarkdown(work.error)}`,
     )
   }
-  if (work.items.length === 0 && work.error === undefined) {
+  if (work.items.length === 0 && work.error === undefined && work.refresh === undefined) {
     lines.push("No open items match the settings.")
   }
   lines.push(...work.items.map(itemLine))

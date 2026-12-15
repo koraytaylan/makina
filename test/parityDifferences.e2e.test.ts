@@ -3,12 +3,14 @@
  * Each difference is asserted on both sides, so a change to either host fails here rather than
  * silently drifting. Shared outcomes live in `test/parity.e2e.test.ts`.
  */
+
 import { describe, expect, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
 import { runHostCommand } from "@makina/claude/commands.ts"
 import { bindDirectWorkflows } from "@makina/claude/directBinding.ts"
+import { queueOf } from "@makina/claude/paneNow.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
@@ -54,12 +56,14 @@ import { gitOk } from "@makina/core/git.ts"
 import { branchExists } from "@makina/core/gitRepository.ts"
 import { ROLE_LABELS } from "@makina/core/modelPicker.ts"
 import { noop } from "@makina/core/noop.ts"
+import { nowView } from "@makina/core/nowView.ts"
 import { Planning } from "@makina/core/planning.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { confinedCommand } from "@makina/core/roleConfinement.ts"
 import { notifier, REPORT_FRAME } from "@makina/core/sessionActivity.ts"
 import { TMP_VARIABLE, withStateHome } from "@makina/core/test/env.ts"
 import { removeFixtures, scratchDirectories } from "@makina/core/test/execution.ts"
+import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { mathRepository } from "@makina/core/test/planFixture.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { ToolCalling } from "@makina/core/types.ts"
@@ -71,6 +75,7 @@ import {
   holdingAdapter,
   pluginSessionsFixture,
 } from "@makina/opencode/test/pluginSessionsFixture.ts"
+import { workHeaderNote, workMarkdown } from "@makina/opencode/tuiDashboardWork.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journaledSessionDifference } from "./parityJournal.ts"
 import { bareImplementNotices } from "./parityStages.ts"
@@ -496,4 +501,20 @@ describe("documented differences between the two hosts", () => {
   homeShorthandDifference()
   roleAgentDifference()
   journaledSessionDifference(hostFor)
+})
+
+test("a pending tracker refresh appears in the OpenCode header and work page and the Claude Code Queue", () => {
+  const work = {
+    service: "Jira",
+    selection: "project = ABC",
+    items: [],
+    more: 0,
+    refresh: "Refreshing Jira.",
+  }
+  const pending = inputs({ work })
+  expect(workHeaderNote(work)).toBe(work.refresh)
+  expect(workMarkdown(work)).toContain("Refreshing Jira")
+  expect(workMarkdown(work)).not.toContain("No open items")
+  expect(queueOf(pending).head.note).toBe(work.refresh)
+  expect(nowView(pending, NOW).hint).toContain(work.refresh)
 })

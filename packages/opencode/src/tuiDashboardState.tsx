@@ -1,5 +1,6 @@
 import { loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { dashboardLabelLimit } from "@makina/core/dashboardLayout.ts"
+import { onTrackerRefresh } from "@makina/core/dashboardTracker.ts"
 import { relocateTreeSelection, treeSelectionKey } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan, DashboardTask } from "@makina/core/dashboardTypes.ts"
 import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
@@ -48,7 +49,11 @@ function dashboardReloader(options: {
   const { props, state } = options
   return orderedReload({
     // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
-    load: () => Promise.all([loadDashboardPlans(props.root), loadDashboardWork(props.root)]),
+    load: () =>
+      Promise.all([
+        loadDashboardPlans(props.root),
+        loadDashboardWork(props.root, { background: true }),
+      ]),
     publish: ([plans, work]) => {
       state.setWork(work)
       publishDashboardPlans({ ...options, plans })
@@ -267,6 +272,13 @@ function refreshDashboardPeriodically(
   }
   onMount(() => {
     mounted = true
+    onCleanup(
+      onTrackerRefresh((changed) => {
+        if (changed === root?.()) {
+          ignoreRejection(reload())
+        }
+      }),
+    )
     onCleanup(() => {
       disposed = true
       if (timer !== undefined) {

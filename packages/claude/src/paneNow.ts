@@ -8,7 +8,6 @@
  */
 
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
-import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { nowView } from "@makina/core/nowView.ts"
@@ -188,7 +187,7 @@ function queueTitle(inputs: NowViewInputs): string {
   return `${work.service}: ${work.selection}`.replace(TRAILING_COLON, "")
 }
 
-/** What the Queue tab says besides its items: why the tracker could not be read, or that nothing matches. */
+/** What the Queue tab says besides its items: a pending refresh, a failure or an empty list. */
 function queueNote(inputs: NowViewInputs): string | undefined {
   const { work } = inputs
   if (work === undefined) {
@@ -197,10 +196,10 @@ function queueNote(inputs: NowViewInputs): string | undefined {
   if (work.error !== undefined) {
     return `Cannot read ${work.service} in full: ${work.error}`
   }
-  if (work.items.length === 0) {
+  if (work.items.length === 0 && work.refresh === undefined) {
     return `No open ${work.service} items match the settings.`
   }
-  return undefined
+  return work.refresh
 }
 
 /** The Queue tab: its head and one item for each open item of the tracker, up to the bound. */
@@ -298,10 +297,10 @@ async function loadPaneNow(
   plans: readonly DashboardPlan[],
   now = Date.now(),
 ): Promise<PaneNowHead> {
-  const work = await loadDashboardWork(root, { freshMs: TRACKER_LOOK_FRESH_MS })
   const inputs = await loadNowViewInputs(root, {
     plans,
-    work,
+    workFreshMs: TRACKER_LOOK_FRESH_MS,
+    backgroundTracker: true,
     now,
     stageRecord: (slug) => boardStageRecord(slug, now),
   })

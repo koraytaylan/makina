@@ -1,20 +1,18 @@
 /**
  * The work the dashboard lists beside the plans when the settings name a tracker: the open items its
  * source selects, read from the tracker itself, with where makina has taken each one. A tracker is
- * asked at most once in {@link WORK_FRESH_MS} (a failed look is asked again sooner), so the dashboard's
+ * asked at most once in 30 seconds (failed looks back off), so the dashboard's
  * poll never becomes a request each time it runs, and one look serves every reader at once. Nothing
  * here throws: a tracker or record that cannot be read is said in `error`, and the plans stay.
  */
 
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { type TrackerLook, type TrackerOptions, trackerLook } from "./dashboardTracker.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { listIntakeRecords } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
-import { type ServiceInputs, workSourceOf } from "./services.ts"
-import { sha256Hex } from "./sha256.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { WorkItem } from "./workSource.ts"
@@ -44,6 +42,8 @@ interface DashboardWork {
   readonly items: readonly DashboardWorkItem[]
   /** How many items the list leaves out. */
   readonly more: number
+  /** Present while the interactive view shows local records and any previous tracker items. */
+  readonly refresh?: string
   /** Why the tracker or the records could not be read in full, which never quotes a token. */
   readonly error?: string
 }
@@ -53,14 +53,6 @@ const MAX_WORK_ITEMS = 50
 
 /** The longest title the dashboard shows. */
 const MAX_WORK_TITLE_CHARACTERS = 120
-
-/** How long a look at the tracker is reused. */
-const WORK_FRESH_MS = 30_000
-
-/** Initial backoff after a failed look at the tracker, doubling up to {@link MAX_WORK_FAILED_FRESH_MS}. */
-const WORK_FAILED_FRESH_MS = 60_000
-const MAX_WORK_FAILED_FRESH_MS = 600_000
-const BACKOFF_MULTIPLIER = 2
 
 /** The longest an item's blocked cause the dashboard shows. */
 const MAX_WORK_CAUSE_CHARACTERS = 200
@@ -73,100 +65,6 @@ const STATE_RANK: Readonly<Record<WorkState, number>> = {
   approved: 3,
   available: 4,
   done: 5,
-}
-
-/** What one look at the tracker found: its open items, or why it could not be read. */
-interface TrackerLook {
-  readonly items: readonly WorkItem[]
-  readonly error?: string
-}
-
-/** What the looks of this process hold: each finished look and when it settled, and each look still being made. */
-interface WorkLooks {
-  readonly finished: Map<
-    string,
-    { readonly at: number; readonly failures: number; readonly look: TrackerLook }
-  >
-  readonly running: Map<string, Promise<TrackerLook>>
-}
-
-/** The longest one look at a tracker may take, whoever asked for it. */
-const WORK_LOOK_TIMEOUT_MS = 30_000
-
-/** The looks made in this process, shared by every dashboard that asks. */
-function looks(): WorkLooks {
-  return reloadSafeRegistry("dashboard-work-looks", () => ({
-    finished: new Map(),
-    running: new Map(),
-  }))
-}
-
-/** What a look is keyed by: the repository and every setting that says which tracker is asked and how, none of which holds a token. */
-function lookKey(root: string, config: FactoryConfig): string {
-  const { source, github, gitlab, azure, jira, delivery } = config
-  return sha256Hex(JSON.stringify([root, source, github, gitlab, azure, jira, delivery?.remote]))
-}
-
-/** The tracker's open items, or the reason it could not be read. */
-async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
-  try {
-    const source = await workSourceOf(inputs)
-    return {
-      items:
-        (await source?.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), { includeParts: false })) ??
-        [],
-    }
-  } catch (error) {
-    return { items: [], error: refusalReason(errorMessage(error)) }
-  }
-}
-
-/**
- * The tracker's look: a recent one reused, and one being made shared, so one look serves every reader.
- * `freshMs` is how old a look this reader still takes; a failed one backs off exponentially without
- * polling faster than `freshMs`.
- */
-function trackerLook(
-  inputs: ServiceInputs,
-  nowOption: number | undefined,
-  freshMs: number,
-): Promise<TrackerLook> {
-  let clock = Date.now
-  if (nowOption !== undefined) {
-    clock = () => nowOption
-  }
-  const now = clock()
-  const { finished, running } = looks()
-  const key = lookKey(inputs.root, inputs.config)
-  const known = finished.get(key)
-  if (known !== undefined) {
-    let fresh = freshMs
-    if (known.look.error !== undefined) {
-      const backoff = Math.min(
-        WORK_FAILED_FRESH_MS * BACKOFF_MULTIPLIER ** Math.max(0, known.failures - 1),
-        MAX_WORK_FAILED_FRESH_MS,
-      )
-      fresh = Math.max(freshMs, backoff)
-    }
-    if (now - known.at < fresh) {
-      return Promise.resolve(known.look)
-    }
-  }
-  const pending = running.get(key)
-  if (pending !== undefined) {
-    return pending
-  }
-  const started = lookAtTracker(inputs).then((look) => {
-    let failures = 0
-    if (look.error !== undefined) {
-      failures = (finished.get(key)?.failures ?? 0) + 1
-    }
-    finished.set(key, { at: clock(), failures, look })
-    running.delete(key)
-    return look
-  })
-  running.set(key, started)
-  return started
 }
 
 /** The intake records of the source, or why they could not be read. */
@@ -243,13 +141,11 @@ const SERVICE_LABELS = {
 /**
  * The work the settings' source selects, listed with where makina has taken each item; undefined when
  * the source is the plan records themselves, which the plans list already is. `freshMs` is how old a
- * look at the tracker the caller still takes ({@link WORK_FRESH_MS} unless it says): a view that stays
+ * look at the tracker the caller still takes (30 seconds by default): a view that stays
  * on screen unattended says a longer time, so it does not ask the tracker twice a minute for hours.
  * Where makina has each item is read fresh on every call, whatever the look's age.
  */
-interface DashboardWorkOptions {
-  readonly now?: number
-  readonly freshMs?: number
+interface DashboardWorkOptions extends TrackerOptions {
   readonly config?: FactoryConfig
   readonly repository?: string
   readonly intakeRecords?: readonly IntakeRecord[]
@@ -291,7 +187,7 @@ async function loadDashboardWork(
     return undefined
   }
   const [look, taken] = await Promise.all([
-    trackerLook({ root, config }, options.now, options.freshMs ?? WORK_FRESH_MS),
+    trackerLook({ root, config }, options),
     takenItems(root, config, options.intakeRecords, options.repository),
   ])
   const merged = mergedItems(look, taken.records)
@@ -299,6 +195,7 @@ async function loadDashboardWork(
   return {
     service: SERVICE_LABELS[source.kind],
     selection: sourceSelection(config),
+    ...(look.refreshing && { refresh: `Refreshing ${SERVICE_LABELS[source.kind]}.` }),
     items: merged.slice(0, MAX_WORK_ITEMS),
     more: Math.max(0, merged.length - MAX_WORK_ITEMS),
     ...(errors.length > 0 && { error: errors.join("; ") }),
@@ -306,10 +203,4 @@ async function loadDashboardWork(
 }
 
 export type { DashboardWork, DashboardWorkItem, WorkState }
-export {
-  loadDashboardWork,
-  MAX_WORK_FAILED_FRESH_MS,
-  MAX_WORK_ITEMS,
-  WORK_FAILED_FRESH_MS,
-  WORK_FRESH_MS,
-}
+export { loadDashboardWork, MAX_WORK_ITEMS }

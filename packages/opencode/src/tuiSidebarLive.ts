@@ -7,6 +7,7 @@
 
 import { stat } from "node:fs/promises"
 import { isDeepStrictEqual } from "node:util"
+import { onTrackerRefresh } from "@makina/core/dashboardTracker.ts"
 import type { DashboardPlan, DashboardTask, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
@@ -18,7 +19,7 @@ import type { TaskLogLine } from "@makina/core/taskLog.ts"
 import { readTaskLog, taskLogPath } from "@makina/core/taskLogFile.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { batch, createSignal } from "solid-js"
+import { batch, createSignal, onCleanup } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { stageDetail } from "./runStageNotes.ts"
 import { sidebarTaskStatus } from "./taskStageDraw.ts"
@@ -269,7 +270,7 @@ async function liveSnapshot(
   logCache?: Map<string, CachedTaskLog>,
 ): Promise<LiveSnapshot> {
   const [inputs, logs] = await Promise.all([
-    loadNowViewInputs(root, { workFreshMs: TRACKER_LOOK_FRESH_MS }),
+    loadNowViewInputs(root, { workFreshMs: TRACKER_LOOK_FRESH_MS, backgroundTracker: true }),
     Promise.all(detailTabs.map((ref) => readDetailLog(root, ref, logCache))),
   ])
   const at = Date.now()
@@ -282,6 +283,20 @@ async function liveSnapshot(
       detailTabs.map((ref, index) => [taskDetailKey(ref), logs[index] ?? { lines: [] }]),
     ),
   }
+}
+
+function watchTracker(resolve: () => Promise<string>, reload: () => Promise<void>): void {
+  onCleanup(
+    onTrackerRefresh((changed) => {
+      ignoreRejection(
+        resolve().then(async (root) => {
+          if (root === changed) {
+            await reload()
+          }
+        }),
+      )
+    }),
+  )
 }
 
 function useLiveView(
@@ -320,6 +335,7 @@ function useLiveView(
       }
     },
   })
+  watchTracker(roots.resolve, reload)
   const pollDelay = (): number => {
     const current = snapshot()
     if (!loaded() || error() !== "" || (current !== undefined && hasLiveClockBlock(current.view))) {

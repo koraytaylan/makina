@@ -6,12 +6,12 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
-  loadDashboardWork,
   MAX_WORK_FAILED_FRESH_MS,
-  MAX_WORK_ITEMS,
+  onTrackerRefresh,
   WORK_FAILED_FRESH_MS,
   WORK_FRESH_MS,
-} from "../src/dashboardWork.ts"
+} from "../src/dashboardTracker.ts"
+import { loadDashboardWork, MAX_WORK_ITEMS } from "../src/dashboardWork.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { captureEnv, withEnv } from "./env.ts"
@@ -98,6 +98,42 @@ test("the tracker's items are listed with where makina has them, what wants a pe
     ])
     expect(work?.items[1]?.cause).toBe("a bad sub-issue")
     expect(work?.items[3]).toMatchObject({ title: "Taken ABC-9", plans: ["0001-nine"] })
+  })
+})
+
+test("interactive readers get local state and the previous list while a shared tracker look runs", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    jira.addIssue({ key: "ABC-1", summary: "First" })
+    const config = await loadFactoryConfig(root, { apply: false })
+    const options = { config, now: START, intakeRecords: [record("ABC-9", "ready")] }
+    const refreshes: string[] = []
+    const stop = onTrackerRefresh((changed) => {
+      refreshes.push(changed)
+    })
+    try {
+      await withEnv(VARIABLES, async () => {
+        const initial = await loadDashboardWork(root, { ...options, background: true })
+        expect(initial?.refresh).toBe("Refreshing Jira.")
+        expect(initial?.items.map((item) => item.key)).toEqual(["ABC-9"])
+        expect(refreshes).toEqual([])
+        expect(await loadDashboardWork(root, { ...options, background: true })).toEqual(initial)
+        const settled = await loadDashboardWork(root, options)
+        expect(settled?.refresh).toBeUndefined()
+        expect(settled?.items.map((item) => item.key)).toEqual(["ABC-9", "ABC-1"])
+      })
+    } finally {
+      stop()
+    }
+    expect(refreshes).toEqual([root])
+    const later = { config, now: START + WORK_FRESH_MS, intakeRecords: [record("ABC-1", "ready")] }
+    const pending = await loadDashboardWork(root, { ...later, background: true })
+    expect(pending?.refresh).toBe("Refreshing Jira.")
+    expect(pending?.items[0]).toMatchObject({ title: "First", state: "ready" })
+    const failed = await loadDashboardWork(root, later)
+    expect(failed?.error).toContain(JIRA_TOKEN_VARIABLE)
+    expect(failed?.items[0]).toMatchObject({ title: "Taken ABC-1", state: "ready" })
+    expect(refreshes).toEqual([root])
   })
 })
 

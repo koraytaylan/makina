@@ -94,7 +94,7 @@ function nowView(inputs: NowViewInputs, now: number): NowView {
     moreBlocks: kept.length - shown.length,
     quiet: quietSections(ctx, slugs, [...demoted]),
     ...(shown.length === 0 && { idle: idleOf(watch, inputs.auto) }),
-    hint: hintOf(state, blocks, watch),
+    hint: [inputs.work?.refresh, hintOf(state, blocks, watch)].filter(Boolean).join(" "),
     counts: {
       plans: inputs.plans.filter((plan) => plan.invalidRecord !== true).length,
       ...(items !== undefined && { items }),
