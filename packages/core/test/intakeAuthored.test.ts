@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
-import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
@@ -32,7 +32,7 @@ async function authoredItem(
     script: [{ kind: "ready", slug: "authored-plans" }],
   })
   await intakeStep(harness.inputs)
-  const saved = required(await readIntakeRecord(harness.root, "github", String(issue)), "record")
+  const saved = required(await harness.record(issue), "record")
   if (saved.state !== "ready" || saved.read !== true) {
     throw new Error(`a reading must leave a ready record that says so: ${JSON.stringify(saved)}`)
   }
@@ -61,7 +61,7 @@ test(
         records.find((record) => record.branch === branch)?.approvedOid
       expect(approved("plans/read-item")).toBeDefined()
       expect(approved(AUTHORED)).toBeUndefined()
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         branch: "plans/read-item",
       })
@@ -84,7 +84,7 @@ test(
       const step = await intakeStep(await automatic(github, harness))
       expect(step).toMatchObject({ kind: "planned", branch: AUTHORED })
       expect(harness.reader.requests).toHaveLength(1)
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         branch: AUTHORED,
       })
@@ -121,7 +121,7 @@ test(
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
       expect(harness.reader.requests).toHaveLength(1)
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         branch: "plans/math-tools",
       })

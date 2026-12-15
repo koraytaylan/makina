@@ -1,11 +1,13 @@
 /** The title a left-out sub-item keeps in its intake record's reasons: taken from the item as read, bounded, optional. */
+
 import { expect, test } from "bun:test"
 import { leftReasonsOf, MAX_LEFT_REASON_TITLE_CHARACTERS } from "../src/intakeLeftReasons.ts"
 import { intakeRecordIssue } from "../src/intakeRecordShape.ts"
 import { sha256Hex } from "../src/sha256.ts"
+import { JIRA } from "./intakeFixture.ts"
 
 const RECORD = {
-  source: "jira",
+  ...JIRA,
   key: "ABC-12",
   url: "https://example.invalid/browse/ABC-12",
   title: "Add math",

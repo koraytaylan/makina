@@ -4,7 +4,6 @@
  */
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
-import { readIntakeRecord } from "../src/intakeRecord.ts"
 import { MAX_ITEM_QUOTATION_BYTES } from "../src/intakeText.ts"
 import type { WorkItem, WorkItemPart } from "../src/workSource.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
@@ -61,7 +60,7 @@ test("a whole read the tracker refused gives its attempt back, blocks nothing an
     })
     const failure = await rejectionOf(intakeStep(harness.inputs), "a refused read")
     expect(failure).toEqual(new Error("GitHub refused GET the comments with 502"))
-    expect(await readIntakeRecord(harness.root, "github", "1")).toMatchObject({
+    expect(await harness.record("1")).toMatchObject({
       state: "planning",
       attempts: 0,
     })
@@ -99,7 +98,7 @@ test("an item that cannot be quoted whole once its comments are in is blocked, i
       ),
     })
     expect(harness.reader.requests).toEqual([])
-    expect(await readIntakeRecord(harness.root, "github", "1")).toMatchObject({
+    expect(await harness.record("1")).toMatchObject({
       state: "blocked",
       attempts: 0,
     })
@@ -123,7 +122,7 @@ test("a reading that stopped leaves nothing posted but the claim and no record o
     controller.abort(new Error("watch stopped"))
     expect(await rejectionOf(step, "a stopped reading")).toEqual(new Error("watch stopped"))
     expect(source.posted).toHaveLength(1)
-    expect(await readIntakeRecord(harness.root, "github", "1")).toMatchObject({
+    expect(await harness.record("1")).toMatchObject({
       state: "planning",
       attempts: 1,
       posted: ["c1"],
@@ -144,7 +143,7 @@ test("a comment the tracker gave no id for is posted and recorded as nothing", a
       script: [{ kind: "ready", slug: "math-tools" }],
     })
     await intakeStep(harness.inputs)
-    const record = await readIntakeRecord(harness.root, "github", "1")
+    const record = await harness.record("1")
     expect(record?.posted).toBeUndefined()
     // The comment that the item was taken and the one that it was read, each noted before it is posted.
     expect(record?.noted).toHaveLength(NOTED_COMMENTS)

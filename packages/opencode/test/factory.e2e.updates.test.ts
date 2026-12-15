@@ -2,12 +2,14 @@
  * A whole run of a plan that intake planned from a tracker item: the item is told of each task once
  * it has landed, in its implementer's own words where the report held an update, and of the request.
  */
+
 import { expect, test } from "bun:test"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
 import { SHA256_OID_LENGTH } from "@makina/core/test/checkpointFixtures.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
 import { withEnv } from "@makina/core/test/env.ts"
+import { trackerTarget } from "@makina/core/workSource.ts"
 import {
   DELIVERY_REPOSITORY,
   DELIVERY_TOKEN,
@@ -46,7 +48,7 @@ test(
       const url = `${h.github.url}/${DELIVERY_REPOSITORY}/issues/${issue}`
       h.config.source = { kind: "github", approve: "manual", labels: ["makina"] }
       await saveIntakeRecord(h.root, {
-        source: "github",
+        ...trackerTarget("github", h.github.url, DELIVERY_REPOSITORY),
         key: String(issue),
         url,
         title: "A math module",

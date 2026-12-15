@@ -258,7 +258,7 @@ async function takeItem(
     spent = previous.attempts
   }
   const claim: IntakeRecord = {
-    source: context.kind,
+    ...context.source.target,
     key: item.key,
     url: item.url,
     title: printableStart(item.title, MAX_INTAKE_TITLE_CHARACTERS),

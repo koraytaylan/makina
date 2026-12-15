@@ -6,6 +6,9 @@
  */
 import { errorMessage } from "../src/errorMessage.ts"
 import type { HttpLimits } from "../src/httpClient.ts"
+import { readIntakeRecord } from "../src/intakeRecord.ts"
+import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { itemDigest } from "../src/intakeText.ts"
 import type { IntakeInputs } from "../src/intakeTypes.ts"
 import type {
   ItemReading,
@@ -16,7 +19,7 @@ import type {
 } from "../src/itemReadingTypes.ts"
 import { createPlanningBranch } from "../src/planningBranch.ts"
 import { githubSource } from "../src/sourceGithub.ts"
-import type { WorkItem, WorkSource } from "../src/workSource.ts"
+import { trackerTarget, type WorkItem, type WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
 import type { FakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS } from "./httpServer.ts"
@@ -151,7 +154,7 @@ function intakeConfig(github: FakeGithub, approve: "manual" | "automatic") {
   return parsedLines(
     'base_branch = "main"',
     "[github]",
-    'token_env = "INTAKE_TOKEN"',
+    `token_env = "${TOKEN_VARIABLE}"`,
     `api_url = "${github.url}"`,
     `repository = "${REPOSITORY}"`,
     "[source]",
@@ -193,6 +196,7 @@ function scriptedSource(
   const reads: { item: WorkItem; own: readonly string[] }[] = []
   const marks: string[] = []
   const source: ScriptedSource = {
+    target: trackerTarget("github", "https://api.github.com", REPOSITORY),
     name: "GitHub",
     posted,
     reads,
@@ -224,6 +228,7 @@ function scriptedSource(
 interface IntakeHarness {
   readonly root: string
   readonly inputs: IntakeInputs
+  readonly record: (key: string | number) => Promise<IntakeRecord | undefined>
   readonly reader: FakeReader
   /** The reader's script; a test may add to it between steps. */
   readonly script: ScriptedReading[]
@@ -259,7 +264,8 @@ async function intakeHarness(
     },
     signal: options.signal ?? new AbortController().signal,
   }
-  return { root, inputs, reader, script, notices, logs }
+  const record = (key: string | number) => readIntakeRecord(root, inputs.source.target, String(key))
+  return { root, inputs, reader, script, notices, logs, record }
 }
 
 /** An open issue the source admits. */
@@ -267,6 +273,28 @@ function admittedIssue(github: FakeGithub, title: string, body = "Add it."): num
   return github.addIssue({ title, body, labels: [LABEL] })
 }
 
+export const JIRA = trackerTarget("jira", "https://example.atlassian.net", "cloud")
+
+export function githubTarget(github: FakeGithub) {
+  return trackerTarget("github", github.connection.apiUrl, github.connection.repository)
+}
+
+/** The record of an approved item `issue` whose batch published the given plan. */
+export function approvedRecord(github: FakeGithub, issue: number, plan: string): IntakeRecord {
+  return {
+    ...githubTarget(github),
+    key: String(issue),
+    url: `${github.url}/${REPOSITORY}/issues/${issue}`,
+    title: "Add math",
+    digest: itemDigest({ title: "Add math", body: "Add it." }),
+    state: "approved",
+    attempts: 1,
+    branch: "plans/add",
+    plans: [plan],
+  }
+}
+
+export const TOKEN_VARIABLE = "INTAKE_TOKEN"
 export type { FakeReader, IntakeHarness, PostedComment, ScriptedReading, ScriptedSource }
 export {
   admittedIssue,

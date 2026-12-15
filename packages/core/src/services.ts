@@ -25,7 +25,13 @@ import { githubSource } from "./sourceGithub.ts"
 import { gitlabSource } from "./sourceGitlab.ts"
 import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
 import type { FactoryConfig, ForgeKind, JiraSettings, SourceSettings } from "./types.ts"
-import type { WorkSource } from "./workSource.ts"
+import { type TrackerTarget, trackerTarget, type WorkSource } from "./workSource.ts"
+
+/** Resolve the destination once. Local views never need to obtain its credentials. */
+interface ResolvedTracker {
+  readonly target: TrackerTarget
+  readonly connect: () => Promise<WorkSource>
+}
 
 /** The remote a GitHub, GitLab or Azure DevOps source reads its repository from when delivery names none. */
 const DEFAULT_REMOTE = "origin"
@@ -221,10 +227,10 @@ function missingSourceTable(kind: string): Error {
 }
 
 /** The GitHub, GitLab or Azure DevOps source of `source`, its repository read from the settings or the remote. */
-async function issueWorkSource(
+async function resolveIssueTracker(
   inputs: ServiceInputs,
   source: Extract<SourceSettings, { kind: ForgeKind }>,
-): Promise<WorkSource> {
+): Promise<ResolvedTracker> {
   const { config, limits } = inputs
   if (source.kind === "azure") {
     return await azureWorkSource(inputs, source, config.delivery?.remote ?? DEFAULT_REMOTE)
@@ -236,8 +242,13 @@ async function issueWorkSource(
     }
     const { apiUrl, apiVersion, repository: named } = settings
     const repository = await sourceRepository(inputs, source.kind, { apiUrl, named })
-    const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
-    return githubSource({ apiUrl, apiVersion, repository, token }, source, limits)
+    return {
+      target: trackerTarget("github", apiUrl, repository),
+      connect: async () => {
+        const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
+        return githubSource({ apiUrl, apiVersion, repository, token }, source, limits)
+      },
+    }
   }
   const settings = config.gitlab
   if (settings === undefined) {
@@ -245,28 +256,41 @@ async function issueWorkSource(
   }
   const { apiUrl, project: named } = settings
   const project = await sourceRepository(inputs, source.kind, { apiUrl, named })
-  const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
-  return gitlabSource({ apiUrl, project, token }, source, limits)
+  return {
+    target: trackerTarget("gitlab", apiUrl, project),
+    connect: async () => {
+      const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
+      return gitlabSource({ apiUrl, project, token }, source, limits)
+    },
+  }
 }
 
-/**
- * The tracker the source settings name, with its token read from the environment now, or undefined
- * when the source is the plan records themselves.
- * @throws {Error} A refusal when the repository cannot be told or a named variable is unset.
- */
+/** The resolved tracker and its adapter factory, without a tracker call or token lookup. */
+async function resolveTracker(
+  inputs: ServiceInputs,
+  source: SourceSettings,
+): Promise<ResolvedTracker> {
+  if (source.kind === "jira") {
+    const { jira } = inputs.config
+    if (jira === undefined) {
+      throw missingSourceTable(source.kind)
+    }
+    return {
+      target: trackerTarget("jira", jira.site, jira.deployment),
+      connect: () => jiraWorkSource(inputs, jira, source),
+    }
+  }
+  return await resolveIssueTracker(inputs, source)
+}
+
+/** Connect to the configured tracker, reading its credentials now. */
 async function workSourceOf(inputs: ServiceInputs): Promise<WorkSource | undefined> {
   const { source } = inputs.config
   if (source === undefined) {
     return undefined
   }
-  if (source.kind === "jira") {
-    if (inputs.config.jira === undefined) {
-      throw missingSourceTable(source.kind)
-    }
-    return await jiraWorkSource(inputs, inputs.config.jira, source)
-  }
-  return await issueWorkSource(inputs, source)
+  return (await resolveTracker(inputs, source)).connect()
 }
 
-export type { DeliveryService, ServiceInputs }
-export { DEFAULT_REMOTE, deliveryService, workSourceOf }
+export type { DeliveryService, ResolvedTracker, ServiceInputs }
+export { DEFAULT_REMOTE, deliveryService, resolveTracker, workSourceOf }

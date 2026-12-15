@@ -107,7 +107,7 @@ test("an item that an earlier run closed is refused as complete", () =>
     const harness = await intakeHarness(github)
     await writeSettings(harness.root, github)
     await saveIntakeRecord(harness.root, {
-      source: "github",
+      ...harness.inputs.source.target,
       key: String(issue),
       url: `${github.url}/acme/widgets/issues/${issue}`,
       title: "Done already",

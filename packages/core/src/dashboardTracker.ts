@@ -2,7 +2,7 @@
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { journalFailure } from "./journal.ts"
-import { type ServiceInputs, workSourceOf } from "./services.ts"
+import type { ResolvedTracker, ServiceInputs } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { WorkItem } from "./workSource.ts"
@@ -73,19 +73,19 @@ function notifyRefresh(root: string): void {
 }
 
 /** What a look is keyed by: the repository and every setting that says which tracker is asked and how, none of which holds a token. */
-function lookKey(root: string, config: FactoryConfig): string {
+function lookKey(root: string, config: FactoryConfig, tracker: string): string {
   const { source, github, gitlab, azure, jira, delivery } = config
-  return sha256Hex(JSON.stringify([root, source, github, gitlab, azure, jira, delivery?.remote]))
+  return sha256Hex(
+    JSON.stringify([root, tracker, source, github, gitlab, azure, jira, delivery?.remote]),
+  )
 }
 
 /** The tracker's open items, or the reason it could not be read. */
-async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
+async function lookAtTracker(tracker: ResolvedTracker): Promise<TrackerLook> {
   try {
-    const source = await workSourceOf(inputs)
+    const source = await tracker.connect()
     return {
-      items:
-        (await source?.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), { includeParts: false })) ??
-        [],
+      items: await source.items(AbortSignal.timeout(WORK_LOOK_TIMEOUT_MS), { includeParts: false }),
     }
   } catch (error) {
     return { items: [], error: refusalReason(errorMessage(error)) }
@@ -99,6 +99,7 @@ async function lookAtTracker(inputs: ServiceInputs): Promise<TrackerLook> {
  */
 function trackerLook(
   inputs: ServiceInputs,
+  tracker: ResolvedTracker,
   { now: nowOption, freshMs = WORK_FRESH_MS, background }: TrackerOptions,
 ): Promise<TrackerLook> {
   let clock = Date.now
@@ -107,7 +108,7 @@ function trackerLook(
   }
   const now = clock()
   const { finished, running } = looks()
-  const key = lookKey(inputs.root, inputs.config)
+  const key = lookKey(inputs.root, inputs.config, tracker.target.tracker)
   const known = finished.get(key)
   if (known !== undefined) {
     let fresh = freshMs
@@ -124,7 +125,7 @@ function trackerLook(
   }
   let pending = running.get(key)
   if (pending === undefined) {
-    pending = lookAtTracker(inputs).then((look) => {
+    pending = lookAtTracker(tracker).then((look) => {
       let failures = 0
       if (look.error !== undefined) {
         failures = (known?.failures ?? 0) + 1

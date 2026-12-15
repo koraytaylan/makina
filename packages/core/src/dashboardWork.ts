@@ -13,9 +13,10 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
+import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
-import type { WorkItem } from "./workSource.ts"
+import type { TrackerTarget, WorkItem } from "./workSource.ts"
 
 /** Where an item of the tracker stands: not taken yet, or as far as makina has brought it. */
 type WorkState = "available" | IntakeState
@@ -70,19 +71,19 @@ const STATE_RANK: Readonly<Record<WorkState, number>> = {
 /** The intake records of the source, or why they could not be read. */
 async function takenItems(
   root: string,
-  config: FactoryConfig,
+  target: TrackerTarget,
   intakeRecords?: readonly IntakeRecord[],
   repository?: string,
 ): Promise<{ records: readonly IntakeRecord[]; error?: string }> {
   if (intakeRecords !== undefined) {
-    return { records: intakeRecords }
-  }
-  const kind = config.source?.kind
-  if (kind === undefined) {
-    return { records: [] }
+    return {
+      records: intakeRecords.filter(
+        (record) => record.tracker === target.tracker && record.source === target.source,
+      ),
+    }
   }
   try {
-    return { records: await listDashboardIntake(root, kind, repository) }
+    return { records: await listDashboardIntake(root, target, repository) }
   } catch (error) {
     return { records: [], error: refusalReason(errorMessage(error)) }
   }
@@ -148,6 +149,7 @@ const SERVICE_LABELS = {
 interface DashboardWorkOptions extends TrackerOptions {
   readonly config?: FactoryConfig
   readonly repository?: string
+  readonly tracker?: Promise<ResolvedTracker>
   readonly intakeRecords?: readonly IntakeRecord[]
 }
 
@@ -186,16 +188,24 @@ async function loadDashboardWork(
   if (source === undefined) {
     return undefined
   }
+  const service = SERVICE_LABELS[source.kind]
+  const selection = sourceSelection(config)
+  let tracker: ResolvedTracker
+  try {
+    tracker = await (options.tracker ?? resolveTracker({ root, config }, source))
+  } catch (error) {
+    return { service, selection, items: [], more: 0, error: refusalReason(errorMessage(error)) }
+  }
   const [look, taken] = await Promise.all([
-    trackerLook({ root, config }, options),
-    takenItems(root, config, options.intakeRecords, options.repository),
+    trackerLook({ root, config }, tracker, options),
+    takenItems(root, tracker.target, options.intakeRecords, options.repository),
   ])
   const merged = mergedItems(look, taken.records)
   const errors = [look.error, taken.error].filter((error) => error !== undefined)
   return {
-    service: SERVICE_LABELS[source.kind],
-    selection: sourceSelection(config),
-    ...(look.refreshing && { refresh: `Refreshing ${SERVICE_LABELS[source.kind]}.` }),
+    service,
+    selection,
+    ...(look.refreshing && { refresh: `Refreshing ${service}.` }),
     items: merged.slice(0, MAX_WORK_ITEMS),
     more: Math.max(0, merged.length - MAX_WORK_ITEMS),
     ...(errors.length > 0 && { error: errors.join("; ") }),

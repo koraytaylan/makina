@@ -5,7 +5,6 @@ import { pathPresent } from "../src/fsPath.ts"
 import { shortOid } from "../src/git.ts"
 import { branchHead, revParse } from "../src/gitRepository.ts"
 import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
-import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { withEnv } from "./env.ts"
@@ -29,6 +28,7 @@ import {
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { withFakeGitlab } from "./fakeGitlab.ts"
 import { remoteRef } from "./gitRemoteFixtures.ts"
+import { githubTarget, JIRA } from "./intakeFixture.ts"
 import { required } from "./required.ts"
 
 const WITH_TOKEN = { [TOKEN_VARIABLE]: TOKEN }
@@ -191,9 +191,11 @@ function trackerDelivery(github: FakeGithub, ...source: string[]) {
 }
 
 /** Save the intake record of an item whose approved batch published the fixture's plan. */
-async function takeItem(root: string, item: Pick<IntakeRecord, "source" | "key" | "url">) {
+async function takeItem(root: string, target: typeof JIRA, key: string, url: string) {
   await saveIntakeRecord(root, {
-    ...item,
+    ...target,
+    key,
+    url,
     title: "A TITLE ANYONE MAY HAVE WRITTEN",
     digest: "a".repeat(SHA256_OID_LENGTH),
     state: "approved",
@@ -207,14 +209,13 @@ test(
   "a plan taken from a Jira issue names the issue: its key ends the title and its link is in the body",
   withDelivery(async (fixture, github) => {
     const url = "https://example.atlassian.net/browse/ABC-12"
-    await takeItem(fixture.root, { source: "jira", key: "ABC-12", url })
+    await takeItem(fixture.root, JIRA, "ABC-12", url)
     await fixture.deliver(trackerDelivery(github, 'kind = "jira"', 'jql = "project = ABC"'))
     const pull = github.pullRequest(1)
     expect(pull.title).toBe(`chore: land plan ${DELIVERY_SLUG} (ABC-12)`)
     expect(pull.body).toStartWith(
       `Plan ${DELIVERY_SLUG}: ${PLAN_TITLE}\n\nTracker item: ABC-12 ${url}\n\nTasks landed:\n`,
     )
-    // The item is named by key and link alone: its title is text anyone may have written.
     expect(`${pull.title}${pull.body}`).not.toContain("ANYONE MAY HAVE WRITTEN")
   }),
 )
@@ -223,9 +224,9 @@ test(
   "a plan taken from a GitHub issue links it in the body, without a closing keyword, and keeps its title",
   withDelivery(async (fixture, github) => {
     const url = `https://github.example/${REPOSITORY}/issues/7`
-    await takeItem(fixture.root, { source: "github", key: "7", url })
+    await takeItem(fixture.root, githubTarget(github), "7", url)
     // A record whose key is not a Jira key never reaches a title, whatever its source says.
-    await takeItem(fixture.root, { source: "github", key: "8", url: `${url}8` })
+    await takeItem(fixture.root, githubTarget(github), "8", `${url}8`)
     await fixture.deliver(trackerDelivery(github, 'kind = "github"', 'labels = ["makina"]'))
     const pull = github.pullRequest(1)
     expect(pull.title).toBe(`chore: land plan ${DELIVERY_SLUG}`)
@@ -239,7 +240,7 @@ test(
   withDelivery(async (fixture, github) => {
     const issue = github.addIssue({ title: "Add a flag", labels: ["makina"] })
     const url = `${github.url}/${REPOSITORY}/issues/${issue}`
-    await takeItem(fixture.root, { source: "github", key: String(issue), url })
+    await takeItem(fixture.root, githubTarget(github), String(issue), url)
     const config = trackerDelivery(github, 'kind = "github"', 'labels = ["makina"]')
     const report = await fixture.deliver(config)
     const request = `${github.url}/${REPOSITORY}/pull/${issue + 1}`
@@ -265,7 +266,7 @@ test(
       ...required(fixture.checkpoint.delivery, "the record"),
       closed: true,
     }
-    const directory = await intakeDirectory(fixture.root, "jira")
+    const directory = await intakeDirectory(fixture.root, JIRA)
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, intakeFileName("ABC-12")), "{ not a record")
     const report = await fixture.deliver(config)

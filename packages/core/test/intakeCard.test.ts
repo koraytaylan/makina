@@ -5,7 +5,6 @@
  */
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
-import { readIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeInputs } from "../src/intakeTypes.ts"
 import type { ItemReadingOutcome, ItemReadingRequest } from "../src/itemReadingTypes.ts"
 import {
@@ -115,7 +114,7 @@ test(
       expect(await cardsOf(harness)).toEqual([])
       expect(signals.length).toBeGreaterThan(1)
       // What the reading decided is still all in the record: the reasons are kept beside `left`.
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         left: [String(second)],
         leftReasons: [{ key: String(second), reason: REASON }],
       })
@@ -158,7 +157,7 @@ test(
       await Bun.write(directory, "a file where the card directory should be")
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
       expect(harness.logs.some((line) => line.includes("work card"))).toBe(true)
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
       })
     })

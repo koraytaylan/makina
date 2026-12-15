@@ -7,7 +7,7 @@ import { expect, test } from "bun:test"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { intakeStep } from "../src/intake.ts"
 import { itemFields } from "../src/intakeContext.ts"
-import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import type { WorkItem, WorkItemPart } from "../src/workSource.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
@@ -68,7 +68,7 @@ test(
       expect(source.posted[1]?.text).toContain("- Files it changes: `src/two.ts`.")
       expect(source.posted[2]?.text).toContain("- It waits for these sub-items to land first: #2.")
       expect(source.posted[3]?.text).toContain("it has 2 open sub-items")
-      const record = await readIntakeRecord(harness.root, "github", "1")
+      const record = await harness.record("1")
       expect(record?.posted).toEqual(source.posted.map((posted) => posted.id))
       expect(record?.noted).toEqual(
         source.posted
@@ -96,7 +96,7 @@ test(
       expect((await intakeStep(harness.inputs)).kind).toBe("awaiting-approval")
       const first = source.posted.length
       // The step was interrupted before the reading was settled: the same item is read again.
-      const interrupted = await readIntakeRecord(harness.root, "github", "1")
+      const interrupted = await harness.record("1")
       if (interrupted === undefined) {
         throw new Error("the item was not recorded")
       }
@@ -169,11 +169,7 @@ test("the whole read of an item is what the reader is given, and the comments al
     // the taken one is not posted a second time.
     await intakeStep({ ...harness.inputs, only: "1" })
     expect(source.reads.map((read) => read.own)).toEqual([["c1"], ["c1", "c2"]])
-    expect((await readIntakeRecord(harness.root, "github", "1"))?.posted).toEqual([
-      "c1",
-      "c2",
-      "c3",
-    ])
+    expect((await harness.record("1"))?.posted).toEqual(["c1", "c2", "c3"])
   })
 })
 
@@ -200,7 +196,7 @@ test("the sub-items an item is closed with are those the whole read found open",
       script: [{ kind: "ready", slug: "math-tools" }],
     })
     await intakeStep(harness.inputs)
-    expect((await readIntakeRecord(harness.root, "github", "1"))?.parts).toEqual(["2", "3"])
+    expect((await harness.record("1"))?.parts).toEqual(["2", "3"])
   })
 })
 
@@ -228,7 +224,7 @@ test(
       }
       const harness = await intakeHarness(github, { source, script: [] })
       await expect(intakeStep(harness.inputs)).rejects.toThrow("bad json")
-      expect((await readIntakeRecord(harness.root, "github", "1"))?.attempts).toBe(1)
+      expect((await harness.record("1"))?.attempts).toBe(1)
       hydrated.length = 0
       itemCalls.length = 0
       await expect(intakeStep(harness.inputs)).rejects.toThrow("bad json")

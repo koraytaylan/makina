@@ -73,7 +73,7 @@ async function startedItem(github: FakeGithub, root: string, inputs: IntakeInput
   const tasks = `docs/plans/${plan}/tasks`
   return {
     plan,
-    record: await readIntakeRecord(root, "github", String(who.issue)),
+    record: await readIntakeRecord(root, inputs.source.target, String(who.issue)),
     taskFiles: (await gitOk(root, ["ls-tree", "--name-only", "HEAD", `${tasks}/`])).trim(),
     document: await gitOk(root, ["show", `HEAD:docs/plans/${plan}/PLAN.md`]),
     onLeftOut: bodies(github, who.second),

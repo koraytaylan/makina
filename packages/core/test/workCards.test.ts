@@ -3,6 +3,7 @@
  * a dead writer's card marked stale and never hidden, and the change signal for a view that redraws
  * on events.
  */
+
 import { expect, test } from "bun:test"
 import { chmod, mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -23,6 +24,7 @@ import {
   saveWorkCard,
   workCardDirectory,
 } from "../src/workCards.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { NO_ACCESS_MODE, RUNS_AS_ROOT } from "./execution.ts"
 import { fixture, registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 import {
@@ -80,7 +82,12 @@ test("a repository with no card reads none, and a card is kept apart from the in
   const root = await fixture()
   expect(await readWorkCards(root)).toEqual({ cards: [], issues: [] })
   await saveWorkCard(root, sampleCard())
-  expect(await listIntakeRecords(root, "github")).toEqual([])
+  expect(
+    await listIntakeRecords(
+      root,
+      trackerTarget("github", "https://api.github.com", "acme/widgets"),
+    ),
+  ).toEqual([])
 })
 
 test("a card that is not sound, or holds more than a card may, is refused and nothing is written", async () => {

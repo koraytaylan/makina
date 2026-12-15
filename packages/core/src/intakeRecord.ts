@@ -16,15 +16,11 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
-import {
-  type IntakeRecord,
-  type IntakeSourceKind,
-  intakeRecordIssue,
-  withPostedId,
-} from "./intakeRecordShape.ts"
+import { type IntakeRecord, intakeRecordIssue, withPostedId } from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
+import type { TrackerTarget } from "./workSource.ts"
 
 /** The state directory under the state home that holds every repository's intake records. */
 const INTAKE_DIRECTORY = "intake"
@@ -78,11 +74,22 @@ function intakeFileName(key: string): string {
 /** The directory of the intake records of one source of the repository `root` belongs to. */
 async function intakeDirectory(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   repository?: string,
 ): Promise<string> {
   const resolved = repository ?? (await repositoryIdentity(root))
-  return join(makinaStateHome(), INTAKE_DIRECTORY, repoKey(resolved), source)
+  const parent = join(makinaStateHome(), INTAKE_DIRECTORY, repoKey(resolved), target.source)
+  const legacy = (await unlessMissing(readdir(parent), [])).find((entry) =>
+    entry.endsWith(INTAKE_RECORD_EXTENSION),
+  )
+  if (legacy !== undefined) {
+    throw new Error(
+      asRefusal(
+        `intake record ${join(parent, legacy)} has no verified tracker. Check its original tracker and plan before moving it. Only for a confirmed match, set its "tracker" field to "${target.tracker}" and move it into the subdirectory of that name.`,
+      ),
+    )
+  }
+  return join(parent, target.tracker)
 }
 
 /** Save `record` atomically and privately, replacing the item's previous record. */
@@ -91,7 +98,7 @@ async function saveIntakeRecord(root: string, record: IntakeRecord): Promise<voi
   if (issue !== undefined) {
     throw new Error(`refused to save the intake record of item ${record.key}: ${issue}`)
   }
-  const directory = await intakeDirectory(root, record.source)
+  const directory = await intakeDirectory(root, record)
   const path = join(directory, intakeFileName(record.key))
   await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, JSON.stringify(record), { mode: PRIVATE_FILE_MODE })
@@ -104,7 +111,7 @@ async function saveIntakeRecord(root: string, record: IntakeRecord): Promise<voi
 async function readRecordFile(
   directory: string,
   file: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
 ): Promise<IntakeRecord | undefined> {
   const path = join(directory, file)
   try {
@@ -121,8 +128,11 @@ async function readRecordFile(
       throw new Error(issue)
     }
     const record = parsed.value as IntakeRecord
-    if (record.source !== source || intakeFileName(record.key) !== file) {
+    if (record.source !== target.source || intakeFileName(record.key) !== file) {
       throw new Error(`it names item ${record.key} of ${record.source}, which is not kept here`)
+    }
+    if (record.tracker !== target.tracker) {
+      throw new Error(`item ${record.key} belongs to a different tracker`)
     }
     return record
   } catch (error) {
@@ -133,10 +143,10 @@ async function readRecordFile(
 /** The item's record, or undefined only when it has none. */
 async function readIntakeRecord(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   key: string,
 ): Promise<IntakeRecord | undefined> {
-  return await readRecordFile(await intakeDirectory(root, source), intakeFileName(key), source)
+  return await readRecordFile(await intakeDirectory(root, target), intakeFileName(key), target)
 }
 
 const INTAKE_READ_WIDTH = 32
@@ -148,17 +158,17 @@ type DashboardRecord = IntakeRecord & { readonly savedAt: number }
 
 async function listRecords<T>(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   repository: string | undefined,
-  read: (directory: string, file: string, source: IntakeSourceKind) => Promise<T | undefined>,
+  read: (directory: string, file: string, target: TrackerTarget) => Promise<T | undefined>,
 ): Promise<T[]> {
-  const directory = await intakeDirectory(root, source, repository)
+  const directory = await intakeDirectory(root, target, repository)
   const entries = await unlessMissing(readdir(directory), [])
   const files = entries
     .filter((entry) => entry.endsWith(INTAKE_RECORD_EXTENSION))
     .toSorted(compareCodeUnits)
   const records = await mapBounded(files, INTAKE_READ_WIDTH, (file) =>
-    read(directory, file, source),
+    read(directory, file, target),
   )
   return records.filter((record): record is T => record !== undefined)
 }
@@ -169,16 +179,16 @@ async function listRecords<T>(
  */
 function listIntakeRecords(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   repository?: string,
 ): Promise<IntakeRecord[]> {
-  return listRecords(root, source, repository, readRecordFile)
+  return listRecords(root, target, repository, readRecordFile)
 }
 
 /** Only the display path may reuse validated records. Keep large histories of comments out of the cache. */
 function listDashboardIntake(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   repository?: string,
 ): Promise<DashboardRecord[]> {
   const cache = boundedTtlCache<{ signature: string; record: DashboardRecord }>(
@@ -186,7 +196,7 @@ function listDashboardIntake(
     MAX_DASHBOARD_RECORDS,
     0,
   )
-  return listRecords(root, source, repository, async (directory, file) => {
+  return listRecords(root, target, repository, async (directory, file) => {
     const path = join(directory, file)
     const info = await unlessMissing(lstat(path, { bigint: true }))
     if (info === undefined) {
@@ -197,7 +207,7 @@ function listDashboardIntake(
     if (info.isFile() && cached?.signature === signature) {
       return cached.record
     }
-    const value = await readRecordFile(directory, file, source)
+    const value = await readRecordFile(directory, file, target)
     if (value === undefined) {
       return
     }
@@ -223,13 +233,13 @@ function recordWrites(): KeyedSerializer {
  */
 async function rememberPostedComment(
   root: string,
-  source: IntakeSourceKind,
+  target: TrackerTarget,
   key: string,
   id: string,
 ): Promise<void> {
-  const path = join(await intakeDirectory(root, source), intakeFileName(key))
+  const path = join(await intakeDirectory(root, target), intakeFileName(key))
   await recordWrites().run(path, async () => {
-    const record = await readIntakeRecord(root, source, key)
+    const record = await readIntakeRecord(root, target, key)
     if (record !== undefined) {
       await saveIntakeRecord(root, withPostedId(record, id))
     }

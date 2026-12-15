@@ -1,4 +1,5 @@
 /** A task's update: kept from a report that claims completion, and told at most once when the task lands. */
+
 import { expect, test } from "bun:test"
 import { loadCheckpoint, taskState } from "../src/checkpoint.ts"
 import type { FactoryDeps, TaskRunContext } from "../src/factoryTypes.ts"
@@ -7,6 +8,7 @@ import { MAX_UPDATE_CHARACTERS } from "../src/planFollowers.ts"
 import { developerFailurePacket } from "../src/prompts.ts"
 import { keepTaskUpdate, tellTaskLanded } from "../src/taskUpdate.ts"
 import type { FactoryConfig, Task, TaskStatus } from "../src/types.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { baseCheckpoint, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
@@ -83,7 +85,7 @@ async function landedTask(
 
 async function takeItem(root: string, jira: FakeJira, slug: string): Promise<void> {
   await saveIntakeRecord(root, {
-    source: "jira",
+    ...trackerTarget("jira", jira.url, "datacenter"),
     key: KEY,
     url: `${jira.url}/browse/${KEY}`,
     title: "Add a flag",

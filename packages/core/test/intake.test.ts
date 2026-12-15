@@ -43,7 +43,7 @@ test(
         source: "GitHub",
         item: { key: String(issue), title: "Add math", body: "Add it." },
       })
-      expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         attempts: 1,
         branch: "plans/math-tools",
@@ -82,7 +82,7 @@ test("the claim is saved before the tracker is first told", async () => {
     const source: WorkSource = {
       ...real,
       comment: async (item, text, signal) => {
-        seen.push((await readIntakeRecord(root, "github", item.key))?.state)
+        seen.push((await readIntakeRecord(root, real.target, item.key))?.state)
         return await real.comment(item, text, signal)
       },
     }
@@ -114,7 +114,7 @@ test(
         plans: ["0001-math-tools"],
       })
       expect(waiting).not.toHaveProperty("cause")
-      expect(await readIntakeRecord(harness.root, "github", String(second))).toBeUndefined()
+      expect(await harness.record(second)).toBeUndefined()
       expect(github.comments(second)).toEqual([])
       expect(harness.reader.requests).toHaveLength(1)
     })
@@ -127,7 +127,7 @@ test("an empty queue is idle and writes nothing", async () => {
     github.addIssue({ title: "Unlabelled", labels: ["other"] })
     const harness = await intakeHarness(github)
     expect(await intakeStep(harness.inputs)).toEqual({ kind: "idle" })
-    const directory = await intakeDirectory(harness.root, "github")
+    const directory = await intakeDirectory(harness.root, harness.inputs.source.target)
     expect(await pathPresent(directory)).toBe(false)
   })
 })
@@ -164,11 +164,11 @@ test("a Jira ticket is taken, commented and moved by its started transition", as
       expect(step).toMatchObject({ kind: "blocked", item: { key: "ABC-7" } })
       expect(jira.issue("ABC-7").status).toBe("In Progress")
       expect(jira.issue("ABC-7").comments).toHaveLength(2)
-      expect(await readIntakeRecord(harness.root, "jira", "ABC-7")).toMatchObject({
+      expect(await harness.record("ABC-7")).toMatchObject({
         state: "blocked",
       })
       const text = await readFile(
-        join(await intakeDirectory(harness.root, "jira"), "_41_42_43-7.json"),
+        join(await intakeDirectory(harness.root, harness.inputs.source.target), "_41_42_43-7.json"),
         "utf8",
       )
       expect(text).not.toContain(TOKEN)

@@ -27,7 +27,12 @@ import {
   readGithubWorkItem,
 } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
-import type { WorkItem, WorkItemsOptions, WorkSource } from "./workSource.ts"
+import {
+  trackerTarget,
+  type WorkItem,
+  type WorkItemsOptions,
+  type WorkSource,
+} from "./workSource.ts"
 
 /** What a work item key names on GitHub. */
 const ISSUE_NOUN = "issue"
@@ -196,6 +201,7 @@ function githubSource(
   const milestones = milestoneCacheFor(connection)
   const dependenciesState: DependenciesState = { unavailable: false }
   return {
+    target: trackerTarget("github", connection.apiUrl, connection.repository),
     name: "GitHub",
     items: (signal, options) =>
       selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),

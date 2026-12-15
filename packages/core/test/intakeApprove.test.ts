@@ -6,7 +6,6 @@ import { excerpt } from "../src/excerpt.ts"
 import { gitOk } from "../src/git.ts"
 import { intakeStep } from "../src/intake.ts"
 import { type IntakeContext, noticeOnce } from "../src/intakeContext.ts"
-import { readIntakeRecord } from "../src/intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "../src/intakeRecordShape.ts"
 import { awaitingNotice, itemDigest, postableText } from "../src/intakeText.ts"
 import { approvePlanningBranch } from "../src/planningApproval.ts"
@@ -80,7 +79,7 @@ test(
         kind: "planned",
         plans: ["0001-math-tools"],
       })
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
       })
     })
@@ -111,7 +110,7 @@ test(
           "Starting it was refused: approval requires the configured base branch",
         ),
       ])
-      expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "ready",
         branch: "plans/math-tools",
       })
@@ -151,9 +150,9 @@ test("a refusal too long for a record to keep is bounded, saved and noticed once
   await withFakeGithub(GITHUB, async (github) => {
     const issue = admittedIssue(github, "Add math")
     const harness = await intakeHarness(github)
-    const context: IntakeContext = { ...harness.inputs, kind: "github", automatic: true }
+    const context: IntakeContext = { ...harness.inputs, automatic: true }
     const ready: IntakeRecord = {
-      source: "github",
+      ...harness.inputs.source.target,
       key: String(issue),
       url: `${github.url}/acme/widgets/issues/${issue}`,
       title: "Add math",
@@ -174,7 +173,7 @@ test("a refusal too long for a record to keep is bounded, saved and noticed once
     expect(noticed.noticed).toEndWith(
       "it can also be approved with /makina-approve plans/math-tools.",
     )
-    expect(await readIntakeRecord(harness.root, "github", String(issue))).toEqual(noticed)
+    expect(await harness.record(issue)).toEqual(noticed)
     expect(await noticeOnce(context, noticed, notice)).toBe(noticed)
     expect(harness.notices).toEqual([excerpt(notice, MAX_INTAKE_CAUSE_CHARACTERS)])
   })
@@ -201,7 +200,7 @@ test(
           "the branch plans/math-tools it was read into no longer exists and was never approved",
       })
       expect(github.comments(issue).at(-1)?.body).toContain("no longer exists")
-      expect(await readIntakeRecord(root, "github", String(issue))).not.toHaveProperty("branch")
+      expect(await harness.record(issue)).not.toHaveProperty("branch")
     })
   },
   TEST_TIMEOUT_MS,

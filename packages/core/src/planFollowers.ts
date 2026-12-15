@@ -9,7 +9,8 @@ import { printableStart } from "./excerpt.ts"
 import { rememberPostedComment } from "./intakeRecord.ts"
 import { type PlanItem, planItem } from "./intakeStatus.ts"
 import { postedRoleText } from "./intakeText.ts"
-import { type ServiceInputs, workSourceOf } from "./services.ts"
+import { resolveTracker, type ServiceInputs } from "./services.ts"
+import type { TrackerTarget } from "./workSource.ts"
 
 /** The longest update of a role the host keeps and tells. */
 const MAX_UPDATE_CHARACTERS = 600
@@ -37,12 +38,13 @@ interface FollowerInputs extends ServiceInputs {
  */
 async function keepPostedId(
   inputs: FollowerInputs,
-  item: Pick<PlanItem, "source" | "key">,
+  target: TrackerTarget,
+  item: PlanItem,
   id: string,
 ): Promise<void> {
   const { root, slug, log } = inputs
   try {
-    await rememberPostedComment(root, item.source, item.key, id)
+    await rememberPostedComment(root, target, item.key, id)
   } catch (error) {
     log(
       `plan ${slug}: the comment it posted on item ${item.key} could not be recorded: ${errorMessage(error)}`,
@@ -59,14 +61,15 @@ async function keepPostedId(
 async function planFollowers(inputs: FollowerInputs): Promise<PlanFollowers | undefined> {
   const { root, config, slug, log } = inputs
   try {
-    const item = await planItem(root, config, slug)
+    if (config.source === undefined) {
+      return undefined
+    }
+    const { target, connect } = await resolveTracker(inputs, config.source)
+    const item = await planItem(root, target, slug)
     if (item === undefined) {
       return undefined
     }
-    const source = await workSourceOf(inputs)
-    if (source === undefined) {
-      return undefined
-    }
+    const source = await connect()
     const told = { key: item.key, title: item.title, body: "", url: item.url }
     return {
       tell: async (text, signal) => {
@@ -80,7 +83,7 @@ async function planFollowers(inputs: FollowerInputs): Promise<PlanFollowers | un
           return
         }
         if (id !== undefined) {
-          await keepPostedId(inputs, item, id)
+          await keepPostedId(inputs, target, item, id)
         }
       },
     }

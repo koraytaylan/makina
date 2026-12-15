@@ -14,10 +14,10 @@ import {
   type RemoteRepository,
 } from "./remoteRepository.ts"
 import { configuredToken, tokenAccess } from "./serviceCredential.ts"
-import type { ServiceInputs } from "./services.ts"
+import type { ResolvedTracker, ServiceInputs } from "./services.ts"
 import { azureSource } from "./sourceAzure.ts"
 import type { AzureSettings, SourceSettings } from "./types.ts"
-import type { WorkSource } from "./workSource.ts"
+import { trackerTarget } from "./workSource.ts"
 
 /** The Azure DevOps settings a location is made of, each as the settings or the remote named it. */
 interface AzurePlace {
@@ -122,23 +122,28 @@ async function azureSourceLocation(
 }
 
 /**
- * The Azure Boards work source of `source`, its token read now.
+ * Resolve the Azure Boards collection and project before the token is read.
  * @param remoteName The remote a source whose settings name no location reads it from.
- * @throws {Error} A refusal when there is no `[azure]` table, the location is unnamed or the variable is unset.
+ * @throws {Error} A refusal when there is no `[azure]` table, or the location is unnamed.
  */
 async function azureWorkSource(
   inputs: ServiceInputs,
   source: Extract<SourceSettings, { kind: "azure" }>,
   remoteName: string,
-): Promise<WorkSource> {
+): Promise<ResolvedTracker> {
   const { config, limits } = inputs
   const settings = config.azure
   if (settings === undefined) {
     throw new Error(asRefusal("factory.toml: source.kind 'azure' needs a [azure] table"))
   }
   const location = await azureSourceLocation(inputs, settings, remoteName)
-  const token = await configuredToken("azure", settings, location.apiUrl, tokenAccess(inputs))
-  return azureSource({ ...location, token }, source, limits)
+  return {
+    target: trackerTarget("azure", location.apiUrl, location.project),
+    connect: async () => {
+      const token = await configuredToken("azure", settings, location.apiUrl, tokenAccess(inputs))
+      return azureSource({ ...location, token }, source, limits)
+    },
+  }
 }
 
 export { azureDeliveryForge, azureWorkSource }

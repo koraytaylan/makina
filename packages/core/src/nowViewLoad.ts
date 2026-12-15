@@ -20,6 +20,7 @@ import type { NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts
 import type { NowView } from "./nowViewTypes.ts"
 import { readFactoryActivity } from "./progress.ts"
 import { mapBounded } from "./sequential.ts"
+import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import { readStageRecord, type StageRecord } from "./stageRecord.ts"
 import { repositoryIdentity } from "./stateHome.ts"
@@ -134,19 +135,21 @@ async function runInput(
 /** The tracker's raw records when the settings name a tracker, shared with {@link workOf}. */
 async function rawIntakeOf(
   root: string,
-  config: FactoryConfig | undefined,
+  tracker: Promise<ResolvedTracker> | undefined,
   failures: string[],
   repositoryOf: () => Promise<string>,
 ): Promise<readonly IntakeRecord[] | undefined> {
-  const kind = config?.source?.kind
-  if (kind === undefined) {
+  if (tracker === undefined) {
     return undefined
   }
   return await guarded<readonly IntakeRecord[] | undefined>(
     failures,
     "the tracker's records",
     undefined,
-    async () => listDashboardIntake(root, kind, await repositoryOf()),
+    async () => {
+      const { target } = await tracker
+      return listDashboardIntake(root, target, await repositoryOf())
+    },
   )
 }
 
@@ -173,13 +176,14 @@ async function workOf(
     readonly config: FactoryConfig | undefined
     readonly failures: string[]
     readonly repositoryOf: () => Promise<string>
+    readonly tracker: Promise<ResolvedTracker> | undefined
     readonly rawIntake: Promise<readonly IntakeRecord[] | undefined>
   },
 ): Promise<DashboardWork | undefined> {
   if ("work" in sources) {
     return sources.work
   }
-  const { config, failures, repositoryOf, rawIntake } = context
+  const { config, failures, repositoryOf, tracker, rawIntake } = context
   if (config !== undefined && config.source === undefined) {
     return undefined
   }
@@ -195,6 +199,7 @@ async function workOf(
       ...(freshMs !== undefined && { freshMs }),
       ...(config !== undefined && { config }),
       ...(repository !== undefined && { repository }),
+      ...(tracker !== undefined && { tracker }),
       ...(intakeRecords !== undefined && { intakeRecords }),
     })
   })
@@ -254,8 +259,12 @@ async function loadNowViewInputs(
     (await guarded(failures, "the plans", [], async () =>
       loadDashboardPlansIn(root, await repositoryOf(), { taskDetails: sources.taskDetails }),
     ))
-  const rawIntake = rawIntakeOf(root, config, failures, repositoryOf)
-  const sharedContext = { config, failures, repositoryOf, rawIntake }
+  let tracker: Promise<ResolvedTracker> | undefined
+  if (config?.source !== undefined) {
+    tracker = resolveTracker({ root, config }, config.source)
+  }
+  const rawIntake = rawIntakeOf(root, tracker, failures, repositoryOf)
+  const sharedContext = { config, failures, repositoryOf, tracker, rawIntake }
   const [runs, intake, workCards, watch, work, auto, approving] = await Promise.all([
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),

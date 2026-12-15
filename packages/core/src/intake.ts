@@ -187,7 +187,7 @@ async function nextItem(
 }
 
 async function step(context: IntakeContext): Promise<IntakeStep> {
-  const records = (await listIntakeRecords(context.root, context.kind)).filter(
+  const records = (await listIntakeRecords(context.root, context.source.target)).filter(
     (record) => context.only === undefined || record.key === context.only,
   )
   const approved = records.filter((record) => record.state === "approved")
@@ -232,10 +232,9 @@ async function intakeStep(inputs: IntakeInputs): Promise<IntakeStep> {
   const settings = trackerSource(inputs.config)
   const context: IntakeContext = {
     ...inputs,
-    kind: settings.kind,
     automatic: settings.approve === "automatic",
   }
-  const key = await intakeDirectory(inputs.root, settings.kind)
+  const key = await intakeDirectory(inputs.root, inputs.source.target)
   const active = activeSteps()
   if (active.has(key)) {
     throw new Error(asRefusal(`an intake step already runs for this ${inputs.source.name} queue`))

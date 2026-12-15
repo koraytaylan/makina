@@ -58,7 +58,7 @@ async function trackerSettings(): Promise<void> {
 /** An intake record that took ITEM and published `plans`. */
 async function takenItem(plans: string[]): Promise<void> {
   await saveIntakeRecord(root, {
-    source: "github",
+    ...fakeSource().target,
     key: ITEM.key,
     url: ITEM.url,
     title: ITEM.title,

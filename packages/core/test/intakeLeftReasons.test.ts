@@ -1,8 +1,10 @@
 /** The reasons a record keeps for the sub-items a reading left out: the reader's words made safe, never empty. */
+
 import { expect, test } from "bun:test"
 import { leftReasonsOf, MAX_LEFT_REASON_CHARACTERS, NO_REASON } from "../src/intakeLeftReasons.ts"
 import { intakeRecordIssue } from "../src/intakeRecordShape.ts"
 import { sha256Hex } from "../src/sha256.ts"
+import { JIRA } from "./intakeFixture.ts"
 
 test("a reason is kept as it is when it is one short line", () => {
   expect(leftReasonsOf([{ key: "202", reason: "Superseded by 201." }])).toEqual([
@@ -44,7 +46,7 @@ test("a reason that is empty or only blank says that none was given", () => {
 
 /** An approved record that names a left-out sub-item. */
 const RECORD = {
-  source: "jira",
+  ...JIRA,
   key: "ABC-12",
   url: "https://example.invalid/browse/ABC-12",
   title: "Add math",

@@ -38,7 +38,7 @@ import { mapSequentially } from "./sequential.ts"
 import { historyHtml, LISTING, type RepliedWorkItem, repliedWorkItem } from "./sourceAzureItem.ts"
 import { issueSelected, queryableFilter } from "./sourceFilter.ts"
 import type { IssueFilter } from "./types.ts"
-import type { ItemMark, WorkItem, WorkSource } from "./workSource.ts"
+import { type ItemMark, trackerTarget, type WorkItem, type WorkSource } from "./workSource.ts"
 
 /** What the Azure Boards source admits and how it marks an item; `started` and `done` name workflow states. */
 type AzureSourceSettings = IssueFilter & { readonly started?: string; readonly done?: string }
@@ -252,6 +252,7 @@ function azureSource(
   const query = selectionQuery(settings)
   const reach = (signal: AbortSignal | undefined): AzureCall => ({ connection, limits, signal })
   return {
+    target: trackerTarget("azure", connection.apiUrl, connection.project),
     name: AZURE_SERVICE,
     items: (signal) => selectedItems(reach(signal), settings, query),
     comment: async (item: WorkItem, text: string, signal?: AbortSignal) => {

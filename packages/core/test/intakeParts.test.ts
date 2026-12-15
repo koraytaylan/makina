@@ -1,11 +1,11 @@
 /** Intake of an item with sub-items: read with them, blocked whole when it cannot be, and taken again once they change. */
+
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
-import { readIntakeRecord } from "../src/intakeRecord.ts"
 import { MAX_OBJECTIVE_BODY_CHARACTERS, MAX_OBJECTIVE_PARTS } from "../src/intakeText.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
-import type { WorkItem, WorkSource } from "../src/workSource.ts"
+import { trackerTarget, type WorkItem, type WorkSource } from "../src/workSource.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { admittedIssue, intakeHarness, LABEL, REPOSITORY, TOKEN } from "./intakeFixture.ts"
 import { registerPlanningBranchFixtures, TEST_TIMEOUT_MS } from "./planningBranchFixture.ts"
@@ -92,7 +92,7 @@ test(
           { key: String(second), title: "Subtract", body: "Subtract.", open: true },
         ],
       })
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         parts: [String(first), String(second)],
       })
@@ -136,7 +136,7 @@ test(
       const cause = nestedCause(sub)
       expect(await intakeStep(harness.inputs)).toMatchObject({ kind: "blocked", cause })
       expect(harness.reader.requests).toEqual([])
-      const blocked = await readIntakeRecord(harness.root, "github", String(issue))
+      const blocked = await harness.record(issue)
       expect(blocked).toMatchObject({ state: "blocked", attempts: 0, cause })
       expect(blocked?.parts).toBeUndefined()
       expect(github.comments(issue).map((comment) => comment.body)).toEqual([
@@ -151,7 +151,7 @@ test(
       expect(github.comments(sub)).toEqual([])
       github.issue(deeper).parent = null
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         attempts: 1,
         parts: [String(sub)],
@@ -185,7 +185,7 @@ test(
         String(labelled),
         String(bare),
       ])
-      const record = await readIntakeRecord(harness.root, "github", String(issue))
+      const record = await harness.record(issue)
       expect(record).toMatchObject({ parts: [String(labelled), String(bare)] })
       const [plan = ""] = record?.plans ?? []
       await publishPlan(harness.root, plan, COMPLETED)
@@ -217,7 +217,7 @@ test(
         ],
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("blocked")
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "blocked",
         parts: [String(sub)],
       })
@@ -247,6 +247,7 @@ test("an item too large to quote whole is blocked with no claim, no reading and 
     const posted: string[] = []
     const marked: string[] = []
     const source: WorkSource = {
+      target: trackerTarget("github", github.url, GITHUB.repository),
       name: "GitHub",
       items: () => Promise.resolve([large]),
       comment: (_item, text) => {
@@ -267,7 +268,7 @@ test("an item too large to quote whole is blocked with no claim, no reading and 
     expect(harness.reader.requests).toEqual([])
     expect(marked).toEqual([])
     expect(posted).toEqual([expect.stringContaining("split it into several items")])
-    expect(await readIntakeRecord(harness.root, "github", "1")).toMatchObject({
+    expect(await harness.record("1")).toMatchObject({
       state: "blocked",
       attempts: 0,
     })
@@ -287,12 +288,10 @@ test(
         ],
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("blocked")
-      expect((await readIntakeRecord(harness.root, "github", String(issue)))?.parts).toEqual([
-        String(sub),
-      ])
+      expect((await harness.record(issue))?.parts).toEqual([String(sub)])
       github.closeIssue(sub)
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      const saved = await readIntakeRecord(harness.root, "github", String(issue))
+      const saved = await harness.record(issue)
       expect(saved?.parts).toBeUndefined()
     })
   },

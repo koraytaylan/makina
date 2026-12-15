@@ -21,6 +21,7 @@ import { isIssueKey } from "./jiraApi.ts"
 import { planTitlePattern } from "./patterns.ts"
 import { finalSweepChecks } from "./planChecks.ts"
 import { planStatusPath } from "./planPaths.ts"
+import { resolveTracker } from "./services.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
 
 /**
@@ -62,7 +63,12 @@ async function requestItem(
   deps: Pick<FactoryDeps, "root" | "config" | "plan" | "log">,
 ): Promise<RequestItem | undefined> {
   try {
-    return await planItem(deps.root, deps.config, deps.plan.slug)
+    const { source } = deps.config
+    if (source === undefined) {
+      return undefined
+    }
+    const { target } = await resolveTracker(deps, source)
+    return await planItem(deps.root, target, deps.plan.slug)
   } catch (error) {
     deps.log(`the request names no tracker item: ${errorMessage(error)}`)
     return undefined

@@ -1,7 +1,9 @@
 /** Read-only views of the intake records: their status for a display, and the item a plan came from. */
 import { listIntakeRecords } from "./intakeRecord.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
+import { resolveTracker } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
+import type { TrackerTarget } from "./workSource.ts"
 
 /** One taken item as a status display shows it. */
 type IntakeStatusEntry = Pick<
@@ -27,7 +29,8 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
   if (config.source === undefined) {
     return []
   }
-  const records = await listIntakeRecords(root, config.source.kind)
+  const { target } = await resolveTracker({ root, config }, config.source)
+  const records = await listIntakeRecords(root, target)
   return records.map(
     ({ source, key, url, title, state, branch, plans, left, leftReasons, cause }) => ({
       source,
@@ -55,13 +58,13 @@ type PlanItem = Pick<IntakeRecord, "source" | "key" | "url" | "title">
  */
 async function planItem(
   root: string,
-  config: FactoryConfig,
+  target: TrackerTarget | undefined,
   slug: string,
 ): Promise<PlanItem | undefined> {
-  if (config.source === undefined) {
+  if (target === undefined) {
     return undefined
   }
-  const records = await listIntakeRecords(root, config.source.kind)
+  const records = await listIntakeRecords(root, target)
   const record = records.find((candidate) => candidate.plans?.includes(slug))
   if (record === undefined) {
     return undefined

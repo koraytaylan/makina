@@ -1,4 +1,5 @@
 /** Intake through the real reading host and approval: a GitHub issue with its sub-issues becomes one approved plan. */
+
 import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -12,6 +13,7 @@ import { githubSource } from "@makina/core/sourceGithub.ts"
 import { parsedLines } from "@makina/core/test/configRefusal.ts"
 import { type FakeGithub, withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { INTAKE_LIMITS, LABEL, REPOSITORY, TOKEN } from "@makina/core/test/intakeFixture.ts"
+import { trackerTarget } from "@makina/core/workSource.ts"
 import {
   ITEM_TITLE,
   partReply,
@@ -148,7 +150,13 @@ test(
       // The second task waits for the first, as the tracker's dependency says.
       const later = await gitOk(root, ["show", `HEAD:${tasks}/0101-item-${second}.md`])
       expect(later).toContain(`depends_on: ["item-${first}"]`)
-      expect(await readIntakeRecord(root, "github", String(issue))).toMatchObject({
+      expect(
+        await readIntakeRecord(
+          root,
+          trackerTarget("github", github.url, REPOSITORY),
+          String(issue),
+        ),
+      ).toMatchObject({
         state: "approved",
         plans: [plan],
         parts: [String(first), String(second)],

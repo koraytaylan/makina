@@ -3,6 +3,7 @@
  * records of what makina took, a look reused while it is fresh, and a tracker that cannot be read said
  * without losing the records.
  */
+
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
@@ -14,6 +15,7 @@ import {
 import { loadDashboardWork, MAX_WORK_ITEMS } from "../src/dashboardWork.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { captureEnv, withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { withFakeJira } from "./fakeJira.ts"
@@ -57,14 +59,15 @@ function settingsFor(lines: readonly string[]): string[] {
 
 /** A record of the Jira item `key` in `state`. */
 function record(
+  site: string,
   key: string,
   state: IntakeRecord["state"],
   more: Partial<IntakeRecord> = {},
 ): IntakeRecord {
   return {
-    source: "jira",
+    ...trackerTarget("jira", site, "cloud"),
     key,
-    url: `https://example.atlassian.net/browse/${key}`,
+    url: `${site}/browse/${key}`,
     title: `Taken ${key}`,
     digest: DIGEST,
     branch: "plans/one",
@@ -80,9 +83,12 @@ test("the tracker's items are listed with where makina has them, what wants a pe
     jira.addIssue({ key: "ABC-1", summary: "Waiting" })
     jira.addIssue({ key: "ABC-2", summary: "Planned" })
     jira.addIssue({ key: "ABC-3", summary: "Stuck" })
-    await saveIntakeRecord(root, record("ABC-2", "ready", { branch: "plans/two" }))
-    await saveIntakeRecord(root, record("ABC-3", "blocked", { cause: "a\nbad sub-issue" }))
-    await saveIntakeRecord(root, record("ABC-9", "done", { plans: ["0001-nine"] }))
+    await saveIntakeRecord(root, record(jira.url, "ABC-2", "ready", { branch: "plans/two" }))
+    await saveIntakeRecord(
+      root,
+      record(jira.url, "ABC-3", "blocked", { cause: "a\nbad sub-issue" }),
+    )
+    await saveIntakeRecord(root, record(jira.url, "ABC-9", "done", { plans: ["0001-nine"] }))
     const work = await withEnv(VARIABLES, () => loadDashboardWork(root, { now: START }))
     expect(work).toMatchObject({
       service: "Jira",
@@ -106,7 +112,7 @@ test("interactive readers get local state and the previous list while a shared t
     await writeSettings(root, ...settingsFor(jiraTable(jira)))
     jira.addIssue({ key: "ABC-1", summary: "First" })
     const config = await loadFactoryConfig(root, { apply: false })
-    const options = { config, now: START, intakeRecords: [record("ABC-9", "ready")] }
+    const options = { config, now: START, intakeRecords: [record(jira.url, "ABC-9", "ready")] }
     const refreshes: string[] = []
     const stop = onTrackerRefresh((changed) => {
       refreshes.push(changed)
@@ -126,7 +132,11 @@ test("interactive readers get local state and the previous list while a shared t
       stop()
     }
     expect(refreshes).toEqual([root])
-    const later = { config, now: START + WORK_FRESH_MS, intakeRecords: [record("ABC-1", "ready")] }
+    const later = {
+      config,
+      now: START + WORK_FRESH_MS,
+      intakeRecords: [record(jira.url, "ABC-1", "ready")],
+    }
     const pending = await loadDashboardWork(root, { ...later, background: true })
     expect(pending?.refresh).toBe("Refreshing Jira.")
     expect(pending?.items[0]).toMatchObject({ title: "First", state: "ready" })
@@ -212,7 +222,7 @@ test("a reader that takes an older look is not served a new one until its own ti
 test("a tracker that cannot be read says so and the items makina took are still listed, never a token", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     await writeSettings(root, ...settingsFor(jiraTable(jira)))
-    await saveIntakeRecord(root, record("ABC-4", "planning"))
+    await saveIntakeRecord(root, record(jira.url, "ABC-4", "planning"))
     const wrong = await withEnv({ ...VARIABLES, [JIRA_TOKEN_VARIABLE]: "wrong-test-token" }, () =>
       loadDashboardWork(root, { now: START }),
     )
@@ -239,7 +249,7 @@ test("titles are cut to one printable line and a long list is capped and counted
     const leftOut = closed + 1 - MAX_WORK_ITEMS
     await Promise.all(
       Array.from({ length: closed }, (_item, index) =>
-        saveIntakeRecord(root, record(`OLD-${index}`, "done", { plans: ["0001-old"] })),
+        saveIntakeRecord(root, record(jira.url, `OLD-${index}`, "done", { plans: ["0001-old"] })),
       ),
     )
     const work = await withEnv(VARIABLES, () => loadDashboardWork(root, { now: START }))
@@ -258,7 +268,7 @@ test("preloaded config and intakeRecords skip duplicate reads", async () => {
     const configModule = await import("../src/config.ts")
     const intakeModule = await import("../src/intakeRecord.ts")
     const preloadedConfig = await loadFactoryConfig(root, { apply: false })
-    const preloadedIntake = [record("ABC-1", "planning")]
+    const preloadedIntake = [record(jira.url, "ABC-1", "planning")]
     const loadConfigSpy = spyOn(configModule, "loadFactoryConfig")
     const listIntakeSpy = spyOn(intakeModule, "listDashboardIntake")
     try {

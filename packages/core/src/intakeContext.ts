@@ -7,7 +7,6 @@ import { blockedComment, RETAKEN_ON_CHANGE } from "./intakeComments.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import {
   type IntakeRecord,
-  type IntakeSourceKind,
   MAX_INTAKE_CAUSE_CHARACTERS,
   withNoted,
   withPostedId,
@@ -19,7 +18,6 @@ import type { WorkItem } from "./workSource.ts"
 
 /** The inputs of one step with the source settings it reads. */
 interface IntakeContext extends IntakeInputs {
-  readonly kind: IntakeSourceKind
   /** `source.approve = "automatic"`: the item's own planning branch is approved in code. */
   readonly automatic: boolean
 }
@@ -39,6 +37,7 @@ function itemFields(
 ): Pick<
   IntakeRecord,
   | "source"
+  | "tracker"
   | "key"
   | "url"
   | "title"
@@ -54,6 +53,7 @@ function itemFields(
     record
   return {
     source,
+    tracker: record.tracker,
     key,
     url,
     title,

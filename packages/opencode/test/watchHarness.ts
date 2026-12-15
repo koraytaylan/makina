@@ -4,6 +4,7 @@
  * polled fast, so a test proves what each pass did without a real model, tracker or timer of
  * seconds. `deliveredRun` saves a fixture plan's run as a delivery left it.
  */
+
 import { join } from "node:path"
 import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
@@ -18,6 +19,7 @@ import { pollUntil } from "@makina/core/test/timing.ts"
 import { beginWatch } from "@makina/core/watch.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
 import type { WorkItem, WorkSource } from "@makina/core/workSource.ts"
+import { trackerTarget } from "@makina/core/workSource.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import { root } from "./pluginImplementationHarness.ts"
 
@@ -69,6 +71,7 @@ function refusedStart(content: string): Promise<ImplementationStart> {
 /** A tracker the ports hand intake; intake itself is the port the tests replace. */
 function fakeSource(): WorkSource {
   return {
+    target: trackerTarget("github", "https://api.github.com", "acme/widgets"),
     name: "GitHub",
     items: () => Promise.resolve([]),
     comment: () => Promise.resolve(undefined),

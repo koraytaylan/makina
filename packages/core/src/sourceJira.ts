@@ -16,7 +16,7 @@ import {
   textOf,
 } from "./jiraApi.ts"
 import { searchIssues } from "./jiraSearch.ts"
-import type { ItemMark, WorkItem, WorkSource } from "./workSource.ts"
+import { type ItemMark, trackerTarget, type WorkItem, type WorkSource } from "./workSource.ts"
 
 /** What the Jira source admits and how it marks an item; `started` and `done` name workflow transitions. */
 interface JiraSourceSettings {
@@ -135,6 +135,7 @@ function jiraSource(
 ): WorkSource {
   const context = jiraContext(connection, limits)
   return {
+    target: trackerTarget("jira", connection.site, connection.deployment),
     name: JIRA_SERVICE,
     items: (signal) => searchIssues(context, settings.jql, signal),
     comment: async (item: WorkItem, text: string, signal?: AbortSignal) => {

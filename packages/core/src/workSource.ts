@@ -4,6 +4,29 @@
  * `plans` source has no adapter, because its work is the plan records themselves.
  */
 
+import { createHash } from "node:crypto"
+import { frameRecord } from "./snapshotEntries.ts"
+import type { SourceSettings } from "./types.ts"
+
+/** The namespace of an item key, independent of credentials and selection filters. */
+interface TrackerTarget {
+  readonly source: SourceSettings["kind"]
+  readonly tracker: string
+}
+
+/** Use the resolved API endpoint, including the installation path, never a returned item's web link. */
+function trackerTarget(
+  source: TrackerTarget["source"],
+  endpoint: string,
+  project: string,
+): TrackerTarget {
+  const hash = createHash("sha256")
+  frameRecord(hash, source)
+  frameRecord(hash, new URL(endpoint).href)
+  frameRecord(hash, project.toLowerCase())
+  return { source, tracker: hash.digest("hex") }
+}
+
 /**
  * One sub-item of an item, such as a GitHub sub-issue: part of what its item asks for, read with it
  * as one task and closed with it. Its title, body and comments are untrusted text.
@@ -63,6 +86,7 @@ interface WorkItemsOptions {
 
 /** One tracker's admitted items. Every operation honors `signal` and never returns unvalidated data. */
 interface WorkSource {
+  readonly target: TrackerTarget
   /** The service's name as a person reads it. */
   readonly name: "GitHub" | "GitLab" | "Azure DevOps" | "Jira"
   /** The open items the configured gate admits, oldest first, within the client's page cap. */
@@ -93,4 +117,5 @@ interface WorkSource {
   readonly mark: (item: WorkItem, mark: ItemMark, signal?: AbortSignal) => Promise<void>
 }
 
-export type { ItemMark, WorkItem, WorkItemPart, WorkItemsOptions, WorkSource }
+export type { ItemMark, TrackerTarget, WorkItem, WorkItemPart, WorkItemsOptions, WorkSource }
+export { trackerTarget }

@@ -21,7 +21,7 @@ import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { type IssueFacts, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { MAX_ITEM_BODY_CHARACTERS } from "./sourceGithubIssue.ts"
 import type { IssueFilter } from "./types.ts"
-import type { WorkItem, WorkSource } from "./workSource.ts"
+import { trackerTarget, type WorkItem, type WorkSource } from "./workSource.ts"
 
 /** How every failure names the listing. */
 const LISTING = "the open issues the source's filter selects"
@@ -150,6 +150,7 @@ function gitlabSource(
   const filter = queryableFilter(settings, "GitLab")
   const reach = (signal: AbortSignal | undefined): GitlabCall => ({ connection, limits, signal })
   return {
+    target: trackerTarget("gitlab", connection.apiUrl, connection.project),
     name: "GitLab",
     items: (signal) => selectedIssues(reach(signal), filter),
     comment: async (item, text, signal) => {

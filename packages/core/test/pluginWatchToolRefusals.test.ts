@@ -1,4 +1,5 @@
 /** The `watch` tool's refusals of a malformed call, its stop, and the status it gives a model. */
+
 import { beforeEach, expect, spyOn, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -15,6 +16,7 @@ import { watchStatusText } from "../src/watchStatus.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { withFakeJira } from "./fakeJira.ts"
+import { JIRA } from "./intakeFixture.ts"
 import { plantUnverifiableWatch } from "./modeControlFixtures.ts"
 import { jiraOptions } from "./sourceJiraFixture.ts"
 import {
@@ -106,7 +108,7 @@ test("status names every taken item by its key and state, never by the title its
     'jql = "project = ABC"',
   )
   await saveIntakeRecord(root, {
-    source: "jira",
+    ...JIRA,
     key: "ABC-1",
     url: "https://example.atlassian.net/browse/ABC-1",
     title: TITLE,

@@ -24,6 +24,7 @@ import {
 } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { resolveTracker } from "./services.ts"
 import { autoResumePassPending } from "./supervisedRuns.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
@@ -240,9 +241,8 @@ async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | und
   if (config.source === undefined) {
     return new Set()
   }
-  const record = (await listIntakeRecords(root, config.source.kind)).find(
-    (candidate) => candidate.key === item,
-  )
+  const { target } = await resolveTracker({ root, config }, config.source)
+  const record = (await listIntakeRecords(root, target)).find((candidate) => candidate.key === item)
   return new Set(record?.plans ?? [])
 }
 

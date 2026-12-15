@@ -2865,6 +2865,30 @@ feedback round the watch started, which you then stop this way, is not started a
 so once and only follows the request, until a round answers it or the
 request is merged or closed. A round you started yourself is started again on the watch's next pass. `/makina-implement <plan>` runs the round.
 
+### Changing trackers and upgrading intake records
+
+Makina keeps a separate queue for each tracker location in a local repository.
+It uses the service, API endpoint and repository or project (for Jira, the site
+and deployment). The resolved remote counts when it supplies the location.
+Switching trackers cannot transfer an issue's progress, comments or close
+operation to a different issue with the same number. Changing a token or
+filter keeps the queue.
+
+**On upgrade**, older intake files lack this identity. Makina pauses intake
+for that service and names the file and the current tracker's digest. Stop the
+watch and let active runs finish before reconciling those files.
+
+1. Back up the old files outside the intake directory. Verify each item's
+   original service, repository or project, and plan against trusted records.
+   An issue number or a link in the record alone cannot establish ownership.
+2. For a verified match, add the JSON field `"tracker"` with the exact digest
+   shown for that destination. Move the file into a subdirectory named by
+   that digest, keeping its filename and private permissions. Never overwrite
+   an existing record.
+3. Reconcile records for other destinations under their own settings. Leave
+   uncertain records untouched until you can verify them. Restart the watch
+   once all old records for that service have been reconciled.
+
 ### How a tracker item is read
 
 With a tracker as the source, makina reads an item and never plans it. The item

@@ -16,7 +16,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { listIntakeRecords } from "./intakeRecord.ts"
 import { liveModes } from "./modeControl.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
-import { workSourceOf } from "./services.ts"
+import { resolveTracker } from "./services.ts"
 import { notifier } from "./sessionActivity.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -90,21 +90,20 @@ async function unstartable(
   if (source === undefined) {
     return "factory.toml sets no tracker as the source of work"
   }
-  const record = (await listIntakeRecords(root, source.kind)).find(
-    (candidate) => candidate.key === item,
-  )
+  const { target, connect } = await resolveTracker({ root, config }, source)
+  const record = (await listIntakeRecords(root, target)).find((candidate) => candidate.key === item)
   if (record?.state === "done") {
     return `item ${item} is already complete and closed`
   }
   if (record !== undefined) {
     return undefined
   }
-  const tracker = await workSourceOf({ root, config })
-  const items = (await tracker?.items(workflows.lifetime.signal, { includeParts: false })) ?? []
+  const tracker = await connect()
+  const items = await tracker.items(workflows.lifetime.signal, { includeParts: false })
   if (items.some((candidate) => candidate.key === item)) {
     return undefined
   }
-  return `${item} is not an open item of ${tracker?.name ?? source.kind} that [source] selects (${sourceSelection(config)}); it must be open and meet those conditions, so that what its author wrote can be trusted as work`
+  return `${item} is not an open item of ${tracker.name} that [source] selects (${sourceSelection(config)}); it must be open and meet those conditions, so that what its author wrote can be trusted as work`
 }
 
 /** A live mode as a refusal names it. */

@@ -4,7 +4,7 @@ import { readdir } from "node:fs/promises"
 import { errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { intakeStep } from "../src/intake.ts"
-import { intakeDirectory, readIntakeRecord } from "../src/intakeRecord.ts"
+import { intakeDirectory } from "../src/intakeRecord.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { WorkSource } from "../src/workSource.ts"
@@ -53,7 +53,7 @@ test.each([
           expect.stringContaining(status),
         ]),
       )
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "blocked",
       })
       expect(github.comments(issue)).toEqual([])
@@ -71,7 +71,7 @@ test("a listing the tracker refuses fails the step and writes no record", async 
     const error = await rejectionOf(intakeStep(harness.inputs), "a refused listing")
     expect(errorMessage(error)).toContain("401")
     expect(errorMessage(error)).not.toContain("wrong-token")
-    const directory = await intakeDirectory(harness.root, "github")
+    const directory = await intakeDirectory(harness.root, harness.inputs.source.target)
     expect(await unlessMissing(readdir(directory), [])).toEqual([])
   })
 })
@@ -101,7 +101,7 @@ test("a malformed listing fails the step and writes no record", async () => {
         'jql = "project = ABC"',
       )
       await rejectionOf(intakeStep({ ...harness.inputs, config }), "a malformed listing")
-      expect(await readIntakeRecord(harness.root, "jira", "ABC-1")).toBeUndefined()
+      expect(await harness.record("ABC-1")).toBeUndefined()
     })
   })
 })

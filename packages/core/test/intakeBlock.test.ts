@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
-import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { MAX_READING_ATTEMPTS } from "../src/intakeTake.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
@@ -29,7 +29,7 @@ test.each([
       const harness = await intakeHarness(github, { script: [{ kind, cause }] })
       const step = await intakeStep(harness.inputs)
       expect(step).toMatchObject({ kind: "blocked", cause: blocked })
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "blocked",
         cause: blocked,
       })
@@ -116,7 +116,7 @@ test(
       expect(harness.reader.requests).toHaveLength(1)
       github.issue(issue).body = "Add integer addition to src/math.ts."
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         attempts: 1,
       })
@@ -134,7 +134,7 @@ test(
         script: [{ kind: "ready", slug: "math-tools" }],
       })
       const interrupted = {
-        source: "github" as const,
+        ...harness.inputs.source.target,
         key: String(issue),
         url: `${github.url}/acme/widgets/issues/${issue}`,
         title: "Add math",
@@ -144,7 +144,7 @@ test(
       }
       await saveIntakeRecord(harness.root, interrupted)
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         attempts: 2,
       })
       expect(github.comments(issue).some((comment) => comment.body.includes("took"))).toBe(false)
@@ -172,7 +172,7 @@ test("a stop during a reading leaves the item in its reading state and is never 
     await harness.reader.started
     controller.abort(new Error("watch stopped"))
     expect(await rejectionOf(step, "a stopped step")).toEqual(new Error("watch stopped"))
-    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+    expect(await harness.record(issue)).toMatchObject({
       state: "planning",
       attempts: 1,
     })
@@ -187,7 +187,7 @@ test("a reading the reader refused to start gives its attempt back", async () =>
     expect(await rejectionOf(intakeStep(harness.inputs), "a refused start")).toEqual(
       new Error("refused: a reading is already active in this conversation"),
     )
-    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+    expect(await harness.record(issue)).toMatchObject({
       state: "planning",
       attempts: 0,
     })
@@ -199,7 +199,7 @@ test("an interrupted reading of an item the tracker no longer admits is blocked"
     const issue = admittedIssue(github, "Add math")
     const harness = await intakeHarness(github)
     await saveIntakeRecord(harness.root, {
-      source: "github",
+      ...harness.inputs.source.target,
       key: String(issue),
       url: `${github.url}/acme/widgets/issues/${issue}`,
       title: "Add math",
@@ -227,7 +227,7 @@ test("an item whose record spent a reading attempt is not told it is taken again
     })
     // A record saved before comments were noted: it holds the ids of what was posted, and no digest.
     await saveIntakeRecord(harness.root, {
-      source: "github",
+      ...harness.inputs.source.target,
       key: "1",
       url: item.url,
       title: item.title,

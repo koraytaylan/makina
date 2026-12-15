@@ -1,4 +1,5 @@
 /** A plan's followers: found from the intake records and the settings alone, and told without ever throwing. */
+
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -14,6 +15,7 @@ import {
   planFollowers,
   taskLandedText,
 } from "../src/planFollowers.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
@@ -48,7 +50,7 @@ function settings(jira: FakeJira) {
 async function takenRepository(jira: FakeJira): Promise<string> {
   const { root } = await remoteFixture()
   await saveIntakeRecord(root, {
-    source: "jira",
+    ...trackerTarget("jira", jira.url, "datacenter"),
     key: KEY,
     url: `${jira.url}/browse/${KEY}`,
     title: "A title anyone may have written",
@@ -104,7 +106,7 @@ test(
     const refused = await planFollowers({ ...inputs, environment: { [TOKEN_VARIABLE]: "wrong" } })
     await refused?.tell("A task is done.")
     expect(await planFollowers({ ...inputs, environment: {} })).toBeUndefined()
-    const directory = await intakeDirectory(root, "jira")
+    const directory = await intakeDirectory(root, trackerTarget("jira", jira.url, "datacenter"))
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, intakeFileName("ABC-13")), "{ not a record")
     expect(await planFollowers({ ...inputs, environment: ENVIRONMENT })).toBeUndefined()
@@ -193,7 +195,7 @@ test("a delivered plan is told with its request's link and when it lands", () =>
 /** The record of an item `issue` of the fake GitHub, whose plan `SLUG` it published. */
 function githubRecord(url: string, issue: number) {
   return {
-    source: "github" as const,
+    ...trackerTarget("github", url, REPOSITORY),
     key: String(issue),
     url: `${url}/${REPOSITORY}/issues/${issue}`,
     title: "Add a flag",
@@ -221,7 +223,11 @@ test("the id of a comment a tracker answered is kept in the item's record, for t
     })
     await followers?.tell("A task is done.")
     await followers?.tell("Another is done.")
-    const record = await readIntakeRecord(root, "github", String(issue))
+    const record = await readIntakeRecord(
+      root,
+      trackerTarget("github", github.url, REPOSITORY),
+      String(issue),
+    )
     expect(record?.posted).toHaveLength(2)
     expect(github.comments(issue).map((comment) => comment.body)).toEqual([
       "A task is done.",
@@ -246,7 +252,7 @@ test("a comment's id that cannot be recorded is logged and never thrown", async 
       log: (line) => logs.push(line),
     })
     // The record is damaged after the followers were found, as another process may do.
-    const directory = await intakeDirectory(root, "github")
+    const directory = await intakeDirectory(root, trackerTarget("github", github.url, REPOSITORY))
     await writeFile(join(directory, intakeFileName(String(issue))), "{ not a record")
     await followers?.tell("A task is done.")
     expect(github.comments(issue)).toHaveLength(1)

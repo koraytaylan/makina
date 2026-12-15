@@ -4,17 +4,16 @@ import { type LeftReason, leftReasonsIssue, leftReasonsRule } from "./intakeLeft
 import { boundedList, boundedText, oneOf } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
-import type { SourceSettings } from "./types.ts"
+import type { TrackerTarget } from "./workSource.ts"
 
 /** Where one taken item stands: `planning` while it is being read, then waiting for approval, approved, closed, or blocked. */
 type IntakeState = "planning" | "ready" | "approved" | "done" | "blocked"
 
 /** A tracker intake reads items from. */
-type IntakeSourceKind = SourceSettings["kind"]
+type IntakeSourceKind = TrackerTarget["source"]
 
 /** One taken item; every field is host-written, and the title is bounded and printable. */
-interface IntakeRecord {
-  source: IntakeSourceKind
+interface IntakeRecord extends TrackerTarget {
   key: string
   url: string
   title: string
@@ -142,6 +141,12 @@ const FIELD_RULES: readonly FieldRule[] = [
     required: true,
     valid: oneOf(INTAKE_SOURCES),
     expected: `one of ${INTAKE_SOURCES.join(", ")}`,
+  },
+  {
+    key: "tracker",
+    required: true,
+    valid: (value) => typeof value === "string" && DIGEST_PATTERN.test(value),
+    expected: "a sha256 digest in hex",
   },
   {
     key: "key",

@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test"
 import { intakeStep } from "../src/intake.ts"
 import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
-import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
+import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { ROLLUP_COMPLETE } from "../src/statusRollup.ts"
@@ -54,7 +54,7 @@ test(
         script: [{ kind: "ready", slug: "math-tools", reading: { left } }],
       })
       expect((await intakeStep(harness.inputs)).kind).toBe("planned")
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "approved",
         parts: [String(first), String(third)],
         left: [String(second)],
@@ -74,7 +74,7 @@ test(
         `Intake: GitHub item ${issue} "Add math" was read into plans/math-tools as math-tools: 2 tasks. Left out of the work, each with its reason as a comment on it: ${second} (${REASON}).`,
       )
       // The reading is made again over the same record: no comment of it is posted twice.
-      const saved = await readIntakeRecord(harness.root, "github", String(issue))
+      const saved = await harness.record(issue)
       const { branch: _branch, plans: _plans, read: _read, ...interrupted } = saved as IntakeRecord
       await saveIntakeRecord(harness.root, { ...interrupted, state: "planning" })
       harness.script.push({ kind: "ready", slug: "math-tools-again", reading: { left } })
@@ -111,7 +111,7 @@ test("an item with several sub-items left out says so in the plural, with each n
     expect(told(github, issue)[1]).toContain(
       `1 is worked, each as one task, and what each needs before work starts was added to it as a comment. 2 are left out, with the reason as a comment on each: #${first}, #${third}.`,
     )
-    expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+    expect(await harness.record(issue)).toMatchObject({
       parts: [String(second)],
       left: [String(first), String(third)],
     })
@@ -123,7 +123,7 @@ test("a reading that leaves nothing out saves no left and words the comment as b
     const { issue } = family(github)
     const harness = await intakeHarness(github, { script: [{ kind: "ready", slug: "math-tools" }] })
     await intakeStep(harness.inputs)
-    const record = await readIntakeRecord(harness.root, "github", String(issue))
+    const record = await harness.record(issue)
     expect(record?.left).toBeUndefined()
     expect(told(github, issue)[1]).toContain(
       "it has 3 open sub-items, each of which is one task. What each needs before work starts was added to it as a comment.",
@@ -136,7 +136,7 @@ test("the close closes only the worked sub-items, leaves the left-out one open a
     const { issue, first, second, third } = family(github)
     const harness = await intakeHarness(github)
     const record: IntakeRecord = {
-      source: "github",
+      ...harness.inputs.source.target,
       key: String(issue),
       url: `${github.url}/${REPOSITORY}/issues/${issue}`,
       title: "Add math",
@@ -186,7 +186,7 @@ test(
       expect(told(github, issue).at(-1)).toBe(
         `This item could not be started: ${cause}\n\n${RETAKEN_ON_CHANGE}`,
       )
-      expect(await readIntakeRecord(harness.root, "github", String(issue))).toMatchObject({
+      expect(await harness.record(issue)).toMatchObject({
         state: "blocked",
         cause,
       })

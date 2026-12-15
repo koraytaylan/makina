@@ -1,4 +1,5 @@
 /** The intake record: its round trip, its private file, its safe file names and its fail-closed reading. */
+
 import { expect, test } from "bun:test"
 import { mkdir, readdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -27,7 +28,9 @@ import {
   withPostedId,
 } from "../src/intakeRecordShape.ts"
 import { sha256Hex } from "../src/sha256.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { rejectionOf } from "./httpServer.ts"
+import { JIRA } from "./intakeFixture.ts"
 import { fixture, registerPlanningBranchFixtures } from "./planningBranchFixture.ts"
 
 registerPlanningBranchFixtures()
@@ -53,7 +56,7 @@ const TOO_MANY_DIGESTS = Array.from({ length: MAX_INTAKE_NOTED + 1 }, (_unused, 
 )
 
 const RECORD: IntakeRecord = {
-  source: "jira",
+  ...JIRA,
   key: "ABC-12",
   url: "https://example.atlassian.net/browse/ABC-12",
   title: "Add math",
@@ -67,8 +70,8 @@ const RECORD: IntakeRecord = {
 test("a record round-trips through a private file in a private directory", async () => {
   const root = await fixture()
   await saveIntakeRecord(root, RECORD)
-  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(RECORD)
-  expect(await listIntakeRecords(root, "jira")).toEqual([RECORD])
+  expect(await readIntakeRecord(root, RECORD, "ABC-12")).toEqual(RECORD)
+  expect(await listIntakeRecords(root, RECORD)).toEqual([RECORD])
   const withParts = {
     ...RECORD,
     parts: TOO_MANY_PARTS.slice(1),
@@ -76,16 +79,17 @@ test("a record round-trips through a private file in a private directory", async
     completionPosted: true as const,
   }
   await saveIntakeRecord(root, withParts)
-  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withParts)
+  expect(await readIntakeRecord(root, RECORD, "ABC-12")).toEqual(withParts)
   const withReasons = {
     ...withParts,
     leftReasons: [{ key: "ABC-13", reason: "Superseded by another sub-item." }],
   }
   await saveIntakeRecord(root, withReasons)
-  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(withReasons)
+  expect(await readIntakeRecord(root, RECORD, "ABC-12")).toEqual(withReasons)
   await saveIntakeRecord(root, RECORD)
-  expect(await listIntakeRecords(root, "github")).toEqual([])
-  const directory = await intakeDirectory(root, "jira")
+  const other = trackerTarget("github", "https://api.github.com", "acme/widgets")
+  expect(await listIntakeRecords(root, other)).toEqual([])
+  const directory = await intakeDirectory(root, RECORD)
   const path = join(directory, intakeFileName("ABC-12"))
   expect((await stat(path)).mode % (PERMISSIONS + 1)).toBe(PRIVATE_FILE_MODE)
   expect((await stat(directory)).mode % (PERMISSIONS + 1)).toBe(PRIVATE_DIRECTORY_MODE)
@@ -109,7 +113,7 @@ test("the fullest record the shape allows is still one a reader accepts", async 
     completionPosted: true,
   }
   await saveIntakeRecord(root, fullest)
-  expect(await readIntakeRecord(root, "jira", "ABC-12")).toEqual(fullest)
+  expect(await readIntakeRecord(root, RECORD, "ABC-12")).toEqual(fullest)
 })
 
 test("a comment id and a reading comment's digest are kept newest last, the oldest dropped past their bounds", () => {
@@ -135,13 +139,13 @@ test("an id no record may keep is never kept, and the record stays as it was", (
 
 test("a comment's id is added to the item's record, writes that overlap one after another, and an item without a record changes nothing", async () => {
   const root = await fixture()
-  await rememberPostedComment(root, "jira", "ABC-12", "c0")
-  expect(await listIntakeRecords(root, "jira")).toEqual([])
+  await rememberPostedComment(root, RECORD, "ABC-12", "c0")
+  expect(await listIntakeRecords(root, RECORD)).toEqual([])
   await saveIntakeRecord(root, RECORD)
   const ids = ["c1", "c2", "c3", "c4"]
-  await Promise.all(ids.map((id) => rememberPostedComment(root, "jira", "ABC-12", id)))
+  await Promise.all(ids.map((id) => rememberPostedComment(root, RECORD, "ABC-12", id)))
   // Every id is kept: no write was lost to another's read of the same record.
-  const kept = (await readIntakeRecord(root, "jira", "ABC-12"))?.posted ?? []
+  const kept = (await readIntakeRecord(root, RECORD, "ABC-12"))?.posted ?? []
   expect(kept.toSorted(compareCodeUnits)).toEqual(ids)
 })
 
@@ -149,7 +153,7 @@ test("a comment's id is not added to a record that cannot be read, which stays a
   const root = await fixture()
   const path = await damage(root, "ABC-12", "{")
   const error = await rejectionOf(
-    rememberPostedComment(root, "jira", "ABC-12", "c1"),
+    rememberPostedComment(root, RECORD, "ABC-12", "c1"),
     "a damaged record",
   )
   expect(errorMessage(error)).toStartWith(`invalid intake record ${path}: `)
@@ -227,12 +231,12 @@ test("a record is never saved invalid", async () => {
   expect(errorMessage(error)).toBe(
     "refused to save the intake record of item ABC-12: intake record is blocked but has no cause",
   )
-  expect(await listIntakeRecords(root, "jira")).toEqual([])
+  expect(await listIntakeRecords(root, RECORD)).toEqual([])
 })
 
 /** Write `text` where the record of `key` lives, as damage would. */
 async function damage(root: string, key: string, text: string): Promise<string> {
-  const path = join(await intakeDirectory(root, "jira"), intakeFileName(key))
+  const path = join(await intakeDirectory(root, RECORD), intakeFileName(key))
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, text)
   return path
@@ -241,6 +245,21 @@ async function damage(root: string, key: string, text: string): Promise<string> 
 test.each([
   ["not JSON", "{", "it is not JSON"],
   ["invalid", JSON.stringify({ ...RECORD, attempts: "one" }), "intake record.attempts is not"],
+  [
+    "unbound",
+    JSON.stringify({ ...RECORD, tracker: undefined }),
+    "intake record.tracker is missing",
+  ],
+  [
+    "malformed tracker",
+    JSON.stringify({ ...RECORD, tracker: "../other" }),
+    "intake record.tracker is not a sha256 digest",
+  ],
+  [
+    "foreign tracker",
+    JSON.stringify({ ...RECORD, tracker: sha256Hex("other") }),
+    "belongs to a different tracker",
+  ],
   ["misplaced", JSON.stringify({ ...RECORD, key: "ABC-13" }), "names item ABC-13 of jira"],
   ["too large", " ".repeat(MAX_INTAKE_RECORD_BYTES + 1), `exceeds ${MAX_INTAKE_RECORD_BYTES}`],
 ])(
@@ -248,10 +267,10 @@ test.each([
   async (_kind, text, cause) => {
     const root = await fixture()
     const path = await damage(root, "ABC-12", text)
-    const read = await rejectionOf(readIntakeRecord(root, "jira", "ABC-12"), "a damaged read")
+    const read = await rejectionOf(readIntakeRecord(root, RECORD, "ABC-12"), "a damaged read")
     expect(errorMessage(read)).toStartWith(`invalid intake record ${path}: `)
     expect(errorMessage(read)).toContain(cause)
-    const listed = await rejectionOf(listIntakeRecords(root, "jira"), "a damaged listing")
+    const listed = await rejectionOf(listIntakeRecords(root, RECORD), "a damaged listing")
     expect(errorMessage(listed)).toBe(errorMessage(read))
     expect(await readdir(dirname(path))).toEqual([intakeFileName("ABC-12")])
   },
@@ -260,14 +279,14 @@ test.each([
 test("dashboard intake reuses unchanged records, detects same-size edits and refuses links", async () => {
   const root = await fixture()
   await saveIntakeRecord(root, RECORD)
-  const path = join(await intakeDirectory(root, RECORD.source), intakeFileName(RECORD.key))
+  const path = join(await intakeDirectory(root, RECORD), intakeFileName(RECORD.key))
   const earlier = new Date("2024-01-01T00:00:00Z")
   await utimes(path, earlier, earlier)
-  const list = () => listDashboardIntake(root, RECORD.source)
+  const list = () => listDashboardIntake(root, RECORD)
   const [first] = await list()
   expect(first).toEqual({ ...RECORD, savedAt: earlier.getTime() })
   expect((await list())[0]).toBe(first)
-  expect(await listIntakeRecords(root, RECORD.source)).toEqual([RECORD])
+  expect(await listIntakeRecords(root, RECORD)).toEqual([RECORD])
   await writeFile(path, JSON.stringify({ ...RECORD, title: "New math" }))
   expect((await list())[0]?.title).toBe("New math")
   await unlink(path)

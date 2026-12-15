@@ -1,4 +1,5 @@
 /** The loader of the Now view over a fixture repository: what it reads on its own, and what it says it could not. */
+
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { startApprovalControl } from "../src/approvalControl.ts"
 import { compareCodeUnits } from "../src/compare.ts"
@@ -7,6 +8,7 @@ import type { IntakeRecord } from "../src/intakeRecordShape.ts"
 import { startAutoModeControl } from "../src/modeControl.ts"
 import { loadNowView, loadNowViewInputs } from "../src/nowViewLoad.ts"
 import { saveWorkCard } from "../src/workCards.ts"
+import { trackerTarget } from "../src/workSource.ts"
 import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -50,7 +52,7 @@ test("a tracker's item being read and its record come from the state home and th
       )
       await writeSettings(root, ...jiraTable(jira), "", "[source]", ...source)
       const record: IntakeRecord = {
-        source: "jira",
+        ...trackerTarget("jira", jira.url, "cloud"),
         key: "ABC-1",
         url: "https://example.atlassian.net/browse/ABC-1",
         title: "Taken ABC-1",
