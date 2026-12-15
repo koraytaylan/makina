@@ -72,11 +72,11 @@ function milestoneTitle(record: Record<string, unknown>, subject: string): strin
   return replyString(milestone, "title", subject, "an issue's milestone title")
 }
 
-/** The sub-issues the reply counts under an issue; zero when it holds no summary, as an older server's does not. */
-function subIssueCount(record: Record<string, unknown>, subject: string): number {
+/** The sub-issues the reply counts under an issue, when it includes a summary. */
+function subIssueCount(record: Record<string, unknown>, subject: string): number | undefined {
   const summary = record[SUB_ISSUES_SUMMARY_KEY]
   if (summary === null || summary === undefined) {
-    return 0
+    return undefined
   }
   if (!(isPlainRecord(summary) && isNonNegativeSafeInteger(summary.total))) {
     throw malformedReply(subject, "an issue's sub-issue count")
@@ -116,7 +116,7 @@ function repliedIssue(value: unknown, subject: string): RepliedIssue | undefined
       "an issue's repository address",
     ),
     parent: optionalReplyString(record, PARENT_ISSUE_URL_KEY, subject, "an issue's parent address"),
-    subIssues: subIssueCount(record, subject),
+    subIssues: subIssueCount(record, subject) ?? 0,
   }
 }
 
@@ -148,4 +148,4 @@ async function issueReply(
 }
 
 export type { RepliedIssue }
-export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen }
+export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen, subIssueCount }

@@ -10,8 +10,15 @@
  * sub-issue is listed with its own title for the same reason. A sub-issue the conditions do not
  * select is still never an item of its own.
  */
-import type { GithubApi } from "./githubApi.ts"
-import { type RepliedIssue, repliedIssue, repliedOpen } from "./sourceGithubIssue.ts"
+import { type GithubApi, type GithubListing, replyRecord } from "./githubApi.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
+import {
+  issueReply,
+  type RepliedIssue,
+  repliedIssue,
+  repliedOpen,
+  subIssueCount,
+} from "./sourceGithubIssue.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
 
 /** Sub-issues a refusal names before it counts the rest. */
@@ -21,6 +28,13 @@ const MAX_NAMED_SUB_ISSUES = 5
 interface SubIssue {
   readonly issue: RepliedIssue
   readonly open: boolean
+}
+
+/** The issue entries and distinct repository/number pairs seen across all returned pages. */
+interface SubIssueListing {
+  readonly subIssues: readonly SubIssue[]
+  readonly distinct: number
+  readonly truncated: boolean
 }
 
 /** The first of `issues` by `name`, the rest counted: `#4, #5 and 3 more`. */
@@ -46,10 +60,7 @@ function inRepositoryOf(issue: RepliedIssue, sub: RepliedIssue): boolean {
 }
 
 /** Why `issue` cannot be taken with its sub-issues as they stand; undefined when it can. */
-function partsRefusal(
-  issue: RepliedIssue,
-  listing: { readonly subIssues: readonly SubIssue[]; readonly truncated: boolean },
-): string | undefined {
+function partsRefusal(issue: RepliedIssue, listing: SubIssueListing): string | undefined {
   if (listing.truncated) {
     return "GitHub lists more sub-issues of it than can be read"
   }
@@ -75,11 +86,48 @@ function partOf(sub: SubIssue): WorkItemPart {
   return { key, title, body: "", url, open }
 }
 
+function repliedSubIssues(listing: GithubListing, subject: string): SubIssueListing {
+  const subIssues = listing.items.flatMap((value): SubIssue[] => {
+    const issue = repliedIssue(value, subject)
+    if (issue === undefined) {
+      return []
+    }
+    return [{ issue, open: repliedOpen(value, subject) }]
+  })
+  const distinct = new Set(
+    subIssues.map(({ issue }) => JSON.stringify([issue.repository, issue.key])),
+  ).size
+  return { subIssues, distinct, truncated: listing.truncated }
+}
+
+function inconsistentCount(listing: SubIssueListing, total: number): boolean {
+  return (
+    !listing.truncated &&
+    (listing.distinct !== total || listing.distinct !== listing.subIssues.length)
+  )
+}
+
+function inconsistentListing(
+  listing: SubIssueListing,
+  total: number,
+  subject: string,
+): HttpRequestError {
+  let cause = `GitHub reports ${total} sub-issues for ${subject} but listed ${listing.distinct} after a refresh.`
+  if (listing.distinct !== listing.subIssues.length) {
+    cause = `GitHub repeated sub-issues for ${subject} after a refresh (${listing.distinct} unique, ${listing.subIssues.length} listed, ${total} reported).`
+  }
+  return new HttpRequestError(
+    "GitHub",
+    "malformed",
+    `${cause} Check that the configured GitHub credential can see every sub-issue, then retry intake.`,
+  )
+}
+
 /**
- * The work item of `issue`, with its sub-issues as its parts when GitHub counts any: one more
- * listing, of at most GitHub's own bound of sub-issues. A closed sub-issue of another repository is
- * left out, since its number would name another issue here.
- * @throws {HttpRequestError} When the listing fails or a sub-issue it returns is malformed.
+ * The work item of `issue`, with its sub-issues as its parts when GitHub counts any. A count
+ * mismatch refreshes both the summary and the listing once without the listing cache. A closed
+ * sub-issue of another repository is left out, since its number would name another issue here.
+ * @throws {HttpRequestError} When a request fails, a reply is malformed or counts still disagree.
  */
 async function itemWithParts(
   api: GithubApi,
@@ -91,25 +139,27 @@ async function itemWithParts(
     return item
   }
   const subject = `the sub-issues of issue ${issue.key}`
+  const path = `/issues/${issue.key}/sub_issues`
   const readList = api.listCached ?? api.list
-  const { items, truncated } = await readList(
-    `/issues/${issue.key}/sub_issues`,
-    {},
-    subject,
-    signal,
-  )
-  const subIssues = items.flatMap((value): SubIssue[] => {
-    const replied = repliedIssue(value, subject)
-    if (replied === undefined) {
-      return []
+  let listing = repliedSubIssues(await readList(path, {}, subject, signal), subject)
+  if (inconsistentCount(listing, issue.subIssues)) {
+    const parent = await issueReply(api, issue.key, signal)
+    const parentSubject = `issue #${issue.key}`
+    const total =
+      subIssueCount(replyRecord(parent, parentSubject, "an issue"), parentSubject) ??
+      issue.subIssues
+    listing = repliedSubIssues(await api.list(path, {}, subject, signal), subject)
+    if (inconsistentCount(listing, total)) {
+      throw inconsistentListing(listing, total, parentSubject)
     }
-    return [{ issue: replied, open: repliedOpen(value, subject) }]
-  })
-  const refusal = partsRefusal(issue, { subIssues, truncated })
+  }
+  const refusal = partsRefusal(issue, listing)
   if (refusal !== undefined) {
     return { ...item, refusal }
   }
-  const parts = subIssues.filter((sub) => sub.open || inRepositoryOf(issue, sub.issue)).map(partOf)
+  const parts = listing.subIssues
+    .filter((sub) => sub.open || inRepositoryOf(issue, sub.issue))
+    .map(partOf)
   if (parts.length === 0) {
     return item
   }

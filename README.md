@@ -1875,6 +1875,10 @@ number and title, nothing more. Nothing is planned or cut up; see
 
 - A sub-issue that the filter also selects is never taken as an item of its own
   while its parent issue is selected: it is that item's part.
+- If GitHub's sub-issue count and listing disagree, or the listing repeats a
+  sub-issue, makina refreshes both once. If the problem persists, intake waits
+  before taking the item and reports the issue number and counts. Check that
+  the configured GitHub credential can see every sub-issue, then retry intake.
 - An item is blocked, with the cause posted
   on the issue and nothing read, when an open sub-issue lies in another
   repository or has sub-issues of its own (those

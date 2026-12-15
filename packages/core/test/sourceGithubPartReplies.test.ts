@@ -7,10 +7,12 @@ import {
   REPOSITORY_URL_KEY,
   SUB_ISSUES_SUMMARY_KEY,
 } from "../src/externalKeys.ts"
+import { NOT_MODIFIED_STATUS } from "../src/httpAttempt.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import type { WorkItem } from "../src/workSource.ts"
-import { FAST_LIMITS, jsonReply, NOT_FOUND, rejectionOf, withService } from "./httpServer.ts"
+import { FAST_LIMITS, jsonReply, NOT_FOUND, OK, rejectionOf, withService } from "./httpServer.ts"
+import { required } from "./required.ts"
 
 const REPOSITORY = "octo/widgets"
 const TOKEN = "test-token"
@@ -23,6 +25,8 @@ const PARENT = 3
 /** Its sub-issues. */
 const FIRST = 4
 const SECOND = 5
+const PARENT_PATH = `/repos/${REPOSITORY}/issues/${PARENT}`
+const SUB_ISSUES_PATH = `${PARENT_PATH}/sub_issues`
 
 /** An issue as GitHub's listing writes it, in the repository at `repository`. */
 function issue(number: number, repository: string = HERE): Record<string, unknown> {
@@ -79,7 +83,7 @@ async function failureOver(listed: unknown, subIssues: unknown): Promise<string>
 
 test("an open sub-issue of another repository refuses its item, by its web address", async () => {
   const foreign = issue(FIRST, ELSEWHERE)
-  const [item] = await itemsOver([parent()], [foreign, issue(SECOND)])
+  const [item] = await itemsOver([parent(2)], [foreign, issue(FIRST)])
   expect(item?.refusal).toBe(
     `its open sub-issues must be in the same repository to be read and closed with it, and these are not: ${String(foreign[HTML_URL_KEY])}`,
   )
@@ -99,7 +103,7 @@ test("an open sub-issue whose reply names no repository is not taken for one of 
 
 test("a closed sub-issue of another repository is left out, and an item left with none has no parts", async () => {
   const closedElsewhere = { ...issue(FIRST, ELSEWHERE), state: "closed" }
-  const [item] = await itemsOver([parent()], [closedElsewhere, issue(SECOND)])
+  const [item] = await itemsOver([parent(2)], [closedElsewhere, issue(SECOND)])
   expect(item?.refusal).toBeUndefined()
   expect(item?.parts?.map((part) => part.key)).toEqual([String(SECOND)])
   const [bare] = await itemsOver([parent()], [closedElsewhere])
@@ -115,6 +119,96 @@ test("a pull request among the sub-issues is skipped", async () => {
   const pull = { ...issue(FIRST), [PULL_REQUEST_KEY]: { url: "https://x.test/pulls/4" } }
   const [item] = await itemsOver([parent()], [pull, issue(SECOND)])
   expect(item?.parts?.map((part) => part.key)).toEqual([String(SECOND)])
+})
+
+test.each([
+  {
+    cause: "an empty list",
+    listedParts: [],
+    refreshedParent: { ...parent(2), [SUB_ISSUES_SUMMARY_KEY]: undefined },
+    message: `GitHub reports 2 sub-issues for issue #${PARENT} but listed 0 after a refresh.`,
+  },
+  {
+    cause: "a repeated sub-issue",
+    listedParts: [issue(FIRST), issue(FIRST)],
+    refreshedParent: parent(2),
+    message: `GitHub repeated sub-issues for issue #${PARENT} after a refresh (1 unique, 2 listed, 2 reported).`,
+  },
+])("$cause defers intake after one read-only refresh", async (scenario) => {
+  await withService(
+    (request) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === SUB_ISSUES_PATH) {
+        return jsonReply(scenario.listedParts)
+      }
+      if (pathname === PARENT_PATH) {
+        return jsonReply(scenario.refreshedParent)
+      }
+      return jsonReply([parent(2)])
+    },
+    async (service) => {
+      const source = githubSource(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        { labels: [LABEL] },
+        FAST_LIMITS,
+      )
+      const [item] = await source.items(undefined, { includeParts: false })
+      const hydrate = required(source.withParts, "the GitHub source's withParts")
+      const error = await rejectionOf(hydrate(required(item, "the selected issue")), "withParts")
+      expect(error).toBeInstanceOf(HttpRequestError)
+      expect(error).toHaveProperty("kind", "malformed")
+      expect(errorMessage(error)).toBe(
+        `${scenario.message} Check that the configured GitHub credential can see every sub-issue, then retry intake.`,
+      )
+      expect(service.requests.map(({ method, target }) => [method, target.split("?")[0]])).toEqual([
+        ["GET", `/repos/${REPOSITORY}/issues`],
+        ["GET", SUB_ISSUES_PATH],
+        ["GET", PARENT_PATH],
+        ["GET", SUB_ISSUES_PATH],
+      ])
+    },
+  )
+})
+
+test("a refreshed summary and an uncached sub-issue list can resolve a count mismatch", async () => {
+  let changed = false
+  const ifNoneMatch: (string | null)[] = []
+  await withService(
+    (request) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === SUB_ISSUES_PATH) {
+        const etag = request.headers.get("if-none-match")
+        ifNoneMatch.push(etag)
+        if (etag !== null) {
+          return new Response(null, { status: NOT_MODIFIED_STATUS })
+        }
+        if (changed) {
+          return jsonReply([issue(SECOND)])
+        }
+        return jsonReply([issue(FIRST)], OK, { etag: '"old-parts"' })
+      }
+      if (pathname === PARENT_PATH) {
+        return jsonReply(parent())
+      }
+      if (changed) {
+        return jsonReply([parent(2)])
+      }
+      return jsonReply([parent()])
+    },
+    async (service) => {
+      const source = githubSource(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        { labels: [LABEL] },
+        FAST_LIMITS,
+      )
+      const [first] = await source.items()
+      expect(first?.parts?.map((part) => part.key)).toEqual([String(FIRST)])
+      changed = true
+      const [updated] = await source.items()
+      expect(updated?.parts?.map((part) => part.key)).toEqual([String(SECOND)])
+      expect(ifNoneMatch).toEqual([null, '"old-parts"', null])
+    },
+  )
 })
 
 test("a reply without the sub-issue fields, as an older server's, reads an issue without parts", async () => {
