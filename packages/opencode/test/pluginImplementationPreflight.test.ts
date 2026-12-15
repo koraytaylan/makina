@@ -186,7 +186,7 @@ test("a resumed run admitted while the plugin unloads tells the conversation it 
   // Let the next plugin instance finish the resumed run so no work outlives the test.
   await command(api)
   const finished = await resumedOutcome(undefined)
-  expect(await finished).toContain("completed: plan 0001-result")
+  expect(finished).toContain("completed: plan 0001-result")
 })
 
 test("a resumed run admitted while the plugin unloads reports finally when it cannot resume", async () => {

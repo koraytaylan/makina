@@ -143,7 +143,7 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   await command(api)
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
-  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
   await api.waitForReportContaining("completed: plan 0001-result")
   expect(factoryReports(api)).toHaveLength(1)
@@ -240,7 +240,7 @@ test("an unload notice with activity warnings drops the manual resume and keeps 
   // Let the next plugin instance finish the resumed run so no work outlives the test.
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
-  expect(await await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
+  expect(await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
 })
 
 test("a successor waits while an unloaded predecessor's report delivery is still draining via runEnding", async () => {

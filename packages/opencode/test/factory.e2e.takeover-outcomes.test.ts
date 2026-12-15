@@ -5,12 +5,11 @@ import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "@makina/core/taskRetry.ts"
 import { failedReport } from "@makina/core/test/developerReport.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import {
-  CANCELLATION_POLL_INTERVAL_MS,
   FACTORY_TEST_TIMEOUT_MS,
   MODELS_REVIEWER_ONLY,
   registerFactoryE2eHooks,
-  sleep,
   WHITESPACE_CHECK,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -169,12 +168,18 @@ async function watchRegistrations(root: string): Promise<RegistrationWatch> {
 test(
   "role subagents work in parallel; no conversation overlaps, and parallel task workers serialize shared Git worktree registration",
   async () => {
+    const both = Promise.withResolvers<void>()
+    const checkouts = new Set<string>()
     const h = await harness(
       "parallel-models",
       "true",
       {
         develop: async ({ prompt }) => {
-          await sleep(CANCELLATION_POLL_INTERVAL_MS)
+          checkouts.add(checkoutOf(prompt))
+          if (checkouts.size === 2) {
+            both.resolve()
+          }
+          await within(both.promise, "both developer checkouts", STEP_WAIT_MS)
           return devWork(prompt)
         },
         review: ACCEPT,

@@ -11,7 +11,8 @@ import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { createPlanningBranch } from "@makina/core/planningBranch.ts"
 import { savePlanningRecord } from "@makina/core/planningRecords.ts"
-import { pollUntil } from "@makina/core/test/timing.ts"
+import { autoResumePassesSettled } from "@makina/core/supervisedRuns.ts"
+import { pollUntil, STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { type CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   AUTO_RESUME_POLL_MS,
@@ -44,19 +45,16 @@ export function unloadFixtureRun(): void {
   abortBackgroundRun(backgroundRunKey(root, RESULT_SLUG))
 }
 
-/** Await the next started outcome for the fixture plan after the given one, within the poll budget. */
+/** Wait for startup adoption to finish before checking for a new run of the fixture plan. */
 export async function resumedOutcome(
   previous: Promise<string> | undefined,
-): Promise<Promise<string> | undefined> {
-  const key = backgroundRunKey(root, RESULT_SLUG)
-  const started = () => {
-    const candidate = backgroundRunOutcome(key)
-    if (candidate && candidate !== previous) {
-      return candidate
-    }
+): Promise<string | undefined> {
+  await within(autoResumePassesSettled(), "startup auto-resume", STEP_WAIT_MS)
+  const candidate = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  if (candidate !== previous) {
+    return candidate
   }
-  await eventually(() => started() !== undefined)
-  return started()
+  return undefined
 }
 
 /** Poll asynchronous plugin setup work until the condition holds or the bounded budget ends. */

@@ -4,12 +4,14 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
+// Each worker can run several Git and host processes concurrently. Keep process probes responsive.
+const DEFAULT_MAX_TEST_WORKERS = 10
 const TEST_PARALLEL_ENV = "MAKINA_TEST_PARALLEL"
 const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/u
 const EMPTY_TIMINGS = '{"version":1,"files":{}}\n'
 const TERMINATING_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"]
 /**
- * The per-test limit of the whole suite. It runs as many files at once as the machine has processors, so a
+ * The per-test limit of the whole suite. It runs files concurrently, so a
  * test that starts real processes takes several times what it takes alone, and on a small machine more than
  * bun's own five seconds. The limit guards against a hang and measures no speed; a file run alone keeps bun's.
  */
@@ -35,7 +37,7 @@ function configuredParallelism(): number {
   const hostParallelism = availableParallelism()
   const raw = Bun.env[TEST_PARALLEL_ENV]?.trim()
   if (raw === undefined || raw === "") {
-    return hostParallelism
+    return Math.min(hostParallelism, DEFAULT_MAX_TEST_WORKERS)
   }
   if (!POSITIVE_INTEGER_PATTERN.test(raw)) {
     process.stderr.write(

@@ -3476,6 +3476,11 @@ bunx --no-install tsc --noEmit
 bunx --no-install tsc --noEmit -p tsconfig.core.json
 ```
 
+The coverage suite runs up to ten test files concurrently by default.
+Each worker can start several Git and host processes. Set
+`MAKINA_TEST_PARALLEL` to a positive integer to tune the worker count,
+up to the available CPU parallelism.
+
 The checkout is a Bun workspace (`packages/core`, `packages/opencode`,
 `packages/claude`, `packages/claude-guard` and `packages/cli`, all private); every command runs
 from the repository root. `bunfig.toml` pins `[install] linker = "hoisted"`, so

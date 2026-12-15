@@ -46,7 +46,7 @@ async function reloadInterruptedAgain(
 ): Promise<{ report: string | undefined; attempts: number | undefined }> {
   const previous = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
-  const report = await await resumedOutcome(previous)
+  const report = await resumedOutcome(previous)
   return { report, attempts: readAutoResumeMarker(root, RESULT_SLUG)?.attempts }
 }
 
@@ -124,7 +124,7 @@ test("auto-resume waits for a predecessor's run lock and starts once it is relea
     released = true
     const resumed = await resumedOutcome(interruptedOutcome)
     expect(resumed).toBeDefined()
-    expect(await resumed).toContain("completed: plan 0001-result")
+    expect(resumed).toContain("completed: plan 0001-result")
     expect(resumeNotice(api)).toBeUndefined()
   } finally {
     if (!released) {
@@ -183,7 +183,7 @@ test("auto-resume retries a stale lock whose owner is unreadable instead of clea
   await rm(lock)
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
-  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumed).toContain("completed: plan 0001-result")
   expect(resumeNotice(api)).toBeUndefined()
 })
 
@@ -213,7 +213,7 @@ test("auto-resume judges the checkpoint only after a still-running predecessor r
     released = true
     const resumed = await resumedOutcome(interruptedOutcome)
     expect(resumed).toBeDefined()
-    expect(await resumed).toContain("completed: plan 0001-result")
+    expect(resumed).toContain("completed: plan 0001-result")
     expect(resumeNotice(api)).toBeUndefined()
   } finally {
     if (!released) {

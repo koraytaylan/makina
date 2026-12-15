@@ -201,7 +201,7 @@ test("an auto-resumed run holds a new location anchor and releases it before its
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
   const resumed = await resumedOutcome(interruptedOutcome)
-  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumed).toContain("completed: plan 0001-result")
   await api.waitForReportContaining("completed: plan 0001-result")
   const title = anchorTitle(RESULT_SLUG)
   expect(api.anchors.map((anchor) => anchor.title)).toEqual([title, title])

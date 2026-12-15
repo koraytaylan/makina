@@ -172,7 +172,7 @@ test("a host opened in a checkout subdirectory auto-resumes the run saved at the
   await command(api, true, undefined, { directory: join(root, "src") })
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(resumed).toBeDefined()
-  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumed).toContain("completed: plan 0001-result")
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
@@ -191,7 +191,7 @@ test("only the invoking conversation's location adopts an interrupted run, not a
   expect(resumeNotice(api)).toBeUndefined()
   await command(api)
   const resumed = await resumedOutcome(interruptedOutcome)
-  expect(await resumed).toContain("completed: plan 0001-result")
+  expect(resumed).toContain("completed: plan 0001-result")
 })
 
 test("a marked run whose engine died before recording the unload's stop is resumed", async () => {
