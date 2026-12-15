@@ -56,6 +56,7 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
     permissions: options.permissions,
   })
   try {
+    options.signal?.throwIfAborted()
     await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
     journalFailure("role setup", error, { sessionId: session.id })
@@ -122,11 +123,13 @@ async function prepareRoleSession(
   sessionId: string,
 ): Promise<void> {
   if (capabilities.move) {
-    await moveSessionToDirectory(api, capabilities.move, sessionId, options.directory)
+    await moveSessionToDirectory(api, capabilities.move, sessionId, options)
   } else {
     await boundedHostRequest(
       (signal) => verifySessionDirectory(api, sessionId, options.directory, signal),
       HOST_REQUEST_TIMEOUT_MS,
+      undefined,
+      options.signal,
     )
   }
   await roleMilestone(api, options.parentID, "Isolating the role's environment.", {
@@ -161,7 +164,11 @@ async function prepareRoleSession(
  * @throws The `options.signal` reason when it was aborted before the session was created.
  */
 async function createRoleSession(api: SessionApi, options: SpawnOptions): Promise<{ id: string }> {
-  const parentId = await liveParentId(api, api.roleParent?.(options.parentID) ?? options.parentID)
+  const parentId = await liveParentId(
+    api,
+    api.roleParent?.(options.parentID) ?? options.parentID,
+    options.signal,
+  )
   // An abort that arrived while the spawn prepared or looked up its parent ends it before the host creates a session.
   options.signal?.throwIfAborted()
   try {
@@ -170,15 +177,22 @@ async function createRoleSession(api: SessionApi, options: SpawnOptions): Promis
     if (!(parentId && isSessionLostError(error))) {
       throw error
     }
+    options.signal?.throwIfAborted()
     return createChildSession(api, options, undefined)
   }
 }
 
-async function liveParentId(api: SessionApi, parentId: string): Promise<string | undefined> {
+async function liveParentId(
+  api: SessionApi,
+  parentId: string,
+  cancelSignal?: AbortSignal,
+): Promise<string | undefined> {
   try {
     await boundedHostRequest(
       (signal) => api.get({ [SESSION_ID_FIELD]: parentId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
+      undefined,
+      cancelSignal,
     )
     return parentId
   } catch (error) {
@@ -205,7 +219,12 @@ function createChildSession(
     model: options.model,
     ...(options.task !== undefined && { task: options.task }),
   }
-  return boundedHostRequest((signal) => api.create(spec, { signal }), HOST_REQUEST_TIMEOUT_MS)
+  return boundedHostRequest(
+    (signal) => api.create(spec, { signal }),
+    HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    options.signal,
+  )
 }
 
 /**
@@ -217,13 +236,21 @@ async function moveSessionToDirectory(
   api: SessionApi,
   move: NonNullable<SessionApi["move"]>,
   sessionId: string,
-  directory: string,
+  options: Pick<SpawnOptions, "directory" | "signal">,
 ): Promise<void> {
-  await boundedHostRequest(async (signal) => {
-    await move({ [SESSION_ID_FIELD]: sessionId, directory, delivery: "steer" }, { signal })
-    await api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal })
-    await verifySessionDirectory(api, sessionId, directory, signal)
-  }, HOST_REQUEST_TIMEOUT_MS)
+  await boundedHostRequest(
+    async (signal) => {
+      await move(
+        { [SESSION_ID_FIELD]: sessionId, directory: options.directory, delivery: "steer" },
+        { signal },
+      )
+      await api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal })
+      await verifySessionDirectory(api, sessionId, options.directory, signal)
+    },
+    HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    options.signal,
+  )
 }
 
 /**

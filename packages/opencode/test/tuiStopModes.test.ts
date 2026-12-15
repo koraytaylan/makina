@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
+import { startControl } from "@makina/core/backgroundControl.ts"
 import { CURRENT_SESSION_ID_KEY } from "@makina/core/externalKeys.ts"
 import { repositoryRoot } from "@makina/core/gitRepository.ts"
 import {
+  AUTO_MODE,
   AUTO_MODE_STOP_REASON,
-  startAutoModeControl,
   startWatchControl,
   WATCH_STOP_REASON,
   watchRecordPath,
@@ -38,7 +39,11 @@ test("the watch and an auto mode are named and each is ended by its own stop mar
     const root = await repositoryRoot(h.root)
     const never = new AbortController().signal
     const watch = await startWatchControl(root, never, POLLING)
-    const auto = await startAutoModeControl(root, never, POLLING)
+    const auto = await startControl(AUTO_MODE, root, never, {
+      ...POLLING,
+      label: "auto mode",
+      token: "auto",
+    })
     try {
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)

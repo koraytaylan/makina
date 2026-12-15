@@ -1,10 +1,12 @@
 /** The background automatic repair of a plan whose admission was refused for a defect of the plan itself. */
+import { backgroundRunKey } from "./backgroundRun.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { implementInvocation } from "./permissions.ts"
 import type { RunDependencies, RunEnding, RunSupervision } from "./pluginContract.ts"
 import { deliverRunReport, repairStop, selfRepairUnloadedNotice } from "./pluginRunReport.ts"
 import { repairFailedRun } from "./pluginSelfRepair.ts"
 import { notifier } from "./sessionActivity.ts"
+import { trackRunEnding } from "./supervisedRuns.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**
@@ -55,12 +57,14 @@ function repairRefusedAdmission(
       await releaseLocation()
     }
   }
-  return supervision.lifetime.hold(
+  const held = supervision.lifetime.hold(
     repair().catch((error: unknown): RunEnding => {
       log(`makina admission repair of ${planPath} failed: ${errorMessage(error)}`)
       return "unfinished"
     }),
   )
+  trackRunEnding(backgroundRunKey(deps.root, deps.plan.slug), held)
+  return held
 }
 
 /** The notice for a refused plan whose automatic repair a host unload interrupted before any run was saved. */

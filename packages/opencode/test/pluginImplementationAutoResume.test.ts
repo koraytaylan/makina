@@ -13,6 +13,7 @@ import { requestStop } from "@makina/core/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { MAX_AUTO_RESUME_ATTEMPTS } from "@makina/core/pluginContract.ts"
+import { runEnding } from "@makina/core/supervisedRuns.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -65,7 +66,10 @@ test("an auto-resume refused for a defect of the plan is repaired instead of rep
   const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await commitBroadTouches()
-  api.onRepair = () => requestStop(root, RESULT_SLUG, "dashboard")
+  api.onRepair = () => {
+    expect(runEnding(backgroundRunKey(root, RESULT_SLUG))).toBeDefined()
+    return requestStop(root, RESULT_SLUG, "dashboard")
+  }
   await command(api)
   const notice = await api.waitForNoticeContaining("is repairing the run of docs/plans/0001-result")
   expect(String(notice.description)).toContain("junior-task bounds")

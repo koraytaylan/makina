@@ -1,8 +1,11 @@
+import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
-import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
-import { acquireLock } from "./checkpointLock.ts"
+import { factoryDir, loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
+import { acquireLock, underLockGuard } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { applyFactoryConfig } from "./config.ts"
+import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import {
@@ -20,6 +23,7 @@ import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { feedbackAdmission, isFeedbackRun } from "./feedbackAdmission.ts"
+import { PRIVATE_DIRECTORY_MODE } from "./fsPath.ts"
 import { journalFailure } from "./journal.ts"
 import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
@@ -92,12 +96,40 @@ async function executeStartedFactory(
   throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
 }
 
+/**
+ * Acquire the plan's run lock; when request delivery is configured, serialize the
+ * one-in-flight check and lock acquisition under one repository-level guard so two
+ * concurrent starts never acquire both locks and mutually refuse.
+ */
+async function acquireStartLock(
+  deps: FactoryDeps,
+): Promise<{ readonly release: () => Promise<void> } | { readonly refused: string }> {
+  const takeLock = () => acquireLock(deps.root, deps.plan.slug, { clearsLeftoverStop: true })
+  if (deps.config.delivery === undefined) {
+    return { release: await takeLock() }
+  }
+  const factoryRoot = factoryDir(deps.root)
+  await mkdir(factoryRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const guard = join(factoryRoot, "delivery.guard")
+  return underLockGuard(guard, "another delivery start is checking in-flight plans", async () => {
+    const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
+    if (inFlight !== undefined) {
+      return { refused: inFlight }
+    }
+    return { release: await takeLock() }
+  })
+}
+
 async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
   applyFactoryConfig(deps.config)
-  const release = await acquireLock(deps.root, deps.plan.slug, { clearsLeftoverStop: true })
+  const lock = await acquireStartLock(deps)
+  if ("refused" in lock) {
+    return unrepairable(await recordedAdmissionRefusal(deps, lock.refused))
+  }
+  const { release } = lock
   await reapRunLeftovers(deps)
   const sessions = new Set<string>()
   const monitor = startStopMonitor({

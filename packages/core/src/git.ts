@@ -181,11 +181,16 @@ async function refuseMarksInLinkedCheckout(
  * itself. A listing that exits with a failure refuses nothing: Git could read no index there, so the
  * comparison trusted none.
  */
-async function refuseMarkedIndex(cwd: string, { indexFile, timeoutMs }: GitOptions): Promise<void> {
+async function refuseMarkedIndex(cwd: string, options: GitOptions): Promise<void> {
   if (!(await inLinkedCheckout(cwd))) {
     return
   }
-  const listed = await runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], { indexFile, timeoutMs })
+  const { indexFile, timeoutMs, signal } = options
+  const listed = await runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], {
+    indexFile,
+    timeoutMs,
+    signal,
+  })
   if (listed.code === 0) {
     await refuseMarks(cwd, indexEntries(listed.stdout))
   }
@@ -281,10 +286,8 @@ async function gitStatusWithIndex(
   options: GitOptions = {},
 ): Promise<{ result: RunResult; entries: IndexEntry[] }> {
   let entries: IndexEntry[] = []
-  const indexOptions: GitOptions = {
-    indexFile: options.indexFile,
-    timeoutMs: options.timeoutMs,
-  }
+  const { indexFile, timeoutMs, signal } = options
+  const indexOptions: GitOptions = { indexFile, timeoutMs, signal }
   const result = await journaled({ cwd, args, input: options.input }, async () => {
     await refuseAdd(cwd, args, options)
     const [statusResult, listed] = await Promise.all([

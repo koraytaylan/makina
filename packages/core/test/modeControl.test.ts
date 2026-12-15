@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import type { BackgroundControl } from "../src/backgroundControl.ts"
+import { type BackgroundControl, startControl } from "../src/backgroundControl.ts"
 import {
   AUTO_MODE_STOP_REASON,
   liveModes,
@@ -12,6 +12,7 @@ import {
   resumableWatch,
   startAutoModeControl,
   startWatchControl,
+  WATCH,
   WATCH_STOP_REASON,
   watchIsLive,
   watchRecordPath,
@@ -137,7 +138,14 @@ test("auto mode is exclusive in a repository, and the watch is listed before it"
   await expect(startAutoModeControl(root, never(), POLLING)).rejects.toThrow(
     "refused: auto mode is already running for this repository",
   )
-  const watch = await startWatchControl(root, never(), POLLING)
+  await expect(startWatchControl(root, never(), POLLING)).rejects.toThrow(
+    "refused: auto mode is already running for this repository",
+  )
+  const watch = await startControl(WATCH, root, never(), {
+    ...POLLING,
+    label: "the watch",
+    token: "watch",
+  })
   const modes = await liveModes(root)
   expect(modes.map((mode) => mode.kind)).toEqual(["watch", "auto"])
   const [, target] = modes
@@ -216,3 +224,30 @@ test("a stop its process died before obeying turns the watch off instead of resu
   expect(await readWatchRecord(root)).toBeUndefined()
   await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
 })
+
+const MODE_EXCLUSION_ROUNDS = 10
+
+test(
+  "concurrent auto mode and watch starts admit only one mode",
+  async () => {
+    const counts = await mapSequentially(
+      Array.from({ length: MODE_EXCLUSION_ROUNDS }),
+      async () => {
+        const results = await Promise.allSettled([
+          startAutoModeControl(root, never(), POLLING),
+          startWatchControl(root, never(), POLLING),
+        ])
+        const active: BackgroundControl[] = []
+        for (const result of results) {
+          if (result.status === "fulfilled") {
+            active.push(result.value)
+          }
+        }
+        await Promise.all(active.map((control) => control.dispose()))
+        return active.length
+      },
+    )
+    expect(counts).toEqual(Array.from({ length: MODE_EXCLUSION_ROUNDS }, () => 1))
+  },
+  GUARD_TEST_TIMEOUT_MS,
+)

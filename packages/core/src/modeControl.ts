@@ -18,7 +18,7 @@ import {
   requestControlStop,
   startControl,
 } from "./backgroundControl.ts"
-import { LockHeldError } from "./checkpointLock.ts"
+import { LockHeldError, underLockGuard } from "./checkpointLock.ts"
 import { WATCH_COMMAND_TEXT, WATCH_STATUS_ARGUMENT } from "./commandText.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { asRefusal, errorCode } from "./errorMessage.ts"
@@ -31,7 +31,7 @@ import {
 } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
-import { repositoryIdentity } from "./stateHome.ts"
+import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 /** Abort reason recorded when a kill switch stops auto mode. */
 const AUTO_MODE_STOP_REASON = "auto mode stopped by the Makina kill switch"
@@ -107,38 +107,95 @@ const WATCH_SPEC: ExclusiveModeSpec = {
   busyText: "a watch is already running for this repository",
 }
 
-/** Register one exclusive mode lock, reaping any dead owner on EEXIST and refusing a live/unverified holder. */
-function startExclusiveControl(
+/** Guard directory serializing opposing mode checks and lock acquisition for `repository`. */
+function modeGuardPath(repository: string): string {
+  return join(makinaStateHome(), "modes", `${repoKey(repository)}.guard`)
+}
+
+/** Refusal text when the opposing exclusive mode already holds or may hold its lock. */
+async function opposingModeRefusal(
+  starting: keyof typeof MODE_LABELS,
+  checkout: string,
+  repository: string,
+): Promise<string | undefined> {
+  if (starting === "auto") {
+    const watch = await registeredWatchOf(checkout, repository)
+    if (watch !== undefined) {
+      return unverifiedWatchText(watch.lockError) ?? WATCH_IMPLEMENTS
+    }
+    return undefined
+  }
+  const [auto] = await liveControls(AUTO_MODE, checkout, repository)
+  if (auto !== undefined) {
+    return (
+      unverifiedModeText("auto", auto.lockError) ??
+      "auto mode is already running for this repository"
+    )
+  }
+  return undefined
+}
+
+/** Acquire the control lock for `spec`, reaping one dead owner on `EEXIST` before refusing. */
+async function registerExclusiveControl(
   spec: ExclusiveModeSpec,
   checkout: string,
   parent: AbortSignal,
-  options: ModeOptions = {},
+  options: ModeOptions & { readonly reaping: boolean },
 ): Promise<BackgroundControl> {
   const { kind, modeKey, token, busyText } = spec
   const label = MODE_LABELS[modeKey]
   const refusalText = (lockError: string | undefined) =>
     unverifiedModeText(modeKey, lockError) ?? busyText
-  const register = async (reaping: boolean): Promise<BackgroundControl> => {
-    try {
-      return await startControl(kind, checkout, parent, { ...options, label, token })
-    } catch (error) {
-      if (error instanceof LockHeldError) {
-        throw new Error(asRefusal(refusalText(error.message)), { cause: error })
-      }
-      if (errorCode(error) !== FILE_EXISTS_CODE) {
-        throw error
-      }
-      if (!reaping) {
-        throw new Error(asRefusal(refusalText(undefined)), { cause: error })
-      }
-      const [listed] = await liveControls(kind, checkout)
-      if (listed !== undefined) {
-        throw new Error(asRefusal(refusalText(listed.lockError)), { cause: error })
-      }
-      return register(false)
+  try {
+    return await startControl(kind, checkout, parent, { ...options, label, token })
+  } catch (error) {
+    if (error instanceof LockHeldError) {
+      throw new Error(asRefusal(refusalText(error.message)), { cause: error })
     }
+    if (errorCode(error) !== FILE_EXISTS_CODE) {
+      throw error
+    }
+    if (!options.reaping) {
+      throw new Error(asRefusal(refusalText(undefined)), { cause: error })
+    }
+    const [listed] = await liveControls(kind, checkout)
+    if (listed !== undefined) {
+      throw new Error(asRefusal(refusalText(listed.lockError)), { cause: error })
+    }
+    return registerExclusiveControl(spec, checkout, parent, { ...options, reaping: false })
   }
-  return register(true)
+}
+
+/** Register one exclusive mode lock, reaping any dead owner on EEXIST and refusing a live/unverified holder. */
+async function startExclusiveControl(
+  spec: ExclusiveModeSpec,
+  checkout: string,
+  parent: AbortSignal,
+  options: ModeOptions = {},
+): Promise<BackgroundControl> {
+  const { modeKey, busyText } = spec
+  const repository = await repositoryIdentity(checkout)
+  const guard = modeGuardPath(repository)
+  await mkdir(dirname(guard), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  try {
+    return await underLockGuard(
+      guard,
+      `${MODE_LABELS[modeKey]} mode startup is active`,
+      async () => {
+        const conflicting = await opposingModeRefusal(modeKey, checkout, repository)
+        if (conflicting !== undefined) {
+          throw new Error(asRefusal(conflicting))
+        }
+        return registerExclusiveControl(spec, checkout, parent, { ...options, reaping: true })
+      },
+    )
+  } catch (error) {
+    if (error instanceof LockHeldError) {
+      const refusal = unverifiedModeText(modeKey, error.message) ?? busyText
+      throw new Error(asRefusal(refusal), { cause: error })
+    }
+    throw error
+  }
 }
 
 /** Register the one auto mode of `checkout`'s repository, so a second auto mode is refused and a kill switch ends it. */
@@ -360,6 +417,7 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
 
 export type { ModeTarget, WatchRecord }
 export {
+  AUTO_MODE,
   AUTO_MODE_STOP_REASON,
   autoModeKeptOut,
   liveAutoModes,
@@ -374,6 +432,7 @@ export {
   startAutoModeControl,
   startWatchControl,
   unverifiedWatchText,
+  WATCH,
   WATCH_STOP_REASON,
   watchIsLive,
   watchRecordPath,

@@ -231,6 +231,9 @@ test("a listing that fails fails the call as its own command, saying why it was 
   await expect(gitOk(root, ["rev-parse", "HEAD"])).rejects.toThrow(LISTING_FAILURE)
 })
 
+const SHORT_CALLER_TIMEOUT_MS = 25
+const LONG_CALLER_TIMEOUT_MS = 5000
+
 test("a call whose hooks could not be listed answers the listing's exit status and the reason, and ran nothing", async () => {
   const { root } = await repository()
   await writeFile(join(root, ".git", "config"), "[hook\n")
@@ -241,4 +244,40 @@ test("a call whose hooks could not be listed answers the listing's exit status a
   expect(answer.stderr.startsWith(NOT_RUN)).toBe(true)
   expect(answer.stderr).toContain("bad config")
   expect((await sh(root, "test ! -e .git/refs/heads/never-made")).code).toBe(0)
+})
+
+test("a short caller timeout on configured-hook discovery does not kill a concurrent caller's shared probe", async () => {
+  const { root } = await repository()
+  const real = (await sh(root, "command -v git")).output.trim()
+  const stub = await programStub(
+    "git",
+    `for arg in "$@"; do
+  if [ "$arg" = "--get-regexp" ]; then
+    sleep 0.1
+    break
+  fi
+done
+exec '${real}' "$@"`,
+  )
+  forgetHookListings()
+  const head = (await sh(root, "git rev-parse HEAD")).output.trim()
+  await withEnv(
+    { [PATH_KEY]: `${stub}${delimiter}${hostEnvironment()[PATH_KEY] ?? ""}` },
+    async () => {
+      const settle = (call: Promise<string>) =>
+        call.then(
+          (value) => ({ ok: true as const, value: value.trim() }),
+          (error: unknown) => ({ ok: false as const, error: errorMessage(error) }),
+        )
+      const [shortCall, longCall] = await Promise.all([
+        settle(gitOk(root, ["rev-parse", "HEAD"], { timeoutMs: SHORT_CALLER_TIMEOUT_MS })),
+        settle(gitOk(root, ["rev-parse", "HEAD"], { timeoutMs: LONG_CALLER_TIMEOUT_MS })),
+      ])
+      expect(shortCall.ok).toBe(false)
+      expect(String((shortCall as { error?: string }).error)).toContain(
+        `timed out after ${SHORT_CALLER_TIMEOUT_MS}ms`,
+      )
+      expect(longCall).toEqual({ ok: true, value: head })
+    },
+  )
 })

@@ -37,7 +37,7 @@ async function isolateRoleEnvironment(
   sessionId: string,
   options: Pick<
     SpawnOptions,
-    "directory" | "permissions" | "toolchains" | "readable" | "stepLimit"
+    "directory" | "permissions" | "toolchains" | "readable" | "stepLimit" | "signal"
   >,
 ): Promise<void> {
   const { directory } = options
@@ -71,6 +71,8 @@ async function isolateRoleEnvironment(
         { signal },
       ),
     HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    options.signal,
   )
 }
 

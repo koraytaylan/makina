@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import { saveCheckpoint } from "../src/checkpoint.ts"
-import { acquireLock } from "../src/checkpointLock.ts"
+import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { inFlightRefusal } from "../src/deliveryInFlight.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import { type FactoryStart, startFactory } from "../src/factory.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { baseCheckpoint, COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -65,4 +68,56 @@ test("local delivery never refuses a plan as in flight", async () => {
   const root = await scratch()
   await inReview(root, REVIEWED)
   expect(await inFlightRefusal(root, NEXT, LOCAL)).toBeUndefined()
+})
+
+test("with request delivery a plan is refused while another plan is repairing or starting", async () => {
+  const root = await scratch()
+  const releaseRepair = await acquireSelfRepairLock(root, REVIEWED)
+  try {
+    expect(await inFlightRefusal(root, NEXT, DELIVERING)).toBe(
+      `refused: ${REVIEWED} is repairing; with request delivery one plan is in flight at a time, so ${NEXT} starts after ${REVIEWED} is delivered and its request is merged`,
+    )
+  } finally {
+    await releaseRepair()
+  }
+  const releaseAdmission = await acquireAdmissionLock(root, REVIEWED)
+  try {
+    expect(await inFlightRefusal(root, NEXT, DELIVERING)).toBe(
+      `refused: ${REVIEWED} is starting; with request delivery one plan is in flight at a time, so ${NEXT} starts after ${REVIEWED} is delivered and its request is merged`,
+    )
+  } finally {
+    await releaseAdmission()
+  }
+})
+
+function settledOutcome(started: FactoryStart): Promise<string> {
+  if (started.kind === "refused") {
+    return Promise.resolve(started.message)
+  }
+  return started.outcome.catch((error: unknown) => String(error))
+}
+
+test("concurrent startFactory calls under request delivery serialize so only one checks in-flight refusal at a time", async () => {
+  const root = await scratch()
+  const depsOf = (slug: string): FactoryDeps => ({
+    root,
+    plan: {
+      slug,
+      relPath: `docs/plans/${slug}/PLAN.md`,
+      tasks: [],
+    } as never,
+    config: DELIVERING,
+    toolCalling: "code-mode",
+    api: { modelGrammar: { accepts: () => true, invalid: () => "" } } as never,
+    [INVOKING_SESSION_ID_KEY]: "parent-1",
+    log: () => undefined,
+  })
+  const concurrent = await Promise.all([startFactory(depsOf(REVIEWED)), startFactory(depsOf(NEXT))])
+  const concurrentOutcomes = await Promise.all(concurrent.map(settledOutcome))
+  expect(concurrentOutcomes).toHaveLength(2)
+  expect(
+    concurrentOutcomes.filter((text) =>
+      text.includes("with request delivery one plan is in flight at a time"),
+    ).length,
+  ).toBeLessThanOrEqual(1)
 })

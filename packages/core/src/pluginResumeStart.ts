@@ -20,6 +20,7 @@ import {
   type ResumeInput,
   type ResumeOutcome,
   type RunDependencies,
+  type RunEnding,
 } from "./pluginContract.ts"
 import { reportingCheckpoint } from "./pluginResumeInput.ts"
 import {
@@ -117,6 +118,27 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
   return startResumedRun(input, checkpoint, marker)
 }
 
+/** Continue auto mode on the remaining plans once `ending` settles, when the unloaded run was under auto mode. */
+function continueAutoModeIfNeeded(
+  input: ResumeInput,
+  dependencies: RunDependencies,
+  ending: Promise<RunEnding>,
+  auto: boolean | undefined,
+): void {
+  if (!auto) {
+    return
+  }
+  startAutoModeInBackground(
+    input,
+    {
+      sessionId: dependencies[INVOKING_SESSION_ID_KEY],
+      root: input.root,
+      planFilter: dependencies.config.planFilter,
+    },
+    { slug: input.slug, ending },
+  )
+}
+
 /**
  * Deliver a resumed run's report and, when auto mode started the run before the reload, let
  * auto mode carry on with the remaining plans once the run settled, under the plan filter of the
@@ -130,17 +152,7 @@ function deliverResumedReport(
 ): void {
   const supervision = { ...input, ...autoModeField(prior.auto) }
   const ending = deliverRunReport(dependencies, outcome, supervision, prior.attempts)
-  if (prior.auto) {
-    startAutoModeInBackground(
-      input,
-      {
-        sessionId: dependencies[INVOKING_SESSION_ID_KEY],
-        root: input.root,
-        planFilter: dependencies.config.planFilter,
-      },
-      { slug: input.slug, ending },
-    )
-  }
+  continueAutoModeIfNeeded(input, dependencies, ending, prior.auto)
 }
 
 /** An unload interrupted this failed run's automatic repair: continue the repair, not the run. */
@@ -153,6 +165,37 @@ function resumeFailedRepair(
   clearAutoResumeMarker(input.root, input.slug)
   deliverResumedReport(input, dependencies, Promise.resolve(failedRunReport(checkpoint)), prior)
   return "started"
+}
+
+/** Record the outcome of an unrepairable resume refusal and notify the invoking session. */
+async function handleRefusedResume(
+  input: ResumeInput,
+  checkpoint: ResumableCheckpoint,
+  message: string,
+): Promise<"refused"> {
+  const { api, log, root, slug, toolCalling } = input
+  // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
+  const refused = isRefusal(message)
+  if (refused) {
+    retainRefusedMarker(root, slug)
+  } else {
+    clearAutoResumeMarker(root, slug)
+  }
+  let cause: string
+  if (refused) {
+    cause = asRefusal(message)
+  } else {
+    cause = message
+  }
+  const attempts = readAutoResumeMarker(root, slug)?.attempts
+  let choice: string
+  if (refused) {
+    choice = retainedResumeAdvice(toolCalling, checkpoint.planDir, attempts)
+  } else {
+    choice = clearedResumeAdvice(toolCalling, checkpoint.planDir)
+  }
+  await noticeResumeNotStarted({ api, log, checkpoint, slug, toolCalling }, cause, choice)
+  return "refused"
 }
 
 /**
@@ -200,32 +243,17 @@ async function startResumedRun(
   }
   if (admission.kind === "refused" && admission.repairable) {
     clearAutoResumeMarker(root, slug)
-    repairRefusedAdmission(dependencies, admission.message, input, priorAttempts)
+    const ending = repairRefusedAdmission(
+      dependencies,
+      admission.message,
+      { ...input, ...autoModeField(auto) },
+      priorAttempts,
+    )
+    continueAutoModeIfNeeded(input, dependencies, ending, auto)
     return "started"
   }
   if (admission.kind === "refused") {
-    // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
-    const refused = isRefusal(admission.message)
-    if (refused) {
-      retainRefusedMarker(root, slug)
-    } else {
-      clearAutoResumeMarker(root, slug)
-    }
-    let cause: string
-    if (refused) {
-      cause = asRefusal(admission.message)
-    } else {
-      cause = admission.message
-    }
-    const attempts = readAutoResumeMarker(root, slug)?.attempts
-    let choice: string
-    if (refused) {
-      choice = retainedResumeAdvice(toolCalling, checkpoint.planDir, attempts)
-    } else {
-      choice = clearedResumeAdvice(toolCalling, checkpoint.planDir)
-    }
-    await noticeResumeNotStarted({ api, log, checkpoint, slug, toolCalling }, cause, choice)
-    return "refused"
+    return handleRefusedResume(input, checkpoint, admission.message)
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
   deliverResumedReport(input, dependencies, admission.outcome, prior)

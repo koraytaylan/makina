@@ -5,7 +5,7 @@
  */
 import { readdir } from "node:fs/promises"
 import { factoryDir, loadCheckpoint } from "./checkpoint.ts"
-import { runLockIsLive } from "./checkpointLock.ts"
+import { admissionIsLive, runIsStoppable, selfRepairIsLive } from "./checkpointLock.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -13,9 +13,11 @@ import type { FactoryConfig } from "./types.ts"
 /** What a refusal says the rule is. */
 const ONE_IN_FLIGHT = "with request delivery one plan is in flight at a time"
 
-/** Another plan that holds the place in flight: in review at `url`, or running. */
+/** Another plan that holds the place in flight: in review at `url`, repairing, admitting, or running. */
 type InFlight =
   | { readonly kind: "review"; readonly slug: string; readonly url: string }
+  | { readonly kind: "repairing"; readonly slug: string }
+  | { readonly kind: "admitting"; readonly slug: string }
   | { readonly kind: "running"; readonly slug: string }
 
 /** The run state directories of the repository's plans other than `slug`. */
@@ -26,16 +28,26 @@ async function otherRunSlugs(root: string, slug: string): Promise<string[]> {
     .map((entry) => entry.name)
 }
 
-/** Whether `slug`'s run is in review or live under its run lock. */
+/** Whether `slug`'s run is in review or live under its run, self-repair, or admission lock. */
 async function inFlightOf(root: string, slug: string): Promise<InFlight | undefined> {
   const checkpoint = await loadCheckpoint(root, slug)
   if (checkpoint?.phase === "review" && checkpoint.delivery !== undefined) {
     return { kind: "review", slug, url: checkpoint.delivery.url }
   }
-  if (await runLockIsLive(root, slug)) {
-    return { kind: "running", slug }
+  if (!(await runIsStoppable(root, slug))) {
+    return undefined
   }
-  return undefined
+  const [repairing, admitting] = await Promise.all([
+    selfRepairIsLive(root, slug).catch(() => false),
+    admissionIsLive(root, slug).catch(() => false),
+  ])
+  if (repairing) {
+    return { kind: "repairing", slug }
+  }
+  if (admitting) {
+    return { kind: "admitting", slug }
+  }
+  return { kind: "running", slug }
 }
 
 /** The refusal of `slug` while `other` holds the place in flight. */
@@ -43,7 +55,12 @@ function inFlightText(slug: string, other: InFlight): string {
   if (other.kind === "review") {
     return `refused: ${other.slug} is in review at ${other.url}; ${ONE_IN_FLIGHT}, so ${slug} starts after that request is merged`
   }
-  return `refused: ${other.slug} is running; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other.slug} is delivered and its request is merged`
+  const activity = new Map<Exclude<InFlight["kind"], "review">, string>([
+    ["repairing", "repairing"],
+    ["admitting", "starting"],
+    ["running", "running"],
+  ]).get(other.kind)
+  return `refused: ${other.slug} is ${activity}; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other.slug} is delivered and its request is merged`
 }
 
 /**

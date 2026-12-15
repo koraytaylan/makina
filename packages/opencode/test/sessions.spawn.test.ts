@@ -150,6 +150,30 @@ test("a spawn whose signal is not aborted creates its session", async () => {
   expect(created).toEqual(["child-1"])
 })
 
+test("an abort landing during createSession removes the newly created child session", async () => {
+  const controller = new AbortController()
+  const removed: string[] = []
+  const reason = new Error("cancelled mid-create")
+  const api = {
+    ...recordingHost([]),
+    create: () => {
+      controller.abort(reason)
+      return Promise.resolve({ id: "child-aborted" })
+    },
+    remove: (input: { [SESSION_ID_FIELD]: string }) => {
+      removed.push(input[SESSION_ID_FIELD])
+      return Promise.resolve()
+    },
+  } as unknown as SessionApi
+  await expect(
+    spawnSession(api, {
+      ...SIGNALLED_SPAWN,
+      signal: controller.signal,
+    }),
+  ).rejects.toBe(reason)
+  expect(removed).toEqual(["child-aborted"])
+})
+
 test("a deleted parent session yields a durable parentless replacement child", async () => {
   const created: Record<string, unknown>[] = []
   let directory = ""

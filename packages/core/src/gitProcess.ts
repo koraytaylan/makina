@@ -226,8 +226,10 @@ const HOOKS_NOT_LISTED = "its configured hooks could not be listed, so it was no
  */
 type HookListingResult = { names: readonly string[] } | { failure: RunResult }
 
-async function listConfiguredHooks(launch: GitLaunch): Promise<HookListingResult> {
-  const { cwd, command, options } = launch
+/** Command label used for the deduplicated configured-hook probe shared across callers in one `cwd`. */
+const HOOK_LISTING_COMMAND = "git config --get-regexp ^hooks\\."
+
+async function listConfiguredHooks(cwd: string): Promise<HookListingResult> {
   const files: FileHandle[] = []
   try {
     const stdout = await outputFile()
@@ -237,11 +239,13 @@ async function listConfiguredHooks(launch: GitLaunch): Promise<HookListingResult
     const listing = {
       cwd,
       args: [...HOOK_LISTING],
-      command,
-      options: { timeoutMs: options.timeoutMs },
+      command: HOOK_LISTING_COMMAND,
+      options: {},
     }
     const code = await spawnGit({ ...listing, stdout: stdout.fd, stderr: stderr.fd }, [])
-    const [out, err] = await Promise.all(files.map((file) => readOutput(file, command, cwd)))
+    const [out, err] = await Promise.all(
+      files.map((file) => readOutput(file, HOOK_LISTING_COMMAND, cwd)),
+    )
     if (code !== 0 && !(code === NO_MATCH_EXIT && out === "")) {
       return { failure: { code, stdout: out, stderr: err } }
     }
@@ -306,7 +310,7 @@ function configuredHooks(launch: GitLaunch): Promise<HookListingResult> {
   if (existing !== undefined) {
     return awaitHookListingWithTimeout(existing, launch)
   }
-  const pending = listConfiguredHooks(launch).finally(() => {
+  const pending = listConfiguredHooks(cwd).finally(() => {
     if (pendingMap.get(cwd) === pending) {
       pendingMap.delete(cwd)
     }
