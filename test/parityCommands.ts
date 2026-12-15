@@ -25,13 +25,20 @@ import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
 import { noop } from "@makina/core/noop.ts"
+import { actionSteps, ITEM_TRACKER_FLAG } from "@makina/core/nowAction.ts"
+import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import { startAutoImplement } from "@makina/core/pluginAutoImplement.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
+import { githubLines } from "@makina/core/test/factoryDeliveryFixture.ts"
+import type { FakeGithub } from "@makina/core/test/fakeGithub.ts"
+import { admittedIssue, LABEL } from "@makina/core/test/intakeFixture.ts"
 import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
+import { required } from "@makina/core/test/required.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
+import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { WATCH_NAME } from "@makina/core/watchSession.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import type { Hosted } from "./parityHosts.ts"
@@ -257,4 +264,34 @@ function commandScenarios(
   approveCommandScenario(hostName, hostFor)
 }
 
-export { commandScenarios, retryScenarios }
+/** Confirm an item of the first tracker and switch to the second before the host admits it. */
+async function confirmedItem(host: Hosted, first: FakeGithub, second: FakeGithub) {
+  const settings = (url: string) =>
+    writeSettings(
+      host.root,
+      ...githubLines(url),
+      "[source]",
+      'kind = "github"',
+      'approve = "manual"',
+      `labels = ["${LABEL}"]`,
+    )
+  const key = admittedIssue(first, "First issue")
+  const other = admittedIssue(second, "Other issue")
+  await settings(first.url)
+  const view = await loadNowView(host.root)
+  const next = view.quiet.find((section) => section.id === "next")
+  if (next?.kind !== "rows") {
+    throw new Error("No next items")
+  }
+  const steps = required(
+    actionSteps(required(next.rows[0]?.actions[0], "take it")),
+    "item confirmation",
+  )
+  const choice = required(steps.choices[0], "confirmed command")
+  await settings(second.url)
+  const run = (args = choice.args) => toldBy(host, choice.name, args)
+  const malformed = `${ITEM_TRACKER_FLAG} invalid ${key}`
+  return { key, other, question: steps.question, run, malformed }
+}
+
+export { commandScenarios, confirmedItem, retryScenarios }

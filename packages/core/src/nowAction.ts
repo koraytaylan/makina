@@ -15,6 +15,8 @@ import type { NowAction } from "./nowViewTypes.ts"
 
 /** The flag that approves a plan and then starts it in one step; the approval command reads it. */
 const APPROVE_START_FLAG = "--start"
+/** Both hosts can queue a command after confirmation. Its item must still belong to this tracker. */
+const ITEM_TRACKER_FLAG = "--tracker"
 
 /**
  * The confirm labels. The host's ask answers with the pick or with typed text alike, so a label a
@@ -41,6 +43,7 @@ const CANCEL_LABEL = "Cancel"
 interface ActionCommand {
   readonly name: string
   readonly args: string
+  readonly displayArgs?: string
 }
 
 /** One choice that confirms: its label, and the command it runs. */
@@ -72,8 +75,9 @@ function commandOf(name: string, ...words: (string | undefined)[]): ActionComman
 }
 
 /**
- * The command a press on `action` runs, or undefined when it runs none: `log` and `plans` open a
- * view, and an action that lacks the argument its command needs would act on more than was shown.
+ * The command to display for `action`. Dispatch the confirmed choice from {@link actionSteps} so
+ * the item stays bound to its tracker. View-only actions and actions missing an argument have
+ * no command.
  */
 function actionCommand(action: NowAction): ActionCommand | undefined {
   switch (action.kind) {
@@ -84,6 +88,9 @@ function actionCommand(action: NowAction): ActionCommand | undefined {
     case "check":
       return commandOf(IMPLEMENT_COMMAND_NAME, action.plan)
     case "item":
+      if (!(action.destination?.tracker && action.destination.location)) {
+        return undefined
+      }
       return commandOf(IMPLEMENT_COMMAND_NAME, action.item)
     case "stop":
       return commandOf(STOP_PLAN_COMMAND_TEXT.name, action.plan)
@@ -129,7 +136,7 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
       ]
     case "item":
       return [
-        `Take up ${itemLabel(command.args)} now? It is read, planned and implemented as the settings say.`,
+        `Take up ${itemLabel(command.args)} on ${action.destination?.location} now? Makina will read and implement it as the settings say.`,
         ITEM_CONFIRM_LABEL,
       ]
     case "repair":
@@ -180,6 +187,14 @@ function actionSteps(action: NowAction): ActionSteps | undefined {
     return undefined
   }
   const [question, label] = single
+  if (action.kind === "item") {
+    const args = `${ITEM_TRACKER_FLAG} ${action.destination?.tracker} ${command.args}`
+    return {
+      question,
+      choices: [{ label, name: command.name, args, displayArgs: command.args }],
+      cancel: CANCEL_LABEL,
+    }
+  }
   return { question, choices: [{ label, ...command }], cancel: CANCEL_LABEL }
 }
 
@@ -202,6 +217,7 @@ export {
   CANCEL_LABEL,
   CHECK_CONFIRM_LABEL,
   ITEM_CONFIRM_LABEL,
+  ITEM_TRACKER_FLAG,
   REPAIR_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,

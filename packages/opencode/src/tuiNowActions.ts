@@ -59,7 +59,15 @@ function scopeOf(context: TuiContext, sessionId: string | undefined): string {
 
 /** What identifies an action within one checkout: its kind and what it names. */
 function actionKey(scope: string, action: NowAction): string {
-  return JSON.stringify([scope, action.kind, action.plan, action.task, action.target, action.item])
+  return JSON.stringify([
+    scope,
+    action.kind,
+    action.plan,
+    action.task,
+    action.target,
+    action.item,
+    action.destination?.tracker,
+  ])
 }
 
 /** The key of every action the view offers, in a card, a row or a block. */
@@ -100,7 +108,7 @@ function releaseSeenActions(scope: string, view: NowView): void {
 
 /** The command as a person types it. */
 function typed(command: ActionCommand): string {
-  return `/${command.name} ${command.args}`.trim()
+  return `/${command.name} ${command.displayArgs ?? command.args}`.trim()
 }
 
 /** A toast that says what a press did not do, for a refusal or a cancellation. */

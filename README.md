@@ -2909,6 +2909,12 @@ Switching trackers cannot transfer an issue's progress, comments or close
 operation to a different issue with the same number. Changing a token or
 filter keeps the queue.
 
+In the Now view on both hosts, `take it`, `continue` and `read it again`
+ask you to confirm the item and its tracker. If the tracker changes or
+cannot be verified before the command runs, Makina starts nothing. Refresh
+the dashboard and select the item again. A command you type uses the
+current settings.
+
 A `/makina-implement <item>` run keeps its original tracker across plugin
 reloads. If the settings or remote point to another tracker, the run ends
 before using it. Restore the original tracker and rerun the command to

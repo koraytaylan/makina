@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { printableStart } from "./excerpt.ts"
 import { frameRecord } from "./snapshotEntries.ts"
 import type { SourceSettings } from "./types.ts"
 
@@ -12,6 +13,34 @@ import type { SourceSettings } from "./types.ts"
 interface TrackerTarget {
   readonly source: SourceSettings["kind"]
   readonly tracker: string
+}
+
+/** The resolved destination a person confirms, independent of tracker-provided links and titles. */
+interface TrackerDestination extends TrackerTarget {
+  readonly location: string
+}
+
+const SERVICE_LABELS = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  azure: "Azure DevOps",
+  jira: "Jira",
+} as const
+const LOCATION_CHARACTERS = 200
+
+function trackerDestination(
+  source: TrackerTarget["source"],
+  endpoint: string,
+  project: string,
+): TrackerDestination {
+  const { origin, pathname } = new URL(endpoint)
+  return {
+    ...trackerTarget(source, endpoint, project),
+    location: printableStart(
+      `${SERVICE_LABELS[source]} ${project} at ${origin}${pathname}`,
+      LOCATION_CHARACTERS,
+    ),
+  }
 }
 
 /** Use the resolved API endpoint, including the installation path, never a returned item's web link. */
@@ -117,5 +146,13 @@ interface WorkSource {
   readonly mark: (item: WorkItem, mark: ItemMark, signal?: AbortSignal) => Promise<void>
 }
 
-export type { ItemMark, TrackerTarget, WorkItem, WorkItemPart, WorkItemsOptions, WorkSource }
-export { trackerTarget }
+export type {
+  ItemMark,
+  TrackerDestination,
+  TrackerTarget,
+  WorkItem,
+  WorkItemPart,
+  WorkItemsOptions,
+  WorkSource,
+}
+export { SERVICE_LABELS, trackerDestination, trackerTarget }

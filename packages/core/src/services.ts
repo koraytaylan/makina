@@ -23,11 +23,11 @@ import { githubSource } from "./sourceGithub.ts"
 import { gitlabSource } from "./sourceGitlab.ts"
 import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
 import type { FactoryConfig, ForgeKind, JiraSettings, SourceSettings } from "./types.ts"
-import { type TrackerTarget, trackerTarget, type WorkSource } from "./workSource.ts"
+import { type TrackerDestination, trackerDestination, type WorkSource } from "./workSource.ts"
 
 /** Resolve the destination once. Local views never need to obtain its credentials. */
 interface ResolvedTracker {
-  readonly target: TrackerTarget
+  readonly target: TrackerDestination
   readonly connect: () => Promise<WorkSource>
 }
 
@@ -238,7 +238,7 @@ async function resolveIssueTracker(
     const { apiUrl, apiVersion, repository: named } = settings
     const repository = await sourceRepository(inputs, source.kind, { apiUrl, named })
     return {
-      target: trackerTarget("github", apiUrl, repository),
+      target: trackerDestination("github", apiUrl, repository),
       connect: async () => {
         const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
         return githubSource({ apiUrl, apiVersion, repository, token }, source, limits)
@@ -252,7 +252,7 @@ async function resolveIssueTracker(
   const { apiUrl, project: named } = settings
   const project = await sourceRepository(inputs, source.kind, { apiUrl, named })
   return {
-    target: trackerTarget("gitlab", apiUrl, project),
+    target: trackerDestination("gitlab", apiUrl, project),
     connect: async () => {
       const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
       return gitlabSource({ apiUrl, project, token }, source, limits)
@@ -271,7 +271,7 @@ async function resolveTracker(
       throw missingSourceTable(source.kind)
     }
     return {
-      target: trackerTarget("jira", jira.site, jira.deployment),
+      target: trackerDestination("jira", jira.site, jira.deployment),
       connect: () => jiraWorkSource(inputs, jira, source),
     }
   }

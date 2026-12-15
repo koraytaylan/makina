@@ -8,15 +8,13 @@
  */
 import type { IntakeSourceKind } from "./intakeRecordShape.ts"
 import type { RunTaskTally } from "./runTaskView.ts"
+import type { TrackerDestination } from "./workSource.ts"
 
 /** What the work is doing for its color: host work, waiting on something, a repair, or a stop that needs a person. */
 type NowTone = "work" | "wait" | "repair" | "failed"
 
-/** The header word of the whole view. */
-type NowState = "needs you" | "repairing" | "working" | "watching" | "in review" | "auto" | "idle"
-
-/** The word of one block. */
 type NowBlockState = "needs you" | "repairing" | "working" | "in review"
+type NowState = NowBlockState | "watching" | "auto" | "idle"
 
 /**
  * A step of a rail. Work read from a tracker item runs `read, approve, implement, gates, [in review],
@@ -71,7 +69,7 @@ interface NowSubject {
   readonly plan?: NowPlanRef
 }
 
-type NowCommandKind =
+type NowActionKind =
   | "approve"
   | "start"
   | "resume"
@@ -80,9 +78,8 @@ type NowCommandKind =
   | "item"
   | "check"
   | "repair"
-
-/** What an action asks the host to do: run a command that already exists, or open a log or a plan. */
-type NowActionKind = NowCommandKind | "log" | "plans"
+  | "log"
+  | "plans"
 
 /** One action, as data: `actionCommand` in `nowAction.ts` says the command it runs, or that it opens a view. */
 interface NowAction {
@@ -95,8 +92,8 @@ interface NowAction {
   readonly failedCount?: number
   /** The argument of an approval or a repair: the planning branch, a legacy draft's reference, or a proposal's reference. */
   readonly target?: string
-  /** The key of the tracker item an `item` action takes up. */
   readonly item?: string
+  readonly destination?: TrackerDestination
   /** On an `approve` action only: the batch holds exactly one plan, so a host may offer to approve and start it in one step. */
   readonly start?: true
 }

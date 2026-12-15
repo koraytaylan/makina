@@ -7,8 +7,8 @@
 import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
-import { NOW } from "@makina/core/test/nowViewFixture.ts"
+import { ITEM_TRACKER_FLAG, RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
+import { DESTINATION, NOW } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
@@ -17,7 +17,7 @@ import {
   DASHBOARD_FOCUS_STORAGE_KEY,
 } from "../src/tuiDashboardFocus.ts"
 import { NOW_ACTION_HOLDS_REGISTRY } from "../src/tuiNowActions.ts"
-import { SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
+import { forWatchInputs, SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
 import {
   actionHost,
   captureSidebarPoll,
@@ -47,6 +47,9 @@ afterEach(async () => {
 
 /** The inputs of the scenario `name`. */
 function inputsOf(name: string) {
+  if (name === "an interrupted item") {
+    return forWatchInputs()
+  }
   const found = SCENARIOS.find((candidate) => candidate.name === name)
   if (found === undefined) {
     throw new Error(`No scenario is called ${name}`)
@@ -106,12 +109,16 @@ test("a press on resume asks its question, sends the command to the panel's sess
   ])
 })
 
-test("a session that is running takes the command queued", async () => {
+test("a running session queues the confirmed item's tracker with its key", async () => {
   const host = actionHost("repo", { running: true })
-  await renderPanel(host, "a failed run")
-  await press("▸ resume")
+  await renderPanel(host, "an interrupted item")
+  await press("▸ continue")
   expect(await pollUntil(() => host.sent.length > 0, SETTLE)).toBe(true)
-  expect(host.sent[0]).toMatchObject({ delivery: "queue" })
+  expect(host.confirms[0]?.title).toContain(DESTINATION.location)
+  expect(host.sent[0]).toMatchObject({
+    delivery: "queue",
+    text: `${ITEM_TRACKER_FLAG} ${DESTINATION.tracker} 1`,
+  })
 })
 
 test("the retry line is the typed command and sends it for the task", async () => {

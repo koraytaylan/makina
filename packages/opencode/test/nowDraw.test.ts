@@ -3,7 +3,8 @@ import { expect, test } from "bun:test"
 import { displayWidth } from "@makina/core/displayWidth.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import type { NowAction, NowBlock, NowCard, NowRow, NowView } from "@makina/core/nowViewTypes.ts"
-import { NOW, only } from "@makina/core/test/nowViewFixture.ts"
+import { itemAction } from "@makina/core/nowViewWatch.ts"
+import { DESTINATION, NOW, only } from "@makina/core/test/nowViewFixture.ts"
 import { headerLine, railLines, sentenceLine, subjectLine } from "../src/nowDrawBlock.ts"
 import { cardDraw } from "../src/nowDrawCard.ts"
 import { actionLine, actionLines } from "../src/nowDrawCommand.ts"
@@ -136,7 +137,6 @@ test("a card of a wide-glyph title keeps every line inside the width", () => {
   }
 })
 
-/** One action of each kind the panel draws, and the two it does not. */
 const APPROVE: NowAction = {
   kind: "approve",
   label: "approve",
@@ -154,7 +154,7 @@ const RETRY: NowAction = {
   task: "t4",
 }
 const STOP: NowAction = { kind: "stop", label: "stop", primary: false, plan: "0001-a" }
-const ITEM: NowAction = { kind: "item", label: "read it again", primary: true, item: "200" }
+const ITEM = itemAction("200", DESTINATION, "read it again", true)
 const CHECK: NowAction = { kind: "check", label: "check it now", primary: false, plan: "0001-a" }
 const REPAIR: NowAction = { kind: "repair", label: "review it", primary: false, target: "plans/y" }
 const PLANS: NowAction = { kind: "plans", label: "open the plan", primary: false, plan: "0001-a" }

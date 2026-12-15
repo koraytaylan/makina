@@ -16,7 +16,12 @@ import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
-import type { TrackerTarget, WorkItem } from "./workSource.ts"
+import {
+  SERVICE_LABELS,
+  type TrackerDestination,
+  type TrackerTarget,
+  type WorkItem,
+} from "./workSource.ts"
 
 /** Where an item of the tracker stands: not taken yet, or as far as makina has brought it. */
 type WorkState = "available" | IntakeState
@@ -35,6 +40,8 @@ interface DashboardWorkItem {
 
 /** The tracker's work as the dashboard lists it. */
 interface DashboardWork {
+  /** The very tracker that supplied these items, even if settings change before the view draws. */
+  readonly destination?: TrackerDestination
   /** The tracker as a person names it: `Jira`, `GitHub`, `GitLab` or `Azure DevOps`. */
   readonly service: string
   /** The work the settings select, in words. */
@@ -131,14 +138,6 @@ function mergedItems(
   )
 }
 
-/** The words that name a service the settings read, by the kind of source. */
-const SERVICE_LABELS = {
-  github: "GitHub",
-  gitlab: "GitLab",
-  azure: "Azure DevOps",
-  jira: "Jira",
-} as const
-
 /**
  * The work the settings' source selects, listed with where makina has taken each item; undefined when
  * the source is the plan records themselves, which the plans list already is. `freshMs` is how old a
@@ -203,6 +202,7 @@ async function loadDashboardWork(
   const merged = mergedItems(look, taken.records)
   const errors = [look.error, taken.error].filter((error) => error !== undefined)
   return {
+    destination: tracker.target,
     service,
     selection,
     ...(look.refreshing && { refresh: `Refreshing ${service}.` }),

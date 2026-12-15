@@ -7,6 +7,7 @@ import type { NowBlock, NowCard, NowSection, NowView } from "../src/nowViewTypes
 import type { StageCard } from "../src/stageRecord.ts"
 import type { WorkRow } from "../src/workCardShape.ts"
 import type { StoredWorkCard } from "../src/workCards.ts"
+import { trackerDestination } from "../src/workSource.ts"
 import { baseCheckpoint } from "./checkpointFixtures.ts"
 import { CARD_START, sampleCard } from "./workCardFixture.ts"
 
@@ -87,10 +88,13 @@ function failedPlan(slug: string, changes: Partial<Checkpoint> = {}): DashboardP
   })
 }
 
+const DESTINATION = trackerDestination("github", "https://github.example", "owner/name")
+
 /** A tracker record of the GitHub issue `key`, in `changes`' state. */
 function record(key: string, changes: Partial<NowIntake> = {}): NowIntake {
   return {
     source: "github",
+    destination: DESTINATION,
     key,
     url: `https://github.example/issues/${key}`,
     title: `Issue ${key}`,
@@ -181,6 +185,7 @@ export {
   agent,
   cardsOf,
   DELIVERY,
+  DESTINATION,
   failedPlan,
   inputs,
   inReview,

@@ -7,6 +7,7 @@ import type { StageRecord } from "./stageRecord.ts"
 import type { ApprovalMode } from "./types.ts"
 import type { WatchView } from "./watchView.ts"
 import type { StoredWorkCard } from "./workCards.ts"
+import type { TrackerDestination } from "./workSource.ts"
 
 /**
  * What a host read of one plan's run: its activity snapshot (read only for a run that integrates or
@@ -36,6 +37,7 @@ type NowIntake = Pick<
   | "leftReasons"
   | "cause"
 > & {
+  readonly destination: TrackerDestination
   /** When the record was last saved: how long a `ready` item has waited for approval. */
   readonly savedAt?: number
 }

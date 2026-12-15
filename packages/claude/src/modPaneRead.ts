@@ -45,10 +45,10 @@ function actionPresses(): Map<string, HeldActionPress> {
 }
 
 function actionPressKey(
-  action: Pick<NowAction, "kind" | "plan" | "task" | "target" | "item">,
+  action: Pick<NowAction, "kind" | "plan" | "task" | "target" | "item" | "destination">,
 ): string {
   const { kind, plan = "", task = "", target = "", item = "" } = action
-  return [kind, plan, task, target, item].join(PRESS_KEY_SEPARATOR)
+  return [kind, plan, task, target, item, action.destination?.tracker].join(PRESS_KEY_SEPARATOR)
 }
 
 function liveActionKeys(shown: PaneShown): Set<string> {

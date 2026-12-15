@@ -18,6 +18,7 @@ import {
   CANCEL_LABEL,
   CHECK_CONFIRM_LABEL,
   ITEM_CONFIRM_LABEL,
+  ITEM_TRACKER_FLAG,
   REPAIR_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,
@@ -26,6 +27,7 @@ import {
 } from "@makina/core/nowAction.ts"
 import type { NowAction } from "@makina/core/nowViewTypes.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
+import { DESTINATION } from "@makina/core/test/nowViewFixture.ts"
 import { required } from "@makina/core/test/required.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
@@ -237,11 +239,16 @@ test("a refused command's own text is shown as a toast and on the transcript", a
   expect(h.transcript).toEqual([refusal])
 })
 
-test("a confirmed check, take-up and review run the typed implement or repair command after their own dialog", async () => {
-  const item = "owner/name#128"
+test("a confirmed check, take-up and review send their command with the item's tracker pinned", async () => {
+  const item = "128"
   const steps = [
     [action("check", { plan: PLAN }), CHECK_CONFIRM_LABEL, IMPLEMENT_COMMAND_NAME, PLAN],
-    [action("item", { item }), ITEM_CONFIRM_LABEL, IMPLEMENT_COMMAND_NAME, item],
+    [
+      action("item", { item, destination: DESTINATION }),
+      ITEM_CONFIRM_LABEL,
+      IMPLEMENT_COMMAND_NAME,
+      `${ITEM_TRACKER_FLAG} ${DESTINATION.tracker} ${item}`,
+    ],
     [action("repair", { target: PLAN }), REPAIR_CONFIRM_LABEL, REPAIR_COMMAND_NAME, PLAN],
   ] as const
   await forEachSequentially(steps, async ([press, label, command, args]) => {

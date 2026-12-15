@@ -1,7 +1,13 @@
 /** What a press on an action of the Now view runs, and the confirmation it asks first. */
 import { expect, test } from "bun:test"
-import { APPROVE_START_FLAG, actionCommand, actionSteps } from "../src/nowAction.ts"
+import {
+  APPROVE_START_FLAG,
+  actionCommand,
+  actionSteps,
+  ITEM_TRACKER_FLAG,
+} from "../src/nowAction.ts"
 import type { NowAction } from "../src/nowViewTypes.ts"
+import { DESTINATION } from "./nowViewFixture.ts"
 
 /** An action of `kind` with the fields it was given. */
 function action(kind: NowAction["kind"], fields: Partial<NowAction> = {}): NowAction {
@@ -19,7 +25,7 @@ test("each action that runs a command names it with its arguments", () => {
       args: "0001-a",
     })
   }
-  expect(actionCommand(action("item", { item: "128" }))).toEqual({
+  expect(actionCommand(action("item", { item: "128", destination: DESTINATION }))).toEqual({
     name: "makina-implement",
     args: "128",
   })
@@ -40,6 +46,7 @@ test("an action that opens a view, or lacks what its command needs, runs nothing
   expect(actionCommand(action("approve"))).toBeUndefined()
   expect(actionCommand(action("retry", { plan: "0001-a" }))).toBeUndefined()
   expect(actionCommand(action("item"))).toBeUndefined()
+  expect(actionSteps(action("item", { item: "128" }))).toBeUndefined()
   expect(actionSteps(action("plans"))).toBeUndefined()
   expect(actionSteps(action("check"))).toBeUndefined()
 })
@@ -84,9 +91,9 @@ test("the other actions ask one question with one confirming choice", () => {
     "Handle the request for 0001-a? Makina may land a merged request, stop a closed one, or run agents and checks, push changes and post a comment.",
     [["Check and act ✓", "makina-implement", "0001-a"]],
   ])
-  expect(asked(action("item", { item: "128" }))).toEqual([
-    "Take up #128 now? It is read, planned and implemented as the settings say.",
-    [["Take it up ✓", "makina-implement", "128"]],
+  expect(asked(action("item", { item: "128", destination: DESTINATION }))).toEqual([
+    "Take up #128 on GitHub owner/name at https://github.example/ now? Makina will read and implement it as the settings say.",
+    [["Take it up ✓", "makina-implement", `${ITEM_TRACKER_FLAG} ${DESTINATION.tracker} 128`]],
   ])
   expect(asked(action("repair", { target: "planning:b/0001-a" }))[0]).toBe(
     "Review planning:b/0001-a so that it can be approved?",

@@ -12,6 +12,7 @@ import { itemSubject, railOf } from "./nowViewRail.ts"
 import { cardsSection, leftEntries, leftRows, rowsSection } from "./nowViewSections.ts"
 import { clockText, itemLabel, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowCard, NowSubject, NowTone } from "./nowViewTypes.ts"
+import { itemAction } from "./nowViewWatch.ts"
 import { planningCard, readingCard, readingSentence } from "./nowViewWorkCards.ts"
 import { WAITING_FOR_CHAT_NOTE } from "./planningCard.ts"
 import type { StoredWorkCard } from "./workCards.ts"
@@ -97,11 +98,11 @@ function blockedSentence(ctx: NowContext, key: string): string {
 }
 
 /** The action that reads a blocked item again, offered while the command would not be refused. */
-function blockedActions(ctx: NowContext, key: string): NowAction[] {
+function blockedActions(ctx: NowContext, { key, destination }: NowIntake): NowAction[] {
   if (!ctx.itemCommandAllowed) {
     return []
   }
-  return [{ kind: "item", label: "read it again", primary: true, item: key }]
+  return [itemAction(key, destination, "read it again", true)]
 }
 
 /** The block of an item that is blocked and waits for a person. */
@@ -118,7 +119,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
     agents: [],
     moreAgents: 0,
     log: [],
-    actions: blockedActions(ctx, record.key),
+    actions: blockedActions(ctx, record),
   }
   return {
     block: {

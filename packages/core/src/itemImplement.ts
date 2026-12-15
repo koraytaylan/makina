@@ -10,14 +10,16 @@
  */
 
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
-import { loadFactoryConfig } from "./config.ts"
+import { applyFactoryConfig, loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
 import { liveModes } from "./modeControl.ts"
+import { ITEM_TRACKER_FLAG } from "./nowAction.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { notifier } from "./sessionActivity.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
@@ -35,6 +37,7 @@ interface ItemRequest {
   readonly sessionId: string
   readonly root: string
   readonly item: string
+  readonly tracker?: string
 }
 
 /**
@@ -63,18 +66,6 @@ function itemKeyOf(config: FactoryConfig, argument: string): string | undefined 
   return undefined
 }
 
-/**
- * The tracker item key `argument` names in `root`'s settings, or undefined when it names a plan or
- * the settings cannot be read, in which case the plan path refuses with the settings' own cause.
- */
-async function itemKeyAt(root: string, argument: string): Promise<string | undefined> {
-  try {
-    return itemKeyOf(await loadFactoryConfig(root), argument)
-  } catch {
-    return undefined
-  }
-}
-
 function refused(reason: string): MakinaToolResult {
   return { content: `Makina implementation refused: ${reason}`, failed: true }
 }
@@ -91,6 +82,10 @@ async function admitItem(
     return "factory.toml sets no tracker as the source of work"
   }
   const tracker = await resolveTracker({ root, config }, source)
+  if (request.tracker !== undefined && tracker.target.tracker !== request.tracker) {
+    return `the tracker changed since item ${item} was shown. Refresh the dashboard and select the item again.`
+  }
+  applyFactoryConfig(config)
   const record = await readIntakeRecord(root, tracker.target, item)
   if (record?.state === "done") {
     return `item ${item} is already complete and closed`
@@ -162,14 +157,9 @@ function startedText(config: FactoryConfig, request: ItemRequest): string {
 async function startItemImplement(
   workflows: WatchWorkflows,
   request: ItemRequest,
+  config: FactoryConfig,
 ): Promise<MakinaToolResult> {
   const { sessionId, root, item } = request
-  let config: FactoryConfig
-  try {
-    config = await loadFactoryConfig(root)
-  } catch (error) {
-    return refused(`the factory settings cannot be read: ${refusalReason(errorMessage(error))}`)
-  }
   try {
     const tracker = await admitItem(workflows, request, config)
     if (typeof tracker === "string") {
@@ -198,18 +188,44 @@ async function startItemImplement(
 /**
  * Start the end-to-end run of the tracker item `argument` names, or answer undefined when it names a
  * plan, so the caller goes on with the plan it names: the one question both hosts' commands ask
- * before they resolve a plan.
+ * before they resolve a plan. A confirmed item can never fall through to a plan.
  */
 async function startItemIfNamed(
   workflows: WatchWorkflows,
-  request: Omit<ItemRequest, "item"> & { readonly argument: string },
+  request: Pick<ItemRequest, "sessionId" | "root"> & { readonly argument: string },
 ): Promise<MakinaToolResult | undefined> {
   const { sessionId, root, argument } = request
-  const item = await itemKeyAt(root, argument)
+  let config: FactoryConfig
+  const pinned = argument.startsWith(ITEM_TRACKER_FLAG)
+  try {
+    config = await loadFactoryConfig(root, { apply: false })
+  } catch (error) {
+    if (!pinned) {
+      return undefined
+    }
+    return refused(`the factory settings cannot be read: ${refusalReason(errorMessage(error))}`)
+  }
+  if (pinned) {
+    const [flag, tracker, item, extra] = argument.split(" ")
+    if (
+      flag !== ITEM_TRACKER_FLAG ||
+      !tracker ||
+      !DIGEST_PATTERN.test(tracker) ||
+      !item ||
+      extra !== undefined ||
+      !(POSITIVE_ISSUE_NUMBER.test(item) || TICKET_KEY.test(item))
+    ) {
+      return refused(
+        "the dashboard item or its tracker cannot be verified. Refresh the dashboard and select the item again.",
+      )
+    }
+    return await startItemImplement(workflows, { sessionId, root, item, tracker }, config)
+  }
+  const item = itemKeyOf(config, argument)
   if (item === undefined) {
     return undefined
   }
-  return await startItemImplement(workflows, { sessionId, root, item })
+  return await startItemImplement(workflows, { sessionId, root, item }, config)
 }
 
 export { itemKeyOf, startItemIfNamed }

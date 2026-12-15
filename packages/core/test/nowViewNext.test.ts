@@ -5,6 +5,7 @@ import type { NowRow, NowView } from "../src/nowViewTypes.ts"
 import type { WatchView } from "../src/watchView.ts"
 import {
   cardsOf,
+  DESTINATION,
   inputs,
   NOW,
   only,
@@ -43,7 +44,7 @@ test("a blocked item offers to be read again while no mode runs, and says so", (
   const [card] = cardsOf(block, "needs-you")
   expect(card?.cause).toBe("no such file")
   expect(card?.actions).toEqual([
-    { kind: "item", label: "read it again", primary: true, item: "200" },
+    { kind: "item", label: "read it again", primary: true, item: "200", destination: DESTINATION },
   ])
 })
 
@@ -77,7 +78,9 @@ test("items between steps wait for the watch, with what happens to each", () => 
     ["#2 Issue 2", "waiting", "its approval is not recorded yet", nothing, "2"],
     ["#3 Issue 3", "waiting", "implemented, not closed yet", nothing, "3"],
   ])
-  expect(rows[0]?.actions).toEqual([{ kind: "item", label: "continue", primary: false, item: "1" }])
+  expect(rows[0]?.actions).toEqual([
+    { kind: "item", label: "continue", primary: false, item: "1", destination: DESTINATION },
+  ])
 })
 
 test("the watch takes an item between steps at its next look, and auto mode leaves it to a stop", () => {
@@ -111,7 +114,9 @@ test("an item with a live reading card, or a ready one a staged batch holds, is 
 
 test("an item nobody took says what takes it", () => {
   const items = [{ key: "201", title: "Item 201", url: "u", state: "available" as const }]
-  const work = { service: "GitHub", selection: "x", items, more: 0 }
+  const unverified = { service: "GitHub", selection: "x", items, more: 0 }
+  expect(rowsOf(nowView(inputs({ work: unverified }), NOW), "next")[0]?.actions).toEqual([])
+  const work = { ...unverified, destination: DESTINATION }
   const row = (watch: WatchView, auto = false) =>
     rowsOf(nowView(inputs({ work, watch, auto }), NOW), "next")[0]
   expect(row(WATCH_ON)?.note).toBe("taken at the next look")
@@ -119,7 +124,9 @@ test("an item nobody took says what takes it", () => {
   expect(row({ kind: "resumes", since: NOW })?.note).toBe("taken when the watch resumes")
   const off = row({ kind: "off" })
   expect(off?.note).toBe("start the watch to take it")
-  expect(off?.actions).toEqual([{ kind: "item", label: "take it", primary: false, item: "201" }])
+  expect(off?.actions).toEqual([
+    { kind: "item", label: "take it", primary: false, item: "201", destination: DESTINATION },
+  ])
   expect(row({ kind: "off" }, true)?.actions).toEqual([])
 })
 

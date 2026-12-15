@@ -87,6 +87,13 @@ const ACTION_SHAPE: Shape<NowAction> = {
   failedCount: optional(isCount),
   target: optional(text),
   item: optional(text),
+  destination: optional(
+    recordOf({
+      source: required(wordOf(SOURCES)),
+      tracker: required(text),
+      location: required(text),
+    }),
+  ),
   start: optional(isTrue),
 }
 const actions = listOf(recordOf(ACTION_SHAPE), MAX_PANE_NOW_ACTIONS)

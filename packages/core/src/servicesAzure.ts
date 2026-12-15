@@ -16,7 +16,7 @@ import { configuredToken, tokenAccess } from "./serviceCredential.ts"
 import type { ResolvedForge, ResolvedTracker, ServiceInputs } from "./services.ts"
 import { azureSource } from "./sourceAzure.ts"
 import type { AzureSettings, SourceSettings } from "./types.ts"
-import { trackerTarget } from "./workSource.ts"
+import { trackerDestination } from "./workSource.ts"
 
 /** The Azure DevOps settings a location is made of, each as the settings or the remote named it. */
 interface AzurePlace {
@@ -143,7 +143,7 @@ async function azureWorkSource(
   }
   const location = await azureSourceLocation(inputs, settings, remoteName)
   return {
-    target: trackerTarget("azure", location.apiUrl, location.project),
+    target: trackerDestination("azure", location.apiUrl, location.project),
     connect: async () => {
       const token = await configuredToken("azure", settings, location.apiUrl, tokenAccess(inputs))
       return azureSource({ ...location, token }, source, limits)

@@ -269,7 +269,13 @@ async function loadNowViewInputs(
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
-    rawIntake.then((records) => records ?? []),
+    rawIntake.then(async (records) => {
+      if (records === undefined || tracker === undefined) {
+        return []
+      }
+      const { target } = await tracker
+      return records.map((record) => ({ ...record, destination: target }))
+    }),
     cardsOf(root, failures, repositoryOf),
     repositoryOf().then(
       (repository) => watchView(root, repository),

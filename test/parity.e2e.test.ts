@@ -33,16 +33,21 @@ import { isRecoverableRoleSession } from "@makina/core/factoryRoleSessions.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
+import { readWatchRecord } from "@makina/core/modeControl.ts"
 import { noop } from "@makina/core/noop.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
 import { planningCoordinator } from "@makina/core/planningPrompts.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
+import { withEnv } from "@makina/core/test/env.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { REPOSITORY, TOKEN, TOKEN_VARIABLE } from "@makina/core/test/factoryDeliveryFixture.ts"
+import { withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
+import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
 import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
-import { commandScenarios, retryScenarios } from "./parityCommands.ts"
+import { commandScenarios, confirmedItem, retryScenarios } from "./parityCommands.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journalScenarios } from "./parityJournal.ts"
 import { stageScenarios } from "./parityStages.ts"
@@ -181,6 +186,38 @@ function handoffScenarios(hostName: string): void {
   )
 }
 
+function itemScenario(hostName: string): void {
+  test(
+    "a confirmed Now item cannot switch trackers or become a numbered plan before admission",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const { root } = host
+      const options = { repository: REPOSITORY, token: TOKEN }
+      await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+        withFakeGithub(options, (first) =>
+          withFakeGithub(options, async (second) => {
+            const item = await confirmedItem(host, first, second)
+            expect(item.other).toBe(item.key)
+            expect(item.question).toContain(REPOSITORY)
+            expect(item.question).toContain(first.url)
+            expect(await item.run()).toContain("tracker changed")
+            expect(await item.run(item.malformed)).toContain("tracker cannot be verified")
+            expect(second.requests).toEqual([])
+            await writeSettings(root, 'base_branch = "main"')
+            expect(await item.run()).toContain("no tracker")
+            await writeSettings(root, "invalid = [")
+            expect(await item.run()).toContain("settings cannot be read")
+            expect(await readWatchRecord(root)).toBeUndefined()
+            expect(await loadCheckpoint(root, PLAN_SLUG)).toBeUndefined()
+            expect(host.calls.creates).toBe(0)
+          }),
+        ),
+      )
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 /** The factory's pre-dispatch refusals: nothing is created, branched, checkpointed or mutated. */
 function refusalScenarios(hostName: string): void {
   test(
@@ -257,6 +294,7 @@ describe("host-independent legacy plan approval scenarios", () => {
 for (const hostName of [OPENCODE, SECOND_HOST]) {
   describe(`shared lifecycle outcomes on the ${hostName} host`, () => {
     handoffScenarios(hostName)
+    itemScenario(hostName)
     refusalScenarios(hostName)
     connectionScenarios(hostName)
     journalScenarios(hostName, hostFor)

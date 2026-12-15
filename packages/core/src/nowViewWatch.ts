@@ -8,6 +8,7 @@ import type { NowContext } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
 import { itemLabel, oneLine } from "./nowViewText.ts"
 import type { NowAction, NowRow } from "./nowViewTypes.ts"
+import type { TrackerDestination } from "./workSource.ts"
 
 /** What each kind of item between steps is waiting for, as the row's note says it. */
 const INTERRUPTED_NOTE = "its reading was interrupted"
@@ -24,9 +25,13 @@ function itemRowLabel(key: string, title: string): string {
   return oneLine(`${itemLabel(key)} ${title}`, NOW_TITLE_CHARACTERS)
 }
 
-/** The action that takes the item up now with `/makina-implement <item>`. */
-function itemAction(key: string, label: string, primary: boolean): NowAction {
-  return { kind: "item", label, primary, item: key }
+function itemAction(
+  item: string,
+  destination: TrackerDestination,
+  label: string,
+  primary = false,
+): NowAction {
+  return { kind: "item", label, primary, item, destination }
 }
 
 /** Why the record of an item no step works on is waiting, or undefined while a step does work on it. */
@@ -54,12 +59,18 @@ function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
 }
 
 /** The detail and the action of an item between steps: the watch takes it, a person may, or it waits. */
-function betweenStepsHow(ctx: NowContext, key: string): { detail: string; actions: NowAction[] } {
+function betweenStepsHow(
+  ctx: NowContext,
+  { key, destination }: NowIntake,
+): { detail: string; actions: NowAction[] } {
   if (ctx.watchCovers(key)) {
     return { detail: WATCH_TAKES, actions: [] }
   }
   if (ctx.itemCommandAllowed) {
-    return { detail: NOTHING_TAKES, actions: [itemAction(key, "continue", false)] }
+    return {
+      detail: NOTHING_TAKES,
+      actions: [itemAction(key, destination, "continue")],
+    }
   }
   return { detail: WAITS_FOR_STOP, actions: [] }
 }
@@ -70,7 +81,7 @@ function forWatchRows(ctx: NowContext): NowRow[] {
   for (const record of ctx.inputs.intake) {
     const note = betweenSteps(ctx, record)
     if (note !== undefined) {
-      const { detail, actions } = betweenStepsHow(ctx, record.key)
+      const { detail, actions } = betweenStepsHow(ctx, record)
       rows.push({
         id: `for-watch:${record.key}`,
         mark: "waiting",
@@ -102,8 +113,9 @@ function untakenHow(ctx: NowContext, key: string): { note: string; actions: NowA
     return { note: "taken when the watch resumes", actions: [] }
   }
   const actions: NowAction[] = []
-  if (ctx.itemCommandAllowed) {
-    actions.push(itemAction(key, "take it", false))
+  const destination = ctx.inputs.work?.destination
+  if (ctx.itemCommandAllowed && destination !== undefined) {
+    actions.push(itemAction(key, destination, "take it"))
   }
   return { note: "start the watch to take it", actions }
 }
@@ -124,4 +136,4 @@ function untakenRows(ctx: NowContext): NowRow[] {
   })
 }
 
-export { forWatchRows, untakenRows }
+export { forWatchRows, itemAction, untakenRows }
