@@ -49,7 +49,7 @@ async function underwayPlans(
   root: string,
   preloaded?: readonly DashboardPlan[],
 ): Promise<UnderwayPlan[]> {
-  const plans = preloaded ?? (await loadDashboardPlans(root))
+  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
   const underway: UnderwayPlan[] = []
   for (const plan of plans) {
     const ending = runEnding(backgroundRunKey(root, plan.slug))
@@ -80,6 +80,15 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | und
   })
 }
 
+/** Read once per selection pass, after any startup adoption has settled. */
+function plansForPass(read: () => Promise<DashboardPlan[]>): () => Promise<DashboardPlan[]> {
+  let snapshot: Promise<DashboardPlan[]> | undefined
+  return () => {
+    snapshot ??= read()
+    return snapshot
+  }
+}
+
 /**
  * Wait for this process's startup auto-resume pass, then for one unvisited plan whose run or
  * automatic repair is under way, so a failed run the pass adopted is awaited through its
@@ -92,7 +101,7 @@ async function awaitUnderwayRun(
   root: string,
   visited: Set<string>,
   mode: WaitingMode,
-  preloaded?: readonly DashboardPlan[],
+  read?: () => Promise<DashboardPlan[]>,
 ): Promise<{ readonly slug: string; readonly ending: RunEnding } | undefined> {
   const { log, notify } = mode
   const say = (text: string): Promise<void> =>
@@ -101,18 +110,14 @@ async function awaitUnderwayRun(
       .catch((error: unknown) =>
         log(`${mode.name} could not say "${text}": ${errorMessage(error)}`),
       )
-  const settledPending = autoResumePassPending()
-  if (settledPending) {
+  if (autoResumePassPending()) {
     await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
     await untilAborted(autoResumePassesSettled(), mode.signal)
   }
   if (mode.signal.aborted) {
     return undefined
   }
-  let plans: readonly DashboardPlan[] | undefined
-  if (!settledPending) {
-    plans = preloaded
-  }
+  const plans = await read?.()
   const run = (await underwayPlans(root, plans)).find((plan) => !visited.has(plan.slug))
   if (run === undefined) {
     return undefined
@@ -139,7 +144,7 @@ async function heldPlanReasons(
   filter?: PlanFilter,
   preloaded?: readonly DashboardPlan[],
 ): Promise<string[]> {
-  const plans = (preloaded ?? (await loadDashboardPlans(root)))
+  const plans = (preloaded ?? (await loadDashboardPlans(root, "schedule")))
     .filter(
       (plan) =>
         !plan.staged &&
@@ -182,4 +187,11 @@ function heldUnfinished(plan: DashboardPlan): boolean {
 }
 
 export type { WaitingMode }
-export { awaitUnderwayRun, heldPlanReasons, heldUnfinished, nothingToImplementText, underwayPlans }
+export {
+  awaitUnderwayRun,
+  heldPlanReasons,
+  heldUnfinished,
+  nothingToImplementText,
+  plansForPass,
+  underwayPlans,
+}

@@ -5,7 +5,7 @@
  * take work from the tracker. A pass that found nothing to do, or whose step failed, ends in a wait,
  * so no pass repeats the same thing without the poll delay between.
  */
-import { awaitUnderwayRun } from "./autoModeUnderway.ts"
+import { awaitUnderwayRun, plansForPass } from "./autoModeUnderway.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
@@ -25,7 +25,6 @@ import {
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { resolveTracker } from "./services.ts"
-import { autoResumePassPending } from "./supervisedRuns.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
@@ -78,7 +77,7 @@ async function named<T>(what: string, work: () => Promise<T>): Promise<T> {
 
 /** The plans as the dashboard reads them now. */
 function readPlans(root: string): Promise<DashboardPlan[]> {
-  return named("read the plans", () => loadDashboardPlans(root))
+  return named("read the plans", () => loadDashboardPlans(root, "schedule"))
 }
 
 /** The plans in review among `plans`, oldest plan first. */
@@ -312,16 +311,13 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return unreadable
   }
   const { log, root, notify, attempted, control } = watch
-  let plans: readonly DashboardPlan[] | undefined
-  if (!autoResumePassPending()) {
-    plans = await readPlans(root)
-  }
+  const read = plansForPass(() => readPlans(root))
   doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(
     root,
     attempted,
     { name: watch.name, log, notify, signal: control.signal },
-    plans,
+    read,
   )
   if (underway !== undefined) {
     didSomething(watch, `waited for ${underway.slug} to settle`)
@@ -330,7 +326,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   if (control.signal.aborted) {
     return NEXT_PASS
   }
-  plans ??= await readPlans(root)
+  const plans = await read()
   const own = await named("read the item's plans", () => itemPlans(watch))
   const {
     held: [held],

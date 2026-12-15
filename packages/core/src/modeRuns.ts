@@ -78,7 +78,7 @@ async function offeredPlans(
   filter: PlanFilter | undefined,
   preloaded?: readonly DashboardPlan[],
 ): Promise<DashboardPlan[]> {
-  const plans = preloaded ?? (await loadDashboardPlans(root))
+  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
   return plans
     .filter(offeredForImplementation)
     .filter((plan) => planSelected(filter, plan))
@@ -217,7 +217,7 @@ async function plansLeftOut(
   if (filter === undefined) {
     return 0
   }
-  const plans = preloaded ?? (await loadDashboardPlans(root))
+  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
   return plans.filter(
     (plan) =>
       !(plan.staged || planSelected(filter, plan)) &&

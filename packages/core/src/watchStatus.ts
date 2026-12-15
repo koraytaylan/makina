@@ -229,7 +229,7 @@ async function watchStatusText(
 ): Promise<string> {
   let plans: Promise<DashboardPlan[]> | undefined
   const getPlans = (): Promise<DashboardPlan[]> => {
-    plans ??= loadDashboardPlans(root)
+    plans ??= loadDashboardPlans(root, "schedule")
     return plans
   }
   const lines = [await stateLine(root, asking, reader), await reviewLine(getPlans)]

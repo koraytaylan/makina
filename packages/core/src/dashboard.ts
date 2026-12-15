@@ -2,7 +2,12 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { type PlanFileSelection, readCachedCheckpoint, readPlanFiles } from "./dashboardFiles.ts"
+import {
+  type DetailPoll,
+  type PlanFileSelection,
+  readCachedCheckpoint,
+  readPlanFiles,
+} from "./dashboardFiles.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -152,6 +157,8 @@ function planningBatchFields(source: {
 /** A live reader with an open task tab still needs its packets after the run ends. */
 interface LivePlanRead {
   taskDetails?: ReadonlySet<string>
+  schedule?: boolean
+  detail?: DetailPoll
 }
 
 function planFileSelection(
@@ -160,7 +167,10 @@ function planFileSelection(
   staged: boolean,
   execution: RunStateLabel,
 ): PlanFileSelection {
-  if (live === undefined) {
+  if (live?.schedule) {
+    return "summary"
+  }
+  if (live === undefined || live.detail) {
     return "all"
   }
   if (
@@ -192,6 +202,7 @@ async function readPlan(
   const { files, readError } = await readPlanFiles(
     planDocumentDirectory(root, slug, staged, source),
     selection,
+    options.live?.detail,
   )
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
@@ -353,9 +364,24 @@ async function loadDashboardPlansIn(
   )
 }
 
-/** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
-function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
-  return loadDashboardPlansIn(root)
+// Drop packet and nested document contents with the snapshot that already displays them.
+const detailSnapshots = new WeakMap<readonly DashboardPlan[], DetailPoll["current"]>()
+
+/** Schedulers need only status and scope. Detail panels pass their last snapshot, initially empty. */
+async function loadDashboardPlans(
+  root: string,
+  read?: "schedule" | { previous: readonly DashboardPlan[] },
+): Promise<DashboardPlan[]> {
+  if (read === "schedule") {
+    return loadDashboardPlansIn(root, undefined, { schedule: true })
+  }
+  if (!read) {
+    return loadDashboardPlansIn(root)
+  }
+  const detail: DetailPoll = { previous: detailSnapshots.get(read.previous), current: new Map() }
+  const plans = await loadDashboardPlansIn(root, undefined, { detail })
+  detailSnapshots.set(plans, detail.current)
+  return plans
 }
 
 /** Structural equality for polled snapshots, so an unchanged poll does not rebuild every view. */

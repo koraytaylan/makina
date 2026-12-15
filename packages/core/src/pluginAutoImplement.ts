@@ -8,6 +8,7 @@ import {
   heldPlanReasons,
   heldUnfinished,
   nothingToImplementText,
+  plansForPass,
   underwayPlans,
 } from "./autoModeUnderway.ts"
 import type { BackgroundControl } from "./backgroundControl.ts"
@@ -74,7 +75,7 @@ const AUTO_MODE_TEXT =
  * it awaits an approval, not an implementation.
  */
 async function unfinishedPlans(root: string): Promise<string[]> {
-  const plans = await loadDashboardPlans(root)
+  const plans = await loadDashboardPlans(root, "schedule")
   return plans
     .filter((plan) => !plan.staged && plan.execution !== "complete")
     .filter(
@@ -134,7 +135,7 @@ async function startAutoImplement(
   const { control } = acquired
   let started = false
   try {
-    const plans = await loadDashboardPlans(input.root)
+    const plans = await loadDashboardPlans(input.root, "schedule")
     const targets = await autoImplementTargets(input.root, planFilter, plans)
     // A run under way in this process is waited for, so it is not "nothing to implement".
     if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
@@ -159,7 +160,7 @@ async function nothingStartedText(
   filter: PlanFilter | undefined,
   plans?: readonly DashboardPlan[],
 ): Promise<string> {
-  const resolved = plans ?? (await loadDashboardPlans(root))
+  const resolved = plans ?? (await loadDashboardPlans(root, "schedule"))
   const held = await heldPlanReasons(root, filter, resolved)
   held.push(...(await plansLeftForPerson(root, filter, undefined, resolved)).map((p) => p.reason))
   const leftOut = plansLeftOutText(filter, await plansLeftOut(root, filter, resolved))
@@ -266,7 +267,8 @@ function runRemainingPlans(
     if (interruption) {
       return interruption
     }
-    const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended })
+    const read = plansForPass(() => loadDashboardPlans(root, "schedule"))
+    const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
     if (underway !== undefined) {
       return (await endAfter(log, root, underway)) ?? REPEAT
     }
@@ -276,7 +278,7 @@ function runRemainingPlans(
     await notify
       .notice("Auto mode: reading the plans to choose the next one to implement.")
       .catch((error: unknown) => log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`))
-    const plans = await loadDashboardPlans(root)
+    const plans = await read()
     await tellLeftPlans(root, { filter: mode.planFilter, plans }, told, (reason) =>
       notify
         .notice(`${AUTO_MODE_NAME}: ${reason}.`)

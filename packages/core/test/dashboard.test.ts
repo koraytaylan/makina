@@ -136,7 +136,9 @@ test("shows pending batches from every checkout key, including legacy linked-che
       plans: [{ slug: "0002-legacy-plan", objective: "Keyed by checkout", dependsOn: [] }],
     })
 
-    const listings = await Promise.all([root, linked].map(loadDashboardPlans))
+    const listings = await Promise.all(
+      [root, linked].map((checkout) => loadDashboardPlans(checkout)),
+    )
     for (const plans of listings) {
       expect(
         plans.map((plan) => [plan.slug, plan.planningBranch, plan.invalidRecord ?? false]),

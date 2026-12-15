@@ -4,7 +4,7 @@
  * task failed in its saved run, the caller resumes the run, which retries every failed task.
  */
 import { runIsStoppable } from "./checkpointLock.ts"
-import { loadDashboardPlans } from "./dashboard.ts"
+import { loadDashboardPlan } from "./dashboard.ts"
 import { refusalReason } from "./errorMessage.ts"
 import { retryLiveTask } from "./liveTaskRetry.ts"
 
@@ -20,7 +20,7 @@ type TaskRetryRequest =
 
 /** Whether the plan's saved run records the task as failed, which a resume retries. */
 async function savedTaskFailed(root: string, slug: string, taskId: string): Promise<boolean> {
-  const plan = (await loadDashboardPlans(root)).find((candidate) => candidate.slug === slug)
+  const plan = await loadDashboardPlan(root, slug)
   return plan?.tasks.some((task) => task.id === taskId && task.status === "failed") === true
 }
 

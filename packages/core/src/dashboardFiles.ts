@@ -29,6 +29,12 @@ interface CachedDocument {
   readonly content: string
 }
 
+/** A detail poll reuses only documents from its last displayed snapshot, after a fresh stat. */
+interface DetailPoll {
+  readonly previous?: ReadonlyMap<string, CachedDocument>
+  readonly current: Map<string, CachedDocument>
+}
+
 interface CachedCheckpoint {
   readonly signature: string
   readonly checkpoint: Checkpoint
@@ -38,7 +44,11 @@ function documentCache(): Map<string, CachedDocument> {
   return reloadSafeRegistry(DOCUMENT_CACHE_NAME, () => new Map<string, CachedDocument>())
 }
 
-function rememberDocument(path: string, entry: CachedDocument): void {
+function rememberDocument(path: string, entry: CachedDocument, detail?: DetailPoll): void {
+  if (detail) {
+    detail.current.set(path, entry)
+    return
+  }
   const cache = documentCache()
   if (cache.has(path)) {
     cache.delete(path)
@@ -76,7 +86,10 @@ function planReadFailureOf(error: unknown): PlanReadFailure {
   return "other"
 }
 
-async function readDocument(path: string): Promise<
+async function readDocument(
+  path: string,
+  detail?: DetailPoll,
+): Promise<
   | {
       content: string
       unreadable?: { cause: string; failure: PlanReadFailure }
@@ -92,10 +105,9 @@ async function readDocument(path: string): Promise<
       racyClean =
         Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
       const cache = documentCache()
-      const cached = cache.get(path)
+      const cached = detail?.previous?.get(path) ?? cache.get(path)
       if (cached !== undefined && cached.signature === signature && racyClean) {
-        cache.delete(path)
-        cache.set(path, cached)
+        rememberDocument(path, cached, detail)
         return { content: cached.content }
       }
     }
@@ -105,7 +117,7 @@ async function readDocument(path: string): Promise<
   try {
     const content = await readFile(path, "utf8")
     if (signature !== undefined && racyClean) {
-      rememberDocument(path, { signature, content })
+      rememberDocument(path, { signature, content }, detail)
     }
     return { content }
   } catch (error) {
@@ -156,6 +168,7 @@ function selectedDirectory(selection: PlanFileSelection, path: string): boolean 
 async function readPlanFiles(
   dir: string,
   selection: PlanFileSelection = "all",
+  detail?: DetailPoll,
 ): Promise<{ files: DashboardFile[]; readError?: string }> {
   const failures = new Set<PlanReadFailure>()
   const paths: string[] = []
@@ -189,7 +202,12 @@ async function readPlanFiles(
     planDocOrder(paths),
     PLAN_DOCUMENT_READ_LIMIT,
     async (path): Promise<DashboardFile[]> => {
-      const read = await readDocument(join(dir, path))
+      const summary = path === PLAN_SCOPE_DOCUMENT || path === PLAN_STATUS_DOCUMENT
+      let poll = detail
+      if (summary) {
+        poll = undefined
+      }
+      const read = await readDocument(join(dir, path), poll)
       if (read === undefined) {
         return []
       }
@@ -230,5 +248,5 @@ async function readCachedCheckpoint(root: string, slug: string): Promise<Checkpo
   return checkpoint
 }
 
-export type { PlanFileSelection }
+export type { DetailPoll, PlanFileSelection }
 export { readCachedCheckpoint, readPlanFiles }

@@ -51,7 +51,7 @@ function dashboardReloader(options: {
     // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
     load: () =>
       Promise.all([
-        loadDashboardPlans(props.root),
+        loadDashboardPlans(props.root, { previous: state.plans() }),
         loadDashboardWork(props.root, { background: true }),
       ]),
     publish: ([plans, work]) => {
