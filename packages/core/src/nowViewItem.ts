@@ -135,7 +135,7 @@ function blockedDraft(ctx: NowContext, record: NowIntake): NowDraft {
       actions: [],
     },
     group: "needs",
-    at: 0,
+    at: record.savedAt ?? 0,
     slugs: [],
   }
 }

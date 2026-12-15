@@ -100,11 +100,51 @@ function keptBeforeAsking(
   return {}
 }
 
+/**
+ * When a source change detaches a kept pull-request delivery from its previous source before that
+ * forge's table was persisted (e.g. a first-time retry), carry the source's token and address into
+ * the delivery forge answers so writing settings does not fail with `--forge-token-env is needed`.
+ */
+function carryDetachedForgeTable(input: {
+  readonly current: InitAnswers
+  readonly kept: Partial<Record<InitAnswerKey, string>>
+  readonly source: string
+  readonly baseline: InitAnswers | undefined
+}): void {
+  const { current, kept, source, baseline } = input
+  if (
+    kept.delivery !== "pull_request" ||
+    kept.forge === undefined ||
+    kept.forge === source ||
+    kept["forge-token-env"] !== undefined ||
+    current.forge !== current.source ||
+    current["token-env"] === undefined
+  ) {
+    return
+  }
+  if (baseline !== undefined && (baseline.source === kept.forge || baseline.forge === kept.forge)) {
+    return
+  }
+  kept["forge-token-env"] = current["token-env"]
+  if (kept.forge !== "azure") {
+    if (current["api-url"] !== undefined) {
+      kept["forge-api-url"] = current["api-url"]
+    }
+    return
+  }
+  for (const key of azureDeliveryAnswers(source)) {
+    if (kept[key] === undefined && current[key] !== undefined) {
+      kept[key] = current[key]
+    }
+  }
+}
+
 /** What a rerun keeps of the parts it was not asked about, once the source they follow is known. */
 function keptAfterAsking(
   session: Session,
   current: InitAnswers,
   change: string,
+  baseline?: InitAnswers,
 ): Partial<Record<InitAnswerKey, string>> {
   const { draft } = session
   const source = draft.source ?? current.source ?? "plans"
@@ -122,6 +162,9 @@ function keptAfterAsking(
   }
   if (draft.forge === current.forge && current.remote !== undefined) {
     kept.remote = current.remote
+  }
+  if (change === CHANGE_CHOICES.source) {
+    carryDetachedForgeTable({ current, kept, source, baseline })
   }
   // A guide answered in an earlier round stays answered.
   kept.guide = current.guide

@@ -109,3 +109,19 @@ test("a stopped feedback run is skipped by modes, recognized by isFeedbackRun, a
     expect(await unchangedStart(fixture)).toEqual({ answered: undefined, unchanged: true })
   })
 })
+
+test("a stopped feedback run that already committed a round correction is still left for a person by modes", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    fixture.checkpoint.delivery.round = { kept: fixture.checkpoint.delivery.head }
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    expect(isFeedbackRun(fixture.checkpoint)).toBe(true)
+    const asked = github.requests.length
+    expect(await unchangedStart(fixture, { byMode: true })).toEqual({
+      answered: feedbackLeftForPerson(fixture.slug, fixture.checkpoint.delivery),
+      unchanged: true,
+    })
+    expect(github.requests.length).toBe(asked)
+  })
+})

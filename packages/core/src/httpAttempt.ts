@@ -20,6 +20,10 @@ import { ignoreRejection } from "./noop.ts"
 const FIRST_SUCCESS_STATUS = 200
 /** First status of the redirect range, which also ends the success range. */
 const FIRST_REDIRECT_STATUS = 300
+/** Not modified: a conditional GET confirmed the cached resource is unchanged. */
+const NOT_MODIFIED_STATUS = 304
+/** Case-insensitive header name for conditional ETag validation. */
+const IF_NONE_MATCH_HEADER = "if-none-match"
 /** First status past the redirect range. */
 const FIRST_CLIENT_ERROR_STATUS = 400
 /** Forbidden: GitHub's answer when its primary rate limit is spent, among others. */
@@ -224,6 +228,13 @@ function networkFailure(label: RequestLabel, error: unknown): AttemptFailure {
   return failure(label, "network", message, label.idempotent || refused)
 }
 
+function hasIfNoneMatch(request: ServiceRequest): boolean {
+  if (request.method !== "GET") {
+    return false
+  }
+  return Object.keys(request.headers).some((key) => key.toLowerCase() === IF_NONE_MATCH_HEADER)
+}
+
 async function judgedResponse(
   request: ServiceRequest,
   label: RequestLabel,
@@ -231,6 +242,16 @@ async function judgedResponse(
   response: Response,
 ): Promise<ServiceReply | AttemptFailure> {
   const { body: stream, status } = response
+  if (status === NOT_MODIFIED_STATUS && hasIfNoneMatch(request)) {
+    if (stream !== null) {
+      ignoreRejection(stream.cancel())
+    }
+    return {
+      status,
+      body: undefined,
+      header: (name) => response.headers.get(name) ?? undefined,
+    }
+  }
   if (status >= FIRST_REDIRECT_STATUS && status < FIRST_CLIENT_ERROR_STATUS) {
     if (stream !== null) {
       ignoreRejection(stream.cancel())
@@ -301,4 +322,4 @@ function statusFailure(
 }
 
 export type { AttemptFailure, RequestLabel }
-export { attemptOnce, NOT_FOUND_STATUS, namedRequest, requestLabel }
+export { attemptOnce, NOT_FOUND_STATUS, NOT_MODIFIED_STATUS, namedRequest, requestLabel }

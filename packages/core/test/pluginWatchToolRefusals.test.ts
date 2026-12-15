@@ -1,11 +1,16 @@
 /** The `watch` tool's refusals of a malformed call, its stop, and the status it gives a model. */
-import { beforeEach, expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { beforeEach, expect, spyOn, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import process from "node:process"
 import { factoryConfigPath } from "../src/config.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
+import { watchRecordPath, writeWatchRecord } from "../src/modeControl.ts"
 import { watchToolDefinition } from "../src/pluginWatchTool.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { repositoryIdentity } from "../src/stateHome.ts"
+import { removeWatchActivity, saveWatchActivity } from "../src/watchActivityRecord.ts"
 import { watchStatusText } from "../src/watchStatus.ts"
 import { SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -221,4 +226,40 @@ test("rollback removes a newly created factory.toml on failure/throw and skips c
   expect(threw.failed).toBe(true)
   expect(await savedSettings(root)).toBe('base_branch = "main"\n# user edit\n')
   expect(logs.some((line) => line.includes("changed concurrently"))).toBe(true)
+})
+
+const WATCH_STARTED_AT = 1_700_000_000_000
+
+test("cross-process watch status shows recorded activity to a person, hides it from a model, and loads plans once", async () => {
+  await writeSettings(root, "[source]", 'kind = "plans"', 'title = "Match"')
+  const repository = await repositoryIdentity(root)
+  const lockPath = join(dirname(watchRecordPath(repository)), "watch.lock")
+  await mkdir(dirname(lockPath), { recursive: true })
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, at: WATCH_STARTED_AT }))
+  try {
+    await writeWatchRecord(root, {
+      root,
+      sessionId: SESSION,
+      startedAt: WATCH_STARTED_AT,
+    })
+    await saveWatchActivity(root, {
+      startedAt: WATCH_STARTED_AT,
+      last: 'took #1 "Untrusted Secret Title"',
+      now: 'reading #2 "Another Title"',
+    })
+    const dashboardModule = await import("../src/dashboard.ts")
+    const spy = spyOn(dashboardModule, "loadDashboardPlans")
+    const person = await watchStatusText(root, SESSION, "person")
+    const model = await watchStatusText(root, SESSION, "model")
+    expect(person).toContain(
+      'running in another process. Last: took #1 "Untrusted Secret Title". Now: reading #2 "Another Title".',
+    )
+    expect(model).toContain("running in another process, which alone knows what it is doing now.")
+    expect(model).not.toContain("Untrusted Secret Title")
+    expect(spy).toHaveBeenCalledTimes(2)
+    spy.mockRestore()
+  } finally {
+    await removeWatchActivity(root)
+    await rm(lockPath, { force: true })
+  }
 })

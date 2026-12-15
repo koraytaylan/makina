@@ -4,6 +4,7 @@ import { excerpt } from "./excerpt.ts"
 import { CREATED_AT_KEY, PULL_REQUEST_REVIEW_ID_KEY, SUBMITTED_AT_KEY } from "./externalKeys.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
+import { trustedAuthors } from "./forgeGithubTrust.ts"
 import {
   type GithubApi,
   type GithubListing,
@@ -15,17 +16,17 @@ import {
   truncatedListing,
 } from "./githubApi.ts"
 import { chosenAuthor } from "./githubAuthor.ts"
-import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
-import { HttpRequestError } from "./httpRequestError.ts"
-import { mapBounded } from "./sequential.ts"
 
 /** Cap on one note's body, in UTF-16 code units. */
 const MAX_NOTE_CHARACTERS = 4000
 /** Cap on the notes one feedback read returns; the newest are kept and older ones dropped. */
 const MAX_NOTES = 50
+/**
+ * Guard against GitHub's 1-second timestamp truncation: open/no-change polls never advance their
+ * cursor into the most recent 2 seconds, so another event posted in the same second is never skipped.
+ */
+const CURSOR_SETTLE_MS = 2000
 
-/** The permissions that let a person push; GitHub answers `write` for its maintain role and `read` for triage. */
-const WRITE_PERMISSIONS: ReadonlySet<string> = new Set(["admin", "write"])
 /** The review states that set a reviewer's standing; a comments-only review sets none. */
 const DECISIVE_STATES: ReadonlySet<string> = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"])
 /** The review state that asks for changes. */
@@ -121,30 +122,6 @@ function isAfter(at: string, after: string | undefined): boolean {
   return after === undefined || at > after
 }
 
-/**
- * Whether GitHub says `login` may write to the repository; an account it does not know may not.
- * @throws {HttpRequestError} When the lookup fails any other way or answers without a permission.
- */
-async function mayWrite(
-  api: GithubApi,
-  login: string,
-  signal: AbortSignal | undefined,
-): Promise<boolean> {
-  const subject = `the repository permission of ${login}`
-  let reply: unknown
-  try {
-    const path = `/collaborators/${encodeURIComponent(login)}/permission`
-    reply = await api.send("GET", path, undefined, signal)
-  } catch (error) {
-    if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
-      return false
-    }
-    throw error
-  }
-  const record = replyRecord(reply, subject, "a permission")
-  return WRITE_PERMISSIONS.has(replyString(record, "permission", subject, "a permission"))
-}
-
 /** The people the repository's owners chose whose latest decisive review asks for changes after `after`, or whose standing changes request has follow-up comments after `after`. */
 function requestingAuthors(
   reviews: readonly Activity[],
@@ -168,29 +145,6 @@ function requestingAuthors(
       .filter(({ note }) => isAfter(note.at, after) || freshCommentAuthors.has(note.author))
       .map(({ note }) => note.author),
   )
-}
-
-/** Concurrent repository permission checks when judging feedback authors. */
-const TRUST_CONCURRENCY = 4
-
-/** Those of `asked` whom GitHub says may write to the repository, looked up with bounded concurrency. */
-async function trustedAuthors(
-  api: GithubApi,
-  asked: ReadonlySet<string>,
-  signal: AbortSignal | undefined,
-): Promise<ReadonlySet<string>> {
-  const authors = [...asked]
-  const bounds: { parent?: AbortSignal } = {}
-  if (signal !== undefined) {
-    bounds.parent = signal
-  }
-  const verdicts = await mapBounded(
-    authors,
-    TRUST_CONCURRENCY,
-    (login, _index, bound) => mayWrite(api, login, bound),
-    bounds,
-  )
-  return new Set(authors.filter((_, index) => verdicts[index]))
 }
 
 function byTimeThenId(left: Activity, right: Activity): number {
@@ -292,10 +246,17 @@ async function githubFeedback(
   const times = read.map(({ note }) => note.at)
   const judged = judgedTimes({ times, fresh: chosen, asked, since: after }, look)
   const trusted = await trustedAuthors(api, asked, signal)
+  const changesRequested = requestedByTrusted(requesting, trusted, look)
+  const notes = trustedNotes(fresh, trusted)
+  let cursorTimes = judged
+  if (!changesRequested && notes.length === 0) {
+    const settledBefore = Date.now() - CURSOR_SETTLE_MS
+    cursorTimes = judged.filter((time) => Date.parse(time) <= settledBefore)
+  }
   return {
-    changesRequested: requestedByTrusted(requesting, trusted, look),
-    notes: trustedNotes(fresh, trusted),
-    cursor: nextCursor(judged, after),
+    changesRequested,
+    notes,
+    cursor: nextCursor(cursorTimes, after),
   }
 }
 

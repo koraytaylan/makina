@@ -2,7 +2,7 @@
 const REGISTRY_NAMESPACE = "opencode-makina"
 
 /** The global symbol a registry entry lives under; tests address state through it, never by re-spelling the key. */
-export function registryKey(name: string): symbol {
+function registryKey(name: string): symbol {
   return Symbol.for(`${REGISTRY_NAMESPACE}.${name}`)
 }
 
@@ -16,7 +16,7 @@ export function registryKey(name: string): symbol {
  * @param create Builds the value the first time any instance asks for it.
  * @returns The existing value, or the newly created and stored one.
  */
-export function reloadSafeRegistry<T>(name: string, create: () => T): T {
+function reloadSafeRegistry<T>(name: string, create: () => T): T {
   const key = registryKey(name)
   const host = globalThis as typeof globalThis & Record<symbol, T | undefined>
   const existing = host[key]
@@ -27,3 +27,63 @@ export function reloadSafeRegistry<T>(name: string, create: () => T): T {
   host[key] = value
   return value
 }
+
+/** One cached entry paired with when it was stored. */
+interface TtlCacheEntry<Value> {
+  readonly value: Value
+  readonly cachedAt: number
+}
+
+/** Reload-safe bounded LRU+TTL cache stored on {@link reloadSafeRegistry}. */
+interface BoundedTtlCache<Value> {
+  readonly get: (key: string, now?: number) => Value | undefined
+  readonly set: (key: string, value: Value, now?: number) => void
+  readonly clear: () => void
+}
+
+/**
+ * A reload-safe, LRU-bounded map whose entries expire after `ttlMs` (pass `0` or less to keep entries
+ * without time expiry). Re-reading an existing key refreshes its LRU order without extending TTL.
+ */
+function boundedTtlCache<Value>(
+  name: string,
+  maxEntries: number,
+  ttlMs: number,
+): BoundedTtlCache<Value> {
+  const entries = (): Map<string, TtlCacheEntry<Value>> =>
+    reloadSafeRegistry(name, () => new Map<string, TtlCacheEntry<Value>>())
+  return {
+    get(key, now = Date.now()) {
+      const cache = entries()
+      const hit = cache.get(key)
+      if (hit === undefined) {
+        return
+      }
+      if (ttlMs > 0 && now - hit.cachedAt >= ttlMs) {
+        cache.delete(key)
+        return
+      }
+      cache.delete(key)
+      cache.set(key, hit)
+      return hit.value
+    },
+    set(key, value, now = Date.now()) {
+      const cache = entries()
+      if (cache.has(key)) {
+        cache.delete(key)
+      } else if (cache.size >= maxEntries) {
+        const oldest = cache.keys().next().value
+        if (oldest !== undefined) {
+          cache.delete(oldest)
+        }
+      }
+      cache.set(key, { value, cachedAt: now })
+    },
+    clear() {
+      entries().clear()
+    },
+  }
+}
+
+export type { BoundedTtlCache }
+export { boundedTtlCache, registryKey, reloadSafeRegistry }

@@ -9,7 +9,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
-import { RUN_STATE_LABELS } from "./dashboardTypes.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
 import {
@@ -21,6 +21,7 @@ import {
 import { plansLeftOut } from "./modeRuns.ts"
 import { plansLeftOutText, sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
+import { readWatchActivity } from "./watchActivityRecord.ts"
 import {
   keyedStep,
   runName,
@@ -99,6 +100,12 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
     if (record !== undefined) {
       where = ` since ${since(record.startedAt)} in ${conversationOf(record, asking)}`
     }
+    if (reader === "person") {
+      const persisted = await readWatchActivity(root, record?.startedAt).catch(() => undefined)
+      if (persisted !== undefined) {
+        return `${runName(record?.item)}: on${where}, running in another process. Last: ${persisted.last ?? "nothing yet"}. Now: ${persisted.now}.`
+      }
+    }
     return `${runName(record?.item)}: on${where}, running in another process, which alone knows what it is doing now.`
   }
   if (record !== undefined) {
@@ -115,9 +122,9 @@ function onOrOff(live: boolean): string {
 }
 
 /** The plans in review with their request URLs, oldest plan first. */
-async function reviewLine(root: string): Promise<string> {
+async function reviewLine(getPlans: () => Promise<readonly DashboardPlan[]>): Promise<string> {
   try {
-    const reviews = (await loadDashboardPlans(root))
+    const reviews = (await getPlans())
       .filter((plan) => plan.execution === RUN_STATE_LABELS.review)
       .sort((left, right) => compareCodeUnits(left.slug, right.slug))
       .map((plan) => `${plan.slug} at ${plan.checkpoint?.delivery?.url ?? "its request"}`)
@@ -170,10 +177,18 @@ async function intakeLine(
  * The work the settings select, with the unfinished plans the plan filter leaves out, or the line
  * saying the plans cannot be read to count them.
  */
-async function selectionLine(root: string, config: FactoryConfig): Promise<string> {
+async function selectionLine(
+  root: string,
+  config: FactoryConfig,
+  getPlans: () => Promise<readonly DashboardPlan[]>,
+): Promise<string> {
   const work = `Work: ${sourceSelection(config)}`
   try {
-    const leftOut = plansLeftOutText(config.planFilter, await plansLeftOut(root, config.planFilter))
+    let leftOutCount = 0
+    if (config.planFilter !== undefined) {
+      leftOutCount = await plansLeftOut(root, config.planFilter, await getPlans())
+    }
+    const leftOut = plansLeftOutText(config.planFilter, leftOutCount)
     if (leftOut === undefined) {
       return `${work}.`
     }
@@ -184,14 +199,18 @@ async function selectionLine(root: string, config: FactoryConfig): Promise<strin
 }
 
 /** The lines of the settings read now: the work they select and the intake, or why they cannot be read. */
-async function settingsLines(root: string, reader: StatusReader): Promise<string[]> {
+async function settingsLines(
+  root: string,
+  reader: StatusReader,
+  getPlans: () => Promise<readonly DashboardPlan[]>,
+): Promise<string[]> {
   let config: FactoryConfig
   try {
     config = await loadFactoryConfig(root, { apply: false })
   } catch (error) {
     return [`Settings: cannot be read: ${errorMessage(error)}.`]
   }
-  const lines = [await selectionLine(root, config)]
+  const lines = [await selectionLine(root, config, getPlans)]
   const intake = await intakeLine(root, config, reader)
   if (intake !== undefined) {
     lines.push(intake)
@@ -208,8 +227,13 @@ async function watchStatusText(
   asking: string,
   reader: StatusReader = "person",
 ): Promise<string> {
-  const lines = [await stateLine(root, asking, reader), await reviewLine(root)]
-  lines.push(...(await settingsLines(root, reader)))
+  let plans: Promise<DashboardPlan[]> | undefined
+  const getPlans = (): Promise<DashboardPlan[]> => {
+    plans ??= loadDashboardPlans(root)
+    return plans
+  }
+  const lines = [await stateLine(root, asking, reader), await reviewLine(getPlans)]
+  lines.push(...(await settingsLines(root, reader, getPlans)))
   return lines.join("\n")
 }
 

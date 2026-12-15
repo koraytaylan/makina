@@ -2826,7 +2826,8 @@ it is not said again.
   when and in which conversation, what it last did and what it does or waits
   for now, the plans in review with their requests, and the items taken from
   the tracker. Each list shows five entries and counts the rest. A watch that
-  runs in another process is reported as on, without its current step. A watch whose lock cannot be verified is reported as one that may be running, with the cause.
+  runs in another process is reported as on, showing its recorded activity when
+  read by a person (and omitting untrusted titles when read by a model). A watch whose lock cannot be verified is reported as one that may be running, with the cause.
 - **After a restart:** a host plugin reload ends the watch but keeps its
   record, and the next load resumes it in the same conversation. It first
   waits for the runs that load resumes. A resumed watch does not remember

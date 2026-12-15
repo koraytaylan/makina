@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test"
-import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
+import { CONTENT_TYPE_HEADER, HTML_URL_KEY } from "../src/externalKeys.ts"
+import { githubApi } from "../src/githubApi.ts"
+import { MAX_SERVICE_PAGES, serviceRequest } from "../src/httpClient.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import { MAX_NAMED_SUB_ISSUES } from "../src/sourceGithubParts.ts"
 import type { IssueFilter } from "../src/types.ts"
 import type { WorkItem } from "../src/workSource.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
-import { FAST_LIMITS } from "./httpServer.ts"
+import { FAST_LIMITS, OK, rejectionOf, withService } from "./httpServer.ts"
 
 const REPOSITORY = "octo/widgets"
 const TOKEN = "test-token"
@@ -206,4 +208,60 @@ test("sub-issues listed past the client's page cap refuse the item instead of be
     expect(item?.refusal).toBe("GitHub lists more sub-issues of it than can be read")
     expect(item?.parts).toBeUndefined()
   }, 1)
+})
+
+const NOT_MODIFIED_STATUS = 304
+
+test("conditional listCached reuses sub-issues on 304 Not Modified while unrequested 304 fails closed", async () => {
+  let subIssueRequests = 0
+  await withService(
+    (request) => {
+      if (new URL(request.url).pathname.endsWith("/sub_issues")) {
+        subIssueRequests += 1
+        if (request.headers.get("if-none-match") === '"v1"') {
+          return new Response(null, { status: NOT_MODIFIED_STATUS })
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              number: 2,
+              title: "Child",
+              body: "Child body",
+              [HTML_URL_KEY]: "https://github.example.test/octo/widgets/issues/2",
+              state: "open",
+            },
+          ]),
+          {
+            status: OK,
+            headers: { [CONTENT_TYPE_HEADER]: "application/json", etag: '"v1"' },
+          },
+        )
+      }
+      return new Response(null, { status: NOT_MODIFIED_STATUS })
+    },
+    async (service) => {
+      const api = githubApi(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        LIMITS,
+      )
+      const first = await api.listCached?.("/issues/1/sub_issues", {}, "sub-issues", undefined)
+      const second = await api.listCached?.("/issues/1/sub_issues", {}, "sub-issues", undefined)
+      expect(subIssueRequests).toBe(2)
+      expect(first).toEqual(second)
+      expect(second?.items).toHaveLength(1)
+      const error = await rejectionOf(
+        serviceRequest(
+          {
+            service: "GitHub",
+            method: "GET",
+            url: service.url("/unexpected"),
+            headers: {},
+          },
+          FAST_LIMITS,
+        ),
+        "unexpected 304",
+      )
+      expect(String(error)).toContain("redirected GET /unexpected with 304")
+    },
+  )
 })

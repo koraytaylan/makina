@@ -145,6 +145,15 @@ function approvalDraft(
   } else if (plans.length === 1 && first !== undefined) {
     subject = planSubject(first, undefined)
   }
+  const planningSavedAt = plans.reduce<number | undefined>((latest, plan) => {
+    if (plan.planningSavedAt === undefined) {
+      return latest
+    }
+    if (latest === undefined || plan.planningSavedAt > latest) {
+      return plan.planningSavedAt
+    }
+    return latest
+  }, undefined)
   return {
     block: {
       id: `approve:${target}`,
@@ -162,7 +171,7 @@ function approvalDraft(
       actions: [],
     },
     group: words.group,
-    at: 0,
+    at: owner?.savedAt ?? planningSavedAt ?? 0,
     slugs: [target, ...plans.map((plan) => plan.slug)],
   }
 }

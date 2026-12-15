@@ -279,3 +279,20 @@ test("a member lookup that fails other than not found fails the feedback", async
     expect(String(error)).toContain("members/all/11 with 403")
   })
 })
+
+test("member trust verdicts hit the short-TTL cache across repeated polls", async () => {
+  await withFeedback(async (gitlab, forge, iid) => {
+    gitlab.addDiscussion(iid, { author: ADA, body: "First", at: AFTER })
+    const first = await forge.feedback(iid, { after: CURSOR, own: [] })
+    expect(first.notes).toHaveLength(1)
+    expect(memberLookups(gitlab)).toEqual([
+      `/api/v4/projects/group%2Fsubgroup%2Fname/members/all/${ADA.id}`,
+    ])
+    gitlab.addDiscussion(iid, { author: ADA, body: "Second", at: LATER })
+    const second = await forge.feedback(iid, { after: first.cursor, own: [] })
+    expect(second.notes.map((note) => note.body)).toEqual(["Second"])
+    expect(memberLookups(gitlab)).toEqual([
+      `/api/v4/projects/group%2Fsubgroup%2Fname/members/all/${ADA.id}`,
+    ])
+  })
+})

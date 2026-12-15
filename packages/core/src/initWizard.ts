@@ -205,11 +205,11 @@ const CHANGE_STEPS: Readonly<Record<string, readonly ((session: Session) => Prom
  * change, and keeps the rest. A failed check lets a person change the answers, which are then the
  * defaults, save them anyway, or cancel; once the rounds of changes are spent, only the last two.
  */
-async function runInitWizard(
+async function runWizardRound(
   ask: InitAsk,
   signal: AbortSignal,
-  context: InitWizardContext = {},
-  round = 0,
+  context: InitWizardContext,
+  state: { readonly round: number; readonly baseline: InitAnswers | undefined },
 ): Promise<InitAnswers | undefined> {
   const { current } = context
   const session: Session = { ask, signal, context, draft: {} }
@@ -232,7 +232,7 @@ async function runInitWizard(
     return undefined
   }
   if (current !== undefined && change !== "all") {
-    keepSettings(session, keptAfterAsking(session, current, change))
+    keepSettings(session, keptAfterAsking(session, current, change, state.baseline))
   }
   if (change !== CHANGE_CHOICES.none) {
     const confirmed = await pickChoice(session, {
@@ -247,11 +247,23 @@ async function runInitWizard(
       return undefined
     }
   }
-  return checkedAnswers(session, round)
+  return checkedAnswers(session, state)
+}
+
+function runInitWizard(
+  ask: InitAsk,
+  signal: AbortSignal,
+  context: InitWizardContext = {},
+  round = 0,
+): Promise<InitAnswers | undefined> {
+  return runWizardRound(ask, signal, context, { round, baseline: context.current })
 }
 
 /** The draft, checked when the host can: a failed check is put to the person, who may change the answers and be asked again. */
-async function checkedAnswers(session: Session, round: number): Promise<InitAnswers | undefined> {
+async function checkedAnswers(
+  session: Session,
+  state: { readonly round: number; readonly baseline: InitAnswers | undefined },
+): Promise<InitAnswers | undefined> {
   const { draft, context } = session
   if (context.check === undefined) {
     return draft
@@ -260,12 +272,17 @@ async function checkedAnswers(session: Session, round: number): Promise<InitAnsw
   if (check.ok) {
     return draft
   }
-  const decision = await askAfterFailedCheck(session, check, round < MAX_CHECK_ROUNDS)
+  const decision = await askAfterFailedCheck(session, check, state.round < MAX_CHECK_ROUNDS)
   if (decision === "save") {
     return draft
   }
   if (decision === "change") {
-    return runInitWizard(session.ask, session.signal, { ...context, current: draft }, round + 1)
+    return runWizardRound(
+      session.ask,
+      session.signal,
+      { ...context, current: draft },
+      { round: state.round + 1, baseline: state.baseline },
+    )
   }
   return undefined
 }

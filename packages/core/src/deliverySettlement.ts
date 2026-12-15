@@ -59,9 +59,12 @@ function closeSeen(delivery: DeliveryRecord | undefined): delivery is DeliveryRe
   return delivery !== undefined && delivery.round === undefined && delivery.closed === true
 }
 
-/** Whether `delivery` stopped inside a feedback round and needs a person rather than a mode. */
+/**
+ * Whether `delivery` stopped inside a feedback round and needs a person rather than a mode,
+ * whether the round stopped before committing (`round` absent) or after committing (`round` kept).
+ */
 function feedbackLeft(delivery: DeliveryRecord | undefined): delivery is DeliveryRecord {
-  return delivery !== undefined && delivery.round === undefined && delivery.feedbackStopped === true
+  return delivery !== undefined && delivery.feedbackStopped === true
 }
 
 /**

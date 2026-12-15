@@ -7,6 +7,7 @@ import {
   USER_AGENT_HEADER,
   X_GITHUB_API_VERSION_HEADER,
 } from "./externalKeys.ts"
+import { listWithEtag } from "./githubListingCache.ts"
 import {
   DEFAULT_HTTP_LIMITS,
   type HttpLimits,
@@ -42,6 +43,8 @@ interface GithubListing {
 /** One repository's REST API; every path is relative to `/repos/<owner>/<name>`. */
 interface GithubApi {
   readonly owner: string
+  /** Connection base URL used to key per-repository caches without embedding tokens. */
+  readonly cacheKey?: string
   /** The parsed body of one request's 2xx reply. */
   readonly send: (
     method: HttpMethod,
@@ -51,6 +54,13 @@ interface GithubApi {
   ) => Promise<unknown>
   /** Every entry of a listing; `subject` names it in a failure ("the reviews of pull request 7"). */
   readonly list: (
+    path: string,
+    query: Readonly<Record<string, string>>,
+    subject: string,
+    signal: AbortSignal | undefined,
+  ) => Promise<GithubListing>
+  /** Conditional-ETag variant of {@link list} for high-frequency single-page polls such as sub-issues. */
+  readonly listCached?: (
     path: string,
     query: Readonly<Record<string, string>>,
     subject: string,
@@ -150,6 +160,7 @@ function githubApi(
   }
   return {
     owner,
+    cacheKey: base,
     send: async (method, path, body, signal) => {
       let sent = request(method, `${base}${path}`, signal)
       if (body !== undefined) {
@@ -162,6 +173,14 @@ function githubApi(
       const first = request("GET", `${base}${path}?${search.toString()}`, signal)
       const { pages, truncated } = await servicePages(first, followingPage, limits)
       return { items: pages.flatMap((page) => replyList(page.body, subject)), truncated }
+    },
+    listCached: (path, query, subject, signal) => {
+      const search = new URLSearchParams({ ...query, [PER_PAGE_KEY]: String(GITHUB_PAGE_SIZE) })
+      const first = request("GET", `${base}${path}?${search.toString()}`, signal)
+      return listWithEtag(first, limits, {
+        parsePage: (body) => replyList(body, subject),
+        nextRequest: followingPage,
+      })
     },
   }
 }

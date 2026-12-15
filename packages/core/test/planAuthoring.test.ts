@@ -236,3 +236,13 @@ test("authoring validation holds a pending task to the junior-task bounds and a 
   expect(validateTaskGrain([landed], true)).toEqual([])
   expect(validateTaskGrain([pending], true)).toEqual(juniorTaskIssues([pending]))
 })
+
+test("authoring validation enforces exact-file touches on chores while skipping size bounds", () => {
+  const crowded = ["a", "b", "c", "d", "e", "f", "g"].map((name) => `src/${name}.ts`)
+  const validChore = taskFixture({ id: "chore-ok", kind: "chore", touches: crowded })
+  const globChore = taskFixture({ id: "chore-glob", kind: "chore", touches: ["src/*.ts"] })
+  expect(validateTaskGrain([validChore], true)).toEqual([])
+  expect(validateTaskGrain([globChore], true)).toEqual([
+    "task 'chore-glob' touch 'src/*.ts' is not one exact file; name each file the task edits",
+  ])
+})

@@ -91,7 +91,8 @@ async function itemWithParts(
     return item
   }
   const subject = `the sub-issues of issue ${issue.key}`
-  const { items, truncated } = await api.list(
+  const readList = api.listCached ?? api.list
+  const { items, truncated } = await readList(
     `/issues/${issue.key}/sub_issues`,
     {},
     subject,

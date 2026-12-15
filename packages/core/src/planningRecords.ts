@@ -1,5 +1,5 @@
 /** Host-owned planning records: their state paths, reading, validation of their shape and location, listing and batch selection. */
-import { readdir, readFile, realpath } from "node:fs/promises"
+import { lstat, readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -172,9 +172,9 @@ async function planningRecordBases(
   repository?: string,
 ): Promise<PlanningRecordBase[]> {
   const resolvedRepository = repository ?? (await repositoryIdentity(root))
-  const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
   const home = planningHome()
-  const realHome = await unlessMissing(realpath(home), resolve(home))
+  const sharedKey = repoKey(resolvedRepository)
+  const ownKey = repoKey(root)
   const bases = new Map<string, string | undefined>([
     [planningDirectory(resolvedRepository), resolvedRepository],
   ])
@@ -184,6 +184,24 @@ async function planningRecordBases(
     }
   }
   remember(planningDirectory(root), root)
+  const homeEntries = await unlessMissing(readdir(home, { withFileTypes: true }), [])
+  const hasOtherDirectories = homeEntries.some(
+    (entry) => entry.name !== sharedKey && entry.name !== ownKey,
+  )
+  if (!hasOtherDirectories) {
+    const dotGit = await unlessMissing(lstat(join(root, ".git")))
+    if (dotGit?.isDirectory()) {
+      const worktreeRegistrations = await unlessMissing(
+        readdir(join(root, ".git", "worktrees")),
+        [],
+      )
+      if (worktreeRegistrations.length === 0) {
+        return [...bases].map(([base, identity]) => ({ base, repository: identity }))
+      }
+    }
+  }
+  const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
+  const realHome = await unlessMissing(realpath(home), resolve(home))
   for (const worktree of worktrees) {
     // A planning worktree sits at <home>/<key>/<name>; its key directory holds its record.
     if (dirname(dirname(worktree)) === realHome) {

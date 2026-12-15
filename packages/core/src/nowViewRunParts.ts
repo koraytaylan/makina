@@ -15,9 +15,9 @@ function runStep(plan: DashboardPlan): NowStep {
   return "implement"
 }
 
-/** Whether the plan has a request: its delivery was recorded. */
+/** Whether the plan has an active request: its delivery was recorded and not seen closed. */
 function hasRequest(plan: DashboardPlan): boolean {
-  return plan.checkpoint?.delivery !== undefined
+  return plan.checkpoint?.delivery !== undefined && plan.checkpoint.delivery.closed !== true
 }
 
 /** The one stop button of a live run. */

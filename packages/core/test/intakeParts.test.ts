@@ -273,3 +273,28 @@ test("an item too large to quote whole is blocked with no claim, no reading and 
     })
   })
 })
+
+test(
+  "re-reading a blocked item clears stale parts when all sub-issues are closed",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const issue = admittedIssue(github, "Add math")
+      const sub = labelledSubIssue(github, issue, { title: "Sub", body: "Sub work." })
+      const harness = await intakeHarness(github, {
+        script: [
+          { kind: "declined", cause: "wait for sub" },
+          { kind: "ready", slug: "math-tools" },
+        ],
+      })
+      expect((await intakeStep(harness.inputs)).kind).toBe("blocked")
+      expect((await readIntakeRecord(harness.root, "github", String(issue)))?.parts).toEqual([
+        String(sub),
+      ])
+      github.closeIssue(sub)
+      expect((await intakeStep(harness.inputs)).kind).toBe("planned")
+      const saved = await readIntakeRecord(harness.root, "github", String(issue))
+      expect(saved?.parts).toBeUndefined()
+    })
+  },
+  TEST_TIMEOUT_MS,
+)

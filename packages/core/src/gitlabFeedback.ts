@@ -7,6 +7,7 @@ import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupC
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
 import { type GitlabNote, noteName, parseDiscussions, utcTimestamp } from "./gitlabNotes.ts"
+import { boundedTtlCache } from "./hostRegistry.ts"
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
@@ -20,6 +21,10 @@ const MAX_FEEDBACK_NOTES = 50
 const DEVELOPER_ACCESS_LEVEL = 30
 /** The state of a member whose membership is in force. */
 const ACTIVE_STATE = "active"
+/** Duration GitLab project member trust verdicts stay cached across polls (5 minutes). */
+const TRUSTED_CACHE_TTL_MS = 300_000
+/** Maximum number of GitLab member trust entries kept in memory. */
+const MAX_TRUSTED_CACHE_ENTRIES = 512
 
 /** A note after the cursor and whether its discussion waits on a resolution. */
 interface FreshNote {
@@ -48,18 +53,39 @@ function grantsDeveloper(reply: unknown, userId: number): boolean {
   return active && level >= DEVELOPER_ACCESS_LEVEL
 }
 
+function trustedMembersCache() {
+  return boundedTtlCache<boolean>(
+    "gitlabTrustedMembers",
+    MAX_TRUSTED_CACHE_ENTRIES,
+    TRUSTED_CACHE_TTL_MS,
+  )
+}
+
+/** Clear cached GitLab project membership verdicts (intended for tests). */
+function clearGitlabTrustedMembersCache(): void {
+  trustedMembersCache().clear()
+}
+
 /** Whether `userId` is a Developer or higher of the project, inherited memberships included; no member is untrusted. */
 async function memberTrusted(call: GitlabCall, userId: number): Promise<boolean> {
+  const cacheKey = `${call.connection.apiUrl}\0${call.connection.project}\0${userId}`
+  const cached = trustedMembersCache().get(cacheKey)
+  if (cached !== undefined) {
+    return cached
+  }
   let reply: unknown
   try {
     reply = await gitlabGet(call, `/members/all/${userId}`)
   } catch (error) {
     if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
+      trustedMembersCache().set(cacheKey, false)
       return false
     }
     throw error
   }
-  return grantsDeveloper(reply, userId)
+  const trusted = grantsDeveloper(reply, userId)
+  trustedMembersCache().set(cacheKey, trusted)
+  return trusted
 }
 
 /** Concurrent membership checks when judging feedback authors. */
@@ -178,4 +204,4 @@ async function gitlabFeedback(
   }
 }
 
-export { gitlabFeedback, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }
+export { clearGitlabTrustedMembersCache, gitlabFeedback, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }

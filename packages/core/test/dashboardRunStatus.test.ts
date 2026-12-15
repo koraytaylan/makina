@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
@@ -267,4 +267,35 @@ test("reports an unverifiable pre-run self-repair or admission lock as lock unve
     const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("lock unverified")
     expect(plan?.lockError).toBe(UNEXPECTED_FAILURE_CAUSE)
+  }))
+
+const CACHE_SETTLED_OFFSET_MS = 5000
+
+test("stat-keyed checkpoint cache and lockless readdir fast-path avoid redundant reads and lock probes", () =>
+  withDashboardState(scratch, "cache-fastpath", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    const statePath = join(runDir, "state.json")
+    const checkpoint = await Bun.file(statePath).json()
+    checkpoint.phase = "stopped"
+    await writeFile(statePath, JSON.stringify(checkpoint))
+    const settledAt = new Date(Date.now() - CACHE_SETTLED_OFFSET_MS)
+    await utimes(statePath, settledAt, settledAt)
+
+    const checkpointModule = await import("../src/checkpoint.ts")
+    const checkpointLockModule = await import("../src/checkpointLock.ts")
+    const loadSpy = spyOn(
+      checkpointModule,
+      checkpointModule.loadCheckpoint.name as "loadCheckpoint",
+    )
+    const lockSpy = spyOn(
+      checkpointLockModule,
+      checkpointLockModule.runLockIsLive.name as "runLockIsLive",
+    )
+    const first = await loadDashboardPlans(root)
+    const second = await loadDashboardPlans(root)
+    expect(first[1]?.execution).toBe("stopped")
+    expect(second[1]?.execution).toBe("stopped")
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(lockSpy).toHaveBeenCalledTimes(0)
   }))

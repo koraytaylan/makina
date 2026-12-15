@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
+import { clearGitlabTrustedMembersCache } from "../src/gitlabFeedback.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { rejectionOf } from "./httpServer.ts"
 
@@ -92,6 +93,8 @@ test("an unresolved thread by a member who may push is a request for changes at 
     expect(lookedUp(gitlab)).toHaveLength(MAX_AUTHOR_LOOKUPS)
     expect(lookedUp(gitlab)).toContain(ADA.id)
     expect(first.cursor).toBe(noteTime(MAX_AUTHOR_LOOKUPS - 2))
+    // Bypass the cross-poll permission cache so this lookup-cap test verifies fresh second-pass ordering.
+    clearGitlabTrustedMembersCache()
     const second = await forge.feedback(iid, { after: first.cursor, own: [] })
     expect(second.changesRequested).toBe(true)
     expect(second.notes.map((note) => note.body)).toEqual(["Rename it"])

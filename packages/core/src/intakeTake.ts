@@ -202,7 +202,8 @@ async function readClaimed(
   let record = claimed
   if (whole !== item) {
     // The sub-items the item was read with are the ones it is closed with.
-    record = { ...claimed, ...openPartKeys(whole) }
+    const { parts: _stale, ...base } = claimed
+    record = { ...base, ...openPartKeys(whole) }
     await saveIntakeRecord(context.root, record)
   }
   const refusal = itemQuotationRefusal(whole)

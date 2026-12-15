@@ -13,7 +13,9 @@ import { initializeMakina } from "../src/init.ts"
 import { currentAnswers } from "../src/initCurrent.ts"
 import { runInitWizard } from "../src/initWizard.ts"
 import type { InitCheck } from "../src/initWizardAsk.ts"
+import { withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { withFakeJira } from "./fakeJira.ts"
 import {
   AZURE_BOTH,
   AZURE_SOURCE,
@@ -283,5 +285,81 @@ test("initializing a new non-existent folder with external service answers skips
     setup: true,
   })
   expect(directory).toBe(target)
-  expect(report).toContain("Check skipped:")
+  expect(report).toContain("Check deferred:")
+  expect(report).not.toContain("--skip-check")
+})
+
+test("first-time wizard retry switching source away from a pull-request forge preserves the forge credentials", async () => {
+  const checks: InitCheck[] = [FAILED, PASSED]
+  const answers = await runInitWizard(
+    scripted([
+      ["Source", "GitHub issues"],
+      ["Server", "A GitHub server my company hosts"],
+      ["API address", "https://github.example.com/api/v3"],
+      ["Token", "GITHUB_TOKEN"],
+      ["Issues", "makina"],
+      ["Approval", "A person, with /makina-approve"],
+      ["Delivery", "Open a pull request on GitHub"],
+      ["Draft", "Ready for review"],
+      ["Concurrency", "1"],
+      ["Confirm", "Write them"],
+      ["Check", "Change the answers"],
+      ["Setup", "Where work comes from"],
+      ["Source", "Plans written in this repository"],
+      ["Guide", "Yes, as docs/plans/README.md in one commit"],
+      ["Confirm", "Write them"],
+    ]).ask,
+    SIGNAL,
+    {
+      check: () => Promise.resolve(checks.shift() ?? PASSED),
+    },
+  )
+  expect(answers).toMatchObject({
+    source: "plans",
+    delivery: "pull_request",
+    forge: "github",
+    "forge-token-env": "GITHUB_TOKEN",
+    "forge-api-url": "https://github.example.com/api/v3",
+  })
+  const edited = editedInitSettings("", answers ?? {})
+  expect(edited.text).toContain('token_env = "GITHUB_TOKEN"')
+  expect(edited.text).toContain('api_url = "https://github.example.com/api/v3"')
+})
+
+const JIRA_EMAIL_VAR = "JIRA_EMAIL"
+const JIRA_TOKEN_VAR = "JIRA_TOKEN"
+
+test("a new non-existent folder with a remote-free Jira source checks Jira before mkdir and defers remote checks", async () => {
+  await withFakeJira(
+    { deployment: "cloud", email: "ada@example.com", token: "jira-secret" },
+    async (jira) => {
+      jira.addIssue({ key: "ABC-1", summary: "Fix it" })
+      const parent = await scratch()
+      const target = join(parent, "jira-brand-new")
+      const { directory, report } = await withEnv(
+        { [JIRA_EMAIL_VAR]: "ada@example.com", [JIRA_TOKEN_VAR]: "jira-secret" },
+        () =>
+          initializeMakina(parent, target, "code-mode", {
+            answers: {
+              source: "jira",
+              approve: "manual",
+              deployment: "cloud",
+              site: jira.connection.site,
+              "email-env": JIRA_EMAIL_VAR,
+              "token-env": JIRA_TOKEN_VAR,
+              jql: "project = ABC",
+              started: "In Progress",
+              delivery: "pull_request",
+              forge: "github",
+              "forge-token-env": "GITHUB_TOKEN",
+            },
+            setup: true,
+          }),
+      )
+      expect(directory).toBe(target)
+      expect(report).toContain("Check passed: Jira answered:")
+      expect(report).toContain("Remote service checks deferred")
+      expect(report).not.toContain("--skip-check")
+    },
+  )
 })

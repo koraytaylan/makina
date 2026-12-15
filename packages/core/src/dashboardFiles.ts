@@ -1,21 +1,30 @@
 import type { Dirent } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
+import { CHECKPOINT_FILE, loadCheckpoint, slugDir } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
 import { planDocOrder } from "./planPaths.ts"
 
 const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
+const CHECKPOINT_CACHE_NAME = "dashboard.checkpoints"
 const MAX_CACHED_DOCUMENTS = 2048
+const MAX_CACHED_CHECKPOINTS = 512
 const RACY_CLEAN_WINDOW_MS = 50
 const NANOSECONDS_PER_MILLISECOND = 1_000_000n
 
 interface CachedDocument {
   readonly signature: string
   readonly content: string
+}
+
+interface CachedCheckpoint {
+  readonly signature: string
+  readonly checkpoint: Checkpoint
 }
 
 function documentCache(): Map<string, CachedDocument> {
@@ -184,4 +193,30 @@ async function readPlanFiles(
   return { files: files.flat(), ...(readError && { readError }) }
 }
 
-export { readPlanFiles }
+async function readCachedCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
+  const path = join(slugDir(root, slug), CHECKPOINT_FILE)
+  const cache = boundedTtlCache<CachedCheckpoint>(CHECKPOINT_CACHE_NAME, MAX_CACHED_CHECKPOINTS, 0)
+  let signature: string | undefined
+  let racyClean = false
+  try {
+    const st = await stat(path, { bigint: true })
+    if (st.isFile()) {
+      signature = statSignature(st)
+      racyClean =
+        Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
+      const cached = cache.get(path)
+      if (cached !== undefined && cached.signature === signature && racyClean) {
+        return cached.checkpoint
+      }
+    }
+  } catch {
+    // Missing or inaccessible files fall through so `loadCheckpoint` reports exact semantics.
+  }
+  const checkpoint = await loadCheckpoint(root, slug)
+  if (checkpoint !== undefined && signature !== undefined && racyClean) {
+    cache.set(path, { signature, checkpoint })
+  }
+  return checkpoint
+}
+
+export { readCachedCheckpoint, readPlanFiles }

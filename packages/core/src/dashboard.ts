@@ -1,9 +1,8 @@
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { loadCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { readPlanFiles } from "./dashboardFiles.ts"
+import { readCachedCheckpoint, readPlanFiles } from "./dashboardFiles.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -72,7 +71,7 @@ async function readPlanCheckpoint(
     return {}
   }
   try {
-    return { checkpoint: await loadCheckpoint(root, slug) }
+    return { checkpoint: await readCachedCheckpoint(root, slug) }
   } catch (error) {
     return { checkpointError: checkpointFailureText(error) }
   }
@@ -144,11 +143,21 @@ async function dependencyStatesOf(
 function planningBatchFields(source: {
   branch: string
   readyOid?: string
-}): Pick<DashboardPlan, "planningBranch" | "planningAuthoring" | "status"> {
-  if (source.readyOid === undefined) {
-    return { planningBranch: source.branch, planningAuthoring: true, status: "Unreviewed" }
+  savedAt?: number
+}): Pick<DashboardPlan, "planningBranch" | "planningAuthoring" | "planningSavedAt" | "status"> {
+  let saved: { planningSavedAt: number } | undefined
+  if (source.savedAt !== undefined) {
+    saved = { planningSavedAt: source.savedAt }
   }
-  return { planningBranch: source.branch, status: "Pending approval" }
+  if (source.readyOid === undefined) {
+    return {
+      planningBranch: source.branch,
+      planningAuthoring: true,
+      ...saved,
+      status: "Unreviewed",
+    }
+  }
+  return { planningBranch: source.branch, ...saved, status: "Pending approval" }
 }
 
 async function readPlan(
@@ -156,7 +165,7 @@ async function readPlan(
   slug: string,
   staged: boolean,
   options: {
-    source?: { directory: string; branch: string; readyOid?: string }
+    source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
     getRollupBoard?: () => Promise<RollupBoard>
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
@@ -171,9 +180,15 @@ async function readPlan(
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
+  const readDependencies = () => {
+    if (checkpoint?.phase === "landed") {
+      return Promise.resolve<PlanDependencyState[]>([])
+    }
+    return dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords })
+  }
   const [observed, dependencies] = await Promise.all([
     observedRunOf(root, slug, staged, checkpoint),
-    dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords }),
+    readDependencies(),
   ])
   const dependencyBlockers = blockersOf(dependencies)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)

@@ -152,3 +152,16 @@ test("an author's login is encoded into the lookup's path", async () => {
   )
   expect(targets).toContain(`/repos/${REPOSITORY}/collaborators/a%2Fb%20c%3Fd/permission`)
 })
+
+test("collaborator permission lookups hit the short-TTL cache across repeated polls", async () => {
+  await withPull(async (github, number) => {
+    github.addComment(number, { author: WRITER, body: "First.", at: "2026-01-01T00:00:00Z" })
+    const first = await feedbackOf(github, number)
+    expect(first.notes).toHaveLength(1)
+    expect(askedAbout(github)).toEqual([WRITER.login])
+    github.addComment(number, { author: WRITER, body: "Second.", at: "2026-01-01T00:01:00Z" })
+    const second = await feedbackOf(github, number, first.cursor)
+    expect(second.notes.map((note) => note.body)).toEqual(["Second."])
+    expect(askedAbout(github)).toEqual([WRITER.login])
+  })
+})

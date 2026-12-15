@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
 import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
+import { clearGithubTrustedAuthorsCache } from "../src/forgeGithubTrust.ts"
 import type { FakeGithub } from "./fakeGithub.ts"
 import type { FakePerson } from "./fakeGithubPeople.ts"
 import { ADMIN, askedAbout, feedbackOf, WRITER, withPull } from "./forgeGithubFixture.ts"
@@ -30,6 +31,8 @@ test("a look asks about no more people than the lookup cap, oldest first, and st
     expect(first.notes.map((note) => note.author)).toEqual(logins.slice(0, MAX_AUTHOR_LOOKUPS))
     expect(new Set(askedAbout(github))).toEqual(new Set(logins.slice(0, MAX_AUTHOR_LOOKUPS)))
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 1])
+    // Bypass the cross-poll permission cache so this lookup-cap test verifies fresh second-pass ordering.
+    clearGithubTrustedAuthorsCache()
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.notes.map((note) => note.author)).toEqual(logins.slice(MAX_AUTHOR_LOOKUPS))
     expect(new Set(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS))).toEqual(
@@ -51,6 +54,8 @@ test("a request for changes by a person who may write is reported at once, howev
     // One commenter was not asked about, so the cursor stops before that comment and the next look
     // reads it, and with it the request that still stands after the cursor.
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 2])
+    // Bypass the cross-poll permission cache so this lookup-cap test verifies fresh second-pass ordering.
+    clearGithubTrustedAuthorsCache()
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.changesRequested).toBe(true)
     expect(second.notes.map((note) => note.body)).toEqual(["Split it."])
@@ -76,6 +81,8 @@ test("what a person asked about wrote after the stop is answered now and read ag
     expect(first.notes.map((note) => note.body)).toEqual([...logins, "Again."])
     expect(new Set(askedAbout(github))).toEqual(new Set(logins))
     expect(first.cursor).toBe(times[MAX_AUTHOR_LOOKUPS - 1])
+    // Bypass the cross-poll permission cache so this lookup-cap test verifies fresh second-pass ordering.
+    clearGithubTrustedAuthorsCache()
     const second = await feedbackOf(github, number, first.cursor)
     expect(second.notes.map((note) => note.body)).toEqual(["Late.", "Again."])
     expect(new Set(askedAbout(github).slice(MAX_AUTHOR_LOOKUPS))).toEqual(new Set(["ben", "dev0"]))

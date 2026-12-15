@@ -81,6 +81,8 @@ interface DashboardPlan {
   planningBranch?: string
   /** Set while the batch's authoring has no reviewed head yet, so it cannot be approved. */
   planningAuthoring?: true
+  /** Last modified timestamp (ms) of the batch's planning record file, when present. */
+  planningSavedAt?: number
   /**
    * Present (true) only on an entry standing in for unreadable host records (a
    * planning record or a plan directory listing); it is never a proposal or a

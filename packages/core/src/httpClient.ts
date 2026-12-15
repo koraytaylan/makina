@@ -204,6 +204,38 @@ function servicePages(
   })
 }
 
+function serviceRemainingPages(
+  first: ServiceRequest,
+  firstReply: ServiceReply,
+  next: (reply: ServiceReply, request: ServiceRequest) => ServiceRequest | undefined,
+  limits: HttpLimits = DEFAULT_HTTP_LIMITS,
+): Promise<{ readonly pages: readonly ServiceReply[]; readonly truncated: boolean }> {
+  const pages: ServiceReply[] = [firstReply]
+  const seen = new Set<string>([first.url])
+  const following = next(firstReply, first)
+  if (following === undefined) {
+    return Promise.resolve({ pages, truncated: false })
+  }
+  let request = checkedFollowing(first, following, seen)
+  if (pages.length >= MAX_SERVICE_PAGES) {
+    return Promise.resolve({ pages, truncated: true })
+  }
+  return repeatSequentially(async () => {
+    seen.add(request.url)
+    const reply = await serviceRequest(request, limits)
+    pages.push(reply)
+    const nextFollowing = next(reply, request)
+    if (nextFollowing === undefined) {
+      return { pages, truncated: false }
+    }
+    request = checkedFollowing(first, nextFollowing, seen)
+    if (pages.length >= MAX_SERVICE_PAGES) {
+      return { pages, truncated: true }
+    }
+    return REPEAT
+  })
+}
+
 export type { HttpLimits, HttpMethod, ServiceReply, ServiceRequest }
 export {
   DEFAULT_HTTP_LIMITS,
@@ -212,5 +244,6 @@ export {
   nextPageUrl,
   secureServiceUrl,
   servicePages,
+  serviceRemainingPages,
   serviceRequest,
 }

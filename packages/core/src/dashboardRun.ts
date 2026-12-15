@@ -1,5 +1,6 @@
+import { readdir } from "node:fs/promises"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { PLANNING_BRANCH_PREFIX, slugDir } from "./checkpoint.ts"
 import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
@@ -14,6 +15,7 @@ import {
 } from "./dashboardTypes.ts"
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
+import { isMissingFileError } from "./fsPath.ts"
 import { IN_REVIEW_TITLE, inReviewNote, type ReviewFields, reviewReason } from "./runInReview.ts"
 import { runTokenStages, runTokens } from "./runTokens.ts"
 import type { PlanStatus } from "./types.ts"
@@ -125,11 +127,38 @@ function runMetrics(
  * cannot be determined is reported as `unverified` with its cause rather than
  * silently mapped to a dead run; the invoking chat's activity is never evidence.
  */
+const LOCK_ENTRY_NAMES = ["run.lock", "self-repair.lock", "admission.lock"] as const
+
+/** Return settled checkpoint phase without probing lock files, or `interrupted` when no phase finished. */
+function settledRunState(checkpoint: Checkpoint | undefined): ObservedRunState {
+  const phase = checkpoint?.phase
+  if (phase === "stopped" || phase === "failed" || phase === "landed" || phase === "review") {
+    return { state: phase }
+  }
+  return { state: "interrupted" }
+}
+
+/**
+ * Probe the host run lock and derive the shared run state. A lock whose owner
+ * cannot be determined is reported as `unverified` with its cause rather than
+ * silently mapped to a dead run; the invoking chat's activity is never evidence.
+ */
 async function observeRunState(
   root: string,
   slug: string,
   checkpoint: Checkpoint | undefined,
 ): Promise<ObservedRunState> {
+  let entries: string[] | undefined
+  try {
+    entries = await readdir(slugDir(root, slug))
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      entries = []
+    }
+  }
+  if (entries !== undefined && !LOCK_ENTRY_NAMES.some((name) => entries.includes(name))) {
+    return settledRunState(checkpoint)
+  }
   try {
     if (await runLockIsLive(root, slug)) {
       if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
@@ -152,11 +181,7 @@ async function observeRunState(
   } catch (error) {
     return { state: "unverified", lockError: plainFailureCause(error) }
   }
-  const phase = checkpoint?.phase
-  if (phase === "stopped" || phase === "failed" || phase === "landed" || phase === "review") {
-    return { state: phase }
-  }
-  return { state: "interrupted" }
+  return settledRunState(checkpoint)
 }
 
 /** The live work that holds a plan before its run lock exists: its automatic repair, then a start being admitted. */

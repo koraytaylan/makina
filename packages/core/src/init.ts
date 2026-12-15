@@ -1,10 +1,8 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
-import { INIT_COMMAND_TEXT } from "./commandText.ts"
 import { configuredBaseBranch, parseFactoryConfig, readFactoryConfig } from "./config.ts"
 import { editedInitSettings } from "./configInitEdit.ts"
-import { refusalOf } from "./errorMessage.ts"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { PRIVATE_DIRECTORY_MODE, pathPresent } from "./fsPath.ts"
 import { git, gitOk } from "./git.ts"
@@ -12,18 +10,15 @@ import { currentBranch, resolveRevision, tryRepositoryRoot } from "./gitReposito
 import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
 import { hostRefusal } from "./hostSupport.ts"
 import type { InitAnswers } from "./initAnswers.ts"
-import { SKIP_CHECK_FLAG } from "./initAnswers.ts"
 import {
   answersFor,
   guidePresent,
-  type InitAnswered,
   type InitOptions,
   PLAN_GUIDE_FILE,
   remoteForgeFor,
   saveSettings,
 } from "./initSettings.ts"
-import { checkInitSettings } from "./initVerify.ts"
-import type { InitCheck } from "./initWizardAsk.ts"
+import { checkedSettings, checkReport } from "./initVerify.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 import {
@@ -83,7 +78,8 @@ async function initializeMakina(
   const check = await checkedSettings({
     root,
     config,
-    answered,
+    check: answered.check,
+    stated: answered.stated,
     skipCheck: options.skipCheck,
     present,
   })
@@ -109,49 +105,6 @@ async function initializeMakina(
     directory: root,
     report: `Makina initialized in ${root}; ${scaffold.created}${scaffold.committed(branch)}.${saved}${checkReport(check)}`,
   }
-}
-
-/** The check a run reports: the wizard's own when it made one, else the services the settings name, reached now. */
-async function checkedSettings(input: {
-  root: string
-  config: FactoryConfig
-  answered: InitAnswered
-  skipCheck: boolean | undefined
-  present: boolean
-}): Promise<InitCheck | undefined> {
-  const { root, config, answered, skipCheck, present } = input
-  if (skipCheck === true) {
-    return undefined
-  }
-  if (!present && answered.check === undefined) {
-    if ((config.source?.kind ?? "plans") !== "plans" || config.delivery?.kind === "pull_request") {
-      return undefined
-    }
-    return { ok: true, lines: [] }
-  }
-  const check = answered.check ?? (await checkInitSettings({ root, config }))
-  if (!check.ok && answered.stated) {
-    throw new Error(
-      refusalOf(
-        `${check.lines.join(" ")} Nothing was changed; fix that and run /${INIT_COMMAND_TEXT.name} again, or add --${SKIP_CHECK_FLAG} to save the settings as they are.`,
-      ),
-    )
-  }
-  return check
-}
-
-/** What the check says in the report: that it passed, or that the settings were saved without it passing. */
-function checkReport(check: InitCheck | undefined): string {
-  if (check === undefined) {
-    return ` Check skipped: the services were not reached (--${SKIP_CHECK_FLAG}).`
-  }
-  if (check.lines.length === 0) {
-    return ""
-  }
-  if (check.ok) {
-    return ` Check passed: ${check.lines.join(" ")}`
-  }
-  return ` Check failed: ${check.lines.join(" ")} The settings were kept as given; fix that and run /${INIT_COMMAND_TEXT.name} again.`
 }
 
 /**

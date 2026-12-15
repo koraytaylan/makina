@@ -4,15 +4,18 @@
  * set, a token the service refuses, a Jira query it rejects or a repository it does not know is
  * said now and not at the first run. It only reads; nothing is posted, marked or written.
  */
+import { INIT_COMMAND_TEXT } from "./commandText.ts"
 import { countOf } from "./countText.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
-import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { errorMessage, refusalOf, refusalReason } from "./errorMessage.ts"
 import { pathPresent } from "./fsPath.ts"
+import { SKIP_CHECK_FLAG } from "./initAnswers.ts"
 import type { CredentialSetup } from "./initCredentials.ts"
 import type { InitCheck } from "./initWizardAsk.ts"
 import { MissingKeychainTokenError } from "./keychainMissingError.ts"
 import { deliveryService, type ServiceInputs, workSourceOf } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
+import type { FactoryConfig } from "./types.ts"
 
 /** The most item keys a line of the check names; the rest are counted. */
 const MAX_CHECKED_KEYS = 5
@@ -91,12 +94,16 @@ async function sourceLine(
   inputs: ServiceInputs,
   signal: AbortSignal | undefined,
   provision: TokenProvision,
+  deferRemote = false,
 ): Promise<{ ok: boolean; line: string } | undefined> {
   const { source } = inputs.config
   if (source === undefined) {
     return undefined
   }
   if (sourceNeedsRepositoryRemote(inputs) && !(await pathPresent(inputs.root))) {
+    if (deferRemote) {
+      return undefined
+    }
     return {
       ok: false,
       line: `Work source ${source.kind} cannot be read: ${inputs.root} does not exist yet.`,
@@ -128,12 +135,16 @@ async function deliveryLine(
   inputs: ServiceInputs,
   signal: AbortSignal | undefined,
   provision: TokenProvision,
+  deferRemote = false,
 ): Promise<{ ok: boolean; line: string } | undefined> {
   const { delivery } = inputs.config
   if (delivery === undefined) {
     return undefined
   }
   if (!(await pathPresent(inputs.root))) {
+    if (deferRemote) {
+      return undefined
+    }
     return {
       ok: false,
       line: `Delivery as a request cannot be reached: ${inputs.root} does not exist yet.`,
@@ -161,11 +172,13 @@ async function checkInitSettings(
   inputs: ServiceInputs,
   signal?: AbortSignal,
   credentials?: CredentialSetup,
+  options?: { readonly deferRemote?: boolean },
 ): Promise<InitCheck> {
+  const deferRemote = options?.deferRemote ?? false
   const provision: TokenProvision = { credentials, notes: [] }
   const results = [
-    await sourceLine(inputs, signal, provision),
-    await deliveryLine(inputs, signal, provision),
+    await sourceLine(inputs, signal, provision, deferRemote),
+    await deliveryLine(inputs, signal, provision, deferRemote),
   ].filter((result) => result !== undefined)
   return {
     ok: results.every((result) => result.ok),
@@ -173,4 +186,66 @@ async function checkInitSettings(
   }
 }
 
-export { checkInitSettings }
+type InitCheckOutcome =
+  | { readonly kind: "skipped" }
+  | { readonly kind: "deferred"; readonly check: InitCheck }
+  | { readonly kind: "ran"; readonly check: InitCheck }
+
+/** Resolve the init service check outcome before creating a new folder or saving settings. */
+async function checkedSettings(input: {
+  root: string
+  config: FactoryConfig
+  check?: InitCheck | undefined
+  stated: boolean
+  skipCheck: boolean | undefined
+  present: boolean
+}): Promise<InitCheckOutcome> {
+  const { root, config, stated, skipCheck, present } = input
+  if (skipCheck === true) {
+    return { kind: "skipped" }
+  }
+  const remoteDeferred =
+    !present &&
+    input.check === undefined &&
+    (sourceNeedsRepositoryRemote({ root, config }) || config.delivery?.kind === "pull_request")
+  const check =
+    input.check ??
+    (await checkInitSettings({ root, config }, undefined, undefined, { deferRemote: !present }))
+  if (!check.ok && stated) {
+    throw new Error(
+      refusalOf(
+        `${check.lines.join(" ")} Nothing was changed; fix that and run /${INIT_COMMAND_TEXT.name} again, or add --${SKIP_CHECK_FLAG} to save the settings as they are.`,
+      ),
+    )
+  }
+  if (remoteDeferred) {
+    return { kind: "deferred", check }
+  }
+  return { kind: "ran", check }
+}
+
+/** Format the init check summary for the command report, distinguishing skipped, deferred, passed, and failed checks. */
+function checkReport(outcome: InitCheckOutcome): string {
+  if (outcome.kind === "skipped") {
+    return ` Check skipped: the services were not reached (--${SKIP_CHECK_FLAG}).`
+  }
+  const { check } = outcome
+  if (outcome.kind === "deferred") {
+    if (check.lines.length === 0) {
+      return " Check deferred: remote service checks wait until the folder has a Git remote."
+    }
+    if (check.ok) {
+      return ` Check passed: ${check.lines.join(" ")} Remote service checks deferred until the folder has a Git remote.`
+    }
+    return ` Check failed: ${check.lines.join(" ")} Remote service checks deferred until the folder has a Git remote. The settings were kept as given; fix that and run /${INIT_COMMAND_TEXT.name} again.`
+  }
+  if (check.lines.length === 0) {
+    return ""
+  }
+  if (check.ok) {
+    return ` Check passed: ${check.lines.join(" ")}`
+  }
+  return ` Check failed: ${check.lines.join(" ")} The settings were kept as given; fix that and run /${INIT_COMMAND_TEXT.name} again.`
+}
+
+export { checkedSettings, checkInitSettings, checkReport, sourceNeedsRepositoryRemote }

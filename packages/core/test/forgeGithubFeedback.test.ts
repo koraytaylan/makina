@@ -270,3 +270,17 @@ test("out-of-order reviews are sorted chronologically and a follow-up comment fr
     ])
   })
 })
+
+const SETTLED_PAST_CURSOR = "2026-02-02T00:00:00Z"
+const MILLIS_SUFFIX = /\.\d+Z$/u
+
+test("an open no-change poll holds the cursor behind the 2-second settle window so same-second comments are not lost", async () => {
+  await withPull(async (github, number) => {
+    const recentSecond = new Date().toISOString().replace(MILLIS_SUFFIX, "Z")
+    github.addComment(number, { author: CONTRIBUTOR, body: "Recent noise", at: recentSecond })
+    const feedback = await feedbackOf(github, number, SETTLED_PAST_CURSOR)
+    expect(feedback.changesRequested).toBe(false)
+    expect(feedback.notes).toEqual([])
+    expect(feedback.cursor).toBe(SETTLED_PAST_CURSOR)
+  })
+})

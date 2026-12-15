@@ -227,3 +227,40 @@ test("an unreadable record is a line of failures, not a block, and the rest of t
   ])
   expect(view.counts.plans).toBe(1)
 })
+
+test("blocked intake records and unowned planning approvals sort by savedAt and planningSavedAt", () => {
+  const OldAt = 1000
+  const MidAt = 2000
+  const NewAt = 3000
+  const view = nowView(
+    inputs({
+      plans: [
+        plan("0001-a", {
+          staged: true,
+          planningBranch: "plans/a",
+          planningSavedAt: MidAt,
+          tasks: [task("t1")],
+        }),
+        plan("0002-b", {
+          staged: true,
+          planningBranch: "plans/b",
+          planningSavedAt: OldAt,
+          tasks: [task("t1")],
+        }),
+      ],
+      intake: [
+        record("200", {
+          state: "blocked",
+          cause: "missing touch",
+          savedAt: NewAt,
+        }),
+      ],
+    }),
+    NOW,
+  )
+  expect(view.blocks.map((block) => block.id)).toEqual(["blocked:200", "approve:plans/a"])
+  const also = section(view, "also-waiting")
+  expect(also?.kind === "rows" && also.rows.map((row) => row.actions[0]?.target)).toEqual([
+    "plans/b",
+  ])
+})

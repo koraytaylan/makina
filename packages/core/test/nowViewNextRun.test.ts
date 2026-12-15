@@ -253,3 +253,25 @@ test("a live repair card whose writer process is dead does not keep a resting ru
   const block = only(view)
   expect([view.state, block.headline]).toEqual(["needs you", "Failed"])
 })
+
+test("a live re-delivery of a plan whose earlier request closed renders task cards rather than in review", () => {
+  const redelivery = plan("0001-a", {
+    execution: "running",
+    checkpoint: saved("0001-a", {
+      phase: "running",
+      delivery: { ...DELIVERY, closed: true },
+    }),
+    tasks: [task("t1", { status: "in_progress" })],
+  })
+  const view = nowView(
+    inputs({
+      plans: [redelivery],
+      runs: [run("0001-a", { t1: stage("develop") })],
+    }),
+    NOW,
+  )
+  const block = only(view)
+  expect(block.headline).toBe("Implementing")
+  expect(block.rail.steps).not.toContain("in review")
+  expect(cardsOf(block, "working")).toHaveLength(1)
+})

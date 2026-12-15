@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
+import { join } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
@@ -20,6 +21,8 @@ import {
 import type { PlanningRecord } from "./planningTypes.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 
+type PendingPlanningBatch = PlanningRecord & { readonly savedAt?: number }
+
 /**
  * Read pending planning batches for display only. Unlike the strict planning
  * reader, each record fails in isolation, and approved records are dropped
@@ -30,7 +33,7 @@ import { repositoryIdentity } from "./stateHome.ts"
 async function readPendingPlanningRecords(
   root: string,
   repository?: string,
-): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
+): Promise<{ batches: PendingPlanningBatch[]; invalid: DashboardPlan[] }> {
   const { bases, invalid } = await displayPlanningRecordBases(root, repository)
   const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(base)))
   const { batches, invalid: branchInvalid } = await resolvePendingBranches(
@@ -113,7 +116,7 @@ async function displayPlanningRecordBases(
 
 interface UnapprovedPlanningRecord {
   readonly file: string
-  readonly batch: PlanningRecord
+  readonly batch: PendingPlanningBatch
 }
 
 /** One planning directory's unapproved record candidates; only a missing directory reads as empty. */
@@ -166,7 +169,7 @@ async function readPendingPlanningBase({ base, repository }: PlanningRecordBase)
 async function resolvePendingBranches(
   root: string,
   candidates: readonly UnapprovedPlanningRecord[],
-): Promise<{ batches: PlanningRecord[]; invalid: DashboardPlan[] }> {
+): Promise<{ batches: PendingPlanningBatch[]; invalid: DashboardPlan[] }> {
   if (candidates.length === 0) {
     return { batches: [], invalid: [] }
   }
@@ -223,7 +226,11 @@ async function readUnapprovedPlanningRecord(
   if (batch.approvedOid) {
     return undefined
   }
-  return { file, batch }
+  const info = await stat(join(base, file)).catch(() => undefined)
+  if (info === undefined) {
+    return { file, batch }
+  }
+  return { file, batch: { ...batch, savedAt: info.mtimeMs } }
 }
 
 /**
