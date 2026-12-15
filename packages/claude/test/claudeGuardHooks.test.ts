@@ -159,3 +159,102 @@ test("the mod's own bridge call needs no person's answer, and nothing else is cl
   expect(await checked(bridge)).toEqual(asked)
   expect(await checked("Bash", MOD_PLUGIN_NAME)).toEqual(asked)
 })
+
+async function runTurnStepWithCounting(
+  hooks: ReturnType<typeof guardHooks>,
+  ctx: unknown,
+  event: unknown,
+): Promise<unknown[]> {
+  const stepHook = hooks.hooks.get("turn.step") as (
+    hookCtx: unknown,
+    hookEvent: unknown,
+    next: (e: unknown) => AsyncGenerator<unknown, unknown, undefined>,
+  ) => AsyncGenerator<unknown, unknown, undefined>
+  const seen: unknown[] = []
+  for await (const _chunk of stepHook(ctx, event, async function* (e: unknown) {
+    seen.push(e)
+    yield await Promise.resolve("ok")
+    return "done"
+  })) {
+    // consume stream
+  }
+  return seen
+}
+
+test("remembered role agents drop late hand-backs even after bindings are removed, and use cached pins without re-reading disk", async () => {
+  const hooks = guardHooks()
+  const { $ } = guardContext(boundState())
+  let readCalls = 0
+  const countingContext = {
+    ...$,
+    fs: {
+      ...$.fs,
+      read: (path: string) => {
+        readCalls += 1
+        return $.fs.read(path)
+      },
+    },
+  }
+  const spawnedId = `late-${AGENT_ID}`
+  const spawn = hooks.hooks.get("agent.spawn") as (
+    ctx: unknown,
+    event: unknown,
+    next: (e: unknown) => Promise<unknown>,
+  ) => Promise<unknown>
+  await spawn(
+    countingContext,
+    { subagentType: "makina:architect", description: `Architect [${ROLE_ID}]`, cwd: "/tmp" },
+    () => Promise.resolve({ agentId: spawnedId }),
+  )
+  const readsAfterSpawn = readCalls
+
+  const seen = await runTurnStepWithCounting(hooks, countingContext, {
+    agentId: spawnedId,
+    model: "fallback",
+    effort: "low",
+  })
+  expect(seen).toEqual([{ agentId: spawnedId, model: RECORD.model, effort: RECORD.effort }])
+  expect(readCalls).toBe(readsAfterSpawn)
+
+  const submit = hooks.hooks.get("prompt.submit") as (
+    ctx: unknown,
+    event: unknown,
+    next: (e: unknown) => Promise<unknown>,
+  ) => Promise<unknown>
+  const { next, seen: passed } = recordingNext({ text: "late" })
+  const dropResult = await submit(
+    guardContext({}).$,
+    { text: `<agent-message from="${spawnedId}">\n[Subagent hand-back]`, origin: { kind: "peer" } },
+    next,
+  )
+  expect(dropResult).toEqual(DROPPED)
+  expect(passed).toEqual([])
+})
+
+test("a known role agent fails closed on turn.step if its model pin cannot be read and is not cached", async () => {
+  const hooks = guardHooks()
+  const unknownPinId = `unpinned-${AGENT_ID}`
+  const spawn = hooks.hooks.get("agent.spawn") as (
+    ctx: unknown,
+    event: unknown,
+    next: (e: unknown) => Promise<unknown>,
+  ) => Promise<unknown>
+  await spawn(
+    guardContext(boundState()).$,
+    {
+      subagentType: "makina:architect",
+      description: "resumed",
+      resume: { agentId: AGENT_ID },
+      cwd: "/tmp",
+    },
+    () => Promise.resolve({ agentId: unknownPinId }),
+  )
+
+  await expect(
+    runTurnStepWithCounting(hooks, guardContext({}).$, {
+      agentId: unknownPinId,
+      model: "fallback",
+      effort: "low",
+    }),
+  ).rejects.toThrow("this role agent's model pin could not be verified")
+})

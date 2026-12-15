@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { sh } from "@makina/core/test/execution.ts"
 import { UNKNOWN } from "../src/roleShellAnsi.ts"
-import { shellNormalisedTexts } from "../src/roleShellWords.ts"
+import { REDIRECTION_MARK } from "../src/roleShellBounds.ts"
+import { shellNormalisedReadings, shellNormalisedTexts } from "../src/roleShellWords.ts"
 
 /** The first character whose UTF-8 encoding starts with a byte of five low zero bits, which `\c` reads as a NUL. */
 const NUL_LEAD_CODE_POINT = 0x8_00
@@ -95,5 +96,29 @@ describe("an ANSI-C quote is read as bash reads it", () => {
   test("a quote the command never closes is read to the command's end", () => {
     expect(readings("a$'-\\0e")).toEqual(["a-"])
     expect(readings("a$'-\\")).toEqual(["a-\\"])
+  })
+})
+
+describe("heredocs and unquoted wildcard tracking", () => {
+  test("heredocs skip quotes and redirections in the body while restoring command boundaries afterwards", () => {
+    const command = "cat <<'EOF'\ndon't redirect > secret\nEOF\ncat > after.txt"
+    const [text] = readings(command)
+    expect(text).toBeDefined()
+    expect(text).toContain("after.txt")
+    // Only the redirection outside the heredoc emits REDIRECTION_MARK.
+    const marks = (text ?? "").split(REDIRECTION_MARK).length - 1
+    expect(marks).toBe(1)
+  })
+
+  test("shellNormalisedReadings marks only tokens with unquoted wildcards as globWords", () => {
+    const [reading] = shellNormalisedReadings(
+      "ls src/*.ts 'literal/*.ts' \"other/[a].ts\" \\*.md",
+      import.meta.dir,
+      {},
+    )
+    expect(reading?.globWords.has("src/*.ts")).toBe(true)
+    expect(reading?.globWords.has("literal/*.ts")).toBe(false)
+    expect(reading?.globWords.has("other/[a].ts")).toBe(false)
+    expect(reading?.globWords.has("*.md")).toBe(false)
   })
 })

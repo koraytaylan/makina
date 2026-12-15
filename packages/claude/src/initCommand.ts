@@ -7,6 +7,7 @@ import { initializeMakina } from "@makina/core/init.ts"
 import { parseInitArguments } from "@makina/core/initAnswers.ts"
 import type { InitWizardPort } from "@makina/core/initSettings.ts"
 import { ENGINE_COMMAND_TIMEOUT_MS } from "./bridgeProtocol.ts"
+import { invalidateCheckoutRootCache } from "./checkoutRootCache.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { askThroughMod } from "./planQuestions.ts"
 
@@ -43,6 +44,7 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
       "direct",
       { answers, setup, skipCheck, wizard },
     )
+    invalidateCheckoutRootCache()
     if (directory === (await canonicalPath(context.projectDir))) {
       return report
     }

@@ -11,10 +11,24 @@
  */
 
 import { ansiQuotedBody, UNKNOWN } from "./roleShellAnsi.ts"
-import { boundStep, type Nesting, OUTPUT_REDIRECTION, REDIRECTION_MARK } from "./roleShellBounds.ts"
+import { type Nesting, OUTPUT_REDIRECTION, REDIRECTION_MARK } from "./roleShellBounds.ts"
+import {
+  flushTrackedWord,
+  type HeredocMarker,
+  nextCommandStep,
+  recordWordPiece,
+  type WordTracker,
+} from "./roleShellHeredoc.ts"
+import { WILDCARD } from "./roleShellPaths.ts"
 
 /** The environment the screen reads: the rules file's, which holds the values bash expands in the role's shell. */
 type ShellEnvironment = Readonly<Record<string, string | undefined>>
+
+/** Normalised command reading with its word-level unquoted wildcard tracking. */
+interface ShellReading {
+  readonly text: string
+  readonly globWords: ReadonlySet<string>
+}
 
 /**
  * The values a command's expansions resolve to: its PWD, its own assignments, the home directory. `legacyQuotes`
@@ -35,6 +49,7 @@ interface Step {
   readonly text: string
   readonly next: number
   readonly quote: Quote | undefined
+  readonly hasUnquotedWildcard?: boolean
 }
 
 const PLAIN_NAME = /^[A-Za-z_]\w*$/u
@@ -50,8 +65,13 @@ const ASSIGNMENT_WORD =
   /(?:^|[\s;&|()])(?<name>[A-Za-z_]\w*)=(?<value>(?:"[^"]*"|'[^']*'|\\.|[^\s;&|()"'])*)/gu
 /** The characters a backslash escapes inside double quotes; any other backslash stays literal there. */
 const DOUBLE_QUOTE_ESCAPABLE = new Set(["$", "`", '"', "\\", "\n"])
-function step(text: string, next: number, quote: Quote | undefined): Step {
-  return { text, next, quote }
+function step(
+  text: string,
+  next: number,
+  quote: Quote | undefined,
+  hasUnquotedWildcard = false,
+): Step {
+  return { text, next, quote, hasUnquotedWildcard }
 }
 
 /** The text a `$name` or `${name}` stands for when the screen knows it, or the unknown wildcard. */
@@ -62,12 +82,7 @@ function variableText(name: string, context: WordContext): string {
   return context.variables.get(name) ?? context.environment[name] ?? UNKNOWN
 }
 
-/**
- * The text a `${...}` stands for. A plain name is its value when the screen knows it. Any other form (a
- * default, an assignment, a pattern, a length) yields the name's value or the unknown wildcard, plus the
- * words after the name, which bash may read whatever the name holds, so a protected path written as a default
- * is still judged.
- */
+/** The text a `${...}` stands for. */
 function braceText(inner: string, context: WordContext): string {
   const name = NAME_START.exec(inner)?.[0] ?? ""
   if (name === inner) {
@@ -85,7 +100,6 @@ function opensWord(source: string, i: number): boolean {
   return i === 0 || OPENS_WORD.test(source.charAt(i - 1))
 }
 
-/** The step for a `${` at `i`, which ends at the first closing brace. */
 function bracedStep(
   source: string,
   i: number,
@@ -96,7 +110,8 @@ function bracedStep(
   if (close < 0) {
     return step(UNKNOWN, source.length, quote)
   }
-  return step(braceText(source.slice(i + 2, close), context), close + 1, quote)
+  const value = braceText(source.slice(i + 2, close), context)
+  return step(value, close + 1, quote, quote === undefined && WILDCARD.test(value))
 }
 
 /** The step for a `$` at `i`: an ANSI-C body, a substitution's opener, a braced or bare name, or a special parameter. */
@@ -125,13 +140,14 @@ function dollarStep(
   }
   const name = NAME_START.exec(source.slice(i + 1))?.[0]
   if (name !== undefined) {
-    return step(variableText(name, context), i + 1 + name.length, quote)
+    const value = variableText(name, context)
+    return step(value, i + 1 + name.length, quote, quote === undefined && WILDCARD.test(value))
   }
   if (PATHLESS_PARAMETER.test(next)) {
     return step("", i + 2, quote)
   }
   if (SPECIAL_PARAMETER.test(next)) {
-    return step(UNKNOWN, i + 2, quote)
+    return step(UNKNOWN, i + 2, quote, quote === undefined && WILDCARD.test(UNKNOWN))
   }
   return step("$", i + 1, quote)
 }
@@ -140,10 +156,11 @@ function dollarStep(
 function tildeStep(source: string, i: number, context: WordContext): Step {
   const after = source.charAt(i + 1)
   if (after === "" || TILDE_ALONE_END.test(after)) {
-    return step(context.home ?? UNKNOWN, i + 1, undefined)
+    const value = context.home ?? UNKNOWN
+    return step(value, i + 1, undefined, WILDCARD.test(value))
   }
   const name = TILDE_USER_NAME.exec(source.slice(i + 1))?.[0] ?? ""
-  return step(`/${UNKNOWN}`, i + 1 + name.length, undefined)
+  return step(`/${UNKNOWN}`, i + 1 + name.length, undefined, WILDCARD.test(UNKNOWN))
 }
 
 /** The step for a backslash at `i`: it escapes the character after it, and a newline after it continues the word. */
@@ -162,14 +179,7 @@ function escapeStep(source: string, i: number, quote: Quote | undefined): Step {
   return step(escaped, i + 2, quote)
 }
 
-/** The step for one character or escape at `i`, given the quote state before it. */
-function expandStep(
-  source: string,
-  i: number,
-  quote: Quote | undefined,
-  context: WordContext,
-): Step {
-  const c = source.charAt(i)
+function quoteTransition(c: string, i: number, quote: Quote | undefined): Step | undefined {
   if (quote === "'") {
     if (c === "'") {
       return step("", i + 1, undefined)
@@ -184,6 +194,21 @@ function expandStep(
   }
   if (quote === undefined && c === "'") {
     return step("", i + 1, "'")
+  }
+  return undefined
+}
+
+/** The step for one character or escape at `i`, given the quote state before it. */
+function expandStep(
+  source: string,
+  i: number,
+  quote: Quote | undefined,
+  context: WordContext,
+): Step {
+  const c = source.charAt(i)
+  const quoted = quoteTransition(c, i, quote)
+  if (quoted !== undefined) {
+    return quoted
   }
   if (c === "\\") {
     return escapeStep(source, i, quote)
@@ -200,36 +225,39 @@ function expandStep(
   if (OPERATOR_CHARACTER.test(c)) {
     return step(" ", i + 1, quote)
   }
-  return step(c, i + 1, quote)
+  return step(c, i + 1, quote, quote === undefined && WILDCARD.test(c))
 }
 
-/**
- * The text bash would read from `source`: quotes and escapes removed, variables and `~` expanded where the
- * screen knows them, and operators turned into word separators. Every other character passes through. Given a
- * `nesting`, the text is a whole command's and its bounds are marked; without one it is a value's or an
- * expansion's, which bounds no command.
- */
-function normalisedText(source: string, context: WordContext, nesting?: Nesting): string {
+function normalisedReading(source: string, context: WordContext, nesting?: Nesting): ShellReading {
   let text = ""
   let i = 0
   let quote: Quote | undefined
+  const heredocs: HeredocMarker[] = []
+  const tracker: WordTracker = { currentWord: "", currentGlob: false, globWords: new Set() }
   while (i < source.length) {
-    let bound: Step | undefined
+    let nextStep: Step | undefined
     if (nesting !== undefined && quote === undefined) {
-      bound = boundStep(source, i, nesting)
+      nextStep = nextCommandStep(source, i, nesting, heredocs)
     }
-    const { text: piece, next, quote: after } = bound ?? expandStep(source, i, quote, context)
+    const {
+      text: piece,
+      next,
+      quote: after,
+      hasUnquotedWildcard = false,
+    } = nextStep ?? expandStep(source, i, quote, context)
     text += piece
+    recordWordPiece(tracker, piece, hasUnquotedWildcard)
     i = next
     quote = after
   }
-  return text
+  flushTrackedWord(tracker)
+  return { text, globWords: tracker.globWords }
 }
 
-/**
- * Records each `NAME=value` assignment the command makes, so later `$NAME` expansions resolve. An
- * over-approximation: an assignment word is taken wherever it stands, which can only add a known value.
- */
+function normalisedText(source: string, context: WordContext, nesting?: Nesting): string {
+  return normalisedReading(source, context, nesting).text
+}
+
 function recordAssignments(command: string, context: WordContext): void {
   for (const match of command.matchAll(ASSIGNMENT_WORD)) {
     context.variables.set(
@@ -237,6 +265,39 @@ function recordAssignments(command: string, context: WordContext): void {
       normalisedText(match.groups?.value ?? "", context),
     )
   }
+}
+
+/** Combines two ANSI-C readings of one command, deduplicating identical text while keeping glob words. */
+function shellNormalisedReadings(
+  command: string,
+  cwd: string,
+  environment: ShellEnvironment,
+): readonly ShellReading[] {
+  const { HOME: home } = environment
+  const modes = [false]
+  if (command.includes("$'")) {
+    modes.push(true)
+  }
+  const byText = new Map<string, Set<string>>()
+  for (const legacyQuotes of modes) {
+    const context: WordContext = {
+      variables: new Map([["PWD", cwd]]),
+      environment,
+      home,
+      legacyQuotes,
+    }
+    recordAssignments(command, context)
+    const reading = normalisedReading(command, context, [])
+    const existing = byText.get(reading.text)
+    if (existing === undefined) {
+      byText.set(reading.text, new Set(reading.globWords))
+    } else {
+      for (const word of reading.globWords) {
+        existing.add(word)
+      }
+    }
+  }
+  return [...byText.entries()].map(([text, globWords]) => ({ text, globWords }))
 }
 
 /**
@@ -249,23 +310,8 @@ function shellNormalisedTexts(
   cwd: string,
   environment: ShellEnvironment,
 ): readonly string[] {
-  const { HOME: home } = environment
-  const modes = [false]
-  if (command.includes("$'")) {
-    modes.push(true)
-  }
-  const texts = modes.map((legacyQuotes) => {
-    const context: WordContext = {
-      variables: new Map([["PWD", cwd]]),
-      environment,
-      home,
-      legacyQuotes,
-    }
-    recordAssignments(command, context)
-    return normalisedText(command, context, [])
-  })
-  return [...new Set(texts)]
+  return shellNormalisedReadings(command, cwd, environment).map((reading) => reading.text)
 }
 
-export type { ShellEnvironment }
-export { shellNormalisedTexts }
+export type { ShellEnvironment, ShellReading }
+export { shellNormalisedReadings, shellNormalisedTexts }

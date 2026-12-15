@@ -37,7 +37,6 @@ const SUBSTITUTION = "substitution"
 const BACKQUOTES = "backquotes"
 type Nesting = (typeof SUBSHELL | typeof SUBSTITUTION | typeof BACKQUOTES)[]
 
-/** What one bound becomes: its text, the position after it, and no quote, since a bound is read outside quotes. */
 interface BoundStep {
   readonly text: string
   readonly next: number
@@ -105,5 +104,12 @@ function boundStep(source: string, i: number, nesting: Nesting): BoundStep | und
   return undefined
 }
 
-export type { Nesting }
-export { boundStep, COMMAND_BOUND, OUTPUT_REDIRECTION, REDIRECTION_MARK, SUBSTITUTION_BOUND }
+export type { BoundStep, Nesting }
+export {
+  boundStep,
+  boundText,
+  COMMAND_BOUND,
+  OUTPUT_REDIRECTION,
+  REDIRECTION_MARK,
+  SUBSTITUTION_BOUND,
+}

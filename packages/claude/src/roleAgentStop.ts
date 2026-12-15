@@ -105,12 +105,6 @@ async function releaseRole(
   await removeRoleState(agent.stateDir)
 }
 
-/** Forgets a role whose agent is over: its credential, its binding and its state. */
-function forgetRole(state: AgentState, role: RoleSession): Promise<void> {
-  const bindings = join(state.options.stateRoot, AGENT_BINDINGS_DIRECTORY)
-  return releaseRole(state, role, (agentId) => rm(join(bindings, agentId), { force: true }))
-}
-
 /** Makes the engine's retired role: a state directory with its owner and its stop marker, and no rules. */
 async function makeRetiredRole(stateRoot: string): Promise<string> {
   const roleId = randomUUID()
@@ -162,7 +156,7 @@ async function removeAgentRole(
     context.roles.set(sessionId, role)
     throw error
   }
-  await forgetRole(state, role)
+  await retireRole(state, role)
 }
 
 /**
@@ -178,7 +172,7 @@ async function unloadAgentRole(state: AgentState, role: RoleSession): Promise<vo
     )
     return
   }
-  await forgetRole(state, role)
+  await retireRole(state, role)
 }
 
 /** Removes every binding whose role is gone; its agent's hook refuses all it does either way. */
@@ -221,10 +215,10 @@ async function sweepAgents(state: AgentState, signal: AbortSignal): Promise<bool
   }
 }
 
-/** Ends a probe's throwaway role, whatever became of it. */
+/** Ends a probe's throwaway role, retiring its binding until pruning. */
 async function endProbe(state: AgentState, role: RoleSession): Promise<void> {
   await endRole(state, role)
-  await forgetRole(state, role)
+  await retireRole(state, role)
 }
 
 /** Waits for a role's running turn within the grace, then refuses while it still runs. */

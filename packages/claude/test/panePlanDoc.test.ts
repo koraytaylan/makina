@@ -278,3 +278,24 @@ test("a request that is not this module's is not answered, so the dispatcher's r
       ).toMatchObject({ ok: false, reason: "invalid-arguments" })
     })
   }))
+
+test("adding a task packet invalidates the cached plan document pages even for start 0", () =>
+  withDashboardState(scratch, "tasks-cache", async ({ root }) => {
+    await writePlan(root, PLAN, { "PLAN.md": "hello\n" })
+    const request0 = panePlanDocRequest({ plan: PLAN, start: 0 })
+    const initial = parsePanePlanDocPage((await panePlanDocPageReply(request0, root)) ?? "")
+    const cached = parsePanePlanDocPage((await panePlanDocPageReply(request0, root)) ?? "")
+    expect(initial).toBeDefined()
+    expect(cached?.digest).toBe(initial?.digest)
+
+    const tasksDir = await writePlan(root, PLAN, { "tasks/01-task.md": "task content\n" })
+    const invalidated = parsePanePlanDocPage((await panePlanDocPageReply(request0, root)) ?? "")
+    expect(invalidated).toBeDefined()
+    expect(invalidated?.digest).not.toBe(initial?.digest)
+    expect(invalidated?.lines.map((line) => line.text)).toContain("tasks/01-task.md")
+
+    await writeFile(join(tasksDir, "tasks", "02-task.md"), "second task\n")
+    const second = parsePanePlanDocPage((await panePlanDocPageReply(request0, root)) ?? "")
+    expect(second?.digest).not.toBe(invalidated?.digest)
+    expect(second?.lines.map((line) => line.text)).toContain("tasks/02-task.md")
+  }))

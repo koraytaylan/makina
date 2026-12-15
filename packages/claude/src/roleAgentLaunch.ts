@@ -17,7 +17,7 @@ import {
 } from "./roleAgentSpec.ts"
 import type { AgentRole, AgentTurn } from "./roleAgentTurns.ts"
 import type { RoleSpec } from "./roleContract.ts"
-import { writeShellScope } from "./roleHookShell.ts"
+import { writePreparedShellEnvironment, writeShellScope } from "./roleHookShell.ts"
 import { stateFiles } from "./roleProcessStateFiles.ts"
 import { requireSafeWritableTrees } from "./roleProcessWritable.ts"
 import { rulesFileDigest } from "./roleRules.ts"
@@ -106,6 +106,8 @@ async function prepareRoleAgent(
   })
   if (scope.checkStart === undefined) {
     await writeShellScope(stateDir, rulesFile, rulesDigest)
+  } else {
+    await writePreparedShellEnvironment(stateDir, rulesFile)
   }
   await writeRoleCredential(stateDir, credential)
   await writeRoleAgentRecord(stateDir, {

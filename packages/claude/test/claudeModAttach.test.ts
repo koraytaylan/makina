@@ -211,3 +211,17 @@ test("role sessions cache chatRole once and repeated ui.render/turn.start never 
   expect(envReads).toBe(1)
   expect(roleHarness.engine.attaches).toEqual([])
 })
+
+test("closing the attach stream aborts in-flight reply retries so reconnect starts without stalling", async () => {
+  const t = attachHarness({
+    reply: () => {
+      throw new Error("503 Unavailable")
+    },
+  })
+  const first = await attachedProcess(t)
+  first.push({ id: "retry-1", payload: { kind: "notice", text: "wait" } })
+  expect(await until(() => t.replies().length > 0)).toBe(true)
+  first.end()
+  expect(await until(() => t.attaches.length > 1)).toBe(true)
+  expect(t.attachment.running).toBe(true)
+})

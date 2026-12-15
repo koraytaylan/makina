@@ -184,6 +184,7 @@ export {
   liveAgentBindings,
   MAX_AGENT_BINDING_BYTES,
   markRoleStopped,
+  ROLE_STOPPED_FILE,
   readRoleCredential,
   roleStateRoot,
   writeAgentBinding,

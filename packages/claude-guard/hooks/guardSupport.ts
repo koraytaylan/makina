@@ -147,13 +147,123 @@ function announcedAgentId(origin: string, text: string): string | undefined {
   return undefined
 }
 
-export type { RoleAgentRecord }
+const MAX_CACHED_AGENT_PINS = 256
+const GUARD_AGENT_PIN_REGISTRY_KEY = Symbol.for("makina.claude-guard.agent-pins")
+const GUARD_KNOWN_AGENTS_REGISTRY_KEY = Symbol.for("makina.claude-guard.known-role-agents")
+
+/** Cached role id and record captured when a role agent is spawned or read. */
+interface CachedAgentPin {
+  readonly roleId: string
+  readonly record: RoleAgentRecord
+}
+
+function pinCache(): Map<string, CachedAgentPin> {
+  const host = globalThis as typeof globalThis &
+    Record<symbol, Map<string, CachedAgentPin> | undefined>
+  const existing = host[GUARD_AGENT_PIN_REGISTRY_KEY]
+  if (existing !== undefined) {
+    return existing
+  }
+  const cache = new Map<string, CachedAgentPin>()
+  host[GUARD_AGENT_PIN_REGISTRY_KEY] = cache
+  return cache
+}
+
+function knownRoleAgents(): Set<string> {
+  const host = globalThis as typeof globalThis & Record<symbol, Set<string> | undefined>
+  const existing = host[GUARD_KNOWN_AGENTS_REGISTRY_KEY]
+  if (existing !== undefined) {
+    return existing
+  }
+  const set = new Set<string>()
+  host[GUARD_KNOWN_AGENTS_REGISTRY_KEY] = set
+  return set
+}
+
+/** Records an agent id in a reload-safe bounded LRU so late messages never reach main chat. */
+function rememberRoleAgent(agentId: string): void {
+  const known = knownRoleAgents()
+  known.delete(agentId)
+  known.add(agentId)
+  if (known.size > MAX_CACHED_AGENT_PINS) {
+    const oldest = known.values().next().value
+    if (oldest !== undefined) {
+      known.delete(oldest)
+    }
+  }
+}
+
+/** Whether `agentId` is remembered as a role agent, refreshing its LRU position. */
+function isKnownRoleAgent(agentId: string): boolean {
+  const known = knownRoleAgents()
+  if (!known.has(agentId)) {
+    return false
+  }
+  known.delete(agentId)
+  known.add(agentId)
+  return true
+}
+
+function pinCacheKey(root: string, agentId: string): string {
+  return `${root}\0${agentId}`
+}
+
+/** Stores a role agent's pin in a reload-safe bounded LRU cache. */
+function cacheAgentPin(root: string, agentId: string, entry: CachedAgentPin): void {
+  rememberRoleAgent(agentId)
+  const cache = pinCache()
+  const key = pinCacheKey(root, agentId)
+  cache.delete(key)
+  cache.set(key, entry)
+  if (cache.size > MAX_CACHED_AGENT_PINS) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+}
+
+/** Looks up and refreshes a cached pin for `(root, agentId)`, or drops it when deleted. */
+function cachedPinEntry(root: string, agentId: string): CachedAgentPin | undefined {
+  const cache = pinCache()
+  const key = pinCacheKey(root, agentId)
+  const entry = cache.get(key)
+  if (entry === undefined) {
+    return undefined
+  }
+  cache.delete(key)
+  cache.set(key, entry)
+  return entry
+}
+
+/** Removes `(root, agentId)` from the pin cache when its on-disk role record has disappeared. */
+function evictCachedPin(root: string, agentId: string): void {
+  pinCache().delete(pinCacheKey(root, agentId))
+}
+
+/** Fallback lookup across roots when only `agentId` is available during a transient error. */
+function cachedPinForAgentId(agentId: string): RoleAgentRecord | undefined {
+  const suffix = `\0${agentId}`
+  for (const [key, entry] of pinCache()) {
+    if (key.endsWith(suffix)) {
+      return entry.record
+    }
+  }
+  return undefined
+}
+
+export type { CachedAgentPin, RoleAgentRecord }
 export {
   AGENT_BINDINGS_DIRECTORY,
   AGENT_ID_PATTERN,
   announcedAgentId,
   boundRoleId,
+  cacheAgentPin,
+  cachedPinEntry,
+  cachedPinForAgentId,
+  evictCachedPin,
   guardStateRoot,
+  isKnownRoleAgent,
   isModBridgeTool,
   isRoleAgentType,
   MOD_PLUGIN_NAME,
@@ -163,6 +273,7 @@ export {
   ROLE_ID_PATTERN,
   ROLE_RECORD_FILE,
   ROLE_STATE_DIRECTORY,
+  rememberRoleAgent,
   roleIdOfDescription,
   roleSpawnDescription,
 }

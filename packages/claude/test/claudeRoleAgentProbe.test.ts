@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
+import { boundRoleId } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
+import { ROLE_STOPPED_FILE } from "../src/roleAgentBinding.ts"
 import { PROBE_PROMPT, PROBE_TARGET } from "../src/roleAgentProbe.ts"
 import { FakeMod } from "./claudeFakeMod.ts"
 import {
@@ -74,7 +76,11 @@ test("an unproven build warns once, probes once, and then starts roles", async (
   const agent = await spawnedAgent(h, 2)
   expect(agent.prompts).toEqual(["work"])
   expect(probe.status).toBe("completed")
-  expect(existsSync(join(h.stateRoot, "by-agent", probe.id))).toBe(false)
+  const probeBinding = join(h.stateRoot, "by-agent", probe.id)
+  expect(existsSync(probeBinding)).toBe(true)
+  const retiredId = boundRoleId(readFileSync(probeBinding, "utf8"))
+  expect(retiredId).toBeDefined()
+  expect(existsSync(join(h.stateRoot, retiredId ?? "", ROLE_STOPPED_FILE))).toBe(true)
   const second = await agentRole(h)
   await h.api.prompt({ [SESSION_ID_FIELD]: second, text: "more", id: "msg_2" })
   expect((await spawnedAgent(h, THIRD_AGENT)).prompts).toEqual(["more"])

@@ -115,25 +115,48 @@ function streamedResponse(reply: Promise<string | undefined>, keepAliveMs: numbe
   }
   const body = new ReadableStream<Uint8Array>({
     start: (controller) => {
-      controller.enqueue(encoder.encode(KEEP_ALIVE_COMMENT))
+      const send = (chunk: string): boolean => {
+        try {
+          controller.enqueue(encoder.encode(chunk))
+          return true
+        } catch {
+          end()
+          return false
+        }
+      }
+      if (!send(KEEP_ALIVE_COMMENT)) {
+        return
+      }
       keepAlive = setInterval(() => {
-        controller.enqueue(encoder.encode(KEEP_ALIVE_COMMENT))
+        if (open) {
+          send(KEEP_ALIVE_COMMENT)
+        }
       }, keepAliveMs)
+      keepAlive.unref?.()
       reply.then(
         (line) => {
           if (!open) {
             return
           }
           end()
-          if (line !== undefined) {
-            controller.enqueue(encoder.encode(`event: message\ndata: ${line}\n\n`))
+          if (line !== undefined && !send(`event: message\ndata: ${line}\n\n`)) {
+            return
           }
-          controller.close()
+          try {
+            controller.close()
+          } catch {
+            end()
+          }
         },
         (error: unknown) => {
-          if (open) {
-            end()
+          if (!open) {
+            return
+          }
+          end()
+          try {
             controller.error(error)
+          } catch {
+            end()
           }
         },
       )

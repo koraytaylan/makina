@@ -25,6 +25,7 @@ import {
 } from "./panePlanDocModel.ts"
 import { replyPageEnd } from "./replyPage.ts"
 
+const PLAN_TASKS_DIRECTORY = "tasks"
 /** The note that stands for a document with no content. */
 const EMPTY_DOCUMENT_TEXT = "(empty)"
 
@@ -119,21 +120,22 @@ async function capturePlanDocStats(
   files: readonly DashboardFile[],
 ): Promise<FileStatSig[] | undefined> {
   const planDir = join(root, PLAN_RECORDS_ROOT, slug)
-  const dirSig = await fileStatSignature(planDir)
-  if (dirSig === undefined) {
-    return undefined
-  }
-  const fileSigs = await Promise.all(
-    files.map(async (file) => ({
-      path: file.path,
-      sig: await fileStatSignature(join(planDir, file.path)),
-    })),
-  )
-  if (fileSigs.some((entry) => entry.sig === undefined)) {
+  const [dirSig, tasksSig, fileSigs] = await Promise.all([
+    fileStatSignature(planDir),
+    fileStatSignature(join(planDir, PLAN_TASKS_DIRECTORY)),
+    Promise.all(
+      files.map(async (file) => ({
+        path: file.path,
+        sig: await fileStatSignature(join(planDir, file.path)),
+      })),
+    ),
+  ])
+  if (dirSig === undefined || fileSigs.some((entry) => entry.sig === undefined)) {
     return undefined
   }
   return [
     { path: PLAN_RECORDS_ROOT, sig: dirSig },
+    { path: PLAN_TASKS_DIRECTORY, sig: tasksSig ?? "missing" },
     ...fileSigs.map((entry) => ({ path: entry.path, sig: entry.sig ?? "" })),
   ]
 }
@@ -180,7 +182,7 @@ async function cachedPlanDocFrames(
   const key = `${root}\0${slug}`
   const cache = planDocCache()
   const hit = cache.get(key)
-  if (start > 0 && hit !== undefined && (await planDocStatsUnchanged(root, slug, hit))) {
+  if (start >= 0 && hit !== undefined && (await planDocStatsUnchanged(root, slug, hit))) {
     return { digest: hit.digest, wire: hit.wire }
   }
   const plan = await loadDashboardPlan(root, slug)

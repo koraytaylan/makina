@@ -8,7 +8,7 @@
  */
 
 import { mkdir, readdir, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { pidIsLive } from "@makina/core/checkpointLock.ts"
 import { asRefusal } from "@makina/core/errorMessage.ts"
 import {
@@ -150,10 +150,20 @@ async function releaseEndpoint(endpoint: EngineEndpoint): Promise<void> {
   await rm(endpoint.directory, { recursive: true, force: true })
 }
 
+/** Server PID encoded in `endpoint`'s directory name, or undefined when malformed. */
+function endpointServerPid(endpoint: EngineEndpoint): number | undefined {
+  const server = ENDPOINT_NAME_PATTERN.exec(basename(endpoint.directory))?.groups?.server
+  if (server === undefined) {
+    return undefined
+  }
+  return Number(server)
+}
+
 export type { EngineEndpoint, EngineKey }
 export {
   claimEndpoint,
   endpointOf,
+  endpointServerPid,
   endpointsFor,
   engineRoot,
   MAX_SOCKET_PATH_BYTES,

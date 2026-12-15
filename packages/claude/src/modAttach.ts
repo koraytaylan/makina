@@ -107,6 +107,9 @@ async function readAttach(
   session: AttachSession,
 ): Promise<{ readonly result: ModProcessResult; readonly stderr: string }> {
   const { access, signal } = session
+  const attachStop = new AbortController()
+  const attachSignal = AbortSignal.any([signal, attachStop.signal])
+  const scopedSession: AttachSession = { ...session, signal: attachSignal }
   const stream = $.process.spawn({
     argv: ["bun", `${$.plugin.root}/${ATTACH_ENTRY}`, access.socket],
     input: `${access.token}\n`,
@@ -124,7 +127,7 @@ async function readAttach(
       }
       if (step.value.stream === "stdout") {
         for (const line of pushedLines(pending, step.value.text)) {
-          enqueueLine($, session, scheduler, line)
+          enqueueLine($, scopedSession, scheduler, line)
         }
       } else {
         logDebug($, `the attach process said: ${step.value.text}`)
@@ -132,12 +135,15 @@ async function readAttach(
       }
       return REPEAT
     })
+    attachStop.abort()
     await scheduler.drain()
     return { result, stderr }
   } catch (error) {
+    attachStop.abort()
     leave()
     throw error
   } finally {
+    session.attached = scopedSession.attached
     signal.removeEventListener("abort", leave)
   }
 }

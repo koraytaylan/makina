@@ -51,7 +51,11 @@ import {
   reachesProtected,
   WILDCARD,
 } from "./roleShellPaths.ts"
-import { type ShellEnvironment, shellNormalisedTexts } from "./roleShellWords.ts"
+import {
+  type ShellEnvironment,
+  type ShellReading,
+  shellNormalisedReadings,
+} from "./roleShellWords.ts"
 import { WORD_SEPARATOR, writtenWords } from "./roleShellWrites.ts"
 
 /** The error code of a file name or a path longer than the system lets one be. */
@@ -84,6 +88,7 @@ interface CandidatePath {
   readonly candidate: string
   readonly canonicalBase?: string
   readonly relativeWord?: string
+  readonly expandGlob?: boolean
 }
 
 /** Concurrency bound for word path canonicalizations and glob checks. */
@@ -111,7 +116,10 @@ async function wordRefusal(
     named: excerpt(word, MAX_NAMED_WORD_CHARACTERS),
     written: context.written.has(word),
   }
-  const wildcard = WILDCARD.exec(candidate)
+  let wildcard: RegExpExecArray | null = null
+  if (entry.expandGlob !== false) {
+    wildcard = WILDCARD.exec(candidate)
+  }
   // A glob is judged by the literal text before its first wildcard, which every match starts with.
   let literal = candidate
   let resolved: Promise<string>
@@ -187,7 +195,9 @@ async function expansionRefusal(
   if (expansions === undefined) {
     return `${named.named} expands to more paths than this role's screen judges (${MAX_GLOB_EXPANSIONS})`
   }
-  const resolved = await Promise.all(expansions.map((expansion) => canonicalPath(expansion)))
+  const resolved = await mapBounded(expansions, SCREEN_WORD_CONCURRENCY, (expansion) =>
+    canonicalPath(expansion),
+  )
   for (const path of resolved) {
     const refusal = reachRefusal(named, path, context)
     if (refusal !== undefined) {
@@ -251,6 +261,7 @@ interface ScreenOptions {
   readonly protectedPaths: readonly string[]
   readonly checkout: string | undefined
   readonly environment: ShellEnvironment
+  readonly canonicalProtectedPaths?: boolean
 }
 
 /**
@@ -258,10 +269,11 @@ interface ScreenOptions {
  * writes, as far as its words tell, no host configuration.
  */
 async function readingRefusal(
-  text: string,
+  reading: ShellReading,
   options: ScreenOptions,
   protection: Protection,
 ): Promise<string | undefined> {
+  const { text, globWords } = reading
   const context: ScreenContext = { ...protection, written: writtenWords(text) }
   const { changes, bases } = commandBasesFromText(text, options.cwd, options.environment.HOME)
   if (changes >= MAX_JUDGED_BASES) {
@@ -277,14 +289,16 @@ async function readingRefusal(
     return `Bash names ${words.length} words, more than this role's screen judges (${MAX_JUDGED_WORDS})`
   }
   const judged: CandidatePath[] = words.flatMap((word) => {
+    const expandGlob = globWords.has(word)
     if (word.startsWith("/")) {
-      return [{ word, candidate: word }]
+      return [{ word, candidate: word, expandGlob }]
     }
     return bases.map((base, index) => ({
       word,
       candidate: `${base}/${word}`,
       canonicalBase: canonicalBases[index],
       relativeWord: word,
+      expandGlob,
     }))
   })
   if (judged.length > MAX_JUDGED_CANDIDATES) {
@@ -318,10 +332,16 @@ export async function protectedShellRefusal(
   if (options.checkout !== undefined) {
     checkout = await canonicalPath(options.checkout)
   }
+  let protectedPaths: readonly string[]
+  if (options.canonicalProtectedPaths) {
+    ;({ protectedPaths } = options)
+  } else {
+    protectedPaths = await Promise.all(options.protectedPaths.map((path) => canonicalPath(path)))
+  }
   const protection: Protection = {
-    protectedPaths: await Promise.all(options.protectedPaths.map((path) => canonicalPath(path))),
+    protectedPaths,
     checkout,
   }
-  const texts = shellNormalisedTexts(command, options.cwd, options.environment)
-  return findSequentially(texts, (text) => readingRefusal(text, options, protection))
+  const readings = shellNormalisedReadings(command, options.cwd, options.environment)
+  return findSequentially(readings, (reading) => readingRefusal(reading, options, protection))
 }

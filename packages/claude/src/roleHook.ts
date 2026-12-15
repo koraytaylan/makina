@@ -29,9 +29,8 @@ import {
   readRoleCredential,
 } from "./roleAgentBinding.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
-import { decideFileUse } from "./roleFileUse.ts"
 import { ALLOW, type HookInput, type HookVerdict, refuse } from "./roleFileVerdict.ts"
-import { roleShellCommand, type SealedRules } from "./roleHookShell.ts"
+import type { SealedRules } from "./roleHookShell.ts"
 import {
   actionOfTool,
   BYTES_PER_KIBIBYTE,
@@ -42,7 +41,6 @@ import {
   ruleVerdict,
 } from "./roleRules.ts"
 import { HOOK_ABSTAINS, HOOK_EVENT } from "./roleSettings.ts"
-import { protectedShellRefusal } from "./roleShellAccess.ts"
 import { HANDBACK_TOOL } from "./roleWire.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
@@ -166,6 +164,7 @@ async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<Hoo
     return refuse(`${input.toolName} is not a tool of this role`)
   }
   if (action === "read" || action === "grep" || action === "glob" || action === "edit") {
+    const { decideFileUse } = await import("./roleFileUse.ts")
     return decideFileUse(input, file, action)
   }
   if (ruleVerdict(file.rules, action, ["*"]) === "deny") {
@@ -181,15 +180,18 @@ async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<Hoo
   if (typeof command !== "string" || command.length === 0) {
     return refuse("Bash call names no command")
   }
+  const { protectedShellRefusal } = await import("./roleShellAccess.ts")
   const named = await protectedShellRefusal(command, {
     cwd: input.cwd,
     protectedPaths: file.protectedPaths,
     checkout: file.confinement.checkout,
     environment: file.environment,
+    canonicalProtectedPaths: true,
   })
   if (named !== undefined) {
     return refuse(named)
   }
+  const { roleShellCommand } = await import("./roleHookShell.ts")
   const sandboxed = await roleShellCommand(command, sealed, file.confinement)
   if (sandboxed === undefined) {
     return refuse(BASH_SANDBOX_REFUSAL)
