@@ -141,7 +141,7 @@ test(
 )
 
 test(
-  "a refused fix that left nothing, on a gate that passes when run again, leaves no record of a fix under way",
+  "a refused fix on an unchanged tree clears its record and prevents a second run and landing",
   async () => {
     const h = await harness(
       "plan-gate-fix-unstable",
@@ -156,11 +156,15 @@ test(
       command: `test -f '${marker}' || { touch '${marker}'; false; }`,
       fix: "false",
     })
-    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
-    expect(h.logs).toContainEqual(
-      expect.stringContaining("gate 'plan-style': passed when run again on the same tree"),
-    )
-    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planCorrection).toBeUndefined()
+    const report = await h.run()
+    expect(report).toStartWith("failed: final plan gates did not pass")
+    expect(report).toContain("The approved fix of gate 'plan-style' failed")
+    expect(h.logs.filter((line) => line.includes("gate 'plan-style': started"))).toHaveLength(1)
+    expect(h.api.prompts.some((prompt) => prompt.includes(GATE_CORRECTION_LEAD))).toBe(false)
+    expect(await everCommitted(h, "main")).not.toContain("src/mathmod.ts")
+    const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
+    expect(checkpoint?.phase).toBe("failed")
+    expect(checkpoint?.planCorrection).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

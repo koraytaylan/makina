@@ -146,6 +146,17 @@ function byteBounded(detail: string): string {
   return `[${total - kept.byteLength} earlier bytes omitted]\n${kept.toString("utf8")}`
 }
 
+/** Only a failure of the gate's own command can be confirmed or corrected. */
+function gateCommandFailed(result: GateResult): boolean {
+  return !(
+    result.passed ||
+    result.violation ||
+    result.preparation ||
+    result.timedOut ||
+    result.fixRefused
+  )
+}
+
 /** An unchanged failure after a corrective pass needs intervention, not another identical retry. */
 function gateBlocker(results: GateResult[], previous?: string): string | undefined {
   const failure = results.find((result) => !result.passed)
@@ -162,4 +173,4 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
 }
 
 export type { GateProgress, GateResult, GateRunOptions }
-export { byteBounded, gateBlocker, headAndTailLines, lastLines }
+export { byteBounded, gateBlocker, gateCommandFailed, headAndTailLines, lastLines }

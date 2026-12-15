@@ -2,7 +2,7 @@
 import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { verifySweepInputs } from "./gateGuard.ts"
-import type { GateResult } from "./gateResult.ts"
+import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { formatDuration } from "./progress.ts"
 import { mapSequentially } from "./sequential.ts"
@@ -19,7 +19,7 @@ const MILLISECONDS_PER_SECOND = 1000
  * time proved the tree can pass, so it counts as passed and is named as
  * unstable, never silently. Nothing is confirmed on a tree that is no longer the one the pass
  * judged (a host-detected violation, or a refused fix's leftovers), and a
- * timeout or a failed setup is never run again.
+ * refused fix stands even when it left the checkout unchanged.
  */
 async function confirmFailures(
   deps: FactoryDeps,
@@ -33,11 +33,7 @@ async function confirmFailures(
 ): Promise<{ results: GateResult[]; unstable: string[] }> {
   const { integrationWorktree, pass } = checkout
   const unstable: string[] = []
-  if (
-    !pass ||
-    results.some((result) => result.violation) ||
-    results.every((result) => result.passed || result.preparation || result.timedOut)
-  ) {
+  if (!pass || results.some((result) => result.violation) || !results.some(gateCommandFailed)) {
     return { results, unstable }
   }
   if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
@@ -45,7 +41,7 @@ async function confirmFailures(
   }
   const confirmed = await mapSequentially(results, async (result, index) => {
     const gate = gates[index]
-    if (gate === undefined || result.passed || result.preparation || result.timedOut) {
+    if (gate === undefined || !gateCommandFailed(result)) {
       return result
     }
     const limitMs = deps.config.gateConfirmSeconds * MILLISECONDS_PER_SECOND

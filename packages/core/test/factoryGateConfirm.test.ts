@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutState } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -7,6 +7,7 @@ import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { runArchitectScope } from "../src/factoryArchitect.ts"
 import { confirmFailures } from "../src/factoryGateConfirm.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
+import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
 import { removeFixtures } from "./execution.ts"
 import { checkout, gatesDirectories } from "./gatesFixtures.ts"
@@ -17,6 +18,44 @@ afterEach(() => removeFixtures(gatesDirectories.splice(0)))
 
 const GATE_CONFIRM_SECONDS = 60
 
+function confirmationDeps(worktree: string): FactoryDeps {
+  return {
+    root: worktree,
+    [INVOKING_SESSION_ID_KEY]: "sess",
+    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
+    api: { synthetic: () => Promise.resolve() },
+    log: () => undefined,
+  } as unknown as FactoryDeps
+}
+
+test("a refused fix stands on an unchanged checkout even when another failure is confirmed", async () => {
+  const worktree = await checkout()
+  await mkdir(join(worktree, "out"))
+  const pass = await checkoutState(worktree)
+  const deps = confirmationDeps(worktree)
+  const gates = [
+    {
+      name: "format",
+      command:
+        "if test -f out/count; then echo retried >> out/count; else echo first > out/count; exit 1; fi",
+      fix: "echo rejected; exit 1",
+    },
+    { name: "lint", command: "if test -f out/lint; then exit 0; fi; touch out/lint; exit 1" },
+  ]
+  const { results } = await runGatesApplyingFixes(gates, worktree, deps.log, {
+    continueAfterFailure: true,
+    rejectCheckoutChanges: true,
+  })
+  const confirmed = await confirmFailures(deps, gates, results, {
+    integrationWorktree: worktree,
+    pass,
+  })
+  expect(confirmed.unstable).toEqual(["lint"])
+  expect(confirmed.results[0]).toMatchObject({ passed: false, fixRefused: true })
+  expect(confirmed.results[0]?.output).toContain("The approved fix of gate 'format' failed")
+  expect(await readFile(join(worktree, "out/count"), "utf8")).toBe("first\n")
+})
+
 test("confirmFailures bypasses cache and preserves violation and output when confirmation mutates checkout", async () => {
   const worktree = await checkout()
   const pass = await checkoutState(worktree)
@@ -25,13 +64,7 @@ test("confirmFailures bypasses cache and preserves violation and output when con
   const gates = [
     { name: "dirty-on-recheck", command: "test -f out/mutate && echo dirty >> input; exit 1" },
   ]
-  const deps = {
-    root: worktree,
-    [INVOKING_SESSION_ID_KEY]: "sess",
-    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
-    api: { synthetic: () => Promise.resolve() },
-    log: () => undefined,
-  } as unknown as FactoryDeps
+  const deps = confirmationDeps(worktree)
   const initial = [
     { name: "dirty-on-recheck", passed: false, output: "initial fail", durationMs: 5 },
   ]
@@ -108,13 +141,7 @@ test("a passing confirmation cannot invalidate an earlier declared input", async
     inputDigests,
   })
   expect(initial.map((result) => result.passed)).toEqual([true, false])
-  const deps = {
-    root: worktree,
-    [INVOKING_SESSION_ID_KEY]: "sess",
-    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
-    api: { synthetic: () => Promise.resolve() },
-    log: () => undefined,
-  } as unknown as FactoryDeps
+  const deps = confirmationDeps(worktree)
   const confirmed = await confirmFailures(deps, gates, initial, {
     integrationWorktree: worktree,
     pass,

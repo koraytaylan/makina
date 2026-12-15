@@ -3455,9 +3455,10 @@ and may not even be callable).
   failed gate that declares a `fix` is corrected by the host first and the sweep runs
   again on the committed result (see [Gate fixes](#gate-fixes)). One command runs once
   in the sweep: a plan-tier gate that repeats another check's command, inputs, setup,
-  fix and deadline runs with the first one, and the log names each repeat. A gate
-  that still fails is run a second time on the unchanged tree before its failure stands:
-  a failure that repeats stands and says so, and a gate that passes the second time
+  fix and deadline runs with the first one, and the log names each repeat. A refused
+  fix fails its gate without a retry, even if the checkout stayed unchanged.
+  When a gate's own command still fails, the host runs it a second time on the
+  unchanged tree. A repeated failure stands. A gate that passes the second time
   counts as passed and is named as not deterministic in the log and the final
   report, so a noisy timing proof does not send the plan into a repair. A gate whose
   failed run took longer than `caps.gate_confirm_seconds` is not run again; its first
