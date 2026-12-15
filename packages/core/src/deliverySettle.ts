@@ -55,6 +55,7 @@ async function closeRequestRun(deps: FactoryDeps, checkpoint: ReviewCheckpoint):
   checkpoint.phase = "stopped"
   checkpoint.stopReason = cause
   checkpoint.delivery.closed = true
+  checkpoint.delivery.round = undefined
   checkpoint.delivery.feedbackStopped = undefined
   await saveCheckpoint(deps.root, checkpoint)
   return stoppedReport(deps.toolCalling, deps.plan.slug, {

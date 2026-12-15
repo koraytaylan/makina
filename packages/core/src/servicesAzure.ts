@@ -37,7 +37,11 @@ function azurePlace(settings: AzureSettings, remote: RemoteRepository | undefine
   if (remote !== undefined) {
     located = azureLocation(remote)
   }
-  if (located?.apiUrl !== settings.apiUrl && settings.apiUrl !== undefined) {
+  if (
+    settings.apiUrl !== undefined &&
+    located !== undefined &&
+    located.apiUrl.toLowerCase() !== settings.apiUrl.toLowerCase()
+  ) {
     located = undefined
   }
   return {

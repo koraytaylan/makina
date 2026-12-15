@@ -159,6 +159,7 @@ function nextPostBody(
   deployment: JiraContext["deployment"],
   reply: ServiceReply,
   currentBody: Record<string, unknown>,
+  seenCursors: Set<string>,
 ): Record<string, unknown> | undefined {
   const page = recordOf(reply.body, SEARCH_OPERATION, "a page")
   if (deployment === "cloud") {
@@ -166,7 +167,12 @@ function nextPostBody(
     if (token === undefined || token === null) {
       return undefined
     }
-    return { ...currentBody, nextPageToken: textOf(token, SEARCH_OPERATION, "nextPageToken") }
+    const nextToken = textOf(token, SEARCH_OPERATION, "nextPageToken")
+    if (seenCursors.has(nextToken)) {
+      throw replyFailure(SEARCH_OPERATION, "nextPageToken", "a new page cursor")
+    }
+    seenCursors.add(nextToken)
+    return { ...currentBody, nextPageToken: nextToken }
   }
   const { startAt, total } = page
   if (!(isNonNegativeSafeInteger(startAt) && isNonNegativeSafeInteger(total))) {
@@ -177,6 +183,11 @@ function nextPostBody(
   if (read === 0 || next >= total) {
     return undefined
   }
+  const cursor = String(next)
+  if (seenCursors.has(cursor)) {
+    throw replyFailure(SEARCH_OPERATION, "startAt", "a new page offset")
+  }
+  seenCursors.add(cursor)
   return { ...currentBody, startAt: next }
 }
 
@@ -192,11 +203,15 @@ function postSearchPages(
   }
   const base = { ...jiraRequest(context, "POST", apiUrl(context, path), signal), idempotent: true }
   let body = firstPostBody(context.deployment, ordered)
+  const seenCursors = new Set<string>()
+  if (context.deployment === "datacenter") {
+    seenCursors.add("0")
+  }
   const pages: ServiceReply[] = []
   return repeatSequentially(async () => {
     const reply = await serviceRequest({ ...base, body }, context.limits)
     pages.push(reply)
-    const following = nextPostBody(context.deployment, reply, body)
+    const following = nextPostBody(context.deployment, reply, body, seenCursors)
     if (following === undefined || pages.length >= MAX_SERVICE_PAGES) {
       return pages
     }

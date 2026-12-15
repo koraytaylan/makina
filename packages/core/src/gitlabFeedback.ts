@@ -78,7 +78,7 @@ async function trustedAuthors(
   const verdicts = await mapBounded(
     authors,
     TRUST_CONCURRENCY,
-    (userId) => memberTrusted(call, userId),
+    (userId, _index, bound) => memberTrusted({ ...call, signal: bound }, userId),
     bounds,
   )
   return new Set(authors.filter((_, index) => verdicts[index]))

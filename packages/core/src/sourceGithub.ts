@@ -13,6 +13,7 @@ import {
   replyString,
   truncatedListing,
 } from "./githubApi.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapBounded } from "./sequential.ts"
@@ -38,31 +39,55 @@ type MilestoneResolution =
   | { readonly kind: "missing" }
   | { readonly kind: "truncated" }
 
+/** TTL for cached GitHub milestone title -> number resolutions across source polls. */
+const MILESTONE_CACHE_TTL_MS = 60_000
+
+interface MilestoneCacheEntry {
+  readonly number: number
+  readonly cachedAt: number
+}
+
+function milestoneCacheFor(connection: GithubConnection): Map<string, MilestoneCacheEntry> {
+  const registry = reloadSafeRegistry<Map<string, Map<string, MilestoneCacheEntry>>>(
+    "githubMilestones",
+    () => new Map(),
+  )
+  const key = `${connection.apiUrl}\0${connection.repository}`
+  let cache = registry.get(key)
+  if (cache === undefined) {
+    cache = new Map()
+    registry.set(key, cache)
+  }
+  return cache
+}
+
 /**
  * Resolves a milestone title to its repository number via `GET /milestones?state=all`, caching
- * resolved milestone numbers for the source's lifetime.
+ * resolved milestone numbers across source reads until {@link MILESTONE_CACHE_TTL_MS} expires.
  */
 async function resolveMilestone(
   api: GithubApi,
   title: string,
-  cache: Map<string, number>,
+  cache: Map<string, MilestoneCacheEntry>,
   signal: AbortSignal | undefined,
 ): Promise<MilestoneResolution> {
+  const now = Date.now()
   const cached = cache.get(title)
-  if (cached !== undefined) {
-    return { kind: "found", number: cached }
+  if (cached !== undefined && now - cached.cachedAt < MILESTONE_CACHE_TTL_MS) {
+    return { kind: "found", number: cached.number }
   }
   const subject = "the milestones of the repository"
   const listed = await api.list("/milestones", { state: "all" }, subject, signal)
+  const fetchedAt = Date.now()
   for (const entry of listed.items) {
     const record = replyRecord(entry, subject, "a milestone")
     const entryTitle = replyString(record, "title", subject, "a milestone title")
     const number = replyInteger(record, "number", subject, "a milestone number")
-    cache.set(entryTitle, number)
+    cache.set(entryTitle, { number, cachedAt: fetchedAt })
   }
   const resolved = cache.get(title)
   if (resolved !== undefined) {
-    return { kind: "found", number: resolved }
+    return { kind: "found", number: resolved.number }
   }
   if (listed.truncated) {
     return { kind: "truncated" }
@@ -84,11 +109,11 @@ async function selectedIssues(
   signal: AbortSignal | undefined,
   options?: WorkItemsOptions & {
     readonly listedIssues?: WeakMap<WorkItem, RepliedIssue>
-    readonly milestones?: Map<string, number>
+    readonly milestones?: Map<string, MilestoneCacheEntry>
   },
 ): Promise<readonly WorkItem[]> {
   const listedIssues = options?.listedIssues
-  const milestones = options?.milestones ?? new Map<string, number>()
+  const milestones = options?.milestones ?? new Map<string, MilestoneCacheEntry>()
   const query: Record<string, string> = {
     state: "open",
     ...labelQuery(filter),
@@ -139,7 +164,11 @@ async function selectedIssues(
   return await mapBounded(
     topLevel,
     READ_CONCURRENCY,
-    (issue, _index, bound) => itemWithParts(api, issue, bound),
+    async (issue, _index, bound) => {
+      const item = await itemWithParts(api, issue, bound)
+      listedIssues?.set(item, issue)
+      return item
+    },
     bounds,
   )
 }
@@ -164,7 +193,7 @@ function githubSource(
   const api = githubApi(connection, limits)
   const filter = queryableFilter(settings, "GitHub")
   const listedIssues = new WeakMap<WorkItem, RepliedIssue>()
-  const milestones = new Map<string, number>()
+  const milestones = milestoneCacheFor(connection)
   const dependenciesState: DependenciesState = { unavailable: false }
   return {
     name: "GitHub",
@@ -172,7 +201,9 @@ function githubSource(
       selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),
     withParts: async (item, signal) => {
       const issue = listedIssues.get(item) ?? (await itemIssue(api, item, signal))
-      return itemWithParts(api, issue, signal)
+      const hydrated = await itemWithParts(api, issue, signal)
+      listedIssues.set(hydrated, issue)
+      return hydrated
     },
     read: (item, own, signal) =>
       readGithubWorkItem(

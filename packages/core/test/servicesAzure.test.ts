@@ -153,3 +153,15 @@ test("an Azure Boards source is refused without its table, a location or a token
     `the environment variable ${TOKEN_VARIABLE}, which azure.token_env names, is not set`,
   )
 })
+
+test("azurePlace matches azure.api_url case-insensitively against a dev.azure.com remote", async () => {
+  const root = await repositoryWithOrigin(
+    "https://contoso@dev.azure.com/contoso/Web%20Shop/_git/site",
+  )
+  const service = await deliveryService({
+    root,
+    config: parsedLines(...azure('api_url = "https://DEV.AZURE.COM/Contoso"'), ...PULL_REQUEST),
+    environment: ENVIRONMENT,
+  })
+  expect(service.kind).toBe("azure")
+})

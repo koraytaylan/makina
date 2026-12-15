@@ -63,9 +63,9 @@ function notePlace(
   let line = value[NEW_LINE_KEY]
   if (typeof file !== "string" || file === "") {
     file = value[OLD_PATH_KEY]
-    if (line === undefined || line === null) {
-      line = value[OLD_LINE_KEY]
-    }
+  }
+  if (line === undefined || line === null) {
+    line = value[OLD_LINE_KEY]
   }
   if (typeof file !== "string" || file === "") {
     throw replyFailure(subject, "with a diff note position without its file")

@@ -245,3 +245,49 @@ test("an unproven local commit refuses the landing and changes nothing", async (
     expect([outcome.phase, outcome.unchanged, outcome.worktree]).toEqual(["review", true, true])
   })
 })
+
+test("a forge whose headRef throws still lands merged requests using request.merged when present locally", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const commit = await mergeOnForge(fixture, "merge")
+    github.merge(fixture.number, commit)
+    const { saveCheckpoint: save } = await import("../src/checkpoint.ts")
+    const { azureForge: makeAzure } = await import("../src/forgeAzure.ts")
+    const { COMMIT_OID_LENGTH } = await import("./checkpointFixtures.ts")
+    await save(fixture.root, {
+      ...fixture.checkpoint,
+      delivery: { ...fixture.checkpoint.delivery, forge: "azure" },
+    })
+    const { landMergedRequest } = await import("../src/deliveryMerged.ts")
+    const azureForgeInstance = makeAzure(
+      { apiUrl: "https://dev.azure.com/org", project: "p", repository: "r", token: TOKEN },
+      [],
+    )
+    const azureHeadRefThrows = () => azureForgeInstance.headRef(fixture.number)
+    expect(azureHeadRefThrows).toThrow()
+    const report = await landMergedRequest(
+      {
+        deps: fixture.deps,
+        checkpoint: fixture.checkpoint,
+        service: {
+          kind: "github",
+          fetchUrl: fixture.remote,
+          pushUrl: fixture.remote,
+          forge: { ...azureForgeInstance, headRef: azureHeadRefThrows } as never,
+        },
+        request: {
+          state: "merged",
+          number: fixture.number,
+          url: fixture.url,
+          target: "main",
+          head: "f".repeat(COMMIT_OID_LENGTH),
+          merged: commit,
+        },
+      },
+      fixture.checkpoint,
+    )
+    expect(report).toStartWith(
+      `completed: plan ${fixture.slug} — pull request ${fixture.url} was merged`,
+    )
+  })
+})

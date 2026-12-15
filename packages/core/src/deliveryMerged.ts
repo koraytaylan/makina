@@ -66,9 +66,10 @@ async function mergedHead(
   if (await commitPresent(deps.root, request.head)) {
     return request.head
   }
-  const ref = service.forge.headRef(delivery.number)
+  let ref = ""
   let fetched: string
   try {
+    ref = service.forge.headRef(delivery.number)
     fetched = await fetchRemoteCommit(deps.root, service.fetchUrl, ref, deps.signal)
   } catch (error) {
     if (request.merged !== undefined && (await commitPresent(deps.root, request.merged))) {

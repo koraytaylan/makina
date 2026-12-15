@@ -34,6 +34,8 @@ interface PlanInReview {
   readonly url?: string
   /** What a run that answers the request changes: the request, its head, its rounds and its cursor. */
   readonly state: string
+  /** Stopped feedback round polled solely to detect external merges or closes on the forge. */
+  readonly feedbackStopped?: true
 }
 
 /** The subject of what the watch last said about the request of `slug`. */
@@ -90,6 +92,26 @@ function inReview(plans: readonly DashboardPlan[]): PlanInReview[] {
     }))
 }
 
+/** Plans in review plus unclosed feedback-stopped plans so watch settles merges/closes on their PRs. */
+function followedRequests(plans: readonly DashboardPlan[]): PlanInReview[] {
+  const feedbackStopped = plans
+    .filter(
+      (plan) =>
+        plan.execution === RUN_STATE_LABELS.stopped &&
+        plan.checkpoint?.delivery?.feedbackStopped === true &&
+        plan.checkpoint.delivery.closed !== true &&
+        plan.checkpoint.delivery.round?.gated !== true,
+    )
+    .sort((left, right) => compareCodeUnits(left.slug, right.slug))
+    .map((plan) => ({
+      slug: plan.slug,
+      url: plan.checkpoint?.delivery?.url,
+      state: deliveryState(plan.checkpoint?.delivery),
+      feedbackStopped: true as const,
+    }))
+  return [...inReview(plans), ...feedbackStopped]
+}
+
 /**
  * Look at the request of one plan in review through `/makina-implement <plan>`'s own entry, and
  * wait for what it started. Its answer is said once while it does not change, so a request that
@@ -119,7 +141,8 @@ async function lookAtRequest(
       `${watch.name}: the run it started for the request of ${slug} ended without answering it, so the watch starts no other for it and only follows the request; /${IMPLEMENT_COMMAND_NAME} ${slug} runs the feedback round.`,
     )
   }
-  const lookOnly = unanswered || (own !== undefined && !own.has(slug))
+  const lookOnly =
+    plan.feedbackStopped === true || unanswered || (own !== undefined && !own.has(slug))
   let text: string
   try {
     const start = await watch.ports.start(slug, watch.mode.stop, lookOnly)
@@ -160,7 +183,7 @@ async function followRequests(
   } else {
     initialPlans = preloaded
   }
-  const reviews = inReview(initialPlans)
+  const reviews = followedRequests(initialPlans)
   if (reviews.length === 0) {
     return { held: [], plans: initialPlans }
   }

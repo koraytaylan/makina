@@ -266,3 +266,26 @@ test("merge request accepts null has_conflicts and diff_refs.head_sha fallback, 
     expect(feedback.notes[0]).toMatchObject({ file: "src/old.ts", line: 4 })
   })
 })
+
+test("a deleted-line diff note with new_path but no new_line still falls back to old_line", async () => {
+  await withForge(async (gitlab, forge) => {
+    const deletedLine = 5
+    const position = { [NEW_PATH_KEY]: "src/a.ts", [OLD_LINE_KEY]: deletedLine }
+    const note = {
+      id: 1,
+      body: "Deleted line",
+      author: ADA,
+      [CREATED_AT_KEY]: AT,
+      system: false,
+      resolvable: false,
+      position,
+    }
+    gitlab.intercept((request) => {
+      if (request.path.endsWith("/discussions")) {
+        return jsonReply([{ id: "d1", notes: [note] }])
+      }
+    })
+    const feedback = await forge.feedback(1, { after: undefined, own: [] })
+    expect(feedback.notes[0]).toMatchObject({ file: "src/a.ts", line: deletedLine })
+  })
+})

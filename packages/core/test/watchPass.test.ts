@@ -10,6 +10,8 @@ import { initTestRepository, scratchDirectories } from "./execution.ts"
 const scratch = scratchDirectories("makina-watch-pass-")
 const spies: Array<{ mockRestore: () => void }> = []
 const POLL_INTERVAL_MS = 1000
+const TEST_OID_LENGTH = 40
+const TEST_PR_NUMBER = 7
 
 afterEach(() => {
   while (spies.length > 0) {
@@ -67,4 +69,62 @@ test("idle watchStep pass loads dashboard plans only once across underway check,
     reason: "nothing to do: no plan is waiting to be implemented",
   })
   expect(loadSpy).toHaveBeenCalledTimes(1)
+})
+
+test("watchStep polls unclosed feedbackStopped plans with withoutRound=true in followRequests", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  const dashboardModule = await import("../src/dashboard.ts")
+  const stoppedFeedback: DashboardPlan = {
+    slug: "0001-fb",
+    title: "Feedback",
+    status: "approved",
+    progress: "1/1",
+    outcome: "",
+    scope: "",
+    tasks: [],
+    files: [],
+    staged: false,
+    execution: "stopped",
+    checkpoint: {
+      slug: "0001-fb",
+      planDir: "docs/plans/0001-fb",
+      baseBranch: "main",
+      base: "0".repeat(TEST_OID_LENGTH),
+      planBranch: "plan/0001-fb",
+      integrationWorktree: root,
+      startedAt: 1,
+      updatedAt: 1,
+      phase: "stopped",
+      tasks: {},
+      delivery: {
+        forge: "github",
+        number: TEST_PR_NUMBER,
+        url: "https://github.com/a/b/pull/7",
+        branch: "plan/0001-fb",
+        head: "0".repeat(TEST_OID_LENGTH),
+        rounds: 1,
+        feedbackStopped: true,
+      },
+    },
+  }
+  const loadSpy = spyOn(dashboardModule, "loadDashboardPlans").mockResolvedValue([stoppedFeedback])
+  spies.push(loadSpy)
+  const starts: Array<{ slug: string; withoutRound?: boolean }> = []
+  const baseSession = watchSessionFixture(root)
+  const session: WatchSession = {
+    ...baseSession,
+    ports: {
+      ...baseSession.ports,
+      start: (slug, _signal, withoutRound) => {
+        starts.push({ slug, withoutRound })
+        return Promise.resolve({
+          result: { content: "still open" },
+          settled: Promise.resolve("unfinished"),
+        })
+      },
+    },
+  }
+  await watchStep(session)
+  expect(starts).toEqual([{ slug: "0001-fb", withoutRound: true }])
 })

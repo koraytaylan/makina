@@ -268,3 +268,35 @@ test("a look asked for alone still settles a request that merged", async () => {
     expect((await savedRun(fixture))?.phase).toBe("landed")
   })
 })
+
+test("an un-gated stopped round settles a merged request instead of resuming locally", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const { delivery } = fixture.checkpoint
+    await saveCheckpoint(fixture.root, {
+      ...fixture.checkpoint,
+      phase: "stopped",
+      stopReason: STOP_CAUSE,
+      delivery: { ...delivery, round: { kept: delivery.head } },
+    })
+    const commit = await mergeOnForge(fixture, "merge")
+    github.merge(fixture.number, commit)
+    const report = await startAnswer(fixture)
+    expect(report).toStartWith(`completed: plan ${fixture.slug} — pull request ${fixture.url}`)
+    expect((await savedRun(fixture))?.phase).toBe("landed")
+  })
+})
+
+test("a mode look-only check on a feedback-stopped plan settles a merged request and skips open", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    const open = await unchangedStart(fixture, { byMode: true, withoutRound: true })
+    expect([open.unchanged, open.answered?.includes("a feedback round")]).toEqual([true, true])
+    const commit = await mergeOnForge(fixture, "merge")
+    github.merge(fixture.number, commit)
+    const merged = await startAnswer(fixture, { byMode: true, withoutRound: true })
+    expect(merged).toStartWith(`completed: plan ${fixture.slug} — pull request ${fixture.url}`)
+  })
+})

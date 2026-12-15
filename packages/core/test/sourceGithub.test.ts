@@ -144,3 +144,47 @@ test("a filter that cannot be asked for is refused and nothing is sent", () => {
     "refused: a GitHub source needs a label, an assignee or a milestone to select issues by, since anyone who may open an issue chooses its title",
   )
 })
+
+test("withParts and hydrated items share the listed-issue cache so read skips redundant issue GETs, and milestones reuse cache across sources", async () => {
+  await withGithub(async (github) => {
+    const number = github.addIssue({
+      title: "Cached item",
+      labels: [LABEL],
+      milestone: "Sprint 1",
+    })
+    const firstSource = githubSource(
+      github.connection,
+      { labels: [LABEL], milestone: "Sprint 1" },
+      LIMITS,
+    )
+    const items = await firstSource.items()
+    expect(items).toHaveLength(1)
+    const afterList = github.requests.length
+    const [firstItem] = items
+    if (firstItem === undefined) {
+      throw new Error("expected an item")
+    }
+    await firstSource.read?.(firstItem, [])
+    expect(github.requests.slice(afterList).some((r) => r.path.endsWith(`/issues/${number}`))).toBe(
+      false,
+    )
+    const shallow = await firstSource.items(undefined, { includeParts: false })
+    const [shallowItem] = shallow
+    if (shallowItem === undefined || firstSource.withParts === undefined) {
+      throw new Error("expected shallow item and withParts")
+    }
+    const hydrated = await firstSource.withParts(shallowItem)
+    const beforeHydratedRead = github.requests.length
+    await firstSource.read?.(hydrated, [])
+    expect(
+      github.requests.slice(beforeHydratedRead).some((r) => r.path.endsWith(`/issues/${number}`)),
+    ).toBe(false)
+    const secondSource = githubSource(
+      github.connection,
+      { labels: [LABEL], milestone: "Sprint 1" },
+      LIMITS,
+    )
+    await secondSource.items()
+    expect(github.requests.filter((r) => r.path.endsWith("/milestones"))).toHaveLength(1)
+  })
+})

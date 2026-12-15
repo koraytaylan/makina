@@ -24,13 +24,15 @@ import { implementInvocation } from "./permissions.ts"
 import type { DeliveryService } from "./services.ts"
 
 /**
- * Whether `saved` is a stopped run that was delivered and keeps no feedback round: the run a merge
- * of its request settles. A stopped run that keeps a round holds an answer on the plan branch that
- * was never pushed, which a landing would remove with the branch, so the round's own resume has it.
+ * Whether `saved` is a stopped run that was delivered without an already-gated round answer: a
+ * gated unpushed answer is left to the round's resume, while un-gated or round-less stopped
+ * deliveries check the forge for merges or closes first.
  */
 function isStoppedDelivery(saved: Checkpoint | undefined): saved is ReviewCheckpoint {
   return (
-    saved?.phase === "stopped" && saved.delivery !== undefined && saved.delivery.round === undefined
+    saved?.phase === "stopped" &&
+    saved.delivery !== undefined &&
+    saved.delivery.round?.gated !== true
   )
 }
 
@@ -61,6 +63,7 @@ function restStoppedRunInReview(
       current.phase = "review"
       current.stopReason = undefined
       current.delivery.closed = false
+      current.delivery.round = undefined
       current.delivery.feedbackStopped = undefined
       await saveCheckpoint(root, current)
       log(
@@ -188,25 +191,46 @@ function leftByMode(
  * left for a person, on the record read here and on the one read again once the look is over, so a
  * mode that chose the plan before another start recorded the close resumes nothing either.
  */
+async function modeStoppedAnswer(
+  deps: FactoryDeps,
+  start: DeliveredStart,
+  lookAtFeedbackStop: boolean,
+): Promise<string | undefined> {
+  if (start.byMode !== true) {
+    return undefined
+  }
+  const current = await loadCheckpoint(deps.root, deps.plan.slug)
+  const after = leftByMode(deps, start, current)
+  if (after !== undefined) {
+    return after
+  }
+  if (lookAtFeedbackStop && current?.delivery !== undefined) {
+    return feedbackLeftForPerson(deps.plan.slug, current.delivery)
+  }
+  return undefined
+}
+
 async function answerDeliveredPlan(
   deps: FactoryDeps,
   start: DeliveredStart = {},
 ): Promise<string | undefined> {
   const loaded = await loadCheckpoint(deps.root, deps.plan.slug)
-  const left = leftByMode(deps, start, loaded)
-  if (left !== undefined) {
-    return left
+  const lookAtFeedbackStop =
+    start.withoutRound === true &&
+    loaded?.delivery?.feedbackStopped === true &&
+    loaded.delivery.round?.gated !== true
+  if (!lookAtFeedbackStop) {
+    const left = leftByMode(deps, start, loaded)
+    if (left !== undefined) {
+      return left
+    }
   }
   const { saved, report, service } = await settleStoppedDelivery(deps, loaded)
   if (report !== undefined) {
     return report
   }
   if (saved?.phase !== "review" || saved.delivery === undefined) {
-    if (start.byMode !== true) {
-      return undefined
-    }
-    // The look took time: what the record says now decides, whichever start wrote it meanwhile.
-    return leftByMode(deps, start, await loadCheckpoint(deps.root, deps.plan.slug))
+    return modeStoppedAnswer(deps, start, lookAtFeedbackStop)
   }
   const checkpoint: ReviewCheckpoint = { ...saved, delivery: saved.delivery }
   const following = await followDelivery(deps, checkpoint, service)

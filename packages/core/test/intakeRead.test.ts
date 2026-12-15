@@ -4,6 +4,7 @@
  * reading.
  */
 import { expect, test } from "bun:test"
+import { HttpRequestError } from "../src/httpRequestError.ts"
 import { intakeStep } from "../src/intake.ts"
 import { itemFields } from "../src/intakeContext.ts"
 import { readIntakeRecord, saveIntakeRecord } from "../src/intakeRecord.ts"
@@ -202,3 +203,38 @@ test("the sub-items an item is closed with are those the whole read found open",
     expect((await readIntakeRecord(harness.root, "github", "1"))?.parts).toEqual(["2", "3"])
   })
 })
+
+test(
+  "a malformed HttpRequestError in source.read does not refund attempts, and retake fetches shallow list plus single withParts",
+  async () => {
+    await withFakeGithub(GITHUB, async (github) => {
+      const listed = itemWith(part("2"))
+      const baseSource = scriptedSource([listed])
+      const itemCalls: Array<boolean | undefined> = []
+      const hydrated: string[] = []
+      const source = {
+        ...baseSource,
+        items: (_signal: AbortSignal | undefined, options?: { includeParts?: boolean }) => {
+          itemCalls.push(options?.includeParts)
+          return Promise.resolve([
+            { key: "1", title: listed.title, body: listed.body, url: listed.url },
+          ])
+        },
+        withParts: (item: WorkItem) => {
+          hydrated.push(item.key)
+          return Promise.resolve(listed)
+        },
+        read: () => Promise.reject(new HttpRequestError("GitHub", "malformed", "bad json")),
+      }
+      const harness = await intakeHarness(github, { source, script: [] })
+      await expect(intakeStep(harness.inputs)).rejects.toThrow("bad json")
+      expect((await readIntakeRecord(harness.root, "github", "1"))?.attempts).toBe(1)
+      hydrated.length = 0
+      itemCalls.length = 0
+      await expect(intakeStep(harness.inputs)).rejects.toThrow("bad json")
+      expect(itemCalls).toEqual([false])
+      expect(hydrated).toEqual(["1"])
+    })
+  },
+  TEST_TIMEOUT_MS,
+)

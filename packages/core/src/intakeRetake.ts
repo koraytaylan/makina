@@ -9,17 +9,32 @@ import { MAX_READING_ATTEMPTS, takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { sourceSelection } from "./sourceSelection.ts"
+import type { WorkItem } from "./workSource.ts"
 
 /**
  * Read again an item whose reading was interrupted, while its attempts are under the cap, from the
  * item as the tracker holds it now; an item the tracker no longer admits, or past the cap, is blocked.
  */
+async function findItemForRetake(
+  context: IntakeContext,
+  key: string,
+): Promise<WorkItem | undefined> {
+  const items = await context.source.items(context.signal, { includeParts: false })
+  const match = items.find((candidate) => candidate.key === key)
+  if (match === undefined) {
+    return undefined
+  }
+  if (context.source.withParts !== undefined) {
+    return await context.source.withParts(match, context.signal)
+  }
+  return match
+}
+
 async function retakeInterrupted(
   context: IntakeContext,
   record: IntakeRecord,
 ): Promise<IntakeStep> {
-  const items = await context.source.items(context.signal)
-  const item = items.find((candidate) => candidate.key === record.key)
+  const item = await findItemForRetake(context, record.key)
   if (item === undefined) {
     return await blockItem(
       context,
@@ -55,8 +70,7 @@ async function retakeAuthored(
   if (await branchApproved(context.root, branch)) {
     return undefined
   }
-  const items = await context.source.items(context.signal)
-  const item = items.find((candidate) => candidate.key === record.key)
+  const item = await findItemForRetake(context, record.key)
   if (item === undefined) {
     return await blockItem(
       context,

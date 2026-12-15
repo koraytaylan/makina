@@ -267,3 +267,26 @@ test.each(DEPLOYMENTS)(
     })
   },
 )
+
+test("postSearchPages fails malformed when a server repeats a Cloud nextPageToken cursor", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    jira.addIssue({ key: "ABC-1", summary: "First" })
+    const stuckToken = "repeat-token"
+    jira.replyWith((request) => {
+      if (request.method === "POST" && request.path.endsWith("/search/jql")) {
+        return Response.json({
+          issues: [{ key: "ABC-1", fields: { summary: "First", description: null } }],
+          nextPageToken: stuckToken,
+        })
+      }
+    })
+    const clauses = Array.from({ length: LONG_JQL_CONDITIONS }, (_, i) => `labels = l${i}`).join(
+      " OR ",
+    )
+    const error = await rejectionOf(
+      listed(jira, `project = ABC AND (${clauses})`),
+      "repeated cursor",
+    )
+    expect((error as Error).message).toContain("new page cursor")
+  })
+})

@@ -2,6 +2,7 @@
 
 import { countOf } from "./countText.ts"
 import { printableStart } from "./excerpt.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { openReadingCard } from "./intakeCard.ts"
 import { TAKEN_COMMENT } from "./intakeComments.ts"
@@ -59,7 +60,8 @@ async function readWhole(
   try {
     return await source.read(item, record.posted ?? [], signal)
   } catch (error) {
-    if (!signal.aborted) {
+    const deterministic = error instanceof HttpRequestError && error.kind === "malformed"
+    if (!(signal.aborted || deterministic)) {
       await saveIntakeRecord(context.root, attemptGivenBack(record))
     }
     throw error
@@ -90,7 +92,8 @@ async function startReading(
       signal,
     })
   } catch (error) {
-    if (!signal.aborted) {
+    const deterministic = error instanceof HttpRequestError && error.kind === "malformed"
+    if (!(signal.aborted || deterministic)) {
       await saveIntakeRecord(context.root, attemptGivenBack(record))
     }
     throw error
