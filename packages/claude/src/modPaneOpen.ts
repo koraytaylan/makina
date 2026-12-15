@@ -46,22 +46,25 @@ function unplacedText(reading: Exclude<BandReading, { kind: "unavailable" }>): s
 /**
  * Opens the dashboard pane when the band reading the mod last read gives a reason it has not seen. A
  * pane already placed is left as it is; one that could not be placed gives a toast in its place.
+ * @returns Whether the pane was opened and drawn now.
  */
-async function openPaneForWork($: ModHookContext): Promise<void> {
+async function openPaneForWork($: ModHookContext): Promise<boolean> {
   const reading = progressBandHolder().state
   if (reading === undefined || reading.kind === "unavailable" || !(await isMainChatSession($))) {
-    return
+    return false
   }
   const holder = openHolder()
   const decision = openDecision(holder.memory, reading.opens, { incomplete: reading.incomplete })
   holder.memory = decision.memory
   if (!decision.open || progressBandHolder().paneShown === true) {
-    return
+    return false
   }
   logDebug($, `the dashboard pane opens by itself (redraw pace ${reading.pace})`)
-  if (!(await openDashboardPane($))) {
-    $.ui.toast(toastText(unplacedText(reading)))
+  if (await openDashboardPane($)) {
+    return true
   }
+  $.ui.toast(toastText(unplacedText(reading)))
+  return false
 }
 
 export { openPaneForWork, PANE_OPEN_MEMORY_REGISTRY_NAME }

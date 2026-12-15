@@ -9,8 +9,7 @@
  */
 
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import type { NowView } from "@makina/core/nowViewTypes.ts"
-import type { BandPace } from "./bandModel.ts"
+import { type BandPace, bandPaceOf } from "./bandModel.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 
 /** Redraw interval while a clock runs, and while only coarse ages and the watch's look can change. */
@@ -34,12 +33,7 @@ function paceState(): PaceState {
 }
 
 /** The pace of a view: live while any block is at work or repairing, quiet otherwise. */
-function redrawPaceOf(view: Pick<NowView, "blocks">): BandPace {
-  if (view.blocks.some((block) => block.state === "working" || block.state === "repairing")) {
-    return "live"
-  }
-  return "quiet"
-}
+const redrawPaceOf = bandPaceOf
 
 /** Records the pace the band request built its view for; a pacer waiting at the other pace is told. */
 function recordRedrawPace(pace: BandPace): void {

@@ -143,10 +143,21 @@ function refreshAndRedraw($: ModHookContext): void {
 function refreshDetailsAndRedraw($: ModHookContext): void {
   $.ui.invalidate("ui.render")
   ignoreRejection(
-    readOpenDetails(paneRequest($)).then(() => {
-      $.ui.invalidate("ui.render")
-    }),
+    readOpenDetails(paneRequest($)).then(
+      () => {
+        $.ui.invalidate("ui.render")
+      },
+      (error: unknown) => logPaneFailure($, shownCause(error)),
+    ),
   )
+}
+
+function refreshTabPress($: ModHookContext): void {
+  if (typeof paneHolder().state === "object") {
+    refreshDetailsAndRedraw($)
+    return
+  }
+  refreshAndRedraw($)
 }
 
 /**
@@ -155,7 +166,7 @@ function refreshDetailsAndRedraw($: ModHookContext): void {
  */
 function openTaskDetailPress($: ModHookContext, ref: NowTaskRef): void {
   openTaskDetail(ref)
-  refreshAndRedraw($)
+  refreshTabPress($)
 }
 
 /**
@@ -167,7 +178,7 @@ function openPlanDetailPress($: ModHookContext, plan: string): void {
     return
   }
   openPlanDetail({ plan })
-  refreshAndRedraw($)
+  refreshTabPress($)
 }
 
 /** Focuses a detail tab, or a fixed tab, in answer to a press on its tab. */

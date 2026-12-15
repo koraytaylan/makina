@@ -9,7 +9,7 @@
 
 import { parseJsonTextOrError } from "../../core/src/jsonSpans.ts"
 import { MAX_NOW_BLOCKS } from "../../core/src/nowViewBounds.ts"
-import type { NowBand } from "../../core/src/nowViewTypes.ts"
+import type { NowBand, NowView } from "../../core/src/nowViewTypes.ts"
 import { PANE_NOW_TEXT_CHARACTERS, parseBand } from "./paneNowShapes.ts"
 import { listOf, optional, parseShape, required, type Shape, textOf, wordOf } from "./paneShape.ts"
 
@@ -86,5 +86,35 @@ function parseBandReading(text: string): BandReading {
   return { kind: "active", band, opens, pace, ...(incomplete === true && { incomplete: true }) }
 }
 
+/** The redraw pace called for by a view: live while any block is working or repairing, quiet otherwise. */
+function bandPaceOf(view: Pick<NowView, "blocks">): BandPace {
+  if (view.blocks.some((block) => block.state === "working" || block.state === "repairing")) {
+    return "live"
+  }
+  return "quiet"
+}
+
+/** Derive a `BandReading` directly from an already-fetched `NowView`, avoiding a second `--band` call. */
+function bandReadingFromView(
+  view: Pick<NowView, "blocks" | "band" | "opens" | "failures">,
+): Exclude<BandReading, { kind: "unavailable" }> {
+  const pace = bandPaceOf(view)
+  let incompleteField: { readonly incomplete: true } | undefined
+  if (view.failures.length > 0) {
+    incompleteField = { incomplete: true }
+  }
+  if (view.band === undefined) {
+    return { kind: "idle", opens: view.opens, pace, ...incompleteField }
+  }
+  return { kind: "active", band: view.band, opens: view.opens, pace, ...incompleteField }
+}
+
 export type { BandEnvelope, BandPace, BandReading }
-export { BAND_PACES, BAND_REQUEST_ARGUMENT, encodeBandModel, parseBandReading }
+export {
+  BAND_PACES,
+  BAND_REQUEST_ARGUMENT,
+  bandPaceOf,
+  bandReadingFromView,
+  encodeBandModel,
+  parseBandReading,
+}

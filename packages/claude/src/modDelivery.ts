@@ -11,18 +11,20 @@ import { plainCauseText } from "../../core/src/errorMessage.ts"
 import { excerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
+import { bandReadingFromView } from "./bandModel.ts"
 import type { BridgeJson, HostRequest } from "./bridgeProtocol.ts"
 import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { advancePaneSpinner, refreshOpenPane } from "./modPane.ts"
 import { openPaneForWork } from "./modPaneOpen.ts"
+import { paneHolder } from "./modPaneRead.ts"
 import { askPlanningQuestions } from "./modQuestions.ts"
 import { applyRoleRequest } from "./modRoles.ts"
 import { summaryLines, summaryRows } from "./modSummary.ts"
 import { logDebug, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
-import { refreshProgressBand } from "./progressBandHook.ts"
+import { progressBandHolder, refreshProgressBand } from "./progressBandHook.ts"
 import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"
 
 /**
@@ -170,16 +172,28 @@ async function deliverKnownRequest(
  * frame, opens the pane when the reading gives a reason to, and redraws with one ui.render invalidation. A failure is a routine one, logged to
  * debug and contained: the request it follows has been applied, and must be answered as applied.
  */
+async function syncBandReading($: ModHookContext): Promise<void> {
+  const bandHolder = progressBandHolder()
+  const paneState = paneHolder().state
+  if (bandHolder.paneShown === true && typeof paneState === "object") {
+    bandHolder.state = bandReadingFromView(paneState.now.view)
+    return
+  }
+  await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
+}
+
 async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<void> {
   try {
     advancePaneSpinner()
     await refreshOpenPane($, signal)
     if (!signal.aborted) {
-      await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
+      await syncBandReading($)
     }
     if (!signal.aborted) {
-      await openPaneForWork($)
-      $.ui.invalidate("ui.render")
+      const opened = await openPaneForWork($)
+      if (!opened) {
+        $.ui.invalidate("ui.render")
+      }
     }
   } catch (error) {
     logDebug($, `the dashboard pane and progress band were not redrawn: ${plainCauseText(error)}`)

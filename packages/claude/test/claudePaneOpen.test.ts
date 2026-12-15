@@ -7,9 +7,11 @@ import { forEachSequentially } from "@makina/core/sequential.ts"
 import { BAND_REQUEST_ARGUMENT, type BandEnvelope, encodeBandModel } from "../src/bandModel.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
+import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import { redrawRunViews } from "../src/modDelivery.ts"
 import { PANE_OPEN_MEMORY_REGISTRY_NAME } from "../src/modPaneOpen.ts"
 import { PANE_ID, PANE_TITLE } from "../src/paneModel.ts"
+import { paneNowParts } from "../src/paneNow.ts"
 import { progressBandHolder } from "../src/progressBandHook.ts"
 import {
   forgetPaneHolder,
@@ -42,17 +44,37 @@ function envelopeOf(view: NowView): BandEnvelope {
   return { band: view.band ?? null, opens: view.opens, pace: "live" }
 }
 
+/** Build `--pane` and `--pane-now-*` replies from `nextView`, matching the real engine. */
+function paneRepliesForView(nextView: NowView): Record<string, unknown> {
+  const { head, fragments } = paneNowParts(
+    nextView,
+    { head: { title: "", more: 0 }, items: [] },
+    () => undefined,
+  )
+  return paneReplies(dashboardPaneModel([planFixture()], head), fragments)
+}
+
 /** A main-chat session whose pane is placed or not as the test says, and whose band request answers what the test sets. */
 function session(placed = false) {
   const { ctx, logs } = paneContext()
   const opened: { readonly id: string; readonly title: string; readonly focus?: true }[] = []
   const toasts: string[] = []
   let answer = encodeBandModel(envelopeOf(watchingView()))
-  const replies = paneReplies(paneModelOf([planFixture()]))
+  let replies = paneReplies(paneModelOf([planFixture()]))
+  let bandRequests = 0
+  let invalidations = 0
+  ctx.ui.invalidate = () => {
+    invalidations += 1
+  }
+  let paneUnavailable = false
   ctx.http.fetch = fakeEngine(({ name, body }) => {
     if (name === BRIDGE_COMMAND_CALL && body.name === MOD_REQUEST_COMMAND_NAME) {
       if (body.args === BAND_REQUEST_ARGUMENT) {
+        bandRequests += 1
         return { ok: true, text: answer }
+      }
+      if (paneUnavailable) {
+        return { ok: false, reason: "command-failed", message: "pane unavailable" }
       }
       return replies[String(body.args)]
     }
@@ -83,6 +105,15 @@ function session(placed = false) {
     answer: (text: string) => {
       answer = text
     },
+    /** Updates both `--band` and `--pane` answers from `nextView`, matching the real engine. */
+    view: (nextView: NowView) => {
+      answer = encodeBandModel(envelopeOf(nextView))
+      replies = paneRepliesForView(nextView)
+    },
+    setPaneUnavailable: (value: boolean) => {
+      paneUnavailable = value
+    },
+    counts: () => ({ bandRequests, invalidations }),
     /** One redraw of the run views, as an engine request makes it. */
     redraw: () => redrawRunViews(ctx, SIGNAL),
   }
@@ -140,7 +171,7 @@ test("a plan that waits for approval opens the pane when it appears after the fi
 
 test("a pane that is already placed is not opened again, and what it saw is remembered", async () => {
   const s = session(true)
-  s.answer(encodeBandModel(envelopeOf(gatesView())))
+  s.view(gatesView())
   await s.redraw()
   expect(s.opened).toEqual([])
   s.state.placed = false
@@ -209,4 +240,30 @@ test("a refused band answer is an unavailable reading too", async () => {
   })).services.http.fetch
   await s.redraw()
   expect(s.opened).toEqual([])
+})
+
+test("when the pane is already placed, redraw derives the band reading from --pane without calling --band", async () => {
+  const s = session(true)
+  s.view(gatesView())
+  await s.redraw()
+  expect(s.counts().bandRequests).toBe(0)
+  expect(progressBandHolder().state?.kind).toBe("active")
+  expect(s.counts().invalidations).toBe(1)
+})
+
+test("when openPaneForWork opens the pane, redraw does not issue a redundant second ui.render invalidation", async () => {
+  const s = session(false)
+  s.answer(encodeBandModel(envelopeOf(implementingView())))
+  await s.redraw()
+  expect(s.opened).toHaveLength(1)
+  expect(s.counts().invalidations).toBe(1)
+})
+
+test("when --pane fails while placed, redraw falls back to --band", async () => {
+  const s = session(true)
+  s.answer(encodeBandModel(envelopeOf(gatesView())))
+  s.setPaneUnavailable(true)
+  await s.redraw()
+  expect(s.counts().bandRequests).toBe(1)
+  expect(progressBandHolder().state?.kind).toBe("active")
 })

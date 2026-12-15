@@ -6,6 +6,7 @@
  * drawn half old and half new.
  */
 
+import { plainCauseText } from "../../core/src/errorMessage.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { forEachSequentially } from "../../core/src/sequential.ts"
 import { type HeldDocs, type PanePlanRef, readPlanDocs } from "./modPaneDocs.ts"
@@ -135,26 +136,23 @@ function readTaskLog(
   )
 }
 
-/**
- * Reads every open detail tab: a task's log or a plan's documents. A tab closed while its read was under
- * way keeps nothing, a read a newer one overtook keeps nothing, and a failed read is held as its text,
- * so the pane shows the failure beside the tab rather than stale lines.
- */
-async function readOpenDetails(request: (args: string) => Promise<CommandOutcome>): Promise<void> {
-  const state = paneLogState()
-  state.reading += 1
-  const { reading } = state
-  await forEachSequentially(state.tabs, async (ref) => {
-    const key = paneTabKey(ref)
-    let alreadyLoaded = state.docs.has(key)
-    if ("task" in ref) {
-      alreadyLoaded = state.logs.has(key)
-    }
-    if (key !== state.active && alreadyLoaded) {
-      return
-    }
-    const held = (): boolean =>
-      state.reading === reading && state.tabs.some((open) => paneTabKey(open) === key)
+async function readDetailTab(
+  request: (args: string) => Promise<CommandOutcome>,
+  state: PaneLogState,
+  reading: number,
+  ref: PaneTabRef,
+): Promise<void> {
+  const key = paneTabKey(ref)
+  let alreadyLoaded = state.docs.has(key)
+  if ("task" in ref) {
+    alreadyLoaded = state.logs.has(key)
+  }
+  if (key !== state.active && alreadyLoaded) {
+    return
+  }
+  const held = (): boolean =>
+    state.reading === reading && state.tabs.some((open) => paneTabKey(open) === key)
+  try {
     if ("task" in ref) {
       const read = await readTaskLog(request, ref, state.logs.get(key))
       if (held()) {
@@ -166,7 +164,32 @@ async function readOpenDetails(request: (args: string) => Promise<CommandOutcome
     if (held()) {
       state.docs.set(key, read)
     }
-  })
+  } catch (error) {
+    if (!held()) {
+      return
+    }
+    storeTabFailure(state, ref, key, plainCauseText(error))
+  }
+}
+
+function storeTabFailure(state: PaneLogState, ref: PaneTabRef, key: string, reason: string): void {
+  if ("task" in ref) {
+    state.logs.set(key, reason)
+    return
+  }
+  state.docs.set(key, reason)
+}
+
+/**
+ * Reads every open detail tab: a task's log or a plan's documents. A tab closed while its read was under
+ * way keeps nothing, a read a newer one overtook keeps nothing, and a failed read is held as its text,
+ * so the pane shows the failure beside the tab rather than stale lines.
+ */
+async function readOpenDetails(request: (args: string) => Promise<CommandOutcome>): Promise<void> {
+  const state = paneLogState()
+  state.reading += 1
+  const { reading } = state
+  await forEachSequentially(state.tabs, (ref) => readDetailTab(request, state, reading, ref))
 }
 
 export type { HeldLog, PaneLogState, PaneTabRef, PaneTaskRef }

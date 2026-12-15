@@ -187,3 +187,27 @@ test("selectTabPress refreshes an already-loaded task tab without triggering a f
   expect(calls.includes("--pane")).toBe(false)
   expect(paneLogState().logs.has(JSON.stringify(["0001-add-it", "T1"]))).toBe(true)
 })
+
+test("opening a task detail tab when the pane is already held reads only the detail log without refetching --pane", async () => {
+  const { ctx } = paneContext()
+  const model = dashboardPaneModel([], IDLE_NOW_HEAD)
+  const logArgs = paneLogRequest({ plan: "0001-add-it", task: "T1", start: 0 })
+  const calls = engineRequests(ctx, {
+    ...paneReplies(model),
+    [logArgs]: {
+      ok: true,
+      text: encodePaneLogPage({
+        digest: "a".repeat(DIGEST_HEX_LENGTH),
+        total: 1,
+        start: 0,
+        lines: [{ kind: "stage", text: "develop" }],
+      }),
+    },
+  })
+  await refreshOpenPane(ctx, new AbortController().signal)
+  calls.length = 0
+  openTaskDetailPress(ctx, { plan: "0001-add-it", task: "T1" })
+  await Bun.sleep(0)
+  expect(calls).toEqual([logArgs])
+  forgetPaneHolder()
+})

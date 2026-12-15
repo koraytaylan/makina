@@ -6,6 +6,7 @@
  */
 
 import { PRODUCT_NAME } from "../../core/src/commandText.ts"
+import { plainCauseText } from "../../core/src/errorMessage.ts"
 import { printableExcerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
@@ -146,7 +147,11 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
   holder.plans = read.plans
   holder.now = read.now
   holder.state = read.shown
-  await readOpenDetails(paneRequest($))
+  try {
+    await readOpenDetails(paneRequest($))
+  } catch (error) {
+    logPaneFailure($, readFailure(plainCauseText(error)))
+  }
   return undefined
 }
 

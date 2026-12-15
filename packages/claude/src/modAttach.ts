@@ -12,7 +12,7 @@ import { asRefusal, shownCause } from "../../core/src/errorMessage.ts"
 import { excerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
+import { REPEAT, repeatSequentially } from "../../core/src/sequential.ts"
 import {
   ATTACH_SUPERSEDED_EXIT,
   ATTACHED_LINE,
@@ -21,6 +21,11 @@ import {
 } from "./bridgeProtocol.ts"
 import { parsePushedRequest } from "./bridgeReplies.ts"
 import { bindDeliveryRecord, type DeliveryTarget, deliver } from "./modAnswers.ts"
+import {
+  type AttachScheduler,
+  createAttachScheduler,
+  laneForRequest,
+} from "./modAttachScheduler.ts"
 import { scheduleRedraw } from "./modDelivery.ts"
 import { postFirstFacts } from "./modFacts.ts"
 import type { ModProcessResult } from "./modServiceTypes.js"
@@ -71,9 +76,15 @@ function pushedLines(pending: { text: string }, piece: string): string[] {
 
 /**
  * Takes one line of the attach process: its first says the stream is up, which schedules facts post
- * and run-view redraw asynchronously without stalling subsequent stream frames.
+ * and run-view redraw asynchronously without stalling subsequent stream frames; pushed request lines
+ * are scheduled through the bounded lane dispatcher.
  */
-async function takeLine($: ModHookContext, session: AttachSession, line: string): Promise<void> {
+function enqueueLine(
+  $: ModHookContext,
+  session: AttachSession,
+  scheduler: AttachScheduler,
+  line: string,
+): void {
   if (line === ATTACHED_LINE) {
     session.attached = true
     ignoreRejection(
@@ -83,11 +94,13 @@ async function takeLine($: ModHookContext, session: AttachSession, line: string)
     )
     return
   }
-  await deliver($, session, parsePushedRequest(line))
+  const request = parsePushedRequest(line)
+  scheduler.enqueue(laneForRequest(request), () => deliver($, session, request))
 }
 
 /**
- * Runs one attach process to its end and resolves with how it ended plus bounded stderr.
+ * Runs one attach process to its end, draining in-flight lane deliveries, and resolves with how
+ * it ended plus bounded stderr.
  */
 async function readAttach(
   $: ModHookContext,
@@ -99,25 +112,27 @@ async function readAttach(
     input: `${access.token}\n`,
   })
   const leave = (): void => ignoreRejection(stream.return({ code: null, signal: null }))
+  const scheduler = createAttachScheduler()
   const pending = { text: "" }
   let stderr = ""
   signal.addEventListener("abort", leave, { once: true })
   try {
     const result = await repeatSequentially<ModProcessResult>(async () => {
-      const step = await stream.next()
+      const step = await Promise.race([stream.next(), scheduler.failure])
       if (step.done) {
         return step.value
       }
       if (step.value.stream === "stdout") {
-        await forEachSequentially(pushedLines(pending, step.value.text), (line) =>
-          takeLine($, session, line),
-        )
+        for (const line of pushedLines(pending, step.value.text)) {
+          enqueueLine($, session, scheduler, line)
+        }
       } else {
         logDebug($, `the attach process said: ${step.value.text}`)
         stderr = excerpt(`${stderr}${step.value.text}`.trim(), MAX_ATTACH_STDERR_CHARACTERS)
       }
       return REPEAT
     })
+    await scheduler.drain()
     return { result, stderr }
   } catch (error) {
     leave()

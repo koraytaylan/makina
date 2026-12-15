@@ -99,10 +99,42 @@ function moreBlocksNodes(draw: NowDraw, view: NowView): ModNode[] {
   ]
 }
 
+/**
+ * The watch banner when watch is not off and blocks hold the view; with no block, the idle view
+ * already shows `watch.text` and `watch.last`.
+ */
+function watchNodes(draw: NowDraw, view: NowView): ModNode[] {
+  const { Box, Text } = draw.elements
+  if (view.idle !== undefined || view.watch.kind === "off" || view.watch.text === "") {
+    return []
+  }
+  let color: "warning" | undefined
+  if (view.watch.kind === "unverified" || view.watch.kind === "unreadable") {
+    color = "warning"
+  }
+  let lastLine: ModNode[] = []
+  if (view.watch.last !== undefined) {
+    lastLine = [
+      <Text dimColor={true} wrap="truncate-end">
+        {truncate(view.watch.last, draw.columns)}
+      </Text>,
+    ]
+  }
+  return [
+    <Box flexDirection="column">
+      <Text color={color} dimColor={color === undefined} wrap="truncate-end">
+        {truncate(view.watch.text, draw.columns)}
+      </Text>
+      {lastLine}
+    </Box>,
+  ]
+}
+
 /** The Now tab's nodes, in the order the view lists its pieces. */
 function nowNodes(draw: NowDraw, view: NowView): ModNode[] {
   return [
     ...autoNodes(draw, view),
+    ...watchNodes(draw, view),
     ...view.blocks.map((block) => blockNode(draw, block)),
     ...moreBlocksNodes(draw, view),
     ...idleNodes(draw, view),
