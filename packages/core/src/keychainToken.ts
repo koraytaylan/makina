@@ -25,6 +25,13 @@ import { holdsControlCharacter } from "./serviceToken.ts"
 /** The services whose tokens the keychain can hold. */
 type KeychainService = "github" | "gitlab" | "azure" | "jira"
 
+/** The host a service uses when no address specifies otherwise, which `makina auth login` stores for. */
+const DEFAULT_KEYCHAIN_HOSTS: Readonly<Partial<Record<KeychainService, string>>> = {
+  github: "github.com",
+  gitlab: "gitlab.com",
+  azure: "dev.azure.com",
+}
+
 /** What a keychain item is filed under, beside its account. */
 const KEYCHAIN_SERVICE = "makina"
 /** macOS's keychain program, by absolute path. */
@@ -268,4 +275,10 @@ async function removeKeychainToken(
 }
 
 export type { KeychainPorts, KeychainService }
-export { keychainAccount, keychainToken, removeKeychainToken, storeKeychainToken }
+export {
+  DEFAULT_KEYCHAIN_HOSTS,
+  keychainAccount,
+  keychainToken,
+  removeKeychainToken,
+  storeKeychainToken,
+}

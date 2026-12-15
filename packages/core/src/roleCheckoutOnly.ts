@@ -238,8 +238,15 @@ export function checkoutOnlySandboxProbeCommand(extra: readonly string[] = []): 
  * then refuses to start, and its Bash is refused. A probe whose outcome is unknown rejects instead (see
  * {@link probeSandbox}).
  */
-export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
-  return probeSandbox(checkout, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, checkoutOnlyProbeCommand())
+export function checkoutOnlySandboxAvailable(
+  checkout: string,
+  extra: readonly string[] = [],
+): Promise<boolean> {
+  let key = CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY
+  if (extra.length > 0) {
+    key = `${CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY}:${extra.join("\0")}`
+  }
+  return probeSandbox(checkout, key, checkoutOnlyProbeCommand(extra))
 }
 
 /**

@@ -1226,7 +1226,7 @@ or a mirror.
 An install copies makina into a snapshot directory
 (`~/.local/share/makina/plugin-snapshot/<version>-<digest>`), installs its
 dependencies there with `bun install --frozen-lockfile --production
---ignore-scripts` (or copies the already-verified dependencies that `install.sh`
+--ignore-scripts --backend copyfile` (or copies the already-verified dependencies that `install.sh`
 installed when complete), then
 points the hosts you chose at it: Claude Code through
 `env.CLAUDE_CODE_PLUGIN_DIRS` in its user settings, OpenCode through the plugin
@@ -1249,7 +1249,7 @@ weeks after a host last named it, and a later install or uninstall removes it
 after that.
 
 `makina auth login|logout <github|gitlab|azure|jira> [--host <host>]` stores or
-removes a service's token in the system keychain (below). Bare `makina`, `makina help`, `makina version`, and `makina doctor` run even on an older Bun (while `install`, `uninstall`, and `auth` require the minimum Bun version and refuse native Windows), checking the platform, Bun, Git (2.39 or later), whether role shells can be sandboxed, which hosts are on `PATH`, and what makina installed for each and from where. Each line is marked `ok`, `note` or `fix`, and a host whose installed OpenCode snapshot (checking all entry modules, `index.ts` and `tui.ts`), or whose Claude Code plugin folders (including the paired `packages/claude-guard` plugin), no longer exist is marked `fix`, saying to install makina for it again (a live OpenCode entry of the developer deploy that points at a checkout that is gone is not checked, and is marked `ok`); it exits 0 only when no line is marked `fix`. `makina version` and `makina help` print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
+removes a service's token in the system keychain (below). Bare `makina`, `makina help`, `makina version`, and `makina doctor` run even on an older Bun (while `install`, `uninstall`, and `auth` require the minimum Bun version and refuse native Windows, and `install.sh` installs release dependencies only for `install`), checking the platform, Bun, Git (2.39 or later), whether role shells can be sandboxed, which hosts are on `PATH`, and what makina installed for each and from where. Each line is marked `ok`, `note` or `fix`, and a host whose installed OpenCode snapshot (checking all entry modules, `index.ts` and `tui.ts`, and marking partial or mixed entries `fix`), or whose Claude Code plugin folders (including the paired `packages/claude-guard` plugin), no longer exist or are incomplete is marked `fix`, saying to install makina for it again (a live OpenCode entry of the developer deploy that points at a checkout that is gone is not checked, and is marked `ok`); it exits 0 only when no line is marked `fix`. `makina version` and `makina help` print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
 `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
 locations.
 

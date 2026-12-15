@@ -7,6 +7,7 @@ import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { GUARD_PLUGIN_FOLDER } from "../src/claudeSettings.ts"
 import { readCliManifest, versionAtLeast } from "../src/cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "../src/doctor.ts"
+import { installedHosts } from "../src/installedHosts.ts"
 import { pointerPath } from "../src/pluginEntries.ts"
 import { installSnapshot } from "../src/snapshotInstall.ts"
 import { checkout, writeSettings } from "./pluginSnapshotFixtures.ts"
@@ -186,6 +187,29 @@ test("OpenCode entries whose pointer is gone block a run and say to install agai
   )
 })
 
+test("sandboxAdvice reports WSL 2 on Windows and platform guidance on other systems", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const win = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      platform: "windows",
+      sandbox: () => Promise.resolve({ plain: false, checkoutOnly: false }),
+    }),
+  )
+  expect(win.lines[SANDBOX_LINE]).toContain("WSL 2")
+  const other = await runDoctor(
+    paths,
+    MINIMUM_BUN,
+    healthy({
+      platform: "other",
+      sandbox: () => Promise.resolve({ plain: false, checkoutOnly: false }),
+    }),
+  )
+  expect(other.lines[SANDBOX_LINE]).toContain("Linux (with bubblewrap) or macOS (with Seatbelt)")
+})
+
 test("settings an install would refuse to rewrite, such as a hard-linked file, are still read for what Claude Code loads", async () => {
   const paths = await checkout(fixture)
   const snapshot = await installSnapshot(paths, { host: "claude" })
@@ -258,8 +282,10 @@ test("incomplete plugin pairs, gone live guard entries, and partial OpenCode ent
   const paths = await checkout(fixture)
   await installSnapshot(paths)
   await rm(join(paths.entryDir, "tui.ts"))
+  expect(await installedHosts(paths)).toBe("all")
   const partialOpenCode = await runDoctor(paths, MINIMUM_BUN, healthy())
-  expect(partialOpenCode.lines[OPENCODE_LINE]).toContain("makina is not installed")
+  expect(partialOpenCode.ok).toBe(false)
+  expect(partialOpenCode.lines[OPENCODE_LINE]).toContain("incomplete or mixed (tui.ts)")
 
   const pairOnly = await checkout(fixture)
   const pairSnapshot = await installSnapshot(pairOnly, { host: "claude" })

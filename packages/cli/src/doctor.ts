@@ -43,19 +43,30 @@ const MINIMUM_GIT = "2.39"
 /** The version in Git's own `--version` line, such as `git version 2.39.5 (Apple Git-154)`. */
 const GIT_VERSION = /\b(?<version>\d+(?:\.\d+)+)/u
 
+/** The sandbox answer on `platform`, avoiding unsupported or duplicate probes. */
+async function probeHostSandbox(platform: HostPlatform, directory: string): Promise<SandboxAnswer> {
+  if (platform === "windows" || platform === "other") {
+    return { plain: false, checkoutOnly: false }
+  }
+  if (platform === "macos") {
+    const available = await checkoutOnlySandboxAvailable(directory)
+    return { plain: available, checkoutOnly: available }
+  }
+  const [plain, checkoutOnly] = await Promise.all([
+    sandboxAvailable(directory),
+    checkoutOnlySandboxAvailable(directory, ["--clearenv"]),
+  ])
+  return { plain, checkoutOnly }
+}
+
 /** The probes of this machine, run in `directory`. */
 function machineProbes(directory: string = homedir()): DoctorProbes {
+  const platform = hostPlatform()
   return {
-    platform: hostPlatform(),
+    platform,
     bunVersion: Bun.version,
     gitVersion: async () => (await gitOk(directory, ["--version"])).trim(),
-    sandbox: async () => {
-      const [plain, checkoutOnly] = await Promise.all([
-        sandboxAvailable(directory),
-        checkoutOnlySandboxAvailable(directory),
-      ])
-      return { plain, checkoutOnly }
-    },
+    sandbox: () => probeHostSandbox(platform, directory),
     find: findProgram,
   }
 }

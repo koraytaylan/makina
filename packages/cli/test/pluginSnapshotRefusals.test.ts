@@ -203,12 +203,13 @@ describe.skipIf(RUNS_AS_ROOT)("host all rollback", () => {
   })
 })
 
-test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude settings change restores both", async () => {
+test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude settings change restores raw formatting", async () => {
   const paths = await checkout(fixture)
   const first = await installSnapshot(paths, { host: "opencode" })
   const prevPointer = await readFile(pointerPath(paths), "utf8")
-  await writeSettings(paths, { env: Object.fromEntries([["KEEP_ME", "yes"]]) })
-  const originalSettings = await readFile(paths.claudeSettings, "utf8")
+  const originalSettings = `{\n  "env": {\n    "KEEP_ME": "yes"\n  }\n}\n`
+  await mkdir(join(paths.claudeSettings, ".."), { recursive: true })
+  await writeFile(paths.claudeSettings, originalSettings)
   await commitRevision(paths.repository, SECOND_REVISION)
   const blockingPointer = join(paths.snapshotHome, CURRENT_CLAUDE_SNAPSHOT)
   await mkdir(blockingPointer, { recursive: true })
@@ -216,4 +217,16 @@ test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude se
   expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
   expect(await readFile(paths.claudeSettings, "utf8")).toBe(originalSettings)
   expect(await pathPresent(first)).toBe(true)
+})
+
+test("pointEntriesLive restores OpenCode entries and pointer when Claude settings write fails", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths, { host: "opencode" })
+  const prevPointer = await readFile(pointerPath(paths), "utf8")
+  const prevIndex = await readFile(join(paths.entryDir, "index.ts"), "utf8")
+  const blockingPointer = join(paths.snapshotHome, CURRENT_CLAUDE_SNAPSHOT)
+  await mkdir(blockingPointer, { recursive: true })
+  await expect(pointEntriesLive(paths)).rejects.toThrow()
+  expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
+  expect(await readFile(join(paths.entryDir, "index.ts"), "utf8")).toBe(prevIndex)
 })

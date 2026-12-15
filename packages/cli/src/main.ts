@@ -41,7 +41,9 @@ async function machineContext(command?: string): Promise<CliContext> {
     requireSupportedBun(manifest.minimumBun)
   }
   return {
-    paths: defaultPaths(),
+    get paths() {
+      return defaultPaths()
+    },
     source: await packageSource(),
     terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     ask: askOnTerminal,

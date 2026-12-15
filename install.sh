@@ -78,7 +78,7 @@ console.log(hash.digest("hex"))') || fail "could not check the download; nothing
 install_dependencies() {
   mv "$1/package.json" "$1/release-package.json" &&
     cp "$1/makina-workspace.json" "$1/package.json" &&
-    (cd "$1" && bun install --frozen-lockfile --production --ignore-scripts) &&
+    (cd "$1" && bun install --frozen-lockfile --production --ignore-scripts --backend copyfile) &&
     printf 'ok\n' > "$1/node_modules/.makina-installed" &&
     mv "$1/release-package.json" "$1/package.json" ||
     fail "could not install makina's dependencies from the release's lockfile; nothing was changed."
@@ -114,6 +114,13 @@ main() {
   require curl ""
   require tar ""
   [ $# -gt 0 ] || set -- install
+  is_piped_script=0
+  if [ -f "$0" ]; then
+    case ${0##*/} in
+      sh|-sh|bash|-bash|dash|-dash|zsh|-zsh|ksh|-ksh|ash|-ash) ;;
+      *) is_piped_script=1 ;;
+    esac
+  fi
   url=$(release_url "${MAKINA_REPOSITORY:-$default_repository}") || exit 1
 
   work=$(mktemp -d "${TMPDIR:-/tmp}/makina-install.XXXXXX")
@@ -134,19 +141,14 @@ main() {
     doctor|version|--version|help|--help) ;;
     *) check_bun_version "$work/release" ;;
   esac
-  say "installing makina's dependencies from the release's lockfile"
-  install_dependencies "$work/release"
+  if [ "$1" = install ]; then
+    say "installing makina's dependencies from the release's lockfile"
+    install_dependencies "$work/release"
+  fi
 
   say "running makina $*"
   launcher=$work/release/packages/cli/src/main.ts
   status=0
-  is_piped_script=0
-  if [ -f "$0" ]; then
-    case ${0##*/} in
-      sh|-sh|bash|-bash|dash|-dash|zsh|-zsh|ksh|-ksh|ash|-ash) ;;
-      *) is_piped_script=1 ;;
-    esac
-  fi
   if [ -t 0 ] || [ "$is_piped_script" = 1 ]; then
     bun "$launcher" "$@" || status=$?
   elif [ -t 1 ]; then

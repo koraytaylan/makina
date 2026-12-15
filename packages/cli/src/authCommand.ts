@@ -8,13 +8,13 @@
 import { refusalOf } from "@makina/core/errorMessage.ts"
 import type { HostEnvironment } from "@makina/core/hostEnvironment.ts"
 import {
+  DEFAULT_KEYCHAIN_HOSTS,
   type KeychainPorts,
   type KeychainService,
   keychainAccount,
   removeKeychainToken,
   storeKeychainToken,
 } from "@makina/core/keychainToken.ts"
-import { DEFAULT_KEYCHAIN_HOSTS } from "@makina/core/serviceCredential.ts"
 
 /** What `makina auth` needs: how a secret is read, and the programs and environment the keychain is reached with. */
 interface AuthContext {

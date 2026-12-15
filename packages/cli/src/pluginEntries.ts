@@ -69,6 +69,8 @@ function pointerPath(paths: SnapshotPaths): string {
  */
 async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): Promise<void> {
   const pointer = pointerPath(paths)
+  await mkdir(paths.snapshotHome, { recursive: true })
+  await writeFileAtomic(pointer, `${pathToFileURL(snapshot).href}\n`)
   await mkdir(paths.entryDir, { recursive: true })
   await forEachSequentially(ENTRY_MODULES, async (name) => {
     const source = snapshotEntrySource(pointer, name)
@@ -79,7 +81,6 @@ async function pointEntriesAtSnapshot(paths: SnapshotPaths, snapshot: string): P
     }
     await writeFileAtomic(entry, source)
   })
-  await writeFileAtomic(pointer, `${pathToFileURL(snapshot).href}\n`)
 }
 
 /**
@@ -138,21 +139,44 @@ async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
   return [snapshot]
 }
 
-/** Which entries an install left for OpenCode: snapshot entries, live entries naming a checkout, or none of makina's. */
-type EntryKind = "snapshot" | "live" | undefined
+/** Which entries an install left for OpenCode: snapshot entries, live entries, partial/mixed entries, or none. */
+type EntryKind = "snapshot" | "live" | "partial" | undefined
 
-/** The kind of makina entries the entry directory holds when every entry module matches, or undefined. */
-async function installedEntryKind(paths: SnapshotPaths): Promise<EntryKind> {
-  const texts = await Promise.all(
-    ENTRY_MODULES.map((name) => unlessMissing(readFile(join(paths.entryDir, name), "utf8"))),
+/** Detailed inspection of the OpenCode plugin entries, identifying missing or non-matching entry modules. */
+async function entryKindDetails(
+  paths: SnapshotPaths,
+): Promise<{ readonly kind: EntryKind; readonly broken: readonly string[] }> {
+  const kinds = await Promise.all(
+    ENTRY_MODULES.map(async (name) => {
+      const text = await unlessMissing(readFile(join(paths.entryDir, name), "utf8"))
+      if (text?.startsWith(SNAPSHOT_ENTRY_HEAD) === true) {
+        return { name, kind: "snapshot" as const }
+      }
+      if (text?.startsWith(LIVE_ENTRY_HEAD) === true) {
+        return { name, kind: "live" as const }
+      }
+      return { name, kind: undefined }
+    }),
   )
-  if (texts.every((text) => text?.startsWith(SNAPSHOT_ENTRY_HEAD) === true)) {
-    return "snapshot"
+  if (kinds.every((entry) => entry.kind === "snapshot")) {
+    return { kind: "snapshot", broken: [] }
   }
-  if (texts.every((text) => text?.startsWith(LIVE_ENTRY_HEAD) === true)) {
-    return "live"
+  if (kinds.every((entry) => entry.kind === "live")) {
+    return { kind: "live", broken: [] }
   }
-  return undefined
+  if (kinds.every((entry) => entry.kind === undefined)) {
+    return { kind: undefined, broken: [] }
+  }
+  const missing = kinds.filter((entry) => entry.kind === undefined).map((entry) => entry.name)
+  if (missing.length > 0) {
+    return { kind: "partial", broken: missing }
+  }
+  return { kind: "partial", broken: [...ENTRY_MODULES] }
+}
+
+/** The kind of makina entries the entry directory holds, or `"partial"` when incomplete/mixed. */
+async function installedEntryKind(paths: SnapshotPaths): Promise<EntryKind> {
+  return (await entryKindDetails(paths)).kind
 }
 
 /**
@@ -183,6 +207,7 @@ async function removeEntries(paths: SnapshotPaths): Promise<string[]> {
 
 export {
   ENTRY_MODULES,
+  entryKindDetails,
   entrySource,
   installedEntryKind,
   OPENCODE_PACKAGE,

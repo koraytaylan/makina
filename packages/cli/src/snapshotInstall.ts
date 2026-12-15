@@ -16,11 +16,16 @@
  */
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { removeBuildDirectory } from "@makina/core/execution.ts"
-import { pathPresent, unlessMissing, writeFileAtomic } from "@makina/core/fsPath.ts"
+import {
+  pathPresent,
+  unlessMissing,
+  writeFileAtomic,
+  writeFileKeepingMode,
+} from "@makina/core/fsPath.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import {
   GUARD_PLUGIN_FOLDER,
@@ -156,14 +161,22 @@ async function planClaudeSettings(
     previous: judged.flatMap(({ snapshot }) => snapshot ?? []),
     write: async () => {
       const changed = entries.join() !== read.entries.join()
+      let rawBefore: string | undefined
       if (changed) {
+        rawBefore = await unlessMissing(readFile(read.file, "utf8"))
         await writePluginDirs(read, entries)
       }
       try {
         await recordClaudeSnapshot(paths, pluginDir)
       } catch (error) {
         if (changed) {
-          await writePluginDirs(read, read.entries).catch(() => undefined)
+          if (rawBefore === undefined) {
+            await rm(read.file, { force: true }).catch(() => undefined)
+          } else {
+            await writeFileKeepingMode(read.file, rawBefore, { durable: true }).catch(
+              () => undefined,
+            )
+          }
         }
         throw error
       }
@@ -228,7 +241,10 @@ async function restoreOpenCodeState(paths: SnapshotPaths, state: OpenCodeState):
   })
 }
 
-/** Removes a newly built snapshot if neither OpenCode nor Claude Code references it. */
+/**
+ * Removes a newly built snapshot if neither OpenCode nor Claude Code references it; fails closed when
+ * settings or snapshot references are unreadable or raw settings text still mentions the snapshot.
+ */
 async function cleanupUnusedSnapshot(
   paths: SnapshotPaths,
   snapshot: string,
@@ -238,15 +254,28 @@ async function cleanupUnusedSnapshot(
   if (!built) {
     return
   }
-  let named = previous
   try {
+    const freshPointed = await pointedSnapshots(paths)
+    if (previous.includes(snapshot) || freshPointed.includes(snapshot)) {
+      return
+    }
     const currentSettings = await claudeSettingsFor(paths, snapshot, false)
-    named = [...previous, ...(currentSettings?.previous ?? [])]
-  } catch {
-    // Leave `named = previous` when settings cannot be read during failure cleanup.
-  }
-  if (!named.includes(snapshot)) {
+    if (currentSettings !== undefined) {
+      if (!currentSettings.previous.includes(snapshot)) {
+        await rm(snapshot, { recursive: true, force: true }).catch(() => undefined)
+      }
+      return
+    }
+    const rawSettings = await unlessMissing(readFile(paths.claudeSettings, "utf8"))
+    if (
+      rawSettings !== undefined &&
+      (rawSettings.includes(snapshot) || rawSettings.includes(basename(snapshot)))
+    ) {
+      return
+    }
     await rm(snapshot, { recursive: true, force: true }).catch(() => undefined)
+  } catch {
+    // Fail closed: keep the snapshot if current references or raw settings cannot be read reliably.
   }
 }
 
@@ -319,8 +348,14 @@ async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   const settings = await planClaudeSettings(paths, paths.repository)
   // The snapshots a host loaded until now are named as of now, renewed before the entries and settings stop naming them.
   await renewSnapshots(paths, [...previous, ...settings.previous])
-  await writeLiveEntries(paths, join(paths.repository, OPENCODE_PACKAGE))
-  await settings.write()
+  const rollbackOpenCode = await readOpenCodeState(paths)
+  try {
+    await writeLiveEntries(paths, join(paths.repository, OPENCODE_PACKAGE))
+    await settings.write()
+  } catch (error) {
+    await restoreOpenCodeState(paths, rollbackOpenCode)
+    throw error
+  }
 }
 
 export { installSnapshot, placeSnapshot, pointEntriesLive }

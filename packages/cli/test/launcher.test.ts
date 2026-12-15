@@ -1,10 +1,13 @@
 /** The launcher Node runs: it refuses a missing or old Bun, and otherwise passes arguments and the exit status through. */
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { isBuiltin } from "node:module"
 import { constants } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { shellQuote } from "@makina/core/execution.ts"
+import { CLAUDE_CONFIG_DIR_KEY } from "@makina/core/externalKeys.ts"
 import { scratchDirectories, sh } from "@makina/core/test/execution.ts"
 import { FAILURE_EXIT_CODE } from "../src/cli.ts"
 import { readCliManifest } from "../src/cliManifest.ts"
@@ -80,4 +83,36 @@ describe.skipIf(NODE === null)("with Node installed", () => {
     expect(unknown.code).toBe(FAILURE_EXIT_CODE)
     expect(unknown.output).toContain("refused: makina has no command nonsense.")
   })
+})
+
+describe.skipIf(NODE === null)("with deferred settings resolution", () => {
+  test("version and help defer settings resolution so a relative CLAUDE_CONFIG_DIR does not fail startup", async () => {
+    const { version } = await readCliManifest()
+    const withRelative = await sh(
+      dirname(LAUNCHER),
+      `PATH=${shellQuote(BUN_DIRECTORY)} ${CLAUDE_CONFIG_DIR_KEY}=relative-claude ${shellQuote(NODE ?? "node")} ${shellQuote(LAUNCHER)} --version`,
+    )
+    expect(withRelative).toEqual({ code: 0, output: `${version}\n\n` })
+  })
+})
+
+test("CLI runtime module graph pulls zero external npm dependencies", async () => {
+  const mainEntry = resolve(import.meta.dir, "..", "src", "main.ts")
+  const built = await Bun.build({ entrypoints: [mainEntry], target: "bun", metafile: true })
+  const imported = Object.values(built.metafile?.inputs ?? {}).flatMap((entry) =>
+    entry.imports.map((specifier) => specifier.path),
+  )
+  const external = [...new Set(imported)].filter(
+    (spec) =>
+      !(
+        isBuiltin(spec) ||
+        spec.startsWith("bun:") ||
+        spec.startsWith("packages/") ||
+        spec.startsWith("@makina/") ||
+        spec.startsWith("/") ||
+        spec.startsWith(".")
+      ),
+  )
+  expect(external).toEqual([])
+  expect(readFileSync(mainEntry, "utf8")).toContain("get paths()")
 })

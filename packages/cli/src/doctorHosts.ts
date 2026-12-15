@@ -10,7 +10,12 @@ import type { HostPlatform } from "@makina/core/hostPlatform.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
 import type { ProgramFinder } from "./hosts.ts"
 import { type OwnPluginDir, ownPluginDirs } from "./installedHosts.ts"
-import { installedEntryKind, pointedSnapshots } from "./pluginEntries.ts"
+import {
+  ENTRY_MODULES,
+  entryKindDetails,
+  installedEntryKind,
+  pointedSnapshots,
+} from "./pluginEntries.ts"
 import { COMPLETE_MARKER, type SnapshotPaths } from "./snapshotStore.ts"
 
 /** One finding: `ok`, `note` (worth knowing, blocks nothing) or `fix` (blocks a run), and what it says. */
@@ -35,6 +40,12 @@ interface HostFinding {
 function sandboxAdvice(platform: HostPlatform): string {
   if (platform === "macos") {
     return "On macOS a sandbox cannot be created inside another one: run makina outside any sandbox, and check that /usr/bin/sandbox-exec runs."
+  }
+  if (platform === "windows") {
+    return "On Windows, install WSL 2 and run makina inside its Linux where bubblewrap is available."
+  }
+  if (platform === "other") {
+    return "Role sandboxes require Linux (with bubblewrap) or macOS (with Seatbelt)."
   }
   return "On Linux, install bubblewrap and allow unprivileged user namespaces."
 }
@@ -163,6 +174,20 @@ async function openCodeFinding(paths: SnapshotPaths, find: ProgramFinder): Promi
       line: {
         mark: "note",
         text: `OpenCode (${where}): makina is not installed; run makina install opencode.`,
+      },
+    }
+  }
+  if (kind === "partial") {
+    const { broken } = await entryKindDetails(paths)
+    let detail = ENTRY_MODULES.join(", ")
+    if (broken.length > 0) {
+      detail = broken.join(", ")
+    }
+    return {
+      runs: false,
+      line: {
+        mark: "fix",
+        text: `OpenCode (${where}): the entries in ${paths.entryDir} are incomplete or mixed (${detail}); run makina install opencode.`,
       },
     }
   }

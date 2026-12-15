@@ -58,15 +58,36 @@ function typedSoFar(
 function typedSecret(input: SecretInput): Promise<string> {
   return new Promise((resolve, reject) => {
     let typed = ""
+    let settled = false
+    const cleanup = (): void => {
+      input.off("data", onData)
+      input.off("end", onEnd)
+      input.off("close", onEnd)
+      input.off("error", onError)
+      input.setRawMode?.(false)
+      input.pause()
+    }
+    const fail = (error: unknown): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      cleanup()
+      reject(error)
+    }
+    const onEnd = (): void => fail(new Error(refusalOf("cancelled; nothing was stored")))
+    const onError = (error: unknown): void => fail(error)
     const onData = (chunk: string | Buffer): void => {
+      if (settled) {
+        return
+      }
       const { state, typed: next } = typedSoFar(typed, String(chunk))
       typed = next
       if (state === "typing") {
         return
       }
-      input.off("data", onData)
-      input.setRawMode?.(false)
-      input.pause()
+      settled = true
+      cleanup()
       if (state === "cancelled") {
         reject(new Error(refusalOf("cancelled; nothing was stored")))
         return
@@ -80,6 +101,9 @@ function typedSecret(input: SecretInput): Promise<string> {
     input.setEncoding("utf8")
     input.setRawMode?.(true)
     input.on("data", onData)
+    input.on("end", onEnd)
+    input.on("close", onEnd)
+    input.on("error", onError)
     input.resume()
   })
 }

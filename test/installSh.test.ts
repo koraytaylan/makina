@@ -6,7 +6,7 @@
  */
 import { expect, test } from "bun:test"
 import { chmod, readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { PATH_KEY } from "@makina/core/externalKeys.ts"
 import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -228,7 +228,8 @@ test(
       },
     })
     const { env, temporary } = await machine(stdinMirror)
-    const child = Bun.spawn(["/bin/sh", SCRIPT, "read-stdin"], {
+    const child = Bun.spawn(["/bin/sh", `./${SCRIPT.split("/").at(-1)}`, "read-stdin"], {
+      cwd: dirname(SCRIPT),
       env,
       stdin: new TextEncoder().encode("piped-secret\n"),
       stdout: "pipe",
@@ -238,6 +239,23 @@ test(
     expect(code).toBe(0)
     expect(stdout).toContain("stub:read-stdin:piped-secret")
     expect(await leftIn(temporary)).toEqual([])
+  },
+  SCRIPT_TEST_MS,
+)
+
+test(
+  "install.sh skips dependency installation for non-install subcommands such as doctor and version",
+  async () => {
+    const mirror = await fixture()
+    await publish(mirror, join("latest", "download"), "latest", {
+      files: { "bun.lock": "{}\n" },
+    })
+    await forEachSequentially(["doctor", "version", "help", "uninstall"], async (command) => {
+      const run = await install(mirror, { words: [command] })
+      expect(run.code).toBe(0)
+      expect(run.stdout).toContain(`stub latest: ${command}`)
+      expect(run.left).toEqual([])
+    })
   },
   SCRIPT_TEST_MS,
 )

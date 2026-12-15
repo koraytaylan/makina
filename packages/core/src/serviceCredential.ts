@@ -4,7 +4,6 @@
  * The one place a token is looked up for a request; a token is read each time a service is built.
  */
 
-import { PUBLIC_HOST } from "./githubApi.ts"
 import { githubCliToken, githubHost } from "./githubCliToken.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import {
@@ -15,13 +14,6 @@ import {
 } from "./keychainToken.ts"
 import { serviceToken } from "./serviceToken.ts"
 import type { ServiceToken } from "./types.ts"
-
-/** The host a service is served from when no address says otherwise, which `makina auth login` stores for. */
-const DEFAULT_KEYCHAIN_HOSTS: Readonly<Partial<Record<KeychainService, string>>> = {
-  github: PUBLIC_HOST,
-  gitlab: "gitlab.com",
-  azure: "dev.azure.com",
-}
 
 /**
  * The host the keychain item of a service table is filed under: the host of its address, and for
@@ -80,4 +72,4 @@ async function configuredToken(
 }
 
 export type { TokenAccess }
-export { configuredToken, DEFAULT_KEYCHAIN_HOSTS, keychainHost, tokenAccess }
+export { configuredToken, keychainHost, tokenAccess }

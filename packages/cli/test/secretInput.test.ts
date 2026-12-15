@@ -78,3 +78,19 @@ test("a terminal given more than a token can is refused, never cut short, and le
   expect(message).toBe("refused: what was typed is too long to be a token")
   expect(modes).toEqual([true, false])
 })
+
+test("a terminal stream ending or erroring before Enter settles cleanly and restores raw mode", async () => {
+  const ended = terminal()
+  const readingEnd = readSecret("token: ", ended.input, recordingOutput())
+  ended.keys.end()
+  const { message } = (await rejectionOf(readingEnd, "ended terminal")) as Error
+  expect(message).toBe("refused: cancelled; nothing was stored")
+  expect(ended.modes).toEqual([true, false])
+
+  const errored = terminal()
+  const readingErr = readSecret("token: ", errored.input, recordingOutput())
+  errored.keys.destroy(new Error("EIO"))
+  const err = (await rejectionOf(readingErr, "errored terminal")) as Error
+  expect(err.message).toBe("EIO")
+  expect(errored.modes).toEqual([true, false])
+})

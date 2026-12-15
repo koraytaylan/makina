@@ -88,7 +88,7 @@ test("a release that lacks a served file or declares no version is refused befor
 test("Bun's install that fails is a refusal quoting Bun, and the snapshot it was for is never marked complete", async () => {
   const scratch = await fixture()
   await expect(bunInstall(scratch)).rejects.toThrow(
-    "refused: Bun could not install makina's dependencies, so nothing was installed (bun install --frozen-lockfile --production --ignore-scripts exited",
+    "refused: Bun could not install makina's dependencies, so nothing was installed (bun install --frozen-lockfile --production --ignore-scripts --backend copyfile exited",
   )
   expect(await readdir(scratch)).not.toContain(COMPLETE_MARKER)
 })
