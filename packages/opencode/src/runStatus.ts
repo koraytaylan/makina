@@ -61,6 +61,9 @@ class RunStatus {
 
   /** The anchor now holding the run's location; titles follow it. */
   anchored(sessionId: string): void {
+    if (this.closing.signal.aborted) {
+      return
+    }
     this.anchorId = sessionId
     this.anchorReady.resolve(sessionId)
     this.scheduleTitles()
@@ -73,6 +76,9 @@ class RunStatus {
 
   /** Follow one activity snapshot, or its clearing, opening and closing sweeps as needed. */
   observe(next: FactoryActivity | undefined): void {
+    if (this.closing.signal.aborted) {
+      return
+    }
     const previous = this.sweep
     if (next === undefined) {
       this.sweep = undefined
@@ -97,15 +103,16 @@ class RunStatus {
     this.lastTitled = Date.now()
     const now = this.lastTitled
     const { slug } = this.options
+    const { sweep, activity } = this
     if (this.anchorId) {
-      await this.retitle(this.anchorId, runStatusTitle(slug, this.activity, now))
+      await this.retitle(this.anchorId, runStatusTitle(slug, activity, now))
     }
-    const session = await this.sweep?.session
-    if (this.closing.signal.aborted) {
+    const session = await sweep?.session
+    if (this.closing.signal.aborted || this.sweep !== sweep || !activity) {
       return
     }
-    if (session && this.activity) {
-      await this.retitle(session.id, sweepTitle(slug, this.activity, now))
+    if (session) {
+      await this.retitle(session.id, sweepTitle(slug, activity, now))
     }
   }
 

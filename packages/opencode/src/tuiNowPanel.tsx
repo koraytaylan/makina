@@ -15,6 +15,7 @@ import {
   idleLines,
   LOADING_MESSAGE,
   moreBlocksLine,
+  watchLines,
 } from "./nowDrawView.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
 import { LineView } from "./tuiNowLine.tsx"
@@ -123,6 +124,9 @@ function NowPanel(props: {
         <box flexDirection="column">
           <NowHeader view={view()} drawing={props.drawing} palette={props.palette} />
           <For each={autoLines(view(), props.drawing)}>
+            {(line) => <LineView line={line} palette={props.palette} />}
+          </For>
+          <For each={watchLines(view(), props.drawing)}>
             {(line) => <LineView line={line} palette={props.palette} />}
           </For>
           <For each={failureLines(view(), props.error, props.drawing.width)}>

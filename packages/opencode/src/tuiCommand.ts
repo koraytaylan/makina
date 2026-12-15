@@ -64,14 +64,24 @@ export function registerMakinaCommands(
   }))
 }
 
+function activeSessionLocation(
+  context: Partial<Pick<TuiContext, "ui" | "data">>,
+): TuiLocation | undefined {
+  const route = context.ui?.router?.current?.()
+  if (route?.type !== "session") {
+    return undefined
+  }
+  return context.data?.session?.get?.(route.sessionID)?.location
+}
+
 /** Tell the user a settings dialog was cancelled before anything was written. */
 export function showCancelledToast(context: TuiContext): void {
   context.ui.toast.show({ message: "Cancelled — nothing written", variant: "info" })
 }
 
-/** The location a TUI command was invoked from, or the host default when none is attached. */
+/** The active session's location in multi-repo workspaces, else the host default or attached location. */
 export function invokingLocation(context: TuiContext): TuiLocation {
-  return context.location ?? context.data.location.default()
+  return activeSessionLocation(context) ?? context.location ?? context.data.location.default()
 }
 
 /**

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { required } from "@makina/core/test/required.ts"
@@ -131,4 +132,34 @@ test("the repository requirement resolves a checkout root and refuses anything e
   const root = await requireRepositoryRoot(context, "Example refused")
   expect(root).toBe((await gitOk(directory, ["rev-parse", "--show-toplevel"])).trim())
   expect(shown).toHaveLength(1)
+})
+
+test("invokingLocation targets the active session directory in multi-repo workspaces", () => {
+  const startup = { directory: "/startup-repo" }
+  const active = { directory: "/second-repo" }
+  const fallback = { directory: "/default-repo" }
+  const getSession = (id: string) => {
+    if (id === "s-other") {
+      return { location: active }
+    }
+  }
+  const context = {
+    location: startup,
+    ui: { router: { current: () => ({ type: "session", [SESSION_ID_FIELD]: "s-other" }) } },
+    data: {
+      session: { get: getSession },
+      location: { default: () => fallback },
+    },
+  } as unknown as TuiContext
+  expect(invokingLocation(context)).toBe(active)
+
+  const homeContext = {
+    location: startup,
+    ui: { router: { current: () => ({ type: "home" }) } },
+    data: {
+      session: { get: () => ({ location: active }) },
+      location: { default: () => fallback },
+    },
+  } as unknown as TuiContext
+  expect(invokingLocation(homeContext)).toBe(startup)
 })

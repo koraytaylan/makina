@@ -1,4 +1,4 @@
-import { spyOn } from "bun:test"
+import { mock, spyOn } from "bun:test"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { FactoryProgressSnapshot } from "@makina/core/factoryProgress.ts"
 import { nowView } from "@makina/core/nowView.ts"
@@ -6,6 +6,7 @@ import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { inputs, NOW } from "@makina/core/test/nowViewFixture.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
+import { IDLE_REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS } from "../src/footerPoll.ts"
 import { SCENARIOS } from "./nowPanelScenarios.ts"
 import { memoryStorage } from "./tuiMemory.ts"
 
@@ -120,20 +121,44 @@ export const FAILED_VIEW: NowView = scenarioView("a failed run")
 
 export function footerHarness(sessionRoot = () => "session-root") {
   let tick: () => void = () => undefined
-  const originalSetInterval = globalThis.setInterval
-  const capturedSetInterval = new Proxy(originalSetInterval, {
-    apply(target, receiver: unknown, args: unknown[]) {
-      const [handler, interval, ...parameters] = args
-      tick = () => {
-        if (typeof handler === "function") {
-          Reflect.apply(handler, receiver, parameters)
-        }
-      }
-      return Reflect.apply(target, receiver, [() => undefined, interval])
-    },
-  })
-  spyOn(globalThis, "setInterval").mockImplementation(capturedSetInterval)
-  const cleared = spyOn(globalThis, "clearInterval")
+  const footerTimers = new Set<unknown>()
+  const cleared = mock(() => undefined)
+  const isFooterInterval = (interval: unknown): boolean =>
+    interval === REFRESH_INTERVAL_MS || interval === IDLE_REFRESH_INTERVAL_MS
+  for (const timerMethod of ["setInterval", "setTimeout"] as const) {
+    const original = globalThis[timerMethod]
+    spyOn(globalThis, timerMethod).mockImplementation(
+      new Proxy(original, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          const [handler, interval, ...parameters] = args
+          if (timerMethod === "setTimeout" && !isFooterInterval(interval)) {
+            return Reflect.apply(target, receiver, args)
+          }
+          tick = () => {
+            if (typeof handler === "function") {
+              Reflect.apply(handler, receiver, parameters)
+            }
+          }
+          const handle = Reflect.apply(target, receiver, [() => undefined, interval])
+          footerTimers.add(handle)
+          return handle
+        },
+      }),
+    )
+  }
+  for (const clearMethod of ["clearTimeout", "clearInterval"] as const) {
+    const originalClear = globalThis[clearMethod]
+    spyOn(globalThis, clearMethod).mockImplementation(
+      new Proxy(originalClear, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          if (footerTimers.delete(args[0])) {
+            cleared()
+          }
+          return Reflect.apply(target, receiver, args)
+        },
+      }),
+    )
+  }
   const load = spyOn(progressModule, "loadFactoryProgress").mockResolvedValue(INITIAL_PROGRESS)
   const work = spyOn(nowLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW)
   const resolveRoot = spyOn(dashboardModule, "checkoutRoot").mockImplementation((directory) =>

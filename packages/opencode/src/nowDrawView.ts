@@ -64,6 +64,25 @@ function autoLines(view: NowView, drawing: Drawing): DrawLine[] {
   return wrapped(view.auto, "muted", false, drawing)
 }
 
+/**
+ * The watch banner when watch is active or unverified and blocks hold the view; with no blocks, the
+ * idle view already draws `watch.text` and `watch.last`.
+ */
+function watchLines(view: NowView, drawing: Drawing): DrawLine[] {
+  if (view.idle !== undefined || view.watch.kind === "off" || view.watch.text === "") {
+    return []
+  }
+  let hue: Hue = "muted"
+  if (view.watch.kind === "unverified" || view.watch.kind === "unreadable") {
+    hue = "warning"
+  }
+  const lines = wrapped(view.watch.text, hue, hue === "muted", drawing)
+  if (view.watch.last !== undefined) {
+    lines.push(...wrapped(view.watch.last, "muted", true, drawing))
+  }
+  return lines
+}
+
 /** How many blocks the view holds and does not list, or none. */
 function moreBlocksLine(view: NowView, drawing: Drawing): DrawLine[] {
   if (view.moreBlocks === 0) {
@@ -80,4 +99,12 @@ function hintLines(view: NowView, drawing: Drawing): DrawLine[] {
   return wrapped(view.hint, "muted", true, drawing)
 }
 
-export { autoLines, failureLines, hintLines, idleLines, LOADING_MESSAGE, moreBlocksLine }
+export {
+  autoLines,
+  failureLines,
+  hintLines,
+  idleLines,
+  LOADING_MESSAGE,
+  moreBlocksLine,
+  watchLines,
+}

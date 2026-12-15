@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
@@ -210,4 +211,89 @@ test("footer poll still publishes Now view when loadFactoryProgress rejects", as
   } finally {
     stop()
   }
+})
+
+test("footer poll backs off from active to idle cadence when no run or active work is present", async () => {
+  const { IDLE_REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, startFooterPoll } = await import(
+    "../src/footerPoll.ts"
+  )
+  const dashboardModule = await import("@makina/core/dashboard.ts")
+  const factoryProgressModule = await import("@makina/core/factoryProgress.ts")
+  const nowViewLoadModule = await import("@makina/core/nowViewLoad.ts")
+  const { NOTHING_RUNNING, WORKING_VIEW } = await import("./tuiProgressFixture.ts")
+
+  const delays: number[] = []
+  let nextHandler: (() => void) | undefined
+  spyOn(globalThis, "setTimeout").mockImplementation(
+    new Proxy(globalThis.setTimeout, {
+      apply(_target, _receiver, args: unknown[]) {
+        const [handler, delay] = args
+        if (delay === REFRESH_INTERVAL_MS || delay === IDLE_REFRESH_INTERVAL_MS) {
+          delays.push(delay)
+          nextHandler = handler as () => void
+          return { ref: () => undefined, unref: () => undefined }
+        }
+        return Reflect.apply(globalThis.setTimeout, globalThis, args)
+      },
+    }),
+  )
+  spyOn(dashboardModule, "checkoutRoot").mockResolvedValue("repo")
+  const progressSpy = spyOn(factoryProgressModule, "loadFactoryProgress").mockResolvedValue({
+    slug: "0001-p",
+    phase: "running",
+    completed: 1,
+    total: 2,
+  })
+  const viewSpy = spyOn(nowViewLoadModule, "loadNowView").mockResolvedValue(WORKING_VIEW as never)
+
+  const settledCount = { value: 0 }
+  const stop = startFooterPoll("repo", "session-1", {
+    progress: () => {
+      settledCount.value += 1
+    },
+    work: () => undefined,
+  })
+  try {
+    const attemptCap = 200
+    const pollGapMs = 5
+    await pollUntil(() => settledCount.value >= 1 && delays.length > 0, {
+      attempts: attemptCap,
+      intervalMs: pollGapMs,
+    })
+    expect(delays[0]).toBe(REFRESH_INTERVAL_MS)
+
+    progressSpy.mockResolvedValueOnce(undefined)
+    viewSpy.mockResolvedValueOnce(NOTHING_RUNNING as never)
+    nextHandler?.()
+    await pollUntil(() => delays.length >= 2, { attempts: attemptCap, intervalMs: pollGapMs })
+    expect(delays[1]).toBe(IDLE_REFRESH_INTERVAL_MS)
+  } finally {
+    stop()
+  }
+})
+
+test("registerFactoryProgress exposes a reactive sessionId getter across session switches", async () => {
+  const { registerFactoryProgress } = await import("../src/tuiProgress.ts")
+  const harness = footerHarness()
+  const [currentSession, setCurrentSession] = createSignal("session-one")
+  let rendered: (() => unknown) | undefined
+  ;(harness.context.ui as { slot?: (spec: unknown) => () => void }).slot = (spec: unknown) => {
+    const entry = spec as { render: (input: { [SESSION_ID_FIELD]: string }) => unknown }
+    rendered = () =>
+      entry.render({
+        get [SESSION_ID_FIELD]() {
+          return currentSession()
+        },
+      })
+    return () => undefined
+  }
+  registerFactoryProgress(harness.context)
+  setup = await testRender(() => (rendered?.() ?? null) as never, { width: 80, height: 3 })
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenCalledWith("session-root", "session-one")
+
+  setCurrentSession("session-two")
+  await setup.renderOnce()
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenCalledWith("session-root", "session-two")
 })

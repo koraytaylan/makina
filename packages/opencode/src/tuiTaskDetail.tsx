@@ -5,6 +5,7 @@
  */
 
 import { truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
+import { IN_PROGRESS_KEY } from "@makina/core/externalKeys.ts"
 import { formatDuration } from "@makina/core/progress.ts"
 import { TASK_LOG_GLYPHS, type TaskLogLine } from "@makina/core/taskLog.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
@@ -76,6 +77,12 @@ function DetailHeader(props: DetailDrawing & { entry: TaskDetailEntry }) {
   const status = () => taskStyles(props.palette)[props.entry.status]
   const stage = () => props.entry.task.stage ?? ""
   const totals = () => totalsOf(props.entry)
+  const mark = () => {
+    if (props.entry.status === IN_PROGRESS_KEY) {
+      return props.spinner
+    }
+    return status().icon
+  }
   const title = () =>
     truncateLabel(
       props.entry.task.title,
@@ -84,7 +91,7 @@ function DetailHeader(props: DetailDrawing & { entry: TaskDetailEntry }) {
   return (
     <box flexDirection="column">
       <text wrapMode="none" truncate={true}>
-        <span {...spanProps(status().color)}>{`${props.spinner} `}</span>
+        <span {...spanProps(status().color)}>{`${mark()} `}</span>
         <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{props.entry.task.id}</span>
         <span {...spanProps(theme.text.base)}>{` ${title()}`}</span>
       </text>

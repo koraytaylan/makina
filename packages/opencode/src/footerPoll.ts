@@ -12,8 +12,43 @@ import { ignoreRejection } from "@makina/core/noop.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 import { workLook } from "./footerWork.ts"
 
-/** How often the footer polls. */
+/** How often the footer polls while a run or active work block is live. */
 const REFRESH_INTERVAL_MS = 1000
+
+/** How often the footer polls while no run or active work block is present. */
+const IDLE_REFRESH_INTERVAL_MS = 5000
+
+function isActiveNowView(view: NowView | undefined): boolean {
+  if (view === undefined || !Array.isArray(view.blocks)) {
+    return false
+  }
+  return view.blocks.some((block) => block.state === "working" || block.state === "repairing")
+}
+
+function createAdaptiveSchedule(onFire: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let scheduledDelay: number | undefined
+  const schedule = (delay: number): void => {
+    if (timer !== undefined) {
+      if (delay === scheduledDelay) {
+        return
+      }
+      clearTimeout(timer)
+    }
+    scheduledDelay = delay
+    timer = setTimeout(() => {
+      timer = undefined
+      scheduledDelay = undefined
+      onFire()
+    }, delay)
+  }
+  const stop = (): void => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+  }
+  return { schedule, stop }
+}
 
 /** Where the poll publishes what it read. */
 interface FooterPublish {
@@ -31,11 +66,16 @@ interface FooterPublish {
 function startFooterPoll(directory: string, sessionId: string, publish: FooterPublish): () => void {
   let disposed = false
   let loading = false
+  let active = true
   let root: Promise<string> | undefined
   const looking = workLook()
+  const scheduler = createAdaptiveSchedule(() => ignoreRejection(refresh()))
   const lookAtWork = async (rootPath: string) => {
     const seen = await looking.look(rootPath)
     if (seen !== "kept" && !disposed) {
+      if (isActiveNowView(seen)) {
+        active = true
+      }
       publish.work(seen, rootPath)
     }
   }
@@ -43,12 +83,23 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     try {
       const run = await loadFactoryProgress(rootPath, sessionId)
       if (!disposed) {
+        active = run !== undefined
         publish.progress(run)
       }
     } catch (error) {
+      active = true
       if (!disposed) {
         publish.progress(undefined, plainFailureCause(error))
       }
+    }
+  }
+  const scheduleNext = (): void => {
+    if (!disposed) {
+      let delay = IDLE_REFRESH_INTERVAL_MS
+      if (active) {
+        delay = REFRESH_INTERVAL_MS
+      }
+      scheduler.schedule(delay)
     }
   }
   const refresh = async (): Promise<void> => {
@@ -62,20 +113,22 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
       await publishProgress(rootPath)
       await lookAtWork(rootPath)
     } catch (error) {
+      active = true
       if (!disposed) {
         publish.progress(undefined, plainFailureCause(error))
       }
     } finally {
       loading = false
+      scheduleNext()
     }
   }
+  scheduleNext()
   ignoreRejection(refresh())
-  const timer = setInterval(() => ignoreRejection(refresh()), REFRESH_INTERVAL_MS)
   return () => {
     disposed = true
-    clearInterval(timer)
+    scheduler.stop()
   }
 }
 
 export type { FooterPublish }
-export { startFooterPoll }
+export { IDLE_REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, startFooterPoll }

@@ -10,7 +10,10 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { RUN_PANEL_NAME } from "../src/runPanel.ts"
-import { SIDEBAR_REFRESH_INTERVAL_MS } from "../src/tuiSidebarLive.ts"
+import {
+  SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
+  SIDEBAR_REFRESH_INTERVAL_MS,
+} from "../src/tuiSidebarPoll.ts"
 import { registerRunSidebar } from "../src/tuiSidebarRun.tsx"
 import { memoryStorage } from "./tuiMemory.ts"
 
@@ -98,23 +101,27 @@ function sidebarClaim(context: TuiContext, path = "session.panel") {
  */
 function captureSidebarPoll(): { run: () => void } {
   const poll = { run: noop }
-  const originalSetInterval = globalThis.setInterval
-  spyOn(globalThis, "setInterval").mockImplementation(
-    new Proxy(originalSetInterval, {
-      apply(target, receiver: unknown, args: unknown[]) {
-        const [handler, interval, ...parameters] = args
-        if (interval !== SIDEBAR_REFRESH_INTERVAL_MS) {
-          return Reflect.apply(target, receiver, args)
-        }
-        poll.run = () => {
-          if (typeof handler === "function") {
-            Reflect.apply(handler, receiver, parameters)
+  const isSidebarInterval = (interval: unknown): boolean =>
+    interval === SIDEBAR_REFRESH_INTERVAL_MS || interval === SIDEBAR_IDLE_REFRESH_INTERVAL_MS
+  for (const timerMethod of ["setInterval", "setTimeout"] as const) {
+    const original = globalThis[timerMethod]
+    spyOn(globalThis, timerMethod).mockImplementation(
+      new Proxy(original, {
+        apply(target, receiver: unknown, args: unknown[]) {
+          const [handler, interval, ...parameters] = args
+          if (!isSidebarInterval(interval)) {
+            return Reflect.apply(target, receiver, args)
           }
-        }
-        return Reflect.apply(target, receiver, [noop, interval])
-      },
-    }),
-  )
+          poll.run = () => {
+            if (typeof handler === "function") {
+              Reflect.apply(handler, receiver, parameters)
+            }
+          }
+          return Reflect.apply(target, receiver, [noop, interval])
+        },
+      }),
+    )
+  }
   return poll
 }
 

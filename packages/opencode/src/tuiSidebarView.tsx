@@ -37,7 +37,11 @@ import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
   const { context } = props
   const detail = useDetailTabs()
-  const { snapshot, frame, error, reload } = useLiveView(context, props.sessionID, detail.refs)
+  const { snapshot, frame, error, reload } = useLiveView(
+    context,
+    () => props.sessionID,
+    detail.refs,
+  )
   const [measured, setMeasured] = createSignal(0)
   const drawing = createMemo<Drawing>(() => {
     const width = runViewContentWidth(measured())

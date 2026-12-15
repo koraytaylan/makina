@@ -6,6 +6,12 @@ import { FactoryProgress } from "./factoryProgressView.tsx"
 export function registerFactoryProgress(context: TuiContext): () => void {
   return context.ui.slot({
     append: "prompt.footer.status",
-    render: (input) => createComponent(FactoryProgress, { context, sessionId: input.sessionID }),
+    render: (input) =>
+      createComponent(FactoryProgress, {
+        context,
+        get sessionId() {
+          return input.sessionID
+        },
+      }),
   })
 }

@@ -7,7 +7,6 @@
 
 import { stat } from "node:fs/promises"
 import { isDeepStrictEqual } from "node:util"
-import { checkoutRoot } from "@makina/core/dashboard.ts"
 import type { DashboardPlan, DashboardTask, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
@@ -19,14 +18,17 @@ import type { TaskLogLine } from "@makina/core/taskLog.ts"
 import { readTaskLog, taskLogPath } from "@makina/core/taskLogFile.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createSignal } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { stageDetail } from "./runStageNotes.ts"
 import { sidebarTaskStatus } from "./taskStageDraw.ts"
-import { invokingLocation } from "./tuiCommand.ts"
-
-/** How often the sidebar polls the checkout's plans while it is open. */
-const SIDEBAR_REFRESH_INTERVAL_MS = 2000
+import {
+  createCachedRootResolver,
+  SIDEBAR_IDLE_REFRESH_INTERVAL_MS,
+  SIDEBAR_REFRESH_INTERVAL_MS,
+  scheduleAdaptiveSidebarPoll,
+  watchSessionSwitch,
+} from "./tuiSidebarPoll.ts"
 
 /**
  * How old a look at the tracker the panel still takes. The panel opens by itself and stays open for as
@@ -282,14 +284,9 @@ async function liveSnapshot(
   }
 }
 
-/**
- * The Now view of the session's checkout and what it was built from, the refresh count, whether a
- * poll has settled yet and the last load error, polled while mounted. Loads publish in call order and
- * a timer poll waits for the load in flight (`./orderedReload.ts`).
- */
 function useLiveView(
   context: TuiContext,
-  sessionId: string,
+  sessionId: string | (() => string),
   detailTabs: () => readonly TaskDetailRef[] = () => [],
 ) {
   const [snapshot, setSnapshot] = createSignal<LiveSnapshot>()
@@ -297,25 +294,9 @@ function useLiveView(
   const [error, setError] = createSignal("")
   const [loaded, setLoaded] = createSignal(false)
   const logCache = new Map<string, CachedTaskLog>()
-  const location = () =>
-    context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
-  let cachedDir: string | undefined
-  let cachedRoot: Promise<string> | undefined
-  const resolvedRoot = (): Promise<string> => {
-    const dir = location()
-    if (cachedRoot === undefined || dir !== cachedDir) {
-      cachedDir = dir
-      cachedRoot = checkoutRoot(dir).catch((cause: unknown) => {
-        if (cachedDir === dir) {
-          cachedRoot = undefined
-        }
-        throw cause
-      })
-    }
-    return cachedRoot
-  }
+  const roots = createCachedRootResolver(context, sessionId)
   const reload = orderedReload({
-    load: async () => liveSnapshot(await resolvedRoot(), detailTabs(), logCache),
+    load: async () => liveSnapshot(await roots.resolve(), detailTabs(), logCache),
     publish: (next) => {
       const prev = snapshot()
       if (prev === undefined || !sameIdleSnapshot(prev, next)) {
@@ -335,23 +316,28 @@ function useLiveView(
       }
     },
   })
-  onMount(() => {
-    const timer = setInterval(
-      () => ignoreRejection(reload({ poll: true })),
-      SIDEBAR_REFRESH_INTERVAL_MS,
-    )
-    onCleanup(() => clearInterval(timer))
+  watchSessionSwitch(sessionId, () => {
+    roots.reset()
+    logCache.clear()
+    setSnapshot(undefined)
+    setError("")
+    setLoaded(false)
     ignoreRejection(reload())
   })
+  const pollDelay = (): number => {
+    const current = snapshot()
+    if (!loaded() || error() !== "" || (current !== undefined && hasLiveClockBlock(current.view))) {
+      return SIDEBAR_REFRESH_INTERVAL_MS
+    }
+    return SIDEBAR_IDLE_REFRESH_INTERVAL_MS
+  }
+  scheduleAdaptiveSidebarPoll(
+    pollDelay,
+    () => reload({ poll: true }),
+    () => reload(),
+  )
   return { snapshot, frame, error, loaded, reload: () => reload() }
 }
 
 export type { LiveSnapshot, TaskDetailEntry, TaskDetailRef, TaskLogRead }
-export {
-  detailEntry,
-  OVERVIEW_TAB,
-  SIDEBAR_REFRESH_INTERVAL_MS,
-  TRACKER_LOOK_FRESH_MS,
-  taskDetailKey,
-  useLiveView,
-}
+export { detailEntry, OVERVIEW_TAB, TRACKER_LOOK_FRESH_MS, taskDetailKey, useLiveView }
