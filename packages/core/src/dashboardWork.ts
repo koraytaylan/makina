@@ -11,7 +11,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { type TrackerLook, type TrackerOptions, trackerLook } from "./dashboardTracker.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
-import { listIntakeRecords } from "./intakeRecord.ts"
+import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -82,7 +82,7 @@ async function takenItems(
     return { records: [] }
   }
   try {
-    return { records: await listIntakeRecords(root, kind, repository) }
+    return { records: await listDashboardIntake(root, kind, repository) }
   } catch (error) {
     return { records: [], error: refusalReason(errorMessage(error)) }
   }

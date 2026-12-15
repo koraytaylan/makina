@@ -260,7 +260,7 @@ test("preloaded config and intakeRecords skip duplicate reads", async () => {
     const preloadedConfig = await loadFactoryConfig(root, { apply: false })
     const preloadedIntake = [record("ABC-1", "planning")]
     const loadConfigSpy = spyOn(configModule, "loadFactoryConfig")
-    const listIntakeSpy = spyOn(intakeModule, "listIntakeRecords")
+    const listIntakeSpy = spyOn(intakeModule, "listDashboardIntake")
     try {
       const work = await withEnv(VARIABLES, () =>
         loadDashboardWork(root, {

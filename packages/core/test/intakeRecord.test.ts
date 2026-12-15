@@ -1,6 +1,6 @@
 /** The intake record: its round trip, its private file, its safe file names and its fail-closed reading. */
 import { expect, test } from "bun:test"
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -8,6 +8,7 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
   intakeDirectory,
   intakeFileName,
+  listDashboardIntake,
   listIntakeRecords,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,
@@ -255,3 +256,24 @@ test.each([
     expect(await readdir(dirname(path))).toEqual([intakeFileName("ABC-12")])
   },
 )
+
+test("dashboard intake reuses unchanged records, detects same-size edits and refuses links", async () => {
+  const root = await fixture()
+  await saveIntakeRecord(root, RECORD)
+  const path = join(await intakeDirectory(root, RECORD.source), intakeFileName(RECORD.key))
+  const earlier = new Date("2024-01-01T00:00:00Z")
+  await utimes(path, earlier, earlier)
+  const list = () => listDashboardIntake(root, RECORD.source)
+  const [first] = await list()
+  expect(first).toEqual({ ...RECORD, savedAt: earlier.getTime() })
+  expect((await list())[0]).toBe(first)
+  expect(await listIntakeRecords(root, RECORD.source)).toEqual([RECORD])
+  await writeFile(path, JSON.stringify({ ...RECORD, title: "New math" }))
+  expect((await list())[0]?.title).toBe("New math")
+  await unlink(path)
+  expect(await list()).toEqual([])
+  const target = join(dirname(path), "target")
+  await writeFile(target, JSON.stringify(RECORD))
+  await symlink(target, path)
+  await expect(list()).rejects.toThrow("invalid intake record")
+})

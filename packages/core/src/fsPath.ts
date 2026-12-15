@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { lstatSync, type Stats } from "node:fs"
+import { type BigIntStats, lstatSync, type Stats } from "node:fs"
 import { chmod, type FileHandle, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 
@@ -200,6 +200,11 @@ async function syncDirectory(dir: string): Promise<void> {
   }
 }
 
+/** Device and file identity plus size and both change timestamps for display and identity caches. */
+function statSignature(st: BigIntStats): string {
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+}
+
 export {
   isAbsentPathError,
   isMissingFileError,
@@ -209,6 +214,7 @@ export {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   pathPresent,
+  statSignature,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,

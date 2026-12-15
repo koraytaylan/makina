@@ -3,7 +3,7 @@
  * the authority on what was taken, so an unreadable or invalid record is a failure naming its file,
  * never an empty state, and an item is never taken twice because its record was damaged.
  */
-import { mkdir, readdir } from "node:fs/promises"
+import { lstat, mkdir, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
@@ -11,10 +11,11 @@ import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
+  statSignature,
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import {
   type IntakeRecord,
   type IntakeSourceKind,
@@ -22,7 +23,7 @@ import {
   withPostedId,
 } from "./intakeRecordShape.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
-import { createKeyedSerializer, type KeyedSerializer } from "./sequential.ts"
+import { createKeyedSerializer, type KeyedSerializer, mapBounded } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 /** The state directory under the state home that holds every repository's intake records. */
@@ -138,22 +139,74 @@ async function readIntakeRecord(
   return await readRecordFile(await intakeDirectory(root, source), intakeFileName(key), source)
 }
 
-/**
- * Every record of the source, in file-name order; a directory that does not exist holds none.
- * @throws {Error} Naming the first record that cannot be read or is invalid.
- */
-async function listIntakeRecords(
+const INTAKE_READ_WIDTH = 32
+const MAX_DASHBOARD_RECORDS = 2048
+const MAX_CACHED_RECORD_BYTES = 4096
+const NS_PER_MS = 1_000_000
+
+type DashboardRecord = IntakeRecord & { readonly savedAt: number }
+
+async function listRecords<T>(
   root: string,
   source: IntakeSourceKind,
-  repository?: string,
-): Promise<IntakeRecord[]> {
+  repository: string | undefined,
+  read: (directory: string, file: string, source: IntakeSourceKind) => Promise<T | undefined>,
+): Promise<T[]> {
   const directory = await intakeDirectory(root, source, repository)
   const entries = await unlessMissing(readdir(directory), [])
   const files = entries
     .filter((entry) => entry.endsWith(INTAKE_RECORD_EXTENSION))
     .toSorted(compareCodeUnits)
-  const records = await Promise.all(files.map((file) => readRecordFile(directory, file, source)))
-  return records.filter((record) => record !== undefined)
+  const records = await mapBounded(files, INTAKE_READ_WIDTH, (file) =>
+    read(directory, file, source),
+  )
+  return records.filter((record): record is T => record !== undefined)
+}
+
+/**
+ * Every record of the source, in file-name order; a directory that does not exist holds none.
+ * @throws {Error} Naming the first record that cannot be read or is invalid.
+ */
+function listIntakeRecords(
+  root: string,
+  source: IntakeSourceKind,
+  repository?: string,
+): Promise<IntakeRecord[]> {
+  return listRecords(root, source, repository, readRecordFile)
+}
+
+/** Only the display path may reuse validated records. Keep large histories of comments out of the cache. */
+function listDashboardIntake(
+  root: string,
+  source: IntakeSourceKind,
+  repository?: string,
+): Promise<DashboardRecord[]> {
+  const cache = boundedTtlCache<{ signature: string; record: DashboardRecord }>(
+    "dashboard.intake",
+    MAX_DASHBOARD_RECORDS,
+    0,
+  )
+  return listRecords(root, source, repository, async (directory, file) => {
+    const path = join(directory, file)
+    const info = await unlessMissing(lstat(path, { bigint: true }))
+    if (info === undefined) {
+      return
+    }
+    const signature = statSignature(info)
+    const cached = cache.get(path)
+    if (info.isFile() && cached?.signature === signature) {
+      return cached.record
+    }
+    const value = await readRecordFile(directory, file, source)
+    if (value === undefined) {
+      return
+    }
+    const record = { ...value, savedAt: Number(info.mtimeNs) / NS_PER_MS }
+    if (info.isFile() && info.size <= MAX_CACHED_RECORD_BYTES) {
+      cache.set(path, { signature, record })
+    }
+    return record
+  })
 }
 
 /** The writes of {@link rememberPostedComment} in this process, one queue per record file. */
@@ -186,6 +239,7 @@ async function rememberPostedComment(
 export {
   intakeDirectory,
   intakeFileName,
+  listDashboardIntake,
   listIntakeRecords,
   MAX_INTAKE_RECORD_BYTES,
   readIntakeRecord,

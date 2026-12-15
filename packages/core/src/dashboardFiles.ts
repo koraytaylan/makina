@@ -5,7 +5,7 @@ import { CHECKPOINT_FILE, loadCheckpoint, slugDir } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DashboardFile } from "./dashboardTypes.ts"
 import { plainFailureCause } from "./errorMessage.ts"
-import { isMissingFileError } from "./fsPath.ts"
+import { isMissingFileError, statSignature } from "./fsPath.ts"
 import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
 import { planDocOrder } from "./planPaths.ts"
@@ -29,15 +29,6 @@ interface CachedCheckpoint {
 
 function documentCache(): Map<string, CachedDocument> {
   return reloadSafeRegistry(DOCUMENT_CACHE_NAME, () => new Map<string, CachedDocument>())
-}
-
-function statSignature(st: {
-  ino: bigint
-  size: bigint
-  mtimeNs: bigint
-  ctimeNs: bigint
-}): string {
-  return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
 }
 
 function rememberDocument(path: string, entry: CachedDocument): void {

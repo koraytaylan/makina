@@ -2,8 +2,6 @@
  * Loads what `nowView` is built from, from the checkout at `root`. Every read is guarded on its own:
  * what cannot be read becomes a line of `failures` and the view shows what it could.
  */
-import { stat } from "node:fs/promises"
-import { join } from "node:path"
 import { liveApprovals } from "./approvalControl.ts"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
@@ -14,12 +12,11 @@ import { executionMayBeLive } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing } from "./fsPath.ts"
-import { intakeDirectory, intakeFileName, listIntakeRecords } from "./intakeRecord.ts"
+import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord } from "./intakeRecordShape.ts"
 import { liveAutoModes } from "./modeControl.ts"
 import { nowView } from "./nowView.ts"
-import type { NowIntake, NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
+import type { NowRunInput, NowSettings, NowViewInputs } from "./nowViewInputs.ts"
 import type { NowView } from "./nowViewTypes.ts"
 import { readFactoryActivity } from "./progress.ts"
 import { mapBounded } from "./sequential.ts"
@@ -147,37 +144,8 @@ async function rawIntakeOf(
     failures,
     "the tracker's records",
     undefined,
-    async () => listIntakeRecords(root, kind, await repositoryOf()),
+    async () => listDashboardIntake(root, kind, await repositoryOf()),
   )
-}
-
-/** The tracker's own records of the items it took, from the pre-loaded `rawIntake` list. */
-async function intakeOf(
-  root: string,
-  context: {
-    readonly config: FactoryConfig | undefined
-    readonly failures: string[]
-    readonly repositoryOf: () => Promise<string>
-    readonly rawIntake: Promise<readonly IntakeRecord[] | undefined>
-  },
-): Promise<NowIntake[]> {
-  const { config, failures, repositoryOf, rawIntake } = context
-  const kind = config?.source?.kind
-  const records = await rawIntake
-  if (kind === undefined || records === undefined) {
-    return []
-  }
-  return await guarded(failures, "the tracker's records", [], async () => {
-    const repository = await repositoryOf()
-    const directory = await intakeDirectory(root, kind, repository)
-    return await mapBounded(records, RUN_READ_LIMIT, async (record): Promise<NowIntake> => {
-      const saved = await unlessMissing(stat(join(directory, intakeFileName(record.key))))
-      if (saved === undefined) {
-        return record
-      }
-      return { ...record, savedAt: saved.mtimeMs }
-    })
-  })
 }
 
 /** The work cards of readings and plannings, and a line for each file that could not be shown. */
@@ -290,7 +258,7 @@ async function loadNowViewInputs(
     mapBounded(plans.filter(hasRunRecords), RUN_READ_LIMIT, (plan) =>
       runInput(root, plan.slug, sources.stageRecord),
     ),
-    intakeOf(root, sharedContext),
+    rawIntake.then((records) => records ?? []),
     cardsOf(root, failures, repositoryOf),
     repositoryOf().then(
       (repository) => watchView(root, repository),

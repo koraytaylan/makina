@@ -7,7 +7,7 @@ import { lstat, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { XDG_DATA_HOME_KEY, XDG_STATE_HOME_KEY } from "./externalKeys.ts"
-import { pathPresent } from "./fsPath.ts"
+import { pathPresent, statSignature } from "./fsPath.ts"
 import { COMMON_DIRECTORY_FILE } from "./gitDirectoryNames.ts"
 import { gitCommonDir, tryRepositoryRoot } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
@@ -83,15 +83,6 @@ const MAX_IDENTITY_CACHE = 64
 interface CachedRepositoryIdentity {
   readonly signature: string
   readonly identity: string
-}
-
-function statSignature(st: {
-  ino: bigint
-  size: bigint
-  mtimeNs: bigint
-  ctimeNs: bigint
-}): string {
-  return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
 }
 
 async function identityCacheSignature(root: string): Promise<string | undefined> {
