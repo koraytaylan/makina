@@ -146,6 +146,8 @@ test("an interrupt while a started process is being sent its turn interrupts the
   const { h, api, sessionId } = await windowedRole(scratch)
   const { open } = gateStart(h)
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
+  // Admission can finish before the supervisor creates the process. Keep its start gated until stallSends is set.
+  expect(await pollUntil(() => h.processes.length === 1, POLL)).toBe(true)
   const [fake] = h.processes
   if (fake === undefined) {
     throw new Error("no process started")
