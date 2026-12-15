@@ -41,14 +41,22 @@ const BLOCKING_FUTEX_COMMANDS: ReadonlySet<number> = new Set(
   Object.values({ wait: 0, lockPi: 6, waitBitset: 9, waitRequeuePi: 11, lockPi2: 13 }),
 )
 
-/** A `/proc/<pid>/task/<tid>/syscall` line's fields: the call number, then its arguments in order. */
-const SYSCALL_FIELDS = { number: 0, operation: 2, timeout: 4 } as const
+/** A `/proc/<pid>/task/<tid>/syscall` line's fields: the call number, then its arguments and program counter. */
+const SYSCALL_FIELDS = { number: 0, address: 1, operation: 2, timeout: 4, pc: 8 } as const
 
 /** Base of the arguments `/proc` prints in hexadecimal. */
 const HEXADECIMAL = 16
 
 /** Bound on the command line a report quotes. */
 const MAX_COMMAND_CHARACTERS = 300
+
+/** In `/proc/<pid>/task/<tid>/stat` after `)`, zero-based field indices of user and system CPU time. */
+const STAT_FIELDS = { utime: 11, stime: 12 } as const
+
+const VOLUNTARY_SWITCHES = /^voluntary_ctxt_switches:\s*(?<count>\d+)/mu
+const NONVOLUNTARY_SWITCHES = /^nonvoluntary_ctxt_switches:\s*(?<count>\d+)/mu
+const DIGITS = /^\d+$/u
+const WHITESPACE = /\s+/u
 
 /** A process every thread of which waits for good. */
 interface DeadlockedProcess {
@@ -78,9 +86,80 @@ function waitsForGood(line: string, futex: number): boolean {
 }
 
 /**
+ * Wait address and program counter of a blocked `syscall` line when it waits for good, or undefined.
+ */
+function waitLocation(line: string, futex: number): { uaddr: string; pc: string } | undefined {
+  if (!waitsForGood(line, futex)) {
+    return undefined
+  }
+  const fields = line.trim().split(" ")
+  const uaddr = fields[SYSCALL_FIELDS.address]
+  const pc = fields[SYSCALL_FIELDS.pc]
+  if (!(uaddr && pc)) {
+    return undefined
+  }
+  return { uaddr, pc }
+}
+
+/**
+ * Context-switch counts from `/proc/<pid>/task/<tid>/status` (maintained regardless of `sched_schedstats`),
+ * or undefined when missing or unreadable.
+ */
+function contextSwitchCounts(
+  statusText: string,
+): { voluntary: string; nonvoluntary: string } | undefined {
+  const voluntary = VOLUNTARY_SWITCHES.exec(statusText)?.groups?.count
+  const nonvoluntary = NONVOLUNTARY_SWITCHES.exec(statusText)?.groups?.count
+  if (voluntary === undefined || nonvoluntary === undefined) {
+    return undefined
+  }
+  return { voluntary, nonvoluntary }
+}
+
+/**
+ * User and system CPU ticks from `/proc/<pid>/task/<tid>/stat`, handling thread names containing spaces or `)`.
+ */
+function threadCpuTicks(statText: string): { utime: string; stime: string } | undefined {
+  const close = statText.lastIndexOf(")")
+  if (close === -1) {
+    return undefined
+  }
+  const fields = statText
+    .slice(close + 1)
+    .trim()
+    .split(WHITESPACE)
+  const utime = fields[STAT_FIELDS.utime]
+  const stime = fields[STAT_FIELDS.stime]
+  if (!(utime && stime && DIGITS.test(utime) && DIGITS.test(stime))) {
+    return undefined
+  }
+  return { utime, stime }
+}
+
+/**
+ * Pure per-thread deadlock fingerprint combining wait address/PC, voluntary/nonvoluntary context switches,
+ * and CPU ticks so `schedstat` being disabled (`"0 0 0"`) never causes false positives.
+ */
+function threadProgressFingerprint(thread: {
+  readonly tid: string
+  readonly syscallLine: string
+  readonly statusText: string
+  readonly statText: string
+  readonly futex: number
+}): string | undefined {
+  const { tid, syscallLine, statusText, statText, futex } = thread
+  const location = waitLocation(syscallLine, futex)
+  const switches = contextSwitchCounts(statusText)
+  const cpu = threadCpuTicks(statText)
+  if (location === undefined || switches === undefined || cpu === undefined) {
+    return undefined
+  }
+  return `${tid}:${location.uaddr}:${location.pc}:${switches.voluntary}:${switches.nonvoluntary}:${cpu.utime}:${cpu.stime}`
+}
+
+/**
  * A fingerprint of `pid` when every one of its threads waits for good, or undefined when any thread runs, waits on
- * something else, or cannot be read. It names each thread with its CPU time, so two equal fingerprints prove that no
- * thread ran in between.
+ * something else, or cannot be read. Two equal fingerprints prove no thread woke or spent CPU time in between.
  */
 async function blockedFingerprint(pid: number, futex: number): Promise<string | undefined> {
   const tasks = join(PROC_ROOT, String(pid), "task")
@@ -88,12 +167,13 @@ async function blockedFingerprint(pid: number, futex: number): Promise<string | 
     const threads = (await readdir(tasks)).sort()
     const parts = await Promise.all(
       threads.map(async (tid) => {
-        const call = await readFile(join(tasks, tid, "syscall"), "utf8")
-        if (!waitsForGood(call, futex)) {
-          return
-        }
-        const [cpu] = (await readFile(join(tasks, tid, "schedstat"), "utf8")).split(" ")
-        return `${tid}:${cpu}`
+        const dir = join(tasks, tid)
+        const [syscallLine, statusText, statText] = await Promise.all([
+          readFile(join(dir, "syscall"), "utf8"),
+          readFile(join(dir, "status"), "utf8"),
+          readFile(join(dir, "stat"), "utf8"),
+        ])
+        return threadProgressFingerprint({ tid, syscallLine, statusText, statText, futex })
       }),
     )
     if (parts.length === 0 || parts.includes(undefined)) {
@@ -222,4 +302,12 @@ async function stopDeadlocked(found: DeadlockedProcess): Promise<string> {
 }
 
 export type { DeadlockedProcess, DeadlockWatch }
-export { deadlockWatch, futexSyscall, stopDeadlocked, waitsForGood }
+export {
+  contextSwitchCounts,
+  deadlockWatch,
+  futexSyscall,
+  stopDeadlocked,
+  threadCpuTicks,
+  threadProgressFingerprint,
+  waitsForGood,
+}

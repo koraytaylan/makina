@@ -7,12 +7,14 @@ import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes
 import { lstatIfPresent } from "./fsPath.ts"
 import { git, gitOk } from "./git.ts"
 import { mergeBranch } from "./gitMerge.ts"
+import { branchHead } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { noop } from "./noop.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { resolveConflictPacket } from "./promptsIntegration.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { collectFailureDiagnosis, rerouteTask } from "./taskRetry.ts"
 import {
   failureHistoryPacket,
@@ -50,6 +52,7 @@ async function resolveTaskConflict(
   deps: FactoryDeps,
   options: TaskLandingRun,
   conflicts: string[],
+  planTip: string,
 ): Promise<void> {
   const { checkpoint, task } = options
   const { worktree } = checkpoint.tasks[task.id]
@@ -64,7 +67,7 @@ async function resolveTaskConflict(
     return
   }
   if (outcome === "resolved") {
-    await commitResolvedConflict(worktree, deps, task, checkpoint.planBranch)
+    await commitResolvedConflict(worktree, deps, task, planTip)
     context.instructions = await collectInstructionFiles(worktree, context.task.touches)
     options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay, "gate"))
     return
@@ -76,26 +79,23 @@ async function commitResolvedConflict(
   worktree: string,
   deps: FactoryDeps,
   task: TaskLandingRun["task"],
-  planBranch: string,
+  planTip: string,
 ): Promise<void> {
-  await restorePlanRecord(worktree, deps.plan.relPath, planBranch)
+  await restorePlanRecord(worktree, deps.plan.relPath, planTip)
   await writeTaskStatus(worktree, deps.plan, task, { status: "in_review" })
   await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
 }
 
-async function settleAmendedConflict(
+async function mergeAmendedPlanPass(
   context: TaskRunContext,
   deps: FactoryDeps,
   options: TaskLandingRun,
-): Promise<void> {
-  const { checkpoint, task } = options
+): Promise<"ready" | "failed" | typeof REPEAT> {
+  const { checkpoint, task, serialized } = options
   const { worktree } = context
   context.deps = { ...deps, plan: options.contract.plan, stageNote: "replay" }
-  const replay = await mergeBranch(
-    worktree,
-    checkpoint.planBranch,
-    `chore: merge plan head into ${task.id}`,
-  )
+  const planTip = await serialized(() => branchHead(context.deps.root, checkpoint.planBranch))
+  const replay = await mergeBranch(worktree, planTip, `chore: merge plan head into ${task.id}`)
   if (replay.conflicts.length > 0) {
     let resolved: "resolved" | "amended" | "failed"
     try {
@@ -104,22 +104,42 @@ async function settleAmendedConflict(
       await removeDeveloper(context)
     }
     if (resolved === "failed") {
-      return
+      return "failed"
     }
-    if (resolved === "resolved") {
-      await commitResolvedConflict(worktree, context.deps, task, checkpoint.planBranch)
+    if (resolved === "amended") {
+      return REPEAT
     }
-  } else if (replay.code === 0) {
-    await restorePlanRecord(worktree, context.deps.plan.relPath, checkpoint.planBranch)
+    await commitResolvedConflict(worktree, context.deps, task, planTip)
+    return "ready"
+  }
+  if (replay.code === 0) {
+    await restorePlanRecord(worktree, context.deps.plan.relPath, planTip)
     await writeTaskStatus(worktree, context.deps.plan, task, { status: "in_review" })
     if (!(await statusClean(worktree))) {
       await commitAll(worktree, `chore: record plan-branch replay for ${task.id}`)
     }
-  } else {
-    await git(worktree, ["merge", "--abort"]).catch(noop)
-    throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
+    return "ready"
   }
-  context.instructions = await collectInstructionFiles(worktree, context.task.touches)
+  await git(worktree, ["merge", "--abort"]).catch(noop)
+  throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
+}
+
+async function settleAmendedConflict(
+  context: TaskRunContext,
+  deps: FactoryDeps,
+  options: TaskLandingRun,
+): Promise<void> {
+  const maxAmendments = deps.config.taskAmendments + 1
+  const settled = await repeatSequentially((pass) => {
+    if (pass >= maxAmendments) {
+      return Promise.reject(new Error("refused: conflict replay exceeded the plan amendment limit"))
+    }
+    return mergeAmendedPlanPass(context, deps, options)
+  })
+  if (settled === "failed") {
+    return
+  }
+  context.instructions = await collectInstructionFiles(context.worktree, context.task.touches)
   options.onReplayAccepted?.(
     await verifyConflictReplay(context, options.advanceReplay, "architect"),
   )
@@ -290,11 +310,12 @@ async function verifyReplayRounds(state: TaskDriveState, advance: StageAdvance):
 async function verifyCleanConflictReplay(
   deps: FactoryDeps,
   options: TaskLandingRun,
+  planTip: string,
 ): Promise<void> {
   const { plan } = deps
   const { checkpoint, task } = options
   const { worktree } = checkpoint.tasks[task.id]
-  await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
+  await restorePlanRecord(worktree, plan.relPath, planTip)
   await writeTaskStatus(worktree, plan, task, { status: "in_review" })
   if (!(await statusClean(worktree))) {
     await commitAll(worktree, `chore: record plan-branch replay for ${task.id}`)

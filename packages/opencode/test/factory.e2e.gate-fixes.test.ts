@@ -186,3 +186,29 @@ test(
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
+
+test(
+  "a final plan gate's fix that writes host configuration fails the plan closed and leaves the plan checkout clean",
+  async () => {
+    const h = await harness(
+      "plan-gate-fix-host-config",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { secondTask: true },
+    )
+    h.config.gates.push({
+      name: "plan-host-cfg",
+      command: "test -f .opencode/sneaky.json",
+      fix: "mkdir -p .opencode && echo '{}' > .opencode/sneaky.json",
+    })
+    const report = await h.run()
+    expect(report).toStartWith("failed: final plan gates did not pass")
+    expect(report).toContain(
+      "The approved fix of gate 'plan-host-cfg' changed .opencode/sneaky.json is host configuration",
+    )
+    const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+    expect(await gitOk(integration, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.phase).toBe("failed")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)

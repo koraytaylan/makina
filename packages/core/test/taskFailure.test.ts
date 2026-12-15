@@ -1,0 +1,107 @@
+import { afterEach, expect, test } from "bun:test"
+import { rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { loadCheckpoint } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import type { TaskRunContext } from "../src/factoryTypes.ts"
+import { gitOk } from "../src/git.ts"
+import { branchHead, revParse } from "../src/gitRepository.ts"
+import { statusClean } from "../src/gitStatus.ts"
+import { loadPlan } from "../src/plan.ts"
+import { createSerializer } from "../src/sequential.ts"
+import type { SessionApi } from "../src/sessions.ts"
+import { failTask, stopTask } from "../src/taskFailure.ts"
+import { removeFixtures } from "./execution.ts"
+import { fixture, REL, recoveryDirectories, SLUG } from "./recoverFixture.ts"
+import { required } from "./required.ts"
+
+afterEach(() => removeFixtures(recoveryDirectories))
+
+function stubApi(): SessionApi {
+  return {
+    create: () => Promise.resolve({ id: "unused" }),
+    get: () => Promise.resolve({ id: "unused", directory: "", model: undefined }),
+    modelGrammar: {
+      accepts: () => true,
+      invalid: (role, value) => `${role}: ${value}`,
+      unavailable: (role, value) => `${role}: ${value}`,
+    },
+    move: () => Promise.resolve(),
+    prompt: () => Promise.resolve(),
+    wait: () => Promise.resolve({ outcome: "succeeded" }),
+    context: () => Promise.resolve([]),
+    environment: () => Promise.resolve(),
+    clearEnvironment: () => Promise.resolve(),
+    interrupt: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
+  }
+}
+
+async function taskContext(): Promise<{
+  context: TaskRunContext
+  root: string
+  taskPath: string
+  logs: string[]
+}> {
+  const h = await fixture()
+  const plan = await loadPlan(join(h.root, REL))
+  const logs: string[] = []
+  const task = required(plan.tasks[1], "task b")
+  const context: TaskRunContext = {
+    deps: {
+      root: h.root,
+      plan,
+      config: parseFactoryConfig(""),
+      api: stubApi(),
+      [INVOKING_SESSION_ID_KEY]: "parent",
+      toolCalling: "direct",
+      log: (text) => logs.push(text),
+      recordTokens: () => undefined,
+    },
+    checkpoint: h.checkpoint,
+    task,
+    serialized: createSerializer(),
+    contract: { plan },
+    tstate: h.checkpoint.tasks[task.id],
+    worktree: h.taskPath,
+    taskBranch: h.checkpoint.tasks[task.id].branch,
+    statuses: new Map([
+      ["a", "done"],
+      ["b", "in_progress"],
+    ]),
+    developed: false,
+    instructions: { agreements: [], readmes: [] },
+  }
+  return { context, root: h.root, taskPath: h.taskPath, logs }
+}
+
+test("failTask and stopTask refuse to mutate or commit when the checkout moved off its owned task branch", async () => {
+  const { context, root, taskPath, logs } = await taskContext()
+  await gitOk(taskPath, ["switch", "-q", "-c", "foreign-branch"])
+  const foreignHeadBefore = await revParse(taskPath, "HEAD")
+  await writeFile(join(taskPath, "foreign-dirty.txt"), "stay uncommitted\n")
+
+  await stopTask(context, "operator stopped")
+  expect(await branchHead(root, "foreign-branch")).toBe(foreignHeadBefore)
+  expect(await statusClean(taskPath)).toBe(false)
+  expect(logs.some((line) => line.includes("interrupted work not committed"))).toBe(true)
+
+  const outcome = await failTask(context, "branch moved")
+  expect(outcome.ok).toBe(false)
+  expect(await branchHead(root, "foreign-branch")).toBe(foreignHeadBefore)
+  expect(await statusClean(taskPath)).toBe(false)
+  expect(logs.some((line) => line.includes("failure record not committed"))).toBe(true)
+  expect((await loadCheckpoint(root, SLUG))?.tasks.b.stage).toBe("failed")
+})
+
+test("failTask still records the failed stage in the checkpoint when restorePlanRecord throws", async () => {
+  const { context, root, taskPath, logs } = await taskContext()
+  await rm(taskPath, { recursive: true, force: true })
+
+  const outcome = await failTask(context, "missing worktree")
+  expect(outcome.ok).toBe(false)
+  expect(context.tstate.stage).toBe("failed")
+  expect((await loadCheckpoint(root, SLUG))?.tasks.b.stage).toBe("failed")
+  expect(logs.some((line) => line.includes("failure record not committed"))).toBe(true)
+})

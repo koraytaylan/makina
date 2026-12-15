@@ -2,10 +2,10 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import { writeTaskStatus } from "./factoryContext.ts"
+import { branchLabel, writeTaskStatus } from "./factoryContext.ts"
 import type { TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
 import { gitOk } from "./git.ts"
-import { resolveRevision } from "./gitRepository.ts"
+import { currentBranch, headAndBranch, resolveRevision } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
@@ -27,14 +27,40 @@ async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOut
 }
 
 /**
+ * Whether `worktree` is still checked out on `context.taskBranch`, logging before skipping any
+ * status commit when a role moved or detached it or the checkout cannot be read.
+ */
+async function onOwnedTaskBranch(context: TaskRunContext, uncommitted: string): Promise<boolean> {
+  const { deps, task, worktree, taskBranch } = context
+  try {
+    const branch = (await headAndBranch(worktree))?.branch ?? (await currentBranch(worktree))
+    if (branch === taskBranch) {
+      return true
+    }
+    deps.log(
+      `task ${task.id}: ${uncommitted} not committed, checkout is on ${branchLabel(branch)}, not ${taskBranch}`,
+    )
+    return false
+  } catch (error) {
+    deps.log(
+      `task ${task.id}: ${uncommitted} not committed, checkout branch could not be read: ${errorMessage(error)}`,
+    )
+    return false
+  }
+}
+
+/**
  * Leave an interrupted task checkout clean for an owned resume: abandon an
  * unfinished conflict merge (landing replays it), restore the host-owned plan
  * record, and commit any in-progress implementation work on the task branch.
- * A checkout left as found ({@link leftAsFound}) is not touched.
+ * A checkout left as found ({@link leftAsFound}) or off its owned branch is not touched.
  */
 async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree } = context
   if (leftAsFound(context, "interrupted work")) {
+    return
+  }
+  if (!(await onOwnedTaskBranch(context, "interrupted work"))) {
     return
   }
   if ((await resolveRevision(worktree, "MERGE_HEAD")) !== undefined) {
@@ -95,13 +121,19 @@ async function failTask(context: TaskRunContext, cause: string): Promise<TaskOut
   let detail = cause
   if (leftAsFound(context, "failure record")) {
     detail = `${cause}\n${CHECKOUT_LEFT}`
-  } else {
-    await restorePlanRecord(worktree, plan.relPath)
+  } else if (await onOwnedTaskBranch(context, "failure record")) {
     // The failure record is best-effort, but a lost one is named for the operator.
     const recordLost = (error: unknown): void =>
       log(`task ${task.id}: failure record not committed: ${errorMessage(error)}`)
-    await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
-    await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
+    let restored = true
+    await restorePlanRecord(worktree, plan.relPath).catch((error: unknown) => {
+      restored = false
+      recordLost(error)
+    })
+    if (restored) {
+      await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
+      await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
+    }
   }
   tstate.stage = "failed"
   tstate.finishedAt = Date.now()

@@ -7,6 +7,7 @@ import { failedReport, planBlockerReport } from "@makina/core/test/developerRepo
 import {
   conflictingReadmeHarness,
   INTEGRATION_WORKTREE_PATH,
+  isPlanHeadReplayMerge,
   isTaskLandingMerge,
   PLAN_SLUG,
 } from "./factoryE2eConflictHelpers.ts"
@@ -128,7 +129,7 @@ test(
           })
         }
       }
-      if (branch.startsWith("plan/") && planMerges <= 2) {
+      if ((branch.startsWith("plan/") || isPlanHeadReplayMerge(message)) && planMerges <= 2) {
         return Promise.resolve({
           code: 1,
           stdout: "",

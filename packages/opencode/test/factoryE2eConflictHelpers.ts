@@ -70,6 +70,10 @@ export type MergeBranch = typeof import("@makina/core/gitMerge.ts")["mergeBranch
 export const isTaskLandingMerge = (message: string | undefined): boolean =>
   message?.startsWith("chore: land task ") === true
 
+/** A conflict replay merges the pinned plan tip commit, not the branch name, so it is recognized by its message. */
+export const isPlanHeadReplayMerge = (message: string | undefined): boolean =>
+  message?.startsWith("chore: merge plan head into ") === true
+
 /**
  * Make every plan-side landing of a task branch report a conflict, so each
  * landing attempt spends merge budget; `onPlanMerge` observes each attempt and
@@ -94,7 +98,7 @@ export async function simulateLandingConflicts(
         await hooks.onPlanMerge?.(merges)
         return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
       }
-      if (branch.startsWith("plan/")) {
+      if (branch.startsWith("plan/") || isPlanHeadReplayMerge(message)) {
         if (hooks.replay) {
           return hooks.replay(originalMerge, cwd, branch, message)
         }

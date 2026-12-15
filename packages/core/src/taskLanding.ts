@@ -180,43 +180,52 @@ async function attemptTaskLanding(
   const current = currentLanding(deps, options)
   const { checkpoint, task, serialized, attempt } = current.options
   const { integrationWorktree } = checkpoint
-  const { worktree } = checkpoint.tasks[task.id]
-  const oid = await serialized(async () => {
-    const taskOid = await verifiedTaskRevision(current.deps, current.options)
-    await refuseHostConfiguration(current.deps, current.options, taskOid)
-    // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
-    const result = await mergeTaskRevision(current.deps, integrationWorktree, taskOid, task.id)
-    if (result.code === 0) {
-      return finishTaskLanding(current.deps, current.options, taskOid)
-    }
-    if (result.conflicts.length === 0) {
-      // A merge Git started but could not commit (a signature it cannot make)
-      // leaves MERGE_HEAD and a staged merge behind; abandon
-      // it so every later landing and integration step sees a clean plan checkout.
-      await git(integrationWorktree, ["merge", "--abort"]).catch(noop)
-      throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
-    }
-    await gitOk(integrationWorktree, ["merge", "--abort"])
-  })
-  if (oid) {
-    // Cleanup runs outside the landing chain so it never delays another task's landing.
+  const outcome = await serialized(
+    async (): Promise<{ kind: "landed"; oid: string } | { kind: "conflict"; planTip: string }> => {
+      const taskOid = await verifiedTaskRevision(current.deps, current.options)
+      await refuseHostConfiguration(current.deps, current.options, taskOid)
+      // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
+      const result = await mergeTaskRevision(current.deps, integrationWorktree, taskOid, task.id)
+      if (result.code === 0) {
+        return {
+          kind: "landed",
+          oid: await finishTaskLanding(current.deps, current.options, taskOid),
+        }
+      }
+      if (result.conflicts.length === 0) {
+        await git(integrationWorktree, ["merge", "--abort"]).catch(noop)
+        throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
+      }
+      const planTip = await branchHead(current.deps.root, checkpoint.planBranch)
+      await gitOk(integrationWorktree, ["merge", "--abort"])
+      return { kind: "conflict", planTip }
+    },
+  )
+  if (outcome.kind === "landed") {
     await cleanUpLandedTask(current.deps, current.options)
-    return { kind: "landed", oid }
+    return outcome
   }
   if (attempt >= MAX_MERGE_ATTEMPTS) {
     return { kind: "exhausted" }
   }
-  current.deps.log(
-    `task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`,
-  )
+  return replayLandingConflict(current.deps, current.options, outcome.planTip)
+}
+
+/** Merge the immutable plan commit captured under `serialized` into the task worktree. */
+async function replayLandingConflict(
+  deps: FactoryDeps,
+  options: TaskLandingRun & { readonly attempt: number },
+  planTip: string,
+): Promise<{ kind: "retry" }> {
+  const { checkpoint, task } = options
+  const { worktree } = checkpoint.tasks[task.id]
+  deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
   const headBefore = await revParse(worktree, "HEAD")
-  const replay = await mergeBranch(
-    worktree,
-    checkpoint.planBranch,
-    `chore: merge plan head into ${task.id}`,
-  )
+  // Merge the immutable plan commit captured under `serialized` so an unreviewed concurrent
+  // plan-checkout correction can never be pulled into this task branch.
+  const replay = await mergeBranch(worktree, planTip, `chore: merge plan head into ${task.id}`)
   if (replay.conflicts.length > 0) {
-    await resolveTaskConflict(current.deps, current.options, replay.conflicts)
+    await resolveTaskConflict(deps, options, replay.conflicts, planTip)
     return { kind: "retry" }
   }
   if (replay.code !== 0) {
@@ -227,7 +236,7 @@ async function attemptTaskLanding(
     throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
   }
   if ((await revParse(worktree, "HEAD")) !== headBefore) {
-    await verifyCleanConflictReplay(current.deps, current.options)
+    await verifyCleanConflictReplay(deps, options, planTip)
   }
   return { kind: "retry" }
 }

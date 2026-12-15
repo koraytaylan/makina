@@ -25,6 +25,7 @@ import type { GateResult } from "./gateResult.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
+import { hostConfigurationRule, hostConfigurationUncommitted } from "./hostConfigurationChanges.ts"
 import { protectedPlanRecordsDirty } from "./integrationEdits.ts"
 import {
   clearReturnedCorrection,
@@ -336,6 +337,10 @@ async function commitGateFixes(
   const names = fixes.map((fix) => `'${fix.gate}'`).join(", ")
   if (await protectedPlanRecordsDirty(integrationWorktree)) {
     return `The approved fix of gate ${names} changed protected plan records; a fix may only rewrite project files.`
+  }
+  const configuration = await hostConfigurationUncommitted(integrationWorktree)
+  if (configuration.length > 0) {
+    return `The approved fix of gate ${names} changed ${hostConfigurationRule(configuration)}; a fix may only rewrite project files.`
   }
   if (!(await statusClean(integrationWorktree))) {
     // Hook-free, so the committed tree is exactly the tree the fix left for the next pass.
