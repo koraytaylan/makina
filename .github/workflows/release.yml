@@ -37,6 +37,13 @@ jobs:
           name: bun-lock
           path: .
 
+      - name: Cache Bun package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('**/package.json') }}
+          restore-keys: bun-cache-${{ runner.os }}-
+
       - run: bun install --frozen-lockfile
 
       - name: Build the release assets
@@ -52,20 +59,34 @@ jobs:
       # home of their own, so a tarball that cannot be installed is never published.
       - name: Install from the assets
         run: |
-          mkdir -p "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG" "$RUNNER_TEMP/home"
+          export BUN_INSTALL_CACHE_DIR="${HOME}/.bun/install/cache"
+          mkdir -p "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG" "$RUNNER_TEMP/home" "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\necho opencode 0.0.0\n' > "$RUNNER_TEMP/bin/opencode"
+          chmod +x "$RUNNER_TEMP/bin/opencode"
           cp "$RUNNER_TEMP/assets/"makina.tar.gz* "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG/"
-          HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
-            sh "$RUNNER_TEMP/assets/install.sh" install opencode
+          PATH="$RUNNER_TEMP/bin:$PATH" HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
+            sh "$RUNNER_TEMP/assets/install.sh" install all
           HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
             sh "$RUNNER_TEMP/assets/install.sh" version
-          HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
-            sh "$RUNNER_TEMP/assets/install.sh" doctor || true
-          HOME="$RUNNER_TEMP/home" bun -e '
-            import { join } from "node:path"
-            const base = join(process.env.HOME ?? "", ".config", "opencode", "plugins", "makina")
-            await import(join(base, "index.ts"))
-            await import(join(base, "tui.ts"))
-          '
+          PATH="$RUNNER_TEMP/bin:$PATH" HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
+            sh "$RUNNER_TEMP/assets/install.sh" doctor
+          marker=$(find "$RUNNER_TEMP/home" -name .makina-snapshot-complete -print -quit)
+          [ -n "$marker" ]
+          snapshot_dir=$(dirname "$marker")
+          (
+            cd "$RUNNER_TEMP"
+            node "$snapshot_dir/packages/cli/bin/makina.mjs" --version
+            HOME="$RUNNER_TEMP/home" SNAPSHOT_DIR="$snapshot_dir" bun -e '
+              import { join } from "node:path"
+              const openCodeBase = join(process.env.HOME ?? "", ".config", "opencode", "plugins", "makina")
+              await import(join(openCodeBase, "index.ts"))
+              await import(join(openCodeBase, "tui.ts"))
+              const snapshot = process.env.SNAPSHOT_DIR ?? ""
+              await import(join(snapshot, "packages", "claude", "src", "register.ts"))
+              await import(join(snapshot, "packages", "claude", "src", "relay.ts"))
+              await import(join(snapshot, "packages", "claude-guard", "hooks", "guardRegister.ts"))
+            '
+          )
 
       - name: Publish the release
         env:

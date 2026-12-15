@@ -42,7 +42,7 @@ import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
 import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
-import { retryScenarios } from "./parityCommands.ts"
+import { commandScenarios, retryScenarios } from "./parityCommands.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { journalScenarios } from "./parityJournal.ts"
 import { stageScenarios } from "./parityStages.ts"
@@ -249,15 +249,19 @@ function connectionScenarios(hostName: string): void {
   )
 }
 
+describe("host-independent legacy plan approval scenarios", () => {
+  publishScenarios()
+  selectScenarios()
+})
+
 for (const hostName of [OPENCODE, SECOND_HOST]) {
   describe(`shared lifecycle outcomes on the ${hostName} host`, () => {
-    publishScenarios()
-    selectScenarios()
     handoffScenarios(hostName)
     refusalScenarios(hostName)
     connectionScenarios(hostName)
     journalScenarios(hostName, hostFor)
     stageScenarios(hostName)
     retryScenarios(hostName, hostFor)
+    commandScenarios(hostName, hostFor)
   })
 }

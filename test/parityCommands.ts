@@ -1,6 +1,8 @@
-/** The parity suite's typed commands: what a person is told by `/makina-retry-task` on each host. */
+/** The parity suite's typed commands: what a person is told by shared slash commands on each host. */
 import { expect, test } from "bun:test"
 import { runHostCommand } from "@makina/claude/commands.ts"
+import { createClaudeHost } from "@makina/claude/host.ts"
+import { engineConfig } from "@makina/claude/test/claudeLifecycleFixtures.ts"
 import {
   MAIN_CHAT,
   OPENCODE,
@@ -8,18 +10,31 @@ import {
   PLAN_RECORD,
   PLAN_SLUG,
 } from "@makina/claude/test/parityFixtures.ts"
-import { RETRY_TASK_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { acquireLock } from "@makina/core/checkpointLock.ts"
+import { stopRequested } from "@makina/core/checkpointStop.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_EXAMPLE_ARGUMENT,
+  WATCH_COMMAND_TEXT,
+  WATCH_STATUS_ARGUMENT,
+  WATCH_STOP_ARGUMENT,
+} from "@makina/core/commandText.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { revParse } from "@makina/core/gitRepository.ts"
 import { registerLiveTaskRetry } from "@makina/core/liveTaskRetry.ts"
 import { noop } from "@makina/core/noop.ts"
 import { startMakina } from "@makina/core/plugin.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
+import { WATCH_NAME } from "@makina/core/watchSession.ts"
 import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import type { Hosted } from "./parityHosts.ts"
 
 /** The one task of the parity plan. */
 const TASK = "add-math-functions"
+const APPROVAL_REFUSAL_PATTERN = /did not run|failed|refused/u
 
 /**
  * What the person is told by a typed `/makina-retry-task <args>` on `host`: OpenCode's notices in the
@@ -27,11 +42,21 @@ const TASK = "add-math-functions"
  */
 async function toldBy(host: Hosted, name: string, args: string): Promise<string> {
   if (host.name !== OPENCODE) {
-    const result = await runHostCommand({ projectDir: host.root, sessionId: MAIN_CHAT }, name, args)
-    if (result.ok) {
-      return result.text
+    const { host: made, commands } = createClaudeHost(engineConfig(host.root, MAIN_CHAT))
+    const unload = await withStateHome("parity-command-", () => startMakina(made, { log: noop }))
+    try {
+      const result = await runHostCommand(
+        { projectDir: host.root, sessionId: MAIN_CHAT, commands },
+        name,
+        args,
+      )
+      if (result.ok) {
+        return result.text
+      }
+      return result.message
+    } finally {
+      await unload()
     }
-    return result.message
   }
   const notices: string[] = []
   const noticing: SessionApi = {
@@ -42,11 +67,15 @@ async function toldBy(host: Hosted, name: string, args: string): Promise<string>
     },
   }
   const { host: made, commands } = makinaHost(noticing, host.root)
-  const unload = await withStateHome("parity-retry-task-", () => startMakina(made, { log: noop }))
+  const unload = await withStateHome("parity-command-", () => startMakina(made, { log: noop }))
+  let text = `/${name}`
+  if (args !== "") {
+    text = `/${name} ${args}`
+  }
   try {
     await commands.get(name)?.execute({
       [SESSION_ID_FIELD]: MAIN_CHAT,
-      prompt: { text: `/${name} ${args}` },
+      prompt: { text },
       delivery: "steer",
     } as never)
   } finally {
@@ -95,4 +124,89 @@ function retryScenarios(
   )
 }
 
-export { retryScenarios }
+/** Shared /makina-watch parity scenario across both hosts. */
+function watchCommandScenario(
+  hostName: string,
+  hostFor: (name: string, proof: boolean) => Promise<Hosted>,
+): void {
+  test(
+    "/makina-watch status and stop report when no watch is running",
+    async () => {
+      const host = await hostFor(hostName, true)
+      expect(await toldBy(host, WATCH_COMMAND_TEXT.name, WATCH_STATUS_ARGUMENT)).toStartWith(
+        `${WATCH_NAME}: off.`,
+      )
+      expect(await toldBy(host, WATCH_COMMAND_TEXT.name, WATCH_STOP_ARGUMENT)).toBe(
+        "No watch is running for this repository.",
+      )
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Shared /makina-stop-plan parity scenario across both hosts. */
+function stopPlanCommandScenario(
+  hostName: string,
+  hostFor: (name: string, proof: boolean) => Promise<Hosted>,
+): void {
+  test(
+    "/makina-stop-plan validates usage, refuses idle plans, and requests stop for live runs",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const usage = await toldBy(host, STOP_PLAN_COMMAND_TEXT.name, "")
+      expect(usage).toContain(`Usage: /${STOP_PLAN_COMMAND_TEXT.name}`)
+      expect(usage).toContain(STOP_PLAN_EXAMPLE_ARGUMENT)
+      expect(await stopRequested(host.root, PLAN_SLUG)).toBe(false)
+
+      const idleRefusal = await toldBy(host, STOP_PLAN_COMMAND_TEXT.name, "1")
+      expect(idleRefusal).not.toContain("Stop requested for")
+      expect(await stopRequested(host.root, PLAN_SLUG)).toBe(false)
+
+      const release = await acquireLock(host.root, PLAN_SLUG)
+      try {
+        const stopped = await toldBy(host, STOP_PLAN_COMMAND_TEXT.name, "1")
+        expect(stopped).toStartWith(`Stop requested for ${PLAN_SLUG}:`)
+        expect(stopped).toEndWith("landed work is preserved.")
+        expect(await stopRequested(host.root, PLAN_SLUG)).toBe(true)
+      } finally {
+        await release()
+      }
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Shared /makina-approve read-only refusal parity scenario across both hosts. */
+function approveCommandScenario(
+  hostName: string,
+  hostFor: (name: string, proof: boolean) => Promise<Hosted>,
+): void {
+  test(
+    "/makina-approve refuses read-only when no planning branches exist and leaves HEAD unchanged",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const headBefore = await revParse(host.root, "HEAD")
+      const bare = await toldBy(host, APPROVE_COMMAND_NAME, "")
+      expect(bare).toMatch(APPROVAL_REFUSAL_PATTERN)
+      expect(bare).toContain("select one planning branch: none available")
+
+      const missing = await toldBy(host, APPROVE_COMMAND_NAME, "nonexistent")
+      expect(missing).toMatch(APPROVAL_REFUSAL_PATTERN)
+      expect(missing).toContain("nonexistent")
+      expect(await revParse(host.root, "HEAD")).toBe(headBefore)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Shared slash command outcomes for /makina-watch, /makina-stop-plan, and /makina-approve across both hosts. */
+function commandScenarios(
+  hostName: string,
+  hostFor: (name: string, proof: boolean) => Promise<Hosted>,
+): void {
+  watchCommandScenario(hostName, hostFor)
+  stopPlanCommandScenario(hostName, hostFor)
+  approveCommandScenario(hostName, hostFor)
+}
+
+export { commandScenarios, retryScenarios }

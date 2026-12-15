@@ -4,6 +4,8 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
+const TEST_PARALLEL_ENV = "MAKINA_TEST_PARALLEL"
+const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/u
 const EMPTY_TIMINGS = '{"version":1,"files":{}}\n'
 const TERMINATING_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"]
 /**
@@ -28,6 +30,22 @@ async function tee(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream)
   return text + decoder.decode()
 }
 
+/** Resolve test worker count from MAKINA_TEST_PARALLEL when set, bounded by host CPU parallelism. */
+function configuredParallelism(): number {
+  const hostParallelism = availableParallelism()
+  const raw = Bun.env[TEST_PARALLEL_ENV]?.trim()
+  if (raw === undefined || raw === "") {
+    return hostParallelism
+  }
+  if (!POSITIVE_INTEGER_PATTERN.test(raw)) {
+    process.stderr.write(
+      `${TEST_PARALLEL_ENV} must be a positive integer; got ${JSON.stringify(raw)}.\n`,
+    )
+    process.exit(1)
+  }
+  return Math.min(hostParallelism, Number(raw))
+}
+
 // Run the interpreter executing this script rather than whichever `bun` PATH
 // resolves first. `--coverage` stays explicit although bunfig.toml enables
 // coverage too: without it, removing that setting would drop the summary and
@@ -37,7 +55,7 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 // An older bun ignores the flags below without a word and runs every file in one process, which
 // takes many times as long, so a runner without them is refused up front.
 const help = Bun.spawnSync([process.execPath, "test", "--help"], { stderr: "pipe" })
-if (!help.stdout.toString().includes("--parallel=")) {
+if (!Bun.stripANSI(help.stdout.toString()).includes("--parallel=")) {
   process.stderr.write(
     `bun ${Bun.version} has no --parallel test runner; upgrade bun (bun upgrade) to run the suite.\n`,
   )
@@ -54,7 +72,7 @@ const proc = Bun.spawn(
     process.execPath,
     "test",
     "--coverage",
-    `--parallel=${availableParallelism()}`,
+    `--parallel=${configuredParallelism()}`,
     "--no-isolate",
     `--timeout=${SUITE_TEST_TIMEOUT_MS}`,
     `--timings=${timings.name}`,
@@ -88,7 +106,7 @@ try {
     process.off(signal, forwardSignal)
   }
 }
-const report = `${output}\n${errors}`
+const report = Bun.stripANSI(`${output}\n${errors}`)
 
 if (exitCode !== 0) {
   process.exit(exitCode)

@@ -38,6 +38,13 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      - name: Cache Bun package downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ hashFiles('**/package.json') }}
+          restore-keys: bun-cache-${{ runner.os }}-
+
       # A role's shell runs in a bubblewrap sandbox on Linux, and the tests run real ones. Ubuntu 24.04
       # lets only programs with an AppArmor profile create the user namespace bubblewrap needs.
       - name: Install bubblewrap and allow its user namespace
@@ -68,7 +75,7 @@ jobs:
         with:
           name: bun-lock
           path: bun.lock
-          retention-days: 1
+          retention-days: 7
 
       - run: bun run check
       - run: bunx --no-install tsc --noEmit

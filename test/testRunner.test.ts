@@ -16,9 +16,12 @@ const COVERED_SOURCE = "export function add(a: number, b: number) { return a + b
 const UNCOVERED_SOURCE = `${COVERED_SOURCE}export function sub(a: number, b: number) { return a - b }\n`
 /** Bun config that replaces the text coverage table with an lcov file only. */
 const LCOV_ONLY_BUNFIG = '[test]\ncoverageReporter = ["lcov"]\n'
+const FORCE_COLOR_ENV = "FORCE_COLOR"
+const TEST_PARALLEL_ENV = "MAKINA_TEST_PARALLEL"
 const spacedCheckout = scratchDirectories("makina runner with spaces ")
 const uncoveredCheckout = scratchDirectories("makina-runner-uncovered-")
 const lcovCheckout = scratchDirectories("makina-runner-lcov-")
+const coloredCheckout = scratchDirectories("makina-runner-color-")
 const signalCheckout = scratchDirectories("makina-runner-signal-")
 const SIGNAL_WAIT_MS = 5000
 const LONG_SLEEP_MS = 60_000
@@ -31,6 +34,7 @@ async function runFixture(options: {
   checkout: () => Promise<string>
   source: string
   bunfig?: string
+  env?: Record<string, string>
 }): Promise<{ success: boolean; exitCode: number | null; stderr: string }> {
   const root = await options.checkout()
   await mkdir(join(root, "scripts"))
@@ -45,10 +49,15 @@ async function runFixture(options: {
   if (options.bunfig !== undefined) {
     await writeFile(join(root, "bunfig.toml"), options.bunfig)
   }
+  let env: Record<string, string | undefined> = Bun.env
+  if (options.env !== undefined) {
+    env = { ...Bun.env, ...options.env }
+  }
   const runner = Bun.spawn([process.execPath, "run", "scripts/test.ts"], {
     cwd: root,
     stdout: "ignore",
     stderr: "pipe",
+    env,
   })
   try {
     const [exitCode, stderr] = await within(
@@ -96,6 +105,20 @@ test(
     expect(result.success).toBe(false)
     expect(result.exitCode).toBe(GATE_FAILURE_EXIT_CODE)
     expect(result.stderr).toContain("Coverage summary is missing")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "the coverage runner strips ANSI color codes when FORCE_COLOR=1 and honors MAKINA_TEST_PARALLEL",
+  async () => {
+    const result = await runFixture({
+      checkout: coloredCheckout,
+      source: COVERED_SOURCE,
+      env: { [FORCE_COLOR_ENV]: "1", [TEST_PARALLEL_ENV]: "1" },
+    })
+    expect(result.success).toBe(true)
+    expect(result.stderr).toContain("1 pass")
   },
   TEST_TIMEOUT_MS,
 )
