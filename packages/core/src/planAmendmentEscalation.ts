@@ -4,11 +4,11 @@ import { type CheckoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
-import { isSessionLostError } from "./sessionFailure.ts"
 import type { Plan } from "./types.ts"
 import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
@@ -116,7 +116,7 @@ async function refundInterruptedEscalation(
     checkpoint.planCorrection = undefined
   }
   const interrupted =
-    isSessionLostError(error) ||
+    isRecoverableRoleSession(error) ||
     error instanceof IntegrationReviewStoppedError ||
     (await runStopRequested(deps))
   if (interrupted) {

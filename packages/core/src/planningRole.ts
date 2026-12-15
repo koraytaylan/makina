@@ -1,5 +1,4 @@
 /** One planning role session: spawn and bind it to its checkout, prompt it, correct a malformed review reply and settle the session. */
-import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
@@ -13,7 +12,7 @@ import {
 } from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { PlanningRoleRow } from "./planningCard.ts"
-import { planningPermissions } from "./planningFiles.ts"
+import { planningPermissions, restorePlanningFiles } from "./planningFiles.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
@@ -82,25 +81,26 @@ function roleReport(state: PlanningState, parent: string, title: string): TurnRe
     ignoreRejection(roleMilestone(state.api, parent, `${title}: ${text}`, { stage: "planning" }))
 }
 
-/** Restore a write role's checkout before restarting its session; aborts `run` if restoration fails. */
+/** Restore a write role's owned files before restarting its session; aborts `run` if restoration fails. */
 async function restoreWriteCheckout(
-  directory: string,
-  before: CheckoutState | undefined,
+  state: PlanningState,
+  files: readonly string[] | undefined,
   run: PlanningRun,
   cause: unknown,
 ): Promise<void> {
-  if (
-    before === undefined ||
-    (await restoreCheckout(directory, before, { allowDetached: before.branch === "" }))
-  ) {
+  if ((files?.length ?? 0) === 0) {
     return
   }
-  const unrestored = new Error(
-    `planning checkout ${directory} could not be restored after session recovery`,
-    { cause },
-  )
-  run.controller.abort(unrestored)
-  throw unrestored
+  try {
+    await restorePlanningFiles(state, run, files ?? [])
+  } catch (restoreError) {
+    const unrestored = new Error(
+      `planning checkout ${run.record.directory} could not be restored after session recovery: ${errorMessage(restoreError)}`,
+      { cause },
+    )
+    run.controller.abort(unrestored)
+    throw unrestored
+  }
 }
 
 /** One format-correction turn in the role's own session. */
@@ -157,15 +157,10 @@ async function role(
   options: PlanningRole,
 ): Promise<string> {
   const row = run.card?.role(options.title)
-  const directory = options.directory ?? run.record.directory
   const report = roleReport(state, parent, options.title)
   try {
     return await repeatSequentially(async (attempt) => {
       run.controller.signal.throwIfAborted()
-      let before: CheckoutState | undefined
-      if ((options.files?.length ?? 0) > 0) {
-        before = await checkoutState(directory).catch(() => undefined)
-      }
       try {
         const reply = await runRole(state, parent, run, { ...options, row, report })
         row?.ended()
@@ -182,7 +177,7 @@ async function role(
         report(
           `session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); restarting in a fresh session.`,
         )
-        await restoreWriteCheckout(directory, before, run, error)
+        await restoreWriteCheckout(state, options.files, run, error)
         return REPEAT
       }
     })

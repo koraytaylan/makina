@@ -4,18 +4,22 @@ import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
-import { git } from "./git.ts"
+import { git, shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { withDisposableScratchCheckout } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
-import type { PlanAmendmentResult } from "./planAmendmentEscalation.ts"
-import { refundToolchainAmendment } from "./planAmendmentEscalation.ts"
+import {
+  type PlanAmendmentResult,
+  refundInterruptedEscalation,
+  refundToolchainAmendment,
+} from "./planAmendmentEscalation.ts"
 import { amendWithRefund, draftScratchAmendment, settlePlanAmendment } from "./planAmendmentRun.ts"
 import { clearReturnedCorrection, recordPlanCorrection } from "./planCorrectionRecord.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
 import { taskPlanAmendmentPacket } from "./promptsAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /**
  * The outcome of a task's plan-amendment escalation: the amended contract, why none applies, or
@@ -72,20 +76,48 @@ function applyDraftedAmendment(
       kept: currentBefore.head,
       amendment: true,
     })
-    const applied = await git(integrationWorktree, [
-      "cherry-pick",
-      "--no-commit",
-      drafted.amendedHead,
-    ])
-    if (applied.code === 0) {
-      return settlePlanAmendment(
+    try {
+      const applied = await git(integrationWorktree, [
+        "cherry-pick",
+        "--no-commit",
+        drafted.amendedHead,
+      ])
+      if (applied.code === 0) {
+        const settled = await settlePlanAmendment(
+          { deps, checkpoint, integrationWorktree, before: currentBefore },
+          fallbackRequest(integrationWorktree).commitMessage,
+          drafted.report,
+        )
+        if (settled.plan === undefined) {
+          const restored = await restoreCheckout(integrationWorktree, currentBefore, {
+            allowDetached: false,
+          })
+          if (!restored) {
+            throw new UnrestoredCheckoutError(
+              `integration checkout ${integrationWorktree} could not be restored to ${shortOid(currentBefore.head)} after plan amendment`,
+            )
+          }
+          await clearReturnedCorrection(deps.root, checkpoint, currentBefore)
+        }
+        return settled
+      }
+      const restored = await restoreCheckout(integrationWorktree, currentBefore, {
+        allowDetached: false,
+      })
+      if (!restored) {
+        throw new UnrestoredCheckoutError(
+          `integration checkout ${integrationWorktree} could not be restored to ${shortOid(currentBefore.head)} after cherry-pick conflict`,
+        )
+      }
+      await clearReturnedCorrection(deps.root, checkpoint, currentBefore)
+    } catch (error) {
+      await refundInterruptedEscalation(
         { deps, checkpoint, integrationWorktree, before: currentBefore },
-        fallbackRequest(integrationWorktree).commitMessage,
-        drafted.report,
+        error,
+        refund,
       )
+      throw error
     }
-    await restoreCheckout(integrationWorktree, currentBefore, { allowDetached: false })
-    await clearReturnedCorrection(deps.root, checkpoint, currentBefore)
     return amendWithRefund(
       { deps, checkpoint, integrationWorktree, before: currentBefore },
       fallbackRequest(integrationWorktree),
@@ -125,7 +157,7 @@ async function amendPlanForTask(options: {
   }
   const buildRequest = (worktree: string) =>
     amendmentRequestFor({ deps, taskId, taskWorktree, evidence }, worktree)
-  const startHead = await revParse(integrationWorktree, "HEAD")
+  const startHead = await serialized(() => revParse(integrationWorktree, "HEAD"))
   const drafted = await withDisposableScratchCheckout(
     deps.root,
     {

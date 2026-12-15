@@ -32,6 +32,7 @@ import { amendmentCorrectionPacket } from "./promptsAmendment.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { runCardAgentSink } from "./taskStages.ts"
 import type { Plan } from "./types.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /** Run one amendment architect, refunding the spent escalation when its result was never judged. */
 async function amendWithRefund(
@@ -105,9 +106,14 @@ function architectScopeConfig(scope: AmendmentScope, request: AmendmentRequest) 
     },
     restartable: isRecoverableRoleSession,
     beforeRestart: async () => {
-      await restoreCheckout(integrationWorktree, scope.before, {
+      const restored = await restoreCheckout(integrationWorktree, scope.before, {
         allowDetached: scope.before.branch === "",
       })
+      if (!restored) {
+        throw new UnrestoredCheckoutError(
+          `checkout ${integrationWorktree} could not be restored before restarting plan amendment`,
+        )
+      }
     },
     restartLog: (error: unknown, attempt: number) =>
       `plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same ${request.subject}`,

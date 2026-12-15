@@ -183,7 +183,11 @@ async function architectCorrection(
     onSuccess: (reply: string) => Promise.resolve(reply),
     restartable: isRecoverableRoleSession,
     beforeRestart: async () => {
-      await restoreCheckout(integrationWorktree, before, { allowDetached: false })
+      if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) {
+        throw new UnrestoredCheckoutError(
+          `integration checkout ${integrationWorktree} could not be restored before restarting ${use.subject}`,
+        )
+      }
     },
     restartLog: (error, attempt) =>
       `${use.subject} architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with ${use.restartWith}`,

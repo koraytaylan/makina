@@ -58,7 +58,7 @@ async function amendTaskPlan(
     "amend",
   )
   const result = await amendPlanForTask({
-    deps,
+    deps: { ...deps, plan: context.contract.plan },
     checkpoint,
     taskId: task.id,
     taskWorktree: worktree,

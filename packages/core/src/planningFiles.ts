@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { EXECUTION_DIRECTORY } from "./executionFields.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { gitOk } from "./git.ts"
+import { git, gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { safePlanningParents } from "./planningBranch.ts"
@@ -151,6 +151,63 @@ function commitPlanningFiles(
   })
 }
 
+function ownedRollbackPath(raw: string): string | undefined {
+  let path = raw
+  if (path.endsWith("**")) {
+    path = path.slice(0, -2)
+  }
+  while (path.endsWith("/")) {
+    path = path.slice(0, -1)
+  }
+  if (path === "" || path === "." || path === "..") {
+    return undefined
+  }
+  return path
+}
+
+/**
+ * Restore only `paths` in the shared planning checkout to `HEAD` (unstaging them, removing
+ * untracked entries under them, and checking out any tracked entries from `HEAD`). Serialized
+ * through `state.commits` so concurrent siblings' commits and uncommitted edits outside `paths`
+ * are untouched and `HEAD` never moves.
+ */
+function restorePlanningFiles(
+  state: PlanningState,
+  run: PlanningRun,
+  paths: readonly string[],
+): Promise<void> {
+  const targets = [
+    ...new Set(paths.map(ownedRollbackPath).filter((path): path is string => path !== undefined)),
+  ]
+  if (targets.length === 0) {
+    return Promise.resolve()
+  }
+  const { directory } = run.record
+  return state.commits.run(run.repositoryKey, async () => {
+    await git(directory, ["reset", "-q", "HEAD", "--", ...targets])
+    await gitOk(directory, ["clean", "-fd", "--", ...targets])
+    const tracked = (
+      await gitOk(directory, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...targets])
+    )
+      .split("\0")
+      .filter(Boolean)
+    if (tracked.length > 0) {
+      await gitOk(directory, ["checkout", "HEAD", "--", ...tracked])
+    }
+    const dirty = await gitOk(directory, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--",
+      ...targets,
+    ])
+    if (dirty !== "") {
+      throw new Error(`planning files could not be restored to HEAD: ${targets.join(", ")}`)
+    }
+  })
+}
+
 export {
   assertDiscoveryUnchanged,
   commitPlanningFiles,
@@ -158,4 +215,5 @@ export {
   planDocumentPaths,
   planningPermissions,
   planningSnapshot,
+  restorePlanningFiles,
 }
