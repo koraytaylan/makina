@@ -8,11 +8,12 @@ import { readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { unlessMissing } from "@makina/core/fsPath.ts"
-import { readPluginDirs, readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
+import { readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { pointedSnapshots, removeEntries } from "./pluginEntries.ts"
 import {
-  makinaEntryJudge,
+  claudeNamedSnapshots,
+  judgedPluginDirs,
   pruneSnapshots,
   renewSnapshots,
   type SnapshotPaths,
@@ -22,34 +23,6 @@ import {
 interface UninstallReport {
   readonly openCodeEntries: readonly string[]
   readonly claudeEntries: readonly string[]
-}
-
-/**
- * The Claude Code settings' plugin folders, as `readSettings` reads them, split into makina's own and the others, and
- * the snapshots they name.
- */
-async function judgedPluginDirs(paths: SnapshotPaths, readSettings = readPluginDirs) {
-  const read = await readSettings(paths.claudeSettings)
-  const judge = await makinaEntryJudge(paths)
-  const judged = await Promise.all(read.entries.map(judge))
-  return {
-    read,
-    ours: read.entries.filter((_, index) => judged[index]?.ours),
-    others: read.entries.filter((_, index) => !judged[index]?.ours),
-    snapshots: judged.flatMap(({ snapshot }) => snapshot ?? []),
-  }
-}
-
-/**
- * The snapshots the Claude Code settings name, judged for an uninstall that leaves them as they are: undefined when
- * they cannot be read, so the prune, which must keep those snapshots, is skipped.
- */
-async function claudeNamedSnapshots(paths: SnapshotPaths): Promise<string[] | undefined> {
-  try {
-    return (await judgedPluginDirs(paths)).snapshots
-  } catch {
-    return undefined
-  }
 }
 
 /** The snapshots a host this uninstall leaves names; undefined when they cannot be known, which skips the prune. */
@@ -85,16 +58,16 @@ async function uninstallHosts(paths: SnapshotPaths, host: HostChoice): Promise<U
   const kept = await stillNamed(paths, host, pointed)
   // Renewed before the hosts stop naming them, so a session still running from one keeps it for the retention.
   await renewSnapshots(paths, [...pointed, ...(settings?.snapshots ?? [])])
-  let openCodeEntries: string[] = []
-  if (servesHost(host, "opencode")) {
-    openCodeEntries = await removeEntries(paths)
-  }
   if (settings !== undefined && settings.ours.length > 0) {
     await writePluginDirs(settings.read, settings.others)
   }
   if (settings !== undefined) {
     // Claude Code loads no makina any more, so no session of its is superseded by what the pointer named.
     await rm(join(paths.snapshotHome, CURRENT_CLAUDE_SNAPSHOT), { force: true })
+  }
+  let openCodeEntries: string[] = []
+  if (servesHost(host, "opencode")) {
+    openCodeEntries = await removeEntries(paths)
   }
   const home = await unlessMissing(readdir(paths.snapshotHome))
   if (kept !== undefined && home !== undefined) {

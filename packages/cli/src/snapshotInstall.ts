@@ -30,8 +30,8 @@ import {
 
 import {
   GUARD_PLUGIN_FOLDER,
-  readPluginDirs,
   readWritablePluginDirs,
+  requireCurrentSettings,
   requireListable,
   writePluginDirs,
 } from "./claudeSettings.ts"
@@ -47,7 +47,8 @@ import {
 import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
 import {
   COMPLETE_MARKER,
-  makinaEntryJudge,
+  claudeNamedSnapshots,
+  judgedPluginDirs,
   pruneSnapshots,
   renewSnapshots,
   type SnapshotPaths,
@@ -60,12 +61,6 @@ import { requireClaudeProgram, requireLoadablePlugins } from "./snapshotValidate
 interface InstallOptions {
   readonly host?: HostChoice
   readonly source?: SnapshotSource
-}
-
-/** The Claude Code settings an install plans to write, and the snapshots the entries it replaces named. */
-interface ClaudeSettingsPlan {
-  readonly previous: string[]
-  readonly write: () => Promise<void>
 }
 
 /**
@@ -138,72 +133,41 @@ async function recordClaudeSnapshot(paths: SnapshotPaths, pluginDir: string): Pr
   )
 }
 
-/**
- * Plans naming `pluginDir` and its guard plugin in the Claude Code settings' plugin folder list in place of every
- * entry of makina's own (a snapshot, this checkout or another folder of either plugin), keeping every other entry:
- * `previous` is every snapshot a replaced entry named, and `write` writes the list. The settings are read again here,
- * by `readSettings`, after the snapshot was built, so an edit Claude Code made to them since the first check survives
- * the write.
+/** Recompute the list after renewal and OpenCode writes, preserving intervening Claude edits.
+ * A failed pointer update can restore only the settings this invocation wrote.
  */
-async function planClaudeSettings(
+async function pinClaude(
   paths: SnapshotPaths,
   pluginDir: string,
-  readSettings = readWritablePluginDirs,
-): Promise<ClaudeSettingsPlan> {
-  const read = await readSettings(paths.claudeSettings)
-  const judge = await makinaEntryJudge(paths)
-  const judged = await Promise.all(read.entries.map(judge))
-  const entries = [
-    ...read.entries.filter((_, index) => !judged[index]?.ours),
-    pluginDir,
-    join(pluginDir, GUARD_PLUGIN_FOLDER),
-  ]
-  return {
-    previous: judged.flatMap(({ snapshot }) => snapshot ?? []),
-    write: async () => {
-      const changed = entries.join() !== read.entries.join()
-      let rawBefore: string | undefined
-      if (changed) {
-        rawBefore = await unlessMissing(readFile(read.file, "utf8"))
-        await writePluginDirs(read, entries)
-      }
-      try {
-        await recordClaudeSnapshot(paths, pluginDir)
-      } catch (error) {
-        if (!changed) {
-          throw error
-        }
-        const restore = async () => {
-          if (rawBefore === undefined) {
-            await rm(read.file, { force: true })
-          } else {
-            await writeFileKeepingMode(read.file, rawBefore, { durable: true })
-          }
-        }
-        return failAfterCleanup(error, [restore], "Claude settings")
-      }
-    },
+  previous: readonly string[],
+): Promise<void> {
+  const { read, others, snapshots } = await judgedPluginDirs(paths, readWritablePluginDirs)
+  const added = snapshots.filter((dir) => !previous.includes(dir))
+  if (added.length > 0) {
+    await renewSnapshots(paths, added)
   }
-}
-
-/**
- * The Claude Code side of an install: the settings plan when it serves Claude Code; otherwise a plan that never
- * writes the settings, or undefined when they cannot be read, so the prune, which must keep the snapshot they name,
- * is skipped rather than guessing.
- */
-async function claudeSettingsFor(
-  paths: SnapshotPaths,
-  snapshot: string,
-  claude: boolean,
-): Promise<ClaudeSettingsPlan | undefined> {
-  if (claude) {
-    return planClaudeSettings(paths, snapshot)
+  const entries = [...others, pluginDir, join(pluginDir, GUARD_PLUGIN_FOLDER)]
+  if (
+    entries.length === read.entries.length &&
+    entries.every((entry, index) => entry === read.entries[index])
+  ) {
+    await requireCurrentSettings(read, read.text)
+    return recordClaudeSnapshot(paths, pluginDir)
   }
+  const written = await writePluginDirs(read, entries)
   try {
-    const plan = await planClaudeSettings(paths, snapshot, readPluginDirs)
-    return { previous: plan.previous, write: () => Promise.resolve() }
-  } catch {
-    return undefined
+    await recordClaudeSnapshot(paths, pluginDir)
+  } catch (error) {
+    const beforeRename = () => requireCurrentSettings(read, written)
+    const restore = async () => {
+      if (read.text === undefined) {
+        await beforeRename()
+        await rm(read.file, { force: true })
+      } else {
+        await writeFileKeepingMode(read.file, read.text, { durable: true, beforeRename })
+      }
+    }
+    return failAfterCleanup(error, [restore], "Claude settings")
   }
 }
 
@@ -269,9 +233,9 @@ async function cleanupUnusedSnapshot(
     if (previous.includes(snapshot) || freshPointed.includes(snapshot)) {
       return
     }
-    const currentSettings = await claudeSettingsFor(paths, snapshot, false)
+    const currentSettings = await claudeNamedSnapshots(paths)
     if (currentSettings !== undefined) {
-      if (!currentSettings.previous.includes(snapshot)) {
+      if (!currentSettings.includes(snapshot)) {
         await rm(snapshot, { recursive: true, force: true }).catch(() => undefined)
       }
       return
@@ -313,22 +277,25 @@ async function installSnapshot(
   }
   const previous = await pointedSnapshots(paths)
   const { target: snapshot, built } = await buildSnapshot(paths, source, name)
-  let settings: ClaudeSettingsPlan | undefined
+  let settings: string[] | undefined
   let rollbackOpenCode: OpenCodeState | undefined
   try {
     if (claude) {
       await requireLoadablePlugins(snapshot, paths.validatePlugin)
+      settings = (await judgedPluginDirs(paths, readWritablePluginDirs)).snapshots
+    } else {
+      settings = await claudeNamedSnapshots(paths)
     }
-    settings = await claudeSettingsFor(paths, snapshot, claude)
-    const named = [...previous, ...(settings?.previous ?? [])]
-    // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
-    // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
+    const named = [...previous, ...(settings ?? [])]
+    // Renew both generations before a concurrent prune can see the old one as unreferenced.
     await renewSnapshots(paths, [snapshot, ...named])
     if (opencode) {
       rollbackOpenCode = await readOpenCodeState(paths)
       await pointEntriesAtSnapshot(paths, snapshot)
     }
-    await settings?.write()
+    if (claude) {
+      await pinClaude(paths, snapshot, named)
+    }
   } catch (error) {
     const restore = async () => {
       if (rollbackOpenCode !== undefined) {
@@ -342,7 +309,7 @@ async function installSnapshot(
     )
   }
   if (settings !== undefined) {
-    const keep = [snapshot, ...previous, ...settings.previous]
+    const keep = [snapshot, ...previous, ...settings]
     await pruneSnapshots(paths, keep)
   }
   return snapshot
@@ -351,15 +318,14 @@ async function installSnapshot(
 /** Point the entries and the Claude Code settings back at the checkout, restoring the live-reload behavior. */
 async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   requireListable(paths.repository)
-  await readWritablePluginDirs(paths.claudeSettings)
   const previous = await pointedSnapshots(paths)
-  const settings = await planClaudeSettings(paths, paths.repository)
+  const { snapshots: settings } = await judgedPluginDirs(paths, readWritablePluginDirs)
   // The snapshots a host loaded until now are named as of now, renewed before the entries and settings stop naming them.
-  await renewSnapshots(paths, [...previous, ...settings.previous])
+  await renewSnapshots(paths, [...previous, ...settings])
   const rollbackOpenCode = await readOpenCodeState(paths)
   try {
     await writeLiveEntries(paths, join(paths.repository, OPENCODE_PACKAGE))
-    await settings.write()
+    await pinClaude(paths, paths.repository, settings)
   } catch (error) {
     return failAfterCleanup(
       error,

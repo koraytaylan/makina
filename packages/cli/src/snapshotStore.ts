@@ -9,7 +9,7 @@ import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { relativeInside } from "@makina/core/planPaths.ts"
-import { entryPath, GUARD_PLUGIN_FOLDER, pluginName } from "./claudeSettings.ts"
+import { entryPath, GUARD_PLUGIN_FOLDER, pluginName, readPluginDirs } from "./claudeSettings.ts"
 import { NODE_MODULES } from "./snapshotDependencies.ts"
 import type { PluginValidator } from "./snapshotValidate.ts"
 
@@ -202,9 +202,39 @@ async function renewSnapshots(paths: SnapshotPaths, snapshots: readonly string[]
   )
 }
 
+/**
+ * The Claude Code settings' plugin folders, as `readSettings` reads them, split into makina's own and the others, and
+ * the snapshots they name.
+ */
+async function judgedPluginDirs(paths: SnapshotPaths, readSettings = readPluginDirs) {
+  const read = await readSettings(paths.claudeSettings)
+  const judge = await makinaEntryJudge(paths)
+  const judged = await Promise.all(read.entries.map(judge))
+  return {
+    read,
+    ours: read.entries.filter((_, index) => judged[index]?.ours),
+    others: read.entries.filter((_, index) => !judged[index]?.ours),
+    snapshots: judged.flatMap(({ snapshot }) => snapshot ?? []),
+  }
+}
+
+/**
+ * The snapshots the Claude Code settings name, judged for a command that leaves them as they are: undefined when
+ * they cannot be read, so the prune, which must keep those snapshots, is skipped.
+ */
+async function claudeNamedSnapshots(paths: SnapshotPaths): Promise<string[] | undefined> {
+  try {
+    return (await judgedPluginDirs(paths)).snapshots
+  } catch {
+    return undefined
+  }
+}
+
 export type { SnapshotPaths }
 export {
   COMPLETE_MARKER,
+  claudeNamedSnapshots,
+  judgedPluginDirs,
   makinaEntryJudge,
   pruneSnapshots,
   RETAINED_SNAPSHOT_MS,

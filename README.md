@@ -1234,7 +1234,11 @@ entries in `~/.config/opencode/plugins/makina`. The other host's settings and
 entries are left exactly as they are. An install for Claude Code first checks
 with `claude plugin validate` that Claude Code would load the snapshot, and is
 refused, changing nothing, when no `claude` program is on `PATH`. A failed
-install changes no entry and no setting. Then start a new Claude Code session
+install restores the original entries and settings when it can do so safely.
+Makina rereads Claude Code settings after preparing the snapshot and keeps
+intervening edits. If it detects another edit just before replacement or
+rollback, it leaves the newer settings in place. Retry once edits have stopped.
+Then start a new Claude Code session
 or restart OpenCode, and run `/makina-init` in a repository. With no host named,
 `makina install` updates the hosts makina is installed for, and asks only where
 it is installed for none; it is refused, changing nothing, when the Claude Code

@@ -101,6 +101,12 @@ const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
   "EISDIR",
 ])
 
+interface ReplacementOptions {
+  durable?: boolean
+  /** Recheck the destination after preparing the replacement. Throw to discard the temporary file. */
+  beforeRename?: () => Promise<void>
+}
+
 /**
  * Replace `path` with `text` atomically: readers see the old content or the new
  * content, never a partial write. The text goes to a uniquely named sibling
@@ -119,7 +125,7 @@ const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
 async function writeFileAtomic(
   path: string,
   text: string,
-  options: { mode?: number; durable?: boolean } = {},
+  options: ReplacementOptions & { mode?: number } = {},
 ): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`
   const { mode, durable = false } = options
@@ -137,6 +143,9 @@ async function writeFileAtomic(
       if (mode !== undefined) {
         await chmod(temporary, mode)
       }
+    }
+    if (options.beforeRename) {
+      await options.beforeRename()
     }
     await rename(temporary, path)
   } catch (error) {
@@ -161,7 +170,7 @@ const PERMISSION_MODULUS = 0o1_0000
 async function writeFileKeepingMode(
   path: string,
   text: string,
-  options: { durable?: boolean } = {},
+  options: ReplacementOptions = {},
 ): Promise<void> {
   const mode = await unlessMissing(stat(path).then((info) => info.mode % PERMISSION_MODULUS))
   await writeFileAtomic(path, text, { ...options, mode })

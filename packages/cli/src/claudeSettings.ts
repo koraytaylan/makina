@@ -39,6 +39,8 @@ const HOME_PREFIX = "~/"
 
 /** The settings as read: the file, its parsed object and env, and the plugin folder entries. */
 interface PluginDirsSettings {
+  readonly path: string
+  readonly text: string | undefined
   readonly file: string
   readonly settings: Record<string, unknown>
   readonly env: Record<string, unknown>
@@ -118,6 +120,8 @@ async function readPluginDirs(path: string): Promise<PluginDirsSettings> {
   }
   // Claude Code trims each entry before it loads the folder, so the entries are judged trimmed too.
   return {
+    path,
+    text,
     file,
     settings,
     env,
@@ -224,6 +228,22 @@ function entryPath(
   return resolve(entry)
 }
 
+/** Check the original link target and bytes immediately before replacement, including on rollback. */
+async function requireCurrentSettings(
+  read: PluginDirsSettings,
+  expected: string | undefined,
+): Promise<void> {
+  await requireWritable(read.file)
+  if (
+    (await canonicalPath(read.path)) !== read.file ||
+    (await unlessMissing(readFile(read.file, "utf8"))) !== expected
+  ) {
+    throw new Error(
+      `Claude Code settings at ${read.path} changed during the update. The newer settings were kept. Retry the command.`,
+    )
+  }
+}
+
 /**
  * Writes `entries` as the plugin folder list, keeping every other setting: the file
  * is replaced atomically and flushed, created with the old file's exact permission bits.
@@ -233,7 +253,7 @@ function entryPath(
 async function writePluginDirs(
   read: PluginDirsSettings,
   entries: readonly string[],
-): Promise<void> {
+): Promise<string> {
   const { [CLAUDE_CODE_PLUGIN_DIRS_KEY]: _, ...others } = read.env
   let env: Record<string, unknown> = others
   if (entries.length > 0) {
@@ -241,7 +261,11 @@ async function writePluginDirs(
   }
   const text = `${JSON.stringify({ ...read.settings, env }, null, 2)}\n`
   await mkdir(dirname(read.file), { recursive: true })
-  await writeFileKeepingMode(read.file, text, { durable: true })
+  await writeFileKeepingMode(read.file, text, {
+    durable: true,
+    beforeRename: () => requireCurrentSettings(read, read.text),
+  })
+  return text
 }
 
 export {
@@ -254,6 +278,7 @@ export {
   pluginName,
   readPluginDirs,
   readWritablePluginDirs,
+  requireCurrentSettings,
   requireListable,
   writePluginDirs,
 }
