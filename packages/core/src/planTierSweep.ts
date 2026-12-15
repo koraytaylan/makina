@@ -184,14 +184,17 @@ async function sweepPlanTier(
     startedAt: started,
   })
   const rows = cardGateRows(runCardAgentSink(deps, INTEGRATION_CARD))
+  const inputDigests = new Map<number, string>()
   const { sweep, pass, cleanPassMs } = await runTierGates(deps, checkpoint, integrationWorktree, {
     gates,
     started,
     rows,
+    inputDigests,
   })
   const { results, unstable } = await confirmFailures(deps, gates, sweep.results, {
     integrationWorktree,
     pass,
+    inputDigests,
   })
   // A gate the second run changed the verdict of shows as that run left it.
   results.forEach((result, index) => {
@@ -234,7 +237,12 @@ async function runTierGates(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
-  sweeping: { gates: Gate[]; started: number; rows: CardGateRows | undefined },
+  sweeping: {
+    gates: Gate[]
+    started: number
+    rows: CardGateRows | undefined
+    inputDigests: Map<number, string>
+  },
 ): Promise<{ sweep: FixedSweep; pass: CheckoutState | undefined; cleanPassMs: number }> {
   const { gates, started, rows } = sweeping
   const report = integrationGateReporter(deps, started)
@@ -247,6 +255,7 @@ async function runTierGates(
         rows?.progress(progress)
         return report(progress)
       },
+      inputDigests: sweeping.inputDigests,
       onResult: rows?.result,
       onRunning: rows?.running,
       rejectCheckoutChanges: true,

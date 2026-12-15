@@ -33,6 +33,7 @@ interface ProofOptions {
  * while every later lookup and the post-execution change check read the checkout again.
  */
 interface VerifiedGateOptions extends ProofOptions {
+  onDigest?: (digest: string) => void
   precomputedDigest?: string
   precomputedSnapshot?: string
   onAfterSnapshot?: (snapshot: string) => void
@@ -153,6 +154,7 @@ async function verifiedGate(
     return (await execute({ read })).result
   }
   const { digest, snapshot: before } = keyed
+  proof.onDigest?.(digest)
   signal?.throwIfAborted()
   const cached = await cachedProof(acceptableKeys(digest, checked))
   if (cached) {
@@ -348,5 +350,5 @@ async function waitForProof(
   }
 }
 
-export type { ProofCheckout, VerifiedExecution }
+export type { ProofCheckout, VerifiedExecution, VerifiedGateOptions }
 export { reusableProof, verifiedGate }

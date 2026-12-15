@@ -1,10 +1,14 @@
 import { expect, spyOn, test } from "bun:test"
 import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import {
+  checkoutFixture,
   execution,
   fixture,
   SHA256_HEX_PATTERN,
@@ -137,3 +141,59 @@ test("an input swapped while its proof key is computed is named by its declared 
     swapped.mockRestore()
   }
 })
+
+test("a cached declared input changed between cached checks invalidates its own gate", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const gates = [
+    { name: "first", command: "grep -q original input", inputs: ["input"] },
+    { name: "second", command: "test ! -f config", inputs: ["config"] },
+  ]
+  const checked = { rejectCheckoutChanges: true }
+  expect((await runGates(gates, root, noop, checked)).every((result) => result.passed)).toBe(true)
+  const results = await runGates(gates, root, noop, {
+    ...checked,
+    onProgress: async ({ gate, kind }) => {
+      if (gate.name === "second" && kind === "start") {
+        await writeFile(join(root, "input"), "changed")
+      }
+    },
+  })
+  expect(results[1]?.reused).toBe(true)
+  expect(results[0]).toMatchObject({ passed: false, violation: true })
+  expect(results[0]?.output).toContain("Declared verification inputs changed during the gate sweep")
+  expect((await runGates(gates, root, noop, checked))[0]?.passed).toBe(false)
+})
+
+test.each(["echo changed > dep", "rm dep && ln -s input dep"])(
+  "a later gate changing an earlier ignored input with %s invalidates the sweep",
+  async (command) => {
+    const { root } = await checkoutFixture(scratch)
+    await writeFile(join(root, ".gitignore"), "dep\n")
+    await writeFile(join(root, "dep"), "original")
+    const gates = [
+      { name: "first", command: "grep -q original dep", inputs: ["dep"] },
+      { name: "second", command },
+    ]
+    const reported: string[] = []
+    let finalSnapshot: string | undefined = "unreported"
+    const results = await runGates(gates, root, noop, {
+      rejectCheckoutChanges: true,
+      initialSnapshot: await checkoutSnapshot(root),
+      onResult: (gate, result) => {
+        if (!result.passed) {
+          reported.push(gate.name)
+        }
+      },
+      onFinalSnapshot: (snapshot) => {
+        finalSnapshot = snapshot
+      },
+    })
+    expect(results[1]?.passed).toBe(true)
+    expect(results[0]).toMatchObject({ passed: false, violation: true })
+    expect(results[0]?.output).toContain(
+      "Declared verification inputs changed during the gate sweep",
+    )
+    expect(finalSnapshot).toBeUndefined()
+    expect(reported).toEqual(["first"])
+  },
+)

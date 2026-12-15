@@ -1,9 +1,11 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { failedExecution } from "./gateFingerprint.ts"
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
-import type { CheckoutProofRead } from "./proofDigest.ts"
+import { type CheckoutProofRead, sweepInputReader } from "./proofDigest.ts"
+import { forEachSequentially } from "./sequential.ts"
 import {
   realOrListedPath,
   SHARED_CONTROL_CHANGE,
@@ -163,6 +165,41 @@ function preparationViolation(
   return undefined
 }
 
+/** Ignored files can be declared inputs. A later gate can change them without changing the checkout snapshot. */
+async function verifySweepInputs(
+  gates: readonly Gate[],
+  results: GateResult[],
+  worktree: string,
+  { inputDigests, signal, onResult }: GateRunOptions,
+): Promise<void> {
+  if (!inputDigests?.size || results.some((result) => !result.passed)) {
+    return
+  }
+  const read = sweepInputReader(worktree, signal)
+  await forEachSequentially(inputDigests, async ([index, digest]) => {
+    const gate = gates[index]
+    const result = results[index]
+    if (!(gate && result)) {
+      return
+    }
+    let change = "Declared verification inputs changed during the gate sweep"
+    try {
+      if ((await read(gate)) === digest) {
+        return
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      change += `: ${errorMessage(error)}`
+    }
+    const failure = failedExecution(
+      { result, basis: result.output },
+      `${change}. Run '${gate.name}' again on the current inputs.`,
+    ).result
+    results[index] = failure
+    onResult?.(gate, failure)
+  })
+}
+
 /** Invalidate the final result when the checkout no longer matches the sweep’s first read. */
 async function verifiedSweepSnapshot(
   worktree: string,
@@ -189,4 +226,10 @@ async function verifiedSweepSnapshot(
   return undefined
 }
 
-export { checkedGate, preparationState, preparationViolation, verifiedSweepSnapshot }
+export {
+  checkedGate,
+  preparationState,
+  preparationViolation,
+  verifiedSweepSnapshot,
+  verifySweepInputs,
+}

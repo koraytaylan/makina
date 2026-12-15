@@ -98,11 +98,45 @@ function sortedProcessEnvironment(
  * path, mode and bytes; the checking mode is applied separately by the proof key.
  */
 async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal): Promise<string> {
-  const matches = await inputPaths(gate.inputs ?? [], directory, signal)
-  const closure = await inputClosure([...matches], directory, signal)
+  return digestEntries(gate, directory, await hashedInputs(gate.inputs ?? [], directory, signal))
+}
+
+/** Only gates with identical patterns share a closure, and only during one uninterrupted final check. */
+function sweepInputReader(directory: string, signal?: AbortSignal) {
+  const closures = new Map<string, Awaited<ReturnType<typeof hashedInputs>>>()
+  return async (gate: Gate): Promise<string> => {
+    signal?.throwIfAborted()
+    const patterns = gate.inputs ?? []
+    const key = JSON.stringify(patterns)
+    let hashed = closures.get(key)
+    if (!hashed) {
+      hashed = await hashedInputs(patterns, directory, signal)
+      closures.set(key, hashed)
+    }
+    return digestEntries(gate, directory, hashed)
+  }
+}
+
+async function digestEntries(
+  gate: Gate,
+  directory: string,
+  hashed: Awaited<ReturnType<typeof hashedInputs>>,
+): Promise<string> {
   const hash = createHash("sha256").update(
     JSON.stringify({ directory, gate, environment: await gateEnvironment(directory) }),
   )
+  for (const entry of hashed) {
+    hash.update(JSON.stringify([entry.path, entry.mode]))
+    if (entry.digest !== undefined) {
+      hash.update(entry.digest)
+    }
+  }
+  return hash.digest("hex")
+}
+
+async function hashedInputs(patterns: string[], directory: string, signal?: AbortSignal) {
+  const matches = await inputPaths(patterns, directory, signal)
+  const closure = await inputClosure([...matches], directory, signal)
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
   const hashed = await mapBounded(ordered, INPUT_HASH_CONCURRENCY, async ([path, info]) => {
     signal?.throwIfAborted()
@@ -113,13 +147,7 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
     return { path, mode: info.mode, digest }
   })
   signal?.throwIfAborted()
-  for (const entry of hashed) {
-    hash.update(JSON.stringify([entry.path, entry.mode]))
-    if (entry.digest !== undefined) {
-      hash.update(entry.digest)
-    }
-  }
-  return hash.digest("hex")
+  return hashed
 }
 
 /**
@@ -264,4 +292,5 @@ export {
   proofDigest,
   proofRead,
   sortedProcessEnvironment,
+  sweepInputReader,
 }

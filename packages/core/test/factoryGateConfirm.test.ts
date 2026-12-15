@@ -88,3 +88,37 @@ test("runArchitectScope wraps unconfirmed finishAfterTurn failures in Unrestored
     }),
   ).rejects.toBeInstanceOf(UnrestoredCheckoutError)
 })
+
+test("a passing confirmation cannot invalidate an earlier declared input", async () => {
+  const worktree = await checkout()
+  await mkdir(join(worktree, "out"))
+  await writeFile(join(worktree, "out", "dep"), "original")
+  const pass = await checkoutState(worktree)
+  const gates = [
+    { name: "first", command: "grep -q original out/dep", inputs: ["out/dep"] },
+    {
+      name: "second",
+      command:
+        "if test -f out/retry; then echo changed > out/dep; else touch out/retry; exit 1; fi",
+    },
+  ]
+  const inputDigests = new Map<number, string>()
+  const initial = await gatesModule.runGates(gates, worktree, () => undefined, {
+    rejectCheckoutChanges: true,
+    inputDigests,
+  })
+  expect(initial.map((result) => result.passed)).toEqual([true, false])
+  const deps = {
+    root: worktree,
+    [INVOKING_SESSION_ID_KEY]: "sess",
+    config: { ...parseFactoryConfig(""), gateConfirmSeconds: GATE_CONFIRM_SECONDS },
+    api: { synthetic: () => Promise.resolve() },
+    log: () => undefined,
+  } as unknown as FactoryDeps
+  const confirmed = await confirmFailures(deps, gates, initial, {
+    integrationWorktree: worktree,
+    pass,
+    inputDigests,
+  })
+  expect(confirmed.results[0]).toMatchObject({ passed: false, violation: true })
+})

@@ -1,6 +1,7 @@
 /** The second run of a failed final plan gate: which failures are run again, and what a second run settles. */
 import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { verifySweepInputs } from "./gateGuard.ts"
 import type { GateResult } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { formatDuration } from "./progress.ts"
@@ -24,7 +25,11 @@ async function confirmFailures(
   deps: FactoryDeps,
   gates: readonly Gate[],
   results: GateResult[],
-  checkout: { integrationWorktree: string; pass: CheckoutState | undefined },
+  checkout: {
+    integrationWorktree: string
+    pass: CheckoutState | undefined
+    inputDigests?: Map<number, string>
+  },
 ): Promise<{ results: GateResult[]; unstable: string[] }> {
   const { integrationWorktree, pass } = checkout
   const unstable: string[] = []
@@ -76,6 +81,12 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       output: `${again.output}\nThis gate failed once and passed when the host ran it again on the same tree.`,
     }
   })
+  if (unstable.length > 0) {
+    await verifySweepInputs(gates, confirmed, integrationWorktree, {
+      signal: deps.signal,
+      inputDigests: checkout.inputDigests,
+    })
+  }
   return { results: confirmed, unstable }
 }
 

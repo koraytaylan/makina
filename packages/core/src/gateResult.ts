@@ -76,6 +76,8 @@ interface GateRunOptions {
   continueAfterFailure?: boolean
   /** Skip reading and storing cached host proofs; used by lifecycle/witness sweeps that must always execute. */
   bypassCache?: boolean
+  /** Receives this pass's declared input digests by gate position for a later failure confirmation. */
+  inputDigests?: Map<number, string>
   /** Precomputed checkout snapshot for the first gate's cache/checkout guard, when just measured. */
   initialSnapshot?: string
   /** Receives the latest unchanged checkout snapshot when the sweep finishes, or undefined when stale. */
