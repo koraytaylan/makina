@@ -204,3 +204,14 @@ test("content identity follows the work, not its commits or the excluded tree", 
   expect(await contentIdentity(root, "record")).not.toBe(dirty)
   expect(await gitOk(root, ["status", "--porcelain"])).toContain("?? untracked")
 })
+
+test("clean content identity matches after dirtied then committed without an excluded change", async () => {
+  const root = await repository()
+  await mkdir(join(root, "record"))
+  await writeFile(join(root, "record/status"), "todo\n")
+  await commitAll(root, "test: base")
+  await writeFile(join(root, "input"), "v2\n")
+  const dirty = await contentIdentity(root, "record")
+  await commitAll(root, "test: commit v2")
+  expect(await contentIdentity(root, "record")).toBe(dirty)
+})

@@ -155,3 +155,41 @@ test("unusableRound drops only the scope verdicts citing lines past EOF and pres
     "scope-ok": { verdict: "REJECT", findings: [goodFinding], resolved: [] },
   })
 })
+
+test("unusableRound drops only the misplaced scope even when merged round findings are rebuilt objects", async () => {
+  const { root, head } = await judgedCommit()
+  await mkdir(join(root, ".makina", "factory", "0001-p"), { recursive: true })
+  const scopeFinding = finding(`mathmod.ts:${PAST_MODULE}`)
+  const goodFinding = finding(`mathmod.ts:${MODULE_LINES}`)
+  const roundRecord = {
+    key: "k1",
+    verdicts: {
+      "scope-ok": { verdict: "REJECT" as const, findings: [goodFinding], resolved: [] },
+      "scope-bad": { verdict: "REJECT" as const, findings: [scopeFinding], resolved: [] },
+    },
+  }
+  const tstate = { reviewAttempt: 1, reviewAttempts: 1, reviewRound: roundRecord }
+  const checkpoint = { slug: "0001-p", tasks: { t1: tstate } } as unknown as Checkpoint
+  const state = {
+    stage: "review",
+    evidence: "",
+    context: {
+      deps: { root, log: () => undefined } as unknown as FactoryDeps,
+      checkpoint,
+      worktree: root,
+      task: { id: "t1" },
+      tstate,
+    },
+  } as unknown as TaskDriveState
+  const round: TaskReviewRound = {
+    rejected: ["scope-ok", "scope-bad"],
+    uncovered: [],
+    findings: [{ title: "merged", file: `mathmod.ts:${PAST_MODULE}` }],
+    resolved: [],
+  }
+  const progress = await unusableRound(state, round, head, [])
+  expect(progress?.done).toBe(false)
+  expect(tstate.reviewRound.verdicts as Record<string, unknown>).toEqual({
+    "scope-ok": { verdict: "REJECT", findings: [goodFinding], resolved: [] },
+  })
+})

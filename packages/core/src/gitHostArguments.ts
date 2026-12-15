@@ -263,6 +263,9 @@ function stagedListing(args: readonly string[]): string[] | undefined {
 /** The Git arguments that list every index entry of the working tree Git runs in, from any directory inside it. */
 const WHOLE_INDEX_LISTING = [...INDEX_LISTING, END_OF_OPTIONS, WHOLE_WORKING_TREE] as const
 
+/** Lighter tag-only index listing (`-v -z`, without `--stage`) for {@link markEntries} when modes are unneeded. */
+const WHOLE_MARK_LISTING = ["ls-files", "-v", "-z", END_OF_OPTIONS, WHOLE_WORKING_TREE] as const
+
 /**
  * The Git arguments that stage every change of the working tree Git runs in, as `git add --all` does,
  * except at the paths `around`, which are named as a {@link WHOLE_INDEX_LISTING} names them. Git reads
@@ -283,6 +286,18 @@ interface IndexEntry {
   tag: string
   mode: string
   path: string
+}
+
+/** The entries a {@link WHOLE_MARK_LISTING} printed (`<tag> <path>\0`). */
+function markEntries(listing: string): IndexEntry[] {
+  return listing
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => ({
+      tag: entry.slice(0, 1),
+      mode: "",
+      path: entry.slice(2),
+    }))
 }
 
 /** The entries an {@link INDEX_LISTING} printed. */
@@ -380,6 +395,7 @@ export {
   hostArguments,
   INDEX_LISTING,
   indexEntries,
+  markEntries,
   markedPaths,
   SPARSE_RULES_CHECK,
   SPARSE_SETTINGS,
@@ -387,4 +403,5 @@ export {
   stagedListing,
   stagingAround,
   WHOLE_INDEX_LISTING,
+  WHOLE_MARK_LISTING,
 }

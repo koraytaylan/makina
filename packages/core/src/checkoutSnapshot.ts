@@ -178,7 +178,21 @@ function isStagedChange(record: string): boolean {
  * checked out inside counts as the commit it is at, which Git is not started inside it to read
  * (stageAll in git.ts).
  */
+async function hashTreeEntries(directory: string, tree: string, excluded: string): Promise<string> {
+  const hash = createHash("sha256")
+  const entries = (await gitOk(directory, ["ls-tree", "-r", "-z", tree])).split("\0")
+  for (const entry of entries) {
+    if (entry !== "" && !inPathTree(entry.slice(entry.indexOf("\t") + 1), excluded)) {
+      frameRecord(hash, entry)
+    }
+  }
+  return hash.digest("hex")
+}
+
 async function contentIdentity(directory: string, excluded: string): Promise<string> {
+  if (await statusClean(directory)) {
+    return hashTreeEntries(directory, "HEAD", excluded)
+  }
   const name = `makina-identity-${randomUUID()}`
   const indexFile = resolve(
     directory,
@@ -188,14 +202,7 @@ async function contentIdentity(directory: string, excluded: string): Promise<str
     await gitOk(directory, ["read-tree", "HEAD"], { indexFile })
     await stageAll(directory, indexFile)
     const tree = (await gitOk(directory, ["write-tree"], { indexFile })).trim()
-    const hash = createHash("sha256")
-    const entries = (await gitOk(directory, ["ls-tree", "-r", "-z", tree])).split("\0")
-    for (const entry of entries) {
-      if (entry !== "" && !inPathTree(entry.slice(entry.indexOf("\t") + 1), excluded)) {
-        frameRecord(hash, entry)
-      }
-    }
-    return hash.digest("hex")
+    return await hashTreeEntries(directory, tree, excluded)
   } finally {
     await rm(indexFile, { force: true })
   }

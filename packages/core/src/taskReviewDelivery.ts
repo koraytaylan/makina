@@ -5,7 +5,6 @@
  * architect is asked to resolve the review.
  */
 import { resolve } from "node:path"
-import { isDeepStrictEqual } from "node:util"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { showIfPresent } from "./gitTree.ts"
@@ -53,11 +52,42 @@ async function unusableRound(
     // No scope judged its range, so the review established no coverage and named no defect.
     return retryReviewDelivery(state, `of ${round.uncovered.join(", ")} delivered no valid verdict`)
   }
-  const beyond = await findingsBeyondSnapshot(state.context.worktree, reviewedHead, round.findings)
-  if (beyond.length > 0) {
-    return discardMisplacedRound(state, beyond)
+  const misplaced = await misplacedScopes(state, round, reviewedHead)
+  if (misplaced.beyond.length > 0) {
+    return discardMisplacedRound(state, misplaced)
   }
   return undefined
+}
+
+/** Per-scope misplaced-line findings evaluated directly against each scope's unmerged verdict. */
+async function misplacedScopes(
+  state: TaskDriveState,
+  round: TaskReviewRound,
+  reviewedHead: string,
+): Promise<{ scopes: string[]; beyond: Finding[] }> {
+  const { worktree } = state.context
+  const verdicts = state.context.tstate.reviewRound?.verdicts
+  if (verdicts === undefined) {
+    return {
+      scopes: [],
+      beyond: await findingsBeyondSnapshot(worktree, reviewedHead, round.findings),
+    }
+  }
+  const checked = await Promise.all(
+    Object.entries(verdicts).map(async ([scope, verdict]) => ({
+      scope,
+      beyond: await findingsBeyondSnapshot(worktree, reviewedHead, verdict.findings),
+    })),
+  )
+  const scopes: string[] = []
+  const beyond: Finding[] = []
+  for (const entry of checked) {
+    if (entry.beyond.length > 0) {
+      scopes.push(entry.scope)
+      beyond.push(...entry.beyond)
+    }
+  }
+  return { scopes, beyond }
 }
 
 /**
@@ -159,24 +189,19 @@ function lineCount(content: string): number {
  * preserving unaffected scopes for reuse; clears the full round only when no per-scope verdict
  * matches `beyond`.
  */
-function discardMisplacedRound(state: TaskDriveState, beyond: Finding[]): Promise<TaskProgress> {
+function discardMisplacedRound(
+  state: TaskDriveState,
+  misplaced: { scopes: string[]; beyond: Finding[] },
+): Promise<TaskProgress> {
   const verdicts = state.context.tstate.reviewRound?.verdicts
-  let removed = false
-  if (verdicts !== undefined) {
-    for (const [scope, verdict] of Object.entries(verdicts)) {
-      const misplaced = verdict.findings.some((finding) =>
-        beyond.some((item) => isDeepStrictEqual(finding, item)),
-      )
-      if (misplaced) {
-        delete verdicts[scope]
-        removed = true
-      }
+  if (verdicts !== undefined && misplaced.scopes.length > 0) {
+    for (const scope of misplaced.scopes) {
+      delete verdicts[scope]
     }
-  }
-  if (!removed) {
+  } else {
     state.context.tstate.reviewRound = undefined
   }
-  const cited = beyond.map((finding) => finding.file).join("; ")
+  const cited = misplaced.beyond.map((finding) => finding.file).join("; ")
   return retryReviewDelivery(state, `cited lines the reviewed snapshot does not have: ${cited}`)
 }
 

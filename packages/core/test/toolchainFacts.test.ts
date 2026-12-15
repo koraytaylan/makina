@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { realpath } from "node:fs/promises"
-import { dirname } from "node:path"
-import { toolchainFacts } from "@makina/core/toolchains.ts"
+import { dirname, join } from "node:path"
+import process from "node:process"
+import { TOOLCHAIN_HOMES, toolchainFacts } from "@makina/core/toolchains.ts"
 import { programStub } from "./programStub.ts"
 
 /** A home holding the program `homeTool` and a `PATH` of it and of a program `systemTool` outside the home. */
@@ -39,4 +40,18 @@ test("the facts name each undeclared program installed under the home, with the 
   })
   const declared = await toolchainFacts({ toolchains: ["home-tool"], commands }, variables)
   expect(declared.undeclared).toEqual([])
+})
+
+test("TOOLCHAIN_HOMES binds platform Go cache and dedicated uv/pip/pnpm cache directories", () => {
+  const homes = new Map(TOOLCHAIN_HOMES)
+  let expectedGoCache = join(".cache", "go-build")
+  if (process.platform === "darwin") {
+    expectedGoCache = join("Library", "Caches", "go-build")
+  }
+  expect(homes.get("GOCACHE")).toBe(expectedGoCache)
+  expect(homes.get("UV_CACHE_DIR")).toBe(join(".cache", "uv"))
+  expect(homes.get("UV_PYTHON_INSTALL_DIR")).toBe(join(".local", "share", "uv"))
+  expect(homes.get("PIP_CACHE_DIR")).toBeDefined()
+  expect(homes.get("PNPM_HOME")).toBeDefined()
+  expect(homes.get("npm_config_store_dir")).toBeDefined()
 })

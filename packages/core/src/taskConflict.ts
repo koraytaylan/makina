@@ -5,9 +5,11 @@ import { writeTaskStatus } from "./factoryContext.ts"
 import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
 import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import { lstatIfPresent } from "./fsPath.ts"
-import { gitOk } from "./git.ts"
+import { git, gitOk } from "./git.ts"
+import { mergeBranch } from "./gitMerge.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
+import { noop } from "./noop.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { resolveConflictPacket } from "./promptsIntegration.ts"
@@ -62,20 +64,64 @@ async function resolveTaskConflict(
     return
   }
   if (outcome === "resolved") {
-    await restorePlanRecord(worktree, deps.plan.relPath, checkpoint.planBranch)
-    await writeTaskStatus(worktree, deps.plan, task, { status: "in_review" })
-    // commitAll stages the whole working tree (`stageAll`, as `git add --all`), which stages every
-    // conflicted path and so marks it resolved; conflict markers were already rejected above.
-    await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
+    await commitResolvedConflict(worktree, deps, task, checkpoint.planBranch)
+    context.instructions = await collectInstructionFiles(worktree, context.task.touches)
+    options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay, "gate"))
+    return
+  }
+  await settleAmendedConflict(context, deps, options)
+}
+
+async function commitResolvedConflict(
+  worktree: string,
+  deps: FactoryDeps,
+  task: TaskLandingRun["task"],
+  planBranch: string,
+): Promise<void> {
+  await restorePlanRecord(worktree, deps.plan.relPath, planBranch)
+  await writeTaskStatus(worktree, deps.plan, task, { status: "in_review" })
+  await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
+}
+
+async function settleAmendedConflict(
+  context: TaskRunContext,
+  deps: FactoryDeps,
+  options: TaskLandingRun,
+): Promise<void> {
+  const { checkpoint, task } = options
+  const { worktree } = context
+  context.deps = { ...deps, plan: options.contract.plan, stageNote: "replay" }
+  const replay = await mergeBranch(
+    worktree,
+    checkpoint.planBranch,
+    `chore: merge plan head into ${task.id}`,
+  )
+  let initialStage: "architect" | "gate" = "architect"
+  if (replay.conflicts.length > 0) {
+    let resolved: "resolved" | "amended" | "failed"
+    try {
+      resolved = await runConflictImplementation(context, replay.conflicts)
+    } finally {
+      await removeDeveloper(context)
+    }
+    if (resolved === "failed") {
+      return
+    }
+    if (resolved === "resolved") {
+      await commitResolvedConflict(worktree, context.deps, task, checkpoint.planBranch)
+      initialStage = "gate"
+    }
+  } else if (replay.code === 0) {
+    await restorePlanRecord(worktree, context.deps.plan.relPath, checkpoint.planBranch)
+    await writeTaskStatus(worktree, context.deps.plan, task, { status: "in_review" })
+    if (!(await statusClean(worktree))) {
+      await commitAll(worktree, `chore: record plan-branch replay for ${task.id}`)
+    }
   } else {
-    context.deps = { ...deps, plan: options.contract.plan, stageNote: "replay" }
+    await git(worktree, ["merge", "--abort"]).catch(noop)
+    throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
   }
-  // The merge or amendment can change instruction files under the task's touches.
   context.instructions = await collectInstructionFiles(worktree, context.task.touches)
-  let initialStage: "architect" | "gate" = "gate"
-  if (outcome === "amended") {
-    initialStage = "architect"
-  }
   options.onReplayAccepted?.(
     await verifyConflictReplay(context, options.advanceReplay, initialStage),
   )

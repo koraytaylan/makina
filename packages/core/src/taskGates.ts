@@ -219,6 +219,28 @@ async function withGateRows(
  * fix is the one exception: the host applies it and the sweep starts again, so
  * its edits are judged by every gate and by the review like the task's own.
  */
+/** Build a failed gate result for out-of-scope edits, with a stable fingerprint for repeat detection. */
+function scopeRefusalResult(context: TaskRunContext, outside: readonly string[]): GateResult {
+  const output = taskScopeRefusal(context.worktree, outside, context.task.touches)
+  return { passed: false, output, fingerprint: failureFingerprint(output) }
+}
+
+/** Record gate output and milestone for a task gate sweep. */
+async function recordTaskGateSweep(
+  context: TaskRunContext,
+  gates: readonly Gate[],
+  results: readonly GateResult[],
+  planEvidence: string,
+): Promise<void> {
+  context.gatesOutput = `Checkout: ${context.worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
+  await roleMilestone(
+    context.deps.api,
+    context.deps.invokingSessionID,
+    gateSweepSummary(context.task.id, gates, results),
+    { task: context.task.id, stage: "gate", passed: results.every((result) => result.passed) },
+  )
+}
+
 async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { config } = context.deps
   const { tstate, checkpoint, worktree } = context
@@ -227,10 +249,15 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await taskStage(context.deps, "gate")
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
+  const gates = acceptanceChecks(context.task, config)
+  let outsideBefore = await outOfScopeChanges(context)
+  if (outsideBefore.length > 0) {
+    const results = [scopeRefusalResult(context, outsideBefore)]
+    await recordTaskGateSweep(context, gates, results, "")
+    return results
+  }
   let before = ""
   let afterSnapshot: string | undefined
-  let outsideBefore: string[] = []
-  const gates = acceptanceChecks(context.task, config)
   const { results } = await withGateRows(context, (observers) =>
     runGatesApplyingFixes(gates, worktree, context.deps.log, {
       signal: context.deps.taskSignal,
@@ -253,17 +280,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     before,
     afterSnapshot,
   })
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
-  await roleMilestone(
-    context.deps.api,
-    context.deps.invokingSessionID,
-    gateSweepSummary(context.task.id, gates, results),
-    {
-      task: context.task.id,
-      stage: "gate",
-      passed: results.every((result) => result.passed),
-    },
-  )
+  await recordTaskGateSweep(context, gates, results, planEvidence)
   return results
 }
 
@@ -282,10 +299,7 @@ async function settleTaskGateResults(
   }
   const outside = await outOfScopeChanges(context)
   if (outside.length > 0) {
-    results.push({
-      passed: false,
-      output: taskScopeRefusal(worktree, outside, context.task.touches),
-    })
+    results.push(scopeRefusalResult(context, outside))
   }
   // Each executed gate already fails itself on a checkout change; this sweep-wide check only
   // catches a change no gate was charged with, so one cause never yields two failures.

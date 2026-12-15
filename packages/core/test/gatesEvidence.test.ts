@@ -6,6 +6,8 @@ import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { gateBlocker } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
+import { sortedProcessEnvironment } from "../src/proofDigest.ts"
+import { withoutServiceSecrets } from "../src/serviceSecrets.ts"
 import type { Gate } from "../src/types.ts"
 import { removeFixtures } from "./execution.ts"
 import {
@@ -238,4 +240,22 @@ test("a passing filtered suite keeps the named tests its runner printed first", 
   expect(result?.passed).toBe(true)
   expect(result?.output).toContain("test seeding::named ... ok")
   expect(result?.output.split("\n").at(-1)).toBe("running 0 tests")
+})
+
+test("sortedProcessEnvironment strips volatile session variables, git overrides, and service secrets", () => {
+  const secretKey = "MAKINA_PROOF_TEST_TOKEN"
+  const env = Object.fromEntries([
+    ["Z_KEEP", "1"],
+    ["A_KEEP", "2"],
+    ["SHLVL", "3"],
+    ["TMPDIR", "/tmp/a"],
+    ["OPENCODE_SERVER_PASSWORD", "secret"],
+    ["CLAUDE_CODE_SSE_PORT", "99"],
+    ["VSCODE_PID", "12"],
+    ["GIT_DIR", "/tmp/git"],
+    [secretKey, "super-secret"],
+  ])
+  withoutServiceSecrets(env)
+  const keys = sortedProcessEnvironment(env).map(([name]) => name)
+  expect(keys).toEqual(["A_KEEP", secretKey, "Z_KEEP"])
 })

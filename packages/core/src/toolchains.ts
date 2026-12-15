@@ -7,6 +7,7 @@
  */
 import { homedir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
+import process from "node:process"
 import { canonicalPath } from "./fsCanonicalPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import { commandPrograms, PATH_FORM, programName, TOOLCHAIN_NAME } from "./toolchainCommands.ts"
@@ -19,16 +20,39 @@ const CARGO_HOMES: readonly ToolchainHome[] = [
   ["CARGO_HOME", ".cargo"],
   ["RUSTUP_HOME", ".rustup"],
 ]
-// Go writes its module cache under GOPATH and its build cache under ~/.cache, which is a shared container
-// a sandbox binds only alone, so the build cache is named as a home of its own.
+function platformCachePath(subdirectory: string): string {
+  if (process.platform === "darwin") {
+    return join("Library", "Caches", subdirectory)
+  }
+  return join(".cache", subdirectory)
+}
+
+function platformPnpmHome(): string {
+  if (process.platform === "darwin") {
+    return join("Library", "pnpm")
+  }
+  return join(".local", "share", "pnpm")
+}
+
+// Go writes its module cache under GOPATH and its build cache under ~/Library/Caches/go-build on
+// macOS or ~/.cache/go-build elsewhere; each cache/home binds only its own subdirectory.
 const GO_HOMES: readonly ToolchainHome[] = [
   ["GOPATH", "go"],
-  ["GOCACHE", join(".cache", "go-build")],
+  ["GOCACHE", platformCachePath("go-build")],
 ]
 const BUN_HOMES: readonly ToolchainHome[] = [["BUN_INSTALL", ".bun"]]
 const NVM_HOMES: readonly ToolchainHome[] = [["NVM_DIR", ".nvm"]]
 // npm writes its package cache under ~/.npm, outside any toolchain tree.
 const NPM_HOMES: readonly ToolchainHome[] = [["NPM_CONFIG_CACHE", ".npm"]]
+const UV_HOMES: readonly ToolchainHome[] = [
+  ["UV_CACHE_DIR", join(".cache", "uv")],
+  ["UV_PYTHON_INSTALL_DIR", join(".local", "share", "uv")],
+]
+const PIP_HOMES: readonly ToolchainHome[] = [["PIP_CACHE_DIR", platformCachePath("pip")]]
+const PNPM_HOMES: readonly ToolchainHome[] = [
+  ["PNPM_HOME", platformPnpmHome()],
+  ["npm_config_store_dir", join(platformPnpmHome(), "store")],
+]
 
 /**
  * Every toolchain data home a checkout-only shell keeps beyond the `PATH`, in the order its binds are
@@ -40,6 +64,9 @@ const TOOLCHAIN_HOMES: readonly ToolchainHome[] = [
   ...BUN_HOMES,
   ...NVM_HOMES,
   ...NPM_HOMES,
+  ...UV_HOMES,
+  ...PIP_HOMES,
+  ...PNPM_HOMES,
 ]
 
 /**
@@ -57,6 +84,11 @@ const PROGRAM_HOMES: ReadonlyMap<string, readonly ToolchainHome[]> = new Map([
     name,
     [...NVM_HOMES, ...NPM_HOMES],
   ]),
+  ["uv", UV_HOMES],
+  ["uvx", UV_HOMES],
+  ...["pip", "pip3"].map((name): [string, readonly ToolchainHome[]] => [name, PIP_HOMES]),
+  ["pnpm", [...NVM_HOMES, ...PNPM_HOMES]],
+  ["pnpx", [...NVM_HOMES, ...PNPM_HOMES]],
 ])
 
 /** Every proof command a plan approves, with the configured gates of its repository. */

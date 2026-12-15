@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path"
 import { checkoutState, contentIdentity } from "../src/checkoutSnapshot.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { git, gitOk } from "../src/git.ts"
+import { markEntries, markedPaths } from "../src/gitHostArguments.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -223,4 +224,12 @@ test("the person's diff.submodule does not send a host diff into a submodule", a
   await gitOk(checkout, ["show", "HEAD"])
   await gitOk(checkout, ["diff", "HEAD~1", "HEAD"])
   expect(await ran()).toEqual([])
+})
+
+test("markEntries parses light ls-files -v -z output for assume-unchanged and skip-worktree paths", () => {
+  const parsed = markEntries("H tracked.ts\0h hidden.ts\0S sparse.ts\0")
+  expect(markedPaths(parsed)).toEqual({
+    assumed: ["hidden.ts"],
+    skipped: ["sparse.ts"],
+  })
 })

@@ -10,6 +10,7 @@ import {
   gitlinkPaths,
   type IndexEntry,
   indexEntries,
+  markEntries,
   markedPaths,
   SPARSE_RULES_CHECK,
   SPARSE_SETTINGS,
@@ -17,6 +18,7 @@ import {
   stagedListing,
   stagingAround,
   WHOLE_INDEX_LISTING,
+  WHOLE_MARK_LISTING,
 } from "./gitHostArguments.ts"
 import { journaled } from "./gitJournal.ts"
 import {
@@ -186,13 +188,13 @@ async function refuseMarkedIndex(cwd: string, options: GitOptions): Promise<void
     return
   }
   const { indexFile, timeoutMs, signal } = options
-  const listed = await runCapturedGit(cwd, [...WHOLE_INDEX_LISTING], {
+  const listed = await runCapturedGit(cwd, [...WHOLE_MARK_LISTING], {
     indexFile,
     timeoutMs,
     signal,
   })
   if (listed.code === 0) {
-    await refuseMarks(cwd, indexEntries(listed.stdout))
+    await refuseMarks(cwd, markEntries(listed.stdout))
   }
 }
 

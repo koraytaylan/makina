@@ -5,13 +5,39 @@ import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
+import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { hashRegularFile, RegularFileMismatchError } from "./snapshotEntries.ts"
 import type { Gate } from "./types.ts"
 
 /** Concurrent regular-file hashes while digesting declared gate inputs. */
 const INPUT_HASH_CONCURRENCY = 16
+
+/**
+ * Volatile session, shell and terminal variables that vary across host invocations without
+ * changing what a gate or readiness proof runs.
+ */
+const VOLATILE_ENV_NAMES: ReadonlySet<string> = new Set([
+  "SHLVL",
+  "PWD",
+  "OLDPWD",
+  "TMPDIR",
+  "TERM_SESSION_ID",
+  "ITERM_SESSION_ID",
+  "WINDOWID",
+])
+
+/** Variable prefixes set by interactive hosts, editors and telemetry that do not affect proof outcomes. */
+const VOLATILE_ENV_PREFIXES = ["CLAUDE_CODE_", "OPENCODE_", "VSCODE_", "OTEL_"] as const
+
+function isVolatileProofVariable(name: string): boolean {
+  if (VOLATILE_ENV_NAMES.has(name)) {
+    return true
+  }
+  return VOLATILE_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -61,11 +87,18 @@ async function checkoutProofRead(gate: Gate, directory: string): Promise<Checkou
   return { digest: checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 
-/** The host environment in code-unit order, independent of the host locale. */
+/**
+ * The host environment that affects a proof, in code-unit order independent of host locale:
+ * Git overrides, registered service secrets, and volatile session/terminal variables are excluded
+ * so identical proofs reuse across sessions and restarts.
+ */
 function sortedProcessEnvironment(
   environment: HostEnvironment = hostEnvironment(),
 ): [string, string | undefined][] {
-  return Object.entries(environment).sort(([left], [right]) => compareCodeUnits(left, right))
+  const sanitized = withoutGitOverrides(withoutServiceSecrets(environment))
+  return Object.entries(sanitized)
+    .filter(([name]) => !isVolatileProofVariable(name))
+    .sort(([left], [right]) => compareCodeUnits(left, right))
 }
 
 /**
