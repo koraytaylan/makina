@@ -5,6 +5,7 @@
  * architect is asked to resolve the review.
  */
 import { resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { showIfPresent } from "./gitTree.ts"
@@ -154,11 +155,27 @@ function lineCount(content: string): number {
 }
 
 /**
- * Discard a round whose verdicts judged other code, and review the same snapshot again. The
- * delivered verdicts are dropped rather than reused under the same inputs key.
+ * Discard only the scope verdicts whose findings cited lines missing from the reviewed snapshot,
+ * preserving unaffected scopes for reuse; clears the full round only when no per-scope verdict
+ * matches `beyond`.
  */
 function discardMisplacedRound(state: TaskDriveState, beyond: Finding[]): Promise<TaskProgress> {
-  state.context.tstate.reviewRound = undefined
+  const verdicts = state.context.tstate.reviewRound?.verdicts
+  let removed = false
+  if (verdicts !== undefined) {
+    for (const [scope, verdict] of Object.entries(verdicts)) {
+      const misplaced = verdict.findings.some((finding) =>
+        beyond.some((item) => isDeepStrictEqual(finding, item)),
+      )
+      if (misplaced) {
+        delete verdicts[scope]
+        removed = true
+      }
+    }
+  }
+  if (!removed) {
+    state.context.tstate.reviewRound = undefined
+  }
   const cited = beyond.map((finding) => finding.file).join("; ")
   return retryReviewDelivery(state, `cited lines the reviewed snapshot does not have: ${cited}`)
 }

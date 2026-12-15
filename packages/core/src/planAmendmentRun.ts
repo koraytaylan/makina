@@ -1,4 +1,5 @@
 /** Runs one plan-amendment architect in the integration checkout and settles its change: only a host-judged change is committed. */
+import { restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "./factoryArchitect.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
@@ -30,6 +31,7 @@ import { planAuthorizationPath } from "./planPaths.ts"
 import { amendmentCorrectionPacket } from "./promptsAmendment.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { runCardAgentSink } from "./taskStages.ts"
+import type { Plan } from "./types.ts"
 
 /** Run one amendment architect, refunding the spent escalation when its result was never judged. */
 async function amendWithRefund(
@@ -50,21 +52,35 @@ async function amendWithRefund(
     throw error
   }
 }
-/**
- * Run one architect in the integration checkout and commit only an authorized
- * plan-record change. Every replacement architect is judged against the same
- * pre-escalation checkout `before`, so a commit by a lost predecessor is
- * still caught.
- */
-function amendApprovedPlan(
+/** Validated scratch amendment staged & committed on a disposable checkout before landing serialization. */
+interface DraftedAmendment {
+  readonly amendedHead?: string
+  readonly plan?: Plan
+  readonly paths?: readonly string[]
+  readonly report: string
+  readonly rejected?: string
+}
+
+/** Run an amendment architect in a disposable scratch checkout without mutating the run checkpoint. */
+async function draftScratchAmendment(
   scope: AmendmentScope,
   request: AmendmentRequest,
-): Promise<PlanAmendmentResult> {
+  refund: () => void,
+): Promise<DraftedAmendment> {
+  try {
+    return await runArchitectScope(scope.deps, {
+      ...architectScopeConfig(scope, request),
+      onSuccess: (report) => commitScratchAmendment(scope, request.commitMessage, report),
+    })
+  } catch (error) {
+    await refundInterruptedEscalation(scope, error, refund)
+    throw error
+  }
+}
+
+function architectScopeConfig(scope: AmendmentScope, request: AmendmentRequest) {
   const { deps, integrationWorktree } = scope
-  // A vanished amendment architect is replaced with the same request. The
-  // shell-capable architect is interrupted before its checkout is judged, so it
-  // cannot keep mutating it; an unconfirmed finish fails before any settle or commit.
-  return runArchitectScope(deps, {
+  return {
     signal: deps.signal,
     title: request.title,
     directory: integrationWorktree,
@@ -72,11 +88,11 @@ function amendApprovedPlan(
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
     agent: {
-      role: "architect",
+      role: "architect" as const,
       note: "plan amendment",
       sink: runCardAgentSink(deps, request.card),
     },
-    turn: async (sessionId) => {
+    turn: async (sessionId: string) => {
       const options = roleTurnOptions(deps, deps.signal, "amendment")
       const report = await promptAndExtract(deps.api, sessionId, request.packet, options)
       const rejected = await correctableRejection(scope)
@@ -87,11 +103,79 @@ function amendApprovedPlan(
       const correction = amendmentCorrectionPacket(rejected, authorization)
       return promptAndExtract(deps.api, sessionId, correction, options)
     },
-    onSuccess: (report) => settlePlanAmendment(scope, request.commitMessage, report),
     restartable: isRecoverableRoleSession,
-    restartLog: (error, attempt) =>
+    beforeRestart: async () => {
+      await restoreCheckout(integrationWorktree, scope.before, {
+        allowDetached: scope.before.branch === "",
+      })
+    },
+    restartLog: (error: unknown, attempt: number) =>
       `plan amendment architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with the same ${request.subject}`,
+  }
+}
+
+/**
+ * Run one architect in the integration checkout and commit only an authorized
+ * plan-record change. Every replacement architect is judged against the same
+ * pre-escalation checkout `before`, so a commit by a lost predecessor is
+ * still caught.
+ */
+function amendApprovedPlan(
+  scope: AmendmentScope,
+  request: AmendmentRequest,
+): Promise<PlanAmendmentResult> {
+  return runArchitectScope(scope.deps, {
+    ...architectScopeConfig(scope, request),
+    onSuccess: (report) => settlePlanAmendment(scope, request.commitMessage, report),
   })
+}
+
+/** Validate a scratch amendment checkout and commit it in the scratch checkout without touching checkpoints. */
+async function commitScratchAmendment(
+  scope: AmendmentScope,
+  commitMessage: string,
+  report: string,
+): Promise<DraftedAmendment> {
+  const judged = await judgeAmendmentOutcome(scope, report)
+  if ("outcome" in judged) {
+    return judged.outcome
+  }
+  await commitPlanAmendment(scope.integrationWorktree, judged.paths, commitMessage)
+  const amendedHead = await revParse(scope.integrationWorktree, "HEAD")
+  return { plan: judged.plan, paths: judged.paths, amendedHead, report }
+}
+
+async function judgeAmendmentOutcome(
+  scope: AmendmentScope,
+  report: string,
+): Promise<
+  { readonly plan: Plan; readonly paths: string[] } | { readonly outcome: PlanAmendmentResult }
+> {
+  const { deps, integrationWorktree, before } = scope
+  const { plan } = deps
+  const moved = await movedCheckout(integrationWorktree, before)
+  if (moved) {
+    return { outcome: await discardBoundaryViolation(integrationWorktree, before, report, moved) }
+  }
+  const boundary = await amendmentBoundary(integrationWorktree, plan.relPath)
+  if ("violation" in boundary) {
+    return {
+      outcome: await discardBoundaryViolation(
+        integrationWorktree,
+        before,
+        report,
+        boundary.violation,
+      ),
+    }
+  }
+  const amended = await judgeStagedAmendment(scope, boundary.copies)
+  if (amended === undefined) {
+    return { outcome: { report } }
+  }
+  if ("rejected" in amended) {
+    return { outcome: { report, rejected: amended.rejected } }
+  }
+  return { plan: amended.plan, paths: [plan.relPath, ...boundary.copies.keys()] }
 }
 
 /**
@@ -112,32 +196,17 @@ async function settlePlanAmendment(
   commitMessage: string,
   report: string,
 ): Promise<PlanAmendmentResult> {
-  const { deps, checkpoint, integrationWorktree, before } = scope
-  const { plan } = deps
-  const moved = await movedCheckout(integrationWorktree, before)
-  if (moved) {
-    return discardBoundaryViolation(integrationWorktree, before, report, moved)
+  const judged = await judgeAmendmentOutcome(scope, report)
+  if ("outcome" in judged) {
+    return judged.outcome
   }
-  const boundary = await amendmentBoundary(integrationWorktree, plan.relPath)
-  if ("violation" in boundary) {
-    return discardBoundaryViolation(integrationWorktree, before, report, boundary.violation)
-  }
-  const amended = await judgeStagedAmendment(scope, boundary.copies)
-  if (amended === undefined) {
-    return { report }
-  }
-  if ("rejected" in amended) {
-    return { report, rejected: amended.rejected }
-  }
-  await commitPlanAmendment(
-    integrationWorktree,
-    [plan.relPath, ...boundary.copies.keys()],
-    commitMessage,
-  )
+  const { deps, checkpoint, integrationWorktree } = scope
+  await commitPlanAmendment(integrationWorktree, judged.paths, commitMessage)
   checkpoint.planApproved = await revParse(integrationWorktree, "HEAD")
   checkpoint.planCorrection = undefined
   await saveCheckpoint(deps.root, checkpoint)
-  return { plan: amended.plan, report }
+  return { plan: judged.plan, report }
 }
 
-export { amendWithRefund }
+export type { DraftedAmendment }
+export { amendWithRefund, draftScratchAmendment, settlePlanAmendment }

@@ -28,6 +28,7 @@ import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
+import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskDriveTypes.ts"
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
@@ -178,25 +179,38 @@ class RepairDriver implements TaskDriver {
     return progress
   }
 
+  private rejectedOrInvalidArchitectReport(reply: string): TaskProgress | undefined {
+    const report = parseDeveloperReport(reply) ?? disprovedCompletion(reply)
+    if (!report) {
+      if (structuredReply(reply) === null) {
+        return this.ledger.reject(
+          `Architect reply was not a structured report:\n${readableRepairReply(reply)}`,
+        )
+      }
+      return this.ledger.fail(
+        `${INVALID_REPAIR_REPORT} The single format correction did not produce a valid report.\n${reply}`,
+      )
+    }
+    if (report.status !== "COMPLETE") {
+      return this.ledger.reject(`Repair attempt did not complete:\n${readableRepairReply(reply)}`)
+    }
+    return undefined
+  }
+
   private async repair(signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.architectBudgetSpent()) {
       return this.ledger.exhausted("Architect repair/review budget exhausted")
     }
     this.ledger.architectPasses += 1
-    const { architectPasses, history } = this.ledger
-    this.options.reportStage?.("repair", repairPassNote(architectPasses, history.at(-1)))
+    this.options.reportStage?.(
+      "repair",
+      repairPassNote(this.ledger.architectPasses, this.ledger.history.at(-1)),
+    )
     this.startedAt ??= await revParse(this.checkout, "HEAD")
     this.report = await this.worker("architect", signal)
-    const report = parseDeveloperReport(this.report) ?? disprovedCompletion(this.report)
-    if (!report) {
-      return this.ledger.fail(
-        `${INVALID_REPAIR_REPORT} The single format correction did not produce a valid report.\n${this.report}`,
-      )
-    }
-    if (report.status !== "COMPLETE") {
-      return this.ledger.reject(
-        `Repair attempt did not complete:\n${readableRepairReply(this.report)}`,
-      )
+    const invalid = this.rejectedOrInvalidArchitectReport(this.report)
+    if (invalid !== undefined) {
+      return invalid
     }
     const committed = await repairCommittedHostConfiguration(this.checkout, this.startedAt)
     if (committed !== undefined) {

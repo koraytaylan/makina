@@ -16,6 +16,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { formatDuration } from "./progress.ts"
+import { RepairNeedsAnswersError } from "./repairNeedsAnswersError.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
@@ -43,23 +44,40 @@ const FATAL_ERROR_CODES: ReadonlySet<string> = new Set([
 /** Nesting followed through `cause` and `AggregateError.errors` when classifying a fault. */
 const MAX_FAULT_DEPTH = 4
 
-/** Whether `error`, or an error it wraps (through `cause` and aggregates), satisfies `matches`. */
-function someWrappedError(error: unknown, matches: (error: Error) => boolean, depth = 0): boolean {
+/** Find `error`, or an error it wraps (through `cause` and `AggregateError.errors`), matching `matches`. */
+function findWrappedError<T extends Error>(
+  error: unknown,
+  matches: (error: Error) => error is T,
+  depth = 0,
+): T | undefined {
   if (!(error instanceof Error) || depth > MAX_FAULT_DEPTH) {
-    return false
+    return undefined
   }
   if (matches(error)) {
-    return true
+    return error
   }
   // A turn failure is classified by its own diagnostic; the provider error it carries is evidence only.
   if (error instanceof SessionTurnError) {
-    return false
+    return undefined
   }
   const nested: unknown[] = [error.cause]
   if (error instanceof AggregateError) {
     nested.push(...error.errors)
   }
-  return nested.some((inner) => someWrappedError(inner, matches, depth + 1))
+  for (const inner of nested) {
+    const found = findWrappedError(inner, matches, depth + 1)
+    if (found !== undefined) {
+      return found
+    }
+  }
+  return undefined
+}
+
+/** Whether `error`, or an error it wraps (through `cause` and aggregates), satisfies `matches`. */
+function someWrappedError(error: unknown, matches: (error: Error) => boolean): boolean {
+  return (
+    findWrappedError(error, (candidate): candidate is Error => matches(candidate)) !== undefined
+  )
 }
 
 /** Whether `error` is a fatal host fault by its errno code. */
@@ -165,7 +183,7 @@ async function repairAndResume(
   options: SelfRepairOptions,
   loop: RepairLoop,
   attempt: number,
-): Promise<ResumedRun | undefined | typeof REPEAT> {
+): Promise<ResumedRun | RepairsExhausted | undefined | typeof REPEAT> {
   const { planPath, signal, log } = options
   const { attempts, cause, budget } = loop
   await options
@@ -180,6 +198,14 @@ async function repairAndResume(
   } catch (error) {
     if (signal.aborted) {
       return
+    }
+    const needsAnswers = findWrappedError(
+      error,
+      (inner): inner is RepairNeedsAnswersError => inner instanceof RepairNeedsAnswersError,
+    )
+    if (needsAnswers !== undefined) {
+      log(`makina self-repair of ${planPath} stopped for user answers`)
+      return { exhausted: needsAnswers.message }
     }
     attempts.push({ cause, outcome: `the repair did not close: ${errorMessage(error)}` })
     if (!isRoleDeliveryFailure(error)) {

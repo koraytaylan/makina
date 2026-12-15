@@ -12,6 +12,7 @@ import { type RepairRole, repairPermissions, roleContract } from "./repairRoles.
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions } from "./sessions.ts"
+import { structuredReply } from "./structuredReply.ts"
 import type { CardAgentSink } from "./taskStages.ts"
 import type { Gate } from "./types.ts"
 
@@ -99,7 +100,7 @@ async function correctRepairReport(
   signal: AbortSignal,
 ): Promise<string> {
   let report = reply
-  if (role === "architect" && !reply.includes("{")) {
+  if (role === "architect" && structuredReply(reply) === null) {
     // A turn that ended mid-work states no report to reformat, so the repair continues first.
     report = await promptAndExtract(
       context.deps.api,
@@ -107,6 +108,9 @@ async function correctRepairReport(
       `${UNFINISHED_REPAIR_TURN}\n\n${roleContract(role, context.draft)}`,
       { ...context.turns, signal, attachments: undefined },
     )
+  }
+  if (structuredReply(report) === null) {
+    return report
   }
   const issue = reportFormatIssue(role, report)
   if (!issue) {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import { formatDuration } from "../src/progress.ts"
+import { RepairNeedsAnswersError } from "../src/repairNeedsAnswersError.ts"
 import {
   blockerFingerprint,
   freshBudget,
@@ -503,4 +504,23 @@ test("a delivery failure right after a direct resume is repaired, not resumed ag
   expect(resumesDirectly(failure, false)).toBe(true)
   expect(resumesDirectly(failure, true)).toBe(false)
   expect(resumesDirectly(new Error("task(s) a did not complete"), false)).toBe(false)
+})
+
+const LONG_QUESTION_REPEATS = 100
+
+test("RepairNeedsAnswersError stops automatic self-repair immediately and preserves full questions", async () => {
+  const longQuestion = `${"detail ".repeat(LONG_QUESTION_REPEATS)}end-of-question`
+  const fullDetail = `The repair needs your answers.\n1. ${longQuestion}`
+  const wrapped = new AggregateError(
+    [new RepairNeedsAnswersError(fullDetail, [longQuestion])],
+    "repair and cleanup failed",
+  )
+  const { options, requests, delays } = scripted({
+    repairs: [wrapped],
+    admissions: [],
+  })
+  const result = await repairUntilResumed(options)
+  expect(requests).toHaveLength(1)
+  expect(delays).toEqual([0])
+  expect(result).toEqual({ exhausted: fullDetail })
 })

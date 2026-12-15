@@ -38,7 +38,7 @@ async function discardBoundaryViolation(
   report: string,
   violation: string,
 ): Promise<PlanAmendmentResult> {
-  if (await restoreCheckout(worktree, before, { allowDetached: false })) {
+  if (await restoreCheckout(worktree, before, { allowDetached: before.branch === "" })) {
     return {
       report,
       rejected: `the architect ${violation}, so the amendment was discarded uncommitted and the checkout restored to ${shortOid(before.head)}`,

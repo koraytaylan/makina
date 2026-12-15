@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { findingsBeyondSnapshot } from "../src/taskReviewDelivery.ts"
+import { findingsBeyondSnapshot, unusableRound } from "../src/taskReviewDelivery.ts"
+import type { TaskReviewRound } from "../src/taskReviewRound.ts"
+import type { TaskDriveState } from "../src/taskRunState.ts"
 import type { Finding } from "../src/types.ts"
 import { findingLastLine } from "../src/verdict.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -97,4 +101,57 @@ test("a file cited by its absolute path in the checkout is judged as that file, 
     finding(`../elsewhere.ts:${PAST_MODULE}`),
   ])
   expect(flagged.map((candidate) => candidate.file)).toEqual([`${absolute}:${PAST_MODULE}`])
+})
+
+test("unusableRound drops only the scope verdicts citing lines past EOF and preserves unaffected scopes", async () => {
+  const { root, head } = await judgedCommit()
+  await mkdir(join(root, ".makina", "factory", "0001-p"), { recursive: true })
+  const badFinding = finding(`mathmod.ts:${PAST_MODULE}`)
+  const goodFinding = finding(`mathmod.ts:${MODULE_LINES}`)
+  const roundRecord = {
+    key: "k1",
+    verdicts: {
+      "scope-ok": { verdict: "REJECT" as const, findings: [goodFinding], resolved: [] },
+      "scope-bad": { verdict: "REJECT" as const, findings: [badFinding], resolved: [] },
+    },
+  }
+  const tstate = {
+    reviewAttempt: 1,
+    reviewAttempts: 1,
+    reviewRound: roundRecord,
+  }
+  const checkpoint = {
+    slug: "0001-p",
+    planDir: "docs/plans/0001-p",
+    baseBranch: "main",
+    base: head,
+    planBranch: "plan/0001-p",
+    integrationWorktree: root,
+    startedAt: 0,
+    updatedAt: 0,
+    phase: "running",
+    tasks: { t1: tstate },
+  } as unknown as Checkpoint
+  const state = {
+    stage: "review",
+    evidence: "",
+    context: {
+      deps: { root, log: () => undefined } as unknown as FactoryDeps,
+      checkpoint,
+      worktree: root,
+      task: { id: "t1" },
+      tstate,
+    },
+  } as unknown as TaskDriveState
+  const round: TaskReviewRound = {
+    rejected: ["scope-ok", "scope-bad"],
+    uncovered: [],
+    findings: [goodFinding, badFinding],
+    resolved: [],
+  }
+  const progress = await unusableRound(state, round, head, [])
+  expect(progress?.done).toBe(false)
+  expect(tstate.reviewRound.verdicts as Record<string, unknown>).toEqual({
+    "scope-ok": { verdict: "REJECT", findings: [goodFinding], resolved: [] },
+  })
 })

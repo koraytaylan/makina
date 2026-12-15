@@ -12,6 +12,7 @@ import { repairDriverOver, repairSessionHarness } from "./repairSessionHarness.t
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
+const INCOMPLETE_REPORT = JSON.stringify({ status: "COMPLETE" })
 const READABLE_MODE = 0o644
 const FORMAT_CORRECTION = "Format correction only"
 const scratch = scratchDirectories("makina-repair-driver-")
@@ -33,7 +34,7 @@ test.each(["before", "after"] as const)(
       if (correction) {
         return completeReport("Repair complete")
       }
-      return "not a report"
+      return INCOMPLETE_REPORT
     })
     const repair = repairDriverOver(root, sessions)
     try {
@@ -134,7 +135,7 @@ test("a format correction that changes the repository is still the role's failur
   const sessions = repairSessionHarness(root)
   sessions.setWorker(async (_role, text) => {
     if (!text.includes(FORMAT_CORRECTION)) {
-      return "not a report"
+      return INCOMPLETE_REPORT
     }
     await writeFile(join(root, "drift.txt"), "changed during correction\n")
     return completeReport("Repair complete")
@@ -174,17 +175,28 @@ test("an abort after a role session spawns is the turn's error and the session i
   const sessions = repairSessionHarness(root)
   const controller = new AbortController()
   const stop = new Error("stop requested")
-  sessions.create.mockImplementationOnce((input) => {
-    controller.abort(stop)
-    sessions.sessions.set("repair-child", input ?? {})
-    return Promise.resolve({ id: "repair-child" })
-  })
-  const repair = repairDriverOver(root, sessions)
+  const originalSynthetic = sessions.api.synthetic?.bind(sessions.api)
+  const api = {
+    ...sessions.api,
+    synthetic: (
+      input: Parameters<NonNullable<typeof originalSynthetic>>[0],
+      opts?: { signal?: AbortSignal },
+    ) => {
+      if (input.metadata?.stage === "started") {
+        controller.abort(stop)
+      }
+      if (originalSynthetic) {
+        return originalSynthetic(input, opts)
+      }
+      return Promise.resolve()
+    },
+  }
+  const repair = repairDriverOver(root, { ...sessions, api })
   try {
     await expect(repair.advance(controller.signal)).rejects.toBe(stop)
     expect(sessions.prompt).not.toHaveBeenCalled()
     expect(sessions.interrupt.mock.calls.map(([input]) => input.sessionID)).toEqual([
-      "repair-child",
+      "repair-role-1",
     ])
   } finally {
     await repair.dispose()
@@ -262,6 +274,22 @@ test("a driver holds a worker for the length of its turn, so its recovery is the
     await repair.advance(new AbortController().signal)
     expect(held).toBe(true)
     expect(repair.holdsWorker("repair-role-1")).toBe(false)
+  } finally {
+    await repair.dispose()
+  }
+})
+
+test("unstructured repair architect prose skips format correction and rejects pass 1 instead of hard-failing", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.resolve("prose with no JSON reply"))
+  const repair = repairDriverOver(root, sessions)
+  try {
+    const progress = await repair.advance(new AbortController().signal)
+    // Two prompts on the session: the initial turn plus the architect continuation prompt, zero format correction.
+    expect(sessions.prompt).toHaveBeenCalledTimes(2)
+    expect(progress.stage).toBe("architect")
+    expect(progress.done).toBe(false)
   } finally {
     await repair.dispose()
   }

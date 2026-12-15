@@ -211,7 +211,7 @@ async function retryTaskImplementation(
   const { context } = state
   const { deps, tstate } = context
   if (
-    stage !== "develop" &&
+    stage === "gate" &&
     state.reviewCorrection === undefined &&
     (await collectFailureDiagnosis(context, evidence))
   ) {

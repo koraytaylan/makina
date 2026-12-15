@@ -1,8 +1,16 @@
 /** One planning role session: spawn and bind it to its checkout, prompt it, correct a malformed review reply and settle the session. */
+import { type CheckoutState, checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
-import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
+import {
+  finishTrackedSession,
+  isRecoverableRoleSession,
+  MAX_ROLE_SESSION_RECOVERIES,
+  roleSessionLossLabel,
+  settled,
+  spawnTrackedSession,
+} from "./factoryRoleSessions.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { PlanningRoleRow } from "./planningCard.ts"
 import { planningPermissions } from "./planningFiles.ts"
@@ -11,6 +19,7 @@ import { type PlanningBinding, type PlanningState, planningRegistry } from "./pl
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { formatDuration } from "./progress.ts"
 import { promptAndExtract } from "./promptTurn.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { planningRoleApi, roleMilestone } from "./sessionActivity.ts"
 import type { PromptOptions, SessionApi } from "./sessions.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
@@ -73,6 +82,27 @@ function roleReport(state: PlanningState, parent: string, title: string): TurnRe
     ignoreRejection(roleMilestone(state.api, parent, `${title}: ${text}`, { stage: "planning" }))
 }
 
+/** Restore a write role's checkout before restarting its session; aborts `run` if restoration fails. */
+async function restoreWriteCheckout(
+  directory: string,
+  before: CheckoutState | undefined,
+  run: PlanningRun,
+  cause: unknown,
+): Promise<void> {
+  if (
+    before === undefined ||
+    (await restoreCheckout(directory, before, { allowDetached: before.branch === "" }))
+  ) {
+    return
+  }
+  const unrestored = new Error(
+    `planning checkout ${directory} could not be restored after session recovery`,
+    { cause },
+  )
+  run.controller.abort(unrestored)
+  throw unrestored
+}
+
 /** One format-correction turn in the role's own session. */
 function correctionTurn(
   session: CorrectionSession,
@@ -114,17 +144,11 @@ async function correctReview(
   return corrected
 }
 
-/** The pinned model tier a planning role runs on: its reviewer's or its architect's. */
-function roleModelTier(reviewerModel: boolean): "architect" | "reviewer" {
-  if (reviewerModel) {
-    return "reviewer"
-  }
-  return "architect"
-}
-
 /**
  * One planning role session, reported to its run's card when the run keeps one: the role's row is
- * queued now, runs once its session exists, and ends done or failed as the role does.
+ * queued now, runs once its session exists, and ends done or failed as the role does. Recoverable
+ * session losses restart in a fresh session up to {@link MAX_ROLE_SESSION_RECOVERIES} without
+ * cancelling sibling roles in the same planning run.
  */
 async function role(
   state: PlanningState,
@@ -133,10 +157,35 @@ async function role(
   options: PlanningRole,
 ): Promise<string> {
   const row = run.card?.role(options.title)
+  const directory = options.directory ?? run.record.directory
+  const report = roleReport(state, parent, options.title)
   try {
-    const reply = await runRole(state, parent, run, { ...options, row })
-    row?.ended()
-    return reply
+    return await repeatSequentially(async (attempt) => {
+      run.controller.signal.throwIfAborted()
+      let before: CheckoutState | undefined
+      if ((options.files?.length ?? 0) > 0) {
+        before = await checkoutState(directory).catch(() => undefined)
+      }
+      try {
+        const reply = await runRole(state, parent, run, { ...options, row, report })
+        row?.ended()
+        return reply
+      } catch (error) {
+        if (
+          run.controller.signal.aborted ||
+          !isRecoverableRoleSession(error) ||
+          attempt >= MAX_ROLE_SESSION_RECOVERIES
+        ) {
+          run.controller.abort(error)
+          throw error
+        }
+        report(
+          `session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_ROLE_SESSION_RECOVERIES}); restarting in a fresh session.`,
+        )
+        await restoreWriteCheckout(directory, before, run, error)
+        return REPEAT
+      }
+    })
   } catch (error) {
     row?.ended(errorMessage(error))
     throw error
@@ -147,48 +196,35 @@ async function runRole(
   state: PlanningState,
   parent: string,
   run: PlanningRun,
-  options: PlanningRole & { row: PlanningRoleRow | undefined },
+  options: PlanningRole & { row: PlanningRoleRow | undefined; report: TurnReport },
 ): Promise<string> {
-  const {
-    title,
-    prompt,
-    plan,
-    files = [],
-    reviewerModel = false,
-    directory = run.record.directory,
-    forwardAttachments = false,
-  } = options
+  const { title, prompt, plan, files = [], directory = run.record.directory, report } = options
   const release = await run.pool.acquire(run.controller.signal)
   const binding: PlanningBinding = { run, plan, release, nested: 0, packets: new Set() }
   const api = planningRoleApi(state.api, parent)
-  const report = roleReport(state, parent, title)
   report("Starting.")
   let id: string | undefined
   try {
-    const tier = roleModelTier(reviewerModel)
+    const model = (options.reviewerModel && run.models.reviewer) || run.models.architect
     id = await spawnTrackedSession(
       { api, ...state.tracking },
       {
         [PARENT_ID_KEY]: parent,
         title,
         directory,
-        model: run.models[tier],
-        // Only plan owners carry `plan`; packet authors and reviewers never delegate.
+        model,
         permissions: planningPermissions(directory, files, Boolean(plan)),
         signal: run.controller.signal,
       },
     )
     state.bindings.set(id, binding)
     planningRegistry().owners.set(id, state.owner)
-    options.row?.running(run.models[tier])
+    options.row?.running(model)
     let attachments: PlanningRun["attachments"]
-    if (forwardAttachments) {
+    if (options.forwardAttachments) {
       ;({ attachments } = run)
     }
     const outcome = await settled(roleReply({ api, id, report, prompt, attachments }, run, options))
-    if ("error" in outcome) {
-      run.controller.abort(outcome.error)
-    }
     const cleanup = await settled(finish(state, { api, parent, id, binding }))
     if ("error" in cleanup) {
       if ("error" in outcome) {
@@ -205,7 +241,6 @@ async function runRole(
     return outcome.value
   } catch (error) {
     if (!id) {
-      run.controller.abort(error)
       binding.finished = true
       binding.release?.()
     }
@@ -256,9 +291,6 @@ async function finish(
   const { api, parent, id, binding } = request
   try {
     await finishTrackedSession({ api, ...state.tracking }, parent, id)
-  } catch (error) {
-    binding.run.controller.abort(error)
-    throw error
   } finally {
     state.bindings.delete(id)
     planningRegistry().owners.delete(id)

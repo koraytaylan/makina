@@ -6,6 +6,7 @@ import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
 import { bindRepairDriver, type RepairHostDeps, repairStartNotice } from "./repairBinding.ts"
 import { repairStageReport, reportedRepairDrive, reportRepairTerminal } from "./repairCard.ts"
+import { RepairNeedsAnswersError } from "./repairNeedsAnswersError.ts"
 import { NEEDS_ANSWERS_PHASE, outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
 import { admitted, type RepairRun, type RepairTracking } from "./repairRun.ts"
 import { admitSessionPrompt } from "./sessionActivity.ts"
@@ -181,11 +182,14 @@ class RepairAgents {
       detail: result.outcome.detail,
     })
     if (!result.outcome.ok) {
-      throw await this.cleanupFailure(
-        parentId,
-        run,
-        new Error(`${result.outcome.detail}${recorded}`, { cause: run.driver?.endedOn }),
-      )
+      const message = `${result.outcome.detail}${recorded}`
+      let terminalError = new Error(message, { cause: run.driver?.endedOn })
+      if (result.outcome.questions && result.outcome.questions.length > 0) {
+        terminalError = new RepairNeedsAnswersError(message, result.outcome.questions, {
+          cause: run.driver?.endedOn,
+        })
+      }
+      throw await this.cleanupFailure(parentId, run, terminalError)
     }
     const verified = `${result.outcome.detail}${recorded}`
     // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.

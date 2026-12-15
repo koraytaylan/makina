@@ -32,6 +32,7 @@ class RepairLedger {
   stage: TaskProgress["stage"] = "architect"
   architectPasses = 0
   reviewPasses = 0
+  reviewDeliveryRetries = 0
   sessionRecoveries = 0
   /** The latest independent review's findings; a host-side failure after them still asks these. */
   private reviewFindings: readonly string[] = []
@@ -52,6 +53,7 @@ class RepairLedger {
   reject(evidence: string, findings: readonly string[] = []): TaskProgress {
     this.history.push(`${this.stage} failure:\n${evidence}`)
     this.stage = "architect"
+    this.reviewDeliveryRetries = 0
     if (findings.length > 0) {
       this.reviewFindings = findings
     }
@@ -98,7 +100,8 @@ class RepairLedger {
    */
   reviewAgain(evidence: string): TaskProgress {
     this.history.push(`review failure:\n${evidence}`)
-    if (this.reviewPasses >= this.config.integrationReviewIterations) {
+    this.reviewDeliveryRetries += 1
+    if (this.reviewDeliveryRetries >= this.config.integrationReviewIterations) {
       return this.fail("Independent review budget exhausted")
     }
     return this.progress(

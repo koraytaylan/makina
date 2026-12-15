@@ -182,6 +182,9 @@ async function architectCorrection(
       ),
     onSuccess: (reply: string) => Promise.resolve(reply),
     restartable: isRecoverableRoleSession,
+    beforeRestart: async () => {
+      await restoreCheckout(integrationWorktree, before, { allowDetached: false })
+    },
     restartLog: (error, attempt) =>
       `${use.subject} architect session ${roleSessionLossLabel(error)} (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS}); starting a fresh architect with ${use.restartWith}`,
   })

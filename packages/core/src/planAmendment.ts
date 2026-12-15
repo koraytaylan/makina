@@ -1,11 +1,17 @@
-import { checkoutState } from "./checkoutSnapshot.ts"
+import { checkoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
+import { git } from "./git.ts"
+import { revParse } from "./gitRepository.ts"
+import { withDisposableScratchCheckout } from "./gitWorktree.ts"
+import { logCheckoutCleanup } from "./lifecycle.ts"
+import type { PlanAmendmentResult } from "./planAmendmentEscalation.ts"
 import { refundToolchainAmendment } from "./planAmendmentEscalation.ts"
-import { amendWithRefund } from "./planAmendmentRun.ts"
+import { amendWithRefund, draftScratchAmendment, settlePlanAmendment } from "./planAmendmentRun.ts"
+import { clearReturnedCorrection, recordPlanCorrection } from "./planCorrectionRecord.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
 import { taskPlanAmendmentPacket } from "./promptsAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -26,6 +32,68 @@ type TaskPlanAmendment = { plan: Plan } | { blocked: string } | { unchanged: str
  * the amendment exactly as an integration amendment, commits it on the plan
  * branch inside the landing chain and moves the approved plan revision to it.
  */
+function amendmentRequestFor(
+  context: { deps: FactoryDeps; taskId: string; taskWorktree: string; evidence: string },
+  worktree: string,
+) {
+  const { deps, taskId, taskWorktree, evidence } = context
+  return {
+    title: `Architect: plan amendment — task ${taskId}`,
+    packet: taskPlanAmendmentPacket({
+      planRelPath: deps.plan.relPath,
+      taskId,
+      taskWorktree,
+      evidence,
+      authorizationPath: planAuthorizationPath(worktree, deps.plan.relPath),
+    }),
+    commitMessage: `docs(plan): record architect-authorized amendment for task ${taskId}`,
+    subject: "blocker",
+    card: taskId,
+    // The packet sends the architect to the blocked task's preserved implementation.
+    readable: [taskWorktree],
+  }
+}
+
+function applyDraftedAmendment(
+  options: {
+    deps: FactoryDeps
+    checkpoint: Checkpoint
+    integrationWorktree: string
+    serialized: LandingSerializer
+    refund: () => void
+  },
+  drafted: { amendedHead: string; report: string },
+  fallbackRequest: (worktree: string) => ReturnType<typeof amendmentRequestFor>,
+): Promise<PlanAmendmentResult> {
+  const { deps, checkpoint, integrationWorktree, serialized, refund } = options
+  return serialized(async () => {
+    const currentBefore = await checkoutState(integrationWorktree)
+    await recordPlanCorrection(deps.root, checkpoint, {
+      kept: currentBefore.head,
+      amendment: true,
+    })
+    const applied = await git(integrationWorktree, [
+      "cherry-pick",
+      "--no-commit",
+      drafted.amendedHead,
+    ])
+    if (applied.code === 0) {
+      return settlePlanAmendment(
+        { deps, checkpoint, integrationWorktree, before: currentBefore },
+        fallbackRequest(integrationWorktree).commitMessage,
+        drafted.report,
+      )
+    }
+    await restoreCheckout(integrationWorktree, currentBefore, { allowDetached: false })
+    await clearReturnedCorrection(deps.root, checkpoint, currentBefore)
+    return amendWithRefund(
+      { deps, checkpoint, integrationWorktree, before: currentBefore },
+      fallbackRequest(integrationWorktree),
+      refund,
+    )
+  })
+}
+
 async function amendPlanForTask(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
@@ -52,35 +120,39 @@ async function amendPlanForTask(options: {
     stage: "architect",
     amendment: true,
   })
-  const packet = taskPlanAmendmentPacket({
-    planRelPath: deps.plan.relPath,
-    taskId,
-    taskWorktree,
-    evidence,
-    authorizationPath: planAuthorizationPath(integrationWorktree, deps.plan.relPath),
-  })
-  const amended = await serialized(async () =>
-    amendWithRefund(
-      {
-        deps,
-        checkpoint,
-        integrationWorktree,
-        before: await checkoutState(integrationWorktree),
-      },
-      {
-        title: `Architect: plan amendment — task ${taskId}`,
-        packet,
-        commitMessage: `docs(plan): record architect-authorized amendment for task ${taskId}`,
-        subject: "blocker",
-        card: taskId,
-        // The packet sends the architect to the blocked task's preserved implementation.
-        readable: [taskWorktree],
-      },
-      () => {
-        tstate.amendmentAttempts = Math.max(0, (tstate.amendmentAttempts ?? 0) - 1)
-      },
-    ),
+  const refund = (): void => {
+    tstate.amendmentAttempts = Math.max(0, (tstate.amendmentAttempts ?? 0) - 1)
+  }
+  const buildRequest = (worktree: string) =>
+    amendmentRequestFor({ deps, taskId, taskWorktree, evidence }, worktree)
+  const startHead = await revParse(integrationWorktree, "HEAD")
+  const drafted = await withDisposableScratchCheckout(
+    deps.root,
+    {
+      ref: startHead,
+      name: "amendment",
+      onCleanupFailure: logCheckoutCleanup("plan amendment", deps.log),
+    },
+    async (scratchDir) =>
+      draftScratchAmendment(
+        {
+          deps,
+          checkpoint,
+          integrationWorktree: scratchDir,
+          before: await checkoutState(scratchDir),
+        },
+        buildRequest(scratchDir),
+        refund,
+      ),
   )
+  let amended: PlanAmendmentResult = drafted
+  if (drafted.amendedHead !== undefined) {
+    amended = await applyDraftedAmendment(
+      { deps, checkpoint, integrationWorktree, serialized, refund },
+      { amendedHead: drafted.amendedHead, report: drafted.report },
+      buildRequest,
+    )
+  }
   if (amended.rejected) {
     return { blocked: amended.rejected }
   }
