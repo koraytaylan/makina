@@ -1,7 +1,6 @@
 # Work sources, request delivery and continuous mode
 
-Status: design, implemented in phases. Each phase below says what it adds; a
-phase that has not landed changes nothing.
+Status: implemented (work sources, request delivery, feedback rounds, and `/makina-watch` are active; see `README.md` for current shipped behavior).
 
 ## Goal
 

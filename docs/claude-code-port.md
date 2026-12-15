@@ -1,6 +1,6 @@
 # Claude Code port design
 
-Status: proposal for review. Nothing here changes behavior until its phase lands.
+Status: implemented across Phases 1–5 (retained as architecture reference; see `README.md` for current shipped behavior).
 
 Repository paths below are those of the workspace: the Claude Code engine and mod
 are in `packages/claude/src/`, the guard plugin in `packages/claude-guard/`, the
