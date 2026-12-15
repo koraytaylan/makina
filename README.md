@@ -2758,6 +2758,11 @@ answer is carried on from that round instead.
 land a merged request, stop a closed one, or run agents and checks, push
 changes and post a comment.
 
+**Competing starts.** If another session wins admission after auto mode
+chooses a plan, auto mode ends and names the waiting plan and the reason.
+That plan costs no attempt. Run `/makina-implement` again once it is free.
+A continuous watch waits and tries again on a later pass.
+
 **One plan in flight.** With request delivery a plan does not start or resume
 while another plan of the repository is in review or running. This includes
 every worktree registered with Git. The refusal names the plan, its checkout

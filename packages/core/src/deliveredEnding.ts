@@ -61,6 +61,7 @@ function autoDeliveredNotice(end: DeliveredAutoEnd, runs: string): string {
  * and its request holds the one place in flight, a person stopped it, or the plugin unloaded.
  */
 type AutoModeEnd =
+  | { readonly kind: "busy"; readonly slug: string; readonly reason: string }
   | { readonly kind: "finished" }
   | { readonly kind: "interrupted" }
   | { readonly kind: "stopped" }

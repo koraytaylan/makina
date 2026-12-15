@@ -36,6 +36,7 @@ import {
   tellLeftPlans,
 } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
+import { trailingPeriodPattern } from "./patterns.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -261,11 +262,9 @@ function runRemainingPlans(
   const { log, root, notify } = mode
   const told = new Set<string>()
   return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
-    if (mode.stop.aborted) {
-      return { kind: "stopped" }
-    }
-    if (ended.aborted) {
-      return { kind: "interrupted" }
+    const interruption = autoInterruption(mode, ended)
+    if (interruption) {
+      return interruption
     }
     const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended })
     if (underway !== undefined) {
@@ -292,13 +291,18 @@ function runRemainingPlans(
     if (ended.aborted) {
       return REPEAT
     }
-    visited.add(target.slug)
     await notify
       .notice(targetNotice(AUTO_MODE_NAME, target))
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    const { ending } = await runModeTarget(mode, target)
+    const { ending, waitReason } = await runModeTarget(mode, target)
+    if (waitReason !== undefined) {
+      return (
+        autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }
+      )
+    }
+    visited.add(target.slug)
     return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
   })
 }
@@ -332,6 +336,9 @@ async function autoEndNotice(
   }
   if (end.kind === "stopped") {
     return `${AUTO_MODE_NAME} stopped: a stop request ended it after ${countOf(runs, "plan")} attempted, and it starts no further plan. Run /${IMPLEMENT_COMMAND_NAME} to carry on with the remaining plans.`
+  }
+  if (end.kind === "busy") {
+    return `Makina auto mode ended after ${countOf(runs, "plan")} attempted. ${end.slug} is waiting. ${end.reason.replace(trailingPeriodPattern, "")}. Run /${IMPLEMENT_COMMAND_NAME} again when it is free.`
   }
   if (end.kind === "delivered") {
     return autoDeliveredNotice(end, countOf(runs, "plan"))
@@ -381,6 +388,16 @@ function autoInterruptedNotice(runs: number, resuming: string | undefined): stri
     return `${attempted} run /${IMPLEMENT_COMMAND_NAME} again to carry on with the remaining plans.`
   }
   return `${attempted} the next load resumes ${resuming}, and auto mode then carries on with the remaining plans.`
+}
+
+function autoInterruption(mode: AutoMode, ended: AbortSignal): AutoModeEnd | undefined {
+  if (mode.stop.aborted) {
+    return { kind: "stopped" }
+  }
+  if (ended.aborted) {
+    return { kind: "interrupted" }
+  }
+  return undefined
 }
 
 export { startAutoImplement, startAutoModeInBackground }

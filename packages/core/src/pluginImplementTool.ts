@@ -110,7 +110,7 @@ async function implementTool(
  * delivered to the invoking conversation.
  */
 interface ImplementationStart {
-  /** A competing owner prevented admission, so a watch may wait without spending its attempt. */
+  /** A competing owner prevented admission, so neither mode spends its attempt. */
   readonly waitReason?: string
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
