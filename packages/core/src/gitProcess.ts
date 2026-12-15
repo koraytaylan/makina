@@ -214,17 +214,16 @@ async function runGit(launch: GitLaunch): Promise<number> {
     writeSync(launch.stderr, `${HOOKS_NOT_LISTED}${stderr.trim()}`)
     return code
   }
-  let remainingLaunch = launch
+  let remainingMs = launch.options.timeoutMs
   if (launch.options.timeoutMs !== undefined) {
-    const remainingMs = launch.options.timeoutMs - (Date.now() - startedAt)
+    remainingMs = launch.options.timeoutMs - (Date.now() - startedAt)
     if (remainingMs <= 0) {
       throw new Error(
         `${launch.command} timed out after ${launch.options.timeoutMs}ms in ${launch.cwd}`,
       )
     }
-    remainingLaunch = { ...launch, options: { ...launch.options, timeoutMs: remainingMs } }
   }
-  return await spawnGit(remainingLaunch, hooks.names)
+  return await spawnGit(launch, hooks.names, remainingMs)
 }
 
 /** What a call that was not run says before the listing's own stderr. */
@@ -401,7 +400,12 @@ function watchGitAbort(
   }
 }
 
-function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<number> {
+/** Enforce only the remaining budget while reporting the caller's full timeout on expiry. */
+function spawnGit(
+  launch: GitLaunch,
+  disabledHooks: readonly string[],
+  remainingMs = launch.options.timeoutMs,
+): Promise<number> {
   const { cwd, args, command, options, stdout, stderr } = launch
   let standardInput: "ignore" | "pipe" = "ignore"
   if (options.input !== undefined) {
@@ -422,7 +426,7 @@ function spawnGit(launch: GitLaunch, disabledHooks: readonly string[]): Promise<
     return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
   }
   const input = feedInput(stdin, options.input)
-  const deadline = killAfter(reaper.reap, options.timeoutMs)
+  const deadline = killAfter(reaper.reap, remainingMs)
   let exited = false
   return new Promise<number>((resolve, reject) => {
     child.once("error", (error) => {
