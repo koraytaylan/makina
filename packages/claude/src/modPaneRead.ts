@@ -9,6 +9,7 @@ import { PRODUCT_NAME } from "../../core/src/commandText.ts"
 import { plainCauseText } from "../../core/src/errorMessage.ts"
 import { printableExcerpt } from "../../core/src/excerpt.ts"
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
+import type { NowAction, NowBlock, NowSection } from "../../core/src/nowViewTypes.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import type { PaneShown, PaneState } from "./dashboardPaneView.tsx"
 import { readOpenDetails } from "./modPaneLog.ts"
@@ -29,6 +30,83 @@ import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "./paneModel.ts"
  * so this name changes with the holder's or the model's shape.
  */
 const DASHBOARD_PANE_REGISTRY_NAME = "claude-dashboard-pane-now"
+/** Registry name of held in-flight / grace-window action presses across reloads. */
+const ACTION_PRESSES_REGISTRY_NAME = "claudePaneActionPresses"
+const PRESS_KEY_SEPARATOR = "\u0000"
+
+/** In-flight or recently sent press entry held across the admission grace window. */
+interface HeldActionPress {
+  readonly sent: boolean
+  readonly expiresAt: number
+}
+
+function actionPresses(): Map<string, HeldActionPress> {
+  return reloadSafeRegistry(ACTION_PRESSES_REGISTRY_NAME, () => new Map<string, HeldActionPress>())
+}
+
+function actionPressKey(
+  action: Pick<NowAction, "kind" | "plan" | "task" | "target" | "item">,
+): string {
+  const { kind, plan = "", task = "", target = "", item = "" } = action
+  return [kind, plan, task, target, item].join(PRESS_KEY_SEPARATOR)
+}
+
+function liveActionKeys(shown: PaneShown): Set<string> {
+  const keys = new Set<string>()
+  const addActions = (actions: readonly NowAction[]): void => {
+    for (const action of actions) {
+      keys.add(actionPressKey(action))
+    }
+  }
+  const addSection = (section: NowSection): void => {
+    if (section.kind === "cards") {
+      for (const card of section.cards) {
+        addActions(card.actions)
+      }
+    } else {
+      for (const row of section.rows) {
+        addActions(row.actions)
+      }
+    }
+  }
+  const addBlock = (block: NowBlock): void => {
+    addActions(block.actions)
+    for (const section of block.sections) {
+      addSection(section)
+    }
+  }
+  for (const block of shown.now.view.blocks) {
+    addBlock(block)
+  }
+  for (const section of shown.now.view.quiet) {
+    addSection(section)
+  }
+  for (const plan of shown.plans.rows) {
+    if (plan.action !== undefined && plan.action !== "blocked") {
+      keys.add(
+        actionPressKey({
+          kind: plan.action,
+          plan: plan.slug,
+        }),
+      )
+    }
+  }
+  return keys
+}
+
+function reconcilePressedActions(shown: PaneShown): void {
+  const pressed = actionPresses()
+  if (pressed.size === 0) {
+    return
+  }
+  const live = liveActionKeys(shown)
+  const now = Date.now()
+  for (const [key, entry] of pressed) {
+    if (entry.sent && (now >= entry.expiresAt || !live.has(key))) {
+      pressed.delete(key)
+    }
+  }
+}
 
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
@@ -147,6 +225,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
   holder.plans = read.plans
   holder.now = read.now
   holder.state = read.shown
+  reconcilePressedActions(read.shown)
   try {
     await readOpenDetails(paneRequest($))
   } catch (error) {
@@ -176,11 +255,14 @@ function logPaneFailure($: ModHookContext, text: string): void {
 }
 
 export {
+  actionPresses,
+  actionPressKey,
   DASHBOARD_PANE_REGISTRY_NAME,
   logPaneFailure,
   PANE_REFRESH_FAILED_TEXT,
   PANE_UNREADABLE_TEXT,
   paneHolder,
   paneRequest,
+  reconcilePressedActions,
   refreshDashboardPane,
 }

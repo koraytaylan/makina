@@ -55,8 +55,10 @@ test("truncate keeps text that fits, ends a cut with an ellipsis, and never spli
   expect(truncate("a long widget title", BAR_WIDTH)).toBe("a long wi…")
   expect(truncate("anything", 0)).toBe("")
   expect(truncate("anything", -1)).toBe("")
+  const cjkCells = 5
   expect(truncate("ab", 1)).toBe("…")
   expect(truncate("a😀bc", NARROW_BAR)).toBe("a…")
+  expect(truncate("漢字カタカナ", cjkCells)).toBe("漢字…")
 })
 
 test("detailOf joins the parts a row has and leaves out the missing ones", () => {

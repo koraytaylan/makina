@@ -17,13 +17,13 @@ import { PANE_TITLE } from "./paneModel.ts"
 
 /** Why the engine refused a mod reply, in plain words for the person. */
 const REFUSED_CAUSES: Readonly<Record<BridgeRefusalReason, string>> = {
-  "invalid-arguments": "the reply was not in a form Claude Code accepts",
+  "invalid-arguments": "the reply was not in a form the Makina engine accepts",
   unauthorized: "the connection key is missing or wrong",
   "payload-too-large": "the reply was too large for the connection",
   "unknown-id": "no request is waiting for this reply any more",
-  closed: "the connection to Claude Code is closed",
-  "lane-full": "Claude Code is busy with other calls",
-  "unknown-command": "Claude Code does not know this command",
+  closed: "the connection to the Makina engine is closed",
+  "lane-full": "the Makina engine is busy with other calls",
+  "unknown-command": "the Makina engine does not know this command",
   "command-failed": "the command did not complete",
   "nothing-to-stop": "there was nothing to stop",
 }

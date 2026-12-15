@@ -10,27 +10,25 @@
  */
 
 import { APPROVE_COMMAND_NAME, CONFIRM_FLAG } from "../../core/src/commandText.ts"
-import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
 import { ignoreRejection } from "../../core/src/noop.ts"
-import { type ActionChoice, type ActionSteps, actionSteps } from "../../core/src/nowAction.ts"
+import {
+  type ActionChoice,
+  type ActionSteps,
+  actionSteps,
+  RUN_ADMISSION_GRACE_MS,
+} from "../../core/src/nowAction.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import { askStep, cancelledReply } from "./commandConfirm.ts"
 import { ensureMainAttached } from "./modAttach.ts"
 import { whileCommandRuns } from "./modDelivery.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openPlanDetailPress, openTaskDetailPress, selectTabPress } from "./modPane.ts"
-import { refreshDashboardPane } from "./modPaneRead.ts"
+import { actionPresses, actionPressKey, refreshDashboardPane } from "./modPaneRead.ts"
 import { isMainChatSession, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_PLANS_TAB } from "./paneDetailView.tsx"
 import { PLAN_ACTION_LABELS } from "./panePlanDraw.ts"
 import type { PanePlan } from "./panePlanModel.ts"
-
-/** Registry name of the actions whose press is in flight, kept across a plugin reload. */
-const ACTION_PRESSES_REGISTRY_NAME = "claudePaneActionPresses"
-
-/** Separates the names of an action's in-flight key; no name holds it. */
-const PRESS_KEY_SEPARATOR = "\u0000"
 
 /** Shows the outcome of a press as a toast and on the transcript. */
 function showOutcome($: ModHookContext, text: string): void {
@@ -41,12 +39,6 @@ function showOutcome($: ModHookContext, text: string): void {
 /** What an action that runs a command is told when its earlier press is still in flight. */
 function stillRunningText(action: NowAction): string {
   return `${action.label} is still running; the pane updates when it is done.`
-}
-
-/** The in-flight key of an action: its kind and every name it carries. */
-function pressKey(action: NowAction): string {
-  const { kind, plan = "", task = "", target = "", item = "" } = action
-  return [kind, plan, task, target, item].join(PRESS_KEY_SEPARATOR)
 }
 
 /**
@@ -69,6 +61,7 @@ async function runConfirmedAction(
   $: ModHookContext,
   action: NowAction,
   steps: ActionSteps,
+  key: string,
 ): Promise<void> {
   const { question, choices, cancel } = steps
   const answer = await askStep($, question, [...choices.map((choice) => choice.label), cancel])
@@ -77,38 +70,53 @@ async function runConfirmedAction(
     cancelledReply($, choices[0]?.name ?? action.kind)
     return
   }
+  const pressed = actionPresses()
+  let ok = false
   await whileCommandRuns($, async () => {
     await postFactsBeforeCommand($)
-    showOutcome($, (await runCommandInEngine($, picked.name, choiceArguments(picked))).text)
+    const { ok: commandOk, text } = await runCommandInEngine(
+      $,
+      picked.name,
+      choiceArguments(picked),
+    )
+    ok = commandOk
+    showOutcome($, text)
   })
+  if (ok) {
+    pressed.set(key, { sent: true, expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS })
+  } else {
+    pressed.delete(key)
+  }
   await refreshDashboardPane($)
   $.ui.invalidate("ui.render")
 }
 
 /**
  * Runs the press of an action that runs a command, once at a time per action: a press whose earlier one
- * is still in flight says so and runs nothing, and a press outside the main chat runs nothing. The key
- * stays pressed until the pane was read again, so a second press cannot repeat what the pane does not
- * show yet.
+ * is still in flight or within the admission grace window says so and runs nothing, and a press outside
+ * the main chat runs nothing. Held entries release early when a subsequent pane read drops the action.
  */
 async function pressCommandAction(
   $: ModHookContext,
   action: NowAction,
   steps: ActionSteps,
 ): Promise<void> {
-  const pressed = reloadSafeRegistry(ACTION_PRESSES_REGISTRY_NAME, () => new Set<string>())
-  const key = pressKey(action)
-  if (pressed.has(key)) {
+  const pressed = actionPresses()
+  const key = actionPressKey(action)
+  const existing = pressed.get(key)
+  if (existing !== undefined && (!existing.sent || Date.now() < existing.expiresAt)) {
     $.ui.toast(toastText(stillRunningText(action)))
     return
   }
-  pressed.add(key)
+  pressed.set(key, { sent: false, expiresAt: Number.POSITIVE_INFINITY })
   try {
     if (await isMainChatSession($)) {
-      await runConfirmedAction($, action, steps)
+      await runConfirmedAction($, action, steps, key)
     }
   } finally {
-    pressed.delete(key)
+    if (pressed.get(key)?.sent === false) {
+      pressed.delete(key)
+    }
   }
 }
 

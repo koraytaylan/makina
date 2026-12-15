@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { chartBarTail, displayWidth, truncateLabel } from "../src/dashboardWaveLabels.ts"
+import { chartBarTail } from "../src/dashboardWaveLabels.ts"
 import { layoutTaskWaves } from "../src/dashboardWaves.ts"
+import { displayWidth, truncateLabel } from "../src/displayWidth.ts"
 import { COMPACT_WIDTH, SHORT_LIMIT, task, UNICODE_LIMIT } from "./dashboardWavesFixtures.ts"
 import { required } from "./required.ts"
 

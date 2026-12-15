@@ -262,3 +262,21 @@ test("a band read that throws shows the unavailable line, never the band it had 
     holder.state = undefined
   }
 })
+
+test("progressBandTree adds truncate-end wrapping and respects narrow column bounds", () => {
+  const narrow = 40
+  const maxNarrowSubject = 20
+  const band: NowBand = {
+    ...implementingBand(),
+    subject: "very-long-漢字-subject-that-would-otherwise-overflow-narrow-pane",
+    text: "working on a very long status line that needs truncation on narrow widths",
+  }
+  const tree = progressBandTree(
+    RECORDING_ELEMENTS,
+    { kind: "active", band, opens: [], pace: "live" },
+    narrow,
+  )
+  const text = drawnText(tree)
+  expect(text[0]?.length).toBeLessThanOrEqual(maxNarrowSubject)
+  expect(text.at(-1)?.length).toBeLessThanOrEqual(narrow)
+})

@@ -156,13 +156,13 @@ test("a host_hello answer that is not two absolute paths is refused before any f
 test("an empty or over-long credential file is refused before anything is sent with it", async () => {
   const empty = accessContext(new Map([[ENGINE_TEST_ENDPOINT.credential, " \n"]]))
   await expect(callEngine(empty.$, BRIDGE_FACTS_CALL, FACTS)).rejects.toThrow(
-    "refused: the Claude Code connection key file is empty",
+    "refused: the Makina engine connection key file is empty",
   )
   const long = accessContext(
     new Map([[ENGINE_TEST_ENDPOINT.credential, "x".repeat(MAX_BRIDGE_TOKEN_LENGTH + 1)]]),
   )
   await expect(callEngine(long.$, BRIDGE_FACTS_CALL, FACTS)).rejects.toThrow(
-    `refused: the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+    `refused: the Makina engine connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
   )
   expect([...empty.calls, ...long.calls]).toEqual([])
 })

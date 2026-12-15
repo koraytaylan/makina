@@ -5,6 +5,7 @@
  * Claude Code theme keys, so they follow the person's theme. Pure, so the mod can load it.
  */
 
+import { padLabel } from "../../core/src/displayWidth.ts"
 import type {
   NowAgent,
   NowMark,
@@ -194,9 +195,9 @@ function totalsText(elapsed: string | undefined, tokens: string | undefined): st
   return dotted([time, tokens])
 }
 
-/** `text` padded with blanks to `width`, or cut to it. */
+/** `text` padded with blanks to `width` display columns, or cut to it. */
 function padded(text: string, width: number): string {
-  return truncate(text, width).padEnd(width)
+  return padLabel(truncate(text, width), width)
 }
 
 /** How many cells each of `count` segments takes in `columns`, one blank between each pair. */

@@ -8,6 +8,7 @@ import { INHERIT_MODEL, ROLE_LABELS } from "@makina/core/modelPicker.ts"
 import { SETTINGS_ROLES, type SettingsModel } from "../src/settingsPane.ts"
 import {
   CAPS_NOTE_TEXT,
+  CUSTOM_MODEL_HINT_TEXT,
   INHERIT_OPTION_LABEL,
   SETTINGS_FALLBACK_TEXT,
   SETTINGS_FOOTER_TEXT,
@@ -112,8 +113,17 @@ test("the factory settings draw as text fields whose Enter saves the setting, wi
   const concurrency = drawnForm(tree, `setting:${CONCURRENCY_CONFIG_KEY}`)
   ;(concurrency.onSubmit as (value: string) => void)("4")
   expect(saves).toEqual([`setting ${CONCURRENCY_CONFIG_KEY} 4`])
+  const landStrategy = drawnForm(tree, "setting:land_strategy")
+  expect(landStrategy.options).toEqual([
+    { value: "squash" },
+    { value: "merge" },
+    { value: "land_strategy-value" },
+  ])
+  ;(landStrategy.onSelect as (value: string) => void)("merge")
+  expect(saves).toContain("setting land_strategy merge")
   const text = drawnText(tree)
   expect(text).toContain(CAPS_NOTE_TEXT)
+  expect(text).toContain(CUSTOM_MODEL_HINT_TEXT)
   expect(text).toContain(SETTINGS_FOOTER_TEXT)
 })
 

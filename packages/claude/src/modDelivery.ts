@@ -285,7 +285,7 @@ async function applyRequest(
     return await applyByKind($, request.payload, signal)
   } catch (error) {
     const reason = excerpt(plainCauseText(error), MAX_DROP_REASON_CHARACTERS)
-    logTranscript($, `${PANE_TITLE} could not apply a request from Claude Code: ${reason}`)
+    logTranscript($, `${PANE_TITLE} could not apply a request from the Makina engine: ${reason}`)
     return { handledBy: MOD_HANDLER, outcome: "failed", reason }
   }
 }

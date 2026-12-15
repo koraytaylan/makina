@@ -171,6 +171,13 @@ function actionSteps(action: NowAction): ActionSteps | undefined {
   return { question, choices: [{ label, ...command }], cancel: CANCEL_LABEL }
 }
 
+/**
+ * How long a sent run request stays deduplicated while the dashboard cannot
+ * yet observe it: the queued command must still reach a model turn that starts
+ * or stops the run. Two minutes covers a queued turn without blocking retries for long.
+ */
+const RUN_ADMISSION_GRACE_MS = 120_000
+
 export type { ActionChoice, ActionCommand, ActionSteps }
 export {
   APPROVE_AND_START_LABEL,
@@ -186,6 +193,7 @@ export {
   REPAIR_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
   RETRY_CONFIRM_LABEL,
+  RUN_ADMISSION_GRACE_MS,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
 }

@@ -5,7 +5,7 @@
  * since a press on one of them is not a press on the row.
  */
 
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import type { NowRow } from "@makina/core/nowViewTypes.ts"
 import {
   cutPieces,

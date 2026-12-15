@@ -28,8 +28,8 @@ import {
 import { fakeEngine } from "./claudeFakeEngine.ts"
 import { drawnText } from "./claudeModUiHarness.ts"
 
-/** What the pane draws for one plan with no live run: the header, the tabs, the idle view and the empty footer. */
-const DRAWN_ONE_PLAN_TEXT = ["⬢ Makina", "○ idle", " Now ", " Plans 1 ", "Nothing is running.", ""]
+/** What the pane draws for one plan with no live run: the header, the tabs and the idle view. */
+const DRAWN_ONE_PLAN_TEXT = ["⬢ Makina", "○ idle", " Now ", " Plans 1 ", "Nothing is running."]
 
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
 const PERSISTENT_FAILURE_TICKS = 10

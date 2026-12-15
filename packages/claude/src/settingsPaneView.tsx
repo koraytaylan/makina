@@ -10,8 +10,13 @@
  * surface without text fields or pickers draws the values as text and names the typed commands.
  */
 
-import { CONFIG_COMMAND_NAME, MODEL_COMMAND_NAME } from "../../core/src/commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  LAND_STRATEGY_CONFIG_KEY,
+  MODEL_COMMAND_NAME,
+} from "../../core/src/commandText.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../../core/src/modelPicker.ts"
+import { LAND_STRATEGIES } from "../../core/src/types.ts"
 import { commandUsage } from "./commandCatalog.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import { SUBTLE_COLOR } from "./paneDraw.ts"
@@ -49,6 +54,9 @@ const CAPS_NOTE_TEXT = "Caps change only in the [caps] table of the factory sett
 
 /** The footer: how to save and how to leave. */
 const SETTINGS_FOOTER_TEXT = "Enter saves a field; a pick saves a model; Esc closes."
+
+/** Hint naming the command that sets any model ID outside the offered picker list. */
+const CUSTOM_MODEL_HINT_TEXT = `Custom IDs: ${commandUsage(MODEL_COMMAND_NAME)}`
 
 /** The text a surface without text fields or pickers shows instead of them. */
 const SETTINGS_FALLBACK_TEXT = [
@@ -105,6 +113,14 @@ function roleOptions(
   })
 }
 
+function landStrategyOptions(current: string): { value: string; label?: string }[] {
+  const values: string[] = [...LAND_STRATEGIES]
+  if (!values.includes(current)) {
+    values.push(current)
+  }
+  return values.map((value) => ({ value }))
+}
+
 /** The rows of a surface with text fields and pickers: the factory fields, the caps and the role pickers. */
 function formSections(
   elements: ModElements,
@@ -116,16 +132,30 @@ function formSections(
   if (Input === undefined || Select === undefined) {
     return []
   }
-  const factory = model.factory.map((field, index) => (
-    <Input
-      key={`setting:${field.key}`}
-      label={field.key}
-      value={field.value}
-      submitLabel="save"
-      autoFocus={autoFocusOf(state.section === "factory" && index === 0)}
-      onSubmit={(value: string) => actions.saveSetting(field.key, value)}
-    />
-  ))
+  const factory = model.factory.map((field, index) => {
+    if (field.key === LAND_STRATEGY_CONFIG_KEY) {
+      return (
+        <Select
+          key={`setting:${field.key}`}
+          label={field.key}
+          options={landStrategyOptions(field.value)}
+          value={field.value}
+          autoFocus={autoFocusOf(state.section === "factory" && index === 0)}
+          onSelect={(value: string) => actions.saveSetting(field.key, value)}
+        />
+      )
+    }
+    return (
+      <Input
+        key={`setting:${field.key}`}
+        label={field.key}
+        value={field.value}
+        submitLabel="save"
+        autoFocus={autoFocusOf(state.section === "factory" && index === 0)}
+        onSubmit={(value: string) => actions.saveSetting(field.key, value)}
+      />
+    )
+  })
   const roles = model.roles.map((entry: SettingsRoleModel, index) => (
     <Select
       key={`model:${entry.role}`}
@@ -136,6 +166,7 @@ function formSections(
       onSelect={(value: string) => actions.saveModel(entry.role, value)}
     />
   ))
+  roles.push(dimText(elements, CUSTOM_MODEL_HINT_TEXT))
   return [
     settingsSection(elements, "FACTORY", factory),
     capsSection(elements, model),
@@ -220,6 +251,7 @@ function settingsPaneTree(
 export type { SettingsActions, SettingsPanelState, SettingsSection }
 export {
   CAPS_NOTE_TEXT,
+  CUSTOM_MODEL_HINT_TEXT,
   INHERIT_OPTION_LABEL,
   SETTINGS_FALLBACK_TEXT,
   SETTINGS_FOOTER_TEXT,

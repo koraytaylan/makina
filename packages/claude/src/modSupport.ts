@@ -104,7 +104,7 @@ async function runCommandInEngine(
     return {
       ok: false,
       text: printableExcerpt(
-        `${commandLabel(name)} did not reach Claude Code: ${shownCause(error)}`,
+        `${commandLabel(name)} did not reach the Makina engine: ${shownCause(error)}`,
         MAX_COMMAND_TEXT_CHARS,
       ),
     }
@@ -233,10 +233,10 @@ function learnEngineEndpoint($: ModHookContext): Promise<EngineEndpointPaths> {
 async function readCredential($: ModHookContext, endpoint: EngineEndpointPaths): Promise<string> {
   const token = (await $.fs.read(endpoint.credential)).trim()
   if (token === "") {
-    throw new Error(asRefusal("the Claude Code connection key file is empty"))
+    throw new Error(asRefusal("the Makina engine connection key file is empty"))
   }
   if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
-    const tooLong = `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`
+    const tooLong = `the Makina engine connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`
     throw new Error(asRefusal(tooLong))
   }
   return token

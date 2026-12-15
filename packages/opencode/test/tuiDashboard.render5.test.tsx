@@ -1,8 +1,8 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
-import { RUN_ADMISSION_GRACE_MS } from "@makina/core/dashboardRun.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
+import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
 import { createSignal } from "solid-js"
 import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/tuiCommand.ts"
 import {

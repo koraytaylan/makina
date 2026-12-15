@@ -8,8 +8,8 @@ import {
   treeMarker,
 } from "../src/dashboardTree.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
-import { displayWidth } from "../src/dashboardWaveLabels.ts"
 import { TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
+import { displayWidth } from "../src/displayWidth.ts"
 import { expand, GATED_ROW_LINE, plan, task, tree, WIDTH } from "./dashboardTreeFixtures.ts"
 import { required } from "./required.ts"
 

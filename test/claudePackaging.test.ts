@@ -89,6 +89,7 @@ const MOD_GRAPH_FILES = [
   "packages/core/src/approvalWording.ts",
   "packages/core/src/backoff.ts",
   "packages/core/src/commandText.ts",
+  "packages/core/src/displayWidth.ts",
   "packages/core/src/errorMessage.ts",
   "packages/core/src/excerpt.ts",
   "packages/core/src/externalKeys.ts",

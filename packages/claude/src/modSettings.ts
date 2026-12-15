@@ -16,7 +16,6 @@ import {
   engineCommandOutcome,
   logDebug,
   runCommandInEngine,
-  toastText,
 } from "./modSupport.ts"
 import type { ModHookContext, ModNode, ModUiRender } from "./modTypes.js"
 import {
@@ -182,7 +181,6 @@ async function settingsCommandReply($: ModHookContext, name: string): Promise<st
   if (section === undefined || !(await openSettingsPane($, section))) {
     return undefined
   }
-  $.ui.toast(toastText(SETTINGS_PANE_OPENED_TEXT))
   return SETTINGS_PANE_OPENED_TEXT
 }
 

@@ -19,8 +19,9 @@ import {
   treeMarker,
 } from "@makina/core/dashboardTree.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
-import { truncateLabel, truncateReason } from "@makina/core/dashboardWaveLabels.ts"
+import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
 import type { DashboardWork } from "@makina/core/dashboardWork.ts"
+import { truncateLabel } from "@makina/core/displayWidth.ts"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createEffect, onCleanup, Show } from "solid-js"

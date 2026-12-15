@@ -5,7 +5,7 @@
  * from a breakpoint other than the one narrow rule below.
  */
 
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 
 /** Columns the view leaves empty at each side of its content. */
 const RUN_VIEW_PADDING = 1

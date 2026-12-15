@@ -16,8 +16,8 @@ import { PANE_NOW_TAB } from "./paneDetailView.tsx"
 import type { PaneLogLine } from "./paneLog.ts"
 import { paneLogRequest, parsePaneLogPage } from "./paneTaskLogModel.ts"
 
-/** The line a task's log shows when Claude Code's engine sends a page that is not one. */
-const PANE_LOG_UNREADABLE_TEXT = "Claude Code sent a task log that cannot be read"
+/** The line a task's log shows when the Makina engine sends a page that is not one. */
+const PANE_LOG_UNREADABLE_TEXT = "the Makina engine sent a task log that cannot be read"
 
 /** The line a task's log shows when it changed between the pages that read it. */
 const PANE_LOG_CHANGED_TEXT =

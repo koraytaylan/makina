@@ -13,6 +13,7 @@ import {
 } from "../src/bridgeRequests.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { runHostCommand } from "../src/commands.ts"
+import { offered } from "../src/modQuestions.ts"
 import { askThroughMod, PLAN_QUESTIONS_REGISTRY_NAME } from "../src/planQuestions.ts"
 import { bind, type Harness, harness, unbindHarnessRuntime } from "./claudeSessionApiHarness.ts"
 
@@ -156,6 +157,16 @@ test("a set that cannot be queued rejects, and leaves no set waiting", async () 
   expect(h.published).toHaveLength(1)
   await modRequest(`${PLAN_CANCEL_REQUEST} ${publishedId(h)}`)
   expect(await within(asked, "the set")).toBeUndefined()
+})
+
+test("offered avoids appending (Recommended) when an option already ends with (current)", () => {
+  const { labels } = offered({
+    question: "Re-run setup?",
+    header: "Setup",
+    options: ["Keep current settings (current)", "Reconfigure"],
+    recommended: 0,
+  })
+  expect(labels).toEqual(["Keep current settings (current)", "Reconfigure"])
 })
 
 test("a malformed question request is refused as an unexpected mod request", async () => {

@@ -4,7 +4,7 @@
  * the narrow form, which keeps the rail's segments but names only the current step.
  */
 
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import type {
   NowBlock,
   NowProgress,

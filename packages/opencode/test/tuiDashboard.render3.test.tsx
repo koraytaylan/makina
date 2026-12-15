@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
-import { truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
+import { truncateLabel } from "@makina/core/displayWidth.ts"
 import { INVOKING_SESSION_ID_KEY } from "@makina/core/externalKeys.ts"
 import { DEFAULT_BASE_BRANCH } from "@makina/core/types.ts"
 import {

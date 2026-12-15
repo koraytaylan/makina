@@ -1,5 +1,5 @@
 /** A press on an action of the Now tab: its dialog, the exact command it runs, what it shows, and what it refuses to run. */
-import { expect, test } from "bun:test"
+import { afterEach, expect, setSystemTime, test } from "bun:test"
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -31,6 +31,7 @@ import { pollUntil } from "@makina/core/test/timing.ts"
 import { BRIDGE_COMMAND_CALL } from "../src/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { paneLogState } from "../src/modPaneLog.ts"
+import { actionPresses, refreshDashboardPane } from "../src/modPaneRead.ts"
 import { openNowAction } from "../src/modPlanActions.ts"
 import { PANE_NOW_TAB, PANE_PLANS_TAB } from "../src/paneDetailView.tsx"
 import { PANE_TITLE } from "../src/paneModel.ts"
@@ -52,6 +53,11 @@ const POLL = { attempts: POLL_ATTEMPTS, intervalMs: POLL_INTERVAL_MS }
 /** What the stubbed engine answers any command with. */
 const RAN = "The command ran."
 
+afterEach(() => {
+  actionPresses().clear()
+  setSystemTime()
+})
+
 /** An action of `kind` with the names it was given. */
 function action(kind: NowAction["kind"], names: Partial<NowAction> = {}): NowAction {
   return { kind, label: kind, primary: false, ...names }
@@ -68,7 +74,7 @@ function harness(
   const toasts: string[] = []
   const runs: { name: unknown; args: unknown }[] = []
   let invalidations = 0
-  const replies = paneReplies(paneModelOf([planFixture()]))
+  let replies = paneReplies(paneModelOf([planFixture()]))
   ctx.http.fetch = fakeEngine(({ name, body }) => {
     if (name === BRIDGE_COMMAND_CALL && body.name === MOD_REQUEST_COMMAND_NAME) {
       return replies[String(body.args)]
@@ -86,7 +92,17 @@ function harness(
   }
   ctx.settings.read = () => Promise.resolve({ effortLevel: "high" })
   const asked = answerDialog(ctx, answers)
-  return { ctx, asked, runs, toasts, transcript, invalidations: () => invalidations }
+  return {
+    ctx,
+    asked,
+    runs,
+    toasts,
+    transcript,
+    setReplies: (next: Record<string, unknown>) => {
+      replies = next
+    },
+    invalidations: () => invalidations,
+  }
 }
 
 test("a confirmed retry runs the typed retry command for the plan and task, shows its line and redraws", async () => {
@@ -288,4 +304,23 @@ test("the log action opens the task's detail tab and the plans action selects th
   await Bun.sleep(0)
   expect(h.runs).toEqual([])
   expect(h.asked).toEqual([])
+})
+
+test("a completed action stays held across admission grace while listed, then releases once a refresh omits it", async () => {
+  const h = harness([START_CONFIRM_LABEL, START_CONFIRM_LABEL])
+  h.setReplies(paneReplies(paneModelOf([planFixture({ slug: PLAN })])))
+  const press = action("start", { plan: PLAN, label: "start plan" })
+  openNowAction(h.ctx, press)
+  expect(await pollUntil(() => h.runs.length === 1, POLL)).toBe(true)
+  expect(await pollUntil(() => h.invalidations() > 0, POLL)).toBe(true)
+
+  openNowAction(h.ctx, press)
+  await Bun.sleep(0)
+  expect(h.runs).toHaveLength(1)
+  expect(h.toasts.some((t) => t.includes("is still running"))).toBe(true)
+
+  h.setReplies(paneReplies(paneModelOf([planFixture({ slug: PLAN, status: "completed" })])))
+  await refreshDashboardPane(h.ctx)
+  openNowAction(h.ctx, press)
+  expect(await pollUntil(() => h.runs.length === 2, POLL)).toBe(true)
 })

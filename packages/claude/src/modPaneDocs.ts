@@ -12,8 +12,8 @@ import {
   parsePanePlanDocPage,
 } from "./panePlanDocModel.ts"
 
-/** The line a plan's tab shows when Claude Code's engine sends a page that is not one. */
-const PANE_PLAN_DOCS_UNREADABLE_TEXT = "Claude Code sent plan documents that cannot be read"
+/** The line a plan's tab shows when the Makina engine sends a page that is not one. */
+const PANE_PLAN_DOCS_UNREADABLE_TEXT = "the Makina engine sent plan documents that cannot be read"
 
 /** The line a plan's tab shows when its documents changed between the pages that read them. */
 const PANE_PLAN_DOCS_CHANGED_TEXT =

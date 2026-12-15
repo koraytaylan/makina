@@ -7,11 +7,15 @@
  * nothing and says why. `plans` opens the dashboard on the plan the action names.
  */
 
-import { RUN_ADMISSION_GRACE_MS } from "@makina/core/dashboardRun.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
-import { type ActionChoice, type ActionCommand, actionSteps } from "@makina/core/nowAction.ts"
+import {
+  type ActionChoice,
+  type ActionCommand,
+  actionSteps,
+  RUN_ADMISSION_GRACE_MS,
+} from "@makina/core/nowAction.ts"
 import type { NowAction, NowView } from "@makina/core/nowViewTypes.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { invokingLocation, READABLE_TOAST_DURATION_MS } from "./tuiCommand.ts"

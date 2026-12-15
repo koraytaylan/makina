@@ -254,7 +254,9 @@ test("without a Button or a handler no row draws a button, and the footer names 
   expect(planButtons(unhandled)).toEqual([])
   const buttonless = dashboardPaneTree(RECORDING_ELEMENTS, model, { ...view, planAction: () => 0 })
   for (const tree of [unhandled, buttonless]) {
-    expect(drawnText(tree).at(-1)).toBe("")
+    const text = drawnText(tree)
+    expect(text).not.toContain(PLAN_PRESS_HINT_TEXT)
+    expect(text).not.toContain(FOOTER_TEXT)
   }
 })
 

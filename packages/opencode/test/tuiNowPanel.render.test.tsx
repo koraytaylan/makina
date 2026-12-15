@@ -5,7 +5,7 @@
  */
 
 import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import { NOW } from "@makina/core/test/nowViewFixture.ts"

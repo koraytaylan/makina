@@ -89,3 +89,11 @@ test("a card draws a round border in its stage's color while it works, and in it
   expect(working).toContain(stageColor("gates"))
   expect(borders(failedView())).toContain("error")
 })
+
+test("idle views with no hint or plan actions omit the empty footer wrapper", () => {
+  const view = { ...watchingView(), hint: "" }
+  const shown = shownOver(paneNowOf(view))
+  const tree = dashboardPaneTree(RECORDING_STYLED_ELEMENTS, shown, { frame: 0, columns: COLUMNS })
+  const spacers = drawnElements(tree).filter((el) => el.props.flexGrow === 1)
+  expect(spacers).toHaveLength(0)
+})

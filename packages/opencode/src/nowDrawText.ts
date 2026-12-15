@@ -4,7 +4,7 @@
  * never breaks one. Pure: the components only place what these return.
  */
 
-import { displayWidth, truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth, truncateLabel } from "@makina/core/displayWidth.ts"
 import type { SidebarPalette } from "./taskStageDraw.ts"
 
 /** The palette entry a piece of text is drawn in. */

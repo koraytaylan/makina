@@ -5,7 +5,7 @@
  * children, a row sets them side by side, `space-between` pushes the last child to the right edge, a border
  * draws a frame, and a button draws as `[ label ]`.
  */
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import type { NowViewInputs } from "@makina/core/nowViewInputs.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"

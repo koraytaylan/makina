@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { displayWidth, truncateLabel } from "../src/dashboardWaveLabels.ts"
 import { layoutTaskWaves, WAVE_STATUS_GLYPHS } from "../src/dashboardWaves.ts"
 import type { TaskWaveView, WaveTask } from "../src/dashboardWaveTypes.ts"
+import { displayWidth, truncateLabel } from "../src/displayWidth.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../src/externalKeys.ts"
 import {
   bar,

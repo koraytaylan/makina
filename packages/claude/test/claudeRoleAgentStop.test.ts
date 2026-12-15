@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { AGENT_BINDINGS_DIRECTORY } from "@makina/claude-guard/hooks/guardSupport.ts"
+import { AGENT_BINDINGS_DIRECTORY, boundRoleId } from "@makina/claude-guard/hooks/guardSupport.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { promptAndExtract } from "@makina/core/promptTurn.ts"
 import { SessionInterruptedError } from "@makina/core/sessionInterruptedError.ts"
@@ -10,6 +10,7 @@ import { TURN_INTERRUPTED_MESSAGE } from "@makina/core/sessions.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { SESSION_ID_FIELD } from "../src/contract.ts"
+import { ROLE_STOPPED_FILE } from "../src/roleAgentBinding.ts"
 import {
   type AgentHarness,
   agentHarness,
@@ -136,7 +137,12 @@ test("removing a role stops its agent, then removes its binding, credential and 
   await h.api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(agent.status).toBe("killed")
   expect(existsSync(stateDir)).toBe(false)
-  expect(existsSync(join(h.stateRoot, AGENT_BINDINGS_DIRECTORY, agent.id))).toBe(false)
+  const bindingPath = join(h.stateRoot, AGENT_BINDINGS_DIRECTORY, agent.id)
+  expect(existsSync(bindingPath)).toBe(true)
+  const retiredId = boundRoleId(readFileSync(bindingPath, "utf8"))
+  expect(retiredId).toBeDefined()
+  expect(retiredId).not.toBe(sessionId)
+  expect(existsSync(join(h.stateRoot, retiredId ?? "", ROLE_STOPPED_FILE))).toBe(true)
   expect(h.credentials.roleOf(credential)).toBeUndefined()
 })
 

@@ -1,7 +1,6 @@
 import { compareCodeUnits } from "./compare.ts"
 import { taskStateLabel, taskTitleLabel } from "./dashboardTaskStatus.ts"
 import { indexNodes, type Node, resolveNodes } from "./dashboardWaveGraph.ts"
-import { displayWidth, padLabel, truncateLabel } from "./dashboardWaveLabels.ts"
 import {
   type TaskWaveView,
   type TimelineGroup,
@@ -11,6 +10,7 @@ import {
   type WaveStatus,
   type WaveTask,
 } from "./dashboardWaveTypes.ts"
+import { displayWidth, padLabel, truncateLabel } from "./displayWidth.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "./externalKeys.ts"
 
 const WAVE_STATUS_GLYPHS: Record<WaveStatus, string> = {

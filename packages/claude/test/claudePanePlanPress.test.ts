@@ -1,11 +1,12 @@
 /** A press on a dashboard pane plan button: its dialog, the exact command it runs, and what it shows. */
-import { beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "@makina/core/commandText.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { registryKey } from "@makina/core/hostRegistry.ts"
 import {
   CANCEL_LABEL,
   RESUME_CONFIRM_LABEL,
+  RUN_ADMISSION_GRACE_MS,
   START_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,
 } from "@makina/core/nowAction.ts"
@@ -15,6 +16,7 @@ import { BRIDGE_COMMAND_CALL, BRIDGE_FACTS_CALL } from "../src/bridgeProtocol.ts
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { FACTS_REGISTRY_NAME } from "../src/modFacts.ts"
 import { refreshOpenPane } from "../src/modPane.ts"
+import { actionPresses } from "../src/modPaneRead.ts"
 import type { ModHookContext } from "../src/modTypes.js"
 import { PANE_TITLE } from "../src/paneModel.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
@@ -48,7 +50,13 @@ const REFRESH = new AbortController().signal
 beforeEach(() => {
   forgetPaneHolder()
   showPlansTab()
+  actionPresses().clear()
   delete (globalThis as Record<symbol, unknown>)[registryKey(FACTS_REGISTRY_NAME)]
+})
+
+afterEach(() => {
+  actionPresses().clear()
+  setSystemTime()
 })
 
 /** One engine call the press made: a facts post, or a command with its arguments. */
@@ -181,7 +189,9 @@ test("a refused command's own text is shown as a toast and on the transcript, an
   expect(h.calls.at(-1)?.name).toBe(MOD_REQUEST_COMMAND_NAME)
 })
 
-test("a second press while the first is in flight runs nothing, and a press after it settles runs again", async () => {
+test("a second press while the first is in flight or within admission grace runs nothing, and a press after grace runs again", async () => {
+  const startMs = 1_700_000_000_000
+  setSystemTime(startMs)
   const h = await pressHarness({}, [START_CONFIRM_LABEL, START_CONFIRM_LABEL])
   await h.press(`plan-${SLUG}-start`)
   await h.press(`plan-${SLUG}-start`)
@@ -189,6 +199,13 @@ test("a second press while the first is in flight runs nothing, and a press afte
   expect(h.asked).toHaveLength(1)
   expect(commandRuns(h.calls)).toHaveLength(1)
   expect(h.toasts).toEqual(["start is still running; the pane updates when it is done.", STARTED])
+
+  // Immediately after settle, the pane fixture still lists `start`, so it remains deduplicated.
+  await h.press(`plan-${SLUG}-start`)
+  await Bun.sleep(0)
+  expect(commandRuns(h.calls)).toHaveLength(1)
+
+  setSystemTime(startMs + RUN_ADMISSION_GRACE_MS + 1)
   await h.press(`plan-${SLUG}-start`)
   expect(await pollUntil(() => h.invalidations() > 1, POLL)).toBe(true)
   expect(commandRuns(h.calls)).toHaveLength(2)

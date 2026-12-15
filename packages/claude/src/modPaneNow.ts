@@ -28,7 +28,7 @@ interface HeldNow {
 const NO_HELD_NOW: HeldNow = { digest: "", now: undefined }
 
 /** The failure detail of a Now page that is not the data it should be. */
-const PANE_NOW_UNREADABLE_TEXT = "Claude Code sent a view that cannot be read"
+const PANE_NOW_UNREADABLE_TEXT = "the Makina engine sent a view that cannot be read"
 
 /** The line a first read shows when the view changed between its pages; the next refresh reads it again. */
 const PANE_NOW_CHANGED_TEXT =

@@ -182,7 +182,7 @@ test("an unreadable page shows the unavailable line and logs the data as unreada
   await refreshOpenPane(ctx, REFRESH)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
   expect(logs).toEqual([
-    "the dashboard pane could not be refreshed: Claude Code sent dashboard data that cannot be read",
+    "the dashboard pane could not be refreshed: the Makina engine sent dashboard data that cannot be read",
   ])
 })
 

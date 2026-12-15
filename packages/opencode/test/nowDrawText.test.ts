@@ -1,6 +1,6 @@
 /** The run panel's line arithmetic: cuts that never split a wide glyph, value placement, wrapping and failure lines. */
 import { expect, test } from "bun:test"
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import {
   cutPieces,
   drawLine,

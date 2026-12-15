@@ -5,9 +5,9 @@
  */
 
 import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
-import { RUN_ADMISSION_GRACE_MS } from "@makina/core/dashboardRun.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
+import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
 import { NOW } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"

@@ -93,6 +93,7 @@ test(`a bare interactive /${CONFIG_COMMAND_NAME} opens the focused settings pane
     await inSession(root, true, async (session) => {
       const { opened, redraws } = panelSurface(session.fake.ctx)
       expect(await bare(session, CONFIG_COMMAND_NAME)).toBe(SETTINGS_PANE_OPENED_TEXT)
+      expect(session.fake.toasts).toEqual([])
       expect(opened).toEqual([
         {
           id: SETTINGS_PANE_ID,

@@ -19,6 +19,8 @@ import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { type CommandOutcome, logDebug, logTranscript, runCommandInEngine } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 
+/** The mark of the option currently active in settings; already implies recommended order. */
+const CURRENT_OPTION_SUFFIX = " (current)"
 /** The mark of the recommended option, which the dialog lists first. */
 const RECOMMENDED_SUFFIX = " (Recommended)"
 
@@ -31,7 +33,7 @@ const MAX_TYPED_ANSWER_CHARACTERS = 400
 
 /** The transcript line for decisions that could reach the engine neither as answers nor as a dismissal. */
 const UNDELIVERED_DECISIONS_TEXT =
-  "the planning decisions could not be sent to Claude Code; the planning keeps waiting for them, so reload the plugin to end it"
+  "the planning decisions could not be sent to the Makina engine; the planning keeps waiting for them, so reload the plugin to end it"
 
 /** One decision as the dialog offers it: the labels shown, and the option each label answers. */
 interface OfferedQuestion {
@@ -43,11 +45,12 @@ interface OfferedQuestion {
 function offered(question: PlanningQuestion): OfferedQuestion {
   const recommended = question.options[question.recommended] ?? ""
   const others = question.options.filter((_, index) => index !== question.recommended)
+  let firstLabel = recommended
+  if (!recommended.endsWith(CURRENT_OPTION_SUFFIX)) {
+    firstLabel = `${recommended}${RECOMMENDED_SUFFIX}`
+  }
   return {
-    labels: [
-      printableText(`${recommended}${RECOMMENDED_SUFFIX}`),
-      ...others.map((option) => printableText(option)),
-    ],
+    labels: [printableText(firstLabel), ...others.map((option) => printableText(option))],
     answers: [recommended, ...others],
   }
 }
@@ -148,4 +151,4 @@ async function askPlanningQuestions(
   }
 }
 
-export { askPlanningQuestions }
+export { askPlanningQuestions, offered }

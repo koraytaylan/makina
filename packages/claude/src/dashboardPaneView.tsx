@@ -13,6 +13,7 @@
  */
 
 import { STOP_COMMAND_NAME } from "../../core/src/commandText.ts"
+import { displayWidth } from "../../core/src/displayWidth.ts"
 import type { NowAction } from "../../core/src/nowViewTypes.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import type { PaneDetailTask } from "./paneDetailTask.ts"
@@ -174,8 +175,11 @@ function footerLines(
   if (RUNNING_STATES.includes(state)) {
     parts.push(FOOTER_TEXT)
   }
+  if (parts.length === 0) {
+    return []
+  }
   const line = parts.join(" · ")
-  if (line.length <= view.columns) {
+  if (displayWidth(line) <= view.columns) {
     return [line]
   }
   return parts
@@ -202,15 +206,22 @@ function dashboardPaneTree(
       {line}
     </Text>
   ))
-  return (
-    <Box flexDirection="column" minHeight={view.rows}>
-      {headerRow(elements, state, view.frame)}
-      {tabStrip(elements, tabs, strip)}
-      {bodyNodes(elements, state, view, active)}
-      <Box flexGrow={1} />
+  const base = [
+    headerRow(elements, state, view.frame),
+    tabStrip(elements, tabs, strip),
+    bodyNodes(elements, state, view, active),
+  ]
+  if (footer.length > 0) {
+    base.push(
+      <Box flexGrow={1} />,
       <Box flexDirection="column" marginTop={1}>
         {footer}
-      </Box>
+      </Box>,
+    )
+  }
+  return (
+    <Box flexDirection="column" minHeight={view.rows}>
+      {base}
     </Box>
   )
 }

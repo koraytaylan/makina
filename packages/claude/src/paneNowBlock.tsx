@@ -13,6 +13,7 @@
  * for the command behind each under the head.
  */
 
+import { displayWidth } from "../../core/src/displayWidth.ts"
 import type { NowBlock, NowProgress, NowRail } from "../../core/src/nowViewTypes.ts"
 import { RUN_TASK_BAR_EMPTY_CELL, RUN_TASK_BAR_FILLED_CELL } from "../../core/src/runTaskView.ts"
 import type { ModNode } from "./modTypes.js"
@@ -54,14 +55,15 @@ function subjectLine(draw: NowDraw, block: NowBlock): ModNode {
   if (buttons.length > 0) {
     buttonCells = buttonsRoom(draw, block.actions) + BUTTON_GAP
   }
-  const titleFloor = Math.min(title.length, MIN_SUBJECT_TITLE_CELLS)
+  const titleFloor = Math.min(displayWidth(title), MIN_SUBJECT_TITLE_CELLS)
+  const frontWidth = displayWidth(front)
   const shownAside = truncate(
     aside,
-    Math.max(0, draw.columns - front.length - titleFloor - 1 - buttonCells),
+    Math.max(0, draw.columns - frontWidth - titleFloor - 1 - buttonCells),
   )
   const room = Math.max(
     titleFloor,
-    draw.columns - front.length - shownAside.length - 1 - buttonCells,
+    draw.columns - frontWidth - displayWidth(shownAside) - 1 - buttonCells,
   )
   return (
     <Box flexDirection="row" justifyContent="space-between">
@@ -145,7 +147,7 @@ function railLines(draw: NowDraw, rail: NowRail): ModNode[] {
 function sentenceLine(draw: NowDraw, block: NowBlock): ModNode {
   const { Box, Text } = draw.elements
   const clock = block.clock ?? ""
-  const room = draw.columns - block.headline.length - clock.length - 2
+  const room = draw.columns - displayWidth(block.headline) - displayWidth(clock) - 2
   return (
     <Box flexDirection="row" justifyContent="space-between">
       <Text>
@@ -175,7 +177,7 @@ function progressLine(draw: NowDraw, progress: NowProgress): ModNode {
   if (draw.columns >= NARROW_COLUMNS) {
     counter = dotted([count, spendText(tokens)])
   }
-  const bar = progressBar(progress.tally, draw.columns - counter.length - BAR_GAP).map(
+  const bar = progressBar(progress.tally, draw.columns - displayWidth(counter) - BAR_GAP).map(
     (segment) => {
       let cell = RUN_TASK_BAR_FILLED_CELL
       if (segment.empty) {

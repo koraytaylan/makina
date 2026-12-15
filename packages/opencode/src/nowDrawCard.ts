@@ -4,7 +4,7 @@
  * width a card drops its track and totals and never its agent rows.
  */
 
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import type { NowAgent, NowCard, NowTrackStep } from "@makina/core/nowViewTypes.ts"
 import { RUN_TASK_MARKS } from "@makina/core/runTaskView.ts"
 import {

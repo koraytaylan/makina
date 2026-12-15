@@ -3,7 +3,7 @@
  * counter and the view's own text, in the tone of its rail. Pure.
  */
 
-import { truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
+import { truncateLabel } from "@makina/core/displayWidth.ts"
 import type { NowBand } from "@makina/core/nowViewTypes.ts"
 import { type Piece, piece } from "./nowDrawText.ts"
 import { toneHue } from "./nowDrawTone.ts"

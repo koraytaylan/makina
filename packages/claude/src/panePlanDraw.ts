@@ -4,6 +4,7 @@
  * Pure, so the mod can load it and the arithmetic is tested without a surface.
  */
 
+import { displayWidth } from "../../core/src/displayWidth.ts"
 import { detailOf, SUBTLE_COLOR, truncate } from "./paneDraw.ts"
 import type { PanePlan, PanePlanAction, PanePlanState } from "./panePlanModel.ts"
 
@@ -53,9 +54,9 @@ interface PlanColumns {
   readonly action: number
 }
 
-/** The longest of `texts` in characters. */
+/** The longest of `texts` in terminal display columns. */
 function widestOf(texts: readonly string[]): number {
-  return texts.reduce((widest, text) => Math.max(widest, text.length), 0)
+  return texts.reduce((widest, text) => Math.max(widest, displayWidth(text)), 0)
 }
 
 /** A plan row's run time and spend. */
@@ -108,7 +109,7 @@ function planName(plan: PanePlan, room: number): { slug: string; title: string }
   if (plan.title === undefined) {
     return { slug, title: "" }
   }
-  return { slug, title: truncate(` ${plan.title}`, cells - slug.length) }
+  return { slug, title: truncate(` ${plan.title}`, cells - displayWidth(slug)) }
 }
 
 /**

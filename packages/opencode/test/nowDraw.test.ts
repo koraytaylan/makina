@@ -1,6 +1,6 @@
 /** The run panel's drawing of the Now view as lines: the rail, the narrow rules, cards, rows and commands. */
 import { expect, test } from "bun:test"
-import { displayWidth } from "@makina/core/dashboardWaveLabels.ts"
+import { displayWidth } from "@makina/core/displayWidth.ts"
 import { nowView } from "@makina/core/nowView.ts"
 import type { NowAction, NowBlock, NowCard, NowRow, NowView } from "@makina/core/nowViewTypes.ts"
 import { NOW, only } from "@makina/core/test/nowViewFixture.ts"

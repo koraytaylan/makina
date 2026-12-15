@@ -4,7 +4,7 @@
  * (every line its stage events reported, oldest first), and a detail tab closes with its own ×.
  */
 
-import { truncateLabel } from "@makina/core/dashboardWaveLabels.ts"
+import { truncateLabel } from "@makina/core/displayWidth.ts"
 import { IN_PROGRESS_KEY } from "@makina/core/externalKeys.ts"
 import { formatDuration } from "@makina/core/progress.ts"
 import { TASK_LOG_GLYPHS, type TaskLogLine } from "@makina/core/taskLog.ts"

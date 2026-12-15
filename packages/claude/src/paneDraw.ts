@@ -5,7 +5,7 @@
  * sidebar read the same; only the colors are Claude Code theme keys, so they follow the person's theme.
  */
 
-import { codePointPrefix } from "../../core/src/excerpt.ts"
+import { truncateLabel } from "../../core/src/displayWidth.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../../core/src/externalKeys.ts"
 import {
   type RunTaskStatus,
@@ -13,9 +13,6 @@ import {
   runTaskBarSegments,
 } from "../../core/src/runTaskView.ts"
 import { TASK_LOG_GLYPHS, type TaskLogKind } from "../../core/src/taskLog.ts"
-
-/** The mark a cut row ends with. */
-const ELLIPSIS = "…"
 
 /** The theme color of the bar's empty run and of quiet text. */
 const SUBTLE_COLOR = "subtle"
@@ -88,19 +85,11 @@ function progressBar(tally: RunTaskTally, width: number): BarSegment[] {
 }
 
 /**
- * `text` cut to at most `width` code points' room, ending with an ellipsis when cut; a cut never
- * splits a surrogate pair, and no room yields the empty string. Display width is left to the
- * surface's own end truncation.
+ * `text` cut to at most `width` terminal display columns on a grapheme boundary, ending with an
+ * ellipsis when cut; nonpositive room yields the empty string.
  */
 function truncate(text: string, width: number): string {
-  const room = Math.max(0, Math.floor(width))
-  if (text.length <= room) {
-    return text
-  }
-  if (room === 0) {
-    return ""
-  }
-  return `${codePointPrefix(text, room - ELLIPSIS.length)}${ELLIPSIS}`
+  return truncateLabel(text, width)
 }
 
 /** The parts of `parts` a row has, joined as one detail. */

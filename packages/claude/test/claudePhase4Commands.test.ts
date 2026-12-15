@@ -234,7 +234,7 @@ test("a failure to reach Claude Code is shown as one printable line in the reply
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toBe(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}: engine is gone`,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the Makina engine: ${UNEXPECTED_FAILURE_CAUSE}: engine is gone`,
   )
   expect(toasts).toEqual([failed.text])
 })
@@ -244,7 +244,7 @@ test("a reply the mod cannot read is shown as a failure to reach Claude Code, wi
   const { ctx, toasts } = modContext(root, () => ({ ok: true }))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toStartWith(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: `,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the Makina engine: `,
   )
   expect(failed.text).not.toContain(BRIDGE_COMMAND_CALL)
   expect(toasts).toEqual([failed.text])
@@ -257,7 +257,7 @@ test("a long failure to reach Claude Code is shown cut, and stays within the com
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
   expect(failed.text).toContain(
-    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
+    `/${SUMMARY_COMMAND_NAME} did not reach the Makina engine: ${UNEXPECTED_FAILURE_CAUSE}`,
   )
   expect(failed.text).toContain("eeee")
   expect(toasts).toHaveLength(1)
@@ -294,7 +294,7 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
   const failed = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(unreachable.ctx, { args: "" })
   expect(failed.text).toContain(
-    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
+    `/${SUMMARY_COMMAND_NAME} did not reach the Makina engine: ${UNEXPECTED_FAILURE_CAUSE}`,
   )
   expect(await configFile(root)).toBeUndefined()
 })

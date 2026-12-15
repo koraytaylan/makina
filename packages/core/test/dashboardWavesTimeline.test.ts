@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
-import { displayWidth } from "../src/dashboardWaveLabels.ts"
 import { layoutTaskWaves, timelineView } from "../src/dashboardWaves.ts"
 import type { WaveTask } from "../src/dashboardWaveTypes.ts"
 import { UNRESOLVED_REASONS } from "../src/dashboardWaveTypes.ts"
+import { displayWidth } from "../src/displayWidth.ts"
 import {
   COMPACT_WIDTH,
   chain,

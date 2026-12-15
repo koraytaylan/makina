@@ -1,6 +1,11 @@
 /** The plan table's styles and width arithmetic, and how the pane draws and places it. */
 import { expect, test } from "bun:test"
-import { dashboardPaneTree, type PaneShown } from "../src/dashboardPaneView.tsx"
+import {
+  dashboardPaneTree,
+  FOOTER_TEXT,
+  type PaneShown,
+  PLAN_PRESS_HINT_TEXT,
+} from "../src/dashboardPaneView.tsx"
 import {
   PLAN_STYLES,
   type PlanColumns,
@@ -54,9 +59,14 @@ const LIVE_ROW: PanePlan = {
 /** A resting row with the short fields only. */
 const REST_ROW: PanePlan = { state: "waiting", slug: "0001-rest", status: "todo" }
 
-/** The texts of a drawn pane's PLANS section, from its heading to the footer, which is the last text. */
+/** The texts of a drawn pane's PLANS section, from its heading through its rows, excluding any footer line. */
 function plansTexts(drawn: readonly string[]): string[] {
-  return drawn.slice(drawn.indexOf("PLANS "), -1)
+  const start = drawn.indexOf("PLANS ")
+  const last = drawn.at(-1)
+  if (last === FOOTER_TEXT || last === PLAN_PRESS_HINT_TEXT || last === "") {
+    return drawn.slice(start, -1)
+  }
+  return drawn.slice(start)
 }
 
 test("each plan state has its own mark and a color", () => {

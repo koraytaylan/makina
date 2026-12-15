@@ -10,6 +10,7 @@
  * behind each action.
  */
 
+import { displayWidth } from "../../core/src/displayWidth.ts"
 import type { NowRow, NowSection } from "../../core/src/nowViewTypes.ts"
 import type { ModNode } from "./modTypes.js"
 import { truncate } from "./paneDraw.ts"
@@ -63,7 +64,7 @@ function rowLeft(draw: NowDraw, row: NowRow, text: string): ModNode {
 function nowRow(draw: NowDraw, row: NowRow): ModNode {
   const { Box, Text } = draw.elements
   const fullText = fullRowText(row)
-  const labelFloor = Math.min(fullText.length, MIN_ROW_LABEL_CELLS)
+  const labelFloor = Math.min(displayWidth(fullText), MIN_ROW_LABEL_CELLS)
   const buttonsWidth = buttonsRoom(draw, row.actions)
   let valueGap = 0
   if (buttonsWidth > 0) {
@@ -71,7 +72,7 @@ function nowRow(draw: NowDraw, row: NowRow): ModNode {
   }
   const valueRoom = Math.max(0, draw.columns - ROW_GAPS - labelFloor - buttonsWidth - valueGap)
   const value = truncate(rowValue(row), valueRoom)
-  const room = Math.max(labelFloor, draw.columns - ROW_GAPS - value.length - buttonsWidth)
+  const room = Math.max(labelFloor, draw.columns - ROW_GAPS - displayWidth(value) - buttonsWidth)
   const buttons = actionButtons(draw, row.actions, row.id)
   const nodes: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">

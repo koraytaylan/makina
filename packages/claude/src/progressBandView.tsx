@@ -29,6 +29,12 @@ const SUBJECT_CELLS = 40
 
 /** The cells the tally bar is drawn across. */
 const BAR_CELLS = 12
+/** Minimum cells reserved for the subject when narrow columns budget both sides. */
+const MIN_SUBJECT_CELLS = 12
+/** Half-width denominator splitting remaining band columns between subject and sentence. */
+const SUBJECT_ROOM_DIVISOR = 2
+/** Default column cap for the band's trailing sentence when host columns are unspecified. */
+const SENTENCE_CELLS = 80
 
 /** The color of the band's sentence: the tone's own where a person is needed, quiet otherwise. */
 function sentenceColor(band: NowBand): string | undefined {
@@ -60,23 +66,39 @@ function barNodes(elements: ModElements, progress: NonNullable<NowBand["progress
 }
 
 /** The line of one band: subject, step, the bar while tasks run, then the sentence. */
-function bandLine(elements: ModElements, band: NowBand): ModNode {
+function bandLine(elements: ModElements, band: NowBand, columns?: number): ModNode {
   const { Box, Text } = elements
   const color = sentenceColor(band)
   const bar: ModNode[] = []
+  let barCells = 0
   if (band.progress !== undefined) {
     bar.push(...barNodes(elements, band.progress))
+    barCells = SEPARATOR.length + BAR_CELLS + 1 + band.progress.counter.length
   }
+  let subjectRoom = SUBJECT_CELLS
+  let sentenceRoom = SENTENCE_CELLS
+  if (columns !== undefined) {
+    const fixed = SEPARATOR.length + band.step.length + barCells
+    const remaining = Math.max(0, columns - fixed)
+    subjectRoom = Math.min(
+      SUBJECT_CELLS,
+      Math.max(MIN_SUBJECT_CELLS, Math.floor(remaining / SUBJECT_ROOM_DIVISOR)),
+    )
+    sentenceRoom = Math.max(0, remaining - subjectRoom)
+  }
+  const sentence = truncate(afterDot(band.text), sentenceRoom)
   return (
     <Box flexDirection="row">
-      <Text weight="bold">{truncate(band.subject, SUBJECT_CELLS)}</Text>
+      <Text weight="bold" wrap="truncate-end">
+        {truncate(band.subject, subjectRoom)}
+      </Text>
       <Text dimColor={true}>{SEPARATOR}</Text>
-      <Text color={toneColor(band.tone)} weight="bold">
+      <Text color={toneColor(band.tone)} weight="bold" wrap="truncate-end">
         {band.step}
       </Text>
       {bar}
-      <Text color={color} dimColor={color === undefined}>
-        {afterDot(band.text)}
+      <Text color={color} dimColor={color === undefined} wrap="truncate-end">
+        {sentence}
       </Text>
     </Box>
   )
@@ -86,15 +108,20 @@ function bandLine(elements: ModElements, band: NowBand): ModNode {
 function progressBandTree(
   elements: ModElements,
   reading: BandReading | undefined,
+  columns?: number,
 ): ModNode | undefined {
   const { Text } = elements
   if (reading === undefined || reading.kind === "idle") {
     return undefined
   }
   if (reading.kind === "unavailable") {
-    return <Text dimColor={true}>{UNAVAILABLE_TEXT}</Text>
+    return (
+      <Text dimColor={true} wrap="truncate-end">
+        {truncate(UNAVAILABLE_TEXT, columns ?? UNAVAILABLE_TEXT.length)}
+      </Text>
+    )
   }
-  return bandLine(elements, reading.band)
+  return bandLine(elements, reading.band, columns)
 }
 
 export { progressBandTree, UNAVAILABLE_TEXT }

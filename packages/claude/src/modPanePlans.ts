@@ -25,7 +25,7 @@ interface HeldPlans {
 const NO_HELD_PLANS: HeldPlans = { digest: "", rows: [] }
 
 /** The failure detail of an engine reply that is not the data it should be. */
-const PANE_DATA_UNREADABLE_TEXT = "Claude Code sent dashboard data that cannot be read"
+const PANE_DATA_UNREADABLE_TEXT = "the Makina engine sent dashboard data that cannot be read"
 
 /** Reads one page, or says why it could not be read. */
 async function readPlanPage(
