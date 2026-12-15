@@ -48,29 +48,34 @@ async function attach(
   let write = (line: string): void => {
     held.push(line)
   }
-  const stream = await openEngineStream({
+  let earlyCloseCode: number | undefined
+  let onClosed: ((code: number) => void) | undefined
+  const exitCodeFor = (code: number): number => {
+    if (code === ATTACH_SUPERSEDED_CODE) {
+      return ATTACH_SUPERSEDED_EXIT
+    }
+    return 0
+  }
+  await openEngineStream({
     socket,
     path: ENGINE_ATTACH_PATH,
     token,
     onMessage: (text) => write(`${text}\n`),
+    onClose: (code) => {
+      earlyCloseCode = code
+      onClosed?.(code)
+    },
   })
   output(`${ATTACHED_LINE}\n`)
   for (const line of held) {
     output(line)
   }
   write = output
+  if (earlyCloseCode !== undefined) {
+    return exitCodeFor(earlyCloseCode)
+  }
   return new Promise<number>((resolve) => {
-    stream.addEventListener(
-      "close",
-      (event) => {
-        if (event.code === ATTACH_SUPERSEDED_CODE) {
-          resolve(ATTACH_SUPERSEDED_EXIT)
-        } else {
-          resolve(0)
-        }
-      },
-      { once: true },
-    )
+    onClosed = (code) => resolve(exitCodeFor(code))
   })
 }
 

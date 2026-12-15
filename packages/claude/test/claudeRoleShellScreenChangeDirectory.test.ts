@@ -113,3 +113,10 @@ test("normalized relative cd round-trips stay bounded while combinatorial cd bra
   const branches = ["a", "b", "c", "d", "e", "f"].map((dir) => `cd ${dir}`).join(" && ")
   expect((await bash(f, `${branches} && ls`)).decision).toBe("deny")
 })
+
+test("a leading redirection before cd still tracks command-position directory changes", async () => {
+  const f = await fixture(ALLOW_ALL)
+  const rel = relative(f.checkout, f.stateDir)
+  const verdict = await bash(f, `> out.txt cd ${rel} && cat ${ruleName(f)}`)
+  expect(verdict.decision).toBe("deny")
+})

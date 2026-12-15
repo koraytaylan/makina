@@ -51,7 +51,40 @@ const COMMAND_PREFIXES = new Set([
   "nohup",
   "exec",
 ])
-const OPTION_WRAPPERS = new Set(["command", "builtin", "sudo", "doas"])
+const OPTION_WRAPPERS = new Set(["command", "builtin"])
+const SUDO_VALUE_FLAGS = new Set([
+  "-u",
+  "--user",
+  "-g",
+  "--group",
+  "-h",
+  "--host",
+  "-C",
+  "--close-from",
+  "-D",
+  "--chdir",
+  "-p",
+  "--prompt",
+  "-r",
+  "--role",
+  "-t",
+  "--type",
+])
+const ENV_VALUE_FLAGS = new Set([
+  "-u",
+  "--unset",
+  "-C",
+  "--chdir",
+  "-S",
+  "--split-string",
+  "--block-signal",
+  "--default-signal",
+  "--ignore-signal",
+])
+const DURATION_WRAPPERS = new Map<string, ReadonlySet<string>>([
+  ["nice", new Set(["-n", "--adjustment"])],
+  ["timeout", new Set(["-k", "--kill-after", "-s", "--signal"])],
+])
 const SHELL_INTERPRETERS = new Set(["sh", "bash", "dash", "zsh", "ash", "ksh", "fish", "eval"])
 const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"])
 const GIT_WRITING_SUBCOMMANDS = new Set(["rm", "mv"])
@@ -78,13 +111,20 @@ function wordsOf(token: string): string[] {
   return token.split(WORD_SEPARATOR).filter((word) => word.length > 0)
 }
 
-function skipFlagTokens(tokens: readonly string[], start: number): number {
+function skipFlagTokens(
+  tokens: readonly string[],
+  start: number,
+  valueFlags?: ReadonlySet<string>,
+): number {
   let index = start
   while (index < tokens.length && (tokens[index] ?? "").startsWith("-")) {
     const flag = tokens[index] ?? ""
     index += 1
     if (flag === "--") {
       break
+    }
+    if (valueFlags?.has(flag) && index < tokens.length) {
+      index += 1
     }
   }
   return index
@@ -101,15 +141,19 @@ function advanceWrapper(
   if (OPTION_WRAPPERS.has(head)) {
     return skipFlagTokens(tokens, index + 1)
   }
+  if (head === "sudo" || head === "doas") {
+    return skipFlagTokens(tokens, index + 1, SUDO_VALUE_FLAGS)
+  }
   if (head === "env") {
-    let next = skipFlagTokens(tokens, index + 1)
+    let next = skipFlagTokens(tokens, index + 1, ENV_VALUE_FLAGS)
     while (next < tokens.length && LEADING_ASSIGNMENT.test(tokens[next] ?? "")) {
       next += 1
     }
     return next
   }
-  if (head === "nice" || head === "timeout") {
-    const afterFlags = skipFlagTokens(tokens, index + 1)
+  const durationFlags = DURATION_WRAPPERS.get(head)
+  if (durationFlags !== undefined) {
+    const afterFlags = skipFlagTokens(tokens, index + 1, durationFlags)
     if (DURATION_TOKEN.test(tokens[afterFlags] ?? "")) {
       return afterFlags + 1
     }

@@ -111,9 +111,11 @@ function unpinnedPattern(plain: string, prefix: string, base: string): string | 
  * Judges one plain pattern of a Glob: a tool must read it as the hook does, it may not climb with '..', and its
  * static prefix must pass the rules.
  */
+type JudgedRulesFile = RoleRulesFile & { readonly canonicalProtected?: readonly string[] }
+
 async function judgeExpansion(
   input: HookInput,
-  file: RoleRulesFile,
+  file: JudgedRulesFile,
   { base, path, plain, escapes }: GlobExpansion,
 ): Promise<HookVerdict> {
   const prefix = staticPrefix(plain)
@@ -147,11 +149,14 @@ export const MAX_GLOB_EXPANSIONS = 64
  */
 export async function judgeGlob(
   input: HookInput,
-  file: RoleRulesFile,
+  file: JudgedRulesFile,
   location: PathLocation,
 ): Promise<HookVerdict> {
   const { absolute: base, path } = location
-  const searched = await judgePath(input, file, "glob", location)
+  const canonicalProtected =
+    file.canonicalProtected ?? (await Promise.all(file.protectedPaths.map((p) => canonicalPath(p))))
+  const judgedFile: JudgedRulesFile = { ...file, canonicalProtected }
+  const searched = await judgePath(input, judgedFile, "glob", location)
   if (searched.decision === "deny") {
     return searched
   }
@@ -167,7 +172,7 @@ export async function judgeGlob(
   }
   const escapes = refuse(`Glob pattern ${pattern} escapes the searched path ${path}`)
   const verdicts = await Promise.all(
-    expansions.map((plain) => judgeExpansion(input, file, { base, path, plain, escapes })),
+    expansions.map((plain) => judgeExpansion(input, judgedFile, { base, path, plain, escapes })),
   )
   return verdicts.find((verdict) => verdict.decision === "deny") ?? ALLOW
 }

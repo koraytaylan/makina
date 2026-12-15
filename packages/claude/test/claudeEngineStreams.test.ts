@@ -19,7 +19,7 @@ import {
   echoingServe,
   listening,
 } from "./claudeEngineListenerHarness.ts"
-import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 
 const scratch = scratchDirectories("es-")
 
@@ -196,4 +196,20 @@ test("closing the listener ends every connection it holds, and reports the relay
   await expect(clientStream(endpoint.socket, ENGINE_MCP_PATH)).rejects.toThrow(
     "did not accept the connection",
   )
+})
+
+test("openEngineStream delivers onClose even when the server closes right after open", async () => {
+  const { endpoint, listener } = await listening(await scratch(), {
+    subscribe: () => () => undefined,
+  })
+  const codes: number[] = []
+  await openEngineStream({
+    socket: endpoint.socket,
+    path: ENGINE_ATTACH_PATH,
+    token: BRIDGE_TEST_TOKEN,
+    onMessage: () => undefined,
+    onClose: (code) => codes.push(code),
+  })
+  await listener.close()
+  expect(await until(() => codes.length === 1)).toBe(true)
 })

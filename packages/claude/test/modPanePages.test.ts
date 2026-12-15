@@ -64,3 +64,23 @@ test("readHeldLines falls back to held lines if the single retry still hits a di
   expect(pageCount).toBe(2 + 2)
   expect(result).toBe(held)
 })
+
+test("readHeldLines settles append-only streaming growth on retry instead of staying frozen on stale held", async () => {
+  const held = { digest: DIGEST_ONE, lines: ["line-1"] }
+  const result = await readHeldLines<string>(
+    (start) => {
+      if (start === 0) {
+        return Promise.resolve({ digest: DIGEST_TWO, total: 2, start: 0, lines: ["line-1"] })
+      }
+      return Promise.resolve({
+        digest: DIGEST_THREE,
+        total: 3,
+        start: 1,
+        lines: ["line-2", "line-3"],
+      })
+    },
+    held,
+    CHANGED_TEXT,
+  )
+  expect(result).toEqual({ digest: DIGEST_TWO, lines: ["line-1", "line-2"] })
+})

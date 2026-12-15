@@ -187,3 +187,27 @@ test("mod reload preserves wasMainChat and re-attaches via turn.start without a 
   expect(await until(() => harnessB.engine.attaches.length === 1)).toBe(true)
   await secondHooks["session.end"](harnessB.$, { reason: "exit" }, noop)
 })
+
+test("role sessions cache chatRole once and repeated ui.render/turn.start never attach-storm", async () => {
+  delete (globalThis as unknown as Record<symbol, unknown>)[registryKey("claudeModMainSession")]
+  const roleHooks = captureHooks()
+  const roleHarness = deliveryHarness({ attach: { silent: false } })
+  let envReads = 0
+  const roleEnv = {
+    ...roleHarness.$,
+    env: {
+      get: (name: string) => {
+        if (name === "MAKINA_ROLE_RULES") {
+          envReads += 1
+          return Promise.resolve("/tmp/rules.json")
+        }
+        return Promise.resolve(undefined)
+      },
+    },
+  }
+  await roleHooks["session.start"](roleEnv, { isInteractive: true }, noop)
+  await roleHooks["ui.render"](roleEnv, {}, noop)
+  await roleHooks["turn.start"](roleEnv, { turnId: "r-1" }, noop)
+  expect(envReads).toBe(1)
+  expect(roleHarness.engine.attaches).toEqual([])
+})

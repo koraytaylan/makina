@@ -52,20 +52,35 @@ async function requestPage<Line>(
   return page
 }
 
+function linesMatchPrefix<Line>(held: readonly Line[], first: readonly Line[]): boolean {
+  if (first.length > held.length) {
+    return false
+  }
+  return first.every((line, index) => JSON.stringify(line) === JSON.stringify(held[index]))
+}
+
 function readRemainingPages<Line>(
   readPage: PageReader<Line>,
   first: LinesPage<Line>,
+  allowAppendGrowth = false,
 ): Promise<HeldLines<Line> | "changed" | string> {
   const lines = [...first.lines]
   return repeatSequentially(async () => {
     if (lines.length >= first.total) {
-      return { digest: first.digest, lines }
+      return { digest: first.digest, lines: lines.slice(0, first.total) }
     }
     const page = await readPage(lines.length)
     if (typeof page === "string") {
       return page
     }
-    if (page.digest !== first.digest || page.lines.length === 0) {
+    if (page.lines.length === 0) {
+      return "changed"
+    }
+    if (page.digest !== first.digest) {
+      if (allowAppendGrowth && page.total > first.total) {
+        lines.push(...page.lines)
+        return REPEAT
+      }
       return "changed"
     }
     lines.push(...page.lines)
@@ -76,6 +91,7 @@ function readRemainingPages<Line>(
 async function readHeldLinesOnce<Line>(
   readPage: PageReader<Line>,
   held: HeldLines<Line> | string | undefined,
+  allowAppendGrowth = false,
 ): Promise<HeldLines<Line> | "changed" | string> {
   const first = await readPage(0)
   if (typeof first === "string") {
@@ -88,28 +104,33 @@ async function readHeldLinesOnce<Line>(
   ) {
     return held
   }
-  return readRemainingPages(readPage, first)
+  const appendGrowth =
+    allowAppendGrowth &&
+    typeof held === "object" &&
+    first.total > held.lines.length &&
+    linesMatchPrefix(held.lines, first.lines)
+  return readRemainingPages(readPage, first, appendGrowth)
 }
 
 /**
  * A whole list, read page after page from the first line. A page that names another digest means the
  * list changed under the read; an unchanged list keeps the lines `held` holds, and a live refresh
- * with prior held lines retries once before falling back to `held` so a growing log never flashes
- * an error banner.
+ * with prior held lines retries once (allowing append-only growth to settle at the first page's
+ * bound on retry) before falling back to `held`.
  */
 async function readHeldLines<Line>(
   readPage: PageReader<Line>,
   held: HeldLines<Line> | string | undefined,
   changedText: string,
 ): Promise<HeldLines<Line> | string> {
-  const attempt = await readHeldLinesOnce(readPage, held)
+  const attempt = await readHeldLinesOnce(readPage, held, false)
   if (attempt !== "changed") {
     return attempt
   }
   if (typeof held !== "object") {
     return changedText
   }
-  const retry = await readHeldLinesOnce(readPage, held)
+  const retry = await readHeldLinesOnce(readPage, held, true)
   if (retry === "changed") {
     return held
   }

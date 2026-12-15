@@ -3,6 +3,7 @@ import { forEachSequentially } from "@makina/core/sequential.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/dashboardPane.ts"
 import {
+  openPlanDetailPress,
   openTaskAgent,
   openTaskDetailPress,
   refreshOpenPane,
@@ -11,6 +12,7 @@ import {
 import { paneLogState } from "../src/modPaneLog.ts"
 import type { PaneDetailTask } from "../src/paneDetailTask.ts"
 import { encodePaneModel, PANE_ID } from "../src/paneModel.ts"
+import { panePlanDocRequest } from "../src/panePlanDocModel.ts"
 import { encodePaneLogPage, paneLogRequest } from "../src/paneTaskLogModel.ts"
 import { captureMod } from "./claudeBridgeHarness.ts"
 import {
@@ -209,5 +211,23 @@ test("opening a task detail tab when the pane is already held reads only the det
   openTaskDetailPress(ctx, { plan: "0001-add-it", task: "T1" })
   await Bun.sleep(0)
   expect(calls).toEqual([logArgs])
+  forgetPaneHolder()
+})
+
+test("selectTabPress refreshes a plan detail tab whose held entry is an error string", async () => {
+  const { ctx } = paneContext()
+  const model = dashboardPaneModel([], IDLE_NOW_HEAD)
+  const planArgs = panePlanDocRequest({ plan: "0001-add-it", start: 0 })
+  const calls = engineRequests(ctx, {
+    ...paneReplies(model),
+    [planArgs]: { ok: false, text: "temporary error" },
+  })
+  await refreshOpenPane(ctx, new AbortController().signal)
+  openPlanDetailPress(ctx, "0001-add-it")
+  await Bun.sleep(0)
+  calls.length = 0
+  selectTabPress(ctx, JSON.stringify(["0001-add-it"]))
+  await Bun.sleep(0)
+  expect(calls).toEqual([planArgs])
   forgetPaneHolder()
 })

@@ -4,11 +4,14 @@
  * branch included), as lines, their digest and total, and the page from the requested line.
  */
 
+import { stat } from "node:fs/promises"
+import { join } from "node:path"
 import { countOf } from "@makina/core/countText.ts"
 import { loadDashboardPlan } from "@makina/core/dashboard.ts"
 import type { DashboardFile, DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { lineBreakPattern } from "@makina/core/patterns.ts"
+import { PLAN_RECORDS_ROOT } from "@makina/core/planPaths.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
 import { paneText } from "./paneFields.ts"
@@ -84,8 +87,14 @@ function boundedLines(lines: readonly PanePlanDocLine[]): PanePlanDocLine[] {
 const PANE_PLAN_DOC_CACHE_NAME = "claude.panePlanDocCache"
 const MAX_CACHED_PLAN_DOCS = 64
 
+interface FileStatSig {
+  readonly path: string
+  readonly sig: string
+}
+
 interface CachedPlanDoc {
   readonly files: readonly DashboardFile[]
+  readonly fileStats: readonly FileStatSig[] | undefined
   readonly readError: string | undefined
   readonly digest: string
   readonly wire: readonly PanePlanDocLine[]
@@ -93,6 +102,55 @@ interface CachedPlanDoc {
 
 function planDocCache(): Map<string, CachedPlanDoc> {
   return reloadSafeRegistry(PANE_PLAN_DOC_CACHE_NAME, () => new Map<string, CachedPlanDoc>())
+}
+
+async function fileStatSignature(path: string): Promise<string | undefined> {
+  try {
+    const st = await stat(path, { bigint: true })
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+  } catch {
+    return undefined
+  }
+}
+
+async function capturePlanDocStats(
+  root: string,
+  slug: string,
+  files: readonly DashboardFile[],
+): Promise<FileStatSig[] | undefined> {
+  const planDir = join(root, PLAN_RECORDS_ROOT, slug)
+  const dirSig = await fileStatSignature(planDir)
+  if (dirSig === undefined) {
+    return undefined
+  }
+  const fileSigs = await Promise.all(
+    files.map(async (file) => ({
+      path: file.path,
+      sig: await fileStatSignature(join(planDir, file.path)),
+    })),
+  )
+  if (fileSigs.some((entry) => entry.sig === undefined)) {
+    return undefined
+  }
+  return [
+    { path: PLAN_RECORDS_ROOT, sig: dirSig },
+    ...fileSigs.map((entry) => ({ path: entry.path, sig: entry.sig ?? "" })),
+  ]
+}
+
+async function planDocStatsUnchanged(
+  root: string,
+  slug: string,
+  cached: CachedPlanDoc,
+): Promise<boolean> {
+  if (cached.fileStats === undefined) {
+    return false
+  }
+  const expected = await capturePlanDocStats(root, slug, cached.files)
+  if (expected === undefined || expected.length !== cached.fileStats.length) {
+    return false
+  }
+  return expected.every((entry, index) => entry.sig === cached.fileStats?.[index]?.sig)
 }
 
 function samePlanDocSource(
@@ -114,17 +172,23 @@ function samePlanDocSource(
   })
 }
 
-function cachedPlanDocFrames(
+async function cachedPlanDocFrames(
   root: string,
   slug: string,
-  plan: DashboardPlan | undefined,
-): { readonly digest: string; readonly wire: readonly PanePlanDocLine[] } {
-  const files = plan?.files ?? []
-  const readError = plan?.readError
+  start: number,
+): Promise<{ readonly digest: string; readonly wire: readonly PanePlanDocLine[] }> {
   const key = `${root}\0${slug}`
   const cache = planDocCache()
   const hit = cache.get(key)
+  if (start > 0 && hit !== undefined && (await planDocStatsUnchanged(root, slug, hit))) {
+    return { digest: hit.digest, wire: hit.wire }
+  }
+  const plan = await loadDashboardPlan(root, slug)
+  const files = plan?.files ?? []
+  const readError = plan?.readError
+  const fileStats = await capturePlanDocStats(root, slug, files)
   if (hit !== undefined && samePlanDocSource(hit, files, readError)) {
+    cache.set(key, { ...hit, fileStats })
     return { digest: hit.digest, wire: hit.wire }
   }
   let wire: PanePlanDocLine[] = []
@@ -138,7 +202,7 @@ function cachedPlanDocFrames(
       cache.delete(oldest)
     }
   }
-  cache.set(key, { files, readError, digest, wire })
+  cache.set(key, { files, fileStats, readError, digest, wire })
   return { digest, wire }
 }
 
@@ -155,8 +219,7 @@ async function panePlanDocPageReply(args: string, projectDir: string): Promise<s
     return undefined
   }
   const root = await cachedCheckoutRoot(projectDir)
-  const plan = await loadDashboardPlan(root, request.plan)
-  const { digest, wire } = cachedPlanDocFrames(root, request.plan, plan)
+  const { digest, wire } = await cachedPlanDocFrames(root, request.plan, request.start)
   const frame = {
     digest,
     total: wire.length,

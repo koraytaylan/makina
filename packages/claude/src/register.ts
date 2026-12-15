@@ -21,7 +21,12 @@ import {
   ROLE_DENY_MESSAGE,
   registerRoleHooks,
 } from "./modRoles.ts"
-import { BRIDGE_DENY_MESSAGE, isBridgeTool, isMainChatSession } from "./modSupport.ts"
+import {
+  BRIDGE_DENY_MESSAGE,
+  detectSessionRole,
+  isBridgeTool,
+  type SessionRoleKind,
+} from "./modSupport.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 import { registerProgressBand } from "./progressBandHook.ts"
 
@@ -32,9 +37,10 @@ const MOD_MAIN_SESSION_REGISTRY_NAME = "claudeModMainSession"
 
 interface ModMainSessionState extends MainSession {
   started: boolean
-  wasMainChat: boolean
+  chatRole: SessionRoleKind
   commandsRegistered: boolean
   attachChecking: boolean
+  autoAttachAttempted: boolean
   controller: AbortController
 }
 
@@ -45,16 +51,17 @@ interface ModMainSessionHolder {
 function createMainSessionState(previous?: ModMainSessionState): ModMainSessionState {
   const controller = new AbortController()
   let interactive = false
-  let wasMainChat = false
+  let chatRole: SessionRoleKind = "unknown"
   let turnId: string | undefined
   if (previous !== undefined && !previous.controller.signal.aborted) {
-    ;({ interactive, wasMainChat, turnId } = previous)
+    ;({ interactive, chatRole, turnId } = previous)
   }
   return {
     started: false,
-    wasMainChat,
+    chatRole,
     commandsRegistered: false,
     attachChecking: false,
+    autoAttachAttempted: false,
     interactive,
     turnId,
     attachment: { running: false },
@@ -63,27 +70,51 @@ function createMainSessionState(previous?: ModMainSessionState): ModMainSessionS
   }
 }
 
+async function resolveMainChat($: ModHookContext, session: ModMainSessionState): Promise<boolean> {
+  if (session.chatRole !== "unknown") {
+    return session.chatRole === "main"
+  }
+  const detected = await detectSessionRole($)
+  if (detected !== "unknown") {
+    session.chatRole = detected
+  }
+  return detected === "main"
+}
+
+function attachMainSessionOnce(
+  $: ModHookContext,
+  session: ModMainSessionState,
+  signal: AbortSignal,
+): void {
+  if (!session.commandsRegistered) {
+    session.commandsRegistered = true
+    registerCommands($)
+  }
+  if (!session.autoAttachAttempted) {
+    session.autoAttachAttempted = true
+    ensureAttached($, session.attachment, signal)
+  }
+}
+
 async function ensureMainChatAttached(
   $: ModHookContext,
   session: ModMainSessionState,
 ): Promise<void> {
-  if (session.attachment.running || session.ending.aborted || session.attachChecking) {
+  if (
+    session.chatRole === "role" ||
+    session.autoAttachAttempted ||
+    session.attachment.running ||
+    session.ending.aborted ||
+    session.attachChecking
+  ) {
     return
   }
   session.attachChecking = true
   try {
-    if (!(session.wasMainChat || (await isMainChatSession($)))) {
+    if (!(await resolveMainChat($, session)) || session.ending.aborted) {
       return
     }
-    session.wasMainChat = true
-    if (session.ending.aborted) {
-      return
-    }
-    if (!session.commandsRegistered) {
-      session.commandsRegistered = true
-      registerCommands($)
-    }
-    ensureAttached($, session.attachment, session.ending)
+    attachMainSessionOnce($, session, session.ending)
   } finally {
     session.attachChecking = false
   }
@@ -94,14 +125,11 @@ function registerMainHooks(on: Parameters<Register>[0], session: ModMainSessionS
   on("session.start", async ($, e, next) => {
     if (!session.started) {
       session.started = true
-      if (await isMainChatSession($)) {
-        session.wasMainChat = true
+      if (await resolveMainChat($, session)) {
         session.interactive = e.isInteractive
         // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
         $.ui.status(undefined)
-        session.commandsRegistered = true
-        registerCommands($)
-        ensureAttached($, session.attachment, unload.signal)
+        attachMainSessionOnce($, session, unload.signal)
       }
     }
     return next(e)
@@ -146,8 +174,7 @@ function registerToolAndStepHooks(on: Parameters<Register>[0], session: ModMainS
     return { deny: ROLE_CHECK_FAILED_MESSAGE }
   })
   on("turn.step", async function* ($, e, next) {
-    if (e.agentId === undefined && (await isMainChatSession($))) {
-      session.wasMainChat = true
+    if (e.agentId === undefined && (await resolveMainChat($, session))) {
       postFactsForStep($, e.effort)
       ignoreRejection(ensureMainChatAttached($, session))
     }

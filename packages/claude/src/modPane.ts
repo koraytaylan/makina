@@ -190,7 +190,7 @@ function selectTabPress($: ModHookContext, key: string): void {
     $.ui.invalidate("ui.render")
     return
   }
-  if ("task" in selected || !state.docs.has(key)) {
+  if ("task" in selected || typeof state.docs.get(key) !== "object") {
     refreshDetailsAndRedraw($)
     return
   }

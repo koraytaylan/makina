@@ -127,8 +127,13 @@ async function roleOfAgent($: ModHookContext, agentId: string): Promise<string |
 }
 
 /** The record of a role, or undefined when it is missing or malformed. */
-async function roleRecord($: ModHookContext, roleId: string): Promise<RoleAgentRecord | undefined> {
-  const text = await readIfPresent($, `${await stateRoot($)}/${roleId}/${ROLE_RECORD_FILE}`)
+async function roleRecord(
+  $: ModHookContext,
+  roleId: string,
+  root?: string,
+): Promise<RoleAgentRecord | undefined> {
+  const base = root ?? (await stateRoot($))
+  const text = await readIfPresent($, `${base}/${roleId}/${ROLE_RECORD_FILE}`)
   if (text === undefined) {
     return undefined
   }
@@ -150,7 +155,7 @@ async function pinOfAgent(
     if (roleId === undefined) {
       return undefined
     }
-    const record = await roleRecord($, roleId)
+    const record = await roleRecord($, roleId, root)
     if (record !== undefined) {
       cacheAgentPin(root, agentId, { roleId, record })
     }
@@ -160,7 +165,7 @@ async function pinOfAgent(
   if (cached === undefined) {
     return undefined
   }
-  return (await roleRecord($, cached.roleId)) ?? cached.record
+  return (await roleRecord($, cached.roleId, root)) ?? cached.record
 }
 
 /**
@@ -170,22 +175,26 @@ async function pinOfAgent(
 async function resolvePlacedSpawn(
   $: ModHookContext,
   e: ModSpawnInput,
-): Promise<{ readonly input: ModSpawnInput; readonly meta?: CachedAgentPin } | undefined> {
+): Promise<
+  | { readonly input: ModSpawnInput; readonly meta?: CachedAgentPin; readonly root: string }
+  | undefined
+> {
+  const root = await stateRoot($)
   if (e.resume !== undefined) {
     if ((await roleOfAgent($, e.resume.agentId)) === undefined) {
       return undefined
     }
-    return { input: e }
+    return { input: e, root }
   }
   const roleId = roleIdOfDescription(e.description)
   if (roleId === undefined) {
     return undefined
   }
-  const record = await roleRecord($, roleId)
+  const record = await roleRecord($, roleId, root)
   if (record === undefined) {
     return undefined
   }
-  return { input: { ...e, cwd: record.checkout }, meta: { roleId, record } }
+  return { input: { ...e, cwd: record.checkout }, meta: { roleId, record }, root }
 }
 
 /**
@@ -228,7 +237,7 @@ export const register: Register = (on) => {
       "agentId" in spawned &&
       typeof spawned.agentId === "string"
     ) {
-      cacheAgentPin(await stateRoot($), spawned.agentId, placed.meta)
+      cacheAgentPin(placed.root, spawned.agentId, placed.meta)
     }
     return spawned
   }).catch((_context, e, next) => {

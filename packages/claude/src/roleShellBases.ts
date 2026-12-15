@@ -86,7 +86,9 @@ function commandWordIndex(tokens: readonly string[]): number {
   let index = 0
   while (index < tokens.length) {
     const token = tokens[index] ?? ""
-    if (OPTION_COMMAND_PREFIXES.has(token)) {
+    if (token === REDIRECTION_MARK) {
+      index += 2
+    } else if (OPTION_COMMAND_PREFIXES.has(token)) {
       index = skipWrapperOptions(tokens, index + 1)
     } else if (LEADING_ASSIGNMENT.test(token) || COMMAND_PREFIXES.has(token)) {
       index += 1

@@ -3,7 +3,7 @@
  * digest, an unchanged digest costing one request, and the reads a change, a close or a newer read ends.
  */
 
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { sha256Hex } from "@makina/core/sha256.ts"
@@ -194,3 +194,17 @@ test("a plan's tab is its own: open once, distinct from the plan's task tabs, an
   closeTaskDetail(paneTabKey(plan))
   expect(paneLogState().active).toBe(PANE_NOW_TAB)
 })
+
+test("multi-page unchanged plan doc reads call loadDashboardPlan once at start=0", () =>
+  withDashboardState(scratch, "multi-page-cache", async ({ root }) => {
+    await writeDocument(root, LINE_COUNT)
+    const dashboardModule = await import("@makina/core/dashboard.ts")
+    const loadSpy = spyOn(dashboardModule, "loadDashboardPlan")
+    try {
+      openPlanDetail({ plan: PLAN })
+      await readOpenDetails(engineRequest(root))
+      expect(loadSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      loadSpy.mockRestore()
+    }
+  }))

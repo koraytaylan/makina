@@ -201,6 +201,7 @@ async function engineStream(
     guard,
     {
       isLive: pidIsLive,
+      waitLimitMs: timeoutMs,
       refusal: (holder) => new Error(asRefusal(`${SERVER_LABEL} start is held by ${holder}`)),
     },
     async () => {

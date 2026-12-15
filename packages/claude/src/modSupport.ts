@@ -51,8 +51,9 @@ const MAX_TRANSCRIPT_LINE_CHARACTERS = 2000
 /** Process-wide registry key of where the mod last found its engine server. */
 const ENGINE_ADDRESS_REGISTRY_NAME = "claude-engine-address"
 
-/** The HTTP status of a request whose credential the server refused. */
+/** The HTTP status of a request whose credential the server refused, or when reloading/unavailable. */
 const UNAUTHORIZED_STATUS = 401
+const SERVICE_UNAVAILABLE_STATUS = 503
 
 /** Where an engine server listens and keeps its credential, as host_hello answers. */
 interface EngineEndpointPaths {
@@ -287,7 +288,7 @@ async function callEngineAt(
       forgetEngineAddress()
       throw error
     })
-  if (response.status === UNAUTHORIZED_STATUS) {
+  if (response.status === UNAUTHORIZED_STATUS || response.status === SERVICE_UNAVAILABLE_STATUS) {
     forgetEngineAddress()
   }
   const answer = parseJsonText(response.text)
@@ -314,13 +315,22 @@ async function callEngine(
  * lists the variables a module reads by literal name; the role side spells the same name in
  * `roleEnv.ts`, which the tests pin.
  */
-async function isMainChatSession($: ModHookContext): Promise<boolean> {
+type SessionRoleKind = "unknown" | "main" | "role"
+
+async function detectSessionRole($: ModHookContext): Promise<SessionRoleKind> {
   try {
     const roleRules = await $.env.get("MAKINA_ROLE_RULES")
-    return roleRules === undefined || roleRules === ""
+    if (roleRules === undefined || roleRules === "") {
+      return "main"
+    }
+    return "role"
   } catch {
-    return false
+    return "unknown"
   }
+}
+
+async function isMainChatSession($: ModHookContext): Promise<boolean> {
+  return (await detectSessionRole($)) === "main"
 }
 
 export {
@@ -328,6 +338,7 @@ export {
   type CommandOutcome,
   callEngine,
   callEngineAt,
+  detectSessionRole,
   ENGINE_ADDRESS_REGISTRY_NAME,
   type EngineAccess,
   engineAccess,
@@ -340,6 +351,7 @@ export {
   MAX_TRANSCRIPT_LINE_CHARACTERS,
   pluginMcpToolName,
   runCommandInEngine,
+  type SessionRoleKind,
   serverName,
   sleepFor,
   toastText,

@@ -25,6 +25,8 @@ interface EngineStreamTarget {
    * the moment it accepts the stream is never missed.
    */
   readonly onMessage: (text: string) => void
+  /** Called if the socket closes after opening, including any close before post-open await resumes. */
+  readonly onClose?: (code: number) => void
 }
 
 /**
@@ -42,6 +44,7 @@ function openEngineStream(
     })
     stream.addEventListener("message", (event) => target.onMessage(String(event.data)))
     const opening = new AbortController()
+    let opened = false
     const refuse = (cause: string): void => {
       clearTimeout(timer)
       opening.abort()
@@ -51,10 +54,17 @@ function openEngineStream(
     const timer = setTimeout(() => refuse("did not answer in time"), timeoutMs)
     const listening = { once: true, signal: opening.signal }
     stream.addEventListener("error", () => refuse("did not accept the connection"), listening)
-    stream.addEventListener("close", () => refuse("closed the connection"), listening)
+    stream.addEventListener("close", (event) => {
+      if (opened) {
+        target.onClose?.(event.code)
+      } else {
+        refuse("closed the connection")
+      }
+    })
     stream.addEventListener(
       "open",
       () => {
+        opened = true
         clearTimeout(timer)
         opening.abort()
         resolve(stream)

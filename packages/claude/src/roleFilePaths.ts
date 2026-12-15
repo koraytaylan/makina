@@ -81,6 +81,8 @@ function editRefusal(
   )
 }
 
+type JudgedRulesFile = RoleRulesFile & { readonly canonicalProtected?: readonly string[] }
+
 /**
  * What lets a tool read a path text, named against `cwd`, as another path than `path.resolve` gives the hook to
  * judge, or undefined when the text has one reading. Claude Code's file tools take a leading `~` for the home
@@ -130,12 +132,13 @@ export function alternateReadPath(path: string): string | undefined {
  */
 export async function judgePath(
   input: HookInput,
-  file: RoleRulesFile,
+  file: JudgedRulesFile,
   action: string,
   { absolute, path }: PathLocation,
 ): Promise<HookVerdict> {
   const target = await canonicalPath(absolute)
-  const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
+  const protectedPaths =
+    file.canonicalProtected ?? (await Promise.all(file.protectedPaths.map((p) => canonicalPath(p))))
   const checkout = file.confinement?.checkout
   const ownCheckout = checkout !== undefined && inPathTree(target, checkout)
   const encloses = (protectedPath: string): boolean =>

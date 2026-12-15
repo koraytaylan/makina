@@ -106,7 +106,7 @@ async function heldPath(
 /** Judges one path a file tool names: a Glob by its search and pattern, any other call as its action. */
 function judgeLocation(
   input: HookInput,
-  file: RoleRulesFile,
+  file: RoleRulesFile & { readonly canonicalProtected?: readonly string[] },
   action: string,
   location: PathLocation,
 ): Promise<HookVerdict> {
@@ -157,8 +157,10 @@ export async function decideFileUse(
       )
     }
   }
+  const canonicalProtected = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
+  const judgedFile = { ...file, canonicalProtected }
   const verdicts = await Promise.all(
-    locations.map((location) => judgeLocation(input, file, action, location)),
+    locations.map((location) => judgeLocation(input, judgedFile, action, location)),
   )
   const denied = verdicts.find((verdict) => verdict.decision === "deny")
   if (denied !== undefined) {

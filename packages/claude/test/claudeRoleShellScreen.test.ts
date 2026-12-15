@@ -287,3 +287,15 @@ describe("a NUL in an ANSI-C quote is read as bash reads it: the rest of the quo
     expect(verdict.input).toBeUndefined()
   })
 })
+
+test("valued flags on env, timeout, nice, and sudo do not hide host-configuration writes", async () => {
+  const f = await fixture(ALLOW_ALL)
+  const commands = [
+    "env -u FOO rm .claude/settings.json",
+    "timeout -k 5s 10 rm .claude/settings.json",
+    "nice -n 5 rm .claude/settings.json",
+    "sudo -u root rm .claude/settings.json",
+  ]
+  const verdicts = await Promise.all(commands.map((cmd) => bash(f, cmd)))
+  expect(verdicts.map((v) => v.decision)).toEqual(commands.map(() => "deny"))
+})

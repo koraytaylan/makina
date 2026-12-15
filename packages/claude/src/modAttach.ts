@@ -163,7 +163,7 @@ async function attachOnce(
   } catch (error) {
     cause = shownCause(error)
   }
-  if (!superseded) {
+  if (!(superseded || signal.aborted)) {
     forgetEngineAddress()
   }
   return { attached: session.attached, superseded, cause }
