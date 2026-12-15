@@ -242,20 +242,25 @@ function recordSpawnedRole(
   }
 }
 
+/** Claude Code follows hook context only into top-level functions. Keep the lookup per registration. */
+function registeredRoot(
+  $: ModHookContext,
+  cache: { root: Promise<string> | undefined },
+): Promise<string> {
+  cache.root ??= stateRoot($).catch((error: unknown) => {
+    cache.root = undefined
+    throw error
+  })
+  return cache.root
+}
+
 export const register: Register = (on) => {
-  let cachedRoot: Promise<string> | undefined
-  const resolveRoot = ($: ModHookContext): Promise<string> => {
-    cachedRoot ??= stateRoot($).catch((error: unknown) => {
-      cachedRoot = undefined
-      throw error
-    })
-    return cachedRoot
-  }
+  const cache = { root: undefined }
   on("agent.spawn", async ($, e, next) => {
     if (!isRoleAgentType(e.subagentType)) {
       return next(e)
     }
-    const placed = await resolvePlacedSpawn($, e, () => resolveRoot($))
+    const placed = await resolvePlacedSpawn($, e, () => registeredRoot($, cache))
     if (placed === undefined) {
       return { deny: UNPLACED_SPAWN_REFUSAL }
     }
@@ -272,7 +277,7 @@ export const register: Register = (on) => {
     return { deny: UNPLACED_SPAWN_REFUSAL }
   })
   on("turn.step", async function* ($, e, next) {
-    const record = await resolveTurnPin($, e.agentId, () => resolveRoot($))
+    const record = await resolveTurnPin($, e.agentId, () => registeredRoot($, cache))
     if (record === undefined) {
       return yield* next(e)
     }
@@ -283,7 +288,7 @@ export const register: Register = (on) => {
     if (
       agentId !== undefined &&
       (isKnownRoleAgent(agentId) ||
-        (await roleOfAgent($, agentId, () => resolveRoot($))) !== undefined)
+        (await roleOfAgent($, agentId, () => registeredRoot($, cache))) !== undefined)
     ) {
       return { drop: DROPPED_PROMPT_REASON }
     }
@@ -292,7 +297,7 @@ export const register: Register = (on) => {
   on("session.compact", async ($, e, next) => {
     const result = await next(e)
     try {
-      await recordCompaction($, e, result, () => resolveRoot($))
+      await recordCompaction($, e, result, () => registeredRoot($, cache))
     } catch {
       // Best-effort compaction accounting must never fail the compaction hook.
     }
