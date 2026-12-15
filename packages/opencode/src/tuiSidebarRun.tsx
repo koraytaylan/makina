@@ -4,8 +4,8 @@
  * terminal and lets the person drag wider. The panel opens by itself by one rule, when work starts
  * and when work starts needing a person, and the footer's progress bar toggles it (`./runPanel.ts`);
  * while it is open the host shows it in place of the sidebar. The view measures itself, so
- * it fits whatever width the person leaves it. The plugin adds no key of its own, so no
- * plain letter is stolen from the prompt editor.
+ * it fits whatever width the person leaves it. Plain panel keys stay disabled while the prompt
+ * holds focus and activate only when the run panel itself holds focus.
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -20,7 +20,7 @@ export function registerRunSidebar(context: TuiContext): () => void {
     render: (panel) => (
       <Show when={panel.name === RUN_PANEL_NAME}>
         <scrollbox flexGrow={1} minHeight={0}>
-          <RunSidebarView context={context} sessionID={panel.sessionID} />
+          <RunSidebarView context={context} sessionID={panel.sessionID} focused={panel.focused} />
         </scrollbox>
       </Show>
     ),

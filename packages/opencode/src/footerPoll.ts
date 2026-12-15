@@ -6,6 +6,8 @@
  */
 
 import { checkoutRoot } from "@makina/core/dashboard.ts"
+import { executionMayBeLive } from "@makina/core/dashboardRun.ts"
+import { RUN_STATE_LABELS, type RunState } from "@makina/core/dashboardTypes.ts"
 import { plainFailureCause } from "@makina/core/errorMessage.ts"
 import { type FactoryProgressSnapshot, loadFactoryProgress } from "@makina/core/factoryProgress.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
@@ -23,6 +25,11 @@ function isActiveNowView(view: NowView | undefined): boolean {
     return false
   }
   return view.blocks.some((block) => block.state === "working" || block.state === "repairing")
+}
+
+/** True when the progress snapshot represents a live or transitioning run rather than a settled state. */
+function isLivePhase(phase: RunState): boolean {
+  return executionMayBeLive(RUN_STATE_LABELS[phase])
 }
 
 function createAdaptiveSchedule(onFire: () => void) {
@@ -82,7 +89,7 @@ function startFooterPoll(directory: string, sessionId: string, publish: FooterPu
     try {
       const run = await loadFactoryProgress(rootPath, sessionId)
       if (!disposed) {
-        runActive = run !== undefined
+        runActive = run !== undefined && isLivePhase(run.phase)
         publish.progress(run)
       }
     } catch (error) {

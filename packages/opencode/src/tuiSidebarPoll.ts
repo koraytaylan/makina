@@ -6,7 +6,7 @@
 import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { createEffect, onCleanup, onMount } from "solid-js"
+import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import { invokingLocation } from "./tuiCommand.ts"
 
 /** How often the sidebar polls the checkout's plans while work is active or unread. */
@@ -99,7 +99,7 @@ function watchSessionSwitch(sessionId: string | (() => string), onSwitch: () => 
       return
     }
     previousSession = nextSession
-    onSwitch()
+    untrack(onSwitch)
   })
 }
 

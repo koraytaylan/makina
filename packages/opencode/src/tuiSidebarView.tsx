@@ -8,6 +8,7 @@
  */
 
 import { ignoreRejection } from "@makina/core/noop.ts"
+import type { NowAction, NowSection, NowView } from "@makina/core/nowViewTypes.ts"
 import { runTaskSpinnerFrame } from "@makina/core/runTaskView.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createEffect, createMemo, createSignal, Show } from "solid-js"
@@ -30,12 +31,170 @@ import {
 import { watchSessionSwitch } from "./tuiSidebarPoll.ts"
 import { RunTabStrip, TaskDetailView } from "./tuiTaskDetail.tsx"
 
+/** Collects interactive actions from sections in panel display order. */
+function sectionActions(sections: readonly NowSection[]): NowAction[] {
+  const actions: NowAction[] = []
+  for (const section of sections) {
+    if (section.kind === "cards") {
+      for (const card of section.cards) {
+        actions.push(...card.actions)
+      }
+    } else {
+      for (const row of section.rows) {
+        actions.push(...row.actions)
+      }
+    }
+  }
+  return actions
+}
+
+/** Collects every interactive action shown on the Now tab in display order. */
+function viewActions(view: NowView | undefined): NowAction[] {
+  if (view === undefined) {
+    return []
+  }
+  const actions: NowAction[] = []
+  for (const block of view.blocks) {
+    actions.push(...block.actions)
+    actions.push(...sectionActions(block.sections))
+  }
+  actions.push(...sectionActions(view.quiet))
+  return actions
+}
+
+/** Cycles a tab key forward or backward across the Now tab and open detail tabs. */
+function stepTabKey(tabs: readonly string[], current: string, delta: number): string {
+  if (tabs.length === 0) {
+    return OVERVIEW_TAB
+  }
+  const index = tabs.indexOf(current)
+  let currentIndex = 0
+  if (index >= 0) {
+    currentIndex = index
+  }
+  return tabs[(currentIndex + delta + tabs.length) % tabs.length] ?? OVERVIEW_TAB
+}
+
+function registerSidebarKeys(options: {
+  context: TuiContext
+  focused: () => boolean
+  detail: DetailTabs
+  actions: () => readonly NowAction[]
+  tabKeys: () => readonly string[]
+  selectedAction: () => number
+  setSelectedAction: (updater: (value: number) => number) => void
+  onAct: (action: NowAction) => void
+  onRefresh: () => void
+}): void {
+  const { context, detail, actions, tabKeys, selectedAction, setSelectedAction } = options
+  context.keymap.layer(() => ({
+    enabled: options.focused,
+    commands: [
+      {
+        id: "makina.run-panel.action.previous",
+        title: "Previous action in Makina run panel",
+        bind: "up",
+        enabled: () => detail.active() === OVERVIEW_TAB && actions().length > 0,
+        run: () => setSelectedAction((index) => (index - 1 + actions().length) % actions().length),
+      },
+      {
+        id: "makina.run-panel.action.next",
+        title: "Next action in Makina run panel",
+        bind: "down",
+        enabled: () => detail.active() === OVERVIEW_TAB && actions().length > 0,
+        run: () => setSelectedAction((index) => (index + 1) % actions().length),
+      },
+      {
+        id: "makina.run-panel.action.activate",
+        title: "Run selected action in Makina run panel",
+        bind: "enter",
+        enabled: () => detail.active() === OVERVIEW_TAB && actions().length > 0,
+        run: () => {
+          const action = actions()[selectedAction()]
+          if (action !== undefined) {
+            options.onAct(action)
+          }
+        },
+      },
+      {
+        id: "makina.run-panel.tab.previous",
+        title: "Previous detail tab in Makina run panel",
+        bind: "left",
+        enabled: () => detail.refs().length > 0,
+        run: () => detail.setActive(stepTabKey(tabKeys(), detail.active(), -1)),
+      },
+      {
+        id: "makina.run-panel.tab.next",
+        title: "Next detail tab in Makina run panel",
+        bind: "right",
+        enabled: () => detail.refs().length > 0,
+        run: () => detail.setActive(stepTabKey(tabKeys(), detail.active(), 1)),
+      },
+      {
+        id: "makina.run-panel.tab.close",
+        title: "Close detail tab in Makina run panel",
+        bind: "x",
+        enabled: () => detail.active() !== OVERVIEW_TAB,
+        run: () => detail.close(detail.active()),
+      },
+      {
+        id: "makina.run-panel.refresh",
+        title: "Refresh Makina run panel",
+        bind: "r",
+        run: options.onRefresh,
+      },
+    ],
+  }))
+}
+
+function useSidebarActions(options: {
+  context: TuiContext
+  focused: () => boolean
+  detail: DetailTabs
+  snapshot: () => LiveSnapshot | undefined
+  openDetail: (ref: TaskDetailRef) => void
+  reload: () => Promise<void>
+}): (action: NowAction) => void {
+  const [selectedAction, setSelectedAction] = createSignal(0)
+  const actions = createMemo(() => viewActions(options.snapshot()?.view))
+  const tabKeys = createMemo(() => [OVERVIEW_TAB, ...options.detail.tabs().map((tab) => tab.key)])
+  const onAct = (action: NowAction) => {
+    if (action.kind === "log") {
+      if (action.plan !== undefined && action.task !== undefined) {
+        options.openDetail({ plan: action.plan, task: action.task })
+      }
+      return
+    }
+    ignoreRejection(pressNowAction(options.context, action).then(() => options.reload()))
+  }
+  createEffect(() => {
+    const total = actions().length
+    if (total === 0) {
+      setSelectedAction(0)
+    } else if (selectedAction() >= total) {
+      setSelectedAction(total - 1)
+    }
+  })
+  registerSidebarKeys({
+    context: options.context,
+    focused: options.focused,
+    detail: options.detail,
+    actions,
+    tabKeys,
+    selectedAction,
+    setSelectedAction,
+    onAct,
+    onRefresh: () => ignoreRejection(options.reload()),
+  })
+  return onAct
+}
+
 /**
  * The run view for one session: the Now view of its checkout, and a tab per task whose detail is
  * open beside the Now tab. It measures its own width and fits its parts to it, so it reads the same
- * in a narrow panel as in a wide one.
+ * in a narrow panel as in a wide one. Plain navigation keys bind only when `props.focused` is true.
  */
-function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
+function RunSidebarView(props: { context: TuiContext; sessionID: string; focused?: boolean }) {
   const { context } = props
   const detail = useDetailTabs()
   watchSessionSwitch(
@@ -56,6 +215,14 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
     detail.open(ref)
     ignoreRejection(reload())
   }
+  const onAct = useSidebarActions({
+    context,
+    focused: () => props.focused === true,
+    detail,
+    snapshot,
+    openDetail,
+    reload,
+  })
   // An action pressed stays held until a poll no longer offers it: that is when its effect shows.
   createEffect(() => {
     const view = snapshot()?.view
@@ -80,15 +247,7 @@ function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
         palette={sidebarPalette(context)}
         theme={context.theme}
         onOpen={openDetail}
-        onAct={(action) => {
-          if (action.kind === "log") {
-            if (action.plan !== undefined && action.task !== undefined) {
-              openDetail({ plan: action.plan, task: action.task })
-            }
-            return
-          }
-          ignoreRejection(pressNowAction(context, action).then(() => reload()))
-        }}
+        onAct={onAct}
       />
     </box>
   )

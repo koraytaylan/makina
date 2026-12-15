@@ -12,7 +12,10 @@ import { NOW } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { DASHBOARD_FOCUS_STORAGE_KEY } from "../src/tuiDashboardFocus.ts"
+import {
+  DASHBOARD_FOCUS_ROOT_STORAGE_KEY,
+  DASHBOARD_FOCUS_STORAGE_KEY,
+} from "../src/tuiDashboardFocus.ts"
 import { NOW_ACTION_HOLDS_REGISTRY } from "../src/tuiNowActions.ts"
 import { SCENARIOS, WIDE } from "./nowPanelScenarios.ts"
 import {
@@ -275,8 +278,8 @@ test("a press on a row's action sends its command and does not open a task", asy
   expect(setup?.captureCharFrame()).not.toContain("×")
 })
 
-test("a press on plans opens the dashboard and hands it the plan to select", async () => {
-  const host = actionHost("repo")
+test("a press on plans opens the dashboard and hands it the plan and resolved checkout root", async () => {
+  const host = actionHost("repo/packages/sub")
   await renderPanel(host, "an approval that waits")
   await press("▸ open the plan")
   expect(await pollUntil(() => host.dispatched.length > 0, SETTLE)).toBe(true)
@@ -284,4 +287,5 @@ test("a press on plans opens the dashboard and hands it the plan to select", asy
   expect(host.sent).toEqual([])
   expect(host.confirms).toEqual([])
   expect(host.remembered.get(DASHBOARD_FOCUS_STORAGE_KEY)).toMatchObject({ plan: "0001-a" })
+  expect(host.remembered.get(DASHBOARD_FOCUS_ROOT_STORAGE_KEY)).toEqual({ root: "repo" })
 })

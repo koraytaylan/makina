@@ -10,6 +10,7 @@ import { pollUntil, within } from "@makina/core/test/timing.ts"
 import type { Plan } from "@makina/core/types.ts"
 import type { OpenCodeSessionApi } from "../src/locationAnchor.ts"
 import { startRunStatus } from "../src/runStatus.ts"
+import { recordSweepStep, type Sweep } from "../src/runStatusSweep.ts"
 
 const SLUG = "0001-races"
 const FIRST_START_MS = 1000
@@ -113,4 +114,107 @@ test("startRunStatus does not retitle a superseded sweep session with newer swee
   const updatesBeforePostClose = host.updates.length
   await Bun.sleep(POLL_MS)
   expect(host.updates.length).toBe(updatesBeforePostClose)
+})
+
+test("recordSweepStep clamps position to total on same-label progress updates", () => {
+  const sweep: Sweep = {
+    stage: "gates",
+    startedAt: FIRST_START_MS,
+    steps: [{ label: "check", position: 1, total: 2, startedAt: FIRST_START_MS }],
+    session: Promise.resolve(undefined),
+  }
+  recordSweepStep(
+    sweep,
+    factoryActivity({
+      stage: "gates",
+      label: "check",
+      completed: 2,
+      total: 2,
+      startedAt: FIRST_START_MS,
+    }),
+  )
+  expect(sweep.steps[0]?.position).toBe(2)
+})
+
+const ANCHOR_RECOVERY_WAIT_MS = 20
+
+function lostAnchorHost(root: string) {
+  let childCount = 0
+  let droppedFirstAnchor = false
+  const replacementCreated = Promise.withResolvers<{ id: string }>()
+  const engagements = new Map<string, () => void>()
+  const created: Array<{ id: string; parentId?: string }> = []
+  const endings = new Map<string, () => void>()
+  const api = {
+    create: ({ title, [PARENT_ID_KEY]: parentId }: { title: string; [PARENT_ID_KEY]?: string }) => {
+      childCount += 1
+      const id = `sess-${childCount}`
+      if (title.includes("location") && childCount > 1) {
+        return replacementCreated.promise.then((res) => {
+          created.push({ id: res.id, parentId })
+          return res
+        })
+      }
+      created.push({ id, parentId })
+      return Promise.resolve({ id })
+    },
+    get: () => Promise.resolve({ directory: root, model: "test/m" }),
+    prompt: ({ [SESSION_ID_FIELD]: id }: { [SESSION_ID_FIELD]: string }) => {
+      queueMicrotask(() => engagements.get(id)?.())
+      return Promise.resolve({})
+    },
+    wait: ({ [SESSION_ID_FIELD]: id }: { [SESSION_ID_FIELD]: string }) =>
+      new Promise<void>((resolve) => {
+        if (id === "sess-1" && !droppedFirstAnchor) {
+          droppedFirstAnchor = true
+          resolve()
+          return
+        }
+        endings.set(id, resolve)
+      }),
+    update: () => Promise.resolve({}),
+    synthetic: () => Promise.resolve({}),
+    interrupt: ({ [SESSION_ID_FIELD]: id }: { [SESSION_ID_FIELD]: string }) => {
+      endings.get(id)?.()
+      return Promise.resolve()
+    },
+    remove: () => Promise.resolve(),
+    holdExecution: ({ [SESSION_ID_FIELD]: id }: { [SESSION_ID_FIELD]: string }) => {
+      const engaged = Promise.withResolvers<void>()
+      engagements.set(id, engaged.resolve)
+      return { engaged: engaged.promise, release: () => undefined }
+    },
+  } as unknown as OpenCodeSessionApi
+  return { api, created, replacementCreated }
+}
+
+test("onLost clears the lost anchor so sweeps started mid-recovery wait for the replacement anchor", async () => {
+  const root = await scratch()
+  const { api, created, replacementCreated } = lostAnchorHost(root)
+  const lost = Promise.withResolvers<void>()
+  const stop = startRunStatus(api, {
+    root,
+    slug: SLUG,
+    [PARENT_ID_KEY]: "parent-1",
+    onHeld: () => undefined,
+    onLost: () => lost.resolve(),
+    onFailure: () => undefined,
+    report: () => undefined,
+  })
+  try {
+    await within(lost.promise, "first anchor lost")
+    await writeRunActivity(
+      { root, plan: { slug: SLUG } as Plan },
+      factoryActivity({ stage: "gates", label: "lint", completed: 0, total: 1, startedAt: 100 }),
+    )
+    await Bun.sleep(ANCHOR_RECOVERY_WAIT_MS)
+    expect(created.some((entry) => entry.parentId === "parent-1")).toBe(false)
+    replacementCreated.resolve({ id: "anchor-replacement" })
+    await pollUntil(() => created.some((entry) => entry.parentId === "anchor-replacement"), {
+      attempts: POLLS,
+      intervalMs: POLL_MS,
+    })
+  } finally {
+    await stop()
+  }
 })

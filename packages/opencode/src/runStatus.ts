@@ -42,7 +42,7 @@ const TITLE_MIN_INTERVAL_MS = 2000
  */
 class RunStatus {
   private readonly queue = createSerializer()
-  private readonly anchorReady = Promise.withResolvers<string | undefined>()
+  private anchorReady = Promise.withResolvers<string | undefined>()
   private readonly closing = new AbortController()
   private readonly closingSweeps = new Set<Promise<void>>()
   private anchorId: string | undefined
@@ -72,6 +72,16 @@ class RunStatus {
   /** Resolves waiters when no anchor session can be held, letting sweep fallback proceed. */
   anchorUnavailable(): void {
     this.anchorReady.resolve(undefined)
+  }
+
+  /** Clears the lost anchor and resets anchor readiness so sweeps await the replacement anchor. */
+  anchorLost(): void {
+    if (this.closing.signal.aborted) {
+      return
+    }
+    this.anchorId = undefined
+    this.anchorReady.resolve(undefined)
+    this.anchorReady = Promise.withResolvers<string | undefined>()
   }
 
   /** Follow one activity snapshot, or its clearing, opening and closing sweeps as needed. */
@@ -237,6 +247,7 @@ export function startRunStatus(
       options.onHeld(sessionId)
     },
     onLost: (message) => {
+      status.anchorLost()
       options.onLost(message)
     },
     onFailure: (message) => {

@@ -86,3 +86,18 @@ test("toggling w hides plan scope and timeline details while tracker work is dis
   const workFrame = await waitFrame("Work from Jira")
   expect(workFrame).not.toContain("Build the widget.")
 })
+
+test("navigation keys do not enter timeline browsing while tracker work is shown", async () => {
+  await fixture([packet("a", "Ash")])
+  await serveWork(WORK)
+  const harness = await renderDashboard()
+  await waitFrame("0001-widget")
+  harness.run("work")
+  await waitFrame("Work from Jira")
+  harness.run("pane")
+  await settle()
+  harness.run("tree.collapse")
+  await settle()
+  const frame = await waitFrame("Work from Jira")
+  expect(frame).not.toContain("Build the widget.")
+})

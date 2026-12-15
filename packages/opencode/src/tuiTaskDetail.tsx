@@ -11,7 +11,7 @@ import { TASK_LOG_GLYPHS, type TaskLogLine } from "@makina/core/taskLog.ts"
 import { formatTokenTotal } from "@makina/core/tokenUsage.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { TextAttributes } from "@opentui/core"
-import { For, Match, Show, Switch } from "solid-js"
+import { For, Index, Match, Show, Switch } from "solid-js"
 import { CARD_CHROME } from "./runViewLayout.ts"
 import {
   logLineColor,
@@ -175,9 +175,9 @@ function DetailLog(props: {
               when={linesOf(read()).length > 0}
               fallback={<text fg={theme.text.muted}>{EMPTY_LOG_TEXT}</text>}
             >
-              <For each={linesOf(read())}>
-                {(line) => <LogLine line={line} palette={props.palette} />}
-              </For>
+              <Index each={linesOf(read())}>
+                {(line) => <LogLine line={line()} palette={props.palette} />}
+              </Index>
             </Show>
           </box>
         )}

@@ -156,7 +156,28 @@ test("model reset is a no-op when no role preferences exist", async () => {
     message: "No role model preferences to remove; every role already inherits",
     variant: "info",
   })
+  expect(h.confirm).not.toHaveBeenCalled()
   expect(await readFile(h.path, "utf8")).toBe('base_branch = "main"\n')
+})
+
+test("model reset leaves [models] overrides intact when confirmation is cancelled or dismissed", async () => {
+  const outcomes = await Promise.all(
+    [false, undefined].map(async (confirm) => {
+      const h = await fixture({ text: WITH_ALL_MODELS, confirm })
+      h.commands.get("makina.model-reset")?.run()
+      const toast = await outcome(h)
+      return {
+        toast,
+        confirmCalls: h.confirm.mock.calls.length,
+        saved: await readFile(h.path, "utf8"),
+      }
+    }),
+  )
+  for (const result of outcomes) {
+    expect(result.toast).toMatchObject({ message: "Cancelled — nothing written", variant: "info" })
+    expect(result.confirmCalls).toBe(1)
+    expect(result.saved).toBe(WITH_ALL_MODELS)
+  }
 })
 
 test.each(MODEL_ROLES)(

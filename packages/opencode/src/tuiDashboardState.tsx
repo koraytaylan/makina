@@ -6,7 +6,7 @@ import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
-import { createEffect, onCleanup, onMount } from "solid-js"
+import { batch, createEffect, onCleanup, onMount, untrack } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { takeDashboardFocus } from "./tuiDashboardFocus.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
@@ -75,33 +75,35 @@ function publishDashboardPlans(options: {
   timeline: DashboardTimelineNavigation
 }): void {
   const { plans, state, selection, timeline } = options
-  const asked = takeDashboardFocus(options.props.context, options.props.root)
-  const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
-  const timelineItem = timeline.selected()
-  state.setPlans(plans)
-  const items = selection.treeItems()
-  const askedRow = items.findIndex(
-    (item) => item.kind === "plan" && state.plans()[item.planIndex]?.slug === asked,
-  )
-  if (asked !== undefined && askedRow >= 0) {
-    state.setSelected(askedRow)
-    state.setTimelineFile(undefined)
-    state.setTimelineSelected(0)
-    state.setFocusedPane("plans")
-    return
-  }
-  const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
-  if (relocated?.exact) {
-    state.setSelected(relocated.index)
-    timeline.restore(timelineItem)
-    return
-  }
-  state.setSelected(relocated?.index ?? Math.min(state.selected(), Math.max(0, items.length - 1)))
-  if (previous) {
-    state.setTimelineFile(undefined)
-    state.setTimelineSelected(0)
-    state.setFocusedPane("plans")
-  }
+  batch(() => {
+    const asked = takeDashboardFocus(options.props.context, options.props.root)
+    const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
+    const timelineItem = timeline.selected()
+    state.setPlans(plans)
+    const items = selection.treeItems()
+    const askedRow = items.findIndex(
+      (item) => item.kind === "plan" && state.plans()[item.planIndex]?.slug === asked,
+    )
+    if (asked !== undefined && askedRow >= 0) {
+      state.setSelected(askedRow)
+      state.setTimelineFile(undefined)
+      state.setTimelineSelected(0)
+      state.setFocusedPane("plans")
+      return
+    }
+    const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
+    if (relocated?.exact) {
+      state.setSelected(relocated.index)
+      timeline.restore(timelineItem)
+      return
+    }
+    state.setSelected(relocated?.index ?? Math.min(state.selected(), Math.max(0, items.length - 1)))
+    if (previous) {
+      state.setTimelineFile(undefined)
+      state.setTimelineSelected(0)
+      state.setFocusedPane("plans")
+    }
+  })
 }
 
 function dashboardActions(options: {
@@ -131,8 +133,8 @@ function dashboardActions(options: {
 function renderDashboardLayout(options: {
   props: MakinaDashboardProps
   state: DashboardSignals
-  theme: DashboardTheme
-  syntaxStyle: SyntaxStyle
+  theme: () => DashboardTheme
+  syntaxStyle: () => SyntaxStyle
   selection: DashboardSelection
   views: () => PlanTimeline[]
   timeline: DashboardTimelineNavigation
@@ -186,18 +188,20 @@ function hasActiveDashboardRun(plans: readonly DashboardPlan[]): boolean {
 }
 
 function resetDashboardState(state: DashboardSignals): void {
-  state.setPlans([])
-  state.setWork(undefined)
-  state.setShowWork(false)
-  state.setSelected(0)
-  state.setExpanded([])
-  state.setBranches([])
-  state.setTimelineSelected(0)
-  state.setTimelineFile(undefined)
-  state.setCollapsedWorkstreams([])
-  state.setFocusedPane("plans")
-  state.setLoading(true)
-  state.setError("")
+  batch(() => {
+    state.setPlans([])
+    state.setWork(undefined)
+    state.setShowWork(false)
+    state.setSelected(0)
+    state.setExpanded([])
+    state.setBranches([])
+    state.setTimelineSelected(0)
+    state.setTimelineFile(undefined)
+    state.setCollapsedWorkstreams([])
+    state.setFocusedPane("plans")
+    state.setLoading(true)
+    state.setError("")
+  })
 }
 
 function dashboardPollDelay(state: DashboardSignals | undefined): number {
@@ -224,8 +228,10 @@ function watchDashboardRoot(
       return
     }
     previousRoot = nextRoot
-    resetDashboardState(state)
-    onChange()
+    untrack(() => {
+      resetDashboardState(state)
+      onChange()
+    })
   })
 }
 
@@ -254,6 +260,7 @@ function refreshDashboardPeriodically(
   }
   if (root !== undefined && state !== undefined) {
     watchDashboardRoot(root, state, () => {
+      reload.invalidate()
       scheduleNext()
       ignoreRejection(reload())
     })

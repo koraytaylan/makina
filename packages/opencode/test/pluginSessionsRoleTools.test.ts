@@ -272,3 +272,26 @@ test("a checkout-only role's glob whose pattern steps through a link and back ou
   await h.hooks.tool(role, "glob", inside)
   expect(h.hooks.reached).toEqual([{ tool: "glob", input: inside }])
 })
+
+test("a checkout-only role's glob refuses escaping brace alternatives, post-wildcard '..', and '~/' paths", async () => {
+  const { h, role } = await linkedRole(implementingArchitectRules())
+  const patterns = [
+    "{/usr,src}/*.ts",
+    "{../x,src}/*.ts",
+    "src/*/../../secret",
+    "*/../*.ts",
+    "~/*.ts",
+    "{~/*.ts,src/*.ts}",
+    "{src,lib/*.ts",
+  ]
+  const refusals = await Promise.all(
+    patterns.map((pattern) => refusalText(h.hooks.tool(role, "glob", { pattern }))),
+  )
+  for (const refusal of refusals) {
+    expect(refusal).toStartWith("refused:")
+  }
+  expect(h.hooks.reached).toEqual([])
+  const allowedBraces = { pattern: "{src,lib}/*.ts" }
+  await h.hooks.tool(role, "glob", allowedBraces)
+  expect(h.hooks.reached).toEqual([{ tool: "glob", input: allowedBraces }])
+})

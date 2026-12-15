@@ -10,6 +10,7 @@ import { isPlainRecord } from "@makina/core/record.ts"
 import {
   checkoutOnlyRefusal,
   globStaticDirectory,
+  outsideCheckoutRefusal,
   roleReadable,
 } from "@makina/core/roleCheckoutOnly.ts"
 import {
@@ -20,6 +21,12 @@ import {
   confinementRefusal,
   namedPathTargets,
 } from "@makina/core/roleConfinement.ts"
+import {
+  expandBraces,
+  expandHomePrefix,
+  hasPostWildcardTraversal,
+  MAX_GLOB_EXPANSIONS,
+} from "@makina/core/roleGlobConfinement.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import {
   ACTIONS_PAST_THE_ROLE_SESSION,
@@ -217,6 +224,36 @@ async function assertRoleWrite(role: RoleEnvironment, input: unknown): Promise<v
   }
 }
 
+/** Validates `glob` pattern expansions and pushes all resolved static search directories into `paths`. */
+function collectGlobPaths(
+  confinement: Confinement,
+  pattern: string,
+  base: string,
+  paths: string[],
+): void {
+  const expansions = expandBraces(pattern)
+  if (expansions === undefined) {
+    throw new Error(
+      refusalOf(
+        `glob pattern ${pattern} is unbalanced or expands past ${MAX_GLOB_EXPANSIONS} patterns`,
+      ),
+    )
+  }
+  for (const plain of expansions) {
+    if (hasPostWildcardTraversal(plain)) {
+      throw new Error(outsideCheckoutRefusal(pattern, confinement))
+    }
+    // An absolute or `~`-expanded pattern names its own directory; a relative one climbs from the base
+    // and is kept as named, so its judgement reads every `..` both ways.
+    const directory = globStaticDirectory(expandHomePrefix(plain, sep))
+    if (isAbsolute(directory)) {
+      paths.push(directory)
+    } else {
+      paths.push(`${base}${sep}${directory}`)
+    }
+  }
+}
+
 /**
  * Refuse a checkout-only role's file-tool call whose path, or glob pattern's static directory, lies
  * outside its checkout and the host's `allowed` trees; a call naming no path searches the checkout.
@@ -242,14 +279,7 @@ async function assertCheckoutOnly(
   const base = namedPath(input) ?? checkout
   const paths = [base]
   if (scope.glob && typeof input.pattern === "string") {
-    // An absolute pattern names its own directory; a relative one, `..` steps included, climbs from the base
-    // and is kept as named, so its judgement reads every `..` both ways.
-    const directory = globStaticDirectory(input.pattern)
-    if (isAbsolute(directory)) {
-      paths.push(directory)
-    } else {
-      paths.push(`${base}${sep}${directory}`)
-    }
+    collectGlobPaths(confinement, input.pattern, base, paths)
   }
   const refusals = await Promise.all(
     paths.map((path) => checkoutOnlyRefusal(path, checkout, confinement, scope.allowed)),

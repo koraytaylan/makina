@@ -42,7 +42,7 @@ import { workHeaderNote } from "./tuiDashboardWork.ts"
 function DashboardLayout(layoutProps: { options: DashboardLayoutOptions }) {
   const { theme } = layoutProps.options
   return (
-    <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
+    <box flexDirection="column" width="100%" height="100%" backgroundColor={theme().background}>
       <DashboardHeader options={layoutProps.options} />
       <box flexDirection="row" flexGrow={1} minHeight={1}>
         <DashboardPlanTree options={layoutProps.options} />
@@ -68,13 +68,13 @@ function DashboardHeader(layoutProps: { options: DashboardLayoutOptions }) {
   }
   return (
     <box flexDirection="row" paddingX={1} height={1}>
-      <text fg={theme.accent}>{DASHBOARD_TITLE}</text>
-      <text fg={theme.muted} truncate={true}>
+      <text fg={theme().accent}>{DASHBOARD_TITLE}</text>
+      <text fg={theme().muted} truncate={true}>
         {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}${workNote(work())}`}
       </text>
       <Show when={refreshError()}>
         {(error) => (
-          <text fg={theme.error} flexShrink={0}>
+          <text fg={theme().error} flexShrink={0}>
             {` · refresh failed: ${truncateReason(error())}`}
           </text>
         )}
@@ -100,7 +100,7 @@ function DashboardPlanTree(layoutProps: { options: DashboardLayoutOptions }) {
       id={DASHBOARD_SIDEBAR_ID}
       width={dashboardSidebarWidth(layoutProps.options.props.panelWidth)}
       flexShrink={0}
-      backgroundColor={theme.raised}
+      backgroundColor={theme().raised}
     >
       <select
         height="100%"
@@ -114,11 +114,11 @@ function DashboardPlanTree(layoutProps: { options: DashboardLayoutOptions }) {
         })}
         focused={false}
         selectedIndex={selected()}
-        backgroundColor={theme.raised}
-        textColor={theme.muted}
-        selectedBackgroundColor={theme.selected}
-        selectedTextColor={theme.fg}
-        descriptionColor={theme.muted}
+        backgroundColor={theme().raised}
+        textColor={theme().muted}
+        selectedBackgroundColor={theme().selected}
+        selectedTextColor={theme().fg}
+        descriptionColor={theme().muted}
         showDescription={true}
         showScrollIndicator={true}
         wrapSelection={true}
@@ -219,8 +219,8 @@ function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
     >
       <markdown
         content={detailMarkdownContent(layoutProps.options)}
-        syntaxStyle={syntaxStyle}
-        fg={theme.fg}
+        syntaxStyle={syntaxStyle()}
+        fg={theme().fg}
         width="100%"
       />
       <Show
@@ -233,8 +233,8 @@ function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
         {(plan) => (
           <markdown
             content={`## Scope\n${plan().scope.trim() || "No PLAN.md available."}`}
-            syntaxStyle={syntaxStyle}
-            fg={theme.fg}
+            syntaxStyle={syntaxStyle()}
+            fg={theme().fg}
             width="100%"
           />
         )}
@@ -302,7 +302,7 @@ function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
   }
 }
 
-function DashboardFooter(footerProps: { theme: DashboardTheme; hasWork: boolean }) {
+function DashboardFooter(footerProps: { theme: () => DashboardTheme; hasWork: boolean }) {
   const hint = () => {
     if (footerProps.hasWork) {
       return `${DASHBOARD_FOOTER_HINT} · ${DASHBOARD_WORK_HINT}`
@@ -311,7 +311,7 @@ function DashboardFooter(footerProps: { theme: DashboardTheme; hasWork: boolean 
   }
   return (
     <box height={1} paddingX={1}>
-      <text fg={footerProps.theme.muted}>{hint()}</text>
+      <text fg={footerProps.theme().muted}>{hint()}</text>
     </box>
   )
 }

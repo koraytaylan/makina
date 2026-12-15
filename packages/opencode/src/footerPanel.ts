@@ -46,14 +46,17 @@ function useFooterPanel(
     }
   })
 
-  createEffect((wasOpen: boolean) => {
-    const open = runPanelIsOpen(props.context)
-    const { sessionId } = props
-    if (wasOpen && !open && sessionId) {
-      untrack(() => forgetRunPanelClosedInSession(props.context, sessionId))
-    }
-    return open
-  }, false)
+  createEffect(
+    (previous: { open: boolean; sessionId: string | undefined }) => {
+      const open = runPanelIsOpen(props.context)
+      const { sessionId } = props
+      if (previous.open && !open && previous.sessionId === sessionId && sessionId !== undefined) {
+        untrack(() => forgetRunPanelClosedInSession(props.context, sessionId))
+      }
+      return { open, sessionId }
+    },
+    { open: false, sessionId: undefined },
+  )
 }
 
 export { useFooterPanel }

@@ -91,6 +91,7 @@ function takeDashboardFocus(context: TuiContext, root?: string): string | undefi
 export {
   askDashboardToSelect,
   DASHBOARD_FOCUS_GRACE_MS,
+  DASHBOARD_FOCUS_ROOT_STORAGE_KEY,
   DASHBOARD_FOCUS_STORAGE_KEY,
   DASHBOARD_OPEN_COMMAND_ID,
   takeDashboardFocus,

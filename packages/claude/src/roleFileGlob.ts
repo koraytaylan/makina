@@ -1,7 +1,12 @@
 import { resolve } from "node:path"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
 import { inPathTree } from "@makina/core/planPaths.ts"
-import { GLOB_WILDCARD_PATTERN } from "@makina/core/roleCheckoutOnly.ts"
+import {
+  expandBraces,
+  hasParentTraversal,
+  MAX_GLOB_EXPANSIONS,
+  staticPrefix,
+} from "@makina/core/roleGlobConfinement.ts"
 import { judgePath, unpinnedDefect } from "./roleFilePaths.ts"
 import {
   ALLOW,
@@ -11,77 +16,6 @@ import {
   refuse,
 } from "./roleFileVerdict.ts"
 import type { RoleRulesFile } from "./roleRules.ts"
-
-/** The top-level brace alternatives after the `{` at `open`, and the index of its matching `}`; undefined when unbalanced. */
-function braceAlternatives(
-  pattern: string,
-  open: number,
-): { readonly alternatives: string[]; readonly close: number } | undefined {
-  const alternatives: string[] = []
-  let depth = 0
-  let start = open + 1
-  for (let index = open; index < pattern.length; index += 1) {
-    const char = pattern[index]
-    if (char === "{") {
-      depth += 1
-    } else if (char === "}") {
-      depth -= 1
-      if (depth === 0) {
-        alternatives.push(pattern.slice(start, index))
-        return { alternatives, close: index }
-      }
-    } else if (char === "," && depth === 1) {
-      alternatives.push(pattern.slice(start, index))
-      start = index + 1
-    }
-  }
-  return undefined
-}
-
-/**
- * The plain patterns a Glob pattern's brace alternatives stand for, nested braces included, or undefined
- * when the braces are unbalanced or the expansion passes MAX_GLOB_EXPANSIONS.
- */
-function expandBraces(pattern: string): string[] | undefined {
-  const open = pattern.indexOf("{")
-  if (open === -1) {
-    return [pattern]
-  }
-  const braces = braceAlternatives(pattern, open)
-  if (braces === undefined) {
-    return undefined
-  }
-  const prefix = pattern.slice(0, open)
-  const suffix = pattern.slice(braces.close + 1)
-  const expanded: string[] = []
-  for (const alternative of braces.alternatives) {
-    const plain = expandBraces(`${prefix}${alternative}${suffix}`)
-    if (plain === undefined) {
-      return undefined
-    }
-    expanded.push(...plain)
-    if (expanded.length > MAX_GLOB_EXPANSIONS) {
-      return undefined
-    }
-  }
-  return expanded
-}
-
-/** The literal leading path of a glob pattern. An absolute pattern with no static segment is the filesystem root. */
-function staticPrefix(pattern: string): string {
-  const fixed: string[] = []
-  for (const segment of pattern.split("/")) {
-    if (GLOB_WILDCARD_PATTERN.test(segment)) {
-      break
-    }
-    fixed.push(segment)
-  }
-  const prefix = fixed.join("/")
-  if (prefix === "" && pattern.startsWith("/")) {
-    return "/"
-  }
-  return prefix
-}
 
 /** The searched path and the refusal an expansion that escapes it carries. */
 interface GlobExpansion {
@@ -125,7 +59,7 @@ async function judgeExpansion(
       `Glob pattern ${JSON.stringify(plain)} ${defect}, so a tool could read it as another pattern than the one judged; name the searched directory in path and the pattern relative to it`,
     )
   }
-  if (plain.split("/").includes("..")) {
+  if (hasParentTraversal(plain)) {
     return escapes
   }
   const absolute = resolve(base, prefix)
@@ -138,9 +72,6 @@ async function judgeExpansion(
   }
   return ALLOW
 }
-
-/** The most plain patterns one Glob pattern's brace alternatives may stand for; more is refused, never judged in part. */
-export const MAX_GLOB_EXPANSIONS = 64
 
 /**
  * Judges a Glob call's searched path: the search as a search, then each plain pattern its brace alternatives

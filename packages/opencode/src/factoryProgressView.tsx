@@ -77,17 +77,15 @@ function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) 
 
   createEffect(() => {
     const { sessionId } = props
-    const { directory: invoked } = invokingLocation(props.context)
-    let directory = invoked
-    if (sessionId) {
-      directory = props.context.data.session.get(sessionId)?.location.directory ?? invoked
-    }
     setProgress(undefined)
     setUnreadable(undefined)
     setWorkState(undefined)
     if (!sessionId) {
       return
     }
+    const directory =
+      props.context.data.session.get(sessionId)?.location.directory ??
+      invokingLocation(props.context).directory
     onCleanup(
       startFooterPoll(directory, sessionId, {
         progress: (next, cause) => {

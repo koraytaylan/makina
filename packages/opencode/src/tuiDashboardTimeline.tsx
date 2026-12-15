@@ -184,8 +184,8 @@ function timelineFileDetail(selection: DashboardSelection, path?: string): strin
 /** Reactive accessors and presentation resources shared across dashboard panes. */
 interface DashboardLayoutOptions {
   props: MakinaDashboardProps
-  theme: DashboardTheme
-  syntaxStyle: SyntaxStyle
+  theme: () => DashboardTheme
+  syntaxStyle: () => SyntaxStyle
   plans: () => DashboardPlan[]
   treeItems: () => TreeItem[]
   expanded: () => string[]

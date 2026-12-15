@@ -37,6 +37,7 @@ interface FixtureOptions {
   git?: boolean
   catalog?: typeof CATALOG | null
   answers?: Array<string | undefined>
+  confirm?: boolean | undefined
 }
 
 async function fixtureLocation(options: FixtureOptions) {
@@ -89,17 +90,37 @@ spawn = true
 gate_iterations = 4
 `
 
-export async function fixture(options: FixtureOptions = {}) {
-  const { root, path, location } = await fixtureLocation(options)
+function resolveCatalog(options: FixtureOptions): typeof CATALOG | undefined {
+  if (options.catalog === null) {
+    return undefined
+  }
+  return options.catalog ?? CATALOG
+}
+
+function createDialogMocks(options: FixtureOptions) {
   const dialogs: DialogSelectOptions<string>[] = []
+  const confirms: Parameters<TuiContext["ui"]["dialog"]["confirm"]>[0][] = []
   const answers = [...(options.answers ?? [])]
-  const commands = new Map<string, KeymapCommand>()
-  const completion = Promise.withResolvers<ToastOptions>()
-  const sync = mock(() => Promise.resolve())
+  const confirm = mock((input: Parameters<TuiContext["ui"]["dialog"]["confirm"]>[0]) => {
+    confirms.push(input)
+    if ("confirm" in options) {
+      return Promise.resolve(options.confirm)
+    }
+    return Promise.resolve(true)
+  })
   const select = mock((input: DialogSelectOptions<string>) => {
     dialogs.push(input)
     return Promise.resolve(answers.shift())
   })
+  return { dialogs, confirms, confirm, select }
+}
+
+export async function fixture(options: FixtureOptions = {}) {
+  const { root, path, location } = await fixtureLocation(options)
+  const { dialogs, confirms, confirm, select } = createDialogMocks(options)
+  const commands = new Map<string, KeymapCommand>()
+  const completion = Promise.withResolvers<ToastOptions>()
+  const sync = mock(() => Promise.resolve())
   const create = mock(() => Promise.resolve())
   const switchModel = mock(() => Promise.resolve())
   const setVariant = mock(() => true)
@@ -108,15 +129,7 @@ export async function fixture(options: FixtureOptions = {}) {
     data: {
       location: {
         default: () => location,
-        model: {
-          sync,
-          list: () => {
-            if (options.catalog === null) {
-              return
-            }
-            return options.catalog ?? CATALOG
-          },
-        },
+        model: { sync, list: () => resolveCatalog(options) },
       },
     },
     client: { session: { create, switchModel } },
@@ -129,7 +142,7 @@ export async function fixture(options: FixtureOptions = {}) {
     },
     ui: {
       model: { current: () => CHAT_MODEL, variant: { set: setVariant } },
-      dialog: { select },
+      dialog: { confirm, select },
       toast: { show: (input: ToastOptions) => completion.resolve(input) },
     },
   } as unknown as TuiContext
@@ -139,10 +152,12 @@ export async function fixture(options: FixtureOptions = {}) {
     path,
     location,
     dialogs,
+    confirms,
     commands,
     completion: completion.promise,
     context,
     sync,
+    confirm,
     select,
     create,
     switchModel,

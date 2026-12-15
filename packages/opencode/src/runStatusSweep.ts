@@ -52,7 +52,7 @@ async function startSweepSession(
 function recordSweepStep(sweep: Sweep, next: FactoryActivity): void {
   const last = sweep.steps.at(-1)
   if (last?.label === next.label) {
-    last.position = next.completed + 1
+    last.position = Math.min(next.completed + 1, Math.max(next.total, 1))
     return
   }
   if (last) {

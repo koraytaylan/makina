@@ -4,7 +4,7 @@ import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { truncateReason } from "@makina/core/dashboardWaveLabels.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { type CliRenderer, type RGBA, SyntaxStyle } from "@opentui/core"
-import { onCleanup } from "solid-js"
+import { createMemo, onCleanup } from "solid-js"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 const DASHBOARD_IDLE_REFRESH_INTERVAL_MS = 10_000
@@ -37,8 +37,8 @@ interface DashboardTheme {
   info: RGBA | string
 }
 
-function dashboardTheme(context: TuiContext): DashboardTheme {
-  return {
+function dashboardTheme(context: TuiContext): () => DashboardTheme {
+  return createMemo(() => ({
     fg: context.theme.text.base,
     muted: context.theme.text.muted,
     accent: context.theme.hue.accent[400],
@@ -49,7 +49,7 @@ function dashboardTheme(context: TuiContext): DashboardTheme {
     error: context.theme.text.feedback.error.base,
     warning: context.theme.text.feedback.warning.base,
     info: context.theme.text.feedback.info.base,
-  }
+  }))
 }
 
 /**
@@ -126,39 +126,41 @@ function unreadableRecordPart(readError: string | undefined): string[] {
   return []
 }
 
-/** Allocate syntax styling on the renderer's runtime and destroy it with the component's owner. */
-function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyle {
-  const { markdown, syntax, text } = context.theme
-  // Construct styles with the same OpenTUI runtime that renders this component;
-  // importing the theme generator also loads its separately pinned core runtime.
-  const style = SyntaxStyle.fromTheme(
-    [
-      { scope: ["default"], style: { foreground: text.base } },
-      { scope: ["markup.heading"], style: { foreground: markdown.heading, bold: true } },
-      {
-        scope: ["markup.bold", "markup.strong"],
-        style: { foreground: markdown.strong, bold: true },
-      },
-      { scope: ["markup.italic"], style: { foreground: markdown.emphasis, italic: true } },
-      {
-        scope: ["markup.raw", "markup.raw.block", "markup.raw.inline"],
-        style: { foreground: markdown.code },
-      },
-      {
-        scope: ["markup.link", "markup.link.url"],
-        style: { foreground: markdown.link, underline: true },
-      },
-      { scope: ["markup.list"], style: { foreground: markdown.listItem } },
-      { scope: ["markup.quote"], style: { foreground: markdown.blockQuote, italic: true } },
-      ...Object.entries(syntax).map(([scope, foreground]) => ({
-        scope: [scope],
-        style: { foreground },
-      })),
-    ],
-    renderer.nativeScene,
-  )
-  onCleanup(() => style.destroy())
-  return style
+/** Allocate syntax styling on the renderer's runtime and destroy replaced or unmounted styles reactively. */
+function dashboardSyntax(context: TuiContext, renderer: CliRenderer): () => SyntaxStyle {
+  return createMemo(() => {
+    const { markdown, syntax, text } = context.theme
+    // Construct styles with the same OpenTUI runtime that renders this component;
+    // importing the theme generator also loads its separately pinned core runtime.
+    const style = SyntaxStyle.fromTheme(
+      [
+        { scope: ["default"], style: { foreground: text.base } },
+        { scope: ["markup.heading"], style: { foreground: markdown.heading, bold: true } },
+        {
+          scope: ["markup.bold", "markup.strong"],
+          style: { foreground: markdown.strong, bold: true },
+        },
+        { scope: ["markup.italic"], style: { foreground: markdown.emphasis, italic: true } },
+        {
+          scope: ["markup.raw", "markup.raw.block", "markup.raw.inline"],
+          style: { foreground: markdown.code },
+        },
+        {
+          scope: ["markup.link", "markup.link.url"],
+          style: { foreground: markdown.link, underline: true },
+        },
+        { scope: ["markup.list"], style: { foreground: markdown.listItem } },
+        { scope: ["markup.quote"], style: { foreground: markdown.blockQuote, italic: true } },
+        ...Object.entries(syntax).map(([scope, foreground]) => ({
+          scope: [scope],
+          style: { foreground },
+        })),
+      ],
+      renderer.nativeScene,
+    )
+    onCleanup(() => style.destroy())
+    return style
+  })
 }
 
 /**

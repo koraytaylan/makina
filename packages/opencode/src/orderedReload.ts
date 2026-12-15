@@ -6,8 +6,10 @@
 
 import { onCleanup } from "solid-js"
 
-/** A reload: every explicit call loads; a `poll` call is skipped while another load is in flight. */
-type OrderedReload = (options?: { poll?: boolean }) => Promise<void>
+/** A reload: every explicit call loads; a `poll` call is skipped while another load is in flight; `invalidate` discards in-flight loads. */
+type OrderedReload = ((options?: { poll?: boolean }) => Promise<void>) & {
+  invalidate: () => void
+}
 
 /** What one reload does with its load. */
 interface ReloadSteps<T> {
@@ -34,7 +36,7 @@ function orderedReload<T>(steps: ReloadSteps<T>): OrderedReload {
     disposed = true
   })
   const current = (generation: number): boolean => !disposed && generation > published
-  return async ({ poll = false } = {}) => {
+  const reload = async ({ poll = false } = {}) => {
     if (poll && inFlight > 0) {
       return
     }
@@ -61,6 +63,11 @@ function orderedReload<T>(steps: ReloadSteps<T>): OrderedReload {
       }
     }
   }
+  return Object.assign(reload, {
+    invalidate: () => {
+      published = issued
+    },
+  })
 }
 
 export type { OrderedReload }

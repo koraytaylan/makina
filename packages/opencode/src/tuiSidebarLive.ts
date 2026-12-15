@@ -18,7 +18,7 @@ import type { TaskLogLine } from "@makina/core/taskLog.ts"
 import { readTaskLog, taskLogPath } from "@makina/core/taskLogFile.ts"
 import { INTEGRATION_CARD, REPAIR_CARD } from "@makina/core/taskStages.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { createSignal } from "solid-js"
+import { batch, createSignal } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { stageDetail } from "./runStageNotes.ts"
 import { sidebarTaskStatus } from "./taskStageDraw.ts"
@@ -298,16 +298,20 @@ function useLiveView(
   const reload = orderedReload({
     load: async () => liveSnapshot(await roots.resolve(), detailTabs(), logCache),
     publish: (next) => {
-      const prev = snapshot()
-      if (prev === undefined || !sameIdleSnapshot(prev, next)) {
-        setSnapshot(next)
-      }
-      setError("")
-      setLoaded(true)
+      batch(() => {
+        const prev = snapshot()
+        if (prev === undefined || !sameIdleSnapshot(prev, next)) {
+          setSnapshot(next)
+        }
+        setError("")
+        setLoaded(true)
+      })
     },
     fail: (cause) => {
-      setError(errorMessage(cause))
-      setLoaded(true)
+      batch(() => {
+        setError(errorMessage(cause))
+        setLoaded(true)
+      })
     },
     settled: () => {
       const current = snapshot()
@@ -329,25 +333,24 @@ function useLiveView(
     () => reload(),
   )
   watchSessionSwitch(sessionId, () => {
+    reload.invalidate()
     roots.reset()
     logCache.clear()
-    setSnapshot(undefined)
-    setError("")
-    setLoaded(false)
+    batch(() => {
+      setSnapshot(undefined)
+      setError("")
+      setLoaded(false)
+    })
     poke()
     ignoreRejection(reload())
   })
-  return {
-    snapshot,
-    frame,
-    error,
-    loaded,
-    reload: () => {
-      const next = reload()
-      poke()
-      return next
-    },
-  }
+  return { snapshot, frame, error, loaded, reload: () => triggerReload(reload, poke) }
+}
+
+function triggerReload(reload: () => Promise<void>, poke: () => void): Promise<void> {
+  const next = reload()
+  poke()
+  return next
 }
 
 export type { LiveSnapshot, TaskDetailEntry, TaskDetailRef, TaskLogRead }

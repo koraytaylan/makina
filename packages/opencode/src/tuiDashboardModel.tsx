@@ -6,6 +6,7 @@ import type { DashboardWork } from "@makina/core/dashboardWork.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
+import type { OrderedReload } from "./orderedReload.ts"
 
 /** Timeline layout whose rows carry the dashboard's own task records. */
 type PlanTimeline = TimelineView<DashboardTask>
@@ -39,7 +40,7 @@ interface MakinaDashboardProps {
 }
 
 /** Reload entry point; a periodic poll skips while another load is in flight. */
-type DashboardReload = (options?: { poll?: boolean }) => Promise<void>
+type DashboardReload = OrderedReload
 
 function createDashboardSignals() {
   // Polls usually return an unchanged snapshot; keep the old array so views are not rebuilt.

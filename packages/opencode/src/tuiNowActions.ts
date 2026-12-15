@@ -7,6 +7,7 @@
  * nothing and says why. `plans` opens the dashboard on the plan the action names.
  */
 
+import { checkoutRoot } from "@makina/core/dashboard.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
@@ -177,10 +178,11 @@ async function chosenStep(
 }
 
 /** Open the dashboard, on `action`'s plan when it names one the dashboard knows. */
-function openDashboard(context: TuiContext, action: NowAction): void {
+async function openDashboard(context: TuiContext, action: NowAction): Promise<void> {
   if (action.plan !== undefined) {
     const scope = scopeOf(context, context.ui.panel.current()?.sessionID)
-    askDashboardToSelect(context, action.plan, scope)
+    const root = await checkoutRoot(scope).catch(() => scope)
+    askDashboardToSelect(context, action.plan, root)
   }
   context.keymap.dispatch(DASHBOARD_OPEN_COMMAND_ID)
 }
@@ -205,7 +207,7 @@ function showHeld(context: TuiContext, action: NowAction, hold: ActionHold): voi
  */
 async function pressNowAction(context: TuiContext, action: NowAction): Promise<void> {
   if (action.kind === "plans") {
-    openDashboard(context, action)
+    await openDashboard(context, action)
     return
   }
   const steps = actionSteps(action)

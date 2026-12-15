@@ -117,14 +117,25 @@ async function resetRoleModels(context: TuiContext): Promise<void> {
     return
   }
   const text = await readFactoryConfigText(root)
-  const next = editedAllRoleModels(text)
-  if (next === text) {
+  const preview = editedAllRoleModels(text)
+  if (preview === text) {
     context.ui.toast.show({
       message: "No role model preferences to remove; every role already inherits",
       variant: "info",
     })
     return
   }
+  const confirmed = await context.ui.dialog.confirm({
+    title: "Reset all role models?",
+    message: "Removes every [models] override so all roles inherit the main chat selection.",
+    label: { confirm: "Reset ✓", cancel: "Cancel" },
+  })
+  if (confirmed !== true) {
+    showCancelledToast(context)
+    return
+  }
+  const latest = await readFactoryConfigText(root)
+  const next = editedAllRoleModels(latest)
   await writeFactoryConfigText(root, next)
   context.ui.toast.show({
     title: "Makina models reset",

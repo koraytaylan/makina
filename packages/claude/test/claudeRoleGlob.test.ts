@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
-import { MAX_GLOB_EXPANSIONS } from "../src/roleFileGlob.ts"
+import { MAX_GLOB_EXPANSIONS } from "@makina/core/roleGlobConfinement.ts"
 import {
   ask,
   DEVELOPER_RULES,

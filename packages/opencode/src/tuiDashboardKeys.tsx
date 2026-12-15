@@ -17,6 +17,7 @@ interface DashboardKeyOptions {
   reload: DashboardReload
   /** Whether the settings name a tracker whose work the detail pane can show. */
   hasWork: () => boolean
+  showWork: () => boolean
   toggleWork: () => void
   startOrResume: (plan: DashboardPlan) => Promise<void>
   stop: (plan: DashboardPlan) => Promise<void>
@@ -99,12 +100,12 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
 
 function navigateDashboardRight(options: DashboardKeyOptions): void {
   if (options.focusedPane() === "details") {
-    if (options.timeline.browsing()) {
+    if (!options.showWork() && options.timeline.browsing()) {
       options.timeline.right()
     }
     return
   }
-  if (options.activeItem()?.kind === "timeline") {
+  if (!options.showWork() && options.activeItem()?.kind === "timeline") {
     options.timeline.enter()
   } else if (options.activeItem()?.kind === "file" || options.activeItem()?.kind === "task") {
     options.setFocusedPane("details")
@@ -115,7 +116,9 @@ function navigateDashboardRight(options: DashboardKeyOptions): void {
 
 function moveDashboardSelection(options: DashboardKeyOptions, delta: number): void {
   if (options.focusedPane() === "details") {
-    options.timeline.move(delta)
+    if (!options.showWork()) {
+      options.timeline.move(delta)
+    }
   } else {
     options.timeline.clearFile()
     options.setSelected(
@@ -126,7 +129,11 @@ function moveDashboardSelection(options: DashboardKeyOptions, delta: number): vo
 
 /** Tab enters a selected timeline, and otherwise moves focus between the plans and details panes. */
 function switchDashboardPane(options: DashboardKeyOptions): void {
-  if (options.focusedPane() === "plans" && options.activeItem()?.kind === "timeline") {
+  if (
+    !options.showWork() &&
+    options.focusedPane() === "plans" &&
+    options.activeItem()?.kind === "timeline"
+  ) {
     options.timeline.enter()
     return
   }
@@ -153,7 +160,8 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       title: "Previous dashboard row",
       bind: "up",
       enabled: () =>
-        treeItems().length > 0 && (focusedPane() === "plans" || options.timeline.browsing()),
+        treeItems().length > 0 &&
+        (focusedPane() === "plans" || (!options.showWork() && options.timeline.browsing())),
       run: () => moveDashboardSelection(options, -1),
     },
     {
@@ -161,7 +169,8 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       title: "Next dashboard row",
       bind: "down",
       enabled: () =>
-        treeItems().length > 0 && (focusedPane() === "plans" || options.timeline.browsing()),
+        treeItems().length > 0 &&
+        (focusedPane() === "plans" || (!options.showWork() && options.timeline.browsing())),
       run: () => moveDashboardSelection(options, 1),
     },
     {
@@ -185,7 +194,7 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       run: () => {
         if (focusedPane() === "plans") {
           collapseSelected()
-        } else if (activeItem()?.kind === "timeline") {
+        } else if (!options.showWork() && activeItem()?.kind === "timeline") {
           options.timeline.left()
         } else {
           setFocusedPane("plans")
