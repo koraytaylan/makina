@@ -240,9 +240,9 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
     return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
   }
   const includeParts = context.source.withParts === undefined
-  const items = (await context.source.items(context.signal, { includeParts })).filter(
-    (item) => context.only === undefined || item.key === context.only,
-  )
+  const items = (
+    await context.source.items(context.signal, { includeParts, only: context.only })
+  ).filter((item) => context.only === undefined || item.key === context.only)
   const next = await nextItem(context, items, records)
   if (next === undefined) {
     if (waiting !== undefined) {

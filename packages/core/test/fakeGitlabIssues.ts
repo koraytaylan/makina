@@ -69,6 +69,9 @@ function listingAllows(issue: FakeGitlabIssue, query: FakeGitlabRequest["query"]
   const labels = (query.labels ?? "").split(",").filter((label) => label !== "")
   const assignee = query[ASSIGNEE_USERNAME_KEY]?.toLowerCase()
   const { milestone, state } = query
+  if (query["iids[]"] !== undefined && String(issue.iid) !== query["iids[]"]) {
+    return false
+  }
   return (
     (state === undefined || state === "all" || issue.state === state) &&
     labels.every((label) => issue.labels.includes(label)) &&

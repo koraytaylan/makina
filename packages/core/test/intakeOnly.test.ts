@@ -28,6 +28,7 @@ test("a scoped step takes the named item, not the oldest one", () =>
     })
     const step = await intakeStep({ ...harness.inputs, only: String(second) })
     expect(step).toMatchObject({ kind: "planned", item: { key: String(second) } })
+    expect(github.requests[0]?.path).toBe(`/repos/${GITHUB.repository}/issues/${second}`)
     expect(await harness.record(first)).toBeUndefined()
   }))
 

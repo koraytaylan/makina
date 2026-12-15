@@ -202,9 +202,16 @@ async function selectedItems(
   call: AzureCall,
   settings: AzureSourceSettings,
   query: string,
+  only: string | undefined,
 ): Promise<readonly WorkItem[]> {
   const terminal = terminalStates(settings)
-  const found = await listedItems(call, await listedIds(call, query))
+  let ids: readonly number[]
+  if (only === undefined) {
+    ids = await listedIds(call, query)
+  } else {
+    ids = [workItemId(only)]
+  }
+  const found = await listedItems(call, ids)
   return found.flatMap((work) => {
     const open = !terminal.some((state) => sameName(state, work.state))
     const here = sameName(work.project, call.connection.project)
@@ -254,7 +261,7 @@ function azureSource(
   return {
     target: trackerTarget("azure", connection.apiUrl, connection.project),
     name: AZURE_SERVICE,
-    items: (signal) => selectedItems(reach(signal), settings, query),
+    items: (signal, options) => selectedItems(reach(signal), settings, query, options?.only),
     comment: async (item: WorkItem, text: string, signal?: AbortSignal) => {
       const id = workItemId(item.key)
       const operation = {

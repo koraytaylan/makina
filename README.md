@@ -2945,7 +2945,10 @@ watch and let active runs finish before reconciling those files.
    once all old records for that service have been reconciled.
 
 `/makina-implement <item>` reads only the named item's intake record and
-refuses to proceed if that record is damaged. `/makina-watch` reads the
+refuses to proceed if that record is damaged. It asks the tracker for that
+key so an eligible item can be taken even beyond the queue's page limit.
+The source filters still apply. For a GitHub sub-issue, makina also checks
+whether its parent in this repository is selected. `/makina-watch` reads the
 whole tracker queue and reports a damaged record anywhere in that queue.
 
 ### How a tracker item is read

@@ -200,3 +200,18 @@ test("a work item deleted since the query ran is left out", async () => {
     expect(await titles(azure, MAKINA)).toEqual(["Stays", "Also stays"])
   })
 })
+
+test("a named work item reads a single id and still checks tags and state", () =>
+  withAzure(async (azure) => {
+    const source = sourceOf(azure)
+    const ignored = azure.addWorkItem({ title: "Other", tags: ["makina-other"] })
+    const done = azure.addWorkItem({ title: "Done", tags: ["makina"], state: "Closed" })
+    const id = azure.addWorkItem({ title: "Selected", tags: ["makina"] })
+    const named = (key: number) => source.items(undefined, { only: String(key) })
+    expect((await named(id)).map((item) => item.title)).toEqual(["Selected"])
+    expect(azure.requests.map((request) => request.body)).toEqual([
+      expect.objectContaining({ ids: [id] }),
+    ])
+    expect(await named(ignored)).toEqual([])
+    expect(await named(done)).toEqual([])
+  }))

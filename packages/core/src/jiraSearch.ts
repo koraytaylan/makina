@@ -17,6 +17,7 @@ import {
 import {
   apiUrl,
   isIssueKey,
+  issueKey,
   type JiraContext,
   jiraRequest,
   listOf,
@@ -50,17 +51,27 @@ const ORDER_BY_CLAUSE = /\border\s+by\b/iu
 /** A JQL string in double or single quotes, a backslash escaping the next character. */
 const QUOTED_STRING = /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?/gsu
 
-/** Whether `jql` has an `ORDER BY` clause of its own: the words outside every quoted string. */
-function hasOwnOrdering(jql: string): boolean {
-  return ORDER_BY_CLAUSE.test(jql.replace(QUOTED_STRING, () => " "))
-}
-
-/** `jql` as sent: as written when it orders its issues, else with OLDEST_FIRST appended. */
-function orderedQuery(jql: string): string {
-  if (hasOwnOrdering(jql)) {
-    return jql
+/** Restrict the whole predicate, including every OR branch, before any ordering outside quotes. */
+function orderedQuery(jql: string, only: string | undefined): string {
+  const masked = jql.replace(QUOTED_STRING, (quoted) => " ".repeat(quoted.length))
+  const order = masked.search(ORDER_BY_CLAUSE)
+  let predicate = jql.trim()
+  let ordering = OLDEST_FIRST
+  if (order >= 0) {
+    if (only === undefined) {
+      return jql
+    }
+    predicate = jql.slice(0, order).trim()
+    ordering = jql.slice(order)
   }
-  return `${jql.trim()} ${OLDEST_FIRST}`
+  if (only !== undefined) {
+    const restriction = `key = "${issueKey(only)}"`
+    if (predicate === "") {
+      return `${restriction} ${ordering}`
+    }
+    predicate = `(${predicate}) AND ${restriction}`
+  }
+  return `${predicate} ${ordering}`
 }
 
 /** The page after `reply` on Cloud: its `nextPageToken`, absent on the last page. */
@@ -230,8 +241,9 @@ async function searchIssues(
   context: JiraContext,
   jql: string,
   signal: AbortSignal | undefined,
+  only?: string,
 ): Promise<readonly WorkItem[]> {
-  const ordered = orderedQuery(jql)
+  const ordered = orderedQuery(jql, only)
   let next = datacenterNextPage
   if (context.deployment === "cloud") {
     await requireAcceptedQuery(context, ordered, signal)
@@ -251,7 +263,11 @@ async function searchIssues(
     const body = recordOf(page.body, SEARCH_OPERATION, "a page")
     return listOf(body.issues, SEARCH_OPERATION, "issues")
   })
-  return issues.map((issue, index) => issueItem(context.site, issue, index))
+  const items = issues.map((issue, index) => issueItem(context.site, issue, index))
+  if (only === undefined) {
+    return items
+  }
+  return items.filter((item) => item.key === only)
 }
 
 export {

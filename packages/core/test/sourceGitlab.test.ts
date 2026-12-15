@@ -238,3 +238,12 @@ test("a filter that cannot be asked for is refused before any request", () => {
     "refused: a GitLab source needs a label, an assignee or a milestone to select issues by, since anyone who may open an issue chooses its title",
   )
 })
+
+test("a named issue narrows the open project listing to one iid", () =>
+  withGitlab(async (gitlab) => {
+    gitlab.addIssue({ title: "Other", ...MAKINA })
+    const only = String(gitlab.addIssue({ title: "Selected", ...MAKINA }))
+    const items = await sourceOf(gitlab).items(undefined, { only })
+    expect(items.map((item) => item.key)).toEqual([only])
+    expect(firstQuery(gitlab)).toMatchObject({ "iids[]": only, state: "opened", labels: "makina" })
+  }))

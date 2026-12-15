@@ -19,7 +19,7 @@ async function findItemForRetake(
   context: IntakeContext,
   key: string,
 ): Promise<WorkItem | undefined> {
-  const items = await context.source.items(context.signal, { includeParts: false })
+  const items = await context.source.items(context.signal, { includeParts: false, only: key })
   const match = items.find((candidate) => candidate.key === key)
   if (match === undefined) {
     return undefined

@@ -16,7 +16,7 @@ import { chosenAuthor } from "./githubAuthor.ts"
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { mapBounded } from "./sequential.ts"
-import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
+import { issueReply, type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import { inRepositoryOf } from "./sourceGithubParts.ts"
 import type { WorkItem, WorkItemPart } from "./workSource.ts"
 
@@ -225,9 +225,8 @@ async function itemIssue(
   item: WorkItem,
   signal: AbortSignal | undefined,
 ): Promise<RepliedIssue> {
-  const number = githubKeyNumber(item.key, ISSUE_NOUN)
-  const subject = `issue ${number}`
-  const reply = await api.send("GET", `/issues/${number}`, undefined, signal)
+  const reply = await issueReply(api, item.key, signal)
+  const subject = `issue ${item.key}`
   const issue = repliedIssue(reply, subject)
   if (issue === undefined) {
     throw new HttpRequestError(

@@ -157,3 +157,25 @@ test.each(
     expect(jira.issue("ABC-1").status).toBe("To Do")
   })
 })
+
+test.each(DEPLOYMENTS)(
+  "%s: a named ticket retains every JQL condition and its ordering",
+  async (deployment) => {
+    await withFakeJira(jiraOptions(deployment), async (jira) => {
+      jira.addIssue({ key: ISSUE.key, summary: ISSUE.fields.summary })
+      const condition = 'project = ABC OR summary ~ "order by"'
+      const source = jiraSource(
+        jira.connection,
+        { jql: `${condition} ORDER BY updated DESC` },
+        JIRA_LIMITS,
+      )
+      expect((await source.items(undefined, { only: "ABC-1" })).map((item) => item.key)).toEqual([
+        "ABC-1",
+      ])
+      expect(jira.calls()[0]?.query.get("jql")).toBe(
+        `(${condition}) AND key = "ABC-1" ORDER BY updated DESC`,
+      )
+      expect(await source.items(undefined, { only: "ABC-2" })).toEqual([])
+    })
+  },
+)

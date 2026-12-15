@@ -166,3 +166,36 @@ test("an issue a server returns against the filter is still left out", async () 
   )
   expect(items.map((item) => item.key)).toEqual([String(KEPT)])
 })
+
+test("an eligible issue past the listing cap needs just its own request", () =>
+  withIssuesPastTheCap(async (github) => {
+    const only = String(MAX_SERVICE_PAGES + 1)
+    const source = githubSource(
+      github.connection,
+      { labels: ["makina"], milestone: "v2", title: "billing" },
+      LIMITS,
+    )
+    expect(
+      (await source.items(undefined, { only, includeParts: false })).map((item) => item.key),
+    ).toEqual([only])
+    expect(github.requests.map((request) => request.path)).toEqual([
+      `/repos/${REPOSITORY}/issues/${only}`,
+    ])
+  }))
+
+test("a named issue must be open and eligible and its parent must not be selected", () =>
+  withGithub(async (github) => {
+    const filter = { labels: ["makina"] }
+    const source = githubSource(github.connection, filter, LIMITS)
+    const parent = github.addIssue({ title: "Parent", ...filter })
+    const child = github.addIssue({ title: "Child", parent, ...filter })
+    const named = (key: number) => source.items(undefined, { only: String(key) })
+    expect(await named(child)).toEqual([])
+    expect(github.requests.map((request) => request.path)).toEqual(
+      [child, parent].map((key) => `/repos/${REPOSITORY}/issues/${key}`),
+    )
+    github.closeIssue(parent)
+    expect((await named(child)).map((item) => item.title)).toEqual(["Child"])
+    expect(await named(parent)).toEqual([])
+    expect(await named(child + 1)).toEqual([])
+  }))

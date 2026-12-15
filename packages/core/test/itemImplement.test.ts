@@ -99,6 +99,9 @@ test("an item the settings do not select is refused with the selection in force 
     expect(result).toMatchObject({ failed: true })
     expect(result?.content).toContain(`${unlabelled} is not an open item of GitHub`)
     expect(result?.content).toContain(LABEL)
+    expect(github.requests.map((request) => request.path)).toEqual([
+      `/repos/${GITHUB.repository}/issues/${unlabelled}`,
+    ])
   }))
 
 test("an item that an earlier run closed is refused as complete even if an unrelated record is damaged", () =>

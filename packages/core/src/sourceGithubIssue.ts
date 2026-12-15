@@ -8,6 +8,8 @@ import {
   SUB_ISSUES_SUMMARY_KEY,
 } from "./externalKeys.ts"
 import {
+  type GithubApi,
+  githubKeyNumber,
   malformedReply,
   optionalReplyString,
   replyInteger,
@@ -127,5 +129,23 @@ function repliedOpen(value: unknown, subject: string): boolean {
   return state === "open"
 }
 
+/** Read only from the configured repository, never by following a URL supplied in a reply. */
+async function issueReply(
+  api: GithubApi,
+  key: string,
+  signal: AbortSignal | undefined,
+): Promise<unknown> {
+  const number = githubKeyNumber(key, "issue")
+  const reply = await api.send("GET", `/issues/${number}`, undefined, signal)
+  const subject = `issue ${number}`
+  if (
+    replyInteger(replyRecord(reply, subject, "an issue"), "number", subject, "an issue number") !==
+    number
+  ) {
+    throw malformedReply(subject, "the requested issue number")
+  }
+  return reply
+}
+
 export type { RepliedIssue }
-export { MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen }
+export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen }

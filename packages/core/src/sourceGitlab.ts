@@ -123,14 +123,22 @@ function issueQuery(filter: IssueFilter): Record<string, string> {
  * The open issues `filter` selects, oldest first. Every condition is checked again on each issue
  * GitLab returns, the title among them, by the rule the GitHub source keeps too.
  */
-async function selectedIssues(call: GitlabCall, filter: IssueFilter): Promise<readonly WorkItem[]> {
-  const entries = await gitlabList(call, "/issues", issueQuery(filter), {
+async function selectedIssues(
+  call: GitlabCall,
+  filter: IssueFilter,
+  only: string | undefined,
+): Promise<readonly WorkItem[]> {
+  const query = issueQuery(filter)
+  if (only !== undefined) {
+    query["iids[]"] = String(issueKeyIid(only))
+  }
+  const entries = await gitlabList(call, "/issues", query, {
     subject: LISTING,
-    allowTruncated: filter.title === undefined,
+    allowTruncated: only === undefined && filter.title === undefined,
   })
   return entries.flatMap((entry) => {
     const issue = listedIssue(entry)
-    if (!issueSelected(filter, issue.facts)) {
+    if ((only !== undefined && issue.item.key !== only) || !issueSelected(filter, issue.facts)) {
       return []
     }
     return [issue.item]
@@ -152,7 +160,7 @@ function gitlabSource(
   return {
     target: trackerTarget("gitlab", connection.apiUrl, connection.project),
     name: "GitLab",
-    items: (signal) => selectedIssues(reach(signal), filter),
+    items: (signal, options) => selectedIssues(reach(signal), filter, options?.only),
     comment: async (item, text, signal) => {
       const iid = issueKeyIid(item.key)
       const body = withoutQuickActions(text)

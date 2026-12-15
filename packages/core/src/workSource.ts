@@ -109,6 +109,8 @@ type ItemMark = "started" | "done"
 
 /** Options controlling how much detail {@link WorkSource.items} fetches for each item. */
 interface WorkItemsOptions {
+  /** Restrict selection to this key at the tracker, even beyond the queue's page cap. */
+  readonly only?: string | undefined
   /** Whether to fetch sub-issues (`parts`) for each selected item; defaults to `true`. */
   readonly includeParts?: boolean
 }

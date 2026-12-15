@@ -94,7 +94,7 @@ async function admitItem(
     return tracker
   }
   const adapter = await tracker.connect()
-  const items = await adapter.items(workflows.lifetime.signal, { includeParts: false })
+  const items = await adapter.items(workflows.lifetime.signal, { includeParts: false, only: item })
   if (items.some((candidate) => candidate.key === item)) {
     return tracker
   }

@@ -8,17 +8,20 @@ import {
   type GithubConnection,
   githubApi,
   githubKeyNumber,
+  malformedReply,
   replyInteger,
   replyRecord,
   replyString,
   truncatedListing,
 } from "./githubApi.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import type { HttpLimits } from "./httpClient.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { mapBounded } from "./sequential.ts"
 import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
-import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
+import { issueReply, type RepliedIssue, repliedIssue, repliedOpen } from "./sourceGithubIssue.ts"
 import { itemWithParts, withoutSelectedSubIssues } from "./sourceGithubParts.ts"
 import {
   type DependenciesState,
@@ -103,22 +106,16 @@ async function resolveMilestone(
 /**
  * The open issues `filter` selects, oldest first, within the client's page cap. GitHub is asked for
  * the labels, the assignee and the resolved milestone number; every condition is checked again on
- * each issue it returns. An issue with sub-issues is read with them, one listing after another, and
- * a selected issue that is a sub-issue of another selected one is that one's part, not an item.
+ * each issue it returns. A selected issue that is a sub-issue of another selected one is that one's part, not an item.
  * @throws {HttpRequestError} When the listing stops at the page cap and the filter holds a title, or
  * a milestone could not be resolved because the milestones listing hit the page cap.
  */
-async function selectedIssues(
+async function listedSelection(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  options?: WorkItemsOptions & {
-    readonly listedIssues?: WeakMap<WorkItem, RepliedIssue>
-    readonly milestones?: Map<string, MilestoneCacheEntry>
-  },
-): Promise<readonly WorkItem[]> {
-  const listedIssues = options?.listedIssues
-  const milestones = options?.milestones ?? new Map<string, MilestoneCacheEntry>()
+  milestones: Map<string, MilestoneCacheEntry>,
+): Promise<readonly RepliedIssue[]> {
   const query: Record<string, string> = {
     state: "open",
     ...labelQuery(filter),
@@ -149,7 +146,68 @@ async function selectedIssues(
     }
     return [issue]
   })
-  const topLevel = withoutSelectedSubIssues(selected)
+  return withoutSelectedSubIssues(selected)
+}
+
+/** A single issue must pass the same gate as a listed issue. A missing parent cannot establish eligibility. */
+async function namedSelection(
+  api: GithubApi,
+  filter: IssueFilter,
+  signal: AbortSignal | undefined,
+  only: string,
+): Promise<readonly RepliedIssue[]> {
+  let reply: unknown
+  try {
+    reply = await issueReply(api, only, signal)
+  } catch (error) {
+    if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
+      return []
+    }
+    throw error
+  }
+  const issue = repliedIssue(reply, LISTING)
+  if (issue === undefined || !repliedOpen(reply, LISTING) || !issueSelected(filter, issue.facts)) {
+    return []
+  }
+  if (issue.parent === undefined) {
+    return [issue]
+  }
+  if (issue.repository === undefined) {
+    throw malformedReply(LISTING, "the sub-issue's repository")
+  }
+  const prefix = `${issue.repository}/issues/`
+  if (!issue.parent.startsWith(prefix)) {
+    return [issue]
+  }
+  const parentReply = await issueReply(api, issue.parent.slice(prefix.length), signal)
+  const parent = repliedIssue(parentReply, LISTING)
+  if (parent === undefined || parent.address !== issue.parent) {
+    throw malformedReply(LISTING, "the sub-issue's parent")
+  }
+  if (repliedOpen(parentReply, LISTING) && issueSelected(filter, parent.facts)) {
+    return []
+  }
+  return [issue]
+}
+
+/** Both selection paths retain issue metadata so only a taken item needs hydration. */
+async function selectedIssues(
+  api: GithubApi,
+  filter: IssueFilter,
+  signal: AbortSignal | undefined,
+  options?: WorkItemsOptions & {
+    readonly listedIssues?: WeakMap<WorkItem, RepliedIssue>
+    readonly milestones?: Map<string, MilestoneCacheEntry>
+  },
+): Promise<readonly WorkItem[]> {
+  const listedIssues = options?.listedIssues
+  const milestones = options?.milestones ?? new Map<string, MilestoneCacheEntry>()
+  let topLevel: readonly RepliedIssue[]
+  if (options?.only === undefined) {
+    topLevel = await listedSelection(api, filter, signal, milestones)
+  } else {
+    topLevel = await namedSelection(api, filter, signal, options.only)
+  }
   if (options?.includeParts === false) {
     return topLevel.map((issue) => {
       const item: WorkItem = {

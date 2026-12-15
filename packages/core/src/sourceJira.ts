@@ -137,7 +137,7 @@ function jiraSource(
   return {
     target: trackerTarget("jira", connection.site, connection.deployment),
     name: JIRA_SERVICE,
-    items: (signal) => searchIssues(context, settings.jql, signal),
+    items: (signal, options) => searchIssues(context, settings.jql, signal, options?.only),
     comment: async (item: WorkItem, text: string, signal?: AbortSignal) => {
       const path = `/issue/${issueKey(item.key)}/comment`
       await jiraCall(context, "POST", path, { body: { body: text }, signal })
