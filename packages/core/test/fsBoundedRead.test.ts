@@ -5,6 +5,7 @@ import {
   DIRECTORY_CODE,
   NOT_REGULAR_FILE_CODE,
   OVER_BOUND_CODE,
+  readBoundedStateBytes,
   readBoundedStateFile,
   readStateFileTail,
 } from "../src/fsBoundedRead.ts"
@@ -64,4 +65,11 @@ test("a whole read refuses a file over its bound by code", async () => {
     code: OVER_BOUND_CODE,
     message: `refused: ${path} exceeds ${SHORT_TAIL_BYTES} bytes`,
   })
+})
+
+test("a small record retains only its size and the extra byte used to detect growth", async () => {
+  const path = join(await scratch(), "tiny")
+  await writeFile(path, "abc")
+  const bytes = await readBoundedStateBytes(path, LONG_TAIL_BYTES)
+  expect(bytes?.buffer.byteLength).toBe("abc".length + 1)
 })

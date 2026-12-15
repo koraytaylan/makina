@@ -37,8 +37,8 @@ function notRegularFile(path: string, stat: Stats): Error {
  * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
  * fewer bytes than asked for without being the end, so one short read never truncates the file.
  */
-function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<number> {
-  let filled = 0
+function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer, start = 0): Promise<number> {
+  let filled = start
   return repeatSequentially(async () => {
     if (filled >= buffer.length) {
       return filled
@@ -50,6 +50,24 @@ function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<
     filled += bytesRead
     return REPEAT
   })
+}
+
+/** Read at most one byte past the bound, even when the reported size is stale. */
+async function readSizedBytes(
+  handle: Pick<FileHandle, "read">,
+  size: number,
+  maxBytes: number,
+): Promise<Buffer> {
+  let buffer = Buffer.alloc(Math.min(size, maxBytes) + 1)
+  let bytesRead = await readToLimit(handle, buffer)
+  // A file can grow after stat, and virtual files can report a size of zero.
+  if (bytesRead === buffer.length && bytesRead <= maxBytes) {
+    const grown = Buffer.alloc(maxBytes + 1)
+    buffer.copy(grown)
+    buffer = grown
+    bytesRead = await readToLimit(handle, buffer, bytesRead)
+  }
+  return buffer.subarray(0, bytesRead)
 }
 
 /**
@@ -69,12 +87,10 @@ async function readBoundedStateBytes(path: string, maxBytes: number): Promise<Bu
     if (!stat.isFile()) {
       throw notRegularFile(path, stat)
     }
-    const buffer = Buffer.alloc(maxBytes + 1)
-    const bytesRead = await readToLimit(handle, buffer)
-    if (bytesRead > maxBytes) {
+    bytes = await readSizedBytes(handle, stat.size, maxBytes)
+    if (bytes.length > maxBytes) {
       throw codedRefusal(`${path} exceeds ${maxBytes} bytes`, OVER_BOUND_CODE)
     }
-    bytes = buffer.subarray(0, bytesRead)
   } catch (error) {
     return failAfterCleanup(error, [() => handle.close()], `reading ${path}`)
   }
@@ -124,6 +140,7 @@ export {
   OVER_BOUND_CODE,
   readBoundedStateBytes,
   readBoundedStateFile,
+  readSizedBytes,
   readStateFileTail,
   readToLimit,
 }

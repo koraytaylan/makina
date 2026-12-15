@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { FileHandle } from "node:fs/promises"
-import { readToLimit } from "../src/fsBoundedRead.ts"
+import { readSizedBytes, readToLimit } from "../src/fsBoundedRead.ts"
 
 /** Bytes a short-read handle returns per read in these tests. */
 const SHORT_CHUNK_BYTES = 3
@@ -39,5 +39,14 @@ test("a rules read stops at the buffer's bound and at the end of the file", asyn
   )
   expect(await readToLimit(shortReads(content, 2), Buffer.alloc(LARGE_BOUND_BYTES))).toBe(
     content.length,
+  )
+})
+
+test("a file growing after stat keeps its prefix and the byte proving overflow", async () => {
+  const content = Buffer.from("abcdefgh")
+  const handle = shortReads(content, SHORT_CHUNK_BYTES)
+  expect(await readSizedBytes(handle, 0, LARGE_BOUND_BYTES)).toEqual(content)
+  expect(await readSizedBytes(handle, 2, SMALL_BOUND_BYTES)).toEqual(
+    content.subarray(0, SMALL_BOUND_BYTES + 1),
   )
 })
