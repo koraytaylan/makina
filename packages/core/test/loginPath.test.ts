@@ -5,6 +5,7 @@ import { shellQuote } from "../src/execution.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { withJournal } from "../src/journal.ts"
 import { LOGIN_PATH_REGISTRY_KEY, loginShellPath, mergedSearchPath } from "../src/loginPath.ts"
+import { proofDigest } from "../src/proofDigest.ts"
 import { runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories, sh } from "./execution.ts"
@@ -120,4 +121,22 @@ test("runShell keeps test-isolation refusal stubs ahead of login-shell PATH entr
   const result = await runShell(directory, "gh --version")
   expect(result.code).toBe(REFUSED_EXIT_CODE)
   expect(result.output).toContain("makina tests refuse to run the real gh")
+})
+
+test("a declared-input proof includes the login shell search path", async () => {
+  const directory = await loginFixture()
+  const gate = { name: "login", command: "true", inputs: ["input"] }
+  const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
+    LOGIN_PATH_REGISTRY_KEY,
+    () => ({}),
+  )
+  const resolved = login.path
+  try {
+    login.path = Promise.resolve(STUB_LOGIN_PATH)
+    const first = await proofDigest(gate, directory)
+    login.path = Promise.resolve(HOST_ONLY_ENTRY)
+    expect(await proofDigest(gate, directory)).not.toEqual(first)
+  } finally {
+    login.path = resolved
+  }
 })

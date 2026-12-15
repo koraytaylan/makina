@@ -2155,6 +2155,9 @@ checkout itself is never reused.
 Matching includes hidden and ignored files; additions, deletions, contents,
 permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
 inputs are refused because their targets may escape the declared closure.
+The environment key includes host session variables visible to the command and
+the merged login-shell `PATH`. Makina's fresh scratch directory does not prevent
+reuse.
 Successful results are cached in a bounded in-memory cache and persisted in a
 bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`

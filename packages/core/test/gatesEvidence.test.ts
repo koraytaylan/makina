@@ -7,8 +7,9 @@ import { gateBlocker } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
 import { sortedProcessEnvironment } from "../src/proofDigest.ts"
-import { withoutServiceSecrets } from "../src/serviceSecrets.ts"
+import { registerServiceSecrets } from "../src/serviceSecrets.ts"
 import type { Gate } from "../src/types.ts"
+import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   checkout,
@@ -242,7 +243,7 @@ test("a passing filtered suite keeps the named tests its runner printed first", 
   expect(result?.output.split("\n").at(-1)).toBe("running 0 tests")
 })
 
-test("sortedProcessEnvironment strips volatile session variables, git overrides, and service secrets", () => {
+test("sortedProcessEnvironment keeps host variables but strips Git overrides and registered service secrets", () => {
   const secretKey = "MAKINA_PROOF_TEST_TOKEN"
   const env = Object.fromEntries([
     ["Z_KEEP", "1"],
@@ -255,7 +256,28 @@ test("sortedProcessEnvironment strips volatile session variables, git overrides,
     ["GIT_DIR", "/tmp/git"],
     [secretKey, "super-secret"],
   ])
-  withoutServiceSecrets(env)
+  registerServiceSecrets({ github: { tokenEnv: secretKey, apiUrl: "https://example.invalid" } })
   const keys = sortedProcessEnvironment(env).map(([name]) => name)
-  expect(keys).toEqual(["A_KEEP", secretKey, "Z_KEEP"])
+  expect(keys).toEqual([
+    "A_KEEP",
+    "CLAUDE_CODE_SSE_PORT",
+    "OPENCODE_SERVER_PASSWORD",
+    "SHLVL",
+    "TMPDIR",
+    "VSCODE_PID",
+    "Z_KEEP",
+  ])
+})
+
+test("a checked proof reruns when a host variable read by the gate changes", async () => {
+  const root = await checkout()
+  const gate = { name: "host", command: 'test "$OPENCODE_CONFIG" = first' }
+  const variable = "OPENCODE_CONFIG"
+  const run = (value: string, bypassCache = false) =>
+    withEnv({ [variable]: value }, () =>
+      runGates([gate], root, noop, { rejectCheckoutChanges: true, bypassCache }),
+    )
+  expect((await run("first"))[0]?.passed).toBe(true)
+  expect((await run("second"))[0]?.passed).toBe(false)
+  expect((await run("second", true))[0]?.passed).toBe(false)
 })

@@ -96,13 +96,21 @@ export async function executionEnvironment(worktree: string): Promise<{
   await mkdir(directory, { recursive: true })
   const scratch = await mkdtemp(join(directory, SCRATCH_PREFIX))
   return {
-    variables: {
-      [CARGO_TARGET_DIR_KEY]: join(directory, "target"),
-      [CARGO_BUILD_TARGET_DIR_KEY]: join(directory, "target"),
-      [TMPDIR_KEY]: scratch,
-      [GIT_OPTIONAL_LOCKS_KEY]: "0",
-    },
+    variables: executionVariables(directory, scratch),
     scratch,
     dispose: () => rm(scratch, { recursive: true, force: true }),
+  }
+}
+
+/** Use the stable scratch prefix for a proof and the freshly allocated directory for execution. */
+export function executionVariables(
+  directory: string,
+  scratch = join(directory, SCRATCH_PREFIX),
+): Record<string, string> {
+  return {
+    [CARGO_TARGET_DIR_KEY]: join(directory, "target"),
+    [CARGO_BUILD_TARGET_DIR_KEY]: join(directory, "target"),
+    [TMPDIR_KEY]: scratch,
+    [GIT_OPTIONAL_LOCKS_KEY]: "0",
   }
 }

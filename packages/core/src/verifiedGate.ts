@@ -91,7 +91,7 @@ async function reusableProof(
   try {
     if (!gate.inputs && precomputedSnapshot !== undefined) {
       read = {
-        digest: checkoutDigestForSnapshot(gate, directory, precomputedSnapshot),
+        digest: await checkoutDigestForSnapshot(gate, directory, precomputedSnapshot),
         snapshot: precomputedSnapshot,
       }
     } else {

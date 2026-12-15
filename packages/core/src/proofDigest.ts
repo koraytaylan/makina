@@ -5,8 +5,10 @@ import { lstat, readdir, realpath } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { buildDirectory, executionVariables } from "./execution.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
+import { executionPathVariables } from "./runShell.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import { withoutServiceSecrets } from "./serviceSecrets.ts"
 import { hashRegularFile, RegularFileMismatchError } from "./snapshotEntries.ts"
@@ -14,30 +16,6 @@ import type { Gate } from "./types.ts"
 
 /** Concurrent regular-file hashes while digesting declared gate inputs. */
 const INPUT_HASH_CONCURRENCY = 16
-
-/**
- * Volatile session, shell and terminal variables that vary across host invocations without
- * changing what a gate or readiness proof runs.
- */
-const VOLATILE_ENV_NAMES: ReadonlySet<string> = new Set([
-  "SHLVL",
-  "PWD",
-  "OLDPWD",
-  "TMPDIR",
-  "TERM_SESSION_ID",
-  "ITERM_SESSION_ID",
-  "WINDOWID",
-])
-
-/** Variable prefixes set by interactive hosts, editors and telemetry that do not affect proof outcomes. */
-const VOLATILE_ENV_PREFIXES = ["CLAUDE_CODE_", "OPENCODE_", "VSCODE_", "OTEL_"] as const
-
-function isVolatileProofVariable(name: string): boolean {
-  if (VOLATILE_ENV_NAMES.has(name)) {
-    return true
-  }
-  return VOLATILE_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))
-}
 
 /**
  * The proof key's input digest: the declared input closure when the gate names
@@ -71,9 +49,15 @@ async function proofRead(gate: Gate, directory: string, signal?: AbortSignal): P
 }
 
 /** Derive a gate proof digest from an already computed checkout {@link checkoutSnapshot}. */
-function checkoutDigestForSnapshot(gate: Gate, directory: string, snapshot: string): string {
+async function checkoutDigestForSnapshot(
+  gate: Gate,
+  directory: string,
+  snapshot: string,
+): Promise<string> {
   return createHash("sha256")
-    .update(JSON.stringify({ directory, gate, environment: sortedProcessEnvironment(), snapshot }))
+    .update(
+      JSON.stringify({ directory, gate, environment: await gateEnvironment(directory), snapshot }),
+    )
     .digest("hex")
 }
 
@@ -84,21 +68,25 @@ function checkoutDigestForSnapshot(gate: Gate, directory: string, snapshot: stri
  */
 async function checkoutProofRead(gate: Gate, directory: string): Promise<CheckoutProofRead> {
   const snapshot = await checkoutSnapshot(directory)
-  return { digest: checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
+  return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 
-/**
- * The host environment that affects a proof, in code-unit order independent of host locale:
- * Git overrides, registered service secrets, and volatile session/terminal variables are excluded
- * so identical proofs reuse across sessions and restarts.
- */
+/** Include all variables visible to a gate, with the same overrides as its shell. */
+async function gateEnvironment(directory: string): Promise<[string, string | undefined][]> {
+  const path = await executionPathVariables()
+  return sortedProcessEnvironment({
+    ...hostEnvironment(),
+    ...executionVariables(buildDirectory(directory)),
+    ...path,
+  })
+}
+
+/** Order inherited variables independently of host locale after removing Git overrides and service secrets. */
 function sortedProcessEnvironment(
   environment: HostEnvironment = hostEnvironment(),
 ): [string, string | undefined][] {
   const sanitized = withoutGitOverrides(withoutServiceSecrets(environment))
-  return Object.entries(sanitized)
-    .filter(([name]) => !isVolatileProofVariable(name))
-    .sort(([left], [right]) => compareCodeUnits(left, right))
+  return Object.entries(sanitized).sort(([left], [right]) => compareCodeUnits(left, right))
 }
 
 /**
@@ -109,7 +97,7 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   const matches = await inputPaths(gate.inputs ?? [], directory, signal)
   const closure = await inputClosure([...matches], directory, signal)
   const hash = createHash("sha256").update(
-    JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
+    JSON.stringify({ directory, gate, environment: await gateEnvironment(directory) }),
   )
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
   const hashed = await mapBounded(ordered, INPUT_HASH_CONCURRENCY, async ([path, info]) => {
