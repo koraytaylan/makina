@@ -100,6 +100,13 @@ async function beginWatch(
   }
   watchActivities().set(start.root, activity)
   noteActivity({ root: start.root, activity, log })
+  const history = Object.entries(start.history ?? {})
+  const rounds = new Map<string, string>()
+  for (const [slug, state] of history) {
+    if (state !== null) {
+      rounds.set(slug, state)
+    }
+  }
   const watch: WatchSession = {
     ...host,
     ...start,
@@ -114,13 +121,14 @@ async function beginWatch(
       stop: personStop(control.signal, lifetime.signal),
       runStopSource: "watch",
     },
-    attempted: new Set<string>(),
-    rounds: new Map<string, string>(),
+    attempted: new Set(history.map(([slug]) => slug)),
+    awaited: new Set<string>(),
+    rounds,
     said: new Map<string, string>(),
     activity,
     config,
   }
-  ignoreRejection(lifetime.hold(runWatch(watch)))
+  ignoreRejection(lifetime.hold(runWatch(watch, start)))
 }
 
 /** How the watch ends now, or undefined while it goes on: a person's stop wins over an unload. */
@@ -173,10 +181,17 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
  * out. A failure outside a step ends the watch as failed, never as an unload, so the record of a
  * watch that cannot run is not kept for the next load.
  */
-async function runWatch(watch: WatchSession): Promise<void> {
+async function runWatch(watch: WatchSession, start: WatchStart): Promise<void> {
   let end: WatchEnd
   try {
     end = await repeatSequentially(() => watchPass(watch))
+    // Save once, while the watch still owns its lock. A failed save turns the watch off.
+    if (end.kind === "unloaded" && watch.attempted.size > 0) {
+      const history = Object.fromEntries(
+        [...watch.attempted].map((slug) => [slug, watch.rounds.get(slug) ?? null]),
+      )
+      await writeWatchRecord(start.root, { ...start, history })
+    }
   } catch (error) {
     journalFailure("watch", error)
     end = { kind: "failed", cause: errorMessage(error) }

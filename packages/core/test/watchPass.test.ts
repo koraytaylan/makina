@@ -47,6 +47,7 @@ function watchSessionFixture(root: string): WatchSession {
     control: { signal: controller.signal } as WatchSession["control"],
     mode: {} as WatchSession["mode"],
     attempted: new Set(),
+    awaited: new Set(),
     rounds: new Map(),
     said: new Map(),
     activity: { sessionId: "watch-session", startedAt: 1, now: "" },

@@ -30,6 +30,7 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
+import { planDirectoryPattern } from "./patterns.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
@@ -57,8 +58,8 @@ const WATCH_TOKEN = "watch"
 const AUTO_MODE_TOKEN = "auto"
 /** The file beside the watch's lock that says the watch is on, kept across a plugin reload. */
 const WATCH_RECORD_NAME = "on.json"
-/** Cap on the watch record's size; a larger file is not one makina wrote. */
-const MAX_WATCH_RECORD_BYTES = 16_384
+/** Room for a feedback digest and a full directory name for every four-digit plan number. */
+const MAX_WATCH_RECORD_BYTES = 4_194_304
 /** The error code of an exclusive write that found its file. */
 const FILE_EXISTS_CODE = "EEXIST"
 
@@ -78,6 +79,8 @@ interface WatchRecordBase {
   sessionId: string
   /** When it was started, in milliseconds since the epoch. */
   startedAt: number
+  /** Each attempted plan, with the delivery digest of its last feedback attempt if any. */
+  history?: Readonly<Record<string, string | null>>
 }
 
 /** The key and tracker identity of a run scoped to one item, kept together across a reload. */
@@ -346,20 +349,34 @@ function watchRecordPath(repository: string): string {
   return join(controlDir(WATCH, repository), WATCH_RECORD_NAME)
 }
 
+function validWatchHistory(history: unknown): boolean {
+  return (
+    history === undefined ||
+    (isPlainRecord(history) &&
+      Object.entries(history).every(
+        ([slug, state]) =>
+          planDirectoryPattern.test(slug) &&
+          (state === null || (typeof state === "string" && DIGEST_PATTERN.test(state))),
+      ))
+  )
+}
+
 /** Why `value` is not a watch record, or undefined when it is one. */
 function watchRecordIssue(value: unknown): string | undefined {
   if (value === undefined) {
     return "it is not JSON"
   }
-  if (
-    !(
-      isPlainRecord(value) &&
-      (hasExactKeys(value, WATCH_RECORD_KEYS) ||
-        hasExactKeys(value, LEGACY_SCOPED_WATCH_RECORD_KEYS) ||
-        hasExactKeys(value, SCOPED_WATCH_RECORD_KEYS))
-    )
-  ) {
-    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}, and may also hold item and its tracker`
+  const keysIssue = `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}, and may also hold history, item and its tracker`
+  if (!isPlainRecord(value)) {
+    return keysIssue
+  }
+  const { history, ...fields } = value
+  const shapes = [WATCH_RECORD_KEYS, LEGACY_SCOPED_WATCH_RECORD_KEYS, SCOPED_WATCH_RECORD_KEYS]
+  if (!shapes.some((keys) => hasExactKeys(fields, keys))) {
+    return keysIssue
+  }
+  if (!validWatchHistory(history)) {
+    return "history must name attempted plans with a feedback digest or null"
   }
   if (Object.hasOwn(value, "item") && (typeof value.item !== "string" || value.item === "")) {
     return "item must be a non-empty string"
@@ -410,7 +427,11 @@ async function readWatchRecord(
 async function writeWatchRecord(checkout: string, record: WatchRecord): Promise<void> {
   const path = watchRecordPath(await repositoryIdentity(checkout))
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  await writeFileAtomic(path, `${JSON.stringify(record)}\n`, { mode: PRIVATE_FILE_MODE })
+  const text = `${JSON.stringify(record)}\n`
+  if (Buffer.byteLength(text) > MAX_WATCH_RECORD_BYTES) {
+    throw new Error("the watch record exceeds its size limit")
+  }
+  await writeFileAtomic(path, text, { mode: PRIVATE_FILE_MODE })
 }
 
 /** Record that the watch of `checkout`'s repository is off; a record already gone is no failure. */

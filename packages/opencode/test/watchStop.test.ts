@@ -117,11 +117,21 @@ test("an unload with a run on writes no marker and keeps the watch on for the ne
   expect(await unloadWatch(probe)).toBe(
     `Makina watch was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: running ${RESULT_SLUG}.`,
   )
-  expect(await watchRecord()).toEqual({
+  const saved = await watchRecord()
+  expect(saved).toEqual({
     root,
     sessionId: WATCH_SESSION,
     startedAt: expect.any(Number),
+    history: { [RESULT_SLUG]: null },
   })
+  const resumed = await startWatch({}, { history: saved?.history })
+  expect(await pollUntil(() => resumed.waits > 0, WATCH_POLLS)).toBe(true)
+  await stopWatch(resumed)
+  expect(resumed.starts).toEqual([])
+  const fresh = await startWatch()
+  expect(await pollUntil(() => fresh.starts.length > 0, WATCH_POLLS)).toBe(true)
+  await stopWatch(fresh)
+  expect(fresh.starts).toEqual([RESULT_SLUG])
 })
 
 test("a stop while an item is planned reaches intake at once and starts nothing after it", async () => {
@@ -268,10 +278,24 @@ test("a run for a request that ended without answering it is not started again, 
   })
   expect(await pollUntil(() => probe.starts.length >= REVIEW_PASSES, WATCH_POLLS)).toBe(true)
   expect(lookOnly.slice(0, REVIEW_PASSES)).toEqual([false, true, true])
+  await unloadWatch(probe)
+  const saved = await watchRecord()
+  const resumed = await startWatch(
+    {
+      pollMs: () => SHORT_POLL_MS,
+      start: (...given) => {
+        lookOnly.push(given[2])
+        return openRequest()
+      },
+    },
+    { history: saved?.history },
+  )
+  expect(await pollUntil(() => resumed.waits > 0, WATCH_POLLS)).toBe(true)
+  expect(lookOnly.at(-1)).toBe(true)
   // A person ran the round: the record changed, so requested changes start a run again.
   await deliveredRun("review", 1)
   expect(await pollUntil(() => lookOnly.lastIndexOf(false) > 0, WATCH_POLLS)).toBe(true)
-  await stopWatch(probe)
+  await stopWatch(resumed)
   const notice = `Makina watch: the run it started for the request of ${RESULT_SLUG} ended without answering it, so the watch starts no other for it and only follows the request; /makina-implement ${RESULT_SLUG} runs the feedback round.`
   expect(probe.notices.filter((text) => text === notice)).toHaveLength(1)
 })

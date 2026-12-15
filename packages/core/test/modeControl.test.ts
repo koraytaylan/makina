@@ -179,6 +179,15 @@ test("the watch record round-trips, is private, and its removal is idempotent", 
   await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
 })
 
+test("an oversized watch record cannot replace one the next load can read", async () => {
+  await writeWatchRecord(root, RECORD)
+  const tooLarge = 5_000_000
+  await expect(
+    writeWatchRecord(root, { ...RECORD, sessionId: "x".repeat(tooLarge) }),
+  ).rejects.toThrow("the watch record exceeds its size limit")
+  expect(await readWatchRecord(root)).toEqual(RECORD)
+})
+
 test("a damaged watch record is named, never read as a watch that is off", async () => {
   const path = watchRecordPath(root)
   await mkdir(dirname(path), { recursive: true })
@@ -194,6 +203,9 @@ test("a damaged watch record is named, never read as a watch that is off", async
       JSON.stringify({ ...RECORD, item: "7", tracker: "wrong" }),
       "tracker must be a sha256 digest in hex",
     ],
+    [JSON.stringify({ ...RECORD, history: [] }), "history must"],
+    [JSON.stringify({ ...RECORD, history: { invalid: null } }), "history must"],
+    [JSON.stringify({ ...RECORD, history: { "0001-plan": "bad" } }), "history must"],
     [JSON.stringify({ ...RECORD, root: "" }), "root must be a non-empty string"],
     [JSON.stringify({ ...RECORD, sessionId: 7 }), "sessionId must be a non-empty string"],
     [

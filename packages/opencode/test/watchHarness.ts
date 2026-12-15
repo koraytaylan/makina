@@ -11,7 +11,12 @@ import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import type { IntakeInputs, IntakeStep } from "@makina/core/intakeTypes.ts"
-import { readWatchRecord, requestWatchStop, type WatchScope } from "@makina/core/modeControl.ts"
+import {
+  readWatchRecord,
+  requestWatchStop,
+  type WatchScope,
+  type WatchStart,
+} from "@makina/core/modeControl.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import type { ImplementationStart } from "@makina/core/pluginImplementTool.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
@@ -120,7 +125,7 @@ const ITEM: WorkItem = {
 /** Start a watch of the fixture repository with recording ports, `ports` replacing any of them. */
 async function startWatch(
   ports: Partial<WatchPorts> = {},
-  scope: WatchScope = {},
+  scope: WatchScope & Pick<WatchStart, "history"> = {},
 ): Promise<WatchProbe> {
   const probe: WatchProbe = {
     lifetime: new PluginLifetime(),

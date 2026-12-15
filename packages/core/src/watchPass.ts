@@ -25,6 +25,7 @@ import {
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
+import { sha256Hex } from "./sha256.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
@@ -55,13 +56,15 @@ function leftSubject(slug: string): string {
 
 /** The state of a delivery record as a run that answers its request changes it. */
 function deliveryState(delivery: DeliveryRecord | undefined): string {
-  return JSON.stringify([
-    delivery?.destination,
-    delivery?.number,
-    delivery?.head,
-    delivery?.rounds,
-    delivery?.feedbackCursor,
-  ])
+  return sha256Hex(
+    JSON.stringify([
+      delivery?.destination,
+      delivery?.number,
+      delivery?.head,
+      delivery?.rounds,
+      delivery?.feedbackCursor,
+    ]),
+  )
 }
 
 /**
@@ -344,11 +347,12 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(
     root,
-    attempted,
+    watch.awaited,
     { name: watch.name, log, notify, signal: control.signal },
     read,
   )
   if (underway !== undefined) {
+    attempted.add(underway.slug)
     didSomething(watch, `waited for ${underway.slug} to settle`)
     return afterRun(underway.slug, underway.ending)
   }
