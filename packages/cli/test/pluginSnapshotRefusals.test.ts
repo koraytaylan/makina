@@ -13,7 +13,7 @@ import {
   scratchDirectories,
   UNDELETABLE_ENTRIES,
 } from "@makina/core/test/execution.ts"
-import { pointerPath } from "../src/pluginEntries.ts"
+import { ENTRY_MODULES, pointerPath } from "../src/pluginEntries.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot, pointEntriesLive } from "../src/snapshotInstall.ts"
 import {
@@ -203,9 +203,26 @@ describe.skipIf(RUNS_AS_ROOT)("host all rollback", () => {
   })
 })
 
-test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude settings change restores raw formatting", async () => {
+test("an unreadable OpenCode entry leaves no newly built snapshot or pointer", async () => {
+  const paths = await checkout(fixture)
+  await mkdir(join(paths.entryDir, ENTRY_MODULES[0]), { recursive: true })
+  await expect(installSnapshot(paths, { host: "opencode" })).rejects.toMatchObject({
+    code: "EISDIR",
+  })
+  expect(await deployLeftovers(paths)).toEqual([`entries/${ENTRY_MODULES[0]}`])
+})
+
+test("a Claude pointer failure restores raw settings without replacing unchanged OpenCode entries", async () => {
   const paths = await checkout(fixture)
   const first = await installSnapshot(paths, { host: "opencode" })
+  const identities = () =>
+    Promise.all(
+      ENTRY_MODULES.map(async (name) => {
+        const { ino, mtimeNs } = await stat(join(paths.entryDir, name), { bigint: true })
+        return { ino, mtimeNs }
+      }),
+    )
+  const before = await identities()
   const prevPointer = await readFile(pointerPath(paths), "utf8")
   const originalSettings = `{\n  "env": {\n    "KEEP_ME": "yes"\n  }\n}\n`
   await mkdir(join(paths.claudeSettings, ".."), { recursive: true })
@@ -217,6 +234,7 @@ test("a failure inside recordClaudeSnapshot after OpenCode entries and Claude se
   expect(await readFile(pointerPath(paths), "utf8")).toBe(prevPointer)
   expect(await readFile(paths.claudeSettings, "utf8")).toBe(originalSettings)
   expect(await pathPresent(first)).toBe(true)
+  expect(await identities()).toEqual(before)
 })
 
 test("pointEntriesLive restores OpenCode entries and pointer when Claude settings write fails", async () => {

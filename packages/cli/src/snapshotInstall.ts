@@ -19,6 +19,7 @@ import { mkdir, readFile, rename, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
+import { disposeInOrder, failAfterCleanup } from "@makina/core/dispose.ts"
 import { removeBuildDirectory } from "@makina/core/execution.ts"
 import {
   pathPresent,
@@ -26,7 +27,7 @@ import {
   writeFileAtomic,
   writeFileKeepingMode,
 } from "@makina/core/fsPath.ts"
-import { forEachSequentially } from "@makina/core/sequential.ts"
+
 import {
   GUARD_PLUGIN_FOLDER,
   readPluginDirs,
@@ -169,16 +170,17 @@ async function planClaudeSettings(
       try {
         await recordClaudeSnapshot(paths, pluginDir)
       } catch (error) {
-        if (changed) {
+        if (!changed) {
+          throw error
+        }
+        const restore = async () => {
           if (rawBefore === undefined) {
-            await rm(read.file, { force: true }).catch(() => undefined)
+            await rm(read.file, { force: true })
           } else {
-            await writeFileKeepingMode(read.file, rawBefore, { durable: true }).catch(
-              () => undefined,
-            )
+            await writeFileKeepingMode(read.file, rawBefore, { durable: true })
           }
         }
-        throw error
+        return failAfterCleanup(error, [restore], "Claude settings")
       }
     },
   }
@@ -223,22 +225,30 @@ async function readOpenCodeState(paths: SnapshotPaths): Promise<OpenCodeState> {
   return { pointer, entries }
 }
 
-/** Best-effort restores OpenCode's pointer and entries to `state`. */
-async function restoreOpenCodeState(paths: SnapshotPaths, state: OpenCodeState): Promise<void> {
-  const pointer = pointerPath(paths)
-  if (state.pointer === undefined) {
-    await rm(pointer, { force: true }).catch(() => undefined)
-  } else {
-    await writeFileAtomic(pointer, state.pointer).catch(() => undefined)
+/** Avoid triggering a host reload for an entry the install left untouched. */
+async function restoreFile(path: string, before: string | undefined): Promise<void> {
+  if ((await unlessMissing(readFile(path, "utf8"))) === before) {
+    return
   }
-  await forEachSequentially(state.entries, async ([name, content]) => {
-    const entry = join(paths.entryDir, name)
-    if (content === undefined) {
-      await rm(entry, { force: true }).catch(() => undefined)
-      return
-    }
-    await writeFileAtomic(entry, content).catch(() => undefined)
-  })
+  if (before === undefined) {
+    await rm(path, { force: true })
+  } else {
+    await writeFileAtomic(path, before)
+  }
+}
+
+async function restoreOpenCodeState(paths: SnapshotPaths, state: OpenCodeState): Promise<void> {
+  await disposeInOrder(
+    [
+      () => restoreFile(pointerPath(paths), state.pointer),
+      ...state.entries.map(
+        ([name, content]) =>
+          () =>
+            restoreFile(join(paths.entryDir, name), content),
+      ),
+    ],
+    "OpenCode entries",
+  )
 }
 
 /**
@@ -304,6 +314,7 @@ async function installSnapshot(
   const previous = await pointedSnapshots(paths)
   const { target: snapshot, built } = await buildSnapshot(paths, source, name)
   let settings: ClaudeSettingsPlan | undefined
+  let rollbackOpenCode: OpenCodeState | undefined
   try {
     if (claude) {
       await requireLoadablePlugins(snapshot, paths.validatePlugin)
@@ -313,25 +324,22 @@ async function installSnapshot(
     // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
     // before the entries and settings stop naming them, so a concurrent install's prune never finds them unnamed and old.
     await renewSnapshots(paths, [snapshot, ...named])
-  } catch (error) {
-    await cleanupUnusedSnapshot(paths, snapshot, built, previous)
-    throw error
-  }
-  let rollbackOpenCode: OpenCodeState | undefined
-  if (opencode) {
-    rollbackOpenCode = await readOpenCodeState(paths)
-  }
-  try {
     if (opencode) {
+      rollbackOpenCode = await readOpenCodeState(paths)
       await pointEntriesAtSnapshot(paths, snapshot)
     }
     await settings?.write()
   } catch (error) {
-    if (rollbackOpenCode !== undefined) {
-      await restoreOpenCodeState(paths, rollbackOpenCode)
+    const restore = async () => {
+      if (rollbackOpenCode !== undefined) {
+        await restoreOpenCodeState(paths, rollbackOpenCode)
+      }
     }
-    await cleanupUnusedSnapshot(paths, snapshot, built, previous)
-    throw error
+    return failAfterCleanup(
+      error,
+      [restore, () => cleanupUnusedSnapshot(paths, snapshot, built, previous)],
+      "snapshot install",
+    )
   }
   if (settings !== undefined) {
     const keep = [snapshot, ...previous, ...settings.previous]
@@ -353,8 +361,11 @@ async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
     await writeLiveEntries(paths, join(paths.repository, OPENCODE_PACKAGE))
     await settings.write()
   } catch (error) {
-    await restoreOpenCodeState(paths, rollbackOpenCode)
-    throw error
+    return failAfterCleanup(
+      error,
+      [() => restoreOpenCodeState(paths, rollbackOpenCode)],
+      "live install",
+    )
   }
 }
 
