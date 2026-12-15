@@ -1,4 +1,4 @@
-import { excerpt } from "./excerpt.ts"
+import { excerptEnd } from "./excerpt.ts"
 import { failedExecution } from "./gateFingerprint.ts"
 import {
   checkedGate,
@@ -15,8 +15,8 @@ import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifie
 
 /** The shortest interval between two live output events of one command. */
 const LIVE_OUTPUT_INTERVAL_MS = 1000
-/** A line break of the output stream, LF or CRLF. */
-const LINE_BREAK = /\r?\n/u
+/** Progress meters also overwrite a line with a bare carriage return. */
+const LINE_BREAK = /[\r\n]/u
 /** The longest live output line a progress event carries. */
 const LIVE_OUTPUT_LINE_CHARACTERS = 160
 
@@ -30,17 +30,18 @@ function liveOutputObserver(emit: (line: string) => void): (text: string) => voi
   let latest = ""
   let lastEmitted = Number.NEGATIVE_INFINITY
   return (text) => {
-    const lines = `${partial}${text}`.split(LINE_BREAK)
-    partial = lines.pop() ?? ""
-    for (const line of [...lines, partial]) {
-      if (line.trim() !== "") {
-        latest = line.trim()
-      }
+    // Bound the unfinished line on every read, even while rendering is throttled.
+    const lines = (partial + text).split(LINE_BREAK)
+    const unfinished = lines.pop() ?? ""
+    const visible = unfinished.trim() || lines.findLast((line) => line.trim() !== "")?.trim()
+    partial = excerptEnd(unfinished.trimStart(), LIVE_OUTPUT_LINE_CHARACTERS)
+    if (visible) {
+      latest = excerptEnd(visible, LIVE_OUTPUT_LINE_CHARACTERS)
     }
     const now = Date.now()
     if (latest !== "" && now - lastEmitted >= LIVE_OUTPUT_INTERVAL_MS) {
       lastEmitted = now
-      emit(excerpt(latest, LIVE_OUTPUT_LINE_CHARACTERS))
+      emit(latest)
     }
   }
 }
@@ -303,4 +304,11 @@ function commandOptions(
 }
 
 export type { SweepReporter }
-export { commandOptions, liveOutputObserver, runGates, sweepReporter }
+export {
+  commandOptions,
+  LIVE_OUTPUT_INTERVAL_MS,
+  LIVE_OUTPUT_LINE_CHARACTERS,
+  liveOutputObserver,
+  runGates,
+  sweepReporter,
+}

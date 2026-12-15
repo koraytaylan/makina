@@ -97,6 +97,21 @@ export function excerpt(text: string, limit: number): string {
 /** The mark that ends a text cut at its end. */
 export const END_CUT_MARK = "…"
 
+/** Keep the newest part of a streaming line without splitting a Unicode character. */
+export function excerptEnd(text: string, limit: number): string {
+  if (text.length <= limit) {
+    return text
+  }
+  if (limit < END_CUT_MARK.length) {
+    return ""
+  }
+  let start = text.length - limit + END_CUT_MARK.length
+  if (splitsSurrogatePair(text, start)) {
+    start += 1
+  }
+  return END_CUT_MARK + text.slice(start)
+}
+
 /**
  * `text` made printable by printableText and bounded to `limit` code units by keeping its start, for
  * a line read from its start: a longer text is cut on a code point boundary, trimmed of its trailing

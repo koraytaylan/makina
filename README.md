@@ -2206,6 +2206,11 @@ declared inputs after setup, check them again after the command and recheck
 them before the sweep passes. Architect actions and the witness command
 itself may write files in their disposable checkout.
 
+While a gate runs, its live preview shows the latest nonempty line at most
+once a second. A carriage return replaces that line. For long lines the
+preview keeps the newest 160 characters, including a leading ellipsis.
+This display limit does not shorten the evidence saved for the gate.
+
 ### Gate fixes
 
 Developers and reviewers have no shell, so a failure that a command corrects

@@ -1,9 +1,15 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import process from "node:process"
+import { END_CUT_MARK } from "../src/excerpt.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import type { GateProgress } from "../src/gateResult.ts"
 import { applyGateSlotLimit, gateSlot } from "../src/gateSlots.ts"
-import { liveOutputObserver, runGates } from "../src/gates.ts"
+import {
+  LIVE_OUTPUT_INTERVAL_MS,
+  LIVE_OUTPUT_LINE_CHARACTERS,
+  liveOutputObserver,
+  runGates,
+} from "../src/gates.ts"
 import { runShellWith } from "../src/runShell.ts"
 
 /** The bound the queueing test fills before a third command asks for a slot. */
@@ -17,6 +23,26 @@ test("the live observer shows the latest line, including the one still being pri
   observe("third")
   // The first chunk emits its latest line; the rest fall inside the interval and are not shown.
   expect(emitted).toEqual(["second"])
+})
+
+test("live output keeps a bounded Unicode tail across chunks and replaces it on carriage return", () => {
+  const emitted: string[] = []
+  const observe = liveOutputObserver((line) => emitted.push(line))
+  const start = Date.now()
+  const ending = "x".repeat(LIVE_OUTPUT_LINE_CHARACTERS - END_CUT_MARK.length - 1)
+  try {
+    setSystemTime(new Date(start))
+    observe("starting")
+    observe("x".repeat(LIVE_OUTPUT_LINE_CHARACTERS))
+    observe("🟢")
+    setSystemTime(new Date(start + LIVE_OUTPUT_INTERVAL_MS))
+    observe(ending)
+    setSystemTime(new Date(start + LIVE_OUTPUT_INTERVAL_MS + LIVE_OUTPUT_INTERVAL_MS))
+    observe("\rfinished\r\n")
+    expect(emitted).toEqual(["starting", END_CUT_MARK + ending, "finished"])
+  } finally {
+    setSystemTime()
+  }
 })
 
 test("a running command's output reaches the observer as it is printed", async () => {

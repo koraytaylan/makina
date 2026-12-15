@@ -3,6 +3,7 @@ import {
   codePointPrefix,
   END_CUT_MARK,
   excerpt,
+  excerptEnd,
   MAX_ROLE_SUMMARY_CHARACTERS,
   printableExcerpt,
   printableLines,
@@ -110,6 +111,13 @@ test("codePointPrefix backs off one unit only when the cut would split a surroga
   expect(codePointPrefix(text, pairEnd)).toBe(`a${pair}`)
   expect(codePointPrefix(text, text.length)).toBe(text)
   expect(codePointPrefix(text, text.length + 1)).toBe(text)
+})
+
+test("excerptEnd marks a cut at the start and leaves a split pair out", () => {
+  expect(excerptEnd("ok", "ok".length)).toBe("ok")
+  expect(excerptEnd("abc", 0)).toBe("")
+  expect(excerptEnd("abc", END_CUT_MARK.length)).toBe(END_CUT_MARK)
+  expect(excerptEnd(`go${PAIR}on`, END_CUT_MARK.length + 1 + "on".length)).toBe(`${END_CUT_MARK}on`)
 })
 
 test("printableStart keeps a fitting text whole and cuts a longer one at its end on a code point boundary", () => {
