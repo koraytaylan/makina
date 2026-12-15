@@ -114,7 +114,7 @@ test("execution contracts cover every task and integration with matching roles a
     [{ tasks: [] }, unique, check],
     [{ tasks: ["x", "x"] }, unique, check],
     [{ role: "reviewer" }, "execution check role must be developer or architect", check],
-    [{ inputs: ["."] }, "execution witnesses and actions must run uncached", check],
+    [{ inputs: ["*.ts"] }, "execution witnesses and actions must run uncached", check],
     [{ fixtures: [{ source: "../outside", target: "package.json" }] }, unsafe, first],
     [{ fixtures: [fixtureTo(".git/config")] }, unsafe, first],
     [{ fixtures: [fixtureTo("vendor/.git/hooks/post-checkout")] }, unsafe, first],

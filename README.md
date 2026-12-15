@@ -2160,6 +2160,8 @@ scope = "integration"
 command = "bun run test"
 ```
 
+Omit `inputs` to check the whole checkout. A root entry such as `"."` or `"./"`
+is refused in both configured gates and plan checks.
 Supply `inputs` for reproducible checks that depend on less than the whole
 checkout, listing their **complete** input closure, including test
 configuration, scripts, fixtures, manifests, lockfiles, and any ignored

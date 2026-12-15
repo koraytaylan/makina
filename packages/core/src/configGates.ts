@@ -33,7 +33,7 @@ function parseGate(
   validateGateFix(fix, `${where}[${index}] (${name})`)
   if (inputs !== undefined && !validGateInputs(inputs)) {
     throw new Error(
-      `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
+      `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal or the root '.'; omit inputs to check the whole checkout`,
     )
   }
   return {
@@ -67,6 +67,8 @@ function validateGateScope(
 }
 
 const PARENT_INPUT_PATTERN = /(?:^|[/{,])\.\.(?:[/},]|$)/u
+// Bun.Glob(".") yields no entries, so a root declaration would reuse a proof across edits.
+const ROOT_INPUT_PATTERN = /^\.(?:\/+\.)*\/*$/u
 
 function validGateInputs(inputs: unknown): inputs is string[] {
   return (
@@ -77,6 +79,7 @@ function validGateInputs(inputs: unknown): inputs is string[] {
         typeof input === "string" &&
         input.trim() !== "" &&
         !input.startsWith("/") &&
+        !ROOT_INPUT_PATTERN.test(input) &&
         !PARENT_INPUT_PATTERN.test(input) &&
         !input.includes("\\") &&
         !input.startsWith("!"),

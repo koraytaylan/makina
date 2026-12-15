@@ -227,6 +227,7 @@ test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed
     [{ ...group }],
     [focused, focused],
     [{ ...focused, inputs: ["../outside"] }],
+    [{ ...focused, inputs: ["."] }],
     [{ ...focused, [TIMEOUT_MS_KEY]: 0 }],
   ]) {
     expect(() => parsePlanChecks(checks, "task")).toThrow()

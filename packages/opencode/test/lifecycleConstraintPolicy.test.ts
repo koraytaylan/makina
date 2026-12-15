@@ -241,7 +241,7 @@ test("constraint schemas reject absent proofs, unsafe sources and cached evidenc
     [[{ ...constraint, checks: undefined }], incomplete, first],
     [[constraint, { ...constraint, name: " " }], incomplete, `${check}.constraints[1]`],
     [
-      [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["."] }] }],
+      [{ ...constraint, checks: [{ name: "cached", command: "bun proof.ts", inputs: ["*.ts"] }] }],
       "execution constraint proofs must run uncached",
       first,
     ],

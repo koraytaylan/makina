@@ -73,6 +73,11 @@ test("gate scopes and complete input closures are validated without guessing hea
     expect(() => parseFactoryConfig(`${gate}inputs = ${invalid}`)).toThrow("inputs")
   }
   expect(() => parseFactoryConfig(`${gate}\n${gate}`)).toThrow("unique names")
+  for (const root of [".", "./", "././"]) {
+    expect(() => parseFactoryConfig(`${gate}inputs = ["src/**", "${root}"]`)).toThrow(
+      "omit inputs to check the whole checkout",
+    )
+  }
 })
 
 test("fails closed on invalid TOML", () => {
