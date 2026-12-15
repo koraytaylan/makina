@@ -10,7 +10,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { supersededSnapshotNotice } from "./deployedSnapshot.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
-import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import { busyRefusal, INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { journalFailure } from "./journal.ts"
 import { loadPlan } from "./plan.ts"
@@ -181,7 +181,7 @@ async function startHoldingAdmission(
     release = await acquireAdmissionLock(root, plan.slug, options)
   } catch (error) {
     if (error instanceof LockHeldError) {
-      return { kind: "refused", message: asRefusal(errorMessage(error)), repairable: false }
+      return busyRefusal(asRefusal(errorMessage(error)))
     }
     throw error
   }

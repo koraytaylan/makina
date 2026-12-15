@@ -293,11 +293,14 @@ async function runNextPlan(
   if (held !== undefined) {
     return { kind: "wait", reason: refusalReason(held) }
   }
-  watch.attempted.add(target.slug)
-  didSomething(watch, `started ${target.slug}`)
   doingNow(watch, `running ${target.slug}`)
   await say(watch, targetNotice(watch.name, target))
-  const ending = await runModeTarget(watch.mode, target)
+  const { ending, waitReason } = await runModeTarget(watch.mode, target)
+  if (waitReason !== undefined) {
+    return { kind: "wait", reason: waitReason }
+  }
+  watch.attempted.add(target.slug)
+  didSomething(watch, `started ${target.slug}`)
   didLast(watch, `ran ${target.slug}`)
   return afterRun(target.slug, ending)
 }

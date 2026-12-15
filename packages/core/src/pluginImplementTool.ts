@@ -110,6 +110,8 @@ async function implementTool(
  * delivered to the invoking conversation.
  */
 interface ImplementationStart {
+  /** A competing owner prevented admission, so a watch may wait without spending its attempt. */
+  readonly waitReason?: string
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
 }
@@ -147,12 +149,10 @@ async function startImplementationRun(
   }
   // An automatic repair resumes the run itself; a second start would race it.
   if (await selfRepairIsLive(deps.root, deps.plan.slug).catch(() => true)) {
+    const message = `${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`
     return {
-      result: failedStart(
-        new Error(
-          `refused: ${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
-        ),
-      ),
+      waitReason: message,
+      result: failedStart(new Error(`refused: ${message}`)),
       settled: SETTLED_WITHOUT_RUN,
     }
   }
@@ -180,6 +180,13 @@ async function startAdmittedRun(
   const planPath = deps.plan.relPath
   switch (admission.kind) {
     case "failed":
+      if (admission.error instanceof LockHeldError) {
+        return {
+          result: failedStart(admission.error),
+          waitReason: refusalReason(admission.error.message),
+          settled: SETTLED_WITHOUT_RUN,
+        }
+      }
       return { result: failedStart(admission.error), settled: SETTLED_WITHOUT_RUN }
     case "refused":
       if (admission.repairable) {
@@ -190,6 +197,7 @@ async function startAdmittedRun(
       }
       return {
         result: refusedStart(admission.message, framed),
+        ...(admission.busy && { waitReason: refusalReason(admission.message) }),
         settled: SETTLED_WITHOUT_RUN,
       }
     case "cancelled":

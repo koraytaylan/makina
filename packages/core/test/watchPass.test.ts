@@ -1,11 +1,17 @@
 /** Focused tests verifying `watchStep` deduplicates plan reads across one pass. */
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
+import { startImplementationRun } from "../src/pluginImplementTool.ts"
+import { PluginLifetime } from "../src/pluginLifetime.ts"
 import { watchStep } from "../src/watchPass.ts"
 import type { WatchSession } from "../src/watchSession.ts"
+import { parsedLines } from "./configRefusal.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
 
 const scratch = scratchDirectories("makina-watch-pass-")
 const spies: Array<{ mockRestore: () => void }> = []
@@ -127,4 +133,90 @@ test("watchStep polls unclosed feedbackStopped plans with withoutRound=true in f
   }
   await watchStep(session)
   expect(starts).toEqual([{ slug: "0001-fb", withoutRound: true }])
+})
+
+function competingStarts(root: string, slug: string) {
+  const session = watchSessionFixture(root)
+  const lifetime = new PluginLifetime()
+  const config = parsedLines(...githubLines("http://127.0.0.1:9"), ...deliveryLines())
+  const competitors = [
+    () => acquireLock(root, "0001-other"),
+    () => acquireAdmissionLock(root, slug),
+    () => acquireSelfRepairLock(root, slug),
+  ]
+  let attempts = 0
+  const mode: WatchSession["mode"] = {
+    ...session,
+    stop: session.control.signal,
+    runStopSource: "watch",
+    start: async (target, signal) => {
+      const compete = competitors[attempts]
+      attempts += 1
+      if (compete === undefined) {
+        return {
+          result: { content: "invalid plan" },
+          settled: Promise.resolve("unfinished" as const),
+        }
+      }
+      const release = await compete()
+      try {
+        return await startImplementationRun(
+          { lifetime } as never,
+          {
+            root,
+            config,
+            plan: { slug: target, relPath: `docs/plans/${target}/PLAN.md` } as never,
+            api: {} as never,
+            toolCalling: "code-mode",
+            log: noop,
+            [INVOKING_SESSION_ID_KEY]: session.sessionId,
+          },
+          { [SESSION_ID_FIELD]: session.sessionId, signal },
+        )
+      } finally {
+        await release()
+      }
+    },
+  }
+  return { watch: { ...session, mode }, count: () => attempts, competitors: competitors.length }
+}
+
+test("watch retries after a competing run or admission takes the lock during start, but counts a definitive refusal", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  const dashboard = await import("../src/dashboard.ts")
+  const slug = "0002-next"
+  spies.push(
+    spyOn(dashboard, "loadDashboardPlans").mockResolvedValue([
+      {
+        slug,
+        title: "Next",
+        status: "approved",
+        progress: "0/1",
+        outcome: "",
+        scope: "",
+        tasks: [],
+        files: [],
+        staged: false,
+        execution: "not started",
+      },
+    ]),
+  )
+  const { watch, count, competitors } = competingStarts(root, slug)
+  expect(await watchStep(watch)).toMatchObject({
+    kind: "wait",
+    reason: expect.stringContaining("0001-other"),
+  })
+  expect(watch.attempted.has(slug)).toBe(false)
+  expect(await watchStep(watch)).toMatchObject({ kind: "wait" })
+  expect(watch.attempted.has(slug)).toBe(false)
+  expect(await watchStep(watch)).toMatchObject({
+    kind: "wait",
+    reason: expect.stringContaining("repairing"),
+  })
+  expect(watch.attempted.has(slug)).toBe(false)
+  expect(await watchStep(watch)).toEqual({ kind: "next" })
+  expect(watch.attempted.has(slug)).toBe(true)
+  expect(await watchStep(watch)).toMatchObject({ kind: "wait" })
+  expect(count()).toBe(competitors + 1)
 })

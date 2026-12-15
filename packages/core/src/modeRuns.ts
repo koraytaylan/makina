@@ -285,16 +285,22 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
  * reported to the conversation with its cause; a start an automatic repair takes over is awaited
  * through that repair, since the plan is not finished until the repaired run settles.
  */
-async function runModeTarget(mode: ModeRun, target: AutoTarget): Promise<RunEnding> {
+async function runModeTarget(
+  mode: ModeRun,
+  target: AutoTarget,
+): Promise<{ ending: RunEnding; waitReason?: string }> {
   try {
     const start = await mode.start(target.slug, mode.stop)
+    if (start.waitReason !== undefined && mode.runStopSource === "watch") {
+      return { ending: await start.settled, waitReason: start.waitReason }
+    }
     if (start.result.started !== true) {
       await reportUnstarted(mode, target.slug, start.result.content)
     }
-    return await settleStopping(mode, target.slug, start.settled)
+    return { ending: await settleStopping(mode, target.slug, start.settled) }
   } catch (error) {
     await reportUnstarted(mode, target.slug, errorMessage(error))
-    return "unfinished"
+    return { ending: "unfinished" }
   }
 }
 

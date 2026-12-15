@@ -298,7 +298,7 @@ function runRemainingPlans(
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    const ending = await runModeTarget(mode, target)
+    const { ending } = await runModeTarget(mode, target)
     return (await endAfter(log, root, { slug: target.slug, ending })) ?? REPEAT
   })
 }

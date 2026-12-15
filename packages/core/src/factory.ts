@@ -12,6 +12,7 @@ import {
   type AdmissionRefusal,
   admissionDecision,
   announceRoleModels,
+  busyRefusal,
   INTERRUPTED_BEFORE_START,
   type RoleModelResolution,
   recordedAdmissionRefusal,
@@ -128,7 +129,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   applyFactoryConfig(deps.config)
   const lock = await acquireStartLock(deps)
   if ("refused" in lock) {
-    return unrepairable(await recordedAdmissionRefusal(deps, lock.refused))
+    return busyRefusal(await recordedAdmissionRefusal(deps, lock.refused))
   }
   const { release } = lock
   await reapRunLeftovers(deps)

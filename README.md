@@ -2797,7 +2797,9 @@ that applies:
    request was closed while the run was stopped, the watch's resume finds it:
    that start stops on the close, says so, and the plan is left from then on.
    With request delivery, a plan that cannot start because another plan's run
-   is live is not tried: the watch waits and looks again.
+   is live is not tried: the watch waits and looks again. A competing start,
+   run or repair that takes the lock after the watch chooses a plan also
+   leaves the plan eligible for a later pass.
 4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab, Azure DevOps or Jira:
    it closes an item whose plan is complete, continues the item in
    progress, or takes the next admitted item and reads it (see [How a tracker

@@ -6,6 +6,7 @@
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import {
+  busyRefusal,
   type RoleModelResolution,
   resolveRoleDependencies,
   unrepairable,
@@ -55,7 +56,7 @@ async function feedbackAdmission(
   }
   const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
   if (inFlight !== undefined) {
-    return unrepairable(inFlight)
+    return busyRefusal(inFlight)
   }
   const resolution = await resolveRoleDependencies(deps)
   if (signal.aborted) {

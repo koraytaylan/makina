@@ -30,11 +30,17 @@ interface AdmissionRefusal {
   kind: "refused"
   message: string
   repairable: boolean
+  /** The watch can retry when the competing start, run or review clears. */
+  busy?: true
 }
 
 /** A refusal no plan repair can correct. */
 function unrepairable(message: string): AdmissionRefusal {
   return { kind: "refused", message, repairable: false }
+}
+
+function busyRefusal(message: string): AdmissionRefusal {
+  return { ...unrepairable(message), busy: true }
 }
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
@@ -158,7 +164,7 @@ async function admissionDecision(
   }
   const inFlight = await inFlightRefusal(deps.root, deps.plan.slug, deps.config)
   if (inFlight !== undefined) {
-    return unrepairable(inFlight)
+    return busyRefusal(inFlight)
   }
   await roleMilestone(
     deps.api,
@@ -280,6 +286,7 @@ export type { AdmissionRefusal, RoleModelResolution }
 export {
   admissionDecision,
   announceRoleModels,
+  busyRefusal,
   INTERRUPTED_BEFORE_START,
   recordedAdmissionRefusal,
   resolveRoleDependencies,
