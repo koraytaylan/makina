@@ -422,20 +422,18 @@ function spawnGit(
   const { stdin } = child
   if (options.input !== undefined && !stdin) {
     abortWatch.dispose()
-    reaper.reap()
+    reaper.finish()
     return Promise.reject(new Error(`${command} failed in ${cwd}: no standard input pipe`))
   }
   const input = feedInput(stdin, options.input)
   const deadline = killAfter(reaper.reap, remainingMs)
-  let exited = false
   return new Promise<number>((resolve, reject) => {
     child.once("error", (error) => {
-      reaper.reap()
+      reaper.finish()
       reject(new Error(`${command} failed in ${cwd}: ${error.message}`, { cause: error }))
     })
     child.once("exit", (code, signal) => {
-      exited = true
-      reaper.disarm()
+      reaper.finish()
       input.settled.then(() => {
         try {
           resolve(
@@ -460,9 +458,6 @@ function spawnGit(
   }).finally(() => {
     deadline.cancel()
     abortWatch.dispose()
-    if (!exited) {
-      reaper.reap()
-    }
     stdin?.destroy()
   })
 }

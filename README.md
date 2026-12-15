@@ -3283,7 +3283,10 @@ and may not even be callable).
   never run inside a submodule or other repository checked out in a checkout:
   uncommitted content inside one is not reported by a status, and the host
   commits a checkout that holds one with the commit that repository is at, as
-  Git does. In a checkout makina made for a role it judges nothing by a mark in
+  Git does. When a host Git command exits, even on failure, makina terminates
+  any helpers still in that command's process group. A helper that starts a
+  separate session is outside that group.
+  In a checkout makina made for a role it judges nothing by a mark in
   the index: an index there that marks a path `assume-unchanged`, or
   `skip-worktree` outside a sparse checkout, stops the work with `refused: the
   index of <checkout> marks <paths> as unchanged whatever the working tree

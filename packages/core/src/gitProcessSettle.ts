@@ -1,5 +1,6 @@
 /** How one Git process is fed and ended: its standard input, its deadline and its exit status. */
 import type { Writable } from "node:stream"
+import { journalFailure } from "./journal.ts"
 import { signalProcessGroup } from "./processGroup.ts"
 
 /**
@@ -11,37 +12,40 @@ const INPUT_SETTLE_GRACE_MS = 1000
 const KILL_ESCALATION_MS = 1000
 
 /**
- * Tracks one detached Git child's group reap so timeout/abort escalation reaches surviving
- * grandchildren via SIGKILL once even if the `git` leader process already exited after SIGTERM.
+ * Give a cancelled Git process time to release its locks. As soon as the leader exits,
+ * kill any remaining group members and retire the timer before the pid can be reused.
  */
-function groupReaper(child: { readonly pid?: number; kill: () => boolean }): {
+function groupReaper(child: { readonly pid?: number }): {
   reap: () => void
-  disarm: () => void
+  finish: () => void
 } {
-  let reaped = false
+  let finished = false
   let escalate: NodeJS.Timeout | undefined
-  const disarm = (): void => {
-    if (!reaped) {
+  const signal = (kind: NodeJS.Signals): void => {
+    if (child.pid === undefined) {
+      return
+    }
+    const failure = signalProcessGroup(child.pid, kind)
+    if (failure !== undefined) {
+      journalFailure(`Git process group ${child.pid} could not receive ${kind}`, failure)
+    }
+  }
+  const finish = (): void => {
+    if (!finished) {
+      finished = true
       clearTimeout(escalate)
+      signal("SIGKILL")
     }
   }
   const reap = (): void => {
-    if (reaped) {
+    if (finished || escalate !== undefined) {
       return
     }
-    reaped = true
-    const { pid } = child
-    if (pid === undefined) {
-      child.kill()
-    } else {
-      signalProcessGroup(pid, "SIGTERM")
-      escalate = setTimeout(() => {
-        signalProcessGroup(pid, "SIGKILL")
-      }, KILL_ESCALATION_MS)
-      escalate.unref()
-    }
+    signal("SIGTERM")
+    escalate = setTimeout(() => signal("SIGKILL"), KILL_ESCALATION_MS)
+    escalate.unref()
   }
-  return { reap, disarm }
+  return { reap, finish }
 }
 
 /** Progress of the input written to one Git process. */

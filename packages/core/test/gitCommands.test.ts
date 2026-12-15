@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { TMPDIR_KEY } from "../src/externalKeys.ts"
+import { pathPresent } from "../src/fsPath.ts"
 import { acquireAll, git, gitOk } from "../src/git.ts"
 import { branchHead, gitCommonDir, revParse } from "../src/gitRepository.ts"
 import { diffNameOnly, hasStagedChanges, uncommittedPaths } from "../src/gitStatus.ts"
@@ -22,6 +23,7 @@ import {
   SHORT_GIT_TIMEOUT_MS,
   scratchDirectory,
 } from "./gitFixtures.ts"
+import { pollUntil } from "./timing.ts"
 
 afterEach(() => removeFixtures(gitDirectories.splice(0)))
 
@@ -86,6 +88,16 @@ test("a Git call settles on its own exit even while a descendant still holds its
   expect(performance.now() - started).toBeLessThan(SETTLE_BOUND_MS)
   expect(result).toEqual({ code: 0, stdout: "done", stderr: "" })
 })
+
+for (const code of [0, 1]) {
+  test(`Git exit ${code} leaves no descendant able to write to the checkout`, async () => {
+    const { root } = await repository()
+    const marker = join(root, "late")
+    const alias = `alias.held=!(trap "" TERM; sleep 0.2; echo late > late) & exit ${code}`
+    expect((await git(root, ["-c", alias, "held"])).code).toBe(code)
+    expect(await pollUntil(() => pathPresent(marker), { attempts: 10, intervalMs: 50 })).toBe(false)
+  })
+}
 
 test("a bounded git invocation rejects with a timeout instead of waiting for a held lock", async () => {
   const { root } = await repository()
