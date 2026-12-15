@@ -2186,7 +2186,9 @@ reuses them; the cache is shared across developer and architect `makina_verify`
 requests (which run checked, like host sweeps), host verification, and reviews of
 the same checkout. Failures, cancellations, and runs whose inputs change during
 execution are never cached. Retries and resumes rerun only the
-proofs whose inputs changed.
+proofs whose inputs changed. Before accepting a checked sweep that shares a
+checkout snapshot, makina verifies it again on disk. A change between cached
+checks invalidates the sweep.
 
 ### Gate fixes
 

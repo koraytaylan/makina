@@ -272,9 +272,9 @@ test("without rejectCheckoutChanges a witness action may create project files", 
   expect(results).toMatchObject([{ passed: true }])
 })
 
-test("runGates forwards initialSnapshot to onFinalSnapshot when all checked gates preserve checkout", async () => {
+test("an empty sweep provides no verified final snapshot", async () => {
   const root = await checkout()
-  let finalSnapshot: string | undefined
+  let finalSnapshot: string | undefined = "unreported"
   const results = await runGates([], root, noop, {
     rejectCheckoutChanges: true,
     initialSnapshot: "precomputed-snap",
@@ -283,5 +283,5 @@ test("runGates forwards initialSnapshot to onFinalSnapshot when all checked gate
     },
   })
   expect(results).toEqual([])
-  expect(finalSnapshot).toBe("precomputed-snap")
+  expect(finalSnapshot).toBeUndefined()
 })

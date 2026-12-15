@@ -244,3 +244,30 @@ test.each([
     expect((await runGates([gate], root, noop, checked))[0]?.reused).toBe(true)
   },
 )
+
+test("a checkout edit between two cached checks invalidates the sweep and its final snapshot", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const gates = [
+    { name: "first", command: "true" },
+    { name: "second", command: "grep -q original input" },
+  ]
+  const checked = { rejectCheckoutChanges: true }
+  expect((await runGates(gates, root, noop, checked)).every((result) => result.passed)).toBe(true)
+  let finalSnapshot: string | undefined = "unreported"
+  const results = await runGates(gates, root, noop, {
+    ...checked,
+    onProgress: async ({ gate, kind }) => {
+      if (gate.name === "second" && kind === "start") {
+        await writeFile(join(root, "input"), "changed")
+      }
+    },
+    onFinalSnapshot: (snapshot) => {
+      finalSnapshot = snapshot
+    },
+  })
+  expect(results[0]?.reused).toBe(true)
+  expect(results[1]).toMatchObject({ passed: false, violation: true })
+  expect(results[1]?.output).toContain("checkout changed during the gate sweep")
+  expect(finalSnapshot).toBeUndefined()
+  expect((await runGates(gates, root, noop, checked))[1]?.passed).toBe(false)
+})

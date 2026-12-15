@@ -1,5 +1,6 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { failedExecution } from "./gateFingerprint.ts"
+import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
 import type { CheckoutProofRead } from "./proofDigest.ts"
@@ -162,4 +163,30 @@ function preparationViolation(
   return undefined
 }
 
-export { checkedGate, preparationState, preparationViolation }
+/** Invalidate the final result when the checkout no longer matches the sweep’s first read. */
+async function verifiedSweepSnapshot(
+  worktree: string,
+  baseline: string,
+  results: GateResult[],
+  { signal, initialSnapshot }: GateRunOptions,
+): Promise<string | undefined> {
+  const last = results.at(-1)
+  if (!(last && results.every((result) => result.passed))) {
+    return undefined
+  }
+  // A single freshly executed gate already read its own checkout before and after.
+  if (results.length === 1 && !last.reused && initialSnapshot === undefined) {
+    return baseline
+  }
+  const current = await checkoutSnapshot(worktree, signal)
+  if (current === baseline) {
+    return current
+  }
+  results[results.length - 1] = failedExecution(
+    { result: last, basis: last.output },
+    "The checkout changed during the gate sweep. Run the checks again on the current checkout.",
+  ).result
+  return undefined
+}
+
+export { checkedGate, preparationState, preparationViolation, verifiedSweepSnapshot }

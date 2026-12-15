@@ -1,6 +1,11 @@
 import { excerpt } from "./excerpt.ts"
 import { failedExecution } from "./gateFingerprint.ts"
-import { checkedGate, preparationState, preparationViolation } from "./gateGuard.ts"
+import {
+  checkedGate,
+  preparationState,
+  preparationViolation,
+  verifiedSweepSnapshot,
+} from "./gateGuard.ts"
 import type { GateProgress, GateResult, GateRunOptions } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { findSequentially } from "./sequential.ts"
@@ -103,14 +108,15 @@ async function runGates(
     rejectCheckoutChanges = false,
     continueAfterFailure,
     bypassCache = false,
-    initialSnapshot,
-    onFinalSnapshot,
   } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
-  let snapshot: string | undefined = initialSnapshot
-  const onSnapshot = (next: string | undefined): void => {
-    snapshot = next
+  let snapshot: string | undefined
+  onSnapshot(options.initialSnapshot)
+  function onSnapshot(next: string | undefined): void {
+    if (rejectCheckoutChanges) {
+      snapshot ??= next
+    }
   }
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
@@ -136,7 +142,12 @@ async function runGates(
     }
     return result
   })
-  onFinalSnapshot?.(snapshot)
+  // A cached gate never ran its own checkout guard. Verify the shared read once, after
+  // the last observer, even if every gate reused a proof.
+  if (snapshot !== undefined) {
+    snapshot = await verifiedSweepSnapshot(worktree, snapshot, results, options)
+  }
+  options.onFinalSnapshot?.(snapshot)
   return results
 }
 
@@ -210,9 +221,7 @@ async function preparedGate(
   let lookup: Awaited<ReturnType<typeof reusableProof>> = {}
   if (!bypassCache) {
     lookup = await reusableProof(gate, worktree, proof)
-    if (lookup.snapshot !== undefined) {
-      onSnapshot(lookup.snapshot)
-    }
+    onSnapshot(lookup.snapshot)
     if (lookup.proof) {
       return lookup.proof
     }
@@ -223,24 +232,19 @@ async function preparedGate(
     reporter,
   })
   if (setup.failure) {
-    onSnapshot(undefined)
     return { ...setup.failure, preparation: true }
   }
   const resultProof = keyedProof(proof, lookup, setup.ran)
   // A preparation command ran after the sweep announced the gate, so the gate is announced again.
   if (setup.ran) {
-    onSnapshot(undefined)
     await reporter.announce("gate", gate.name, gate.command)
   }
   const result = await runOrVerifyGate(gate, worktree, log, {
     bypassCache,
     rejectCheckoutChanges,
     gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },
-    resultProof: { ...resultProof, onAfterSnapshot: (after) => onSnapshot(after) },
+    resultProof: { ...resultProof, onAfterSnapshot: onSnapshot },
   })
-  if (bypassCache || (!rejectCheckoutChanges && lookup.proof === undefined)) {
-    onSnapshot(undefined)
-  }
   if (setup.evidence.length > 0) {
     return { ...result, output: `${setup.evidence.join("\n")}\n${result.output}` }
   }
