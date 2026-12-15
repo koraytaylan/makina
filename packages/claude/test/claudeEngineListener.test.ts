@@ -19,6 +19,7 @@ import {
   MAX_BRIDGE_BODY_BYTES,
 } from "../src/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/bridgeQueue.ts"
+import { attachMod } from "../src/engineListener.ts"
 import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/roleRegistry.ts"
 import { configFile, engineBridge, engineFor, repository } from "./claudeBridgeHarness.ts"
 import { closeQueues, okOrThrow } from "./claudeBridgeQueueHarness.ts"
@@ -207,4 +208,30 @@ test("beginDrain rejects new /mcp and host_command with 503, closes MCP relays, 
     body: JSON.stringify({ event: "step" }),
   })
   expect(roleEvent.status).toBe(STATUS.ok)
+})
+
+test("attachMod closes the websocket and unsubscribes when send returns SEND_DROPPED", () => {
+  const closed: number[] = []
+  let unsubscribed = false
+  let pushed: ((request: unknown) => void) | undefined
+  const fakeWs = {
+    data: { path: ENGINE_ATTACH_PATH, release: undefined as (() => void) | undefined },
+    send: () => 0,
+    close: () => {
+      closed.push(1)
+    },
+  }
+  const fakeEngine = {
+    subscribe: (sub: { push: (request: unknown) => void }) => {
+      pushed = sub.push
+      return () => {
+        unsubscribed = true
+      }
+    },
+  }
+  attachMod(fakeWs as never, fakeEngine as never)
+  pushed?.({ id: "req-1", payload: { kind: "notice", text: "hi" } })
+  expect(closed).toEqual([1])
+  fakeWs.data.release?.()
+  expect(unsubscribed).toBe(true)
 })

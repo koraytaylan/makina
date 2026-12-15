@@ -148,7 +148,7 @@ async function attachOnce(
   } catch (error) {
     cause = shownCause(error)
   }
-  if (!(session.attached || superseded)) {
+  if (!superseded) {
     forgetEngineAddress()
   }
   return { attached: session.attached, superseded, cause }

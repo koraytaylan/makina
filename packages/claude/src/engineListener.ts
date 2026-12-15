@@ -158,7 +158,10 @@ function serveRelay(
 function attachMod(ws: ServerWebSocket<StreamData>, engine: EngineListenerOptions["engine"]): void {
   ws.data.release = engine.subscribe({
     push: (request) => {
-      ws.send(JSON.stringify(request))
+      if (ws.send(JSON.stringify(request)) === SEND_DROPPED) {
+        appendDiagnostic("the attach stream to the mod dropped a pushed request; closing stream")
+        ws.close()
+      }
     },
     end: (reason) => {
       ws.close(SUBSCRIPTION_END_CODES[reason], reason)
@@ -298,4 +301,4 @@ async function startEngineListener(options: EngineListenerOptions): Promise<Engi
 }
 
 export type { EngineListener, EngineListenerOptions }
-export { startEngineListener }
+export { attachMod, startEngineListener }

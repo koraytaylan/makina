@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
+  AGENT_BINDINGS_DIRECTORY,
   guardStateRoot,
   isRoleAgentType,
   MOD_PLUGIN_NAME,
@@ -131,4 +132,40 @@ test("a resumed agent must be bound, and keeps the directory it has", async () =
   const resumed = spawnInput({ resume: { agentId: STRANGER_ID } })
   expect(await spawn(boundState(), resumed, stranger.next)).toEqual({ deny: REFUSAL })
   expect(stranger.seen).toEqual([])
+})
+
+test("agent.spawn caches spawned agent pin across guard reloads before the binding file lands on disk", async () => {
+  const raceAgentId = "race-agent-pin-1"
+  const filesWithoutBinding = {
+    [`${ROOT}/${ROLE_ID}/${ROLE_RECORD_FILE}`]: JSON.stringify(RECORD),
+    [`${ROOT}/${AGENT_BINDINGS_DIRECTORY}/other`]: JSON.stringify({
+      roleId: ROLE_ID,
+      rulesDigest: "d",
+    }),
+  }
+  const { next } = recordingNext({ model: "claude-fake-1", agentId: raceAgentId })
+  await guardHooks().hooks.get("agent.spawn")?.(
+    guardContext(filesWithoutBinding).$,
+    spawnInput(),
+    next,
+  )
+  const reloaded = guardHooks().hooks
+  const stepped: unknown[] = []
+  const stream = reloaded.get("turn.step")?.(
+    guardContext(filesWithoutBinding).$,
+    { agentId: raceAgentId, model: "claude-fallback", effort: "low" },
+    async function* (event: unknown) {
+      stepped.push(event)
+      yield await Promise.resolve("chunk")
+      return "done"
+    },
+  ) as AsyncGenerator<unknown, unknown, undefined>
+  await stream.next()
+  expect(stepped).toEqual([{ agentId: raceAgentId, model: RECORD.model, effort: RECORD.effort }])
+  const dropped = await reloaded.get("prompt.submit")?.(
+    guardContext(filesWithoutBinding).$,
+    { text: `<agent-message from="${raceAgentId}">\nhi`, origin: { kind: "peer" } },
+    recordingNext().next,
+  )
+  expect(dropped).toEqual({ drop: "a Makina role reports to the engine, not to the conversation" })
 })

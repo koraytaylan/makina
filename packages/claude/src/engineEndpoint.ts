@@ -158,4 +158,5 @@ export {
   engineRoot,
   MAX_SOCKET_PATH_BYTES,
   releaseEndpoint,
+  rootDigest,
 }

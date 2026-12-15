@@ -8,14 +8,18 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import type { Readable } from "node:stream"
+import { pidIsLive } from "@makina/core/checkpointLock.ts"
 import { PRODUCT_NAME } from "@makina/core/commandText.ts"
 import { appendDiagnostic, diagnosticsPath } from "@makina/core/diagnostics.ts"
-import { errorMessage } from "@makina/core/errorMessage.ts"
+import { asRefusal, errorMessage } from "@makina/core/errorMessage.ts"
 import { codePointPrefix } from "@makina/core/excerpt.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
+import { PRIVATE_DIRECTORY_MODE } from "@makina/core/fsPath.ts"
+import { GUARD_SUFFIX, underGuard } from "@makina/core/lockGuard.ts"
 import { ENGINE_MCP_PATH, MAX_BRIDGE_TOKEN_LENGTH } from "./bridgeProtocol.ts"
 import {
   type EngineEndpoint,
@@ -23,6 +27,7 @@ import {
   endpointOf,
   endpointsFor,
   engineRoot,
+  rootDigest,
 } from "./engineEndpoint.ts"
 import { openEngineStream } from "./engineStream.ts"
 import { PLUGIN_ROOT, READY_LINE } from "./server.ts"
@@ -190,11 +195,26 @@ async function engineStream(
   if (live !== undefined) {
     return live
   }
-  const stream = await streamTo(await startServer(root, key, timeoutMs), onLine)
-  if (stream === undefined) {
-    throw new Error(`${SERVER_LABEL} started and then refused its relay`)
-  }
-  return stream
+  await mkdir(root, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const guard = join(root, `${key.claudePid}-${rootDigest(key.pluginRoot)}${GUARD_SUFFIX}`)
+  return underGuard(
+    guard,
+    {
+      isLive: pidIsLive,
+      refusal: (holder) => new Error(asRefusal(`${SERVER_LABEL} start is held by ${holder}`)),
+    },
+    async () => {
+      const raced = await firstStream(await endpointsFor(root, key), onLine)
+      if (raced !== undefined) {
+        return raced
+      }
+      const stream = await streamTo(await startServer(root, key, timeoutMs), onLine)
+      if (stream === undefined) {
+        throw new Error(`${SERVER_LABEL} started and then refused its relay`)
+      }
+      return stream
+    },
+  )
 }
 
 /** Sends one piece of Claude Code's output to the server, in parts of at most RELAY_CHUNK_BYTES. */

@@ -10,6 +10,7 @@
  */
 
 import { reloadSafeRegistry } from "../../core/src/hostRegistry.ts"
+import { ignoreRejection } from "../../core/src/noop.ts"
 import { bindMainAttachment, ensureAttached } from "./modAttach.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
@@ -21,7 +22,7 @@ import {
   registerRoleHooks,
 } from "./modRoles.ts"
 import { BRIDGE_DENY_MESSAGE, isBridgeTool, isMainChatSession } from "./modSupport.ts"
-import type { Register } from "./modTypes.js"
+import type { ModHookContext, Register } from "./modTypes.js"
 import { registerProgressBand } from "./progressBandHook.ts"
 
 /** The session end `/clear` raises: the conversation starts over, but the session, its engine and its agents go on. */
@@ -31,6 +32,9 @@ const MOD_MAIN_SESSION_REGISTRY_NAME = "claudeModMainSession"
 
 interface ModMainSessionState extends MainSession {
   started: boolean
+  wasMainChat: boolean
+  commandsRegistered: boolean
+  attachChecking: boolean
   controller: AbortController
 }
 
@@ -41,12 +45,16 @@ interface ModMainSessionHolder {
 function createMainSessionState(previous?: ModMainSessionState): ModMainSessionState {
   const controller = new AbortController()
   let interactive = false
+  let wasMainChat = false
   let turnId: string | undefined
   if (previous !== undefined && !previous.controller.signal.aborted) {
-    ;({ interactive, turnId } = previous)
+    ;({ interactive, wasMainChat, turnId } = previous)
   }
   return {
     started: false,
+    wasMainChat,
+    commandsRegistered: false,
+    attachChecking: false,
     interactive,
     turnId,
     attachment: { running: false },
@@ -55,42 +63,56 @@ function createMainSessionState(previous?: ModMainSessionState): ModMainSessionS
   }
 }
 
-export const register: Register = (on) => {
-  const holder = reloadSafeRegistry(
-    MOD_MAIN_SESSION_REGISTRY_NAME,
-    (): ModMainSessionHolder => ({ current: undefined }),
-  )
-  const previous = holder.current
-  const session = createMainSessionState(previous)
-  if (previous !== undefined && !previous.controller.signal.aborted) {
-    previous.controller.abort()
+async function ensureMainChatAttached(
+  $: ModHookContext,
+  session: ModMainSessionState,
+): Promise<void> {
+  if (session.attachment.running || session.ending.aborted || session.attachChecking) {
+    return
   }
-  holder.current = session
+  session.attachChecking = true
+  try {
+    if (!(session.wasMainChat || (await isMainChatSession($)))) {
+      return
+    }
+    session.wasMainChat = true
+    if (session.ending.aborted) {
+      return
+    }
+    if (!session.commandsRegistered) {
+      session.commandsRegistered = true
+      registerCommands($)
+    }
+    ensureAttached($, session.attachment, session.ending)
+  } finally {
+    session.attachChecking = false
+  }
+}
+
+function registerMainHooks(on: Parameters<Register>[0], session: ModMainSessionState): void {
   const unload = session.controller
-  bindMainAttachment(session.attachment, unload.signal)
-  registerDashboardPane(on)
-  registerProgressBand(on)
-  registerRoleHooks(on, unload.signal)
   on("session.start", async ($, e, next) => {
     if (!session.started) {
       session.started = true
       if (await isMainChatSession($)) {
+        session.wasMainChat = true
         session.interactive = e.isInteractive
         // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
         $.ui.status(undefined)
+        session.commandsRegistered = true
         registerCommands($)
         ensureAttached($, session.attachment, unload.signal)
       }
     }
     return next(e)
   })
-  on("turn.start", (_context, e, next) => {
+  on("turn.start", ($, e, next) => {
     if (e.agentId === undefined) {
       session.turnId = e.turnId
+      ignoreRejection(ensureMainChatAttached($, session))
     }
     return next(e)
   })
-  registerCommandRuns(on, session)
   on("session.end", (_$, e, next) => {
     if (e.reason === CLEAR_END_REASON) {
       return next(e)
@@ -98,7 +120,15 @@ export const register: Register = (on) => {
     unload.abort()
     return next(e)
   })
+  on("ui.render", ($, e, next) => {
+    ignoreRejection(ensureMainChatAttached($, session))
+    return next(e)
+  })
+}
+
+function registerToolAndStepHooks(on: Parameters<Register>[0], session: ModMainSessionState): void {
   on("tool.call", async ($, e, next) => {
+    ignoreRejection(ensureMainChatAttached($, session))
     // Fail closed: a bridge call whose origin is not this plugin, or unknown, is denied.
     if (next.origin?.plugin !== $.plugin.name) {
       if (isBridgeTool($, e.tool)) {
@@ -117,8 +147,30 @@ export const register: Register = (on) => {
   })
   on("turn.step", async function* ($, e, next) {
     if (e.agentId === undefined && (await isMainChatSession($))) {
+      session.wasMainChat = true
       postFactsForStep($, e.effort)
+      ignoreRejection(ensureMainChatAttached($, session))
     }
     return yield* next(e)
   })
+}
+
+export const register: Register = (on) => {
+  const holder = reloadSafeRegistry(
+    MOD_MAIN_SESSION_REGISTRY_NAME,
+    (): ModMainSessionHolder => ({ current: undefined }),
+  )
+  const previous = holder.current
+  const session = createMainSessionState(previous)
+  if (previous !== undefined && !previous.controller.signal.aborted) {
+    previous.controller.abort()
+  }
+  holder.current = session
+  bindMainAttachment(session.attachment, session.controller.signal)
+  registerDashboardPane(on)
+  registerProgressBand(on)
+  registerRoleHooks(on, session.controller.signal)
+  registerMainHooks(on, session)
+  registerCommandRuns(on, session)
+  registerToolAndStepHooks(on, session)
 }

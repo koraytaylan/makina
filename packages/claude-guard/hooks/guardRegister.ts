@@ -58,16 +58,72 @@ async function readIfPresent($: ModHookContext, path: string): Promise<string | 
   }
 }
 
-/** The role bound to `agentId`, or undefined for an agent no role owns. */
-async function roleOfAgent($: ModHookContext, agentId: string): Promise<string | undefined> {
-  const text = await readIfPresent(
-    $,
-    `${await stateRoot($)}/${AGENT_BINDINGS_DIRECTORY}/${agentId}`,
-  )
-  if (text === undefined) {
+/** Maximum cached spawn-time agent pin entries retained across reloads. */
+const MAX_CACHED_AGENT_PINS = 256
+const GUARD_AGENT_PIN_REGISTRY_KEY = Symbol.for("makina.claude-guard.agent-pins")
+
+interface CachedAgentPin {
+  readonly roleId: string
+  readonly record: RoleAgentRecord
+}
+
+function pinCache(): Map<string, CachedAgentPin> {
+  const host = globalThis as typeof globalThis &
+    Record<symbol, Map<string, CachedAgentPin> | undefined>
+  const existing = host[GUARD_AGENT_PIN_REGISTRY_KEY]
+  if (existing !== undefined) {
+    return existing
+  }
+  const cache = new Map<string, CachedAgentPin>()
+  host[GUARD_AGENT_PIN_REGISTRY_KEY] = cache
+  return cache
+}
+
+function pinCacheKey(root: string, agentId: string): string {
+  return `${root}\0${agentId}`
+}
+
+function cacheAgentPin(root: string, agentId: string, entry: CachedAgentPin): void {
+  const cache = pinCache()
+  const key = pinCacheKey(root, agentId)
+  cache.delete(key)
+  cache.set(key, entry)
+  if (cache.size > MAX_CACHED_AGENT_PINS) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+}
+
+async function cachedAgentPin(
+  $: ModHookContext,
+  root: string,
+  agentId: string,
+): Promise<CachedAgentPin | undefined> {
+  const cache = pinCache()
+  const key = pinCacheKey(root, agentId)
+  const entry = cache.get(key)
+  if (entry === undefined) {
     return undefined
   }
-  return boundRoleId(text)
+  if (!(await $.fs.exists(`${root}/${entry.roleId}/${ROLE_RECORD_FILE}`))) {
+    cache.delete(key)
+    return undefined
+  }
+  cache.delete(key)
+  cache.set(key, entry)
+  return entry
+}
+
+/** The role bound to `agentId`, or undefined for an agent no role owns. */
+async function roleOfAgent($: ModHookContext, agentId: string): Promise<string | undefined> {
+  const root = await stateRoot($)
+  const text = await readIfPresent($, `${root}/${AGENT_BINDINGS_DIRECTORY}/${agentId}`)
+  if (text !== undefined) {
+    return boundRoleId(text)
+  }
+  return (await cachedAgentPin($, root, agentId))?.roleId
 }
 
 /** The record of a role, or undefined when it is missing or malformed. */
@@ -87,26 +143,39 @@ async function pinOfAgent(
   if (agentId === undefined) {
     return undefined
   }
-  const roleId = await roleOfAgent($, agentId)
-  if (roleId === undefined) {
+  const root = await stateRoot($)
+  const binding = await readIfPresent($, `${root}/${AGENT_BINDINGS_DIRECTORY}/${agentId}`)
+  if (binding !== undefined) {
+    const roleId = boundRoleId(binding)
+    if (roleId === undefined) {
+      return undefined
+    }
+    const record = await roleRecord($, roleId)
+    if (record !== undefined) {
+      cacheAgentPin(root, agentId, { roleId, record })
+    }
+    return record
+  }
+  const cached = await cachedAgentPin($, root, agentId)
+  if (cached === undefined) {
     return undefined
   }
-  return roleRecord($, roleId)
+  return (await roleRecord($, cached.roleId)) ?? cached.record
 }
 
 /**
  * The input a spawn of a role type goes on with: a new agent is placed in the checkout its description's role
  * records, and a resumed one, which keeps its directory, must already be bound. Undefined refuses the spawn.
  */
-async function placedSpawn(
+async function resolvePlacedSpawn(
   $: ModHookContext,
   e: ModSpawnInput,
-): Promise<ModSpawnInput | undefined> {
+): Promise<{ readonly input: ModSpawnInput; readonly meta?: CachedAgentPin } | undefined> {
   if (e.resume !== undefined) {
     if ((await roleOfAgent($, e.resume.agentId)) === undefined) {
       return undefined
     }
-    return e
+    return { input: e }
   }
   const roleId = roleIdOfDescription(e.description)
   if (roleId === undefined) {
@@ -116,7 +185,7 @@ async function placedSpawn(
   if (record === undefined) {
     return undefined
   }
-  return { ...e, cwd: record.checkout }
+  return { input: { ...e, cwd: record.checkout }, meta: { roleId, record } }
 }
 
 /**
@@ -147,11 +216,21 @@ export const register: Register = (on) => {
     if (!isRoleAgentType(e.subagentType)) {
       return next(e)
     }
-    const placed = await placedSpawn($, e)
+    const placed = await resolvePlacedSpawn($, e)
     if (placed === undefined) {
       return { deny: UNPLACED_SPAWN_REFUSAL }
     }
-    return next(placed)
+    const spawned = await next(placed.input)
+    if (
+      placed.meta !== undefined &&
+      typeof spawned === "object" &&
+      spawned !== null &&
+      "agentId" in spawned &&
+      typeof spawned.agentId === "string"
+    ) {
+      cacheAgentPin(await stateRoot($), spawned.agentId, placed.meta)
+    }
+    return spawned
   }).catch((_context, e, next) => {
     if (next.called) {
       return next(e)

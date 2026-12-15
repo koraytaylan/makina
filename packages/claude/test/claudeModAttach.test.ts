@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { doublingBackoffMs } from "@makina/core/backoff.ts"
+import { registryKey } from "@makina/core/hostRegistry.ts"
+import { noop } from "@makina/core/noop.ts"
 import { encodedByteLength } from "../src/bridgeGuards.ts"
 import {
   ATTACH_SUPERSEDED_EXIT,
@@ -10,6 +12,7 @@ import {
   MAX_PAYLOAD_BYTES,
 } from "../src/bridgeProtocol.ts"
 import { ATTACH_ATTEMPTS } from "../src/modAttach.ts"
+import { ENGINE_ADDRESS_REGISTRY_NAME } from "../src/modSupport.ts"
 import { ENGINE_TEST_ENDPOINT } from "./claudeFakeEngine.ts"
 import { BRIDGE_TEST_TOKEN, EFFECT, NOTICE } from "./claudeMcpHarness.ts"
 import {
@@ -18,6 +21,8 @@ import {
   resetAttachState,
   until,
 } from "./claudeModAttachHarness.ts"
+import { deliveryHarness } from "./claudeModDeliveryHarness.ts"
+import { captureHooks } from "./claudeModLoopHarness.ts"
 
 beforeEach(resetAttachState)
 afterEach(resetAttachState)
@@ -157,4 +162,28 @@ test("a line that is no request ends that stream with nothing applied, and the m
   expect(await until(() => t.attaches.length > 1)).toBe(true)
   expect(attach.left()).toBe(true)
   expect(t.replies()).toEqual([])
+})
+
+test("an attached stream that closes without supersession forgets the cached engine address before reconnecting", async () => {
+  const t = attachHarness()
+  const first = await attachedProcess(t)
+  const host = globalThis as unknown as Record<symbol, unknown>
+  expect(host[registryKey(ENGINE_ADDRESS_REGISTRY_NAME)]).toBeDefined()
+  first.end()
+  expect(await until(() => t.attaches.length > 1)).toBe(true)
+  expect(t.h.engine.hellos.count).toBeGreaterThanOrEqual(2)
+})
+
+test("mod reload preserves wasMainChat and re-attaches via turn.start without a second session.start", async () => {
+  delete (globalThis as unknown as Record<symbol, unknown>)[registryKey("claudeModMainSession")]
+  const firstHooks = captureHooks()
+  const harnessA = deliveryHarness({ attach: { silent: false } })
+  await firstHooks["session.start"](harnessA.$, { isInteractive: true }, noop)
+  expect(await until(() => harnessA.engine.attaches.length === 1)).toBe(true)
+
+  const secondHooks = captureHooks()
+  const harnessB = deliveryHarness({ attach: { silent: false } })
+  await secondHooks["turn.start"](harnessB.$, { turnId: "t-2" }, noop)
+  expect(await until(() => harnessB.engine.attaches.length === 1)).toBe(true)
+  await secondHooks["session.end"](harnessB.$, { reason: "exit" }, noop)
 })

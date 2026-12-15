@@ -230,3 +230,33 @@ test("a server that closes the stream ends its relay with exit 1, so Claude Code
   await served.listener.close()
   expect(await within(relayed, "the relay's end")).toBe(1)
 })
+
+test("concurrent engineStream startups for the same key serialize under one guard and share one server", async () => {
+  const stateHome = await scratch()
+  const claude = Bun.spawn(["sleep", "60"], { stdio: ["ignore", "ignore", "ignore"] })
+  const environment = {
+    [XDG_STATE_HOME_KEY]: stateHome,
+    [PROJECT_DIR_VARIABLE]: await scratch(),
+    [MAKINA_ROLE_RUNTIME_KEY]: ROLE_RUNTIME_PROCESS,
+  }
+  try {
+    await withEnv(environment, async () => {
+      const root = engineRoot()
+      const key = { claudePid: claude.pid, pluginRoot: PLUGIN_ROOT }
+      const linesA: string[] = []
+      const linesB: string[] = []
+      const [first, second] = await Promise.all([
+        engineStream({ root, key, onLine: (line) => linesA.push(line) }),
+        engineStream({ root, key, onLine: (line) => linesB.push(line) }),
+      ])
+      streams.push(first, second)
+      expect(await serverDirectories(root)).toHaveLength(1)
+      first.send(bytesOf(`${initializeRequest(INITIALIZE_ID)}\n`).buffer as ArrayBuffer)
+      second.send(bytesOf(`${initializeRequest(INITIALIZE_ID + 1)}\n`).buffer as ArrayBuffer)
+      expect(await pollUntil(() => linesA.length > 0 && linesB.length > 0, WAIT)).toBe(true)
+    })
+  } finally {
+    claude.kill("SIGKILL")
+    await claude.exited
+  }
+})
