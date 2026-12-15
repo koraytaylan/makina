@@ -3449,7 +3449,8 @@ delete them.
 
 Before publishing, the release runner installs Claude Code 2.1.345 in a
 temporary directory so `install all` validates both Claude plugins against
-the same version on every run.
+the same version on every run. The import check uses the installed
+snapshot’s `bunfig.toml` to load the Solid JSX runtime for the OpenCode TUI.
 
 A release carries `install.sh`, `makina.tar.gz`, its SHA-256 and nothing else.
 `bun run release-assets <dir> develop <number>` (or `tag <tag>`) builds the same

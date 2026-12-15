@@ -82,7 +82,8 @@ jobs:
           (
             cd "$RUNNER_TEMP"
             node "$snapshot_dir/packages/cli/bin/makina.mjs" --version
-            HOME="$RUNNER_TEMP/home" SNAPSHOT_DIR="$snapshot_dir" bun -e '
+            # Load the installed bunfig.toml so the TUI uses OpenTUI's Solid JSX preload.
+            HOME="$RUNNER_TEMP/home" SNAPSHOT_DIR="$snapshot_dir" bun --cwd "$snapshot_dir" -e '
               import { join } from "node:path"
               const openCodeBase = join(process.env.HOME ?? "", ".config", "opencode", "plugins", "makina")
               await import(join(openCodeBase, "index.ts"))
