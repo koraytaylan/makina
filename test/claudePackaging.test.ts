@@ -30,6 +30,7 @@ const MOD_GRAPH_FILES = [
   "packages/claude/src/mcpToolNames.ts",
   "packages/claude/src/modAnswers.ts",
   "packages/claude/src/modAttach.ts",
+  "packages/claude/src/modAttachScheduler.ts",
   "packages/claude/src/modCommands.ts",
   "packages/claude/src/modDelivery.ts",
   "packages/claude/src/modFacts.ts",

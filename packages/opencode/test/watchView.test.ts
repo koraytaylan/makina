@@ -39,12 +39,18 @@ const IDLE = "nothing to do: no plan is waiting to be implemented"
 /** A poll interval no test outlasts. */
 const LONG_POLL_MS = 600_000
 
-/** Polls until the view of the watch is `on` with a step it does now. */
-function onView(): Promise<WatchView> {
+/** Polls until the view of the watch is `on` with a step it does now (or the expected step). */
+function onView(expectedNow?: string): Promise<WatchView> {
   let latest: WatchView = { kind: "off" }
   return pollUntil(async () => {
     latest = await watchView(root)
-    return latest.kind === "on" && latest.now !== undefined
+    if (latest.kind !== "on") {
+      return false
+    }
+    if (expectedNow !== undefined) {
+      return latest.now === expectedNow
+    }
+    return latest.now !== undefined
   }, WATCH_POLLS).then(() => latest)
 }
 
@@ -54,7 +60,7 @@ test("a watch that waits is seen on, with its start, what it does, what it last 
   const before = Date.now()
   const probe = await startWatch()
   expect(await said(probe, `Makina watch: ${IDLE}; it looks again every 60 s.`)).toBe(true)
-  const view = await onView()
+  const view = await onView(IDLE)
   expect(view).toMatchObject({ kind: "on", since: STARTED_AT, now: IDLE })
   const { nextLookAt, last } = view as Extract<WatchView, { kind: "on" }>
   expect(last).toBe(`ran ${RESULT_SLUG}`)

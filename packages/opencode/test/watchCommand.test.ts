@@ -98,6 +98,9 @@ test("the watch starts, refuses a second start in another conversation, says its
   )
   expect(await pollUntil(async () => !(await watchIsLive(root)), STOP_POLLS)).toBe(true)
   expect(await readWatchRecord(root)).toBeUndefined()
+  expect(
+    await pollUntil(() => Promise.resolve(noticed(api, "Makina watch stopped after")), STOP_POLLS),
+  ).toBe(true)
   expect(await watch(api, commands, "stop")).toBe("No watch is running for this repository.")
   expect(await watch(api, commands, "status")).toBe(
     "Makina watch: off.\nPlans in review: none.\nWork: the approved plans.",
