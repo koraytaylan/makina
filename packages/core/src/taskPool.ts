@@ -149,7 +149,7 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
         leave()
         return
       }
-      const outcome = claimOutcome(pool, scaler)
+      const outcome = claimOutcome(pool, scaler, contract)
       if (outcome.kind === "idle") {
         if (pool.active === 0) {
           leave()
@@ -259,8 +259,15 @@ type ClaimOutcome =
  * What a worker may claim right now: the first dependency-ready task, unless the
  * machine's load keeps the pool at its bound, in which case it waits.
  */
-function claimOutcome(pool: TaskPoolState, scaler: ConcurrencyScaler): ClaimOutcome {
-  const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
+function claimOutcome(
+  pool: TaskPoolState,
+  scaler: ConcurrencyScaler,
+  contract?: { readonly plan: { readonly tasks: readonly Task[] } },
+): ClaimOutcome {
+  const task = pool.queue.find((candidate) => {
+    const resolved = contract?.plan.tasks.find((item) => item.id === candidate.id) ?? candidate
+    return taskIsReady(resolved, pool.statuses)
+  })
   if (!task) {
     return { kind: "idle" }
   }

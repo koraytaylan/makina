@@ -102,8 +102,11 @@ async function stalledTurn(
     return undefined
   }
   const { tstate } = context
+  if (!claimed && tstate.rejectedWork === undefined) {
+    return undefined
+  }
   const role = implementationRole(context)
-  const work = await implementationWork(context)
+  const work = await implementationWork(context, "checking its checkout after its turn")
   if (!claimed && work === tstate.rejectedWork) {
     return {
       route: "escalate",

@@ -135,6 +135,9 @@ async function handlePromptError(
   if (error instanceof SessionUndeliveredError) {
     state.submitted = false
   }
+  if (error instanceof SessionNoReplyError && state.hiddenByCompaction && !context.recovery) {
+    return recoverCompactedReport(context)
+  }
   if (attempt < options.retries) {
     options.onNotice?.(`Transient failure; retrying (${attempt + 1}/${options.retries}).`)
     return promptAttempt(context, attempt + 1)
@@ -152,7 +155,11 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       options.signal ?? new AbortController().signal,
     )
     const turnMessages = turnWindow(messages, text, state.admitted?.id)
-    reportTurnUsage(context, turnMessages)
+    let reportedMessages = turnMessages
+    if (reportedMessages === undefined && state.hiddenByCompaction) {
+      reportedMessages = messages
+    }
+    reportTurnUsage(context, reportedMessages)
     assertTurnSucceeded(context, turnMessages)
     return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {

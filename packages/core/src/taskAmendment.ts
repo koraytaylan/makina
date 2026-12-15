@@ -41,7 +41,7 @@ async function amendTaskPlan(
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, checkpoint, task, tstate, worktree, serialized } = context
-  const work = await implementationWork(context)
+  const work = await implementationWork(context, "recording the checkout state before escalating")
   if (disputed && tstate.disputedWork === work) {
     return terminalTaskProgress(
       await failTask(

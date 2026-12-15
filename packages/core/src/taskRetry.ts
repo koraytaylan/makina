@@ -270,7 +270,8 @@ async function retryArchitect(
   state.acceptedHead = undefined
   if (
     stage === "gate" &&
-    (await implementationWork(context)) === tstate.implementation?.workAtStart
+    (await implementationWork(context, "checking whether the task changed its checkout")) ===
+      tstate.implementation?.workAtStart
   ) {
     return failStalledTask(
       state,

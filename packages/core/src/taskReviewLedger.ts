@@ -3,7 +3,8 @@ import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { higherSeverity } from "./findingSeverity.ts"
-import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
+import { atChangedCode, type ChangedLines, scopeCoversFinding } from "./reviewChangedLines.ts"
+import type { TaskReviewScope } from "./taskReviewScopes.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
 /**
@@ -268,6 +269,16 @@ function openClasses(tstate: Pick<TaskCheckpoint, "reviewLedger">): string {
   return `${countOf(titles.length, "defect class")} still open: ${titles.join("; ")}`
 }
 
+function uncoveredOpenFindings(
+  openBefore: readonly Finding[],
+  narrowedScopes: readonly TaskReviewScope[],
+  resolved?: readonly string[],
+): { remaining: Finding[]; uncovered: Finding[] } {
+  const remaining = advanceLedger(openBefore, { resolved, findings: [] })
+  const uncovered = remaining.filter((entry) => !scopeCoversFinding(narrowedScopes, entry))
+  return { remaining, uncovered }
+}
+
 export type { LedgerChanges, OpenLedger }
 export {
   advanceLedger,
@@ -278,4 +289,5 @@ export {
   rejectionChecklist,
   reviewLedgerSection,
   settleLaterFindings,
+  uncoveredOpenFindings,
 }

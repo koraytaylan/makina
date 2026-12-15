@@ -458,6 +458,7 @@ export function repairUntilResumed(
 ): Promise<ResumedRun | RepairsExhausted | undefined> {
   const { planPath, signal, budget = freshBudget() } = options
   const loop: RepairLoop = { attempts: [], cause: options.cause, budget }
+  let repairCount = 0
   return repeatSequentially(async (attempt) => {
     if (attempt === 0 && options.resumeFirst) {
       return resumeWithoutRepair(options, loop.attempts)
@@ -472,12 +473,14 @@ export function repairUntilResumed(
       }
       return { exhausted }
     }
-    const wait = repairBackoff(attempt)
+    const repairAttempt = repairCount
+    repairCount += 1
+    const wait = repairBackoff(repairAttempt)
     if (wait > 0) {
-      reportRepairWait(options, `waits ${formatDuration(wait)} before attempt ${attempt + 1}`)
+      reportRepairWait(options, `waits ${formatDuration(wait)} before attempt ${repairAttempt + 1}`)
       await options
         .notice(
-          `Makina waits ${formatDuration(wait)} before repair attempt ${attempt + 1} of the run of ${planPath}.`,
+          `Makina waits ${formatDuration(wait)} before repair attempt ${repairAttempt + 1} of the run of ${planPath}.`,
         )
         .catch((error: unknown) =>
           options.log(`makina self-repair notice failed: ${errorMessage(error)}`),
@@ -487,7 +490,7 @@ export function repairUntilResumed(
     if (signal.aborted) {
       return
     }
-    return repairAndResume(options, loop, attempt)
+    return repairAndResume(options, loop, repairAttempt)
   })
 }
 

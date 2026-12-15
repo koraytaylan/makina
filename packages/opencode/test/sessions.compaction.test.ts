@@ -233,3 +233,58 @@ test("ambiguous admission retries reuse one idempotency key", async () => {
   await promptAndExtract(api, "s1", "edit once", { retries: 1, backoffMs: 1 })
   expect(api.prompts[0]?.id).toBe(api.prompts[1]?.id)
 })
+
+const INPUT_TOKENS = 100
+const OUTPUT_TOKENS = 25
+
+test("a compaction-hidden turn recovers its report immediately without burning retries and reports post-baseline usage", async () => {
+  const h = compactedTurn()
+  h.api.ownsCompactedTurn = undefined
+  h.compacted[1] = {
+    ...h.answer,
+    tokens: {
+      input: INPUT_TOKENS,
+      output: OUTPUT_TOKENS,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
+  }
+  const recovered: TranscriptMessage[] = [
+    { type: "user", id: "recovery", text: COMPACTED_REPORT_REQUEST },
+    { type: "assistant", id: "recovery-reply", finish: "stop", text: "recovered report" },
+  ]
+  const baseContext = h.api.context.bind(h.api)
+  let stage = 0
+  let recoveryCalls = 0
+  let recoveryPrompt: string | undefined
+  const basePrompt = h.api.prompt.bind(h.api)
+  h.api.prompt = (input) => {
+    stage += 1
+    if (stage === 2) {
+      recoveryCalls += 1
+      recoveryPrompt = input.text
+      return Promise.resolve({ id: "recovery" })
+    }
+    return basePrompt(input)
+  }
+  h.api.context = (input, options) => {
+    if (stage >= 2) {
+      return Promise.resolve([...h.compacted, ...recovered])
+    }
+    return baseContext(input, options)
+  }
+  let tokensSeen = 0
+  const reply = await promptAndExtract(h.api, "architect", h.request.text, {
+    retries: 3,
+    backoffMs: 1,
+    onUsage: (usage) => {
+      tokensSeen += usage.input + usage.output
+    },
+  })
+  expect(reply).toBe("recovered report")
+  expect(recoveryPrompt).toBe(COMPACTED_REPORT_REQUEST)
+  expect(recoveryCalls).toBe(1)
+  expect(stage).toBe(2)
+  expect(tokensSeen).toBe(INPUT_TOKENS + OUTPUT_TOKENS)
+})

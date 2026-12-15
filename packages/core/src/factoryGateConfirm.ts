@@ -58,11 +58,13 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
     const [again] = await runGates([gate], integrationWorktree, deps.log, {
       signal: deps.signal,
       rejectCheckoutChanges: true,
+      bypassCache: true,
     })
     if (!again?.passed) {
       return {
         ...result,
-        output: `${result.output}\nThe host ran this gate a second time on the same tree and it failed again.`,
+        ...(again?.violation && { violation: true }),
+        output: `${(again?.violation && again.output) || result.output}\nThe host ran this gate a second time on the same tree and it failed again.`,
       }
     }
     deps.log(

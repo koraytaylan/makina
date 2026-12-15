@@ -465,13 +465,14 @@ test("a run that failed on a role delivery failure is resumed directly, without 
 })
 
 test("a refused direct resume falls back to a repair that carries the refusal in its history", async () => {
-  const { options, requests } = scripted({
+  const { options, requests, delays } = scripted({
     repairs: ["repaired"],
     admissions: [{ refused: "admission refused" }, { outcome: Promise.resolve("completed") }],
   })
   const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
   expect(await (resumed as { outcome: Promise<string> }).outcome).toBe("completed")
   expect(requests).toHaveLength(1)
+  expect(delays).toEqual([0])
   expect(requests[0]).toContain("resuming directly was refused: admission refused")
 })
 

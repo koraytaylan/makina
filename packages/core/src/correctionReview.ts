@@ -3,6 +3,7 @@
  * attempt, replaced by a fresh one when it judged nothing.
  */
 import { checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { MAX_SCOPE_SESSION_RESTARTS } from "./factoryArchitect.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
@@ -23,6 +24,7 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import type { Verdict } from "./types.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 import { parseVerdictRecord } from "./verdict.ts"
 
 /** The plan checkout a correction was committed in, and its user's words for the review. */
@@ -146,7 +148,14 @@ async function reviewerTurn(
       },
     }),
   )
-  await finishAfterTurn(deps, invokingSessionID, sessionId, turn)
+  try {
+    await finishAfterTurn(deps, invokingSessionID, sessionId, turn)
+  } catch (error) {
+    throw new UnrestoredCheckoutError(
+      `correction reviewer stop could not be confirmed: ${errorMessage(error)}`,
+      { cause: error },
+    )
+  }
   if (!sameCheckout(pinned, await checkoutState(integrationWorktree))) {
     throw new Error(
       "Read-only correction reviewer changed the plan checkout; its review is invalid",

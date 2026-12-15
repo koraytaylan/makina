@@ -9,6 +9,7 @@ import { commitAll } from "./gitTree.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   type ChangedLines,
+  hasUncoveredLedgerEntry,
   type LaterChanges,
   laterChanges,
   touchedScopes,
@@ -24,6 +25,7 @@ import {
   openLedger,
   rejectionChecklist,
   settleLaterFindings,
+  uncoveredOpenFindings,
 } from "./taskReviewLedger.ts"
 import { judgeReviewRound, reviewScopes, type TaskReviewRound } from "./taskReviewRound.ts"
 import type { TaskReviewScope } from "./taskReviewScopes.ts"
@@ -69,16 +71,7 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   const verdict = roundVerdict(round)
   state.context.tstate.reviewDispute = undefined
   if (verdict.verdict === "ACCEPT") {
-    state.context.tstate.reviewLedger = undefined
-    state.context.tstate.reviewRound = undefined
-    state.context.tstate.reviewRejectedHead = undefined
-    state.context.tstate.reviewRejectedWhole = undefined
-    state.context.tstate.reviewRecoveries = 0
-    state.accepted = true
-    // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
-    state.acceptedHead = reviewedHead
-    state.stage = "land"
-    return taskProgress(state, JSON.stringify(verdict))
+    return acceptReviewVerdict(state, review.narrowedScopes, reviewedHead, verdict)
   }
   const { context } = state
   context.tstate.reviewAttempts += 1
@@ -90,13 +83,56 @@ async function advanceTaskReview(state: TaskDriveState): Promise<TaskProgress> {
   context.tstate.reviewRound = undefined
   context.tstate.reviewRejectedHead = reviewedHead
   context.tstate.reviewRejectedWhole = round.uncovered.length === 0
-  context.tstate.rejectedWork = await implementationWork(context)
+  context.tstate.rejectedWork = await implementationWork(
+    context,
+    "recording the rejected checkout state",
+  )
   const evidence = rejectionChecklist(ledger)
   if (implementationRole(context) === "architect" && context.developerSessionId) {
     // The live architect holds the context, and a report-only diagnosis would forbid it to edit.
     state.reviewCorrection = evidence
   }
   return retryTaskImplementation(state, "review", evidence, minorCorrection(context, ledger))
+}
+
+function acceptReviewVerdict(
+  state: TaskDriveState,
+  narrowedScopes: readonly TaskReviewScope[] | undefined,
+  reviewedHead: string,
+  verdict: Verdict,
+): TaskProgress | Promise<TaskProgress> {
+  const { context } = state
+  const openBefore = context.tstate.reviewLedger ?? []
+  if (openBefore.length > 0 && narrowedScopes !== undefined) {
+    const { remaining, uncovered } = uncoveredOpenFindings(
+      openBefore,
+      narrowedScopes,
+      verdict.resolved,
+    )
+    if (uncovered.length > 0) {
+      context.tstate.reviewAttempts += 1
+      context.tstate.reviewLedger = remaining
+      context.tstate.reviewRound = undefined
+      context.tstate.reviewRejectedHead = reviewedHead
+      context.tstate.reviewRejectedWhole = false
+      return retryTaskImplementation(
+        state,
+        "review",
+        `A narrowed later round cannot drop open findings outside its executed scopes:\n${rejectionChecklist(uncovered)}`,
+        minorCorrection(context, remaining),
+      )
+    }
+  }
+  context.tstate.reviewLedger = undefined
+  context.tstate.reviewRound = undefined
+  context.tstate.reviewRejectedHead = undefined
+  context.tstate.reviewRejectedWhole = undefined
+  context.tstate.reviewRecoveries = 0
+  state.accepted = true
+  // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
+  state.acceptedHead = reviewedHead
+  state.stage = "land"
+  return taskProgress(state, JSON.stringify(verdict))
 }
 
 /** Corrections a task may be granted outside its retry budget for rounds that left only minor findings. */
@@ -177,6 +213,8 @@ type TaskReview =
       reviewedHead: string
       /** The lines changed since the rejected snapshot; undefined when a first round or unmeasured. */
       changed: ChangedLines | undefined
+      /** Executed range scopes when a later round narrowed scopes without running cross-cutting. */
+      narrowedScopes?: TaskReviewScope[]
     }
   | { kind: "unchanged"; reviewedHead: string }
 
@@ -216,13 +254,19 @@ async function selectReviewScopes(
   context: TaskRunContext,
   review: { base: string; head: string },
   later: LaterChanges | undefined,
-): Promise<{ scopes: TaskReviewScope[]; crossCutting: boolean }> {
+): Promise<{ scopes: TaskReviewScope[]; crossCutting: boolean; narrowed: boolean }> {
   const allScopes = await reviewScopes(context, review)
   if (later === undefined) {
-    return { scopes: allScopes, crossCutting: true }
+    return { scopes: allScopes, crossCutting: true, narrowed: false }
   }
-  const scopes = touchedScopes(allScopes, later.lines, context.tstate.reviewLedger ?? [])
-  return { scopes, crossCutting: scopes.length >= 2 }
+  const open = context.tstate.reviewLedger ?? []
+  const scopes = touchedScopes(allScopes, later.lines, open)
+  const crossCutting = scopes.length >= 2 || hasUncoveredLedgerEntry(open, scopes)
+  return {
+    scopes,
+    crossCutting,
+    narrowed: scopes.length > 0 && scopes.length < allScopes.length && !crossCutting,
+  }
 }
 
 /** Commits the task's changes as the review snapshot, hook-free, so the reviewer judges exactly the tree the gates proved. */
@@ -274,7 +318,7 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
   }
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
   const ledger = openLedger(context, contractChanged)
-  const { scopes, crossCutting } = await selectReviewScopes(context, review, later)
+  const { scopes, crossCutting, narrowed } = await selectReviewScopes(context, review, later)
   const { model } = stage
   let reviewers = `a fresh read-only subagent on ${model} judges the diff`
   if (scopes.length > 0) {
@@ -296,7 +340,13 @@ async function requestTaskReview(context: TaskRunContext): Promise<TaskReview> {
     { context, pinned, diff, ledger, provenance, changesOnly, crossCutting },
     scopes,
   )
-  return { kind: "judged", round, reviewedHead, changed: later?.lines }
+  return {
+    kind: "judged",
+    round,
+    reviewedHead,
+    changed: later?.lines,
+    ...(narrowed && { narrowedScopes: scopes }),
+  }
 }
 
 export { advanceTaskReview }

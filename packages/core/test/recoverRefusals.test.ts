@@ -237,3 +237,19 @@ test("repair acceptance pins resumable integration edits while recovery refuses 
   expect(await readFile(join(h.path, "unaccepted.ts"), "utf8")).toBe("resumable work\n")
   expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
 })
+
+test("refused recovery with refreshAmendments leaves amendment budgets unchanged on disk", async () => {
+  const h = await fixture()
+  h.checkpoint.tasks.a = {
+    ...h.checkpoint.tasks.a,
+    amendmentAttempts: 2,
+    toolchainAmendments: 1,
+  }
+  await saveCheckpoint(h.root, h.checkpoint)
+  await gitOk(h.root, ["switch", "-q", "-c", "elsewhere"])
+  const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  await expect(recoverFactoryRun(h.root, "4", { refreshAmendments: true })).rejects.toThrow(
+    "refused: recovery must run on the saved, configured base branch",
+  )
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
+})

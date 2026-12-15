@@ -260,10 +260,10 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
         `refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`,
     )
   }
+  const { head, settled } = await settledBase(root, plan, checkpoint)
   if (options.refreshAmendments) {
     await refreshAmendmentBudgets(root, checkpoint)
   }
-  const { head, settled } = await settledBase(root, plan, checkpoint)
   const saved = structuredClone(checkpoint)
   const baseMoved = checkpoint.base !== head
   await assertAmendmentOnDeletedBase(root, checkpoint, head, options)

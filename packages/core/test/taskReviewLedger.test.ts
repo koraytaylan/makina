@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test"
+import { hasUncoveredLedgerEntry } from "../src/reviewChangedLines.ts"
 import {
   advanceLedger,
   CONTRACT_CHANGED_NOTE,
   rejectionChecklist,
   reviewLedgerSection,
+  uncoveredOpenFindings,
 } from "../src/taskReviewLedger.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "../src/types.ts"
 
@@ -166,4 +168,16 @@ test("changes that could not be measured send the packet to the whole diff", () 
   expect(reviewLedgerSection({ entries: OPEN.entries }, { kind: "unmeasured" })).toContain(
     "(the rejected snapshot is unknown; judge the whole diff)",
   )
+})
+
+test("hasUncoveredLedgerEntry and uncoveredOpenFindings retain uncovered or fileless open findings", () => {
+  const scopes = [{ id: "S1", ranges: [{ file: "src/a.ts", start: 1, end: 20 }], material: [] }]
+  const covered = { ...defect("Covered"), file: "src/a.ts:10" }
+  const uncovered = { ...defect("Uncovered"), file: "src/b.ts:5" }
+  const fileless: Finding = { title: "Cross-file contract", severity: "major" }
+  expect(hasUncoveredLedgerEntry([covered], scopes)).toBe(false)
+  expect(hasUncoveredLedgerEntry([covered, fileless], scopes)).toBe(true)
+  expect(hasUncoveredLedgerEntry([covered, uncovered], scopes)).toBe(true)
+  expect(uncoveredOpenFindings([covered, uncovered], scopes, ["L1"]).uncovered).toEqual([uncovered])
+  expect(uncoveredOpenFindings([covered, uncovered], scopes, ["L1", "L2"]).uncovered).toEqual([])
 })

@@ -1,4 +1,5 @@
 import type { SpawnedAgent } from "./cardRoleSessions.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import { finishAfterTurn, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
@@ -6,6 +7,7 @@ import type { FactoryDeps } from "./factoryTypes.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import type { SpawnOptions } from "./sessions.ts"
+import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
 
 /**
  * Per-call bound on fresh-session replacements inside one sequential scope: a
@@ -88,7 +90,14 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
       attemptAgent(scope.agent, attempt),
     )
     const outcome = await settled(scope.turn(sessionId))
-    await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)
+    try {
+      await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)
+    } catch (finishError) {
+      throw new UnrestoredCheckoutError(
+        `architect session stop could not be confirmed: ${errorMessage(finishError)}`,
+        { cause: finishError },
+      )
+    }
     if (!("error" in outcome)) {
       return scope.onSuccess(outcome.value)
     }

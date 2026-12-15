@@ -214,12 +214,34 @@ function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   )
 }
 
+/** Whether any scope range in `scopes` covers the file cited by `finding`. */
+function scopeCoversFinding<T extends { ranges: ScopeSite[] }>(
+  scopes: readonly T[],
+  finding: Finding,
+): boolean {
+  const site = findingSite(finding)
+  if (site === undefined) {
+    return false
+  }
+  return scopes.some((scope) => scope.ranges.some((range) => sameFile(range.file, site.path)))
+}
+
+/** Whether any open ledger entry is fileless or cites a file outside every range in `scopes`. */
+function hasUncoveredLedgerEntry<T extends { ranges: ScopeSite[] }>(
+  ledger: readonly Finding[],
+  scopes: readonly T[],
+): boolean {
+  return ledger.some((entry) => !scopeCoversFinding(scopes, entry))
+}
+
 export {
   atChangedCode,
   type ChangedLines,
   changedLinesOf,
   changesByScope,
+  hasUncoveredLedgerEntry,
   type LaterChanges,
   laterChanges,
+  scopeCoversFinding,
   touchedScopes,
 }

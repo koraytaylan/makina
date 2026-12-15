@@ -161,10 +161,13 @@ async function workIdentity({ checkpoint, deps, worktree }: TaskRunContext): Pro
   return `${content}@${approvedPlanRef(checkpoint)}`
 }
 
-/** {@link workIdentity} taken before a role's turn, shown as a step of the task while it is read. */
-async function implementationWork(context: TaskRunContext): Promise<string> {
+/** {@link workIdentity} taken around a role's turn, shown as a step of the task while it is read. */
+async function implementationWork(
+  context: TaskRunContext,
+  step = "fingerprinting its checkout before its turn",
+): Promise<string> {
   const { deps, task } = context
-  await announceTaskStep(deps, task.id, "fingerprinting its checkout before its turn", "setup")
+  await announceTaskStep(deps, task.id, step, "setup")
   return workIdentity(context)
 }
 

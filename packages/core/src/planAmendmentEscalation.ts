@@ -46,11 +46,11 @@ function onlyToolchainsChanged(previous: Plan, amended: Plan): boolean {
 async function refundToolchainAmendment(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
-  input: { taskId: string; tstate: TaskCheckpoint; amended: Plan },
+  input: { taskId: string; tstate: TaskCheckpoint; previous?: Plan; amended: Plan },
 ): Promise<void> {
-  const { taskId, tstate, amended } = input
+  const { taskId, tstate, previous = deps.plan, amended } = input
   const refunded = tstate.toolchainAmendments ?? 0
-  if (refunded >= MAX_TOOLCHAIN_AMENDMENTS || !onlyToolchainsChanged(deps.plan, amended)) {
+  if (refunded >= MAX_TOOLCHAIN_AMENDMENTS || !onlyToolchainsChanged(previous, amended)) {
     return
   }
   tstate.toolchainAmendments = refunded + 1
@@ -103,7 +103,7 @@ async function refundInterruptedEscalation(
   refund: () => void,
 ): Promise<void> {
   const { deps, checkpoint, integrationWorktree, before, scratch } = scope
-  if (error instanceof PlanAmendmentBoundaryError) {
+  if (error instanceof UnrestoredCheckoutError) {
     return
   }
   if (!scratch) {

@@ -149,7 +149,11 @@ async function judgedCorrection(
     return await architectCorrection(scope, rejection)
   } catch (error) {
     deps.signal?.throwIfAborted()
-    if (error instanceof IntegrationReviewStoppedError || (await runStopRequested(deps))) {
+    if (
+      error instanceof IntegrationReviewStoppedError ||
+      error instanceof UnrestoredCheckoutError ||
+      (await runStopRequested(deps))
+    ) {
       throw error
     }
     return { corrected: false, reason: `the correction did not complete: ${errorMessage(error)}` }
