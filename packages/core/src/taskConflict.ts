@@ -49,25 +49,36 @@ async function resolveTaskConflict(
   options: TaskLandingRun,
   conflicts: string[],
 ): Promise<void> {
-  const { plan } = deps
   const { checkpoint, task } = options
   const { worktree } = checkpoint.tasks[task.id]
   const context = await replayTaskContext(deps, options)
+  let outcome: "resolved" | "amended" | "failed"
   try {
-    if (!(await runConflictImplementation(context, conflicts))) {
-      return
-    }
+    outcome = await runConflictImplementation(context, conflicts)
   } finally {
     await removeDeveloper(context)
   }
-  await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
-  await writeTaskStatus(worktree, plan, task, { status: "in_review" })
-  // commitAll stages the whole working tree (`stageAll`, as `git add --all`), which stages every
-  // conflicted path and so marks it resolved; conflict markers were already rejected above.
-  await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
-  // The merge can change instruction files under the task's touches.
-  context.instructions = await collectInstructionFiles(worktree, task.touches)
-  options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay))
+  if (outcome === "failed") {
+    return
+  }
+  if (outcome === "resolved") {
+    await restorePlanRecord(worktree, deps.plan.relPath, checkpoint.planBranch)
+    await writeTaskStatus(worktree, deps.plan, task, { status: "in_review" })
+    // commitAll stages the whole working tree (`stageAll`, as `git add --all`), which stages every
+    // conflicted path and so marks it resolved; conflict markers were already rejected above.
+    await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
+  } else {
+    context.deps = { ...deps, plan: options.contract.plan, stageNote: "replay" }
+  }
+  // The merge or amendment can change instruction files under the task's touches.
+  context.instructions = await collectInstructionFiles(worktree, context.task.touches)
+  let initialStage: "architect" | "gate" = "gate"
+  if (outcome === "amended") {
+    initialStage = "architect"
+  }
+  options.onReplayAccepted?.(
+    await verifyConflictReplay(context, options.advanceReplay, initialStage),
+  )
 }
 
 /**
@@ -81,7 +92,7 @@ async function resolveTaskConflict(
 async function runConflictImplementation(
   context: TaskRunContext,
   conflicts: string[],
-): Promise<boolean> {
+): Promise<"resolved" | "amended" | "failed"> {
   const { deps, worktree, tstate } = context
   const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
@@ -105,7 +116,7 @@ async function runConflictImplementation(
   }
   const unresolved = await conflictMarkerPaths(worktree, conflicts)
   if (unresolved.length === 0) {
-    return true
+    return "resolved"
   }
   const evidence = `Unresolved conflict markers remain in: ${unresolved.join(", ")}`
   await collectFailureDiagnosis(context, evidence)
@@ -154,12 +165,18 @@ async function abortConflictMerge(worktree: string): Promise<void> {
  * a developer retry, a reply with no valid report spends one.
  * @returns False, since the conflict stays unresolved; a terminal task failure throws.
  */
-async function rerouteConflict(context: TaskRunContext, reroute: WorkerReroute): Promise<false> {
+async function rerouteConflict(
+  context: TaskRunContext,
+  reroute: WorkerReroute,
+): Promise<"amended" | "failed"> {
   await abortConflictMerge(context.worktree)
-  throwIfTerminal(
-    await rerouteTask({ context, stage: "develop", accepted: false }, reroute, { consult: false }),
-  )
-  return false
+  const planBefore = context.contract.plan
+  const replayState: TaskDriveState = { context, stage: "develop", accepted: false }
+  throwIfTerminal(await rerouteTask(replayState, reroute, { consult: false }))
+  if (replayState.stage === "architect" && context.contract.plan !== planBefore) {
+    return "amended"
+  }
+  return "failed"
 }
 
 /**
@@ -194,8 +211,9 @@ async function replayTaskContext(
 async function verifyConflictReplay(
   context: TaskRunContext,
   advance: StageAdvance,
+  initialStage: "architect" | "gate" = "gate",
 ): Promise<string> {
-  const state: TaskDriveState = { context, stage: "gate", accepted: false }
+  const state: TaskDriveState = { context, stage: initialStage, accepted: false }
   try {
     await verifyReplayRounds(state, advance)
   } finally {

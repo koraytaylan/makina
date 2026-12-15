@@ -151,21 +151,43 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
   })
 }
 
+function currentLanding(
+  deps: FactoryDeps,
+  options: TaskLandingRun & { readonly attempt: number },
+): {
+  readonly deps: FactoryDeps
+  readonly options: TaskLandingRun & { readonly attempt: number }
+} {
+  const currentPlan = options.contract.plan
+  const currentTask =
+    currentPlan.tasks.find((candidate) => candidate.id === options.task.id) ?? options.task
+  let nextDeps = deps
+  if (currentPlan !== deps.plan) {
+    nextDeps = { ...deps, plan: currentPlan }
+  }
+  let nextOptions = options
+  if (currentTask !== options.task) {
+    nextOptions = { ...options, task: currentTask }
+  }
+  return { deps: nextDeps, options: nextOptions }
+}
+
 /** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
 async function attemptTaskLanding(
   deps: FactoryDeps,
   options: TaskLandingRun & { readonly attempt: number },
 ): Promise<{ kind: "retry" } | { kind: "exhausted" } | { kind: "landed"; oid: string }> {
-  const { checkpoint, task, serialized, attempt } = options
+  const current = currentLanding(deps, options)
+  const { checkpoint, task, serialized, attempt } = current.options
   const { integrationWorktree } = checkpoint
   const { worktree } = checkpoint.tasks[task.id]
   const oid = await serialized(async () => {
-    const taskOid = await verifiedTaskRevision(deps, options)
-    await refuseHostConfiguration(deps, options, taskOid)
+    const taskOid = await verifiedTaskRevision(current.deps, current.options)
+    await refuseHostConfiguration(current.deps, current.options, taskOid)
     // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
-    const result = await mergeTaskRevision(deps, integrationWorktree, taskOid, task.id)
+    const result = await mergeTaskRevision(current.deps, integrationWorktree, taskOid, task.id)
     if (result.code === 0) {
-      return finishTaskLanding(deps, options, taskOid)
+      return finishTaskLanding(current.deps, current.options, taskOid)
     }
     if (result.conflicts.length === 0) {
       // A merge Git started but could not commit (a signature it cannot make)
@@ -178,13 +200,15 @@ async function attemptTaskLanding(
   })
   if (oid) {
     // Cleanup runs outside the landing chain so it never delays another task's landing.
-    await cleanUpLandedTask(deps, options)
+    await cleanUpLandedTask(current.deps, current.options)
     return { kind: "landed", oid }
   }
   if (attempt >= MAX_MERGE_ATTEMPTS) {
     return { kind: "exhausted" }
   }
-  deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
+  current.deps.log(
+    `task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`,
+  )
   const headBefore = await revParse(worktree, "HEAD")
   const replay = await mergeBranch(
     worktree,
@@ -192,7 +216,7 @@ async function attemptTaskLanding(
     `chore: merge plan head into ${task.id}`,
   )
   if (replay.conflicts.length > 0) {
-    await resolveTaskConflict(deps, options, replay.conflicts)
+    await resolveTaskConflict(current.deps, current.options, replay.conflicts)
     return { kind: "retry" }
   }
   if (replay.code !== 0) {
@@ -203,7 +227,7 @@ async function attemptTaskLanding(
     throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
   }
   if ((await revParse(worktree, "HEAD")) !== headBefore) {
-    await verifyCleanConflictReplay(deps, options)
+    await verifyCleanConflictReplay(current.deps, current.options)
   }
   return { kind: "retry" }
 }

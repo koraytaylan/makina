@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test"
-import { readFile, writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { planBlockerReport } from "@makina/core/test/developerReport.ts"
-import { PLAN_RECORD_PATH, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import {
+  AUTHORIZATION_PATH,
+  FACTORY_TEST_TIMEOUT_MS,
+  PLAN_RECORD_PATH,
+  registerFactoryE2eHooks,
+  WHITESPACE_CHECK,
+} from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import {
   blockTask0101,
@@ -11,7 +17,7 @@ import {
   recordAmendmentAuthorization,
 } from "./factoryE2eProtectedHelpers.ts"
 import { amendersOf, blockedTaskGrant, editPacketAndClaimSuccess } from "./factoryE2eRunHelpers.ts"
-import { ACCEPT, devWork } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -138,3 +144,96 @@ test("an architect's plan-record edit escalates to the one recorded plan amendme
   expect(landed).toContain("The recorded amendment.")
   expect(landed).not.toContain("A forged unrecorded criterion.")
 })
+
+async function amendBlockedTaskCriterion(
+  prompt: string,
+  amendedCriterion: string,
+): Promise<string> {
+  const authPath = AUTHORIZATION_PATH.exec(prompt)?.groups?.path
+  if (!authPath) {
+    throw new Error("amendment packet did not name the authorization record")
+  }
+  const tasksDir = join(authPath, "..", "tasks")
+  const taskFile = (await readdir(tasksDir)).find((name) => {
+    const dash = name.indexOf("-")
+    return dash >= 0 && name.endsWith(".md") && prompt.includes(name.slice(dash + 1, -".md".length))
+  })
+  if (!taskFile) {
+    throw new Error("amendment packet did not name the blocked task file")
+  }
+  const criterion = join(tasksDir, taskFile)
+  await writeFile(
+    criterion,
+    (await readFile(criterion, "utf8")).replace(
+      "- **Done when:**",
+      `- **Done when:** ${amendedCriterion}, and`,
+    ),
+  )
+  await recordAmendmentAuthorization(prompt)
+  return "Amended the task criterion for the conflict."
+}
+
+test(
+  "a plan amendment during conflict resolution replays architect, gates, and review under the amended plan",
+  async () => {
+    const amendedCriterion = "the conflict-amended criterion holds"
+    const order: string[] = []
+    let amended = false
+    const reviewPrompts: string[] = []
+    const h = await harness(
+      "conflict-plan-amendment",
+      "true",
+      {
+        develop: async ({ prompt }) => {
+          const reply = await devWork(prompt)
+          await writeFile(
+            join(checkoutOf(prompt), "bun.lock"),
+            `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
+          )
+          return reply
+        },
+        resolve: async ({ ordinal, prompt }) => {
+          order.push(`resolve:${ordinal}`)
+          if (ordinal <= 2) {
+            return planBlockerReport("Frozen contract requirement", ["Inspected"], ["Conflict"])
+          }
+          await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
+          return "Resolved under the amended contract."
+        },
+        amendment: ({ prompt }) => {
+          order.push("amendment")
+          amended = true
+          return amendBlockedTaskCriterion(prompt, amendedCriterion)
+        },
+        takeover: ({ prompt }) => {
+          order.push("takeover")
+          expect(prompt).toContain(amendedCriterion)
+          return devWork(prompt)
+        },
+        review: (input) => {
+          if (amended) {
+            order.push("review")
+            reviewPrompts.push(input.prompt)
+          }
+          return ACCEPT(input)
+        },
+      },
+      { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+    )
+    h.config.gates.push(WHITESPACE_CHECK)
+    expect(await h.run()).toStartWith("completed:")
+    const amendIdx = order.indexOf("amendment")
+    const takeoverIdx = order.indexOf("takeover", amendIdx)
+    const reviewIdx = order.indexOf("review", takeoverIdx)
+    expect(amendIdx).toBeGreaterThan(-1)
+    expect(takeoverIdx).toBeGreaterThan(amendIdx)
+    expect(reviewIdx).toBeGreaterThan(takeoverIdx)
+    expect(reviewPrompts.some((prompt) => prompt.includes(amendedCriterion))).toBe(true)
+    const tasksDir = join(h.root, PLAN_RECORD_PATH, "tasks")
+    const texts = await Promise.all(
+      (await readdir(tasksDir)).map((file) => readFile(join(tasksDir, file), "utf8")),
+    )
+    expect(texts.some((text) => text.includes(amendedCriterion))).toBe(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
