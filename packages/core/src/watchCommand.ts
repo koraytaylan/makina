@@ -14,6 +14,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import {
+  isLegacyScopedWatch,
   liveModes,
   readWatchRecord,
   registeredWatchOf,
@@ -202,6 +203,12 @@ async function stopWatchCommand(root: string): Promise<MakinaToolResult> {
   if (damaged !== undefined) {
     return {
       content: `No watch is running for this repository; its damaged record was removed, so no watch resumes at the next plugin load (${damaged}).`,
+    }
+  }
+  if (record !== undefined && isLegacyScopedWatch(record)) {
+    return {
+      content:
+        "No watch is running for this repository; the saved record with no verified tracker was removed.",
     }
   }
   return {

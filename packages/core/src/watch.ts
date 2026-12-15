@@ -9,7 +9,12 @@ import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { intakeStep } from "./intake.ts"
 import { journalFailure } from "./journal.ts"
-import { removeWatchRecord, startWatchControl, writeWatchRecord } from "./modeControl.ts"
+import {
+  removeWatchRecord,
+  startWatchControl,
+  type WatchStart,
+  writeWatchRecord,
+} from "./modeControl.ts"
 import { personStop, planStart } from "./modeRuns.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { ImplementDependencies, PluginWorkflows } from "./pluginContract.ts"
@@ -35,15 +40,6 @@ import {
 /** Milliseconds in one second of `[watch] poll_seconds`. */
 const MILLISECONDS_PER_SECOND = 1000
 
-/** The conversation and checkout one watch serves, and when it was first started. */
-interface WatchStart {
-  readonly sessionId: string
-  readonly root: string
-  readonly startedAt: number
-  /** The key of the one tracker item to implement end to end, then end; absent for the watch of every item. */
-  readonly item?: string
-}
-
 /**
  * How a watch ended: a person stopped it, the plugin unloaded, the provider halted `slug`, or it
  * failed on `cause` outside a step, where no wait could take the failure.
@@ -67,7 +63,8 @@ function watchPorts(
     start: planStart(workflows, input),
     intake: intakeStep,
     read: (request) => workflows.planning.readItem(request),
-    source: (root, config) => workSourceOf({ root, config }),
+    source: (root, config, scopedTracker) =>
+      scopedTracker?.connect() ?? workSourceOf({ root, config }),
     pollMs: (config) => config.watchPollSeconds * MILLISECONDS_PER_SECOND,
   }
 }
@@ -90,12 +87,7 @@ async function beginWatch(
     onCleanupFailure: (step, error) => log(`${name} could not ${step}: ${errorMessage(error)}`),
   })
   try {
-    await writeWatchRecord(start.root, {
-      root: start.root,
-      sessionId: start.sessionId,
-      startedAt: start.startedAt,
-      ...(start.item !== undefined && { item: start.item }),
-    })
+    await writeWatchRecord(start.root, start)
   } catch (error) {
     await control.dispose()
     throw error
@@ -110,10 +102,8 @@ async function beginWatch(
   noteActivity({ root: start.root, activity, log })
   const watch: WatchSession = {
     ...host,
-    sessionId: start.sessionId,
-    root: start.root,
+    ...start,
     name,
-    ...(start.item !== undefined && { item: start.item }),
     control,
     mode: {
       name,
@@ -250,5 +240,5 @@ function endNotice(watch: WatchSession, end: WatchEnd): string {
   return `${name} ended: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. Resolve the provider problem, then run ${restartCommand(watch)} or /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
-export type { WatchStart, WatchWorkflows }
+export type { WatchWorkflows }
 export { beginWatch, watchPorts }

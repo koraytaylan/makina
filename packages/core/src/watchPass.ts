@@ -24,7 +24,7 @@ import {
 } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
-import { resolveTracker } from "./services.ts"
+import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
@@ -229,20 +229,45 @@ async function readSettings(watch: WatchSession): Promise<PassStep | undefined> 
   }
 }
 
-/**
- * The plans of the one item a scoped run implements, from the intake record that took it: none until
- * it is read. Undefined for the watch of every item, which runs any plan.
- */
-async function itemPlans(watch: WatchSession): Promise<ReadonlySet<string> | undefined> {
+/** Check a scoped watch against the pass's settings and keep one resolution for both plans and intake. */
+async function scopedTracker(watch: WatchSession): Promise<ResolvedTracker | PassStep | undefined> {
   const { item, config, root } = watch
   if (item === undefined) {
     return undefined
   }
   if (config.source === undefined) {
-    return new Set()
+    return {
+      kind: "ended",
+      notice: `${watch.name} ended: the settings no longer name a tracker as the source of work, so item ${item} can be neither continued nor closed. Name the tracker in [source] again, then run /${IMPLEMENT_COMMAND_NAME} ${item} again.`,
+    }
   }
-  const { target } = await resolveTracker({ root, config }, config.source)
-  const record = (await listIntakeRecords(root, target)).find((candidate) => candidate.key === item)
+  const { source } = config
+  const resolved = await named("resolve the item's tracker", () =>
+    resolveTracker({ root, config }, source),
+  )
+  if (resolved.target.tracker !== watch.tracker) {
+    return {
+      kind: "ended",
+      notice: `${watch.name} ended: the configured tracker differs from the tracker it started with. Restore the original tracker for item ${item}, then run /${IMPLEMENT_COMMAND_NAME} ${item} again.`,
+    }
+  }
+  return resolved
+}
+
+/**
+ * The plans of the one item a scoped run implements, from the intake record that took it: none until
+ * it is read. Undefined for the watch of every item, which runs any plan.
+ */
+async function itemPlans(
+  watch: WatchSession,
+  scoped: ResolvedTracker | undefined,
+): Promise<ReadonlySet<string> | undefined> {
+  if (scoped === undefined) {
+    return undefined
+  }
+  const record = (await listIntakeRecords(watch.root, scoped.target)).find(
+    (candidate) => candidate.key === watch.item,
+  )
   return new Set(record?.plans ?? [])
 }
 
@@ -311,6 +336,10 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   if (unreadable !== undefined) {
     return unreadable
   }
+  const scoped = await scopedTracker(watch)
+  if (scoped !== undefined && "kind" in scoped) {
+    return scoped
+  }
   const { log, root, notify, attempted, control } = watch
   const read = plansForPass(() => readPlans(root))
   doingNow(watch, "looking for a run under way")
@@ -328,7 +357,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return NEXT_PASS
   }
   const plans = await read()
-  const own = await named("read the item's plans", () => itemPlans(watch))
+  const own = await named("read the item's plans", () => itemPlans(watch, scoped))
   const {
     held: [held],
     plans: latestPlans,
@@ -339,10 +368,10 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   if (watch.config.delivery !== undefined && held !== undefined) {
     return { kind: "wait", reason: reviewWait(held) }
   }
-  return (await runNextPlan(watch, own, latestPlans)) ?? intakePass(watch, latestPlans)
+  return (await runNextPlan(watch, own, latestPlans)) ?? intakePass(watch, latestPlans, scoped)
 }
 
-/** One pass's step; a step that failed is a wait that names its cause, never the end of the watch. */
+/** One pass's step; an error is a wait that names its cause. */
 function watchStep(watch: WatchSession): Promise<PassStep> {
   return passStep(watch).catch(
     (error: unknown): PassStep => ({ kind: "wait", reason: errorMessage(error) }),

@@ -21,11 +21,11 @@ import {
 import {
   fakeSource,
   ITEM,
-  SHORT_POLL_MS,
   STARTED_AT,
   said,
   startWatch,
   stopWatch,
+  trackerSettings,
   unloadWatch,
   WATCH_POLLS,
   WATCH_SESSION,
@@ -79,9 +79,19 @@ test("the view of the watch is off again once it stopped, and nothing of its ste
 
 test("a watch scoped to one item names it in the view", async () => {
   await repository()
+  await trackerSettings()
   const probe = await startWatch(
-    { source: () => Promise.resolve(fakeSource()), pollMs: () => SHORT_POLL_MS },
-    ITEM.key,
+    {
+      source: () => Promise.resolve(fakeSource()),
+      intake: () =>
+        Promise.resolve({
+          kind: "in-progress",
+          item: ITEM,
+          plans: [RESULT_SLUG],
+          cause: "the tracker could not be reached",
+        }),
+    },
+    { item: ITEM.key, tracker: fakeSource().target.tracker },
   )
   expect(await onView()).toMatchObject({ kind: "on", item: ITEM.key })
   await stopWatch(probe)
@@ -102,6 +112,7 @@ test("a record without a process is a watch that resumes, with its item when it 
     sessionId: WATCH_SESSION,
     startedAt: STARTED_AT,
     item: ITEM.key,
+    tracker: fakeSource().target.tracker,
   })
   expect(await watchView(root)).toEqual({ kind: "resumes", item: ITEM.key, since: STARTED_AT })
 })

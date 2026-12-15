@@ -186,6 +186,14 @@ test("a damaged watch record is named, never read as a watch that is off", async
     ["{", "it is not JSON"],
     ["[]", "it must hold exactly root, sessionId, startedAt"],
     [JSON.stringify({ ...RECORD, extra: 1 }), "it must hold exactly root, sessionId, startedAt"],
+    [
+      JSON.stringify({ ...RECORD, tracker: "wrong" }),
+      "it must hold exactly root, sessionId, startedAt",
+    ],
+    [
+      JSON.stringify({ ...RECORD, item: "7", tracker: "wrong" }),
+      "tracker must be a sha256 digest in hex",
+    ],
     [JSON.stringify({ ...RECORD, root: "" }), "root must be a non-empty string"],
     [JSON.stringify({ ...RECORD, sessionId: 7 }), "sessionId must be a non-empty string"],
     [

@@ -13,6 +13,7 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
 import {
+  isLegacyScopedWatch,
   readWatchRecord,
   registeredWatchOf,
   unverifiedWatchText,
@@ -109,6 +110,9 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
     return `${runName(record?.item)}: on${where}, running in another process, which alone knows what it is doing now.`
   }
   if (record !== undefined) {
+    if (isLegacyScopedWatch(record)) {
+      return `${runName(record.item)}: off; its saved record has no verified tracker.`
+    }
     return `${runName(record.item)}: off; it resumes at the next plugin load in ${conversationOf(record, asking)} (on since ${since(record.startedAt)}).`
   }
   return `${WATCH_NAME}: off.`

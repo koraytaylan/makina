@@ -31,6 +31,7 @@ import {
 } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 /** Abort reason recorded when a kill switch stops auto mode. */
@@ -72,17 +73,31 @@ interface ModeTarget {
 }
 
 /** That the watch is on: the checkout it runs in and the conversation it reports to. */
-interface WatchRecord {
+interface WatchRecordBase {
   root: string
   sessionId: string
   /** When it was started, in milliseconds since the epoch. */
   startedAt: number
-  /** The key of the one tracker item this watch implements end to end, then ends; absent for the watch of every item. */
-  item?: string
+}
+
+/** The key and tracker identity of a run scoped to one item, kept together across a reload. */
+type WatchScope =
+  | { readonly item?: undefined; readonly tracker?: undefined }
+  | { readonly item: string; readonly tracker: string }
+
+type WatchStart = WatchRecordBase & WatchScope
+
+/** Older records can name an item without a verified tracker. They cannot start a watch. */
+type LegacyScopedWatch = WatchRecordBase & { item: string; tracker?: undefined }
+type WatchRecord = WatchStart | LegacyScopedWatch
+
+function isLegacyScopedWatch(record: WatchRecord): record is LegacyScopedWatch {
+  return record.item !== undefined && record.tracker === undefined
 }
 
 const WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = ["root", "sessionId", "startedAt"]
-const SCOPED_WATCH_RECORD_KEYS: readonly (keyof WatchRecord)[] = [...WATCH_RECORD_KEYS, "item"]
+const LEGACY_SCOPED_WATCH_RECORD_KEYS = [...WATCH_RECORD_KEYS, "item"]
+const SCOPED_WATCH_RECORD_KEYS = [...LEGACY_SCOPED_WATCH_RECORD_KEYS, "tracker"]
 
 type ModeOptions = Pick<ControlOptions, "pollIntervalMs" | "onCleanupFailure">
 
@@ -339,13 +354,21 @@ function watchRecordIssue(value: unknown): string | undefined {
   if (
     !(
       isPlainRecord(value) &&
-      (hasExactKeys(value, WATCH_RECORD_KEYS) || hasExactKeys(value, SCOPED_WATCH_RECORD_KEYS))
+      (hasExactKeys(value, WATCH_RECORD_KEYS) ||
+        hasExactKeys(value, LEGACY_SCOPED_WATCH_RECORD_KEYS) ||
+        hasExactKeys(value, SCOPED_WATCH_RECORD_KEYS))
     )
   ) {
-    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}, and may hold item`
+    return `it must hold exactly ${WATCH_RECORD_KEYS.join(", ")}, and may also hold item and its tracker`
   }
   if (Object.hasOwn(value, "item") && (typeof value.item !== "string" || value.item === "")) {
     return "item must be a non-empty string"
+  }
+  if (
+    Object.hasOwn(value, "tracker") &&
+    (typeof value.tracker !== "string" || !DIGEST_PATTERN.test(value.tracker))
+  ) {
+    return "tracker must be a sha256 digest in hex"
   }
   if (typeof value.root !== "string" || value.root === "") {
     return "root must be a non-empty string"
@@ -426,11 +449,12 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
   return record
 }
 
-export type { ModeTarget, WatchRecord }
+export type { ModeTarget, WatchRecord, WatchScope, WatchStart }
 export {
   AUTO_MODE,
   AUTO_MODE_STOP_REASON,
   autoModeKeptOut,
+  isLegacyScopedWatch,
   liveAutoModes,
   liveModes,
   MODE_LABELS,

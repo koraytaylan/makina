@@ -9,6 +9,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
+import type { ResolvedTracker } from "./services.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import { didSomething, doingNow, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
@@ -82,11 +83,6 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
   }
 }
 
-/** The notice a run scoped to the item `key` ends with once the settings name no tracker. */
-function trackerGone(name: string, key: string): string {
-  return `${name} ended: the settings no longer name a tracker as the source of work, so item ${key} can be neither continued nor closed. Name the tracker in [source] again, then run /${IMPLEMENT_COMMAND_NAME} ${key} again.`
-}
-
 /** What one intake step that changed something did, in words that name its item as `name`. */
 function intakeDid(step: ChangingStep, name: string): string {
   switch (step.kind) {
@@ -154,26 +150,24 @@ async function nothingWaitingReason(
 }
 
 /**
- * One intake step on the tracker the settings name, or the wait for work when the source is the
- * plan records; a run scoped to one item ends then, since its item is no longer in reach. A tracker
- * that cannot be reached or a step that fails is a wait naming its cause; a step a stop interrupted
- * starts the next pass, which ends the watch.
+ * One intake step, with the same tracker resolution the pass checked for a scoped run, or the
+ * wait for work when the source is the plan records. A tracker that cannot be reached or a step
+ * that fails is a wait naming its cause; a step a stop interrupted starts the next pass, which
+ * ends the watch.
  */
 async function intakePass(
   watch: WatchSession,
   preloaded?: readonly DashboardPlan[],
+  scopedTracker?: ResolvedTracker,
 ): Promise<PassStep> {
   const { config, root, sessionId, log, control, ports } = watch
   let source: WorkSource | undefined
   try {
-    source = await ports.source(root, config)
+    source = await ports.source(root, config, scopedTracker)
   } catch (error) {
     return waitFor(`could not reach the work source: ${errorMessage(error)}`)
   }
   if (source === undefined) {
-    if (watch.item !== undefined) {
-      return { kind: "ended", notice: trackerGone(watch.name, watch.item) }
-    }
     return waitFor(await nothingWaitingReason(watch, preloaded))
   }
   if (control.signal.aborted) {

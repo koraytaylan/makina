@@ -7,9 +7,11 @@ import type { BackgroundControl } from "./backgroundControl.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
+import type { WatchScope } from "./modeControl.ts"
 import type { ModeRun, PlanStart } from "./modeRuns.ts"
 import type { Log } from "./pluginContract.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
+import type { ResolvedTracker } from "./services.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import type { FactoryConfig } from "./types.ts"
 import { saveWatchActivity } from "./watchActivityRecord.ts"
@@ -44,8 +46,12 @@ interface WatchPorts {
   readonly intake: (inputs: IntakeInputs) => Promise<IntakeStep>
   /** The reading of one item, as intake starts it. */
   readonly read: IntakeInputs["read"]
-  /** The tracker the settings name, or undefined when the source is the plan records. */
-  readonly source: (root: string, config: FactoryConfig) => Promise<WorkSource | undefined>
+  /** Connect to the pass's resolved tracker when scoped, or resolve from settings for an ordinary watch. */
+  readonly source: (
+    root: string,
+    config: FactoryConfig,
+    scopedTracker?: ResolvedTracker,
+  ) => Promise<WorkSource | undefined>
   /** Milliseconds between two passes when a pass found nothing to do. */
   readonly pollMs: (config: FactoryConfig) => number
   /** Milliseconds between two looks for the watch's stop marker; the control's own default when absent. */
@@ -100,29 +106,28 @@ function keyedStep(text: string | undefined, step: KeyedStep | undefined): strin
 }
 
 /** One running watch and what it remembers between its passes. */
-interface WatchSession extends WatchHost {
-  readonly sessionId: string
-  readonly root: string
-  /** How its notices begin: the watch's name, or the name of the one item it implements. */
-  readonly name: string
-  /** The key of the one tracker item it implements, then ends; absent for the watch of every item. */
-  readonly item?: string
-  readonly control: BackgroundControl
-  /** The plans it runs, under its name, stopped by a person's stop only. */
-  readonly mode: ModeRun
-  /** The plans it attempted; each is attempted once per watch. */
-  readonly attempted: Set<string>
-  /**
-   * Per plan in review, its delivery record as it was when the watch started a run from a look at
-   * its request; while the record is unchanged, that run ended without answering the request.
-   */
-  readonly rounds: Map<string, string>
-  /** The last text said per subject. */
-  readonly said: Map<string, string>
-  readonly activity: WatchActivity
-  /** The settings the last pass read; the first ones the command or the load read until then. */
-  config: FactoryConfig
-}
+type WatchSession = WatchHost &
+  WatchScope & {
+    readonly sessionId: string
+    readonly root: string
+    /** How its notices begin: the watch's name, or the name of the one item it implements. */
+    readonly name: string
+    readonly control: BackgroundControl
+    /** The plans it runs, under its name, stopped by a person's stop only. */
+    readonly mode: ModeRun
+    /** The plans it attempted; each is attempted once per watch. */
+    readonly attempted: Set<string>
+    /**
+     * Per plan in review, its delivery record as it was when the watch started a run from a look at
+     * its request; while the record is unchanged, that run ended without answering the request.
+     */
+    readonly rounds: Map<string, string>
+    /** The last text said per subject. */
+    readonly said: Map<string, string>
+    readonly activity: WatchActivity
+    /** The settings the last pass read; the first ones the command or the load read until then. */
+    config: FactoryConfig
+  }
 
 /** The subject of the watch's waits: one wait reason is said once while it does not change. */
 const WAIT_SUBJECT = "wait"

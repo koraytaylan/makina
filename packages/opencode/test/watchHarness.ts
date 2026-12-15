@@ -5,16 +5,18 @@
  * seconds. `deliveredRun` saves a fixture plan's run as a delivery left it.
  */
 
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { saveCheckpoint } from "@makina/core/checkpoint.ts"
 import { parseFactoryConfig } from "@makina/core/config.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import type { IntakeInputs, IntakeStep } from "@makina/core/intakeTypes.ts"
-import { readWatchRecord, requestWatchStop } from "@makina/core/modeControl.ts"
+import { readWatchRecord, requestWatchStop, type WatchScope } from "@makina/core/modeControl.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import type { ImplementationStart } from "@makina/core/pluginImplementTool.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
 import type { Notifier } from "@makina/core/sessionActivity.ts"
+import { LABEL } from "@makina/core/test/intakeFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { beginWatch } from "@makina/core/watch.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
@@ -41,6 +43,9 @@ const CONTROL_POLL_MS = 10
 const WATCH_POLLS = { attempts: 500, intervalMs: 10 }
 /** Time a watch that should stay still is given to move by mistake. */
 const HOLD_MS = 150
+const ORIGINAL_TRACKER = "acme/widgets"
+const OTHER_TRACKER = "acme/other"
+const TOKEN_VARIABLE = "MAKINA_TEST_VARIABLE"
 
 /** One recorded watch: its ports' calls, its notices and log, and its plugin lifetime. */
 interface WatchProbe {
@@ -71,12 +76,37 @@ function refusedStart(content: string): Promise<ImplementationStart> {
 /** A tracker the ports hand intake; intake itself is the port the tests replace. */
 function fakeSource(): WorkSource {
   return {
-    target: trackerTarget("github", "https://api.github.com", "acme/widgets"),
+    target: trackerTarget("github", "https://api.github.com", ORIGINAL_TRACKER),
     name: "GitHub",
     items: () => Promise.resolve([]),
     comment: () => Promise.resolve(undefined),
     mark: () => Promise.resolve(),
   }
+}
+
+/** Settings read by scoped tests. Omitting the project makes the tracker resolve from origin. */
+async function trackerSettings(
+  project: string | null = ORIGINAL_TRACKER,
+  apiUrl?: string,
+): Promise<void> {
+  const github = ["[github]", `token_env = "${TOKEN_VARIABLE}"`]
+  if (project !== null) {
+    github.push(`repository = "${project}"`)
+  }
+  if (apiUrl !== undefined) {
+    github.push(`api_url = "${apiUrl}"`)
+  }
+  await writeFile(
+    join(root, ".makina/factory.toml"),
+    [
+      ...github,
+      "[source]",
+      'kind = "github"',
+      'approve = "automatic"',
+      `labels = ["${LABEL}"]`,
+      "",
+    ].join("\n"),
+  )
 }
 
 /** A tracker item intake names in its steps. */
@@ -88,7 +118,10 @@ const ITEM: WorkItem = {
 }
 
 /** Start a watch of the fixture repository with recording ports, `ports` replacing any of them. */
-async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promise<WatchProbe> {
+async function startWatch(
+  ports: Partial<WatchPorts> = {},
+  scope: WatchScope = {},
+): Promise<WatchProbe> {
   const probe: WatchProbe = {
     lifetime: new PluginLifetime(),
     notices: [],
@@ -128,9 +161,9 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
       probe.intakes.push(inputs)
       return given.intake(inputs)
     },
-    source: (repository, config) => {
+    source: (repository, config, tracker) => {
       probe.sourceReads += 1
-      return given.source(repository, config)
+      return given.source(repository, config, tracker)
     },
     pollMs: (config) => {
       probe.waits += 1
@@ -146,7 +179,7 @@ async function startWatch(ports: Partial<WatchPorts> = {}, item?: string): Promi
       notify,
       ports: recording,
     },
-    { sessionId: WATCH_SESSION, root, startedAt: STARTED_AT, ...(item !== undefined && { item }) },
+    { sessionId: WATCH_SESSION, root, startedAt: STARTED_AT, ...scope },
     parseFactoryConfig(""),
   )
   return probe
@@ -217,6 +250,8 @@ export {
   fakeSource,
   HOLD_MS,
   ITEM,
+  ORIGINAL_TRACKER,
+  OTHER_TRACKER,
   REQUEST_URL,
   refusedStart,
   SHORT_POLL_MS,
@@ -225,6 +260,8 @@ export {
   startedRun,
   startWatch,
   stopWatch,
+  TOKEN_VARIABLE,
+  trackerSettings,
   unloadWatch,
   WATCH_POLLS,
   WATCH_SESSION,

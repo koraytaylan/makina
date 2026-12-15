@@ -5,10 +5,11 @@
  * instance loaded at that conversation's location resumes it. Nothing here fails the load: a
  * damaged record or a conversation that cannot be read is logged, and the record is kept.
  */
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig, parseFactoryConfig } from "./config.ts"
 import { errorMessage, isRefusal } from "./errorMessage.ts"
 import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
-import { resumableWatch, type WatchRecord } from "./modeControl.ts"
+import { isLegacyScopedWatch, resumableWatch, type WatchRecord } from "./modeControl.ts"
 import { canonicalDirectory, type Log } from "./pluginContract.ts"
 import { notifier } from "./sessionActivity.ts"
 import { sessionLocation } from "./sessions.ts"
@@ -69,8 +70,15 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
     if (record === undefined) {
       return
     }
-    const { root, sessionId, startedAt, item } = record
+    const { root, sessionId, item } = record
     const notify = notifier(workflows.api, sessionId)
+    if (isLegacyScopedWatch(record)) {
+      await say(
+        { log, notify },
+        `${runName(record.item)} was not resumed: its saved record has no verified tracker. Verify the original tracker in the settings, then run /${IMPLEMENT_COMMAND_NAME} ${record.item} again.`,
+      )
+      return
+    }
     await beginWatch(
       {
         log,
@@ -78,7 +86,7 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
         notify,
         ports: watchPorts(workflows, { sessionId, root }),
       },
-      { sessionId, root, startedAt, ...(item !== undefined && { item }) },
+      record,
       await startingSettings(root, log),
     )
     await say(

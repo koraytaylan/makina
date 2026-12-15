@@ -4,14 +4,16 @@
  * waiting for a person or left with work no plan can start.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { cp, mkdir, writeFile } from "node:fs/promises"
+import { cp } from "node:fs/promises"
 import { join } from "node:path"
+import { gitOk } from "@makina/core/git.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { saveIntakeRecord } from "@makina/core/intakeRecord.ts"
 import { itemDigest } from "@makina/core/intakeText.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
+import { trackerTarget } from "@makina/core/workSource.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
@@ -24,8 +26,10 @@ import {
   fakeSource,
   HOLD_MS,
   ITEM,
+  OTHER_TRACKER,
   SHORT_POLL_MS,
   startWatch,
+  trackerSettings,
   WATCH_POLLS,
   watchRecord,
 } from "./watchHarness.ts"
@@ -37,23 +41,7 @@ afterEach(cleanUpCommandFixtures)
 const OTHER_SLUG = "0002-other"
 /** The item the run is scoped to, and the words its notices begin with. */
 const NAME = `Makina implementation of #${ITEM.key}`
-
-/** Settings whose source is a GitHub tracker, so the run's passes read it from the checkout. */
-async function trackerSettings(): Promise<void> {
-  await mkdir(join(root, ".makina"), { recursive: true })
-  await writeFile(
-    join(root, ".makina/factory.toml"),
-    [
-      "[github]",
-      'repository = "acme/widgets"',
-      'token_env = "MAKINA_TEST_VARIABLE"',
-      "[source]",
-      'kind = "github"',
-      'approve = "automatic"',
-      "",
-    ].join("\n"),
-  )
-}
+const ITEM_SCOPE = { item: ITEM.key, tracker: fakeSource().target.tracker }
 
 /** An intake record that took ITEM and published `plans`. */
 async function takenItem(plans: string[]): Promise<void> {
@@ -96,7 +84,7 @@ test("a run scoped to an item asks intake for that item alone and starts only it
       intake: () =>
         Promise.resolve<IntakeStep>({ kind: "closed", item: ITEM, plans: [RESULT_SLUG] }),
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   expect(await ending(probe)).toContain(`${NAME} finished`)
   expect(probe.starts).toEqual([RESULT_SLUG])
@@ -118,7 +106,7 @@ test("a run scoped to an item whose reading waits for a person says how to go on
           cause: "the approval was refused",
         }),
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   const text = await ending(probe)
   expect(text).toContain("read it and waits for a person")
@@ -137,7 +125,7 @@ test("a run scoped to an item ends as blocked, or with work left, naming what to
       intake: () =>
         Promise.resolve<IntakeStep>({ kind: "blocked", item: ITEM, cause: "its text is too long" }),
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   expect(await ending(blocked)).toContain(
     `it is blocked: its text is too long. /makina-implement ${ITEM.key} asks for it again.`,
@@ -148,7 +136,7 @@ test("a run scoped to an item ends as blocked, or with work left, naming what to
       intake: () =>
         Promise.resolve<IntakeStep>({ kind: "in-progress", item: ITEM, plans: [RESULT_SLUG] }),
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   const text = await ending(left)
   expect(text).toContain(`its plans (${RESULT_SLUG}) are not all complete`)
@@ -160,7 +148,7 @@ test("a run scoped to an item that intake finds nothing for ends instead of poll
   await trackerSettings()
   const probe = await startWatch(
     { source: () => Promise.resolve(fakeSource()), pollMs: () => SHORT_POLL_MS },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   expect(await ending(probe)).toContain(
     "is not an open item the settings select, or it is closed already.",
@@ -189,7 +177,7 @@ test("a run scoped to an item answers the request of its own plan and only looks
         })
       },
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   expect(await ending(probe)).toContain("found nothing to do")
   expect(looks).toEqual([
@@ -200,7 +188,7 @@ test("a run scoped to an item answers the request of its own plan and only looks
 
 test("a run scoped to an item ends with one notice once the settings name no tracker", async () => {
   await repository()
-  const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, ITEM.key)
+  const probe = await startWatch({ pollMs: () => SHORT_POLL_MS }, ITEM_SCOPE)
   expect(await ending(probe)).toBe(
     `${NAME} ended: the settings no longer name a tracker as the source of work, so item ${ITEM.key} can be neither continued nor closed. Name the tracker in [source] again, then run /makina-implement ${ITEM.key} again.`,
   )
@@ -224,11 +212,36 @@ test("a scoped run is recorded with its item while it works, so a reload resumes
           })
         }),
     },
-    ITEM.key,
+    ITEM_SCOPE,
   )
   expect(await pollUntil(() => probe.intakes.length > 0, WATCH_POLLS)).toBe(true)
-  expect(await watchRecord()).toMatchObject({ item: ITEM.key })
+  expect(await watchRecord()).toMatchObject(ITEM_SCOPE)
   probe.lifetime.end()
   await probe.lifetime.settled()
-  expect(await watchRecord()).toMatchObject({ item: ITEM.key })
+  expect(await watchRecord()).toMatchObject(ITEM_SCOPE)
 })
+
+test.each(["repository settings", "origin"] as const)(
+  "a scoped item run ends before starting a plan or taking the same issue number after %s retargets its tracker",
+  async (changed) => {
+    await repository()
+    if (changed === "origin") {
+      await trackerSettings(null)
+      await gitOk(root, ["remote", "add", "origin", `https://github.com/${OTHER_TRACKER}.git`])
+    } else {
+      await trackerSettings(OTHER_TRACKER)
+    }
+    const otherSource = {
+      ...fakeSource(),
+      target: trackerTarget("github", "https://api.github.com", OTHER_TRACKER),
+    }
+    const probe = await startWatch({ source: () => Promise.resolve(otherSource) }, ITEM_SCOPE)
+    expect(await ending(probe)).toContain(
+      "ended: the configured tracker differs from the tracker it started with",
+    )
+    expect(probe.starts).toEqual([])
+    expect(probe.sourceReads).toBe(0)
+    expect(probe.intakes).toEqual([])
+    expect(await watchRecord()).toBeUndefined()
+  },
+)

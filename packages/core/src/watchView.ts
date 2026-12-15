@@ -5,7 +5,7 @@
  * its steps may name a tracker item by its title, so none of it is for a model.
  */
 import { errorMessage } from "./errorMessage.ts"
-import { readWatchRecord, registeredWatchOf } from "./modeControl.ts"
+import { isLegacyScopedWatch, readWatchRecord, registeredWatchOf } from "./modeControl.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 import { readWatchActivity } from "./watchActivityRecord.ts"
 
@@ -40,7 +40,7 @@ async function watchView(root: string, repository?: string): Promise<WatchView> 
     const record = await readWatchRecord(root, resolved)
     const scoped = { ...(record?.item !== undefined && { item: record.item }) }
     if (registered === undefined) {
-      if (record === undefined) {
+      if (record === undefined || isLegacyScopedWatch(record)) {
         return { kind: "off" }
       }
       return { kind: "resumes", ...scoped, since: record.startedAt }
