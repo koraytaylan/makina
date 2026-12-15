@@ -2226,7 +2226,9 @@ touches or to scope the command so it cannot reach them.
 - Only the host runs a fix, and only when the gate's own command failed in a
   sweep that judges work: a task's acceptance sweep or the final plan gates. A
   timeout, a failed setup and a gate the host itself failed are never fixed, and
-  each gate's fix runs at most once per sweep.
+  each gate's fix runs at most once per sweep. If any gate violates the
+  checkout or input rules, the host skips every fix and architect correction
+  for that pass, including fixes for earlier failures.
 - After a fix the sweep starts again from its first gate, so every gate judges
   the tree the fix left; a gate that still fails is an ordinary failure.
 - On a task, the fix's edits are part of the work: the independent review reads

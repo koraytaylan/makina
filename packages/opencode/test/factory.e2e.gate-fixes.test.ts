@@ -73,6 +73,27 @@ test(
 )
 
 test(
+  "a later gate violation prevents an earlier fix from committing the gate's edits or starting a correction",
+  async () => {
+    const h = await harness("mixed-violation", "true", { develop: DEVELOP, review: ACCEPT })
+    h.config.planGateSeconds = 0
+    h.config.gates.push(
+      { name: "plan-style", ...styleGate("src/mathmod.ts") },
+      { name: "stray", command: `test -f ${LEFTOVER} || touch ${LEFTOVER}` },
+    )
+    const report = await h.run()
+    expect(report).toContain("gate 'stray' changed project files or Git state")
+    expect(h.logs.some((line) => line.includes("gate 'plan-style (fix)': started"))).toBe(false)
+    expect(h.api.prompts.some((prompt) => prompt.includes(GATE_CORRECTION_LEAD))).toBe(false)
+    const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
+    expect(await statusClean(integration)).toBe(true)
+    expect(await everCommitted(h, PLAN_BRANCH)).not.toContain(LEFTOVER)
+    expect(await readFile(join(integration, "src", "mathmod.ts"), "utf8")).not.toContain(FORMATTED)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a final plan gate's fix that changes plan records fails the plan closed and leaves the plan checkout as it was",
   async () => {
     const h = await harness(

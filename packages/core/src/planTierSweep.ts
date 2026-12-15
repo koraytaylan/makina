@@ -126,7 +126,7 @@ function runPlanTier(
 /**
  * Hand the gates whose own command failed to an in-run correction. A timeout, a failed setup, a
  * refused fix and a host-detected violation are not a defect of the tree, so they are never
- * corrected; a sweep that failed only on those is not corrected at all.
+ * corrected. A violation invalidates the checkout for the whole pass, including earlier failures.
  */
 function correctFailedGates(
   deps: FactoryDeps,
@@ -134,6 +134,9 @@ function correctFailedGates(
   integrationWorktree: string,
   failed: { sweep: FailedSweep; title: string },
 ): Promise<CorrectionOutcome | undefined> {
+  if (failed.sweep.failures.some(({ result }) => result.violation)) {
+    return Promise.resolve(undefined)
+  }
   const own = failed.sweep.failures.filter(
     ({ result }) =>
       !(result.violation || result.timedOut || result.preparation || result.fixRefused),

@@ -178,6 +178,10 @@ function runGatesApplyingFixes(
       passSweep = { ...sweep, initialSnapshot: passSnapshot }
     }
     const results = await runGates(gates, worktree, log, passSweep)
+    // A later violation invalidates the entire pass. A fix commit would also take the stray edits.
+    if (results.some((result) => result.violation)) {
+      return { results: notedFixes(gates, results, fixes), fixes }
+    }
     const fixable = gates.flatMap((gate, index) => {
       if (attempted.has(gate.name) || !isFixableFailure(gate, results[index])) {
         return []
