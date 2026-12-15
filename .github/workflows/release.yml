@@ -31,7 +31,13 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - run: bun install
+      - name: Download tested lockfile from checks
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-lock
+          path: .
+
+      - run: bun install --frozen-lockfile
 
       - name: Build the release assets
         run: |
@@ -50,6 +56,16 @@ jobs:
           cp "$RUNNER_TEMP/assets/"makina.tar.gz* "$RUNNER_TEMP/mirror/releases/download/$RELEASE_TAG/"
           HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
             sh "$RUNNER_TEMP/assets/install.sh" install opencode
+          HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
+            sh "$RUNNER_TEMP/assets/install.sh" version
+          HOME="$RUNNER_TEMP/home" MAKINA_REPOSITORY="file://$RUNNER_TEMP/mirror" MAKINA_VERSION="$RELEASE_TAG" \
+            sh "$RUNNER_TEMP/assets/install.sh" doctor || true
+          HOME="$RUNNER_TEMP/home" bun -e '
+            import { join } from "node:path"
+            const base = join(process.env.HOME ?? "", ".config", "opencode", "plugins", "makina")
+            await import(join(base, "index.ts"))
+            await import(join(base, "tui.ts"))
+          '
 
       - name: Publish the release
         env:

@@ -62,7 +62,23 @@ jobs:
       # The lockfile is not committed, so this resolves the newest versions the manifests allow.
       - run: bun install
 
+      - name: Upload resolved lockfile for release packaging
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-lock
+          path: bun.lock
+          retention-days: 1
+
       - run: bun run check
       - run: bunx --no-install tsc --noEmit
       - run: bunx --no-install tsc --noEmit -p tsconfig.core.json
+
+      - name: Cache test timing profile
+        uses: actions/cache@v4
+        with:
+          path: coverage/test-timings.json
+          key: test-timings-${{ runner.os }}-${{ github.sha }}
+          restore-keys: test-timings-${{ runner.os }}-
+
       - run: bun run test

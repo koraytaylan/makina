@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
 const EMPTY_TIMINGS = '{"version":1,"files":{}}\n'
+const TERMINATING_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"]
 /**
  * The per-test limit of the whole suite. It runs as many files at once as the machine has processors, so a
  * test that starts real processes takes several times what it takes alone, and on a small machine more than
@@ -66,11 +67,27 @@ const proc = Bun.spawn(
   },
 )
 
-const [output, errors, exitCode] = await Promise.all([
-  tee(proc.stdout, process.stdout),
-  tee(proc.stderr, process.stderr),
-  proc.exited,
-])
+const forwardSignal = (signal: NodeJS.Signals): void => {
+  proc.kill(signal)
+}
+for (const signal of TERMINATING_SIGNALS) {
+  process.on(signal, forwardSignal)
+}
+
+let output = ""
+let errors = ""
+let exitCode: number
+try {
+  ;[output, errors, exitCode] = await Promise.all([
+    tee(proc.stdout, process.stdout),
+    tee(proc.stderr, process.stderr),
+    proc.exited,
+  ])
+} finally {
+  for (const signal of TERMINATING_SIGNALS) {
+    process.off(signal, forwardSignal)
+  }
+}
 const report = `${output}\n${errors}`
 
 if (exitCode !== 0) {

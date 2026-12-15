@@ -3,7 +3,7 @@ import { cp, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { within } from "@makina/core/test/timing.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 
 /** How long a nested coverage run may take on a machine the whole suite loads. */
 const RUNNER_TIMEOUT_MS = 15_000
@@ -19,6 +19,9 @@ const LCOV_ONLY_BUNFIG = '[test]\ncoverageReporter = ["lcov"]\n'
 const spacedCheckout = scratchDirectories("makina runner with spaces ")
 const uncoveredCheckout = scratchDirectories("makina-runner-uncovered-")
 const lcovCheckout = scratchDirectories("makina-runner-lcov-")
+const signalCheckout = scratchDirectories("makina-runner-signal-")
+const SIGNAL_WAIT_MS = 5000
+const LONG_SLEEP_MS = 60_000
 
 /**
  * Run the real coverage runner over a one-test fixture checkout and decode its result; a run past
@@ -93,6 +96,39 @@ test(
     expect(result.success).toBe(false)
     expect(result.exitCode).toBe(GATE_FAILURE_EXIT_CODE)
     expect(result.stderr).toContain("Coverage summary is missing")
+  },
+  TEST_TIMEOUT_MS,
+)
+
+const SIGNAL_POLL = { attempts: 100, intervalMs: 25 }
+
+test(
+  "the coverage runner forwards SIGTERM to child bun test workers instead of orphaning them",
+  async () => {
+    const root = await signalCheckout()
+    const ready = join(root, "ready")
+    await mkdir(join(root, "scripts"))
+    await mkdir(join(root, "src"))
+    await mkdir(join(root, "test"))
+    await cp(new URL("../scripts/test.ts", import.meta.url), join(root, "scripts/test.ts"))
+    await writeFile(join(root, "src/math.ts"), COVERED_SOURCE)
+    await writeFile(
+      join(root, "test/wait.test.ts"),
+      `import { writeFileSync } from "node:fs"\nimport { expect, test } from "bun:test"\nimport { add } from "../src/math.ts"\nwriteFileSync(${JSON.stringify(ready)}, "started")\ntest("waits", async () => {\n  expect(add(1, 1)).toBe(2)\n  await Bun.sleep(${LONG_SLEEP_MS})\n})\n`,
+    )
+    const runner = Bun.spawn([process.execPath, "run", "scripts/test.ts"], {
+      cwd: root,
+      stdout: "ignore",
+      stderr: "pipe",
+    })
+    try {
+      expect(await pollUntil(() => Bun.file(ready).exists(), SIGNAL_POLL)).toBe(true)
+      runner.kill("SIGTERM")
+      const code = await within(runner.exited, "runner exit after SIGTERM", SIGNAL_WAIT_MS)
+      expect(code).not.toBe(0)
+    } finally {
+      runner.kill("SIGKILL")
+    }
   },
   TEST_TIMEOUT_MS,
 )

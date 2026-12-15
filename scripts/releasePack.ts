@@ -35,6 +35,8 @@ const RELEASE_SOURCES = [
   "bunfig.toml",
   RELEASE_TSCONFIG,
 ]
+/** Files whose cleanliness must hold before packing a commit release. */
+const CLEAN_CHECK_PATHS = [...RELEASE_SOURCES, "install.sh"]
 /** The lockfile, which Git ignores, so it is taken from the checkout as installed. */
 const LOCKFILE = "bun.lock"
 /** The packages' test folders: never part of a release. */
@@ -87,7 +89,7 @@ async function requireReleasable(checkout: string, target: string): Promise<void
     "--porcelain",
     "--untracked-files=all",
     "--",
-    ...RELEASE_SOURCES,
+    ...CLEAN_CHECK_PATHS,
   ])
   if (pending.trim() !== "") {
     throw new Error(

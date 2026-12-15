@@ -29,6 +29,8 @@ import { delimiter, join } from "node:path"
 import { taskScratchRoot } from "../src/execution.ts"
 import { TEST_ISOLATION_KEY, TEST_ISOLATION_VALUE } from "../src/hostEnvironment.ts"
 import { hostPlatform } from "../src/hostPlatform.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
 import { removeScratchDirectories } from "./execution.ts"
 
 const SECONDS_PER_MINUTE = 60
@@ -138,6 +140,10 @@ if (hostPlatform() === "macos" && Bun.which("git") === XCRUN_GIT_LAUNCHER) {
 }
 
 Bun.env[TEST_ISOLATION_KEY] = TEST_ISOLATION_VALUE
+reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
+  LOGIN_PATH_REGISTRY_KEY,
+  () => ({}),
+).path = Promise.resolve(Bun.env.PATH)
 
 /**
  * `Bun.spawn` and `Bun.spawnSync` without an `env` give the child the environment this

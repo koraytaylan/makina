@@ -112,3 +112,12 @@ test("the login-shell probe is journaled with its exit status and the number of 
   expect(texts.length > 0).toBe(true)
   expect(texts.join("")).not.toContain(OPAQUE_VALUE)
 })
+
+const REFUSED_EXIT_CODE = 127
+
+test("runShell keeps test-isolation refusal stubs ahead of login-shell PATH entries", async () => {
+  const directory = await loginFixture()
+  const result = await runShell(directory, "gh --version")
+  expect(result.code).toBe(REFUSED_EXIT_CODE)
+  expect(result.output).toContain("makina tests refuse to run the real gh")
+})

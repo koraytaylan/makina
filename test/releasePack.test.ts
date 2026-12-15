@@ -257,3 +257,12 @@ test("assets of a misnamed release, an uncommitted or script-less commit, or ove
   )
   expect(await readdir(target)).toEqual([])
 })
+
+test("uncommitted edits to install.sh are refused by packRelease", async () => {
+  const { checkout, target } = await workspace()
+  await writeFile(join(checkout, INSTALL_SCRIPT), "#!/bin/sh\necho dirty\n")
+  await expect(packRelease(checkout, target)).rejects.toThrow(
+    "has uncommitted or untracked files it would serve",
+  )
+  expect(await pathPresent(target)).toBe(false)
+})
