@@ -2,7 +2,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
-import { readCachedCheckpoint, readPlanFiles } from "./dashboardFiles.ts"
+import { type PlanFileSelection, readCachedCheckpoint, readPlanFiles } from "./dashboardFiles.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -20,8 +20,8 @@ import { packetTasks } from "./dashboardTasks.ts"
 import type {
   DashboardFile,
   DashboardPlan,
-  DashboardTask,
   ObservedRunState,
+  RunStateLabel,
   TaskCompletionCounts,
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
@@ -36,6 +36,7 @@ import {
   planDirPath,
   plansDirPath,
 } from "./planPaths.ts"
+import { mapBounded } from "./sequential.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
 import { blockersOf, type PlanDependencyState, planDependencyStates } from "./statusDependencies.ts"
 import { type RollupBoard, readRollupBoard } from "./statusRollup.ts"
@@ -88,18 +89,6 @@ function observedRunOf(
     return Promise.resolve(undefined)
   }
   return observeRunState(root, slug, checkpoint)
-}
-
-/** The progress line: the task completion counts of a checkpointed plan, else the STATUS.md progress field. */
-function planProgress(
-  checkpoint: Checkpoint | undefined,
-  tasks: readonly DashboardTask[],
-  statusText: string,
-): string {
-  if (checkpoint) {
-    return formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
-  }
-  return statusField(statusText, "Progress")
 }
 
 /**
@@ -160,45 +149,71 @@ function planningBatchFields(source: {
   return { planningBranch: source.branch, ...saved, status: "Pending approval" }
 }
 
+/** A live reader with an open task tab still needs its packets after the run ends. */
+interface LivePlanRead {
+  taskDetails?: ReadonlySet<string>
+}
+
+function planFileSelection(
+  live: LivePlanRead | undefined,
+  slug: string,
+  staged: boolean,
+  execution: RunStateLabel,
+): PlanFileSelection {
+  if (live === undefined) {
+    return "all"
+  }
+  if (
+    staged ||
+    live.taskDetails?.has(slug) ||
+    (execution !== "not started" && execution !== "complete")
+  ) {
+    return "summary-tasks"
+  }
+  return "summary"
+}
+
 async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
   options: {
+    live?: LivePlanRead
     source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
     getRollupBoard?: () => Promise<RollupBoard>
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
 ): Promise<DashboardPlan> {
   const { source, getRollupBoard, statusRecords } = options
-  const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
-    readPlanCheckpoint(root, slug, staged),
-    readPlanFiles(planDocumentDirectory(root, slug, staged, source)),
-  ])
+  const { checkpoint, checkpointError } = await readPlanCheckpoint(root, slug, staged)
+  const observed = await observedRunOf(root, slug, staged, checkpoint)
+  const execution = planExecution(observed?.state, checkpoint, checkpointError)
+  const selection = planFileSelection(options.live, slug, staged, execution)
+  const { files, readError } = await readPlanFiles(
+    planDocumentDirectory(root, slug, staged, source),
+    selection,
+  )
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
-  const readDependencies = () => {
-    if (checkpoint?.phase === "landed") {
-      return Promise.resolve<PlanDependencyState[]>([])
-    }
-    return dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords })
+  let dependencies: PlanDependencyState[] = []
+  if (checkpoint?.phase !== "landed") {
+    dependencies = await dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords })
   }
-  const [observed, dependencies] = await Promise.all([
-    observedRunOf(root, slug, staged, checkpoint),
-    readDependencies(),
-  ])
   const dependencyBlockers = blockersOf(dependencies)
-  const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, { checkpoint, end, poolRunning: executionRunsTasks(execution) })
+  let progress = statusField(statusText, "Progress")
+  if (checkpoint && selection !== "summary") {
+    progress = formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
+  }
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
     status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
-    progress: planProgress(checkpoint, tasks, statusText),
+    progress,
     outcome: statusField(statusText, "Outcome"),
     scope,
     tasks,
@@ -298,11 +313,19 @@ async function loadDashboardPlan(root: string, slug: string): Promise<DashboardP
   return planning.invalid.find((entry) => entry.slug === slug)
 }
 
+/** Across all three sources, at most this many plans issue bounded document reads at once. */
+const PLAN_READ_LIMIT = 4
+
 /**
  * Load published plans, pending branch batches, and legacy drafts without authoring validation,
- * sharing a single roll-up board read and optional resolved `repository` identity.
+ * sharing a single roll-up board read and optional resolved `repository` identity. With `live`,
+ * read only the documents the Now view and its open task tabs use.
  */
-async function loadDashboardPlansIn(root: string, repository?: string): Promise<DashboardPlan[]> {
+async function loadDashboardPlansIn(
+  root: string,
+  repository?: string,
+  live?: LivePlanRead,
+): Promise<DashboardPlan[]> {
   let rollupBoard: Promise<RollupBoard> | undefined
   const getRollupBoard = (): Promise<RollupBoard> => {
     rollupBoard ??= readRollupBoard(root)
@@ -314,15 +337,16 @@ async function loadDashboardPlansIn(root: string, repository?: string): Promise<
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
   ])
-  const plans = await Promise.all([
-    ...published.slugs.map((slug) =>
-      readPlan(root, slug, false, { getRollupBoard, statusRecords }),
+  const reads = [
+    ...published.slugs.map(
+      (slug) => () => readPlan(root, slug, false, { live, getRollupBoard, statusRecords }),
     ),
-    ...staged.slugs.map((slug) => readPlan(root, slug, true)),
+    ...staged.slugs.map((slug) => () => readPlan(root, slug, true, { live })),
     ...planning.batches.flatMap((batch) =>
-      batch.plans.map((plan) => readPlan(root, plan.slug, true, { source: batch })),
+      batch.plans.map((plan) => () => readPlan(root, plan.slug, true, { live, source: batch })),
     ),
-  ])
+  ]
+  const plans = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
       compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),

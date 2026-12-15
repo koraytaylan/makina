@@ -46,6 +46,8 @@ const RUN_READ_LIMIT = 4
  */
 interface NowViewSources {
   readonly plans?: readonly DashboardPlan[]
+  /** Plans whose open task detail tabs still need packets after their runs land. */
+  readonly taskDetails?: ReadonlySet<string>
   readonly work?: DashboardWork | undefined
   readonly workFreshMs?: number
   readonly backgroundTracker?: boolean
@@ -250,7 +252,7 @@ async function loadNowViewInputs(
   const plans =
     sources.plans ??
     (await guarded(failures, "the plans", [], async () =>
-      loadDashboardPlansIn(root, await repositoryOf()),
+      loadDashboardPlansIn(root, await repositoryOf(), { taskDetails: sources.taskDetails }),
     ))
   const rawIntake = rawIntakeOf(root, config, failures, repositoryOf)
   const sharedContext = { config, failures, repositoryOf, rawIntake }

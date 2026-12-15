@@ -270,7 +270,11 @@ async function liveSnapshot(
   logCache?: Map<string, CachedTaskLog>,
 ): Promise<LiveSnapshot> {
   const [inputs, logs] = await Promise.all([
-    loadNowViewInputs(root, { workFreshMs: TRACKER_LOOK_FRESH_MS, backgroundTracker: true }),
+    loadNowViewInputs(root, {
+      workFreshMs: TRACKER_LOOK_FRESH_MS,
+      backgroundTracker: true,
+      ...(detailTabs.length > 0 && { taskDetails: new Set(detailTabs.map((ref) => ref.plan)) }),
+    }),
     Promise.all(detailTabs.map((ref) => readDetailLog(root, ref, logCache))),
   ])
   const at = Date.now()

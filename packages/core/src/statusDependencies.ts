@@ -3,12 +3,14 @@ import { stat } from "node:fs/promises"
 import { errorCode } from "./errorMessage.ts"
 import { isAbsentPathError } from "./fsPath.ts"
 import {
+  PLAN_DOCUMENT_READ_LIMIT,
   PLAN_ROLLUP_RECORD,
   PLAN_STATUS_DOCUMENT,
   planDirPath,
   planRecordDir,
 } from "./planPaths.ts"
 import { normalizePlanStatus } from "./planStatus.ts"
+import { mapBounded } from "./sequential.ts"
 import { type PlanStatusRecord, planStatusRecordProblem, readPlanStatusRecord } from "./status.ts"
 import {
   ROLLUP_STATUS_CELL,
@@ -164,8 +166,10 @@ async function planDependencyStates(
     return []
   }
   const resolvedBoard = board ?? (await readRollupBoard(root))
-  return await Promise.all(
-    dependsOn.map(async (dep): Promise<PlanDependencyState> => {
+  return await mapBounded(
+    dependsOn,
+    PLAN_DOCUMENT_READ_LIMIT,
+    async (dep): Promise<PlanDependencyState> => {
       const directory = await planDirectoryState(root, dep)
       if (directory === "missing") {
         return {
@@ -187,7 +191,7 @@ async function planDependencyStates(
         return { dep, state: "complete" }
       }
       return { dep, state: "waiting", detail: assessment.detail }
-    }),
+    },
   )
 }
 

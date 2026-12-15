@@ -682,6 +682,13 @@ resume request for the next load instead.
 
 #### Watching a background run
 
+The Now view reads scope and status for quiet plans. It also reads task
+packets for proposals, unfinished runs and open task tabs. A refresh reports
+read errors for the documents it uses. Open the full plan to see its remaining
+documents and any errors reading them.
+Claude Code’s plan index uses the progress line in `STATUS.md` for completed
+plans and omits progress when that line is absent.
+
 Host work (gates, review batches, fix and landing passes) runs as plugin
 subprocesses, which OpenCode's Shells panel cannot list: only a session's own
 shell tool creates shell jobs there, and server plugins have no API to create

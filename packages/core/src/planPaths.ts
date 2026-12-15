@@ -10,6 +10,9 @@ import { unlessAbsent } from "./fsPath.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import type { Plan } from "./types.ts"
 
+/** The most documents read concurrently within one plan or its dependency list. */
+const PLAN_DOCUMENT_READ_LIMIT = 4
+
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
 const PLAN_RECORDS_ROOT = "docs/plans"
 /**
@@ -224,6 +227,7 @@ export {
   inPathTree,
   PLAN_ARCHITECTURE_DOCUMENT,
   PLAN_AUTHORIZATION_RECORD,
+  PLAN_DOCUMENT_READ_LIMIT,
   PLAN_DOCUMENTS,
   PLAN_RECORDS_ROOT,
   PLAN_ROLLUP_RECORD,

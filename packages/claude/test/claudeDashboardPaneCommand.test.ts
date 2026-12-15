@@ -1,14 +1,17 @@
-import { beforeEach, expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { beforeEach, expect, spyOn, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runLockPath, slugDir } from "@makina/core/checkpoint.ts"
 import { SUMMARY_COMMAND_NAME } from "@makina/core/commandText.ts"
-import { planDirPath } from "@makina/core/planPaths.ts"
+import { planDirPath, planStatusPath, taskPacketRelPath } from "@makina/core/planPaths.ts"
+import { editRunCheckpoint } from "@makina/core/test/dashboardFixtures.ts"
 import { withStateHome } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/commandCatalog.ts"
 import { DASHBOARD_PANE_OPENED_TEXT } from "../src/modPane.ts"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "../src/paneModel.ts"
+import { panePlanDocRequest, parsePanePlanDocPage } from "../src/panePlanDocModel.ts"
 import { panePlansRequest, parsePanePlanPage } from "../src/panePlanModel.ts"
 import {
   command,
@@ -62,6 +65,50 @@ test("the pane's page request lists the checkout's plans newest first, as the da
     const page = parsePanePlanPage(textOf(await request(panePlansRequest(digest, 0))))
     expect(page?.rows.map((row) => row.slug)).toEqual(["0003-third", "0002-second", "0001-first"])
     expect(page?.digest).toBe(digest)
+  }))
+
+test("a placed pane reads historical packets and notes only when opened, and shows live and completed progress on refresh", () =>
+  withStateHome("claude-dashboard-pane-documents-", async () => {
+    const root = await repository(scratch)
+    const live = "0001-live"
+    const landed = "0002-landed"
+    await startIntegratingRun(root, live)
+    await startIntegratingRun(root, landed)
+    const run = slugDir(root, landed)
+    await editRunCheckpoint(run, (saved) => {
+      saved.phase = "landed"
+    })
+    await rm(runLockPath(root, landed))
+    const dir = planDirPath(root, landed)
+    await writeFile(planStatusPath(dir), "# Plan 0002 — Landed\n- **Progress:** 1/1 tasks done.\n")
+    await mkdir(join(dir, "notes"))
+    const note = join(dir, "notes", "result.md")
+    await writeFile(note, "The implementation note.")
+    const packet = join(dir, taskPacketRelPath("0101-widget"))
+    const request = (args: string) => command(root, MOD_REQUEST_COMMAND_NAME, args)
+    const fs = await import("node:fs/promises")
+    const reads = spyOn(fs, "readFile")
+    try {
+      const { view } = await engineNow(root)
+      expect(view.blocks.map((block) => block.subject.plan?.slug)).toEqual([live])
+      const head = parsePaneModel(textOf(await request(PANE_REQUEST_ARGUMENT)))
+      const page = parsePanePlanPage(
+        textOf(await request(panePlansRequest(head?.plans.digest ?? "", 0))),
+      )
+      const paths = reads.mock.calls.map(([path]) => String(path))
+      expect(paths).not.toContain(note)
+      expect(paths).not.toContain(packet)
+      expect(page?.rows.map((row) => [row.slug, row.progress])).toEqual([
+        [landed, "1/1 tasks done"],
+        [live, "1/1 tasks"],
+      ])
+      const opened = parsePanePlanDocPage(
+        textOf(await request(panePlanDocRequest({ plan: landed, start: 0 }))),
+      )
+      expect(opened?.lines.some((line) => line.text === "The implementation note.")).toBe(true)
+    } finally {
+      reads.mockRestore()
+    }
   }))
 
 test("a malformed page request is refused as an unexpected mod request", () =>

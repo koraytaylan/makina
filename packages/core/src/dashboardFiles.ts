@@ -8,7 +8,14 @@ import { plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError, statSignature } from "./fsPath.ts"
 import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import { markdownFileCandidatePattern } from "./patterns.ts"
-import { planDocOrder } from "./planPaths.ts"
+import {
+  PLAN_DOCUMENT_READ_LIMIT,
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_STATUS_DOCUMENT,
+  planDocOrder,
+  TASK_PACKETS_DIRECTORY,
+} from "./planPaths.ts"
+import { forEachSequentially, mapBounded } from "./sequential.ts"
 
 const DOCUMENT_CACHE_NAME = "dashboard.planFileDocuments"
 const CHECKPOINT_CACHE_NAME = "dashboard.checkpoints"
@@ -127,48 +134,61 @@ function planReadError(failures: ReadonlySet<PlanReadFailure>): string | undefin
   return undefined
 }
 
+type PlanFileSelection = "all" | "summary" | "summary-tasks" | typeof TASK_PACKETS_DIRECTORY
+
+/** Detail browsing includes nested documents. Live summaries need only status, dependencies and, for some plans, direct packets. */
+function selectedDocument(selection: PlanFileSelection, prefix: string, name: string): boolean {
+  if (selection === "all" || prefix === TASK_PACKETS_DIRECTORY) {
+    return markdownFileCandidatePattern.test(name)
+  }
+  return name === PLAN_SCOPE_DOCUMENT || name === PLAN_STATUS_DOCUMENT
+}
+
+function selectedDirectory(selection: PlanFileSelection, path: string): boolean {
+  return selection === "all" || (selection === "summary-tasks" && path === TASK_PACKETS_DIRECTORY)
+}
+
 /**
- * Every markdown document under a plan directory, in review order. Each
- * directory and file fails in isolation: absence (a plan removed between
- * listing and reading) is silent, while any other failure keeps the readable
- * documents, marks an unreadable file instead of showing it as empty, and is
- * named in `readError`. A `subdirectory` limits the read to its direct documents.
+ * Each directory and file fails in isolation. An absent entry is silent, while a failed read
+ * keeps the other documents and is named in readError. Directory descent is sequential so its
+ * fan-out cannot multiply the plan and file read limits.
  */
 async function readPlanFiles(
   dir: string,
-  subdirectory = "",
+  selection: PlanFileSelection = "all",
 ): Promise<{ files: DashboardFile[]; readError?: string }> {
   const failures = new Set<PlanReadFailure>()
   const paths: string[] = []
-  const walk = async (absolute: string, prefix: string): Promise<void> => {
+  const walk = async (prefix: string): Promise<void> => {
     let entries: Dirent[]
     try {
-      entries = await readdir(absolute, { withFileTypes: true })
+      entries = await readdir(join(dir, prefix), { withFileTypes: true })
     } catch (error) {
       if (!isMissingFileError(error)) {
         failures.add(planReadFailureOf(error))
       }
       return
     }
-    await Promise.all(
-      entries.map(async (entry) => {
-        let path: string
-        if (prefix) {
-          path = `${prefix}/${entry.name}`
-        } else {
-          path = entry.name
-        }
-        if (entry.isDirectory() && subdirectory === "") {
-          await walk(join(absolute, entry.name), path)
-        } else if (entry.isFile() && markdownFileCandidatePattern.test(entry.name)) {
-          paths.push(path)
-        }
-      }),
-    )
+    const directories: string[] = []
+    for (const entry of entries) {
+      const path = join(prefix, entry.name)
+      if (entry.isFile() && selectedDocument(selection, prefix, entry.name)) {
+        paths.push(path)
+      } else if (entry.isDirectory() && selectedDirectory(selection, path)) {
+        directories.push(path)
+      }
+    }
+    await forEachSequentially(directories, walk)
   }
-  await walk(join(dir, subdirectory), subdirectory)
-  const files = await Promise.all(
-    planDocOrder(paths).map(async (path): Promise<DashboardFile[]> => {
+  if (selection === TASK_PACKETS_DIRECTORY) {
+    await walk(selection)
+  } else {
+    await walk("")
+  }
+  const files = await mapBounded(
+    planDocOrder(paths),
+    PLAN_DOCUMENT_READ_LIMIT,
+    async (path): Promise<DashboardFile[]> => {
       const read = await readDocument(join(dir, path))
       if (read === undefined) {
         return []
@@ -178,7 +198,7 @@ async function readPlanFiles(
       }
       failures.add(read.unreadable.failure)
       return [{ path, content: "", unreadable: read.unreadable.cause }]
-    }),
+    },
   )
   const readError = planReadError(failures)
   return { files: files.flat(), ...(readError && { readError }) }
@@ -210,4 +230,5 @@ async function readCachedCheckpoint(root: string, slug: string): Promise<Checkpo
   return checkpoint
 }
 
+export type { PlanFileSelection }
 export { readCachedCheckpoint, readPlanFiles }

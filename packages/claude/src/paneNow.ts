@@ -288,17 +288,14 @@ function paneNowReply(args: string): string | undefined {
 }
 
 /**
- * The Now view of the checkout at `root` and its loaded `plans` as of `now`: the core's own load with the run board's cards in place of
- * the stage record on disk, and the head and fragments cut from it. Its fragments stay here as the
- * latest, for the page requests the head's digest names.
+ * Read the pane's Now view and plan index from one live snapshot. The run board supplies the stage
+ * cards, and the encoded fragments stay available for page requests naming this head's digest.
  */
 async function loadPaneNow(
   root: string,
-  plans: readonly DashboardPlan[],
   now = Date.now(),
-): Promise<PaneNowHead> {
+): Promise<{ head: PaneNowHead; plans: readonly DashboardPlan[] }> {
   const inputs = await loadNowViewInputs(root, {
-    plans,
     workFreshMs: TRACKER_LOOK_FRESH_MS,
     backgroundTracker: true,
     now,
@@ -308,7 +305,7 @@ async function loadPaneNow(
   recordRedrawPace(redrawPaceOf(view))
   const parts = paneNowParts(view, queueOf(inputs))
   rememberPaneNow(parts)
-  return parts.head
+  return { head: parts.head, plans: inputs.plans }
 }
 
 export { cutText, loadPaneNow, paneNowParts, paneNowReply, queueOf, rememberPaneNow }
