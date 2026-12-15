@@ -6,7 +6,7 @@ import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireLock, LockHeldError } from "./checkpointLock.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
-import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { type DeliveryRecord, sameRequest } from "./deliveryRecord.ts"
 import { errorMessage, refusalOf, refusalReason } from "./errorMessage.ts"
 import { runStopRequested, stopCause } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
@@ -160,7 +160,7 @@ function underRunLock(
     (error) => refusalOf(`${refusalReason(error.message)}; ${staysInReview(plan.slug)}`),
     async () => {
       const current = await loadCheckpoint(root, plan.slug)
-      if (current?.phase !== "review" || current.delivery?.number !== checkpoint.delivery.number) {
+      if (current?.phase !== "review" || !sameRequest(current.delivery, checkpoint.delivery)) {
         return `nothing to run: plan ${plan.slug} left review while makina looked at its ${requestName(checkpoint.delivery)}`
       }
       if (await runStopRequested(deps)) {

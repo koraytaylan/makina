@@ -3,11 +3,14 @@
 import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { urlInsecurity } from "./serviceUrl.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import { FORGE_KINDS, type ForgeKind } from "./types.ts"
 
 /** The request a finished plan was delivered as, kept so its merge, closing or review can be followed. */
 interface DeliveryRecord {
   forge: ForgeKind
+  /** Digest of the resolved forge repository and both Git destinations. Absent on legacy records. */
+  destination?: string
   /** The request's number on its forge. */
   number: number
   url: string
@@ -95,6 +98,7 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
 ]
 
 const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
+  "destination",
   "feedbackCursor",
   "round",
   "posted",
@@ -181,6 +185,19 @@ function rememberPosted(delivery: DeliveryRecord, id: string): void {
   delivery.posted = [...(delivery.posted ?? []), id].slice(-MAX_POSTED_NOTES)
 }
 
+/** Recheck a look against the record read under the lock. Request numbers are local to a destination. */
+function sameRequest(
+  current: DeliveryRecord | undefined,
+  looked: DeliveryRecord,
+): current is DeliveryRecord {
+  return (
+    current?.number === looked.number &&
+    current.forge === looked.forge &&
+    looked.destination !== undefined &&
+    current.destination === looked.destination
+  )
+}
+
 /**
  * Why `value` is not a sound {@link DeliveryRecord}, naming the field and what is wrong with it,
  * or undefined when it is one: every required field with its type, no unknown key, and a URL that
@@ -198,6 +215,12 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   if (required !== undefined) {
     return required
   }
+  if (
+    value.destination !== undefined &&
+    !(typeof value.destination === "string" && DIGEST_PATTERN.test(value.destination))
+  ) {
+    return `${DELIVERY_FIELD}.destination is not a SHA-256 digest`
+  }
   if (value.feedbackCursor !== undefined && !nonEmptyString(value.feedbackCursor)) {
     return `${DELIVERY_FIELD}.feedbackCursor is not a non-empty string`
   }
@@ -211,4 +234,4 @@ function deliveryRecordIssue(value: unknown): string | undefined {
 }
 
 export type { DeliveryRecord, FeedbackRoundRecord }
-export { deliveryRecordIssue, MAX_POSTED_NOTES, rememberPosted }
+export { deliveryRecordIssue, MAX_POSTED_NOTES, rememberPosted, sameRequest }

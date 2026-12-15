@@ -56,6 +56,7 @@ function leftSubject(slug: string): string {
 /** The state of a delivery record as a run that answers its request changes it. */
 function deliveryState(delivery: DeliveryRecord | undefined): string {
   return JSON.stringify([
+    delivery?.destination,
     delivery?.number,
     delivery?.head,
     delivery?.rounds,

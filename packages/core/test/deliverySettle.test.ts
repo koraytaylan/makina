@@ -7,9 +7,13 @@ import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { branchExists, revParse } from "../src/gitRepository.ts"
 import { redactUrlCredentials } from "../src/remoteRepository.ts"
+import { deliveryService } from "../src/services.ts"
+import { sha256Hex } from "../src/sha256.ts"
+import { parsedLines } from "./configRefusal.ts"
 import { mergeOnForge, repositoryState } from "./deliveryFixtures.ts"
 import {
   closedStop,
+  deliverySettingsLines,
   follow,
   REPOSITORY,
   type ReviewFixture,
@@ -17,9 +21,11 @@ import {
   reviewFixture,
   savedRun,
   TOKEN,
+  TOKEN_VARIABLE,
 } from "./deliverySettleFixtures.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import { URL_CREDENTIALS } from "./gitRemoteFixtures.ts"
+import { required } from "./required.ts"
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
 /** A reviewer GitHub says may write to the repository. */
@@ -39,6 +45,26 @@ async function unchangedFollow(fixture: ReviewFixture, token?: string) {
       JSON.stringify(await savedRun(fixture)) === JSON.stringify(saved),
   }
 }
+
+test("a closed request with the same number at another GitHub endpoint cannot stop the delivered plan", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const asked = github.requests.length
+    await withFakeGithub(GITHUB, async (other) => {
+      const { branch } = fixture.checkpoint.delivery
+      other.pushBranch(branch, fixture.head)
+      const number = other.openPullRequest({ branch, base: "main" })
+      expect(number).toBe(fixture.number)
+      other.close(number)
+      const config = parsedLines('base_branch = "main"', ...deliverySettingsLines(other))
+      const result = await unchangedFollow({ ...fixture, deps: { ...fixture.deps, config } })
+      expect(result.report).toContain("delivery destination changed")
+      expect(result.unchanged).toBe(true)
+      expect(other.requests).toEqual([])
+      expect(github.requests).toHaveLength(asked)
+    })
+  })
+})
 
 test("a request closed without merging stops the run, records the close and keeps its work", async () => {
   await withFakeGithub(GITHUB, async (github) => {
@@ -115,12 +141,62 @@ test("a remote URL with a credential reaches no report or log line when its fetc
     github.merge(fixture.number, fixture.head)
     const url = `https://${URL_CREDENTIALS}@127.0.0.1:1/acme/widgets.git`
     await gitOk(fixture.root, ["remote", "set-url", "origin", url])
+    const service = await deliveryService({
+      ...fixture.deps,
+      environment: { [TOKEN_VARIABLE]: TOKEN },
+    })
+    fixture.checkpoint.delivery.destination = service.destination
+    await saveCheckpoint(fixture.root, fixture.checkpoint)
     const { report, unchanged } = await unchangedFollow(fixture)
     expect(report).toContain("from the remote origin failed")
     expect(unchanged).toBe(true)
     const lines = [report, ...fixture.logs, ...fixture.posts]
     const leaks = [URL_CREDENTIALS, url, redactUrlCredentials(url), TOKEN]
     expect(lines.filter((line) => leaks.some((leak) => line.includes(leak)))).toEqual([])
+  })
+})
+
+test("a legacy request needs a verified destination before a look, even when its URL still matches", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const { checkpoint } = fixture
+    const destination = required(checkpoint.delivery.destination, "delivery destination")
+    checkpoint.delivery.destination = undefined
+    await saveCheckpoint(fixture.root, checkpoint)
+    const asked = github.requests.length
+    const { report, unchanged } = await unchangedFollow(fixture)
+    expect(report).toContain("Verify the original request")
+    expect(report).toContain(`current destination digest is ${destination}`)
+    expect(unchanged).toBe(true)
+    expect(github.requests).toHaveLength(asked)
+    checkpoint.delivery.destination = destination
+    await saveCheckpoint(fixture.root, checkpoint)
+    expect(await follow(fixture)).toEndWith("is open")
+  })
+})
+
+test("a stale look cannot advance the cursor or close the same number at another destination under the lock", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const { checkpoint } = fixture
+    await saveCheckpoint(fixture.root, {
+      ...checkpoint,
+      delivery: { ...checkpoint.delivery, destination: sha256Hex("other destination") },
+    })
+    github.addComment(fixture.number, {
+      author: { login: "bot", permission: "read" },
+      body: "Lint passed",
+      at: "2026-02-01T00:00:00Z",
+    })
+    expect(await unchangedFollow(fixture)).toEqual({
+      report: expect.stringContaining("is open"),
+      unchanged: true,
+    })
+    github.close(fixture.number)
+    expect(await unchangedFollow(fixture)).toEqual({
+      report: expect.stringContaining("left review"),
+      unchanged: true,
+    })
   })
 })
 

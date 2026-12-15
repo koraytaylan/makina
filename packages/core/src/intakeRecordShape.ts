@@ -4,6 +4,7 @@ import { type LeftReason, leftReasonsIssue, leftReasonsRule } from "./intakeLeft
 import { boundedList, boundedText, oneOf } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import { DIGEST_PATTERN } from "./sha256.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
 /** Where one taken item stands: `planning` while it is being read, then waiting for approval, approved, closed, or blocked. */
@@ -92,9 +93,6 @@ const MAX_INTAKE_NOTED = 400
 
 /** The record field its issues name. */
 const RECORD = "intake record"
-
-/** A sha256 digest in hex. */
-const DIGEST_PATTERN = /^[0-9a-f]{64}$/u
 
 /** Whether `branch` names a planning branch, as a record's branch must. */
 function isPlanningBranch(value: unknown): boolean {

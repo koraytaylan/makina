@@ -27,6 +27,7 @@ import {
 } from "./deliverySettleFixtures.ts"
 import { withEnv } from "./env.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
+import { required } from "./required.ts"
 
 const GITHUB = { repository: REPOSITORY, token: TOKEN }
 
@@ -271,6 +272,7 @@ test("a forge whose headRef throws still lands merged requests using request.mer
         checkpoint: fixture.checkpoint,
         service: {
           kind: "github",
+          destination: required(fixture.checkpoint.delivery.destination, "delivery destination"),
           fetchUrl: fixture.remote,
           pushUrl: fixture.remote,
           forge: { ...azureForgeInstance, headRef: azureHeadRefThrows } as never,

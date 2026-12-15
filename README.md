@@ -2602,6 +2602,20 @@ something: it has uncommitted changes, it is not on the plan branch, or the
 branch is not at the delivered commit. A removal that fails is logged and
 never changes the delivery's outcome.
 
+**Changing delivery settings.** A saved request belongs to its original
+forge, API endpoint, repository (including the Azure project), and Git push
+and fetch addresses. A change to any of these, or a switch to local delivery,
+blocks follow-up and resume. Restore the original settings and remote to
+continue. Service tokens and HTTP credentials in Git URLs can rotate.
+
+Older checkpoints lack `delivery.destination`. Makina refuses to follow
+them and reports the current destination digest. Stop the watch, let the
+run finish and back up its `state.json` outside the state directory. Verify
+the original request, branch, head and all destinations against trusted
+records. A request number or link alone cannot establish ownership. Only
+after verifying a match, add the reported digest as the `destination` string
+inside `delivery`, keeping the file private. Never replace an existing digest.
+
 **Following the request.** A delivered run waits in review.
 `/makina-implement <slug>` on it looks at the request once, and starts a run only when a trusted reviewer asked for changes: a feedback round, below.
 

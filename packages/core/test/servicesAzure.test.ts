@@ -72,6 +72,29 @@ test("a remote on Azure DevOps delivers through the collection, project and repo
   )
 })
 
+test("an Azure delivery binds the collection, project and repository whether inferred or explicit", async () => {
+  const root = await repositoryWithOrigin(AZURE_REMOTE)
+  const target = async (...lines: string[]) =>
+    (
+      await deliveryService({
+        root,
+        config: parsedLines(...azure(...lines), ...PULL_REQUEST),
+        environment: ENVIRONMENT,
+      })
+    ).destination
+  const destination = await target()
+  expect(await target(`project = "${PROJECT}"`, `repository = "${REPOSITORY}"`)).toBe(destination)
+  expect(await target('project = "Another"')).not.toBe(destination)
+  expect(await target('repository = "other"')).not.toBe(destination)
+  expect(
+    await target(
+      'api_url = "https://dev.azure.com/another"',
+      `project = "${PROJECT}"`,
+      `repository = "${REPOSITORY}"`,
+    ),
+  ).not.toBe(destination)
+})
+
 test("an Azure DevOps delivery is refused without its table, a location or a token", async () => {
   const root = await repositoryWithOrigin(AZURE_REMOTE)
   const named = [...PULL_REQUEST, 'forge = "azure"']

@@ -3,24 +3,22 @@
  * is read, from the environment or for GitHub from the `gh` login, and a repository is read from a
  * Git remote.
  */
-import { asRefusal } from "./errorMessage.ts"
+import { createHash } from "node:crypto"
+import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
 import type { Forge } from "./forge.ts"
 import { githubForge } from "./forgeGithub.ts"
 import { gitlabForge } from "./forgeGitlab.ts"
-import { githubHost } from "./githubCliToken.ts"
 import { remoteFetchUrl, remotePushUrl } from "./gitRemote.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import type { KeychainPorts } from "./keychainToken.ts"
-import {
-  forgeOfHost,
-  parseRemoteUrl,
-  type RemoteRepository,
-  redactUrlCredentials,
-} from "./remoteRepository.ts"
+import { parseRemoteUrl, type RemoteRepository } from "./remoteRepository.ts"
 import { configuredToken, tokenAccess } from "./serviceCredential.ts"
 import { azureDeliveryForge, azureWorkSource } from "./servicesAzure.ts"
+import { forgeKind, missingTable, remoteRepository } from "./servicesRemote.ts"
 import { serviceToken } from "./serviceToken.ts"
+import { frameRecord } from "./snapshotEntries.ts"
 import { githubSource } from "./sourceGithub.ts"
 import { gitlabSource } from "./sourceGitlab.ts"
 import { type JiraSourceSettings, jiraSource } from "./sourceJira.ts"
@@ -36,28 +34,25 @@ interface ResolvedTracker {
 /** The remote a GitHub, GitLab or Azure DevOps source reads its repository from when delivery names none. */
 const DEFAULT_REMOTE = "origin"
 
-/** What each forge is called in a refusal. */
-const FORGE_NAMES: Readonly<Record<ForgeKind, string>> = {
-  github: "GitHub",
-  gitlab: "GitLab",
-  azure: "Azure DevOps",
+/** Location and adapter resolved together so the destination check precedes even credential lookup. */
+interface ResolvedForge {
+  readonly apiUrl: string
+  readonly path: readonly string[]
+  readonly connect: () => Promise<Forge>
 }
 
-/** What each forge's settings call the repository it hosts. */
-const REPOSITORY_SETTINGS: Readonly<Record<ForgeKind, string>> = {
-  github: "github.repository",
-  gitlab: "gitlab.project",
-  azure: "azure.repository",
-}
-
-/** The forge a finished plan is delivered to, and the remote its branch travels over. */
-interface DeliveryService {
+/** The forge repository and Git transport addresses of one delivery. */
+interface DeliveryTarget {
   readonly kind: ForgeKind
-  readonly forge: Forge
+  readonly destination: string
   /** The URL the plan's head is pushed to; it may embed a credential, so it is never printed. */
   readonly pushUrl: string
   /** The URL the base branch and a request's head are fetched from; never printed either. */
   readonly fetchUrl: string
+}
+
+interface DeliveryService extends DeliveryTarget {
+  readonly forge: Forge
 }
 
 /** What the settings and environment a service is built from come to. */
@@ -70,66 +65,13 @@ interface ServiceInputs {
   readonly ports?: KeychainPorts
 }
 
-/** The forge the delivery settings or the remote's host name. */
-function forgeKind(
-  config: FactoryConfig,
-  remoteName: string,
-  remote: RemoteRepository | undefined,
-): ForgeKind {
-  const named = config.delivery?.forge
-  if (named !== undefined) {
-    return named
-  }
-  let known: ForgeKind | undefined
-  if (remote !== undefined) {
-    known = forgeOfHost(remote.host)
-  }
-  if (known === undefined) {
-    throw new Error(
-      asRefusal(
-        `the remote ${remoteName} is not on github.com, gitlab.com or Azure DevOps, so factory.toml must set delivery.forge to 'github', 'gitlab' or 'azure'`,
-      ),
-    )
-  }
-  return known
-}
-
-/**
- * The repository the remote `remoteName` names, for a GitHub or GitLab whose settings name none: only
- * when the remote is on the service `apiUrl` reaches, so one service's path is never asked of another.
- */
-function remoteRepository(
-  kind: ForgeKind,
-  apiUrl: string,
-  remoteName: string,
-  remote: RemoteRepository | undefined,
-): string {
-  const setting = REPOSITORY_SETTINGS[kind]
-  if (remote === undefined) {
-    throw new Error(
-      asRefusal(
-        `the remote ${remoteName} names no hosted repository, so factory.toml must set ${setting}`,
-      ),
-    )
-  }
-  if (!onService(kind, remote.host, apiUrl)) {
-    throw new Error(
-      asRefusal(
-        `the remote ${remoteName} is on ${remote.host}, not on the ${FORGE_NAMES[kind]} that ${kind}.api_url (${redactUrlCredentials(apiUrl)}) reaches, so factory.toml must set ${setting}`,
-      ),
-    )
-  }
-  return remote.path
-}
-
-async function forgeOf(
+function forgeOf(
   kind: ForgeKind,
   inputs: ServiceInputs,
   remoteName: string,
-  url: string,
-): Promise<Forge> {
+  remote: RemoteRepository | undefined,
+): ResolvedForge {
   const { config, limits } = inputs
-  const remote = parseRemoteUrl(url)
   if (kind === "github") {
     const settings = config.github
     if (settings === undefined) {
@@ -137,8 +79,14 @@ async function forgeOf(
     }
     const { apiUrl, apiVersion } = settings
     const repository = settings.repository ?? remoteRepository(kind, apiUrl, remoteName, remote)
-    const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
-    return githubForge({ apiUrl, apiVersion, repository, token }, limits)
+    return {
+      apiUrl,
+      path: [repository],
+      connect: async () => {
+        const token = await configuredToken("github", settings, apiUrl, tokenAccess(inputs))
+        return githubForge({ apiUrl, apiVersion, repository, token }, limits)
+      },
+    }
   }
   if (kind === "azure") {
     return azureDeliveryForge(inputs, remoteName, remote)
@@ -149,22 +97,24 @@ async function forgeOf(
   }
   const { apiUrl } = settings
   const project = settings.project ?? remoteRepository(kind, apiUrl, remoteName, remote)
-  const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
-  return gitlabForge({ apiUrl, project, token }, limits)
+  return {
+    apiUrl,
+    path: [project],
+    connect: async () => {
+      const token = await configuredToken("gitlab", settings, apiUrl, tokenAccess(inputs))
+      return gitlabForge({ apiUrl, project, token }, limits)
+    },
+  }
 }
 
-function missingTable(kind: ForgeKind, remoteName: string): string {
-  return asRefusal(
-    `the remote ${remoteName} is on ${FORGE_NAMES[kind]}, but factory.toml has no [${kind}] table to reach it with`,
-  )
-}
+/** HTTP userinfo can rotate. Keep SSH users, ports, local paths and query strings distinct. */
+const HTTP_CREDENTIALS = /^(?<scheme>https?:\/\/)[^/?#]*@/iu
 
-/**
- * The forge and remote URLs request delivery uses, with the token read from the environment now.
- * @throws {Error} A refusal when delivery is local, the remote does not exist, the forge or its
- * repository cannot be told, or the token's variable is unset.
- */
-async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> {
+/** Resolve once and verify the recorded destination before any forge call, fetch, push or resume. */
+async function resolveDelivery(
+  inputs: ServiceInputs,
+  recorded?: DeliveryRecord,
+): Promise<DeliveryTarget & Pick<ResolvedForge, "connect">> {
   const { root, config } = inputs
   const { delivery } = config
   if (delivery === undefined) {
@@ -172,8 +122,69 @@ async function deliveryService(inputs: ServiceInputs): Promise<DeliveryService> 
   }
   const pushUrl = await remotePushUrl(root, delivery.remote)
   const fetchUrl = await remoteFetchUrl(root, delivery.remote)
-  const kind = forgeKind(config, delivery.remote, parseRemoteUrl(pushUrl))
-  return { kind, forge: await forgeOf(kind, inputs, delivery.remote, pushUrl), pushUrl, fetchUrl }
+  const remote = parseRemoteUrl(pushUrl)
+  const kind = forgeKind(config, delivery.remote, remote)
+  const { apiUrl, path, connect } = forgeOf(kind, inputs, delivery.remote, remote)
+  const hash = createHash("sha256")
+  for (const field of [kind, new URL(apiUrl).href, ...path]) {
+    frameRecord(hash, field)
+  }
+  for (const url of [pushUrl, fetchUrl]) {
+    frameRecord(hash, url.replace(HTTP_CREDENTIALS, "$<scheme>"))
+  }
+  const destination = hash.digest("hex")
+  const target = { kind, destination, pushUrl, fetchUrl, connect }
+  if (recorded !== undefined) {
+    assertDeliveryTarget(target, recorded)
+  }
+  return target
+}
+
+function assertDeliveryTarget(
+  { kind, destination }: DeliveryTarget,
+  recorded: DeliveryRecord,
+): void {
+  if (recorded.destination === undefined && recorded.forge === kind) {
+    throw new Error(
+      asRefusal(
+        `the delivery record for ${recorded.branch} has no destination. Verify the original request, forge repository and Git remote before adding delivery.destination to the checkpoint as described in README.md. The current destination digest is ${destination}`,
+      ),
+    )
+  }
+  if (recorded.forge !== kind || recorded.destination !== destination) {
+    throw new Error(
+      asRefusal(
+        `the delivery destination changed for ${recorded.branch}. Restore the original forge, API address, repository and Git push and fetch URLs before trying again`,
+      ),
+    )
+  }
+}
+
+/** Connect only to a destination verified against the run's existing request, when it has one. */
+async function deliveryService(
+  inputs: ServiceInputs,
+  recorded?: DeliveryRecord,
+  existing?: DeliveryService,
+): Promise<DeliveryService> {
+  if (existing !== undefined && recorded !== undefined) {
+    assertDeliveryTarget(existing, recorded)
+    return existing
+  }
+  const { connect, ...target } = await resolveDelivery(inputs, recorded)
+  return { ...target, forge: await connect() }
+}
+
+/** Refuse a changed or unverifiable destination even for a resume that skips the forge lookup. */
+async function deliveryResumeRefusal(
+  inputs: ServiceInputs,
+  recorded: DeliveryRecord,
+): Promise<string | undefined> {
+  try {
+    await resolveDelivery(inputs, recorded)
+    return undefined
+  } catch (error) {
+    return asRefusal(errorMessage(error))
+  }
 }
 
 /** The repository a GitHub or GitLab source reads: the one its settings name, else the remote's. */
@@ -188,22 +199,6 @@ async function sourceRepository(
   const remoteName = inputs.config.delivery?.remote ?? DEFAULT_REMOTE
   const remote = parseRemoteUrl(await remoteFetchUrl(inputs.root, remoteName))
   return remoteRepository(kind, settings.apiUrl, remoteName, remote)
-}
-
-/**
- * Whether `host` is the host the configured API serves: for GitHub, the GitHub host of its API
- * address (`githubHost`), and for GitLab, whose API is served under `/api/v4`, the API's own host.
- */
-function onService(kind: ForgeKind, host: string, apiUrl: string): boolean {
-  const api = URL.parse(apiUrl)
-  if (api === null) {
-    return false
-  }
-  const apiHost = api.hostname.toLowerCase()
-  if (kind === "github") {
-    return githubHost(api, apiHost) === host
-  }
-  return apiHost === host
 }
 
 async function jiraWorkSource(
@@ -292,5 +287,5 @@ async function workSourceOf(inputs: ServiceInputs): Promise<WorkSource | undefin
   return (await resolveTracker(inputs, source)).connect()
 }
 
-export type { DeliveryService, ResolvedTracker, ServiceInputs }
-export { DEFAULT_REMOTE, deliveryService, resolveTracker, workSourceOf }
+export type { DeliveryService, ResolvedForge, ResolvedTracker, ServiceInputs }
+export { DEFAULT_REMOTE, deliveryResumeRefusal, deliveryService, resolveTracker, workSourceOf }

@@ -8,6 +8,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
+import { sameRequest } from "./deliveryRecord.ts"
 import {
   closedRequestStop,
   lookFailure,
@@ -106,7 +107,7 @@ async function advanceOpenCursor(
         const existingCursor = current?.delivery?.feedbackCursor
         if (
           current?.phase !== "review" ||
-          current.delivery?.number !== checkpoint.delivery.number ||
+          !sameRequest(current.delivery, checkpoint.delivery) ||
           current.delivery.rounds !== checkpoint.delivery.rounds ||
           (existingCursor !== undefined && compareCodeUnits(cursor, existingCursor) <= 0) ||
           deps.signal?.aborted
@@ -170,9 +171,9 @@ async function withRequestOperation<T, Result>(
   if (deps.signal?.aborted) {
     return report(stoppedSettlement(deps, delivery))
   }
-  let service: DeliveryService | undefined = existingService
+  let service: DeliveryService | undefined
   try {
-    service ??= await deliveryService({ root: deps.root, config: deps.config })
+    service = await deliveryService(deps, delivery, existingService)
     const result = await read(service)
     return await act(service, result)
   } catch (error) {

@@ -163,11 +163,9 @@ async function postComment(
 ): Promise<void> {
   const { deps, checkpoint } = answer
   const scene = roundScene(answer, checkpoint.delivery.head)
-  const service =
-    existingService ??
-    (await deliveryStep("service", scene, () =>
-      deliveryService({ root: deps.root, config: deps.config }),
-    ))
+  const service = await deliveryStep("service", scene, () =>
+    deliveryService(deps, checkpoint.delivery, existingService),
+  )
   const known: FaultScene = {
     ...scene,
     urls: [service.pushUrl, service.fetchUrl],
@@ -207,7 +205,7 @@ async function pushAnswer(answer: RoundAnswer, head: string): Promise<DeliverySe
   const scene = roundScene(answer, head)
   await assertPushable(answer, head)
   const service = await deliveryStep("service", scene, () =>
-    deliveryService({ root: deps.root, config: deps.config }),
+    deliveryService(deps, checkpoint.delivery),
   )
   const known: FaultScene = {
     ...scene,

@@ -46,6 +46,7 @@ test("a checkpoint in review keeps its delivery record across a save and a load"
 })
 
 test.each([
+  ["a destination digest", { destination: "b".repeat(SHA256_OID_LENGTH) }],
   ["a SHA-256 head", { head: "b".repeat(SHA256_OID_LENGTH) }],
   ["a feedback round under way", { round: { kept: "c".repeat(COMMIT_OID_LENGTH) } }],
   [
@@ -77,6 +78,11 @@ test.each([
   ["a record that is not an object", "https://example.test/pull/7", "delivery is not an object"],
   ["an unknown key", { ...DELIVERY, merged: true }, 'delivery has the unknown key "merged"'],
   ["a missing number", { ...DELIVERY, number: undefined }, "delivery.number is missing"],
+  [
+    "an invalid destination",
+    { ...DELIVERY, destination: "host" },
+    "delivery.destination is not a SHA-256 digest",
+  ],
   [
     "an unknown forge",
     { ...DELIVERY, forge: "gitea" },

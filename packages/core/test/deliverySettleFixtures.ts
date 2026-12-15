@@ -11,11 +11,11 @@ import { answerDeliveredPlan, type DeliveredStart } from "../src/deliveryStart.t
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { stoppedReport } from "../src/factoryReport.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
-import { githubForge } from "../src/forgeGithub.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { branchExists, revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
+import { deliveryService } from "../src/services.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
 import { parsedLines } from "./configRefusal.ts"
@@ -77,14 +77,20 @@ async function saveReviewRun(github: FakeGithub, site: ReviewRunSite): Promise<R
   const branch = planBranchName(site.slug)
   github.pushBranch(branch, site.head)
   const number = github.openPullRequest({ branch, base: "main" })
-  const { url } = await githubForge(github.connection, FAST_LIMITS).readRequest(number)
+  const { forge, destination } = await deliveryService({
+    root: site.root,
+    config: parsedLines(...deliverySettingsLines(github)),
+    limits: FAST_LIMITS,
+    environment: { [TOKEN_VARIABLE]: TOKEN },
+  })
+  const { url } = await forge.readRequest(number)
   const now = Date.now()
   const checkpoint: ReviewCheckpoint = {
     ...{ slug: site.slug, planDir: site.planDir, baseBranch: "main" },
     ...{ base: site.base, phase: "review", planBranch: branch },
     ...{ integrationWorktree: site.worktree, startedAt: now, updatedAt: now, tasks: {} },
     [INVOKING_SESSION_ID_KEY]: INVOKING_SESSION,
-    delivery: { forge: "github", number, url, branch, head: site.head, rounds: 0 },
+    delivery: { forge: "github", destination, number, url, branch, head: site.head, rounds: 0 },
   }
   await saveCheckpoint(site.root, checkpoint)
   return checkpoint

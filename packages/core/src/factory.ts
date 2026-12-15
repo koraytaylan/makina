@@ -29,6 +29,7 @@ import { journalFailure } from "./journal.ts"
 import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
+import { deliveryResumeRefusal } from "./services.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
@@ -167,6 +168,12 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
 async function admitRun(deps: FactoryDeps, signal: AbortSignal): Promise<RoleModelResolution> {
   await settleAbandonedRun(deps)
   const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+  if (saved?.delivery !== undefined && saved.phase !== "landed") {
+    const refusal = await deliveryResumeRefusal(deps, saved.delivery)
+    if (refusal !== undefined) {
+      return unrepairable(refusal)
+    }
+  }
   if (isFeedbackRun(saved)) {
     return feedbackAdmission(deps, signal)
   }

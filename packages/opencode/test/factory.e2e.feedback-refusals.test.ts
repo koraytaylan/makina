@@ -235,7 +235,7 @@ test(
 )
 
 test(
-  "a merged request whose landing cannot fetch the remote base leaves the run in review, and no report or log line holds the remote's URL",
+  "a changed remote refuses feedback admission before reading a merged request and never exposes its URL",
   async () => {
     const h = await feedbackHarness("feedback-merged-fetch")
     try {
@@ -246,11 +246,10 @@ test(
       await gitOk(h.root, ["remote", "set-url", "origin", url])
       const before = await h.saved()
       const base = await branchHead(h.root, "main")
+      const asked = h.github.requests.length
       const report = await h.runWithToken()
-      expect(report).toStartWith(
-        `refused: could not look at pull request ${before?.delivery?.url}: fetch of refs/heads/main from the remote origin failed: `,
-      )
-      expect(report).toEndWith(`; plan ${FEEDBACK_SLUG} stays in review`)
+      expect(report).toStartWith("refused: the delivery destination changed")
+      expect(h.github.requests).toHaveLength(asked)
       const saved = await h.saved()
       expect(saved?.phase).toBe("review")
       expect(saved?.delivery).toEqual(before?.delivery)

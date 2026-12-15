@@ -8,6 +8,7 @@
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import { sameRequest } from "./deliveryRecord.ts"
 import { closeRequestRun, followDelivery, withRequestRead } from "./deliverySettle.ts"
 import {
   closeSeen,
@@ -21,7 +22,7 @@ import {
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { noop } from "./noop.ts"
 import { implementInvocation } from "./permissions.ts"
-import type { DeliveryService } from "./services.ts"
+import { type DeliveryService, deliveryResumeRefusal } from "./services.ts"
 
 /**
  * Whether `saved` is a stopped run that was delivered without an already-gated round answer: a
@@ -54,7 +55,7 @@ function restStoppedRunInReview(
     () => stopped,
     async () => {
       const current = await loadCheckpoint(root, plan.slug)
-      if (!isStoppedDelivery(current) || current.delivery.number !== stopped.delivery.number) {
+      if (!(isStoppedDelivery(current) && sameRequest(current.delivery, stopped.delivery))) {
         return current
       }
       if (deps.signal?.aborted) {
@@ -89,8 +90,7 @@ function stopOnClosedRequest(
   return underPlanLock(deps, noop, async (): Promise<string | undefined> => {
     const current = await loadCheckpoint(deps.root, deps.plan.slug)
     if (
-      !isStoppedDelivery(current) ||
-      current.delivery.number !== stopped.delivery.number ||
+      !(isStoppedDelivery(current) && sameRequest(current.delivery, stopped.delivery)) ||
       current.delivery.closed === true ||
       deps.signal?.aborted
     ) {
@@ -223,6 +223,12 @@ async function answerDeliveredPlan(
     const left = leftByMode(deps, start, loaded)
     if (left !== undefined) {
       return left
+    }
+  }
+  if (loaded?.phase === "stopped" && loaded.delivery !== undefined) {
+    const refusal = await deliveryResumeRefusal(deps, loaded.delivery)
+    if (refusal !== undefined) {
+      return refusal
     }
   }
   const { saved, report, service } = await settleStoppedDelivery(deps, loaded)

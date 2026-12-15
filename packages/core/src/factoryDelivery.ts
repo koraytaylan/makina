@@ -7,7 +7,7 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import { releaseDeliveredCheckout } from "./deliveryCheckout.ts"
 import { DeliveryFaultError } from "./deliveryFaultError.ts"
 import { deliveryStep, type FaultScene } from "./deliveryFaults.ts"
-import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { type DeliveryRecord, sameRequest } from "./deliveryRecord.ts"
 import {
   type DeliveredRequest,
   FAULT_STOP,
@@ -103,7 +103,9 @@ async function publishPlan(
     branch: planBranch,
     commit: head,
   }
-  const service = await deliveryStep("service", scene, () => deliveryService({ root, config }))
+  const service = await deliveryStep("service", scene, () =>
+    deliveryService({ root, config }, checkpoint.delivery),
+  )
   const { forge } = service
   const known: FaultScene = {
     ...scene,
@@ -146,6 +148,7 @@ function deliveryRecordOf(
   const forge = published.service.kind
   const record: DeliveryRecord = {
     forge,
+    destination: published.service.destination,
     number: request.number,
     url: request.url,
     branch: pushed.branch,
@@ -153,7 +156,7 @@ function deliveryRecordOf(
     rounds: 0,
     closed: false,
   }
-  if (previous?.forge !== forge || previous.number !== request.number) {
+  if (!sameRequest(previous, record)) {
     return record
   }
   if (previous.feedbackCursor !== undefined) {

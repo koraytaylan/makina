@@ -4,7 +4,6 @@
  * the environment. `packages/core/src/services.ts` builds them through these.
  */
 import { asRefusal } from "./errorMessage.ts"
-import type { Forge } from "./forge.ts"
 import { azureForge } from "./forgeAzure.ts"
 import { remoteFetchUrl } from "./gitRemote.ts"
 import {
@@ -14,7 +13,7 @@ import {
   type RemoteRepository,
 } from "./remoteRepository.ts"
 import { configuredToken, tokenAccess } from "./serviceCredential.ts"
-import type { ResolvedTracker, ServiceInputs } from "./services.ts"
+import type { ResolvedForge, ResolvedTracker, ServiceInputs } from "./services.ts"
 import { azureSource } from "./sourceAzure.ts"
 import type { AzureSettings, SourceSettings } from "./types.ts"
 import { trackerTarget } from "./workSource.ts"
@@ -66,14 +65,14 @@ function missingAzureSettings(remoteName: string, missing: readonly string[]): E
 }
 
 /**
- * The forge of the Azure DevOps repository the settings or the remote name, with the token read now.
- * @throws {Error} A refusal when there is no `[azure]` table, a location is unnamed or the variable is unset.
+ * The Azure DevOps repository the settings or remote name, before reading its token.
+ * @throws {Error} A refusal when there is no `[azure]` table or a location is unnamed.
  */
-async function azureDeliveryForge(
+function azureDeliveryForge(
   inputs: ServiceInputs,
   remoteName: string,
   remote: RemoteRepository | undefined,
-): Promise<Forge> {
+): ResolvedForge {
   const { config, limits } = inputs
   const settings = config.azure
   if (settings === undefined) {
@@ -92,8 +91,14 @@ async function azureDeliveryForge(
     ] as const
     throw missingAzureSettings(remoteName, absentSettings(needed))
   }
-  const token = await configuredToken("azure", settings, apiUrl, tokenAccess(inputs))
-  return azureForge({ apiUrl, project, repository, token }, settings.reviewers, limits)
+  return {
+    apiUrl,
+    path: [project, repository],
+    connect: async () => {
+      const token = await configuredToken("azure", settings, apiUrl, tokenAccess(inputs))
+      return azureForge({ apiUrl, project, repository, token }, settings.reviewers, limits)
+    },
+  }
 }
 
 /**
