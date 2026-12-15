@@ -78,6 +78,8 @@ interface AmendmentScope {
   checkpoint: Checkpoint
   integrationWorktree: string
   before: CheckoutState
+  /** Set when drafting in a disposable detached scratch checkout that is removed afterwards. */
+  scratch?: boolean
 }
 /**
  * A host boundary violation by the amendment architect that the host could not
@@ -100,17 +102,19 @@ async function refundInterruptedEscalation(
   error: unknown,
   refund: () => void,
 ): Promise<void> {
-  const { deps, checkpoint, integrationWorktree, before } = scope
+  const { deps, checkpoint, integrationWorktree, before, scratch } = scope
   if (error instanceof PlanAmendmentBoundaryError) {
     return
   }
-  const restored = await restoreCheckout(integrationWorktree, before, { allowDetached: false })
-  if (!restored) {
-    const message = `integration checkout ${integrationWorktree} could not be restored to ${shortOid(before.head)} after failed plan amendment (${errorMessage(error)})`
-    deps.log(message)
-    throw new UnrestoredCheckoutError(message, { cause: error })
+  if (!scratch) {
+    const restored = await restoreCheckout(integrationWorktree, before, { allowDetached: false })
+    if (!restored) {
+      const message = `integration checkout ${integrationWorktree} could not be restored to ${shortOid(before.head)} after failed plan amendment (${errorMessage(error)})`
+      deps.log(message)
+      throw new UnrestoredCheckoutError(message, { cause: error })
+    }
+    checkpoint.planCorrection = undefined
   }
-  checkpoint.planCorrection = undefined
   const interrupted =
     isSessionLostError(error) ||
     error instanceof IntegrationReviewStoppedError ||

@@ -3,6 +3,7 @@
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { prepareHostConfiguration } from "./hostConfigurationHold.ts"
 import { journalEvent, journalFailure } from "./journal.ts"
+import { ignoreRejection } from "./noop.ts"
 import { readableTreeRules } from "./roleCheckoutOnly.ts"
 import { disposeRoleEnvironment, isolateRoleEnvironment } from "./roleEnvironment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -90,21 +91,29 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
  */
 async function discardFailedRoleSession(api: SessionApi, sessionId: string): Promise<unknown[]> {
   const failures: unknown[] = []
-  try {
-    await boundedHostRequest(
-      (signal) => api.remove({ [SESSION_ID_FIELD]: sessionId }, { signal }),
-      HOST_REQUEST_TIMEOUT_MS,
-    )
-  } catch (error) {
-    if (!isSessionLostError(error)) {
-      failures.push(error)
+  const run = async (ignoreLoss: boolean, step: () => Promise<unknown>): Promise<void> => {
+    try {
+      await step()
+    } catch (error) {
+      if (!(ignoreLoss && isSessionLostError(error))) {
+        failures.push(error)
+      }
     }
   }
-  try {
-    await disposeRoleEnvironment(api, sessionId)
-  } catch (error) {
-    failures.push(error)
+  const id = { [SESSION_ID_FIELD]: sessionId }
+  const interrupt = api.interrupt?.bind(api)
+  if (interrupt !== undefined) {
+    await run(true, () =>
+      boundedHostRequest(
+        (signal) => interrupt({ ...id, resume: false }, { signal }),
+        HOST_REQUEST_TIMEOUT_MS,
+      ),
+    )
   }
+  await run(true, () =>
+    boundedHostRequest((signal) => api.remove(id, { signal }), HOST_REQUEST_TIMEOUT_MS),
+  )
+  await run(false, () => disposeRoleEnvironment(api, sessionId))
   return failures
 }
 
@@ -205,7 +214,27 @@ async function liveParentId(
   }
 }
 
-function createChildSession(
+const CREATE_ABORT_SETTLE_MS = 50
+
+async function cleanupAbortedCreate(
+  api: SessionApi,
+  created: Promise<{ id: string }>,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const settled = await Promise.race([
+    created.catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), CREATE_ABORT_SETTLE_MS)
+    }),
+  ]).finally(() => clearTimeout(timer))
+  if (settled !== undefined) {
+    await discardFailedRoleSession(api, settled.id)
+    return
+  }
+  ignoreRejection(created.then(({ id }) => discardFailedRoleSession(api, id)))
+}
+
+async function createChildSession(
   api: SessionApi,
   options: SpawnOptions,
   parentId: string | undefined,
@@ -219,12 +248,23 @@ function createChildSession(
     model: options.model,
     ...(options.task !== undefined && { task: options.task }),
   }
-  return boundedHostRequest(
-    (signal) => api.create(spec, { signal }),
-    HOST_REQUEST_TIMEOUT_MS,
-    undefined,
-    options.signal,
-  )
+  let created: Promise<{ id: string }> | undefined
+  try {
+    return await boundedHostRequest(
+      (signal) => {
+        created = api.create(spec, { signal })
+        return created
+      },
+      HOST_REQUEST_TIMEOUT_MS,
+      undefined,
+      options.signal,
+    )
+  } catch (error) {
+    if (created !== undefined) {
+      await cleanupAbortedCreate(api, created)
+    }
+    throw error
+  }
 }
 
 /**

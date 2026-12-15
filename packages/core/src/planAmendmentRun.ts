@@ -73,7 +73,7 @@ async function draftScratchAmendment(
       onSuccess: (report) => commitScratchAmendment(scope, request.commitMessage, report),
     })
   } catch (error) {
-    await refundInterruptedEscalation(scope, error, refund)
+    await refundInterruptedEscalation({ ...scope, scratch: true }, error, refund)
     throw error
   }
 }
