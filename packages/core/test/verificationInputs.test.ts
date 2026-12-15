@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
+import { prove } from "../src/lifecycleProof.ts"
 import { noop } from "../src/noop.ts"
 import { verifiedGate } from "../src/verifiedGate.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -18,6 +19,72 @@ import {
 } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
+
+test("a fresh checked proof rejects a symlink prepared as an input before the gate runs", async () => {
+  const { root } = await checkoutFixture(scratch)
+  await writeFile(join(root, ".gitignore"), "dep\nruns\n")
+  const gate = {
+    name: "baseline",
+    inputs: ["dep"],
+    setup: [{ name: "prepare", command: "ln -s input dep" }],
+    command: "touch runs",
+  }
+  await expect(prove([gate], root, noop, { rejectCheckoutChanges: true })).rejects.toThrow(
+    `${UNKEYABLE_INPUTS} 'dep' is a symlink`,
+  )
+  expect(await Bun.file(join(root, "runs")).exists()).toBe(false)
+})
+
+test("a fresh checked proof stops when a gate changes its own ignored input", async () => {
+  const { root } = await checkoutFixture(scratch)
+  await writeFile(join(root, ".gitignore"), "dep\nruns\n")
+  const gates = [
+    {
+      name: "baseline",
+      inputs: ["dep"],
+      setup: [{ name: "prepare", command: "cp input dep" }],
+      command: "echo changed > dep",
+    },
+    { name: "later", command: "touch runs" },
+  ]
+  await expect(prove(gates, root, noop, { rejectCheckoutChanges: true })).rejects.toThrow(
+    "Declared verification inputs changed during execution",
+  )
+  expect(await Bun.file(join(root, "runs")).exists()).toBe(false)
+})
+
+test("a fresh checked proof fails the earlier gate when a later gate changes its ignored input", async () => {
+  const { root } = await checkoutFixture(scratch)
+  await writeFile(join(root, ".gitignore"), "dep\n")
+  await writeFile(join(root, "dep"), "original")
+  const before = await checkoutSnapshot(root)
+  const gates = [
+    { name: "first", command: "grep -q original dep", inputs: ["dep"] },
+    { name: "second", command: "echo changed > dep" },
+  ]
+  await expect(prove(gates, root, noop, { rejectCheckoutChanges: true })).rejects.toThrow(
+    "Declared verification inputs changed during the gate sweep. Run 'first' again",
+  )
+  expect(await checkoutSnapshot(root)).toBe(before)
+})
+
+test("fresh checked proofs neither read nor store host proofs and witness actions remain writable", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const gate = { name: "baseline", command: "cat input", inputs: ["input"] }
+  const cache = await import("../src/proofCache.ts")
+  const lookup = spyOn(cache, "cachedProof")
+  const store = spyOn(cache, "storeProof")
+  try {
+    await prove([gate], root, noop, { rejectCheckoutChanges: true })
+    await prove([{ ...gate, command: "echo changed > input" }], root, noop)
+    expect(await readFile(join(root, "input"), "utf8")).toBe("changed\n")
+    expect(lookup).not.toHaveBeenCalled()
+    expect(store).not.toHaveBeenCalled()
+  } finally {
+    lookup.mockRestore()
+    store.mockRestore()
+  }
+})
 
 test("symlink inputs cannot hide dependencies outside the declared closure", async () => {
   const h = await fixture(scratch)

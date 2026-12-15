@@ -236,6 +236,7 @@ async function preparedGate(
   const resultProof: VerifiedGateOptions = {
     signal,
     checked: rejectCheckoutChanges,
+    bypassCache,
     onAfterSnapshot: onSnapshot,
     onDigest: options.onDigest,
   }
@@ -248,8 +249,6 @@ async function preparedGate(
     await reporter.announce("gate", gate.name, gate.command)
   }
   const result = await runOrVerifyGate(gate, worktree, log, {
-    bypassCache,
-    rejectCheckoutChanges,
     gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },
     resultProof,
   })
@@ -264,24 +263,20 @@ async function runOrVerifyGate(
   worktree: string,
   log: (message: string) => void,
   options: {
-    bypassCache: boolean
-    rejectCheckoutChanges: boolean
     gateOptions: GateCommandOptions
     resultProof: VerifiedGateOptions
   },
 ): Promise<GateResult> {
-  const { bypassCache, rejectCheckoutChanges, gateOptions, resultProof } = options
-  if (bypassCache) {
-    if (rejectCheckoutChanges) {
-      return (await checkedGate(gate, worktree, log, gateOptions)).result
-    }
+  const { gateOptions, resultProof } = options
+  // Witness actions may write files. Fresh checked gates still have to prove their inputs.
+  if (resultProof.bypassCache && !resultProof.checked) {
     return (await runGate(gate, worktree, log, gateOptions)).result
   }
   return verifiedGate(
     gate,
     worktree,
     (checkout) => {
-      if (rejectCheckoutChanges) {
+      if (resultProof.checked) {
         return checkedGate(gate, worktree, log, { ...gateOptions, proof: checkout })
       }
       return runGate(gate, worktree, log, gateOptions)

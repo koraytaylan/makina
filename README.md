@@ -2196,6 +2196,11 @@ checkout snapshot, makina verifies it again on disk. Makina also rechecks
 declared inputs, including ignored files and inputs of cached gates, before
 accepting the sweep and after a failed gate passes on its second run. If a
 later command changes an earlier gate's inputs, that earlier gate fails.
+Preflight checks, witness constraint checks, replayed task gates and the
+second run of a failed plan gate skip the proof cache. They still validate
+declared inputs after setup, check them again after the command and recheck
+them before the sweep passes. Architect actions and the witness command
+itself may write files in their disposable checkout.
 
 ### Gate fixes
 

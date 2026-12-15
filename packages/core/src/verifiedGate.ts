@@ -33,6 +33,8 @@ interface ProofOptions {
  * while every later lookup and the post-execution change check read the checkout again.
  */
 interface VerifiedGateOptions extends ProofOptions {
+  /** Execute independently of cached and pending proofs, keeping all input checks. */
+  bypassCache?: boolean
   onDigest?: (digest: string) => void
   precomputedDigest?: string
   precomputedSnapshot?: string
@@ -156,6 +158,12 @@ async function verifiedGate(
   const { digest, snapshot: before } = keyed
   proof.onDigest?.(digest)
   signal?.throwIfAborted()
+  const command = () => execute({ before, read })
+  const run = (cacheKey?: string) =>
+    executeVerified(gate, directory, command, { digest, key: cacheKey, signal, onAfterSnapshot })
+  if (proof.bypassCache) {
+    return run()
+  }
   const cached = await cachedProof(acceptableKeys(digest, checked))
   if (cached) {
     return reusedProof(cached)
@@ -177,12 +185,7 @@ async function verifiedGate(
     return verifiedGate(gate, directory, execute, proof)
   }
   // Nothing waited since the digest's read, so execution may take its snapshot as the checkout before it.
-  const running = executeVerified(gate, directory, () => execute({ before, read }), {
-    digest,
-    key,
-    signal,
-    onAfterSnapshot,
-  })
+  const running = run(key)
   state.pending.set(key, running)
   try {
     return await running
@@ -223,7 +226,7 @@ function unkeyableInputs(error: unknown): GateResult {
  * can no longer be digested (an input became a symlink or special file, or vanished),
  * fails with the gate's evidence kept and is never cached; its fingerprint derives
  * from the gate's identity basis, so a repeated identical failure keeps one identity
- * however its output was byte-bounded. Only a passing, unchanged proof is cached.
+ * however its output was byte-bounded. Only a passing, unchanged proof with a cache key is cached.
  * @throws The abort reason when `signal` aborts, never a recorded failure.
  */
 async function executeVerified(
@@ -232,7 +235,7 @@ async function executeVerified(
   execute: () => Promise<VerifiedExecution>,
   options: {
     digest: string
-    key: string
+    key?: string
     signal?: AbortSignal
     onAfterSnapshot?: (snapshot: string) => void
   },
@@ -261,7 +264,7 @@ async function executeVerified(
     // A checkout-keyed proof judges the checkout as it was; it is only never reused.
     return execution.result
   }
-  if (execution.result.passed) {
+  if (key !== undefined && execution.result.passed) {
     await storeProof(key, execution.result)
   }
   return execution.result
