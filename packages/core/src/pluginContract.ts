@@ -216,6 +216,8 @@ type RunSupervision = Pick<
 > & {
   /** Set when auto mode started the run: an unload's resume marker then carries auto mode on. */
   readonly auto?: true
+  /** Invoked once self-repair acquires its lock, so a yielded lock contention keeps the resume marker. */
+  readonly onRepairLockAcquired?: () => void
 }
 
 /**

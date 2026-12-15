@@ -120,7 +120,6 @@ async function runAdmissionAttempt(options: AdmitBackgroundRunOptions): Promise<
     }
     return start
   }
-  await announceSupersededSnapshot(dependencies)
   trackBackgroundRun(keyDetails(dependencies), controller, start.outcome, {
     owner: lifetime,
     priorAttempts,
@@ -128,6 +127,8 @@ async function runAdmissionAttempt(options: AdmitBackgroundRunOptions): Promise<
   })
   if (lifetime.signal.aborted) {
     abortBackgroundRun(key)
+  } else {
+    await announceSupersededSnapshot(dependencies, lifetime.signal)
   }
   if (cause) {
     return { kind: "cancelled", cause, outcome: start.outcome }
@@ -150,15 +151,16 @@ function keyDetails(dependencies: RunDependencies): { root: string; slug: string
  */
 async function announceSupersededSnapshot(
   dependencies: Pick<RunDependencies, "api" | "invokingSessionID" | "log">,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { api, invokingSessionID, log } = dependencies
   try {
     const notice = await supersededSnapshotNotice()
-    if (notice === undefined) {
+    if (notice === undefined || signal?.aborted) {
       return
     }
     log(notice)
-    await notifier(api, invokingSessionID).progress(notice)
+    await notifier(api, invokingSessionID, undefined, signal).progress(notice)
   } catch (error) {
     log(`could not announce a superseded makina snapshot: ${errorMessage(error)}`)
   }

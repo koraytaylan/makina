@@ -2,7 +2,8 @@ import process from "node:process"
 import { errorMessage } from "./errorMessage.ts"
 import { LC_ALL_KEY } from "./externalKeys.ts"
 import { hostPlatform } from "./hostPlatform.ts"
-import { runProgramSync } from "./runProgramSync.ts"
+import type { ProgramRun } from "./runProgram.ts"
+import { runProgramAsync, runProgramSync } from "./runProgramSync.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 
 /** The program that lists every process with its group and state, and the words that ask it for both. */
@@ -21,17 +22,10 @@ const ENDED_STATE = "Z"
 /** The wait between two signals of a group that is still ending. */
 const GROUP_END_POLL_MS = 50
 
-/**
- * What the process list says of process group `pgid`: `ended` when it has members and every one has ended and
- * awaits its parent, `none` when it has no member, `running` when one is in any other state. Any doubt answers
- * `unknown`: a list that cannot be read, or a line that is not understood.
- */
-function groupMembers(pgid: number): "ended" | "none" | "running" | "unknown" {
-  const listing = runProgramSync(PROCESS_LIST_PROGRAM, PROCESS_LIST_ARGUMENTS, {
-    variables: PROCESS_LIST_ENVIRONMENT,
-    timeoutMs: PROCESS_LIST_TIMEOUT_MS,
-    maxBytes: PROCESS_LIST_MAX_BYTES,
-  })
+function classifyGroupMembers(
+  pgid: number,
+  listing: ProgramRun,
+): "ended" | "none" | "running" | "unknown" {
   if (listing.ended !== "exited" || listing.code !== 0) {
     return "unknown"
   }
@@ -51,6 +45,40 @@ function groupMembers(pgid: number): "ended" | "none" | "running" | "unknown" {
     return "ended"
   }
   return "running"
+}
+
+/**
+ * What the process list says of process group `pgid`: `ended` when it has members and every one has ended and
+ * awaits its parent, `none` when it has no member, `running` when one is in any other state. Any doubt answers
+ * `unknown`: a list that cannot be read, or a line that is not understood.
+ */
+function groupMembers(pgid: number): "ended" | "none" | "running" | "unknown" {
+  return classifyGroupMembers(
+    pgid,
+    runProgramSync(PROCESS_LIST_PROGRAM, PROCESS_LIST_ARGUMENTS, {
+      variables: PROCESS_LIST_ENVIRONMENT,
+      timeoutMs: PROCESS_LIST_TIMEOUT_MS,
+      maxBytes: PROCESS_LIST_MAX_BYTES,
+    }),
+  )
+}
+
+async function groupMembersAsync(pgid: number): Promise<"ended" | "none" | "running" | "unknown"> {
+  return classifyGroupMembers(
+    pgid,
+    await runProgramAsync(
+      PROCESS_LIST_PROGRAM,
+      PROCESS_LIST_ARGUMENTS,
+      {
+        variables: PROCESS_LIST_ENVIRONMENT,
+        timeoutMs: PROCESS_LIST_TIMEOUT_MS,
+        maxBytes: PROCESS_LIST_MAX_BYTES,
+      },
+      (pid) => {
+        deliverToProcessGroup(pid, "SIGKILL")
+      },
+    ),
+  )
 }
 
 /** Sends `signal` (0 only probes) to process group `pid`, returning the failure or undefined. */
@@ -73,15 +101,11 @@ function deliverToProcessGroup(
  * A group it shows with nothing left running took the signal, one it no longer shows reads as ESRCH, and
  * every other refusal stands.
  */
-function sendToProcessGroup(
+function resolveMacPermissionFailure(
   pid: number,
-  signal: NodeJS.Signals | 0,
+  failure: NodeJS.ErrnoException,
+  members: "ended" | "none" | "running" | "unknown",
 ): NodeJS.ErrnoException | undefined {
-  const failure = deliverToProcessGroup(pid, signal)
-  if (failure?.code !== "EPERM" || hostPlatform() !== "macos") {
-    return failure
-  }
-  const members = groupMembers(pid)
   if (members === "ended") {
     return undefined
   }
@@ -93,12 +117,46 @@ function sendToProcessGroup(
   return failure
 }
 
+function sendToProcessGroup(
+  pid: number,
+  signal: NodeJS.Signals | 0,
+): NodeJS.ErrnoException | undefined {
+  const failure = deliverToProcessGroup(pid, signal)
+  if (failure?.code !== "EPERM" || hostPlatform() !== "macos") {
+    return failure
+  }
+  return resolveMacPermissionFailure(pid, failure, groupMembers(pid))
+}
+
+async function sendToProcessGroupAsync(
+  pid: number,
+  signal: NodeJS.Signals | 0,
+): Promise<NodeJS.ErrnoException | undefined> {
+  const failure = deliverToProcessGroup(pid, signal)
+  if (failure?.code !== "EPERM" || hostPlatform() !== "macos") {
+    return failure
+  }
+  return resolveMacPermissionFailure(pid, failure, await groupMembersAsync(pid))
+}
+
 /**
  * Delivers `signal` to a process group; an already-empty group is success. Never throws, because
  * it runs from timer, abort and exit callbacks; returns the failure message instead.
  */
 function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
   const failure = sendToProcessGroup(pid, signal)
+  if (failure === undefined || failure.code === "ESRCH") {
+    return undefined
+  }
+  return errorMessage(failure)
+}
+
+/** Async variant of {@link signalProcessGroup} avoiding synchronous `/bin/ps` on macOS `EPERM`. */
+async function signalProcessGroupAsync(
+  pid: number,
+  signal: NodeJS.Signals,
+): Promise<string | undefined> {
+  const failure = await sendToProcessGroupAsync(pid, signal)
   if (failure === undefined || failure.code === "ESRCH") {
     return undefined
   }
@@ -133,4 +191,4 @@ function processGroupEnds(pgid: number, deadlineMs: number): Promise<boolean> {
   })
 }
 
-export { processGroupAlive, processGroupEnds, signalProcessGroup }
+export { processGroupAlive, processGroupEnds, signalProcessGroup, signalProcessGroupAsync }

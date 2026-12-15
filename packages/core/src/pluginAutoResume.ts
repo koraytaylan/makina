@@ -9,7 +9,7 @@ import {
   writeAutoResumeMarker,
 } from "./backgroundRun.ts"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
-import { LockHeldError, runIsStoppable, runLockIsLive } from "./checkpointLock.ts"
+import { admissionIsLive, LockHeldError, runIsStoppable, runLockIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import { checkoutRoot } from "./dashboard.ts"
 import { errorMessage, isRefusal } from "./errorMessage.ts"
@@ -41,6 +41,7 @@ import {
   retainRefusedMarker,
 } from "./pluginResumeState.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { runEnding } from "./supervisedRuns.ts"
 
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
@@ -271,7 +272,8 @@ async function startWhenLockReleases(
   }
   // The unloaded predecessor still drains in this process: wait for its outcome within the same
   // bounded budget as a held lock, then judge the marker; abandoning here would never resume.
-  if (backgroundRunActive(backgroundRunKey(root, slug))) {
+  const key = backgroundRunKey(root, slug)
+  if (backgroundRunActive(key) || runEnding(key) !== undefined) {
     if (attempt >= input.lockWait.retries) {
       return { kind: "held", message: `the unloaded run for plan '${slug}' is still draining` }
     }
@@ -282,15 +284,23 @@ async function startWhenLockReleases(
     message: `a makina run appears active for plan '${slug}'`,
   }
   try {
-    // A lock whose owner is indeterminate is held, and one that cannot be read may be: neither is a
-    // failure, so retry and keep the marker.
-    const live = await runLockIsLive(root, slug).catch((error: unknown) => {
-      if (error instanceof LockHeldError) {
-        throw error
-      }
-      deferred = { kind: "unreadable", message: errorMessage(error) }
-      return true
-    })
+    // Wait on run and admission locks: an unreadable or ownerless lock may still be held by an
+    // unloading predecessor, so retry while keeping the marker (self-repair locks are handled by
+    // holdBackRepair and resumeFailedRepair directly so exhausted repair notices never stall).
+    const liveCheck = (probe: Promise<boolean>): Promise<boolean> =>
+      probe.catch((error: unknown) => {
+        if (error instanceof LockHeldError) {
+          throw error
+        }
+        deferred = { kind: "unreadable", message: errorMessage(error) }
+        return true
+      })
+    const live = (
+      await Promise.all([
+        liveCheck(runLockIsLive(root, slug)),
+        liveCheck(admissionIsLive(root, slug)),
+      ])
+    ).includes(true)
     if (!live) {
       return { kind: await resumeReleasedRun(input, loaded) }
     }

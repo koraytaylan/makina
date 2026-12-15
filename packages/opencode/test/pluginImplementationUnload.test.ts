@@ -16,6 +16,8 @@ import { requestStop } from "@makina/core/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
+import type { RunEnding } from "@makina/core/pluginContract.ts"
+import { trackRunEnding } from "@makina/core/supervisedRuns.ts"
 import { completeReport } from "@makina/core/test/developerReport.ts"
 import { CommandSessions, REPAIR_ARCHITECT_TITLE, RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -239,4 +241,18 @@ test("an unload notice with activity warnings drops the manual resume and keeps 
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
   expect(await await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
+})
+
+test("a successor waits while an unloaded predecessor's report delivery is still draining via runEnding", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  await interruptedRun(api)
+  const draining = Promise.withResolvers<RunEnding>()
+  const planKey = backgroundRunKey(root, RESULT_SLUG)
+  trackRunEnding(planKey, draining.promise)
+  await command(api)
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  draining.resolve("unfinished")
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
 })

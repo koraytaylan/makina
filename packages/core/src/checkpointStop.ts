@@ -1,14 +1,19 @@
 import { readFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
-import { runLockPath, stopRequestPath } from "./checkpoint.ts"
-import { clearStopRequest, runIsStoppable } from "./checkpointLock.ts"
+import { runLockPath, slugDir, stopRequestPath } from "./checkpoint.ts"
+import {
+  clearStopRequest,
+  planGuardPath,
+  runIsStoppable,
+  underLockGuard,
+} from "./checkpointLock.ts"
 import {
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   WATCH_COMMAND_TEXT,
   WATCH_STOP_ARGUMENT,
 } from "./commandText.ts"
-import { isMissingFileError, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { isMissingFileError, lstatIfPresent, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 
@@ -48,18 +53,26 @@ const STOP_REASON_PREFIX = "stop requested from "
  * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
  */
 async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
-  if (!(await runIsStoppable(root, slug))) {
-    const stale = await stat(runLockPath(root, slug)).then(
-      () => ` (stale lock at ${runLockPath(root, slug)})`,
-      () => "",
+  const dirInfo = await lstatIfPresent(slugDir(root, slug))
+  const writeStop = async (): Promise<void> => {
+    if (!(await runIsStoppable(root, slug))) {
+      const stale = await stat(runLockPath(root, slug)).then(
+        () => ` (stale lock at ${runLockPath(root, slug)})`,
+        () => "",
+      )
+      throw new Error(`no active Makina run for ${slug}${stale}`)
+    }
+    await writeFileAtomic(
+      stopRequestPath(root, slug),
+      `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+      { mode: PRIVATE_FILE_MODE },
     )
-    throw new Error(`no active Makina run for ${slug}${stale}`)
   }
-  await writeFileAtomic(
-    stopRequestPath(root, slug),
-    `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
-    { mode: PRIVATE_FILE_MODE },
-  )
+  if (dirInfo?.isDirectory()) {
+    await underLockGuard(planGuardPath(root, slug), `stop request for '${slug}'`, writeStop)
+    return
+  }
+  await writeStop()
 }
 
 /**

@@ -37,7 +37,12 @@ const CLEARED_PAYLOADS: Record<ClearablePart["kind"], object> = {
 const PLAIN_REASONING_METADATA_KEYS = new Set(["reasoningField"])
 
 function isToolResult(part: unknown): part is { id: string; result: unknown } {
-  return isPlainRecord(part) && part.type === "tool-result" && typeof part.id === "string"
+  return (
+    isPlainRecord(part) &&
+    part.type === "tool-result" &&
+    typeof part.id === "string" &&
+    part.result !== undefined
+  )
 }
 
 /**
@@ -74,15 +79,35 @@ function contentParts(content: unknown): unknown[] {
   return []
 }
 
+const cachedSizes = new WeakMap<object, { readonly key: string; readonly bytes: number }>()
+
 /** The clearable part `value` is, if any, sized by the UTF-8 bytes clearing it removes. */
 function clearablePart(value: unknown, message: number, part: number): ClearablePart | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined
+  }
+  const hit = cachedSizes.get(value)
+  if (hit !== undefined) {
+    let kind: ClearablePart["kind"] = "tool-result"
+    if (hit.key.startsWith("reasoning:")) {
+      kind = "reasoning"
+    }
+    return { message, part, key: hit.key, bytes: hit.bytes, kind }
+  }
   if (isToolResult(value)) {
-    const bytes = Buffer.byteLength(JSON.stringify(value.result)) - CLEARED_RESULT_BYTES
+    const serialized: string | undefined = JSON.stringify(value.result)
+    if (serialized === undefined) {
+      return undefined
+    }
+    const bytes = Buffer.byteLength(serialized) - CLEARED_RESULT_BYTES
+    cachedSizes.set(value, { key: value.id, bytes })
     return { message, part, key: value.id, bytes, kind: "tool-result" }
   }
   if (isPlainReasoning(value)) {
     const bytes = Buffer.byteLength(JSON.stringify(value.text)) - CLEARED_REASONING_BYTES
-    return { message, part, key: `reasoning:${sha256Hex(value.text)}`, bytes, kind: "reasoning" }
+    const key = `reasoning:${sha256Hex(value.text)}`
+    cachedSizes.set(value, { key, bytes })
+    return { message, part, key, bytes, kind: "reasoning" }
   }
   return undefined
 }

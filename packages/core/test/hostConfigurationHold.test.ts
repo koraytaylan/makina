@@ -6,8 +6,10 @@
 import { describe, expect, test } from "bun:test"
 import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { PATH_KEY } from "../src/externalKeys.ts"
 import { PERMISSION_MODULUS, pathPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
+import { withExcludesEnvironment } from "../src/gitConfiguredHooks.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import {
   HOST_CONFIGURATION_PLACEHOLDER_DIRECTORIES,
@@ -18,7 +20,9 @@ import {
   withHostConfigurationFiles,
 } from "../src/hostConfigurationHold.ts"
 import { HOST_CONFIGURATION_NAMES } from "../src/hostConfigurationPaths.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { roleConfinement } from "../src/roleConfinement.ts"
+import { runProgramSync } from "../src/runProgramSync.ts"
 import { READ_WRITE_MODE } from "./execution.ts"
 import { linkedCheckout } from "./hostConfigurationFixture.ts"
 import { within } from "./timing.ts"
@@ -260,4 +264,40 @@ describe("preparing a role's checkout before its session exists", () => {
     expect(await rootOf(checkout)).not.toContain(".opencode")
     expect(await rootOf(root)).not.toContain(".opencode")
   })
+})
+
+function runGitStatus(checkout: string, excludesFile: string): Promise<string> {
+  const path = hostEnvironment()[PATH_KEY] ?? ""
+  const entries = Object.entries(withExcludesEnvironment({ [PATH_KEY]: path }, excludesFile))
+  const variables = Object.fromEntries(
+    entries.filter((p): p is [string, string] => p[1] !== undefined),
+  )
+  const result = runProgramSync("git", ["-C", checkout, "status", "--porcelain"], {
+    variables,
+    timeoutMs: 5000,
+    maxBytes: 65_536,
+  })
+  if (result.ended === "exited" && result.code === 0) {
+    return Promise.resolve(result.stdout)
+  }
+  return Promise.resolve("")
+}
+test("excludes host-planted settings files from Git via excludesFile and cleans up the exclude file", async () => {
+  const { checkout } = await linkedCheckout()
+  await writeFile(join(checkout, "work.txt"), "change\n")
+  let seenExclude: string | undefined
+  const status = await withHostConfigurationFiles(
+    await roleConfinement(checkout),
+    (excludesFile) => {
+      seenExclude = excludesFile
+      expect(excludesFile).toBeDefined()
+      if (excludesFile === undefined) {
+        return Promise.resolve("")
+      }
+      return runGitStatus(checkout, excludesFile)
+    },
+    "linux",
+  )
+  expect(status).toBe("?? work.txt\n")
+  expect(seenExclude && (await pathPresent(seenExclude))).toBe(false)
 })

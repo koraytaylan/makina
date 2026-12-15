@@ -31,6 +31,8 @@ interface RoleEnvironment {
   lastActivityAt?: number
   /** Count of native tool executions currently running for this role. */
   activeTools?: number
+  /** Temporary `core.excludesFile` hiding host-planted placeholders during a shell command. */
+  excludesFile?: string
 }
 
 /**

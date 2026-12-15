@@ -206,3 +206,11 @@ test("a tool output shorter than the cleared note is never replaced by it", () =
   clearOldContext(messages, new Set())
   expect(JSON.stringify(messages)).not.toContain(CLEARED_TOOL_OUTPUT)
 })
+
+test("a tool-result part whose result is undefined is ignored without throwing", () => {
+  const messages = thinkingRequest(OUTPUTS, plainReasoning)
+  messages.unshift({ content: [{ type: "tool-result", id: "call-undef", result: undefined }] })
+  const cleared = new Set<string>()
+  expect(() => clearOldContext(messages, cleared)).not.toThrow()
+  expect(cleared.has("call-undef")).toBe(false)
+})

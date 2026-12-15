@@ -391,10 +391,10 @@ async function writeWatchRecord(checkout: string, record: WatchRecord): Promise<
 }
 
 /** Record that the watch of `checkout`'s repository is off; a record already gone is no failure. */
-async function removeWatchRecord(checkout: string): Promise<void> {
-  const repository = await repositoryIdentity(checkout)
-  await rm(watchRecordPath(repository), { force: true })
-  await pruneControlDirectory(WATCH, repository)
+async function removeWatchRecord(checkout: string, repository?: string): Promise<void> {
+  const resolved = repository ?? (await repositoryIdentity(checkout))
+  await rm(watchRecordPath(resolved), { force: true })
+  await pruneControlDirectory(WATCH, resolved)
 }
 
 /**
@@ -406,13 +406,13 @@ async function removeWatchRecord(checkout: string): Promise<void> {
  * resumed, the record is kept and the cause is named.
  */
 async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
-  const record = await readWatchRecord(root)
+  const repository = await repositoryIdentity(root)
+  const record = await readWatchRecord(root, repository)
   if (record === undefined || record.root !== root) {
     return undefined
   }
-  const repository = await repositoryIdentity(root)
   const stopRequested = await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))
-  const [listed] = await liveControls(WATCH, root)
+  const [listed] = await liveControls(WATCH, root, repository)
   if (listed?.lockError !== undefined) {
     throw new Error(registeredWatch(listed))
   }
@@ -420,7 +420,7 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
     return undefined
   }
   if (stopRequested) {
-    await removeWatchRecord(root)
+    await removeWatchRecord(root, repository)
     return undefined
   }
   return record

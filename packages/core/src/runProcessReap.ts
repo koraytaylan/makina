@@ -114,30 +114,39 @@ function unsignallable(pid: number): boolean | undefined {
   }
 }
 
+type ProcessEntryRead<T> = { kind: "ok"; value: T } | { kind: "unavailable" }
+
 /**
- * `read` of a `/proc` entry of process `pid`, or undefined when the process ended first or is another user's, whose
- * entries the kernel does not show this user. A refused read of this user's own process, or any other failure, throws.
+ * `read` of a `/proc` entry of process `pid`, or `{ kind: "unavailable" }` when the process ended first or is
+ * another user's, whose entries the kernel does not show this user. A refused read of this user's own process,
+ * or any other failure, throws.
  */
-async function readOwnProcessEntry<T>(pid: number, read: () => Promise<T>): Promise<T | undefined> {
+async function readOwnProcessEntry<T>(
+  pid: number,
+  read: () => Promise<T>,
+): Promise<ProcessEntryRead<T>> {
   try {
-    return await read()
+    return { kind: "ok", value: await read() }
   } catch (error) {
     const code = errorCode(error)
     if (
       ENDED_PROCESS_CODES.has(code) ||
       (REFUSED_READ_CODES.has(code) && (await anotherUsers(pid)) !== false)
     ) {
-      return undefined
+      return { kind: "unavailable" }
     }
     throw new Error(`process ${pid} could not be read: ${errorMessage(error)}`, { cause: error })
   }
 }
 
 /** The directory a process runs in, as `/proc` reports it, without the removed-directory suffix. */
-async function workingDirectory(pid: number): Promise<string | undefined> {
+async function workingDirectory(pid: number): Promise<ProcessEntryRead<string>> {
   const cwd = await readOwnProcessEntry(pid, () => readlink(join(PROC_ROOT, String(pid), "cwd")))
-  if (cwd?.endsWith(DELETED_SUFFIX)) {
-    return cwd.slice(0, -DELETED_SUFFIX.length)
+  if (cwd.kind === "unavailable") {
+    return cwd
+  }
+  if (cwd.value.endsWith(DELETED_SUFFIX)) {
+    return { kind: "ok", value: cwd.value.slice(0, -DELETED_SUFFIX.length) }
   }
   return cwd
 }
@@ -147,7 +156,10 @@ async function environmentEntries(pid: number): Promise<readonly string[]> {
   const text = await readOwnProcessEntry(pid, () =>
     readFile(join(PROC_ROOT, String(pid), "environ"), "utf8"),
   )
-  return text?.split(ENVIRONMENT_SEPARATOR) ?? []
+  if (text.kind === "unavailable") {
+    return []
+  }
+  return text.value.split(ENVIRONMENT_SEPARATOR)
 }
 
 /** Whether a working directory is `root` or lies beneath it. */
@@ -163,7 +175,10 @@ async function matches(
 ): Promise<boolean> {
   if (root !== undefined) {
     const directory = await workingDirectory(pid)
-    if (directory !== undefined && liesIn(directory, root)) {
+    if (directory.kind === "unavailable") {
+      return false
+    }
+    if (liesIn(directory.value, root)) {
       return true
     }
   }

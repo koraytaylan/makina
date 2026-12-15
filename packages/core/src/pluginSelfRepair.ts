@@ -220,6 +220,7 @@ async function repairFailedRun(
     }
     return { kind: "stopped", reason: errorMessage(error) }
   }
+  supervision.onRepairLockAcquired?.()
   try {
     const hold = await repairHold(deps, slug)
     if (hold?.kind === "live-run") {

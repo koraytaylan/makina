@@ -148,9 +148,17 @@ function deliverResumedReport(
   input: ResumeInput,
   dependencies: RunDependencies,
   outcome: Promise<string>,
-  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
+  prior: Pick<AutoResumeMarker, "attempts" | "auto"> & {
+    readonly onRepairLockAcquired?: () => void
+  },
 ): void {
-  const supervision = { ...input, ...autoModeField(prior.auto) }
+  const supervision = {
+    ...input,
+    ...autoModeField(prior.auto),
+    ...(prior.onRepairLockAcquired !== undefined && {
+      onRepairLockAcquired: prior.onRepairLockAcquired,
+    }),
+  }
   const ending = deliverRunReport(dependencies, outcome, supervision, prior.attempts)
   continueAutoModeIfNeeded(input, dependencies, ending, prior.auto)
 }
@@ -162,8 +170,10 @@ function resumeFailedRepair(
   dependencies: RunDependencies,
   prior: Pick<AutoResumeMarker, "attempts" | "auto">,
 ): "started" {
-  clearAutoResumeMarker(input.root, input.slug)
-  deliverResumedReport(input, dependencies, Promise.resolve(failedRunReport(checkpoint)), prior)
+  deliverResumedReport(input, dependencies, Promise.resolve(failedRunReport(checkpoint)), {
+    ...prior,
+    onRepairLockAcquired: () => clearAutoResumeMarker(input.root, input.slug),
+  })
   return "started"
 }
 

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { BOUNDED_READ_FLAGS } from "./fsBoundedRead.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
-import { mapBounded, mapSequentially } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
@@ -64,7 +64,7 @@ async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry>
 /** Every path under `directory`, relative to it, without entering a link; a directory that vanished holds none. */
 async function treePaths(directory: string, prefix = ""): Promise<string[]> {
   const entries = await unlessAbsent(readdir(join(directory, prefix), { withFileTypes: true }), [])
-  const below = await mapSequentially(entries, async (entry) => {
+  const below = await mapBounded(entries, SNAPSHOT_HASH_CONCURRENCY, async (entry) => {
     const path = join(prefix, entry.name)
     if (entry.isDirectory()) {
       return [path, ...(await treePaths(directory, path))]

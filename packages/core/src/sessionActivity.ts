@@ -59,6 +59,7 @@ function sendSyntheticNotice(
   synthetic: NonNullable<SessionApi["synthetic"]>,
   notice: SyntheticNotice,
   timeoutMs: number,
+  abortSignal?: AbortSignal,
 ): Promise<unknown> {
   const { sessionId, frame, text, metadata } = notice
   journalEvent("notice", { sessionId, frame, text, metadata })
@@ -76,6 +77,8 @@ function sendSyntheticNotice(
         { signal },
       ),
     timeoutMs,
+    undefined,
+    abortSignal,
   )
 }
 
@@ -106,6 +109,7 @@ function notifier(
   api: Pick<SessionApi, "prompt" | "synthetic">,
   sessionId: string,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+  abortSignal?: AbortSignal,
 ): Notifier {
   const report: Notifier["report"] = async (text, delivery = "steer") => {
     await admitSessionPrompt(
@@ -116,6 +120,7 @@ function notifier(
         delivery,
       },
       timeoutMs,
+      abortSignal,
     )
   }
   const notice = async (text: string, metadata: SyntheticNotice["metadata"]): Promise<void> => {
@@ -128,6 +133,7 @@ function notifier(
       synthetic,
       { sessionId, frame: NOTICE_FRAME, text, metadata },
       timeoutMs,
+      abortSignal,
     )
   }
   return {
@@ -143,9 +149,15 @@ async function admitSessionPrompt(
   api: Pick<SessionApi, "prompt">,
   input: PromptInput,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+  abortSignal?: AbortSignal,
 ): Promise<void> {
   journalEvent("message", { input })
-  await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
+  await boundedHostRequest(
+    (signal) => api.prompt(input, { signal }),
+    timeoutMs,
+    undefined,
+    abortSignal,
+  )
 }
 
 const MAX_ACTIVITY_WARNINGS = 5

@@ -1,5 +1,6 @@
 import { disposeInOrder, failAfterCleanup } from "@makina/core/dispose.ts"
 import { PROMPT_ID_KEY, REQUEST_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
+import { withExcludesEnvironment } from "@makina/core/gitConfiguredHooks.ts"
 import { withoutServiceSecrets } from "@makina/core/serviceSecrets.ts"
 import type { PromptInput } from "@makina/core/sessions.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -22,6 +23,22 @@ import { registerTools, sandboxedRoleCommand } from "./pluginSessionTools.ts"
 /** Owner named in the aggregated failure of session adapter teardown. */
 const ADAPTER_CLEANUP_LABEL = "makina session adapter"
 
+function registerShellHook(context: PluginContext, registry: EnvironmentRegistry) {
+  return context.shell.hook("create.before", (event) => {
+    const role = registry.execution.getStore()
+    if (!role) {
+      return
+    }
+    Object.assign(event.env, role.variables)
+    // OpenCode spawns the role's shell with exactly this record, which starts as the host's environment.
+    event.env = withoutServiceSecrets(event.env)
+    if (role.excludesFile !== undefined) {
+      event.env = withExcludesEnvironment(event.env, role.excludesFile)
+    }
+    event.command = sandboxedRoleCommand(role, event.command, event.shell)
+  })
+}
+
 /** Adapt native sessions using supported tool/shell hooks; native SessionDomain has no environment setter. */
 async function pluginSessions(context: PluginContext): Promise<{
   api: OpenCodeSessionApi
@@ -37,16 +54,7 @@ async function pluginSessions(context: PluginContext): Promise<{
   const registry = environmentRegistry()
   const owner = Symbol("makina-plugin-session-owner")
   const roleParents = new Map<string, string[]>()
-  const shell = await context.shell.hook("create.before", (event) => {
-    const role = registry.execution.getStore()
-    if (!role) {
-      return
-    }
-    Object.assign(event.env, role.variables)
-    // OpenCode spawns the role's shell with exactly this record, which starts as the host's environment.
-    event.env = withoutServiceSecrets(event.env)
-    event.command = sandboxedRoleCommand(role, event.command, event.shell)
-  })
+  const shell = await registerShellHook(context, registry)
   let admissions: Awaited<ReturnType<typeof registerAdmissions>>
   try {
     admissions = await registerAdmissions(context, registry)

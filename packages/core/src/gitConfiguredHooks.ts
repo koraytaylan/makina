@@ -46,6 +46,26 @@ function hookNames(listing: string): string[] {
 /** A `GIT_CONFIG_COUNT` Git accepts. */
 const GIT_CONFIG_COUNT = /^\d+$/u
 
+function withGitConfigEntries(
+  environment: NodeJS.ProcessEnv,
+  entries: ReadonlyArray<readonly [string, string]>,
+): NodeJS.ProcessEnv {
+  const held = environment[GIT_CONFIG_COUNT_KEY] ?? "0"
+  if (entries.length === 0 || !GIT_CONFIG_COUNT.test(held)) {
+    return environment
+  }
+  const first = Number(held)
+  const updated: NodeJS.ProcessEnv = {
+    ...environment,
+    [GIT_CONFIG_COUNT_KEY]: String(first + entries.length),
+  }
+  entries.forEach(([key, value], index) => {
+    updated[`${GIT_CONFIG_KEY_PREFIX}${first + index}`] = key
+    updated[`${GIT_CONFIG_VALUE_PREFIX}${first + index}`] = value
+  })
+  return updated
+}
+
 /**
  * `environment` with `hook.<name>.enabled=false` for each of `names` added, as Git's numbered environment
  * settings (`GIT_CONFIG_COUNT`), which name any hook exactly where a `-c` word cannot name one that holds an
@@ -56,20 +76,18 @@ function withoutConfiguredHooks(
   environment: NodeJS.ProcessEnv,
   names: readonly string[],
 ): NodeJS.ProcessEnv {
-  const held = environment[GIT_CONFIG_COUNT_KEY] ?? "0"
-  if (names.length === 0 || !GIT_CONFIG_COUNT.test(held)) {
-    return environment
-  }
-  const first = Number(held)
-  const disabled: NodeJS.ProcessEnv = {
-    ...environment,
-    [GIT_CONFIG_COUNT_KEY]: String(first + names.length),
-  }
-  names.forEach((name, index) => {
-    disabled[`${GIT_CONFIG_KEY_PREFIX}${first + index}`] = `hook.${name}.enabled`
-    disabled[`${GIT_CONFIG_VALUE_PREFIX}${first + index}`] = "false"
-  })
-  return disabled
+  return withGitConfigEntries(
+    environment,
+    names.map((name) => [`hook.${name}.enabled`, "false"]),
+  )
+}
+
+/** `environment` with `core.excludesFile` set via `GIT_CONFIG_COUNT` so host-planted placeholders stay untracked-ignored. */
+function withExcludesEnvironment(
+  environment: NodeJS.ProcessEnv,
+  excludesFile: string,
+): NodeJS.ProcessEnv {
+  return withGitConfigEntries(environment, [["core.excludesFile", excludesFile]])
 }
 
 /** How long the hooks a directory configures are remembered. */
@@ -145,5 +163,6 @@ export {
   NO_MATCH_EXIT,
   recalledHookNames,
   rememberHookNames,
+  withExcludesEnvironment,
   withoutConfiguredHooks,
 }

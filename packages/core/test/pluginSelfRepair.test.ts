@@ -103,9 +103,21 @@ test(
     )
     const attempts = { prior: 0, budget: lastRepairBudget() }
     const release = await acquireSelfRepairLock(root, SLUG)
-    const beside = await repairFailedRun(dependencies(root), BLOCKER, unreached, attempts)
+    let lockAcquiredNotified = false
+    const beside = await repairFailedRun(
+      dependencies(root),
+      BLOCKER,
+      {
+        ...unreached,
+        onRepairLockAcquired: () => {
+          lockAcquiredNotified = true
+        },
+      },
+      attempts,
+    )
     await release()
     expect(beside).toEqual({ kind: "yielded" })
+    expect(lockAcquiredNotified).toBe(false)
     const guard = planGuardPath(root, SLUG)
     await plantGuard(guard, process.pid)
     const busy = `an automatic repair appears active for plan '${SLUG}'`

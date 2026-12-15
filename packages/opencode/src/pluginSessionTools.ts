@@ -106,9 +106,13 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
           return registry.execution.run(undefined, () => execute(input, execution))
         }
         return trackRoleTool(role, () =>
-          confinedShell(role, () =>
-            registry.execution.run(role, () => execute(foregroundShell(input), execution)),
-          ),
+          confinedShell(role, (excludesFile) => {
+            let scoped = role
+            if (excludesFile !== undefined) {
+              scoped = { ...role, excludesFile }
+            }
+            return registry.execution.run(scoped, () => execute(foregroundShell(input), execution))
+          }),
         )
       }
     })
@@ -300,7 +304,10 @@ async function detectedShell<T>(confinement: Confinement, run: () => Promise<T>)
  * judged by what its command changed outside its checkout, and one it does hold has its host configuration
  * placeholders present for the command's duration (a no-op where Seatbelt names the paths).
  */
-function confinedShell<T>(role: RoleEnvironment, run: () => Promise<T>): Promise<T> {
+function confinedShell<T>(
+  role: RoleEnvironment,
+  run: (excludesFile?: string) => Promise<T>,
+): Promise<T> {
   const { confinement } = role
   if (!confinement) {
     return run()
@@ -308,7 +315,7 @@ function confinedShell<T>(role: RoleEnvironment, run: () => Promise<T>): Promise
   if (role.sandboxed) {
     return withHostConfigurationFiles(confinement, run)
   }
-  return detectedShell(confinement, run)
+  return detectedShell(confinement, () => run())
 }
 
 /**

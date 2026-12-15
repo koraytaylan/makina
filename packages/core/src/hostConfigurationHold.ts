@@ -14,11 +14,19 @@
  * never loads from below the directory a session is located in, and the host judges a task's changed paths, at any
  * depth, before they land.
  */
-import { chmod, mkdir, unlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { chmod, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { basename, join } from "node:path"
 import { failAfterCleanup } from "./dispose.ts"
 import { errorCode } from "./errorMessage.ts"
-import { lstatIfPresent, PERMISSION_MODULUS, unlessMissing } from "./fsPath.ts"
+import {
+  lstatIfPresent,
+  PERMISSION_MODULUS,
+  PRIVATE_FILE_MODE,
+  unlessAbsent,
+  unlessMissing,
+  writeFileAtomic,
+} from "./fsPath.ts"
+import { git } from "./git.ts"
 import { WORKTREE_CONFIGURATION } from "./gitDirectoryNames.ts"
 import { type HostPlatform, hostPlatform } from "./hostPlatform.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -52,7 +60,10 @@ const PLACEHOLDER_CLEANUP_LABEL = "host configuration placeholder"
 interface RunningCommands {
   count: number
   made: string[]
+  excludeFile?: string
 }
+
+const PLACEHOLDER_EXCLUDE_NAME = "makina-placeholder-exclude"
 
 /** The process-wide state: each checkout's running commands, and the one queue its entries and exits run in. */
 interface PlaceholderState {
@@ -191,8 +202,37 @@ async function prepareHostConfiguration(
   await makeHostConfigurationDirectories(confinement.checkout)
 }
 
+/** Write a temporary `core.excludesFile` in `gitDirectory` hiding only host-planted `made` placeholders. */
+async function writePlaceholderExcludes(
+  checkout: string,
+  gitDirectory: string,
+  made: readonly string[],
+): Promise<string | undefined> {
+  if (made.length === 0) {
+    return undefined
+  }
+  const existing = await git(checkout, ["config", "--path", "--get", "core.excludesFile"]).catch(
+    () => undefined,
+  )
+  let inherited = ""
+  if (existing?.code === 0 && existing.stdout.trim() !== "") {
+    inherited = await unlessAbsent(readFile(existing.stdout.trim(), "utf8"), "")
+    if (inherited !== "" && !inherited.endsWith("\n")) {
+      inherited += "\n"
+    }
+  }
+  const excludeFile = join(gitDirectory, PLACEHOLDER_EXCLUDE_NAME)
+  const rules = made.map((file) => `/${basename(file)}`).join("\n")
+  await writeFileAtomic(excludeFile, `${inherited}${rules}\n`, { mode: PRIVATE_FILE_MODE })
+  return excludeFile
+}
+
 /** Counts a command in at `checkout` and makes the placeholder files no one has made. */
-async function enter(checkout: string, state: PlaceholderState): Promise<void> {
+async function enter(
+  checkout: string,
+  gitDirectory: string,
+  state: PlaceholderState,
+): Promise<void> {
   const running = state.checkouts.get(checkout) ?? { count: 0, made: [] }
   state.checkouts.set(checkout, running)
   running.count += 1
@@ -208,6 +248,9 @@ async function enter(checkout: string, state: PlaceholderState): Promise<void> {
         running.made.push(path)
       }
     })
+    if (running.excludeFile === undefined) {
+      running.excludeFile = await writePlaceholderExcludes(checkout, gitDirectory, running.made)
+    }
   } catch (error) {
     return failAfterCleanup(error, [() => leave(checkout, state)], PLACEHOLDER_CLEANUP_LABEL)
   }
@@ -225,30 +268,32 @@ async function leave(checkout: string, state: PlaceholderState): Promise<void> {
   }
   state.checkouts.delete(checkout)
   await forEachSequentially(running.made, removeIfPlaceholder)
+  if (running.excludeFile !== undefined) {
+    await unlessMissing(unlink(running.excludeFile))
+  }
 }
 
 /**
  * Runs `run`, one role shell command in the sandbox of `confinement`, with the settings files `opencode.json` and
  * `opencode.jsonc` present at the checkout's root when it started: under bubblewrap, in a linked checkout, each of
  * the two that is absent is made empty and read-only (0444), exclusively, and the sandbox then binds it read-only.
- * Commands of this process running together in one checkout share the files, and the last one to settle removes
- * those this process made, when they are still empty. A name a person has is left as it is. Elsewhere (under
- * Seatbelt, in a main working tree) it just runs `run`. A failure to remove never replaces the command's own.
+ * Absent placeholders created by the host are hidden from Git via a temporary `core.excludesFile` passed to `run`.
  */
 async function withHostConfigurationFiles<T>(
   confinement: Confinement,
-  run: () => Promise<T>,
+  run: (excludesFile?: string) => Promise<T>,
   platform: HostPlatform = hostPlatform(),
 ): Promise<T> {
   if (!heldByPlaceholders(confinement, platform)) {
     return run()
   }
-  const { checkout } = confinement
+  const { checkout, gitDirectory } = confinement
   const state = placeholderState()
-  await state.serialized.run(checkout, () => enter(checkout, state))
+  await state.serialized.run(checkout, () => enter(checkout, gitDirectory, state))
+  const excludeFile = state.checkouts.get(checkout)?.excludeFile
   let result: T
   try {
-    result = await run()
+    result = await run(excludeFile)
   } catch (error) {
     return failAfterCleanup(
       error,

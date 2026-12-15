@@ -8,7 +8,8 @@ import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { journalEvent } from "./journal.ts"
 import { loginPathVariables } from "./loginPath.ts"
-import { signalProcessGroup } from "./processGroup.ts"
+import { noop } from "./noop.ts"
+import { signalProcessGroupAsync } from "./processGroup.ts"
 import { BoundedOutput } from "./runShellOutput.ts"
 import {
   type ExitStatus,
@@ -172,61 +173,109 @@ function runShellProcess(
   const { variables, signal, timeoutMs, onOutput } = options
   return new Promise((resolve) => {
     const child = spawnOrFailure(workdir, command, variables)
-    // Nothing was started, so there is no group to reap, deadline to arm or stream to drain.
     if (!(child instanceof ChildProcess)) {
       resolve(child)
       return
     }
-    const output = new BoundedOutput()
-    const diagnostics: string[] = []
-    let reason: StopReason | undefined
-    let exited: ExitStatus = { code: null, exitSignal: null }
-    let drain: ReturnType<typeof setTimeout> | undefined
-    let settled = false
-    const group = groupReaper(child.pid, diagnostics)
-    const timer = setTimeout(() => stop("timeout"), timeoutMs)
-    const finish = (result: ShellResult): void => {
+    attachShellChild(child, { signal, timeoutMs, onOutput }, resolve)
+  })
+}
+
+function wireShellLifecycle(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  state: {
+    readonly signal: AbortSignal | undefined
+    readonly timer: ReturnType<typeof setTimeout>
+    readonly group: ReturnType<typeof groupReaper>
+    readonly stop: (cause: StopReason) => void
+    readonly armDrain: () => void
+    readonly settleError: (message: string) => void
+    readonly onExit: (status: ExitStatus) => void
+    readonly onClose: (status: ExitStatus) => void
+  },
+): void {
+  const { signal, timer, group, stop, armDrain, settleError, onExit, onClose } = state
+  const cancel = (): void => stop("interrupt")
+  signal?.addEventListener("abort", cancel, { once: true })
+  if (signal?.aborted) {
+    cancel()
+  }
+  child.once("error", (error) => {
+    signal?.removeEventListener("abort", cancel)
+    settleError(error.message)
+  })
+  child.once("exit", (code, exitSignal) => {
+    clearTimeout(timer)
+    group.reapFinal()
+    onExit({ code, exitSignal })
+    armDrain()
+  })
+  child.once("close", (code, exitSignal) => {
+    signal?.removeEventListener("abort", cancel)
+    onClose({ code, exitSignal })
+  })
+}
+
+function attachShellChild(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  options: Pick<ShellOptions, "signal" | "timeoutMs" | "onOutput">,
+  resolve: (result: ShellResult) => void,
+): void {
+  const { signal, timeoutMs, onOutput } = options
+  const output = new BoundedOutput()
+  const diagnostics: string[] = []
+  let reason: StopReason | undefined
+  let exited: ExitStatus = { code: null, exitSignal: null }
+  let drain: ReturnType<typeof setTimeout> | undefined
+  let settled = false
+  const group = groupReaper(child.pid, diagnostics)
+  const timer = setTimeout(() => stop("timeout"), timeoutMs)
+  const finish = async (result: ExitStatus): Promise<void> => {
+    if (settled) {
+      return
+    }
+    settled = true
+    clearTimeout(timer)
+    clearTimeout(drain)
+    await group.settled()
+    resolve(shellResult({ ...result, reason, timeoutMs, diagnostics, text: output.text() }))
+  }
+  const report = (status: ExitStatus): void => {
+    finish(status).catch(noop)
+  }
+  const armDrain = (): void => {
+    drain ??= setTimeout(() => {
+      diagnostics.push(ESCAPED_DESCENDANT_DIAGNOSTIC)
+      child.stdout.destroy()
+      child.stderr.destroy()
+      report(exited)
+    }, STOP_DRAIN_GRACE_MS)
+  }
+  function stop(cause: StopReason): void {
+    reason = firstStopReason(reason, cause)
+    group.reap()
+    armDrain()
+  }
+  captureOutput(child, output, () => stop("overflow"), onOutput)
+  wireShellLifecycle(child, {
+    signal,
+    timer,
+    group,
+    stop,
+    armDrain,
+    settleError: (message) => {
       if (settled) {
         return
       }
       settled = true
       clearTimeout(timer)
       clearTimeout(drain)
-      signal?.removeEventListener("abort", cancel)
-      resolve(result)
-    }
-    const report = (status: ExitStatus): void =>
-      finish(shellResult({ ...status, reason, timeoutMs, diagnostics, text: output.text() }))
-    // Only an escaped descendant can still hold the pipes once the grace expires.
-    const forceSettle = (): void => {
-      diagnostics.push(ESCAPED_DESCENDANT_DIAGNOSTIC)
-      child.stdout.destroy()
-      child.stderr.destroy()
-      report(exited)
-    }
-    const armDrain = (): void => {
-      drain ??= setTimeout(forceSettle, STOP_DRAIN_GRACE_MS)
-    }
-    function stop(cause: StopReason): void {
-      reason = firstStopReason(reason, cause)
-      group.reap()
-      armDrain()
-    }
-    const cancel = (): void => stop("interrupt")
-    signal?.addEventListener("abort", cancel, { once: true })
-    if (signal?.aborted) {
-      cancel()
-    }
-    captureOutput(child, output, () => stop("overflow"), onOutput)
-    child.once("error", (error) => finish(spawnFailure(error.message)))
-    // Bash has exited: reap leftover group members, then let "close" drain the pipes.
-    child.once("exit", (code, exitSignal) => {
-      exited = { code, exitSignal }
-      clearTimeout(timer)
-      group.reapFinal()
-      armDrain()
-    })
-    child.once("close", (code, exitSignal) => report({ code, exitSignal }))
+      resolve(spawnFailure(message))
+    },
+    onExit: (status) => {
+      exited = status
+    },
+    onClose: report,
   })
 }
 
@@ -280,21 +329,19 @@ function spawnOrFailure(
 function groupReaper(
   pid: number | undefined,
   diagnostics: string[],
-): { reap: () => void; reapFinal: () => void } {
+): { reap: () => void; reapFinal: () => void; settled: () => Promise<void> } {
   let final = false
+  let pending: Promise<void> = Promise.resolve()
   const reap = (): void => {
-    if (final) {
+    if (final || pid === undefined) {
       return
     }
-    let failure: string | undefined
-    if (pid) {
-      failure = signalProcessGroup(pid, "SIGKILL")
-    } else {
-      failure = undefined
-    }
-    if (failure) {
-      diagnostics.push(`gate process group could not be terminated: ${failure}`)
-    }
+    const run = signalProcessGroupAsync(pid, "SIGKILL").then((failure) => {
+      if (failure) {
+        diagnostics.push(`gate process group could not be terminated: ${failure}`)
+      }
+    })
+    pending = pending.then(() => run)
   }
   return {
     reap,
@@ -302,6 +349,7 @@ function groupReaper(
       reap()
       final = true
     },
+    settled: () => pending,
   }
 }
 

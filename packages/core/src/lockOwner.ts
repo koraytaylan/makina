@@ -49,18 +49,29 @@ async function replaceDeadLock(path: string, token: string): Promise<void> {
 
 /**
  * The idempotent release of the lock `token` holds at `path`: it removes the lock only while the
- * lock still names `token`, and a lock already gone is released.
+ * lock still names `token`, serialized under `lock.guard` when provided; a lock already gone is released.
  * @throws {Error} When the lock exists but cannot be read or removed; the release can be tried again.
  */
-function ownedLockRelease(path: string, token: string): () => Promise<void> {
+function ownedLockRelease(
+  path: string,
+  token: string,
+  lock?: Pick<OwnedLockPolicy, "underGuard" | "guard" | "busy">,
+): () => Promise<void> {
   let released = false
+  const removeIfOwned = async (): Promise<void> => {
+    const owner = await unlessMissing(readFile(path, "utf8"), "")
+    if (owner.includes(token)) {
+      await rm(path, { force: true })
+    }
+  }
   return async () => {
     if (released) {
       return
     }
-    const owner = await unlessMissing(readFile(path, "utf8"), "")
-    if (owner.includes(token)) {
-      await rm(path, { force: true })
+    if (lock === undefined) {
+      await removeIfOwned()
+    } else {
+      await lock.underGuard(lock.guard, lock.busy, removeIfOwned)
     }
     released = true
   }
@@ -139,7 +150,7 @@ async function acquireOwnedLock(
     await policy.afterChecks?.()
     await replaceDeadLock(path, token)
   })
-  return ownedLockRelease(path, token)
+  return ownedLockRelease(path, token, policy)
 }
 
 export type { LockLivenessRules, OwnedLockPolicy, ParsedLockOwner }

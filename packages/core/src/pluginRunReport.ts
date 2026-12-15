@@ -96,6 +96,7 @@ function deliverRunReport(
       return "unfinished"
     })
   ignoreRejection(delivered)
+  supervision.lifetime.hold(delivered)
   trackRunEnding(backgroundRunKey(root, slug), delivered)
   return delivered
 }
