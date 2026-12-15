@@ -8,7 +8,13 @@ import {
   planDependencyBlockers,
   planStatusError,
 } from "../src/statusDependencies.ts"
-import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
+import {
+  ROLLUP_COMPLETE,
+  ROLLUP_STATUS_CELL,
+  readRollupBoard,
+  recordRollupRow,
+  rollupRowFromBoard,
+} from "../src/statusRollup.ts"
 import { NO_ACCESS_MODE, RUNS_AS_ROOT, scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER, board, publishPlan } from "./statusHarness.ts"
 
@@ -139,6 +145,24 @@ test("a Title cell naming the plan directory identifies the row without a link",
   await board(root, "| 0001 | 0001-a | ✅ Complete | 1/1 | ok | status |")
   expect((await assessPlanCompletion(root, "0001-a")).rollup).toBe("completed")
   expect((await assessPlanCompletion(root, "0001-b")).rollup).toBeUndefined()
+})
+
+test("a shared board read keeps exact slug matches and counts all rows competing with an unnamed row", async () => {
+  const root = await scratch()
+  const named = "| 0001 | 0001-title | todo | 0/1 | ok | [status](0001-link/STATUS.md) |"
+  const distinct = "| 0001 | 0003-other | todo | 0/1 | ok | status |"
+  const unnamed = `| 0001 | Legacy | ${ROLLUP_COMPLETE} | 1/1 | ok | status |`
+  await board(root, [named, distinct, unnamed].join("\n"))
+  const snapshot = await readRollupBoard(root)
+
+  const exact = rollupRowFromBoard(snapshot, "0001-link")
+  expect(exact.kind === "row" && exact.cells[ROLLUP_STATUS_CELL]).toBe("todo")
+  expect(rollupRowFromBoard(snapshot, "0003-other").kind).toBe("row")
+  expect(rollupRowFromBoard(snapshot, "0001-title")).toEqual({ kind: "ambiguous", rows: 3 })
+
+  await board(root, [named, distinct].join("\n"))
+  expect(rollupRowFromBoard(snapshot, "0001-title")).toEqual({ kind: "ambiguous", rows: 3 })
+  expect(rollupRowFromBoard(await readRollupBoard(root), "0001-title")).toEqual({ kind: "missing" })
 })
 
 test("a sole unnamed row with the number is used, a shared number fails closed", async () => {

@@ -86,57 +86,63 @@ function rollupRowPlan(cells: string[]): string | undefined {
   return undefined
 }
 
-/** Where a plan's roll-up row is: its line index, absent, or ambiguous between several rows. */
-type BoardRowLocation =
-  | { kind: "row"; index: number; cells: string[] }
-  | { kind: "missing" }
-  | { kind: "ambiguous"; rows: number }
+interface RollupRow {
+  readonly kind: "row"
+  readonly index: number
+  readonly cells: readonly string[]
+}
 
-/** A board row's location, or why the board itself could not be read. */
+/** A board row and its line index, or why the lookup did not select one. */
+type BoardRowLocation = RollupRow | { kind: "missing" } | { kind: "ambiguous"; rows: number }
+
 type RollupRowLocation = BoardRowLocation | { kind: "unreadable"; code: string }
+
+/** A number counts all its rows, but only an unnamed row can match by number. */
+interface RollupRows {
+  count: number
+  candidate?: RollupRow
+}
+
+interface IndexedRollupBoard {
+  readonly kind: "indexed"
+  readonly bySlug: ReadonlyMap<string, Readonly<RollupRows>>
+  readonly byNumber: ReadonlyMap<string, Readonly<RollupRows>>
+}
 
 /** One read of `docs/plans/STATUS.md`, shared across dependency checks in the same pass. */
 type RollupBoard =
   | { readonly kind: "missing" }
   | { readonly kind: "unreadable"; readonly code: string }
-  | { readonly kind: "lines"; readonly lines: readonly string[] }
+  | IndexedRollupBoard
 
-/**
- * Locate a plan's row by its full slug. A row naming no plan is used by plan
- * number only when it is the board's sole row with that number; any other
- * shared number, or several rows naming the same plan, is ambiguous so the
- * caller fails closed instead of reading or overwriting another plan's row.
- */
-function locateRollupRow(lines: readonly string[], slug: string): BoardRowLocation {
-  const [number] = slug.split("-")
-  const named: { index: number; cells: string[] }[] = []
-  const numbered: { index: number; cells: string[]; plan?: string }[] = []
+function addRollupMatch(rows: Map<string, RollupRows>, key: string, candidate?: RollupRow): void {
+  const match = rows.get(key)
+  if (match === undefined) {
+    rows.set(key, { count: 1, candidate })
+  } else {
+    match.count += 1
+    match.candidate ??= candidate
+  }
+}
+
+function indexRollupBoard(lines: readonly string[]): IndexedRollupBoard {
+  const bySlug = new Map<string, RollupRows>()
+  const byNumber = new Map<string, RollupRows>()
   for (const [index, line] of lines.entries()) {
     const cells = rollupCells(line)
     if (cells !== undefined) {
-      const plan = rollupRowPlan(cells)
-      if (plan === slug) {
-        named.push({ index, cells })
-      }
-      if (cells[ROLLUP_NUMBER_CELL] === number) {
-        numbered.push({ index, cells, plan })
+      const slug = rollupRowPlan(cells)
+      const row: RollupRow = { kind: "row", index, cells }
+      const number = cells[ROLLUP_NUMBER_CELL]
+      if (slug === undefined) {
+        addRollupMatch(byNumber, number, row)
+      } else {
+        addRollupMatch(byNumber, number)
+        addRollupMatch(bySlug, slug, row)
       }
     }
   }
-  if (named.length > 1) {
-    return { kind: "ambiguous", rows: named.length }
-  }
-  if (named.length === 1) {
-    return { kind: "row", ...named[0] }
-  }
-  const anonymous = numbered.filter((row) => row.plan === undefined)
-  if (anonymous.length === 0) {
-    return { kind: "missing" }
-  }
-  if (numbered.length > 1) {
-    return { kind: "ambiguous", rows: numbered.length }
-  }
-  return { kind: "row", index: anonymous[0].index, cells: anonymous[0].cells }
+  return { kind: "indexed", bySlug, byNumber }
 }
 
 /** Whether a table line is a GFM delimiter row: every cell is dashes with optional alignment colons. */
@@ -209,7 +215,7 @@ function boardWithRow(text: string, row: string): string {
   return lines.join("\n")
 }
 
-/** Read the roll-up board once so a caller checking many slugs avoids repeating disk reads. */
+/** Read and index the roll-up board once for the caller's current pass. */
 async function readRollupBoard(root: string): Promise<RollupBoard> {
   const text = await readRecordText(rollupPath(root))
   if (text === undefined) {
@@ -218,15 +224,31 @@ async function readRollupBoard(root: string): Promise<RollupBoard> {
   if (typeof text !== "string") {
     return { kind: "unreadable", code: text.unreadable }
   }
-  return { kind: "lines", lines: text.split("\n") }
+  return indexRollupBoard(text.split("\n"))
 }
 
-/** Locate `slug`'s row inside an already-read {@link RollupBoard}. */
+/**
+ * Find the exact slug first. A number can match an unnamed row only when it
+ * is the sole row with that number. Duplicate slugs and competing numbered
+ * rows are ambiguous, so neither reading nor writing can pick one of them.
+ */
+function locateRollupRow(board: IndexedRollupBoard, slug: string): BoardRowLocation {
+  const [number] = slug.split("-", 1)
+  const match = board.bySlug.get(slug) ?? board.byNumber.get(number)
+  if (match?.candidate === undefined) {
+    return { kind: "missing" }
+  }
+  if (match.count > 1) {
+    return { kind: "ambiguous", rows: match.count }
+  }
+  return match.candidate
+}
+
 function rollupRowFromBoard(board: RollupBoard, slug: string): RollupRowLocation {
-  if (board.kind !== "lines") {
+  if (board.kind !== "indexed") {
     return board
   }
-  return locateRollupRow(board.lines, slug)
+  return locateRollupRow(board, slug)
 }
 
 /** The location of a plan's row in the roll-up board, `missing` without a board, `unreadable` with its code. */
@@ -270,14 +292,14 @@ async function recordRollupRow(
   await mkdir(plansDirPath(root), { recursive: true })
   const text = await readRecordOr(path, `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`)
   const lines = text.split("\n")
-  const location = locateRollupRow(lines, slug)
+  const location = locateRollupRow(indexRollupBoard(lines), slug)
   if (location.kind === "ambiguous") {
     throw new Error(
       `refused: ${PLAN_ROLLUP_RECORD} has ${location.rows} rows that could belong to ${slug}; give each plan one row naming its status doc`,
     )
   }
   if (location.kind === "row") {
-    const { cells } = location
+    const cells = [...location.cells]
     cells[ROLLUP_STATUS_CELL] = status
     cells[ROLLUP_TASKS_CELL] = tasks
     // Rebuild from the inner cells, each with its escapes unchanged, closing with one pipe

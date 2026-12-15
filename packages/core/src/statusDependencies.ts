@@ -249,12 +249,13 @@ async function unfinishedDependencyEvidence(
   if (dependsOn.length === 0) {
     return undefined
   }
+  const board = await readRollupBoard(root)
   const states = await Promise.all(
     dependsOn.map(async (dep) => {
       if ((await planDirectoryState(root, dep)) !== "directory") {
         return null
       }
-      return { dep, assessment: await assessPlanCompletion(root, dep) }
+      return { dep, assessment: await assessPlanCompletion(root, dep, board) }
     }),
   )
   const known = states.flatMap((state) => {
