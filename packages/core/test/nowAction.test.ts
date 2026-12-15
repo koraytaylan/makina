@@ -81,8 +81,8 @@ test("the other actions ask one question with one confirming choice", () => {
     "Retry task t4 of 0001-a with a fresh budget?",
   )
   expect(asked(action("check", { plan: "0001-a" }))).toEqual([
-    "Look at the request of 0001-a now?",
-    [["Check it ✓", "makina-implement", "0001-a"]],
+    "Handle the request for 0001-a? Makina may land a merged request, stop a closed one, or run agents and checks, push changes and post a comment.",
+    [["Check and act ✓", "makina-implement", "0001-a"]],
   ])
   expect(asked(action("item", { item: "128" }))).toEqual([
     "Take up #128 now? It is read, planned and implemented as the settings say.",

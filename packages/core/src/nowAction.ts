@@ -30,7 +30,7 @@ const START_CONFIRM_LABEL = "Start it ✓"
 const RESUME_CONFIRM_LABEL = "Resume it ✓"
 const STOP_PLAN_CONFIRM_LABEL = "Stop it ✓"
 const RETRY_CONFIRM_LABEL = "Retry it ✓"
-const CHECK_CONFIRM_LABEL = "Check it ✓"
+const CHECK_CONFIRM_LABEL = "Check and act ✓"
 const ITEM_CONFIRM_LABEL = "Take it up ✓"
 const REPAIR_CONFIRM_LABEL = "Review it ✓"
 
@@ -114,7 +114,10 @@ function singleStep(action: NowAction, command: ActionCommand): [string, string]
         RETRY_CONFIRM_LABEL,
       ]
     case "check":
-      return [`Look at the request of ${action.plan} now?`, CHECK_CONFIRM_LABEL]
+      return [
+        `Handle the request for ${action.plan}? Makina may land a merged request, stop a closed one, or run agents and checks, push changes and post a comment.`,
+        CHECK_CONFIRM_LABEL,
+      ]
     case "item":
       return [
         `Take up ${itemLabel(command.args)} now? It is read, planned and implemented as the settings say.`,
