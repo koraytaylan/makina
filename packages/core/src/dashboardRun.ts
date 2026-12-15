@@ -130,32 +130,27 @@ async function observeRunState(
   slug: string,
   checkpoint: Checkpoint | undefined,
 ): Promise<ObservedRunState> {
-  let live: boolean
   try {
-    live = await runLockIsLive(root, slug)
+    if (await runLockIsLive(root, slug)) {
+      if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
+        return { state: "stopping" }
+      }
+      if (checkpoint?.phase === "integrating") {
+        return { state: "integrating" }
+      }
+      return { state: "running" }
+    }
+    // An automatic repair (of a failed run or of a refused start) and a start being admitted hold
+    // their own locks before the run lock exists; a person must see them live, never offered a start.
+    const before = await liveBeforeRun(root, slug)
+    if (before) {
+      if (await stopRequested(root, slug)) {
+        return { state: "stopping" }
+      }
+      return { state: before }
+    }
   } catch (error) {
     return { state: "unverified", lockError: plainFailureCause(error) }
-  }
-  if (live) {
-    if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
-      return { state: "stopping" }
-    }
-    let choice9: "running" | "integrating"
-    if (checkpoint?.phase === "integrating") {
-      choice9 = "integrating"
-    } else {
-      choice9 = "running"
-    }
-    return { state: choice9 }
-  }
-  // An automatic repair (of a failed run or of a refused start) and a start being admitted hold
-  // their own locks before the run lock exists; a person must see them live, never offered a start.
-  const before = await liveBeforeRun(root, slug)
-  if (before) {
-    if (await stopRequested(root, slug)) {
-      return { state: "stopping" }
-    }
-    return { state: before }
   }
   const phase = checkpoint?.phase
   if (phase === "stopped" || phase === "failed" || phase === "landed" || phase === "review") {
@@ -169,10 +164,10 @@ async function liveBeforeRun(
   root: string,
   slug: string,
 ): Promise<"repairing" | "starting" | undefined> {
-  if (await selfRepairIsLive(root, slug).catch(() => true)) {
+  if (await selfRepairIsLive(root, slug)) {
     return "repairing"
   }
-  if (await admissionIsLive(root, slug).catch(() => true)) {
+  if (await admissionIsLive(root, slug)) {
     return "starting"
   }
   return undefined

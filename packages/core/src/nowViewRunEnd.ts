@@ -12,7 +12,7 @@ import { cardsSection, rowsSection } from "./nowViewSections.ts"
 import { reviewSentence } from "./nowViewSentences.ts"
 import { doneRows, failedFact, failedRows, planScope, waitingRows } from "./nowViewTasks.ts"
 import { ageText, clockOfMs } from "./nowViewText.ts"
-import type { NowBlockState, NowCard } from "./nowViewTypes.ts"
+import type { NowBlockState, NowCard, NowTone } from "./nowViewTypes.ts"
 
 /** The headline of a run that needs a person, by how it ended. */
 function needsHeadline(plan: DashboardPlan): string {
@@ -56,23 +56,55 @@ function needsDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | und
   )
 }
 
+function reviewTone(plan: DashboardPlan, settled: boolean): NowTone {
+  if (settled || plan.execution === "stop requested") {
+    return "wait"
+  }
+  return "work"
+}
+
+function reviewHeadline(plan: DashboardPlan, settled: boolean): string {
+  if (settled) {
+    return "In review"
+  }
+  if (plan.execution === "stop requested") {
+    return "Stopping"
+  }
+  if (plan.execution === "starting" && !roundLive(plan)) {
+    return "Checking request"
+  }
+  return "Answering review"
+}
+
 /** A block of a delivered plan: its request awaits a review, or a feedback round answers one. */
 function reviewDraft(ctx: NowContext, plan: DashboardPlan, owner: NowIntake | undefined): NowDraft {
   const scope = planScope(plan, owner)
   const settled = plan.execution === "in review"
   const cards: NowCard[] = []
   const card = integrationCard(plan, ctx, owner?.key)
-  if (card !== undefined && roundLive(plan)) {
+  if (card !== undefined && (!settled || roundLive(plan))) {
     cards.push(card)
   }
+  let group: "review" | "working" = "review"
+  let state: NowBlockState = "in review"
+  if (!settled) {
+    group = "working"
+    state = "working"
+  }
   const since = plan.checkpoint?.updatedAt
-  return draftOf(plan, "review", {
-    state: "in review",
+  let clock: string | undefined
+  if (since !== undefined && settled) {
+    clock = ageText(ctx.now, since)
+  } else if (!settled && plan.elapsedMs !== undefined) {
+    clock = clockOfMs(plan.elapsedMs)
+  }
+  return draftOf(plan, group, {
+    state,
     subject: planSubject(plan, owner),
-    rail: railOf(ctx, railKindOf(owner, true), "in review", "wait"),
-    headline: "In review",
+    rail: railOf(ctx, railKindOf(owner, true), "in review", reviewTone(plan, settled)),
+    headline: reviewHeadline(plan, settled),
     sentence: reviewSentence(plan),
-    ...(since !== undefined && settled && { clock: ageText(ctx.now, since) }),
+    ...(clock !== undefined && { clock }),
     progress: progressOf(scope),
     sections: [
       ...cardsSection("working", cards),

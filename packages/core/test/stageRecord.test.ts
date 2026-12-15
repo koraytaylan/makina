@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import process from "node:process"
 import { factoryDir } from "../src/checkpoint.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
 import {
@@ -209,6 +210,7 @@ test("a recorder writes the record a reader reads back, in the order the events 
       },
       { task: "widget", stage: "gates", at: FIRST_AT + 1 },
     ],
+    writer: { pid: process.pid, startedAt: expect.any(Number) },
   })
   expect(logs).toEqual([])
 })
@@ -243,6 +245,7 @@ test("a second recorder adds to the record its predecessor left", async () => {
       { task: "widget", stage: "develop", at: FIRST_AT },
       { task: "gadget", stage: "develop", at: FIRST_AT + 1 },
     ],
+    writer: { pid: process.pid, startedAt: expect.any(Number) },
   })
 })
 

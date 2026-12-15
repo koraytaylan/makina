@@ -76,7 +76,7 @@ function reviewSentence(plan: DashboardPlan): string {
   if (plan.execution === "stop requested") {
     return STOPPING_SENTENCE
   }
-  if (plan.checkpoint?.delivery?.round !== undefined) {
+  if (plan.checkpoint?.delivery?.round !== undefined || plan.execution === "running") {
     return oneLine(`${requestName(plan)} · answering the review`, NOW_NOTE_CHARACTERS)
   }
   if (plan.execution === "starting") {

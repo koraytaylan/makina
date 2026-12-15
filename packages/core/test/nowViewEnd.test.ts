@@ -183,7 +183,7 @@ test("in review with an item: the block holds the request's waiting row and the 
     ],
   ])
 })
-test("in review with a feedback round is a block with the round's card", () => {
+test("in review with a feedback round is a working block with the round's card", () => {
   const delivery = DELIVERY
   const round = nowView(
     inputs({
@@ -207,8 +207,10 @@ test("in review with a feedback round is a block with the round's card", () => {
     NOW,
   )
   const block = only(round)
-  expect(round.state).toBe("in review")
-  expect(block.headline).toBe("In review")
+  expect(round.state).toBe("working")
+  expect(block.state).toBe("working")
+  expect(block.headline).toBe("Answering review")
+  expect(block.rail.tone).toBe("work")
   expect(block.rail.steps).toEqual(["implement", "gates", "in review", "landed"])
   expect(block.rail.steps[block.rail.current]).toBe("in review")
   expect(block.sentence).toBe("request #41 · answering the review")
@@ -226,4 +228,48 @@ test("in review with a feedback round is a block with the round's card", () => {
   expect(waiting?.kind === "rows" && waiting.rows[0]?.detail).toBe(
     "merges into main, then the plan lands",
   )
+})
+
+test("an active feedback round before delivery.round or while starting stays working", () => {
+  const preRound = only(
+    nowView(
+      inputs({
+        plans: [
+          plan("0001-a", {
+            execution: "running",
+            checkpoint: saved("0001-a", { phase: "review", delivery: DELIVERY }),
+            tasks: [task("t1", { status: "done" })],
+          }),
+        ],
+        runs: [run("0001-a", { integration: stage("fix") })],
+      }),
+      NOW,
+    ),
+  )
+  expect([preRound.state, preRound.headline, preRound.sentence]).toEqual([
+    "working",
+    "Answering review",
+    "request #41 · answering the review",
+  ])
+  expect(cardsOf(preRound, "working")).toHaveLength(1)
+
+  const startingCheck = only(
+    nowView(
+      inputs({
+        plans: [
+          plan("0001-a", {
+            execution: "starting",
+            checkpoint: saved("0001-a", { phase: "review", delivery: DELIVERY }),
+            tasks: [task("t1", { status: "done" })],
+          }),
+        ],
+      }),
+      NOW,
+    ),
+  )
+  expect([startingCheck.state, startingCheck.headline, startingCheck.sentence]).toEqual([
+    "working",
+    "Checking request",
+    "Looking at the request.",
+  ])
 })

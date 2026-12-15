@@ -2,7 +2,9 @@
  * The blocks of a plan's run in the Now view: work under way, a repair, a run that needs a person and
  * a delivered request that awaits its review. A run a person stopped is no block: it is parked.
  */
+import { pidIsLive } from "./checkpointLock.ts"
 import { isPersonStopReason } from "./checkpointStop.ts"
+import { executionRunsTasks } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { integrationCard, liveCard, repairCard, taskCard } from "./nowViewCards.ts"
@@ -50,8 +52,8 @@ function startingSentence(ctx: NowContext, plan: DashboardPlan): string {
   const activity = ctx.runs.get(plan.slug)?.activity
   const phase = runPhase(plan, activity, ctx.now)
   let sentence = phase?.detail[0]
-  if (activity?.stage === "preflight") {
-    sentence = phase?.headline
+  if (activity?.stage === "preflight" && phase !== undefined) {
+    sentence = [phase.headline, ...phase.detail].join(" · ")
   }
   return oneLine(sentence ?? STARTING_SENTENCE, NOW_TITLE_CHARACTERS)
 }
@@ -76,6 +78,9 @@ function workingSentence(ctx: NowContext, scope: TaskScope, step: NowStep): stri
 
 /** The cards of a working run: the tasks at work, and the integration while it works. */
 function workingCards(scope: TaskScope, ctx: NowContext) {
+  if (!executionRunsTasks(scope.plan.execution)) {
+    return []
+  }
   const cards = scope.facts
     .filter((fact) =>
       isWorking(fact.task, ctx.runs.get(scope.plan.slug)?.record?.cards[fact.task.id]),
@@ -106,6 +111,9 @@ function workingDraft(
   let headline = "Implementing"
   if (step === "gates") {
     headline = "Final gates"
+  }
+  if (plan.execution === "starting") {
+    headline = "Starting"
   }
   if (plan.execution === "stop requested") {
     tone = "wait"
@@ -214,10 +222,17 @@ const restingExecutions: ReadonlySet<DashboardPlan["execution"]> = new Set([
   "interrupted",
 ])
 
-/** Whether the plan's stage record holds a live repair card (a leftover backoff wait is not a live person-started repair). */
+/** Whether the plan's stage record holds a live repair card (a leftover backoff wait or dead writer is not a live repair). */
 function hasLiveRepair(ctx: NowContext, plan: DashboardPlan): boolean {
+  const record = ctx.runs.get(plan.slug)?.record
   const card = liveCard(ctx, plan.slug, REPAIR_CARD)
-  return card !== undefined && card.stage !== REPAIR_WAIT_STAGE
+  if (card === undefined || card.stage === REPAIR_WAIT_STAGE) {
+    return false
+  }
+  if (record?.writer !== undefined && !pidIsLive(record.writer.pid)) {
+    return false
+  }
+  return true
 }
 
 /** Whether a run a person stopped: its marker's reason names a route of a person. */

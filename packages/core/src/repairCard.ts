@@ -29,7 +29,7 @@ function repairCardPlan(run: {
   return run.targets?.[0] ?? run.scope?.[0]
 }
 
-/** The stage report of a repair, on the card of its first target plan; a repair of a draft has none. */
+/** The stage report of a repair, resolved dynamically against `run`'s targets or scope. */
 function repairStageReport(
   host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
   run: {
@@ -39,13 +39,16 @@ function repairStageReport(
     readonly models?: RepairModels
   },
 ): RepairStageReport | undefined {
-  const plan = repairCardPlan(run)
   const { onTaskStage } = host
-  if (plan === undefined || onTaskStage === undefined) {
+  if (onTaskStage === undefined) {
     return undefined
   }
-  const model = run.models?.architect
   return (stage, note) => {
+    const plan = repairCardPlan(run)
+    if (plan === undefined) {
+      return
+    }
+    const model = run.models?.architect
     onTaskStage({ root: run.root, plan, task: REPAIR_CARD, stage, at: Date.now(), note, model })
   }
 }
@@ -145,19 +148,45 @@ function repairProofReport(
   }
 }
 
+/** Report a repair's terminal stage once, avoiding duplicate terminal transitions across drive/cleanup. */
+function reportRepairTerminal(
+  host: { readonly onTaskStage?: (event: TaskCardEvent) => void },
+  run: {
+    readonly root: string
+    readonly targets?: readonly string[]
+    readonly scope?: readonly string[]
+    readonly models?: RepairModels
+    cardSettled?: boolean
+  },
+  stage: "done" | "failed" | "stopped",
+  detail?: string,
+): void {
+  if (run.cardSettled) {
+    return
+  }
+  run.cardSettled = true
+  repairStageReport(host, run)?.(stage, detail)
+}
+
 /** Report how a repair ended, then hand on its result or failure unchanged. */
 async function reportedRepairDrive<
   Result extends { readonly outcome: { ok: boolean; detail: string } },
->(drive: Promise<Result>, report: RepairStageReport | undefined): Promise<Result> {
+>(
+  drive: Promise<Result>,
+  report: RepairStageReport | undefined,
+  onSettled?: () => void,
+): Promise<Result> {
   try {
     const result = await drive
     let stage = "failed"
     if (result.outcome.ok) {
       stage = "done"
     }
+    onSettled?.()
     report?.(stage, result.outcome.detail)
     return result
   } catch (error) {
+    onSettled?.()
     report?.("stopped", errorMessage(error))
     throw error
   }
@@ -205,4 +234,5 @@ export {
   repairStageReport,
   repairWaitTracker,
   reportedRepairDrive,
+  reportRepairTerminal,
 }

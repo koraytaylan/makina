@@ -5,7 +5,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
 import { bindRepairDriver, type RepairHostDeps, repairStartNotice } from "./repairBinding.ts"
-import { repairStageReport, reportedRepairDrive } from "./repairCard.ts"
+import { repairStageReport, reportedRepairDrive, reportRepairTerminal } from "./repairCard.ts"
 import { NEEDS_ANSWERS_PHASE, outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
 import { admitted, type RepairRun, type RepairTracking } from "./repairRun.ts"
 import { admitSessionPrompt } from "./sessionActivity.ts"
@@ -63,6 +63,9 @@ class RepairAgents {
         text: `${input.prompt.text ?? ""}\n\n${repairStartNotice(this.deps.toolCalling)}`,
       })
     } catch (error) {
+      if (!run.cancellation.signal.aborted) {
+        reportRepairTerminal(this.deps, run, "failed", errorMessage(error))
+      }
       throw await this.cleanupFailure(input.sessionID, run, error)
     }
   }
@@ -114,6 +117,9 @@ class RepairAgents {
         run.cancellation.signal.throwIfAborted()
         await admitRepairRun(this.deps, parentId, run)
       } catch (error) {
+        if (!run.cancellation.signal.aborted) {
+          reportRepairTerminal(this.deps, run, "failed", errorMessage(error))
+        }
         throw await this.cleanupFailure(parentId, run, error)
       }
       return await this.feedback(parentId, signal)
@@ -151,6 +157,9 @@ class RepairAgents {
       result = await reportedRepairDrive(
         driveHostStages(driver, turns.signal),
         repairStageReport(this.deps, run),
+        () => {
+          run.cardSettled = true
+        },
       )
     } catch (caught) {
       const recorded = await recordOutcome(run.root, {
@@ -213,6 +222,7 @@ class RepairAgents {
    */
   private async cancelRun(parentId: string, run: RepairRun): Promise<void> {
     run.cancellation.abort()
+    reportRepairTerminal(this.deps, run, "stopped", "repair stopped")
     try {
       await run.driver?.dispose()
     } finally {

@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
+import process from "node:process"
 import { MAX_STAGE_RECORD_BYTES, readStageRecord, stageRecordPath } from "../src/stageRecord.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -35,3 +36,26 @@ test.each([
     await expect(readStageRecord(root, PLAN)).rejects.toThrow(path)
   },
 )
+
+test("validates optional writer metadata fail-closed while staying backward-compatible without writer", async () => {
+  const root = await scratch()
+  const path = stageRecordPath(root, PLAN)
+  await mkdir(dirname(path), { recursive: true })
+  const validWriter = { pid: process.pid, startedAt: 1234 }
+  await writeFile(path, JSON.stringify({ cards: {}, recent: [], writer: validWriter }))
+  expect(await readStageRecord(root, PLAN)).toEqual({
+    cards: {},
+    recent: [],
+    writer: validWriter,
+  })
+  await writeFile(
+    path,
+    JSON.stringify({ cards: {}, recent: [], writer: { pid: 0, startedAt: 1234 } }),
+  )
+  expect(await readStageRecord(root, PLAN)).toBeUndefined()
+  await writeFile(
+    path,
+    JSON.stringify({ cards: {}, recent: [], writer: { pid: 1, startedAt: 1, extra: true } }),
+  )
+  expect(await readStageRecord(root, PLAN)).toBeUndefined()
+})

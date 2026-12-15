@@ -15,9 +15,16 @@ import type { TaskAgentEvent, TaskCardEvent, TaskStageEvent } from "./factoryTyp
 import { readBoundedStateFile } from "./fsBoundedRead.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
-import { isFiniteNumber, isPlainRecord } from "./record.ts"
+import {
+  isFiniteNumber,
+  isNonNegativeSafeInteger,
+  isPlainRecord,
+  isPositiveSafeInteger,
+} from "./record.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import { appendTaskLog, isTaskLogLine, type TaskLogLine, taskLogLineOf } from "./taskLog.ts"
+import type { WorkCardWriter } from "./workCardShape.ts"
+import { workCardWriter } from "./workCards.ts"
 
 const STAGE_RECORD_FILE = "stages.json"
 
@@ -55,6 +62,18 @@ interface StageMoment extends Omit<StageCard, "log" | "agents"> {
 interface StageRecord {
   cards: Record<string, StageCard>
   recent: StageMoment[]
+  writer?: WorkCardWriter
+}
+
+const STAGE_WRITER_KEYS: ReadonlySet<string> = new Set(["pid", "startedAt"])
+
+function isStageWriter(value: unknown): value is WorkCardWriter {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).every((key) => STAGE_WRITER_KEYS.has(key)) &&
+    isPositiveSafeInteger(value.pid) &&
+    isNonNegativeSafeInteger(value.startedAt)
+  )
 }
 
 /** The record file of the run of `slug` in the checkout `root`. */
@@ -140,6 +159,10 @@ function parseStageRecord(text: string): StageRecord | undefined {
   }
   const cards = Object.entries(value.cards)
   const moments: unknown[] = value.recent
+  const { writer } = value
+  if (writer !== undefined && !isStageWriter(writer)) {
+    return undefined
+  }
   const valid =
     cards.every(([, card]) => isStageCard(card)) &&
     moments.every(
@@ -151,6 +174,7 @@ function parseStageRecord(text: string): StageRecord | undefined {
   return {
     cards: Object.fromEntries(cards) as Record<string, StageCard>,
     recent: moments as StageMoment[],
+    ...(writer !== undefined && { writer }),
   }
 }
 
@@ -187,7 +211,9 @@ function stageRecorder(log: (message: string) => void): (event: TaskCardEvent) =
           return
         }
         await mkdir(slugDir(root, plan), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-        await writeFileAtomic(path, JSON.stringify(recorded), { mode: PRIVATE_FILE_MODE })
+        await writeFileAtomic(path, JSON.stringify({ ...recorded, writer: workCardWriter() }), {
+          mode: PRIVATE_FILE_MODE,
+        })
       })
       .catch((error: unknown) =>
         log(`makina could not record a stage of ${plan}: ${errorMessage(error)}`),

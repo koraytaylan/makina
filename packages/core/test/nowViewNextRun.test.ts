@@ -195,3 +195,61 @@ test("a model-led planning waiting for the chat is a wait, not work", () => {
   ])
   expect(block.sentence).toBe(WAITING_FOR_CHAT_NOTE)
 })
+
+test("starting hides stale task cards, uses Starting headline, and surfaces preflight witness detail", () => {
+  const PreflightAge = 60_000
+  const view = nowView(
+    inputs({
+      plans: [
+        plan("0001-a", {
+          execution: "starting",
+          checkpoint: saved("0001-a", { phase: "running" }),
+          tasks: [task("t1", { status: "in_progress" })],
+        }),
+      ],
+      runs: [
+        {
+          ...run("0001-a", { t1: stage("develop") }),
+          activity: {
+            stage: "preflight",
+            label: "unit witness",
+            completed: 0,
+            total: 2,
+            startedAt: NOW - PreflightAge,
+            updatedAt: NOW,
+            lastProgressAt: NOW,
+          },
+        },
+      ],
+    }),
+    NOW,
+  )
+  const block = only(view)
+  expect(block.headline).toBe("Starting")
+  expect(cardsOf(block, "working")).toEqual([])
+  expect(block.sentence).toContain("Readiness proof 1/2")
+  expect(block.sentence).toContain("unit witness")
+  expect(block.sentence).toContain("1m 0s elapsed")
+})
+
+test("a live repair card whose writer process is dead does not keep a resting run in repairing", () => {
+  const DeadPid = 999_999_999
+  const view = nowView(
+    inputs({
+      plans: [failedPlan("0001-a")],
+      runs: [
+        {
+          slug: "0001-a",
+          record: {
+            cards: { repair: stage("repair", { note: "pass 1" }) },
+            recent: [],
+            writer: { pid: DeadPid, startedAt: NOW },
+          },
+        },
+      ],
+    }),
+    NOW,
+  )
+  const block = only(view)
+  expect([view.state, block.headline]).toEqual(["needs you", "Failed"])
+})

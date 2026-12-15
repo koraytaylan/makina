@@ -169,3 +169,12 @@ test("the guard refuses a list past the bound, a list that is not a list and a r
   expect(isCardAgents({})).toBe(false)
   expect(isCardAgents([role("a", "running"), role("a", "done")])).toBe(false)
 })
+
+test("normalizes agent ids to one line and validates bounds by Unicode code points", () => {
+  const astral = "𝄞".repeat(MAX_CARD_AGENT_TEXT_CHARACTERS)
+  expect(astral.length).toBe(MAX_CARD_AGENT_TEXT_CHARACTERS * 2)
+  expect(isCardAgent({ ...role("a", "running"), note: astral })).toBe(true)
+  expect(isCardAgent({ ...role("a", "running"), note: `${astral}x` })).toBe(false)
+  const [row] = rowsAfter(role("  agent\nid\t1  ", "running", AT))
+  expect(row?.id).toBe("agent id 1")
+})

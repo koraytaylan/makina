@@ -256,3 +256,15 @@ test("preserves previously published completion when a checkpoint task is only r
     })
     expect(plan?.progress).toBe("1/1 tasks")
   }))
+
+test("reports an unverifiable pre-run self-repair or admission lock as lock unverified", () =>
+  withDashboardState(scratch, "unverified-before-run", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    const selfRepairLock = join(runDir, "self-repair.lock")
+    await writeFile(selfRepairLock, JSON.stringify({ owner: "unknown" }))
+    await utimes(selfRepairLock, STALE_LOCK_TIME, STALE_LOCK_TIME)
+    const [, plan] = await loadDashboardPlans(root)
+    expect(plan?.execution).toBe("lock unverified")
+    expect(plan?.lockError).toBe(UNEXPECTED_FAILURE_CAUSE)
+  }))

@@ -26,6 +26,7 @@ interface RepairRun {
   /** The toolchains every repair role's shell keeps: the targets' declared ones, fixed at admission. */
   toolchains?: string[]
   driver?: RepairDriver
+  cardSettled?: boolean
 }
 
 /** A run whose admission settled every input its repair driver needs. */

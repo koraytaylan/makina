@@ -101,7 +101,7 @@ function startOf(report: AgentReport, previous: CardAgent | undefined): number |
 
 /** The row `report` makes, its text bounded to one line and its clocks kept from the row it replaces. */
 function agentRow(report: AgentReport, previous: CardAgent | undefined): CardAgent {
-  const id = codePointPrefix(report.id, MAX_CARD_AGENT_TEXT_CHARACTERS)
+  const id = oneLine(report.id) ?? ""
   const role = oneLine(report.role) ?? ""
   const note = oneLine(report.note)
   const model = oneLine(report.model)
@@ -200,11 +200,11 @@ function agentsAfterStage(
   return { agents: kept }
 }
 
-/** Whether `text` is a row's text: bounded and on one line. */
+/** Whether `text` is a row's text: bounded by code points and on one line. */
 function isAgentText(text: unknown): text is string {
   return (
     typeof text === "string" &&
-    text.length <= MAX_CARD_AGENT_TEXT_CHARACTERS &&
+    [...text].length <= MAX_CARD_AGENT_TEXT_CHARACTERS &&
     !LINE_BREAK.test(text)
   )
 }
