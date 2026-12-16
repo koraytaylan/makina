@@ -28,9 +28,12 @@ function workLook(now: () => number = Date.now): WorkLook {
         return "kept"
       }
       last = now()
-      return await loadNowView(root, { now: now(), work: undefined, planPoll }).catch(
-        () => undefined,
-      )
+      return await loadNowView(root, {
+        now: last,
+        work: undefined,
+        planPoll,
+        bandAt: last,
+      }).catch(() => undefined)
     },
   }
 }

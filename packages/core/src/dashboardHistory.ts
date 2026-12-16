@@ -1,0 +1,63 @@
+import { readdir } from "node:fs/promises"
+import { factoryDir } from "./checkpoint.ts"
+import { MAX_CACHED_DOCUMENTS } from "./dashboardFiles.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
+import { unlessMissing } from "./fsPath.ts"
+
+/** Only passive progress displays reuse completed summaries. No decision to run uses this index. */
+interface BandHistory {
+  readonly root: string
+  readonly since: number
+  readonly plans: ReadonlyMap<string, DashboardPlan>
+}
+
+const RECONCILE_MS = 30_000
+
+/** A single listing proves absence for completed plans with no local state. Any other
+ * entry (including a link or malformed name), or a failed probe, leaves the normal probes in charge. */
+async function stateNames(root: string): Promise<Set<string> | undefined> {
+  try {
+    const entries = await unlessMissing(readdir(factoryDir(root)), [])
+    return new Set(entries.map((name) => name.toLowerCase()))
+  } catch {
+    return undefined
+  }
+}
+
+/** Never extend the reconciliation window on a hit, or carry a checkout's entries to another root. */
+async function bandScan(root: string, now?: number, previous?: BandHistory) {
+  if (now === undefined) {
+    return
+  }
+  const warm =
+    previous?.root === root && now >= previous.since && now - previous.since < RECONCILE_MS
+  let names: Set<string> | undefined
+  let prior: BandHistory | undefined
+  if (warm && previous.plans.size > 0) {
+    prior = previous
+    names = await stateNames(root)
+  }
+  return {
+    summary: (slug: string) => prior?.plans.get(slug),
+    absent: (slug: string) => names !== undefined && !names.has(slug),
+    finish: (plans: readonly DashboardPlan[]): BandHistory => {
+      const kept = new Map<string, DashboardPlan>()
+      for (const plan of plans) {
+        if (kept.size >= MAX_CACHED_DOCUMENTS) {
+          break
+        }
+        if (
+          !(plan.staged || plan.readError || plan.checkpointError) &&
+          (plan.execution === "complete" ||
+            (plan.execution === "not started" && plan.status === "completed"))
+        ) {
+          kept.set(plan.slug, plan)
+        }
+      }
+      return { root, since: prior?.since ?? now, plans: kept }
+    },
+  }
+}
+
+export type { BandHistory }
+export { bandScan }

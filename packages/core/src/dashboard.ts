@@ -10,6 +10,7 @@ import {
   readPlanFiles,
   startSummaryScan,
 } from "./dashboardFiles.ts"
+import { type BandHistory, bandScan } from "./dashboardHistory.ts"
 import {
   listPlanDirectories,
   UNREADABLE_LEGACY_DRAFTS,
@@ -106,14 +107,14 @@ function observedRunOf(
  */
 async function dependencyStatesOf(
   root: string,
-  staged: boolean,
+  { staged, checkpoint }: { staged: boolean; checkpoint?: Checkpoint },
   scope: string,
   shared: {
     getRollupBoard?: () => Promise<RollupBoard>
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
 ): Promise<PlanDependencyState[]> {
-  if (staged) {
+  if (staged || checkpoint?.phase === "landed") {
     return []
   }
   const { dependsOn, dependencyIssues } = parsePlanText(scope, false)
@@ -159,11 +160,15 @@ function planningBatchFields(source: {
 
 /** The latest checkpoint entries kept by one polling reader. */
 interface DashboardPlanPoll {
+  pending?: { root: string; repository?: string; plans: Promise<DashboardPlan[]> }
+  history?: BandHistory
   checkpoints?: CheckpointPoll["current"]
 }
 
 /** A live reader with an open task tab still needs its packets after the run ends. */
 interface LivePlanRead {
+  /** Only passive progress bands may defer a read of completed documents. */
+  bandAt?: number
   taskDetails?: ReadonlySet<string>
   /** Text summaries keep packet-derived progress for landed runs. */
   landedTaskCounts?: boolean
@@ -197,23 +202,51 @@ function planFileSelection(
   return "summary"
 }
 
+async function readRun(root: string, slug: string, staged: boolean, options: PlanReadOptions) {
+  const prior = options.history?.summary(slug)
+  if (prior && !prior.checkpoint && options.history?.absent(slug)) {
+    return { prior }
+  }
+  const { checkpoint, checkpointError } = await readPlanCheckpoint(
+    root,
+    slug,
+    staged,
+    options.checkpoints,
+  )
+  const observed = await observedRunOf(root, slug, staged, checkpoint)
+  const execution = planExecution(observed?.state, checkpoint, checkpointError)
+  if (prior && prior.execution === execution && prior.checkpoint === checkpoint) {
+    return { prior }
+  }
+  return { checkpoint, checkpointError, observed, execution }
+}
+
+interface PlanReadOptions {
+  live?: LivePlanRead
+  history?: Awaited<ReturnType<typeof bandScan>>
+  checkpoints?: CheckpointPoll
+  summaryScan?: ReturnType<typeof startSummaryScan>
+  source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
+  getRollupBoard?: () => Promise<RollupBoard>
+  statusRecords?: Map<string, Promise<PlanStatusRecord>>
+}
+
 async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
-  options: {
-    live?: LivePlanRead
-    checkpoints?: CheckpointPoll
-    summaryScan?: ReturnType<typeof startSummaryScan>
-    source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
-    getRollupBoard?: () => Promise<RollupBoard>
-    statusRecords?: Map<string, Promise<PlanStatusRecord>>
-  } = {},
+  options: PlanReadOptions = {},
 ): Promise<DashboardPlan> {
-  const { source, getRollupBoard, statusRecords, checkpoints } = options
-  const { checkpoint, checkpointError } = await readPlanCheckpoint(root, slug, staged, checkpoints)
-  const observed = await observedRunOf(root, slug, staged, checkpoint)
-  const execution = planExecution(observed?.state, checkpoint, checkpointError)
+  const { source } = options
+  const { prior, checkpoint, checkpointError, observed, execution } = await readRun(
+    root,
+    slug,
+    staged,
+    options,
+  )
+  if (prior) {
+    return prior
+  }
   const selection = planFileSelection(options.live, slug, staged, execution)
   const { files, readError } = await readPlanFiles(
     planDocumentDirectory(root, slug, staged, source),
@@ -226,10 +259,7 @@ async function readPlan(
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
   const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
-  let dependencies: PlanDependencyState[] = []
-  if (checkpoint?.phase !== "landed") {
-    dependencies = await dependencyStatesOf(root, staged, scope, { getRollupBoard, statusRecords })
-  }
+  const dependencies = await dependencyStatesOf(root, { staged, checkpoint }, scope, options)
   const dependencyBlockers = blockersOf(dependencies)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, { checkpoint, end, poolRunning: executionRunsTasks(execution) })
@@ -345,6 +375,32 @@ async function loadDashboardPlansIn(
   live?: LivePlanRead,
 ): Promise<DashboardPlan[]> {
   const poll = live?.poll
+  if (!poll || live.schedule || live.detail || live.taskDetails || live.landedTaskCounts) {
+    return scanPlans(root, repository, live)
+  }
+  // A passive band may join a pane's snapshot. A pane always requests fresh documents.
+  const { pending } = poll
+  if (live.bandAt !== undefined && pending?.root === root && pending.repository === repository) {
+    return pending.plans
+  }
+  const plans = scanPlans(root, repository, live, live.bandAt)
+  poll.pending = { root, repository, plans }
+  try {
+    return await plans
+  } finally {
+    if (poll.pending?.plans === plans) {
+      poll.pending = undefined
+    }
+  }
+}
+
+async function scanPlans(
+  root: string,
+  repository?: string,
+  live?: LivePlanRead,
+  bandAt?: number,
+): Promise<DashboardPlan[]> {
+  const poll = live?.poll
   const checkpoints: CheckpointPoll | undefined = poll && {
     previous: poll.checkpoints,
     current: new Map(),
@@ -356,10 +412,11 @@ async function loadDashboardPlansIn(
   }
   const statusRecords = new Map<string, Promise<PlanStatusRecord>>()
   const summaryScan = startSummaryScan()
-  const [published, staged, planning] = await Promise.all([
+  const [published, staged, planning, history] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS, live?.schedule),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
     readPendingPlanningRecords(root, repository),
+    bandScan(root, bandAt, poll?.history),
   ])
   const reads = [
     ...published.slugs.map(
@@ -367,6 +424,7 @@ async function loadDashboardPlansIn(
         readPlan(root, slug, false, {
           live,
           checkpoints,
+          history,
           summaryScan,
           getRollupBoard,
           statusRecords,
@@ -383,6 +441,7 @@ async function loadDashboardPlansIn(
   summaryScan.publish()
   if (poll && checkpoints) {
     poll.checkpoints = checkpoints.current
+    poll.history = history?.finish(plans)
   }
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>

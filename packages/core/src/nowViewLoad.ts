@@ -32,7 +32,6 @@ import { sourceSkipsCompletion } from "./workSource.ts"
 /** What an approval's lock label joins the planning branches it approves with. */
 const APPROVAL_LABEL_SEPARATOR = ", "
 
-/** The runs whose records are read together. */
 const RUN_READ_LIMIT = 4
 
 /**
@@ -50,6 +49,7 @@ interface NowViewSources {
   readonly plans?: readonly DashboardPlan[]
   /** Checkpoint entries held by the caller across polls. */
   readonly planPoll?: DashboardPlanPoll
+  readonly bandAt?: number
   /** Plans whose open task detail tabs still need packets after their runs land. */
   readonly taskDetails?: ReadonlySet<string>
   readonly work?: DashboardWork | undefined
@@ -261,6 +261,7 @@ async function loadNowViewInputs(
       loadDashboardPlansIn(root, await repositoryOf(), {
         taskDetails: sources.taskDetails,
         poll: sources.planPoll,
+        bandAt: sources.bandAt,
       }),
     ))
   let tracker: Promise<ResolvedTracker> | undefined

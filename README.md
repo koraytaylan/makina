@@ -721,6 +721,9 @@ The Now view reads scope and status for quiet plans. It also reads task
 packets for proposals, unfinished runs and open task tabs. A refresh reports
 read errors for the documents it uses. Open the full plan to see its remaining
 documents and any errors reading them.
+The OpenCode footer and Claude Code progress band can reuse completed plan
+summaries for up to 30 seconds. They still check for new plans and run state
+on each look. Opening the dashboard reads current records.
 Claude Code’s plan index uses the progress line in `STATUS.md` for completed
 plans and omits progress when that line is absent.
 

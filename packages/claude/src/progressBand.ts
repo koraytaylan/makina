@@ -24,6 +24,7 @@ import { boardStageRecord } from "./runBoard.ts"
 async function nowBandEnvelope(root: string, now = Date.now()): Promise<BandEnvelope> {
   const inputs = await loadNowViewInputs(root, {
     planPoll: panePlanPoll(),
+    bandAt: now,
     now,
     work: undefined,
     stageRecord: (slug) => boardStageRecord(slug, now),
