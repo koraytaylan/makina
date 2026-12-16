@@ -1,6 +1,6 @@
 /**
- * The runs auto mode and the watch wait for rather than start: a failed run the startup auto-resume
- * pass adopted for automatic repair, or a run another command started, in this process.
+ * Runs that hold back auto mode and the watch. Only work supervised in this process has an
+ * ending to await. The schedule also sees locks held by other sessions.
  */
 import { backgroundRunKey } from "./backgroundRun.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -177,10 +177,21 @@ async function heldPlanReasons(
 
 /** Why one plan auto mode does not offer waits, or undefined when its own record states it completed. */
 function heldPlanReason(plan: DashboardPlan): string | undefined {
+  if (plan.execution === "lock unverified") {
+    return `${plan.slug} may be running; its lock cannot be verified: ${plan.lockError ?? "unknown owner"}`
+  }
   if (plan.execution === "repairing") {
     return `${plan.slug} is being repaired by another makina session`
   }
   return runRefusal(plan)?.message.replace(SENTENCE_END, "")
+}
+
+/** The dashboard lists newest first. Any published plan can hold the checkout, even outside the filter. */
+function underwayReason(plans: readonly DashboardPlan[]): string | undefined {
+  const held = plans.findLast((plan) => executionMayBeLive(plan.execution))
+  if (held !== undefined) {
+    return heldPlanReason(held)
+  }
 }
 
 /**
@@ -204,4 +215,5 @@ export {
   nothingToImplementText,
   plansForPass,
   underwayPlans,
+  underwayReason,
 }

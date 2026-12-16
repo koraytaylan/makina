@@ -10,6 +10,7 @@ import {
   nothingToImplementText,
   plansForPass,
   underwayPlans,
+  underwayReason,
 } from "./autoModeUnderway.ts"
 import type { BackgroundControl } from "./backgroundControl.ts"
 import { readAutoResumeMarker } from "./backgroundRun.ts"
@@ -25,6 +26,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { journalFailure } from "./journal.ts"
 import { autoModeKeptOut, startAutoModeControl } from "./modeControl.ts"
 import {
+  type AutoTarget,
   autoImplementTargets,
   type ModeRun,
   nextTarget,
@@ -288,6 +290,22 @@ async function autoModeEnding(
   return autoEndNotice(mode, end)
 }
 
+/** A lock with no local settlement to await ends auto mode without spending the next attempt. */
+async function nextAutoTarget(
+  mode: AutoMode,
+  plans: readonly DashboardPlan[],
+): Promise<AutoTarget | AutoModeEnd> {
+  const target = await nextTarget(mode.root, mode.visited, mode.planFilter, { plans })
+  if (!target) {
+    return { kind: "finished" }
+  }
+  const reason = underwayReason(plans)
+  if (reason !== undefined) {
+    return { kind: "busy", slug: target.slug, reason }
+  }
+  return target
+}
+
 /**
  * Run each plan that is left, in order, until none is, the provider halts the mode, a person stops
  * it or the plugin unloads. Each attempt runs one plan and asks for the next one; the plans are
@@ -327,12 +345,12 @@ function runRemainingPlans(
           log(`${AUTO_MODE_NAME} could not say so: ${errorMessage(error)}`),
         ),
     )
-    const target = await nextTarget(root, visited, mode.planFilter, { plans })
-    if (!target) {
-      return { kind: "finished" }
-    }
+    const target = await nextAutoTarget(mode, plans)
     if (ended.aborted) {
       return REPEAT
+    }
+    if ("kind" in target) {
+      return target
     }
     await notify
       .notice(targetNotice(AUTO_MODE_NAME, target))

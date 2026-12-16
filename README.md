@@ -2944,6 +2944,11 @@ changes and post a comment.
 chooses a plan, auto mode ends and names the waiting plan and the reason.
 That plan costs no attempt. Run `/makina-implement` again once it is free.
 A continuous watch waits and tries again on a later pass.
+This also applies to local delivery when another process holds a run,
+admission or automatic repair lock on a published plan in this checkout,
+or when the lock cannot be verified. The watch waits before checking requests
+or taking tracker work. Auto mode names the blocker and leaves the next
+plan unattempted.
 
 **One plan in flight.** With request delivery a plan does not start or resume
 while another plan of the repository is starting, running or in review. This

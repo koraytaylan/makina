@@ -5,7 +5,7 @@
  * take work from the tracker. A failed request lookup waits independently so other work can continue.
  */
 
-import { awaitUnderwayRun, plansForPass } from "./autoModeUnderway.ts"
+import { awaitUnderwayRun, plansForPass, underwayReason } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
@@ -264,8 +264,12 @@ async function followRequests(
   initialPlans: readonly DashboardPlan[],
 ): Promise<
   | { readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }
-  | Extract<PassStep, { kind: "halted" }>
+  | Extract<PassStep, { kind: "halted" | "wait" }>
 > {
+  const busy = underwayReason(initialPlans)
+  if (busy !== undefined) {
+    return { kind: "wait", reason: busy }
+  }
   const followed = followedRequests(initialPlans)
   const reviews = dueRequests(watch, followed)
   if (reviews.length === 0) {
@@ -297,6 +301,10 @@ async function followRequests(
     if (looked.has(plan.slug) && plan.execution === RUN_STATE_LABELS.stopped) {
       watch.attempted.add(plan.slug)
     }
+  }
+  const reason = underwayReason(plans)
+  if (reason !== undefined) {
+    return { kind: "wait", reason }
   }
   return { held: inReview(plans), plans }
 }
