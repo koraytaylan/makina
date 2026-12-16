@@ -264,18 +264,31 @@ test("the pool waits for a task to finish when none is ready", () => {
   expect(claimOutcome(state, scaler).kind).toBe("idle")
 })
 
-test("claimOutcome resolves amended dependencies from contract.plan.tasks before claiming", () => {
-  const original = task("blocked", ["missing"])
-  const state = pool([original])
+test("workers share one task lookup until an amendment replaces the contract", () => {
+  const second = task("second", ["missing"])
+  const tasks = [task("first", ["missing"]), second]
+  const state = pool(tasks)
   const scaler = createLoadScaler(
     { concurrency: 2 },
     () => undefined,
     () => machine(),
-    () => 0,
   )
-  const amendedPlan = { tasks: [task("blocked", [])] }
-  expect(claimOutcome(state, scaler, { plan: amendedPlan })).toEqual({
-    kind: "claim",
-    task: original,
-  })
+  let reads = 0
+  const contract = {
+    plan: {
+      tasks: tasks.map((item) => ({
+        ...item,
+        get id() {
+          reads += 1
+          return item.id
+        },
+      })),
+    },
+  }
+  expect(claimOutcome(state, scaler, contract).kind).toBe("idle")
+  const initial = reads
+  expect(claimOutcome(state, scaler, contract).kind).toBe("idle")
+  expect(reads - initial).toBeLessThanOrEqual(tasks.length)
+  contract.plan = { tasks: [task("first", []), second] }
+  expect(claimOutcome(state, scaler, contract)).toEqual({ kind: "claim", task: tasks[0] })
 })

@@ -99,6 +99,8 @@ interface TaskOutcome {
 
 /** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
 interface TaskPoolState {
+  /** All workers share the lookup until an amendment replaces the contract's task list. */
+  index?: { tasks: readonly Task[]; byId: ReadonlyMap<string, Task> }
   statuses: Map<string, TaskStatus>
   runnable: Task[]
   skipped: string[]

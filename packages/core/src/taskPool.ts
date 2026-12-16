@@ -96,8 +96,8 @@ async function retryFailedTask(
     return "not-live"
   }
   // A task's plan amendment may have replaced the contract the retry runs under.
-  const task = runnableTasks(contract.plan).find((candidate) => candidate.id === taskId)
-  if (task === undefined) {
+  const task = indexedTasks(pool, contract.plan.tasks).get(taskId)
+  if (task === undefined || task.gated) {
     return "unknown-task"
   }
   if (pool.failed.includes(taskId)) {
@@ -248,6 +248,13 @@ function taskIsReady(task: Task, statuses: Map<string, TaskStatus>): boolean {
   )
 }
 
+function indexedTasks(pool: TaskPoolState, tasks: readonly Task[]): ReadonlyMap<string, Task> {
+  if (pool.index?.tasks !== tasks) {
+    pool.index = { tasks, byId: new Map(tasks.map((task) => [task.id, task])) }
+  }
+  return pool.index.byId
+}
+
 /** What a worker may do with the pool right now. */
 type ClaimOutcome =
   /** A dependency-ready task the worker may claim. */
@@ -266,8 +273,9 @@ function claimOutcome(
   scaler: ConcurrencyScaler,
   contract?: { readonly plan: { readonly tasks: readonly Task[] } },
 ): ClaimOutcome {
+  const index = contract && indexedTasks(pool, contract.plan.tasks)
   const task = pool.queue.find((candidate) => {
-    const resolved = contract?.plan.tasks.find((item) => item.id === candidate.id) ?? candidate
+    const resolved = index?.get(candidate.id) ?? candidate
     return taskIsReady(resolved, pool.statuses)
   })
   if (!task) {
@@ -319,7 +327,7 @@ async function executeQueuedTask(
   const { pool, checkpoint, serialized, contract, task } = context
   // A task claimed after another task's plan amendment runs under the amended contract.
   const { plan } = contract
-  const current = plan.tasks.find((candidate) => candidate.id === task.id) ?? task
+  const current = indexedTasks(pool, plan.tasks).get(task.id) ?? task
   let status: "done" | "failed" | "todo" | "in_progress" | "in_review"
   if (task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed") {
     status = "failed" as const
