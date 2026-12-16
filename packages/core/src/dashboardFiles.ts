@@ -29,7 +29,6 @@ const MAX_CACHED_DOCUMENTS = 2048
 const MAX_CACHED_DOCUMENT_CHARACTERS = 32_768
 const MAX_CACHED_CHECKPOINTS = 512
 const RACY_CLEAN_WINDOW_MS = 50
-const NANOSECONDS_PER_MILLISECOND = 1_000_000n
 
 interface CachedDocument {
   readonly signature: string
@@ -51,6 +50,7 @@ interface DetailPoll {
 interface CachedCheckpoint {
   readonly signature: string
   readonly checkpoint: Checkpoint
+  readonly path: string
 }
 
 /** Keep the cache for one snapshot read separate from any preceding or concurrent read. */
@@ -247,13 +247,14 @@ async function readPlanFiles(
 }
 
 /** A fresh signature outside the racy timestamp window; the actual read reports file errors. */
-async function cacheableSignature(path: string): Promise<string | undefined> {
+async function cacheableSignature(
+  path: string,
+  kind: "file" | "directory" = "file",
+): Promise<string | undefined> {
   try {
     const st = await stat(path, { bigint: true })
-    if (
-      st.isFile() &&
-      Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
-    ) {
+    const expected = (kind === "file" && st.isFile()) || (kind === "directory" && st.isDirectory())
+    if (expected && Date.now() - Number(st.mtimeMs) >= RACY_CLEAN_WINDOW_MS) {
       return statSignature(st)
     }
   } catch {
@@ -261,17 +262,23 @@ async function cacheableSignature(path: string): Promise<string | undefined> {
   }
 }
 
+const CHECKPOINT_CACHE = boundedTtlCache<CachedCheckpoint>(
+  CHECKPOINT_CACHE_NAME,
+  MAX_CACHED_CHECKPOINTS,
+  0,
+)
+
 async function readCachedCheckpoint(
   root: string,
   slug: string,
   poll?: CheckpointPoll,
 ): Promise<Checkpoint | undefined> {
-  const path = join(slugDir(root, slug), CHECKPOINT_FILE)
-  const cache = boundedTtlCache<CachedCheckpoint>(CHECKPOINT_CACHE_NAME, MAX_CACHED_CHECKPOINTS, 0)
+  const key = `${root}\0${slug}`
+  const cached = poll?.previous?.get(key) ?? CHECKPOINT_CACHE.get(key)
+  const path = cached?.path ?? join(slugDir(root, slug), CHECKPOINT_FILE)
   const signature = await cacheableSignature(path)
-  const cached = poll?.previous?.get(path) ?? cache.get(path)
   if (cached !== undefined && cached.signature === signature) {
-    poll?.current.set(path, cached)
+    poll?.current.set(key, cached)
     return cached.checkpoint
   }
   const checkpoint = await loadCheckpoint(root, slug)
@@ -280,12 +287,18 @@ async function readCachedCheckpoint(
     signature !== undefined &&
     signature === (await cacheableSignature(path))
   ) {
-    const entry = { signature, checkpoint }
-    cache.set(path, entry)
-    poll?.current.set(path, entry)
+    const entry = { signature, checkpoint, path }
+    CHECKPOINT_CACHE.set(key, entry)
+    poll?.current.set(key, entry)
   }
   return checkpoint
 }
 
 export type { CheckpointPoll, DetailPoll, PlanFileSelection }
-export { MAX_CACHED_DOCUMENTS, readCachedCheckpoint, readPlanFiles, startSummaryScan }
+export {
+  cacheableSignature,
+  MAX_CACHED_DOCUMENTS,
+  readCachedCheckpoint,
+  readPlanFiles,
+  startSummaryScan,
+}

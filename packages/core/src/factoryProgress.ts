@@ -21,7 +21,7 @@ import {
 } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { boundedTtlCache, reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
 import { runTokens } from "./runTokens.ts"
@@ -33,16 +33,15 @@ type PlanTasksRead = Awaited<ReturnType<typeof readPlanTasks>>
 
 /** Last successful reads for one session. Liveness is always judged anew. */
 interface ProgressMemo {
-  checkpoints?: CheckpointPoll["previous"]
   tasks?: { planDir: string; identity: string; read: PlanTasksRead }
   activity?: { slug: string; identity: string; value: FactoryActivity | undefined }
 }
 
-interface RunCandidates {
-  /** This session's newest run: shown when no run of the checkout is live. */
-  readonly own: Checkpoint | undefined
-  /** Every readable run, this session's newest first, then the others newest first. */
-  readonly candidates: readonly Checkpoint[]
+interface ProgressRun {
+  readonly checkpoint: Checkpoint
+  readonly observed: ObservedRunState
+  readonly live: boolean
+  readonly own: boolean
 }
 
 /** Identity of a file that does not exist; a missing checkpoint or activity file is a stable state too. */
@@ -107,59 +106,51 @@ async function tasksIdentity(planDir: string): Promise<string | undefined> {
   }
 }
 
-/**
- * The checkout's readable runs, this session's newest first and then the others newest first.
- * Every checkpoint is read, and an unreadable one rejects the whole read: its owner is unknown, so
- * an older run must never be shown in its place.
- */
-async function selectCheckpoints(
-  root: string,
-  slugs: readonly string[],
-  sessionId: string,
-  memo: ProgressMemo,
-): Promise<RunCandidates> {
-  const poll: CheckpointPoll = { previous: memo.checkpoints, current: new Map() }
-  const checkpoints = await mapBounded(slugs, CHECKPOINT_READ_LIMIT, (slug) =>
-    readCachedCheckpoint(root, slug, poll),
+/** A poll shares the latest stable checkpoint reads across sessions in one checkout. */
+const CHECKPOINTS_BY_ROOT = boundedTtlCache<CheckpointPoll["current"]>(
+  "progress.checkpoints",
+  MAX_PROGRESS_MEMOS,
+  0,
+)
+const CHECKPOINT_READ_LIMIT = 32
+
+function preferred(left: ProgressRun, right: ProgressRun): boolean {
+  return (
+    (Number(left.live) - Number(right.live) ||
+      Number(left.own) - Number(right.own) ||
+      left.checkpoint.startedAt - right.checkpoint.startedAt ||
+      left.checkpoint.updatedAt - right.checkpoint.updatedAt ||
+      compareCodeUnits(left.checkpoint.slug, right.checkpoint.slug)) > 0
   )
-  memo.checkpoints = poll.current
-  const newestFirst = checkpoints
-    .filter((value): value is Checkpoint => value !== undefined)
-    .sort(
-      (left, right) =>
-        right.startedAt - left.startedAt ||
-        right.updatedAt - left.updatedAt ||
-        compareCodeUnits(right.slug, left.slug),
-    )
-  const own = newestFirst.filter((checkpoint) => checkpoint.invokingSessionID === sessionId)
-  const others = newestFirst.filter((checkpoint) => checkpoint.invokingSessionID !== sessionId)
-  return { own: own[0], candidates: [...own, ...others] }
 }
 
-/** Concurrent checkpoint reads or liveness probes per progress poll. */
-const CHECKPOINT_READ_LIMIT = 8
-
 /**
- * The run the footer shows: the first live run of the checkout in candidate order, so this
- * session's own live run leads, and this session's newest run only when none is live. Liveness is
- * judged as the dashboard judges it, so the footer and the run panel name the same run.
+ * Read every checkpoint so an unreadable one always rejects the poll. Prefer a live run,
+ * then this session's own run, then the newest. No other session's settled run is shown.
  */
-async function selectRun(
-  root: string,
-  memo: RunCandidates,
-): Promise<{ checkpoint: Checkpoint; observed: ObservedRunState } | undefined> {
-  const checked = await mapBounded(memo.candidates, CHECKPOINT_READ_LIMIT, async (checkpoint) => ({
-    checkpoint,
-    observed: await observeRunState(root, checkpoint.slug, checkpoint),
-  }))
-  const live = checked.find(({ observed }) => executionMayBeLive(RUN_STATE_LABELS[observed.state]))
-  if (live !== undefined) {
-    return live
+async function selectRun(root: string, sessionId: string): Promise<ProgressRun | undefined> {
+  const slugs = await factoryStateSlugs(root)
+  const poll: CheckpointPoll = { previous: CHECKPOINTS_BY_ROOT.get(root), current: new Map() }
+  const runs = await mapBounded(slugs, CHECKPOINT_READ_LIMIT, async (slug) => {
+    const checkpoint = await readCachedCheckpoint(root, slug, poll)
+    if (!checkpoint) {
+      return
+    }
+    const observed = await observeRunState(root, slug, checkpoint)
+    const own = checkpoint.invokingSessionID === sessionId
+    const live = executionMayBeLive(RUN_STATE_LABELS[observed.state])
+    if (live || own) {
+      return { checkpoint, observed, live, own }
+    }
+  })
+  CHECKPOINTS_BY_ROOT.set(root, poll.current)
+  let best: ProgressRun | undefined
+  for (const run of runs) {
+    if (run && (!best || preferred(run, best))) {
+      best = run
+    }
   }
-  if (memo.own === undefined) {
-    return undefined
-  }
-  return checked.find(({ checkpoint }) => checkpoint === memo.own)
+  return best
 }
 
 /** The session's memos of this process, keyed by checkout and session. */
@@ -234,14 +225,17 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
  * checkpoint that cannot be read rejects the read, since only a missing one is absent. A live
  * run's activity snapshot that cannot be read keeps the run shown without its activity and names
  * the cause in `readError`, beside the packets' own. A poll reuses unchanged, stable checkpoints,
- * packets and activity independently; the run lock and stop markers are probed on
- * every poll.
+ * packets and activity independently. Lock-free listings are revalidated by directory signature,
+ * and existing locks and their stop markers are probed on every poll.
  */
 export async function loadFactoryProgress(
   root: string,
   sessionId: string,
 ): Promise<FactoryProgressSnapshot | undefined> {
-  const slugs = await factoryStateSlugs(root)
+  const selected = await selectRun(root, sessionId)
+  if (!selected) {
+    return undefined
+  }
   const memos = progressMemos()
   const key = `${root}${MEMO_KEY_SEPARATOR}${sessionId}`
   let memo = memos.get(key)
@@ -252,10 +246,6 @@ export async function loadFactoryProgress(
     if (memos.size > MAX_PROGRESS_MEMOS && oldest !== undefined) {
       memos.delete(oldest)
     }
-  }
-  const selected = await selectRun(root, await selectCheckpoints(root, slugs, sessionId, memo))
-  if (!selected) {
-    return undefined
   }
   const { checkpoint, observed } = selected
   const tasksRead = await memoizedTasks(memo, join(root, checkpoint.planDir))

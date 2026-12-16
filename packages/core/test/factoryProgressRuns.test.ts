@@ -1,4 +1,26 @@
-import { describe } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import { readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import {
+  admissionLockPath,
+  CHECKPOINT_FILE,
+  runLockPath,
+  selfRepairLockPath,
+} from "../src/checkpoint.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
+import { loadFactoryProgress } from "../src/factoryProgress.ts"
+import { OWNERLESS_LOCK, plantStaleOwnerlessLock } from "./checkpointFixtures.ts"
+import { withoutAccess } from "./dashboardFixtures.ts"
+import { RUNS_AS_ROOT } from "./execution.ts"
+import {
+  CLOCK_TICK_MS,
+  OLD_LOCK_TIME,
+  runModule,
+  scratch,
+  writeCheckpoint,
+  writeProgressFixture,
+} from "./factoryProgressFixtures.ts"
 import {
   registerActivityProgressTest,
   registerInactiveProgressTests,
@@ -15,4 +37,127 @@ describe("factory task progress", () => {
   registerActivityProgressTest()
   registerLiveRunSelectionTests()
   registerNewestCheckpointTest()
+})
+
+test("the dashboard and other sessions reuse a stable lock-free listing until a new lock appears", async () => {
+  const root = await scratch()
+  const slug = "0001-history"
+  const dir = await writeProgressFixture(root, slug)
+  await writeCheckpoint(root, slug, { phase: "landed" })
+  await utimes(join(dir, CHECKPOINT_FILE), OLD_LOCK_TIME, OLD_LOCK_TIME)
+  await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  const listings = spyOn(await import("node:fs/promises"), "readdir")
+  try {
+    expect(await loadFactoryProgress(root, "another-session")).toBeUndefined()
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({ slug, phase: "landed" })
+    expect(await runModule.observeRunState(root, slug, undefined)).toEqual({
+      state: "interrupted",
+    })
+    expect(listings.mock.calls.filter(([path]) => path === dir)).toHaveLength(1)
+    await writeFile(runLockPath(root, slug), JSON.stringify({ pid: process.pid }))
+    expect(await loadFactoryProgress(root, "another-session")).toMatchObject({
+      slug,
+      phase: "running",
+    })
+  } finally {
+    listings.mockRestore()
+  }
+})
+
+test.each([
+  [admissionLockPath, "starting"],
+  [selfRepairLockPath, "repairing"],
+  [runLockPath, "running"],
+] as const)("a new %p lock and its changes override cached history", async (lockPath, phase) => {
+  const root = await scratch()
+  const slug = "0001-history"
+  const dir = await writeProgressFixture(root, slug)
+  await writeCheckpoint(root, slug, { phase: "landed" })
+  await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  expect(await loadFactoryProgress(root, "other")).toBeUndefined()
+  await Bun.sleep(CLOCK_TICK_MS)
+  const lock = lockPath(root, slug)
+  await writeFile(lock, JSON.stringify({ pid: process.pid }))
+  await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  expect(await loadFactoryProgress(root, "other")).toMatchObject({ slug, phase })
+  await plantStaleOwnerlessLock(lock)
+  expect(await loadFactoryProgress(root, "other")).toMatchObject({
+    slug,
+    phase: "unverified",
+    reason: UNEXPECTED_FAILURE_CAUSE,
+  })
+  expect(await readFile(lock, "utf8")).toBe(OWNERLESS_LOCK)
+  await rm(lock)
+  expect(await loadFactoryProgress(root, "other")).toBeUndefined()
+})
+
+test("a corrupt in-place rewrite in a stable directory rejects progress until corrected", async () => {
+  const root = await scratch()
+  const slug = "0001-history"
+  const dir = await writeProgressFixture(root, slug)
+  const file = join(dir, CHECKPOINT_FILE)
+  await writeCheckpoint(root, slug, { phase: "landed" })
+  await utimes(file, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  expect(await loadFactoryProgress(root, "other")).toBeUndefined()
+  await writeFile(file, "{truncated")
+  await expect(loadFactoryProgress(root, "other")).rejects.toThrow("invalid factory checkpoint")
+  expect(await readFile(file, "utf8")).toBe("{truncated")
+  await writeCheckpoint(root, slug, { phase: "failed" })
+  expect(await loadFactoryProgress(root, "session-1")).toMatchObject({ slug, phase: "failed" })
+})
+
+test("a lock created during the directory check is probed in the same poll", async () => {
+  const root = await scratch()
+  const slug = "0001-history"
+  const dir = await writeProgressFixture(root, slug)
+  await writeCheckpoint(root, slug, { phase: "landed" })
+  await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+  const lock = runLockPath(root, slug)
+  const files = await import("../src/dashboardFiles.ts")
+  const signature = files.cacheableSignature
+  let listed = false
+  const probe = spyOn(files, "cacheableSignature").mockImplementation(async (path, kind) => {
+    if (path === dir) {
+      if (listed) {
+        await plantStaleOwnerlessLock(lock)
+      }
+      listed = true
+    }
+    return await signature(path, kind)
+  })
+  try {
+    expect(await loadFactoryProgress(root, "other")).toMatchObject({
+      slug,
+      phase: "unverified",
+      reason: UNEXPECTED_FAILURE_CAUSE,
+    })
+    expect(await readFile(lock, "utf8")).toBe(OWNERLESS_LOCK)
+  } finally {
+    probe.mockRestore()
+  }
+})
+
+describe.skipIf(RUNS_AS_ROOT)("permission-denied run state", () => {
+  test("denied access invalidates a warmed run and keeps its checkpoint intact", async () => {
+    const root = await scratch()
+    const slug = "0001-history"
+    const dir = await writeProgressFixture(root, slug)
+    const path = join(dir, CHECKPOINT_FILE)
+    await writeCheckpoint(root, slug, { phase: "landed" })
+    const before = await readFile(path, "utf8")
+    await utimes(path, OLD_LOCK_TIME, OLD_LOCK_TIME)
+    await utimes(dir, OLD_LOCK_TIME, OLD_LOCK_TIME)
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({ slug, phase: "landed" })
+    await Bun.sleep(CLOCK_TICK_MS)
+    await withoutAccess([dir], async () => {
+      await expect(loadFactoryProgress(root, "session-1")).rejects.toMatchObject({ code: "EACCES" })
+      expect(await runModule.observeRunState(root, slug, undefined)).toEqual({
+        state: "unverified",
+        lockError: "permission was denied",
+      })
+    })
+    expect(await readFile(path, "utf8")).toBe(before)
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({ slug, phase: "landed" })
+  })
 })

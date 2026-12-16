@@ -1,10 +1,10 @@
-import { readdir } from "node:fs/promises"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import { PLANNING_BRANCH_PREFIX, slugDir } from "./checkpoint.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { APPROVE_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
+import { noLockEntries } from "./dashboardLocks.ts"
 import {
   type DashboardPlan,
   type ObservedRunState,
@@ -15,7 +15,6 @@ import {
 } from "./dashboardTypes.ts"
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
-import { isMissingFileError } from "./fsPath.ts"
 import { IN_REVIEW_TITLE, inReviewNote, type ReviewFields, reviewReason } from "./runInReview.ts"
 import { runTokenStages, runTokens } from "./runTokens.ts"
 import type { PlanStatus } from "./types.ts"
@@ -122,13 +121,6 @@ function runMetrics(
   }
 }
 
-/**
- * Probe the host run lock and derive the shared run state. A lock whose owner
- * cannot be determined is reported as `unverified` with its cause rather than
- * silently mapped to a dead run; the invoking chat's activity is never evidence.
- */
-const LOCK_ENTRY_NAMES = ["run.lock", "self-repair.lock", "admission.lock"] as const
-
 /** Return settled checkpoint phase without probing lock files, or `interrupted` when no phase finished. */
 function settledRunState(checkpoint: Checkpoint | undefined): ObservedRunState {
   const phase = checkpoint?.phase
@@ -148,15 +140,7 @@ async function observeRunState(
   slug: string,
   checkpoint: Checkpoint | undefined,
 ): Promise<ObservedRunState> {
-  let entries: string[] | undefined
-  try {
-    entries = await readdir(slugDir(root, slug))
-  } catch (error) {
-    if (isMissingFileError(error)) {
-      entries = []
-    }
-  }
-  if (entries !== undefined && !LOCK_ENTRY_NAMES.some((name) => entries.includes(name))) {
+  if (await noLockEntries(root, slug)) {
     return settledRunState(checkpoint)
   }
   try {
