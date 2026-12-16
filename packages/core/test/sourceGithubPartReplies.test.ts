@@ -170,7 +170,7 @@ test.each([
   )
 })
 
-test("a refreshed summary and an uncached sub-issue list can resolve a count mismatch", async () => {
+test("a count mismatch uses the refreshed issue and an uncached sub-issue list", async () => {
   let changed = false
   const ifNoneMatch: (string | null)[] = []
   await withService(
@@ -188,7 +188,12 @@ test("a refreshed summary and an uncached sub-issue list can resolve a count mis
         return jsonReply([issue(FIRST)], OK, { etag: '"old-parts"' })
       }
       if (pathname === PARENT_PATH) {
-        return jsonReply(parent())
+        return jsonReply({
+          ...parent(),
+          title: "Changed",
+          body: "Updated",
+          [HTML_URL_KEY]: "https://example.test/updated",
+        })
       }
       if (changed) {
         return jsonReply([parent(2)])
@@ -205,6 +210,11 @@ test("a refreshed summary and an uncached sub-issue list can resolve a count mis
       expect(first?.parts?.map((part) => part.key)).toEqual([String(FIRST)])
       changed = true
       const [updated] = await source.items()
+      expect(updated).toMatchObject({
+        title: "Changed",
+        body: "Updated",
+        url: "https://example.test/updated",
+      })
       expect(updated?.parts?.map((part) => part.key)).toEqual([String(SECOND)])
       expect(ifNoneMatch).toEqual([null, '"old-parts"', null])
     },

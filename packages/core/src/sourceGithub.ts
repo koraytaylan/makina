@@ -23,17 +23,13 @@ import { issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
 import { type RepliedIssue, repliedIssue } from "./sourceGithubIssue.ts"
 import {
   itemWithParts,
+  listedItem,
   namedSelection,
   parentSelected,
   sameRepositoryParent,
   withoutSelectedSubIssues,
 } from "./sourceGithubParts.ts"
-import {
-  type DependenciesState,
-  itemIssue,
-  READ_CONCURRENCY,
-  readGithubWorkItem,
-} from "./sourceGithubRead.ts"
+import { type DependenciesState, READ_CONCURRENCY, readGithubWorkItem } from "./sourceGithubRead.ts"
 import type { IssueFilter } from "./types.ts"
 import {
   trackerTarget,
@@ -198,45 +194,36 @@ async function selectedIssues(
   api: GithubApi,
   filter: IssueFilter,
   signal: AbortSignal | undefined,
-  options?: WorkItemsOptions & {
-    readonly listedIssues?: WeakMap<WorkItem, RepliedIssue>
-    readonly milestones?: Map<string, MilestoneCacheEntry>
+  options: WorkItemsOptions & {
+    readonly listedIssues: WeakMap<WorkItem, RepliedIssue>
+    readonly milestones: Map<string, MilestoneCacheEntry>
   },
 ): Promise<readonly WorkItem[]> {
-  const listedIssues = options?.listedIssues
-  const milestones = options?.milestones ?? new Map<string, MilestoneCacheEntry>()
+  const { listedIssues, milestones } = options
   let topLevel: readonly RepliedIssue[]
-  if (options?.only === undefined) {
+  if (options.only === undefined) {
     topLevel = await listedSelection(api, filter, signal, milestones)
   } else {
-    topLevel = await namedSelection(api, filter, signal, options.only)
+    const issue = await namedSelection(api, filter, signal, options.only)
+    if (issue === undefined) {
+      return []
+    }
+    topLevel = [issue]
   }
-  if (options?.includeParts === false) {
-    return topLevel.map((issue) => {
-      const item: WorkItem = {
-        key: issue.key,
-        title: issue.title,
-        body: issue.body,
-        url: issue.url,
-      }
-      listedIssues?.set(item, issue)
-      return item
-    })
+  if (options.includeParts === false) {
+    return topLevel.map((issue) => listedItem(issue, listedIssues))
   }
   const bounds: { parent?: AbortSignal } = {}
   if (signal !== undefined) {
     bounds.parent = signal
   }
-  return await mapBounded(
+  const items = await mapBounded(
     topLevel,
     READ_CONCURRENCY,
-    async (issue, _index, bound) => {
-      const item = await itemWithParts(api, issue, bound)
-      listedIssues?.set(item, issue)
-      return item
-    },
+    (issue, _index, bound) => itemWithParts(api, issue, { filter, listedIssues }, bound),
     bounds,
   )
+  return items.filter((item) => item !== undefined)
 }
 
 /** The id of the comment GitHub's reply to a post describes, as text; undefined when the reply names none. */
@@ -267,10 +254,11 @@ function githubSource(
     items: (signal, options) =>
       selectedIssues(api, filter, signal, { ...options, listedIssues, milestones }),
     withParts: async (item, signal) => {
-      const issue = listedIssues.get(item) ?? (await itemIssue(api, item, signal))
-      const hydrated = await itemWithParts(api, issue, signal)
-      listedIssues.set(hydrated, issue)
-      return hydrated
+      const issue = listedIssues.get(item) ?? (await namedSelection(api, filter, signal, item.key))
+      if (issue === undefined) {
+        return
+      }
+      return await itemWithParts(api, issue, { filter, listedIssues }, signal)
     },
     read: (item, own, signal) =>
       readGithubWorkItem(

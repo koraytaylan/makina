@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
-import { PER_PAGE_KEY, STATE_REASON_KEY } from "../src/externalKeys.ts"
+import {
+  PARENT_ISSUE_URL_KEY,
+  PER_PAGE_KEY,
+  PULL_REQUEST_KEY,
+  STATE_REASON_KEY,
+  SUB_ISSUES_SUMMARY_KEY,
+} from "../src/externalKeys.ts"
 import { githubSource } from "../src/sourceGithub.ts"
 import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
 import type { WorkItem } from "../src/workSource.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
-import { FAST_LIMITS, rejectionOf } from "./httpServer.ts"
+import { FAST_LIMITS, jsonReply, NOT_FOUND, rejectionOf, withService } from "./httpServer.ts"
+import { required } from "./required.ts"
+import { issueReply, LABEL, REPOSITORY, TOKEN } from "./sourceGithubReadFixture.ts"
 
-const REPOSITORY = "octo/widgets"
-const TOKEN = "test-token"
-const LABEL = "makina"
 const HEAD = "1111111111111111111111111111111111111111"
 /** A page small enough that the issues span pages. */
 const SMALL_PAGE = 2
@@ -173,7 +178,7 @@ test("withParts and hydrated items share the listed-issue cache so read skips re
     if (shallowItem === undefined || firstSource.withParts === undefined) {
       throw new Error("expected shallow item and withParts")
     }
-    const hydrated = await firstSource.withParts(shallowItem)
+    const hydrated = required(await firstSource.withParts(shallowItem), "a hydrated issue")
     const beforeHydratedRead = github.requests.length
     await firstSource.read?.(hydrated, [])
     expect(
@@ -187,4 +192,59 @@ test("withParts and hydrated items share the listed-issue cache so read skips re
     await secondSource.items()
     expect(github.requests.filter((r) => r.path.endsWith("/milestones"))).toHaveLength(1)
   })
+})
+
+const PARENT = 3
+const CHILD = 4
+const OTHER = 5
+const PARENT_PATH = `/repos/${REPOSITORY}/issues/${PARENT}`
+const SUB_ISSUES_PATH = `${PARENT_PATH}/sub_issues`
+const OTHER_ISSUE = { ...issueReply(OTHER), labels: [LABEL] }
+const SELECTED = { ...issueReply(PARENT), labels: [LABEL], [SUB_ISSUES_SUMMARY_KEY]: { total: 2 } }
+
+test.each([
+  { change: "closed", fields: { state: "closed" } },
+  { change: "lost its label", fields: { labels: [] } },
+  { change: "is a pull request", fields: { [PULL_REQUEST_KEY]: {} } },
+  { change: "disappeared", fields: null },
+  {
+    change: "has a selected parent",
+    fields: { [PARENT_ISSUE_URL_KEY]: issueReply(OTHER).url },
+  },
+])("a refresh skips an issue that $change before reading its parts again", async ({ fields }) => {
+  await withService(
+    (request) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === SUB_ISSUES_PATH) {
+        return jsonReply([issueReply(CHILD)])
+      }
+      if (pathname === PARENT_PATH) {
+        if (fields === null) {
+          return jsonReply({}, NOT_FOUND)
+        }
+        return jsonReply({ ...SELECTED, [SUB_ISSUES_SUMMARY_KEY]: { total: 1 }, ...fields })
+      }
+      if (pathname.endsWith(`/issues/${OTHER}`)) {
+        return jsonReply(OTHER_ISSUE)
+      }
+      return jsonReply([SELECTED, OTHER_ISSUE])
+    },
+    async (service) => {
+      const source = githubSource(
+        { apiUrl: service.url(""), repository: REPOSITORY, token: TOKEN },
+        { labels: [LABEL] },
+        FAST_LIMITS,
+      )
+      expect((await source.items()).map(({ key }) => key)).toEqual([String(OTHER)])
+      const [item] = await source.items(undefined, { includeParts: false })
+      const hydrate = required(source.withParts, "GitHub hydration")
+      const listed = required(item, "selected issue")
+      expect(await hydrate(listed)).toBeUndefined()
+      expect(await hydrate({ ...listed })).toBeUndefined()
+      expect(
+        service.requests.filter(({ target }) => target.startsWith(SUB_ISSUES_PATH)),
+      ).toHaveLength(2)
+      expect(service.requests.every(({ method }) => method === "GET")).toBe(true)
+    },
+  )
 })

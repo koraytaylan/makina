@@ -10,17 +10,11 @@
  * sub-issue is listed with its own title for the same reason. A sub-issue the conditions do not
  * select is still never an item of its own.
  */
-import { type GithubApi, type GithubListing, malformedReply, replyRecord } from "./githubApi.ts"
+import { type GithubApi, type GithubListing, malformedReply } from "./githubApi.ts"
 import { NOT_FOUND_STATUS } from "./httpAttempt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
 import { issueSelected } from "./sourceFilter.ts"
-import {
-  issueReply,
-  type RepliedIssue,
-  repliedIssue,
-  repliedOpen,
-  subIssueCount,
-} from "./sourceGithubIssue.ts"
+import { issueReply, type RepliedIssue, repliedIssue, repliedOpen } from "./sourceGithubIssue.ts"
 import type { IssueFilter } from "./types.ts"
 import { ItemRetrievalError, type WorkItem, type WorkItemPart } from "./workSource.ts"
 
@@ -72,7 +66,7 @@ function partsRefusal(issue: RepliedIssue, listing: SubIssueListing): string | u
   if (foreign.length > 0) {
     return `its open sub-issues must be in the same repository to be read and closed with it, and these are not: ${namedIssues(foreign, (sub) => sub.url)}`
   }
-  const nested = open.filter((sub) => sub.subIssues > 0)
+  const nested = open.filter((sub) => (sub.subIssues ?? 0) > 0)
   if (nested.length > 0) {
     return `its open sub-issues must have no sub-issues of their own, which are not read, and these have: ${namedIssues(nested, byNumber)}`
   }
@@ -125,47 +119,58 @@ function inconsistentListing(
   )
 }
 
+/** Remember the issue whose metadata and repository the reader must use for this item. */
+function listedItem(
+  issue: RepliedIssue,
+  listedIssues: WeakMap<WorkItem, RepliedIssue>,
+  details: Pick<WorkItem, "parts" | "refusal"> = {},
+): WorkItem {
+  const { key, title, body, url } = issue
+  const item = { key, title, body, url, ...details }
+  listedIssues.set(item, issue)
+  return item
+}
+
 /**
- * The work item of `issue`, with its sub-issues as its parts when GitHub counts any. A count
- * mismatch refreshes both the summary and the listing once without the listing cache. A closed
- * sub-issue of another repository is left out, since its number would name another issue here.
+ * A count mismatch rechecks selection once and reads the list without the cache. An issue no
+ * longer selected drops out. A closed sub-issue of another repository is left out, since its
+ * number would name another issue here.
  * @throws {HttpRequestError} When a request fails, a reply is malformed or counts still disagree.
  */
 async function itemWithParts(
   api: GithubApi,
-  issue: RepliedIssue,
+  selected: RepliedIssue,
+  { filter, listedIssues }: { filter: IssueFilter; listedIssues: WeakMap<WorkItem, RepliedIssue> },
   signal: AbortSignal | undefined,
-): Promise<WorkItem> {
-  const item: WorkItem = { key: issue.key, title: issue.title, body: issue.body, url: issue.url }
-  if (issue.subIssues === 0) {
-    return item
+): Promise<WorkItem | undefined> {
+  if (!selected.subIssues) {
+    return listedItem(selected, listedIssues)
   }
-  const subject = `the sub-issues of issue ${issue.key}`
-  const path = `/issues/${issue.key}/sub_issues`
+  const subject = `the sub-issues of issue ${selected.key}`
+  const path = `/issues/${selected.key}/sub_issues`
   const readList = api.listCached ?? api.list
+  let issue = selected
   let listing = repliedSubIssues(await readList(path, {}, subject, signal), subject)
-  if (inconsistentCount(listing, issue.subIssues)) {
-    const parent = await issueReply(api, issue.key, signal)
-    const parentSubject = `issue #${issue.key}`
-    const total =
-      subIssueCount(replyRecord(parent, parentSubject, "an issue"), parentSubject) ??
-      issue.subIssues
+  if (inconsistentCount(listing, selected.subIssues)) {
+    const refreshed = await namedSelection(api, filter, signal, selected.key)
+    if (refreshed === undefined) {
+      return undefined
+    }
+    issue = refreshed
+    const total = refreshed.subIssues ?? selected.subIssues
     listing = repliedSubIssues(await api.list(path, {}, subject, signal), subject)
     if (inconsistentCount(listing, total)) {
-      throw inconsistentListing(listing, total, parentSubject)
+      throw inconsistentListing(listing, total, `issue #${issue.key}`)
     }
   }
   const refusal = partsRefusal(issue, listing)
   if (refusal !== undefined) {
-    return { ...item, refusal }
+    return listedItem(issue, listedIssues, { refusal })
   }
   const parts = listing.subIssues
     .filter((sub) => sub.open || inRepositoryOf(issue, sub.issue))
     .map(partOf)
-  if (parts.length === 0) {
-    return item
-  }
-  return { ...item, parts }
+  return listedItem(issue, listedIssues, { ...(parts.length > 0 && { parts }) })
 }
 
 /**
@@ -214,31 +219,32 @@ async function namedSelection(
   filter: IssueFilter,
   signal: AbortSignal | undefined,
   only: string,
-): Promise<readonly RepliedIssue[]> {
+): Promise<RepliedIssue | undefined> {
   let reply: unknown
   try {
     reply = await issueReply(api, only, signal)
   } catch (error) {
     if (error instanceof HttpRequestError && error.status === NOT_FOUND_STATUS) {
-      return []
+      return undefined
     }
     throw error
   }
   const subject = `issue #${only}`
   const issue = repliedIssue(reply, subject)
   if (issue === undefined || !repliedOpen(reply, subject) || !issueSelected(filter, issue.facts)) {
-    return []
+    return undefined
   }
   const parent = sameRepositoryParent(issue)
   if (parent !== undefined && (await parentSelected(api, filter, parent, signal))) {
-    return []
+    return undefined
   }
-  return [issue]
+  return issue
 }
 
 export {
   inRepositoryOf,
   itemWithParts,
+  listedItem,
   MAX_NAMED_SUB_ISSUES,
   namedSelection,
   parentSelected,

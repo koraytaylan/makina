@@ -304,11 +304,4 @@ function readWorkItem(
 }
 
 export type { DependenciesState }
-export {
-  itemIssue,
-  MAX_COMMENT_CHARACTERS,
-  MAX_COMMENTS,
-  READ_CONCURRENCY,
-  readGithubWorkItem,
-  readWorkItem,
-}
+export { MAX_COMMENT_CHARACTERS, MAX_COMMENTS, READ_CONCURRENCY, readGithubWorkItem, readWorkItem }

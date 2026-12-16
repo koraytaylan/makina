@@ -37,8 +37,8 @@ interface RepliedIssue {
   readonly repository: string | undefined
   /** The API address of the issue this one is a sub-issue of. */
   readonly parent: string | undefined
-  /** The sub-issues GitHub counts under the issue; zero where the reply counts none. */
-  readonly subIssues: number
+  /** The sub-issues GitHub counts under the issue; undefined where the reply gives no summary. */
+  readonly subIssues: number | undefined
 }
 
 /** The names of a reply's list of named entries: each a string or an object with a string `key`. */
@@ -116,7 +116,7 @@ function repliedIssue(value: unknown, subject: string): RepliedIssue | undefined
       "an issue's repository address",
     ),
     parent: optionalReplyString(record, PARENT_ISSUE_URL_KEY, subject, "an issue's parent address"),
-    subIssues: subIssueCount(record, subject) ?? 0,
+    subIssues: subIssueCount(record, subject),
   }
 }
 
@@ -148,4 +148,4 @@ async function issueReply(
 }
 
 export type { RepliedIssue }
-export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen, subIssueCount }
+export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen }

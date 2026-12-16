@@ -1908,7 +1908,10 @@ number and title, nothing more. Nothing is planned or cut up; see
   If GitHub cannot identify a required parent, intake waits and reports the
   failure.
 - If GitHub's sub-issue count and listing disagree, or the listing repeats a
-  sub-issue, makina refreshes both once. If the problem persists, the watch
+  sub-issue, makina reads the issue again and checks that it is still open,
+  still matches the source and has no selected parent. It skips an issue
+  that no longer qualifies. Otherwise it uses the updated issue and fetches
+  its sub-issues again. If the problem persists, the watch
   defers that issue and continues looking for independent work. The dashboard
   shows the cause and earliest retry time. The delay starts at one minute,
   doubles up to ten minutes and survives a restart. Check that the configured

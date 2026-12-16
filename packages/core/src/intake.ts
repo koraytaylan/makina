@@ -134,7 +134,7 @@ async function nextItem(
   const asked = context.only !== undefined
   const byKey = new Map(records.map((record) => [record.key, record]))
   const seen = new Set<string>()
-  const hydrate = (candidate: WorkItem): Promise<WorkItem> => {
+  const hydrate = (candidate: WorkItem): Promise<WorkItem | undefined> => {
     if (context.source.withParts === undefined) {
       return Promise.resolve(candidate)
     }
