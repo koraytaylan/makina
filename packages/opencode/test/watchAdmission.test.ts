@@ -20,6 +20,30 @@ import {
 
 afterEach(cleanUpCommandFixtures)
 
+test("a start that throws when unloaded before admission leaves the saved watch free to try again", async () => {
+  await repository()
+  const reached = Promise.withResolvers<void>()
+  const proceed = Promise.withResolvers<void>()
+  const probe = await startWatch({
+    start: async (_slug, signal) => {
+      reached.resolve()
+      await within(proceed.promise, "unload during admission")
+      signal.throwIfAborted()
+      return refusedStart("unexpected admission")
+    },
+  })
+  try {
+    await within(reached.promise, "watch starts admission")
+  } finally {
+    probe.lifetime.end()
+    proceed.resolve()
+    await unloadWatch(probe)
+  }
+  expect(required(await watchRecord(), "saved watch").history).toBeUndefined()
+  expect(probe.notices.join("\n")).not.toContain("could not start")
+  expect(await stopRequestReason(root, RESULT_SLUG)).toBeUndefined()
+})
+
 test("an unload before admission leaves the watch's plan eligible after reload", async () => {
   await repository()
   const reachedStart = Promise.withResolvers<void>()

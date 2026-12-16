@@ -7,6 +7,7 @@ import { requestStop, type StopSource, stopRequested } from "./checkpointStop.ts
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
+import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { leftReason, offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
@@ -113,12 +114,6 @@ interface TargetSelector {
   readonly plans?: readonly DashboardPlan[]
 }
 
-function isTargetSelector(
-  value: ReadonlySet<string> | TargetSelector | undefined,
-): value is TargetSelector {
-  return value !== undefined && !(value instanceof Set)
-}
-
 /**
  * Tell, through `tell`, why each plan a mode would run is left for a person
  * ({@link plansLeftForPerson}), once per plan: `told` holds the plans already named.
@@ -148,16 +143,16 @@ async function nextTarget(
   root: string,
   attempted: ReadonlySet<string>,
   filter?: PlanFilter,
-  selector?: ReadonlySet<string> | TargetSelector,
+  selector: ReadonlySet<string> | TargetSelector = {},
 ): Promise<AutoTarget | undefined> {
-  let only: ReadonlySet<string> | undefined
-  let preloaded: readonly DashboardPlan[] | undefined
-  if (isTargetSelector(selector)) {
-    ;({ only, plans: preloaded } = selector)
+  let selection: TargetSelector
+  if ("has" in selector) {
+    selection = { only: selector }
   } else {
-    only = selector
+    selection = selector
   }
-  const [next] = await autoImplementTargets(root, filter, preloaded, { only, attempted })
+  const { only, plans } = selection
+  const [next] = await autoImplementTargets(root, filter, plans, { only, attempted })
   return next
 }
 
@@ -240,41 +235,45 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
  * settle, and answers how it ended. A busy admission returns its wait reason and a cancelled
  * admission lets the mode finish without counting the plan. A refusal leaves the plan unfinished
  * and is reported with its cause. A start an automatic repair takes over waits through that repair.
+ * Checkpoint a counted start alongside the wait, keeping stop handling until the run settles even
+ * if the checkpoint fails.
  */
 async function runModeTarget(
   mode: ModeRun,
-  target: AutoTarget,
+  { slug }: AutoTarget,
   signal: AbortSignal,
+  onAttempt?: () => Promise<void>,
 ): Promise<{ ending: RunEnding; waitReason?: string; unstarted?: string }> {
+  let start: ImplementationStart
   try {
-    const start = await mode.start(target.slug, signal)
-    if (start.cancelled !== undefined || start.waitReason !== undefined) {
-      return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
-    }
-    // An admission repair may already be running while the chat receives its notice.
-    const settlement = settleStopping(mode, target.slug, start.settled)
-    if (start.result.started !== true) {
-      const [ending] = await Promise.all([
-        settlement,
-        tellRefusal(mode, target.slug, start.result.content, signal),
-      ])
-      if (ending === "unfinished") {
-        return { ending, unstarted: start.result.content }
-      }
-      return { ending }
-    }
-    return { ending: await settlement }
+    start = await mode.start(slug, signal)
   } catch (error) {
-    if (error instanceof Error && error.cause instanceof PlanReadError) {
-      return {
-        ending: "unfinished",
-        waitReason: `${target.slug} cannot start: ${error.cause.message}`,
-      }
+    if (signal.aborted) {
+      return { ending: "unfinished", waitReason: errorMessage(error) }
     }
-    const unstarted = errorMessage(error)
-    await tellRefusal(mode, target.slug, unstarted, signal)
-    return { ending: "unfinished", unstarted }
+    if (error instanceof Error && error.cause instanceof PlanReadError) {
+      const waitReason = `${slug} cannot start: ${error.cause.message}`
+      return { ending: "unfinished", waitReason }
+    }
+    start = {
+      result: { content: errorMessage(error), failed: true },
+      settled: Promise.resolve("unfinished"),
+    }
   }
+  if (start.cancelled !== undefined || start.waitReason !== undefined) {
+    return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
+  }
+  // An admission repair may already be running while the chat receives its notice.
+  const settlement = settleStopping(mode, slug, start.settled)
+  const refused = start.result.started !== true
+  const saved = onAttempt?.()
+  const notice = refused && tellRefusal(mode, slug, start.result.content, signal)
+  await settleAll([settlement, saved, notice], `could not finish the attempt of ${slug}`)
+  const ending = await settlement
+  if (refused && ending === "unfinished") {
+    return { ending, unstarted: start.result.content }
+  }
+  return { ending }
 }
 
 /**

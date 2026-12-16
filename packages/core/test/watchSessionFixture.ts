@@ -16,6 +16,7 @@ export function watchSessionFixture(root: string): WatchSession {
     attempted: new Set(),
     unstarted: new Map(),
     rounds: new Map(),
+    saveHistory: () => Promise.resolve(),
     requestRetries: new Map(),
     said: new Map(),
     activity: { sessionId: "watch-session", startedAt: 1, now: "" },

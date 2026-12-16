@@ -3115,13 +3115,13 @@ reports an unchanged failure to the conversation once.
   waits for the runs that load resumes. Both auto mode and the watch wait
   for startup checks in this repository, including its linked worktrees.
   Checks in other repositories run independently. If a repository cannot be
-  identified, both modes wait for the check to finish. The watch saves its
-  attempts on unload, so it skips plans already tried and keeps following
-  an unanswered request without repeating a feedback round. If a reload
-  interrupts a start before admission, the plan keeps its attempt and
-  remains eligible when the watch resumes. A new watch
-  starts with no previous attempts. An abrupt process exit can lose attempts
-  made since the last unload.
+  identified, both modes wait for the check to finish. The watch saves each counted attempt and the
+  delivery state of each feedback round as it starts. After a restart it skips
+  saved attempts and follows unanswered requests without repeating those
+  rounds. A start interrupted before admission remains eligible. A crash
+  before the save finishes can still lose that attempt. If saving fails,
+  the watch waits for any run it started to settle, reports the failure and
+  turns off. A new watch starts with no previous attempts.
 - **Never on its own:** the watch never approves a plan unless
   `approve = "automatic"`, never merges a request, never retries a plan it
   already tried, never runs beside a second watch or auto mode, and never

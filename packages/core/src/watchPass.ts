@@ -15,6 +15,7 @@ import { observeRunState } from "./dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
+import { settleAll } from "./dispose.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
 import { hostEnvironment } from "./hostEnvironment.ts"
@@ -28,6 +29,8 @@ import {
   targetNotice,
 } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
+import type { ImplementationStart } from "./pluginImplementTool.ts"
+import { someWrappedError } from "./selfRepair.ts"
 import { findSequentially, forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -53,6 +56,27 @@ interface RequestWait {
   readonly reason: string
   readonly keyed: string
   readonly retryAt: number
+}
+
+/** A watch cannot continue with a stale restart record. */
+class WatchHistoryError extends Error {}
+
+async function recordAttempt(watch: WatchSession, slug: string, state?: string): Promise<void> {
+  if (watch.attempted.has(slug) && (state === undefined || watch.rounds.get(slug) === state)) {
+    return
+  }
+  watch.attempted.add(slug)
+  if (state !== undefined) {
+    watch.rounds.set(slug, state)
+  }
+  try {
+    await watch.saveHistory()
+  } catch (error) {
+    throw new WatchHistoryError(
+      `could not save the watch's attempt of ${slug}: ${errorMessage(error)}`,
+      { cause: error },
+    )
+  }
 }
 
 /** The subject of what the watch last said about the request of `slug`. */
@@ -209,33 +233,9 @@ async function lookAtRequest(
     unanswered ||
     !planSelected(watch.config.planFilter, plan) ||
     (own !== undefined && !own.has(slug))
-  let text: string
+  let start: ImplementationStart
   try {
-    const start = await watch.ports.start(slug, watch.control.signal, lookOnly)
-    text = start.result.content
-    if (start.lookFailed !== undefined) {
-      await delayRequest(watch, plan, refusalReason(start.lookFailed))
-      return
-    }
-    watch.requestRetries.delete(slug)
-    if (start.result.started === true) {
-      watch.attempted.add(slug)
-      watch.rounds.set(slug, plan.state)
-      watch.said.delete(roundSubject(slug))
-      watch.said.delete(requestSubject(slug))
-      didSomething(watch, `started a run for the request of ${slug}`)
-      const [ending] = await Promise.all([
-        settleStopping(watch.mode, slug, start.settled),
-        say(watch, text),
-      ])
-      if (ending === "halted") {
-        return { kind: "halted", slug }
-      }
-      return
-    }
-    if ((await start.settled) === "halted") {
-      return { kind: "halted", slug }
-    }
+    start = await watch.ports.start(slug, watch.control.signal, lookOnly)
   } catch (error) {
     await delayRequest(
       watch,
@@ -244,7 +244,29 @@ async function lookAtRequest(
     )
     return
   }
-  if (watch.control.signal.aborted) {
+  if (start.lookFailed !== undefined) {
+    await delayRequest(watch, plan, refusalReason(start.lookFailed))
+    return
+  }
+  watch.requestRetries.delete(slug)
+  const text = start.result.content
+  if (start.result.started === true) {
+    watch.said.delete(roundSubject(slug))
+    watch.said.delete(requestSubject(slug))
+    didSomething(watch, `started a run for the request of ${slug}`)
+    await settleAll(
+      [
+        settleStopping(watch.mode, slug, start.settled),
+        recordAttempt(watch, slug, plan.state),
+        say(watch, text),
+      ],
+      `could not finish the feedback round of ${slug}`,
+    )
+  }
+  if ((await start.settled) === "halted") {
+    return { kind: "halted", slug }
+  }
+  if (start.result.started === true || watch.control.signal.aborted) {
     return
   }
   didLast(watch, `looked at the request of ${slug}`)
@@ -297,11 +319,11 @@ async function followRequests(
   }
   const plans = await readPlans(watch)
   const looked = new Set(reviews.map((plan) => plan.slug))
-  for (const plan of plans) {
+  await forEachSequentially(plans, async (plan) => {
     if (looked.has(plan.slug) && plan.execution === RUN_STATE_LABELS.stopped) {
-      watch.attempted.add(plan.slug)
+      await recordAttempt(watch, plan.slug)
     }
-  }
+  })
   const reason = underwayReason(plans)
   if (reason !== undefined) {
     return { kind: "wait", reason }
@@ -445,11 +467,11 @@ async function runNextPlan(
     watch.mode,
     target,
     watch.control.signal,
+    () => recordAttempt(watch, target.slug),
   )
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }
   }
-  watch.attempted.add(target.slug)
   if (unstarted === undefined) {
     didSomething(watch, `ran ${target.slug}`)
   } else {
@@ -472,7 +494,7 @@ async function passStep(watch: WatchSession): Promise<PassStep | RequestWait> {
   if (scoped !== undefined && "kind" in scoped) {
     return scoped
   }
-  const { log, root, notify, attempted, control } = watch
+  const { log, root, notify, control } = watch
   const read = plansForPass(() => readPlans(watch))
   doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(
@@ -482,7 +504,7 @@ async function passStep(watch: WatchSession): Promise<PassStep | RequestWait> {
     read,
   )
   if (underway !== undefined) {
-    attempted.add(underway.slug)
+    await recordAttempt(watch, underway.slug)
     didSomething(watch, `waited for ${underway.slug} to settle`)
     return afterRun(underway.slug, underway.ending)
   }
@@ -508,11 +530,14 @@ async function passStep(watch: WatchSession): Promise<PassStep | RequestWait> {
   return (await runNextPlan(watch, own, latestPlans)) ?? intakePass(watch, latestPlans, scoped)
 }
 
-/** One pass's step; an error is a wait that names its cause. */
+/** A step error is a wait. A failed checkpoint ends the watch after any admitted run settles. */
 function watchStep(watch: WatchSession): Promise<PassStep | RequestWait> {
-  return passStep(watch).catch(
-    (error: unknown): PassStep => ({ kind: "wait", reason: errorMessage(error) }),
-  )
+  return passStep(watch).catch((error: unknown): PassStep => {
+    if (someWrappedError(error, (cause) => cause instanceof WatchHistoryError)) {
+      throw error
+    }
+    return { kind: "wait", reason: errorMessage(error) }
+  })
 }
 
 export { watchStep }

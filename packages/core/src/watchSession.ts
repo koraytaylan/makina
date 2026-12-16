@@ -129,6 +129,8 @@ type WatchSession = WatchHost &
      * its request; while the record is unchanged, that run ended without answering the request.
      */
     readonly rounds: Map<string, string>
+    /** Checkpoint the attempts and their feedback digests under the live watch's lock. */
+    readonly saveHistory: () => Promise<void>
     /** A failed look delays only that delivery, while its record and phase stay the same. */
     readonly requestRetries: Map<
       string,

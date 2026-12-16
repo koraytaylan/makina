@@ -9,6 +9,7 @@ import { requestStop, stopRequestReason } from "@makina/core/checkpointStop.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import { requestWatchStop } from "@makina/core/modeControl.ts"
 import type { RunEnding } from "@makina/core/pluginContract.ts"
+import { DIGEST_PATTERN } from "@makina/core/sha256.ts"
 import { pollUntil, settled } from "@makina/core/test/timing.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
@@ -31,7 +32,6 @@ import {
   stopWatch,
   unloadWatch,
   WATCH_POLLS,
-  WATCH_SESSION,
   watchRecord,
 } from "./watchHarness.ts"
 
@@ -82,36 +82,6 @@ test("a stop leaves the marker a run already has, which names the run's real cau
   run.ending.resolve("unfinished")
   await probe.lifetime.settled()
   expect(probe.outcomes).toHaveLength(1)
-})
-
-test("an unload with a run on writes no marker and keeps the watch on for the next load", async () => {
-  await repository()
-  const run = heldRun()
-  const probe = await startWatch({ start: run.start })
-  expect(await pollUntil(run.locked, WATCH_POLLS)).toBe(true)
-  probe.lifetime.end()
-  expect(await settled(probe.lifetime.settled(), HOLD_MS)).toBe(false)
-  expect(await stopRequestReason(root, RESULT_SLUG)).toBeUndefined()
-  run.ending.resolve("unfinished")
-  expect(await unloadWatch(probe)).toBe(
-    `Makina watch was interrupted by a host plugin reload; the next load resumes it in this conversation. When interrupted: running ${RESULT_SLUG}.`,
-  )
-  const saved = await watchRecord()
-  expect(saved).toEqual({
-    root,
-    sessionId: WATCH_SESSION,
-    startedAt: expect.any(Number),
-    history: { [RESULT_SLUG]: null },
-  })
-  const resumed = await startWatch({}, { history: saved?.history })
-  expect(await pollUntil(() => resumed.waits > 0, WATCH_POLLS)).toBe(true)
-  expect(resumed.notices).toContainEqual(expect.stringContaining(`already tried ${RESULT_SLUG}`))
-  await stopWatch(resumed)
-  expect(resumed.starts).toEqual([])
-  const fresh = await startWatch()
-  expect(await pollUntil(() => fresh.starts.length > 0, WATCH_POLLS)).toBe(true)
-  await stopWatch(fresh)
-  expect(fresh.starts).toEqual([RESULT_SLUG])
 })
 
 test("a stop while an item is planned reaches intake at once and starts nothing after it", async () => {
@@ -216,6 +186,7 @@ test("a run the watch started from a request look is its one attempt of the plan
     "Makina watch: 0001-result is stopped and needs your decision. Run /makina-implement 0001-result to continue; it looks again every 60 s."
   expect(await pollUntil(() => probe.notices.includes(idle), WATCH_POLLS)).toBe(true)
   expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
+  expect((await watchRecord())?.history?.[RESULT_SLUG]).toMatch(DIGEST_PATTERN)
   // The stopped plan is offered for a resume, yet it stays for a person.
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(await stopWatch(probe)).toBe(
@@ -264,8 +235,8 @@ test("a run for a request that ended without answering it is not started again, 
   })
   expect(await pollUntil(() => probe.starts.length >= REVIEW_PASSES, WATCH_POLLS)).toBe(true)
   expect(lookOnly.slice(0, REVIEW_PASSES)).toEqual([false, true, true])
-  await unloadWatch(probe)
   const saved = await watchRecord()
+  await unloadWatch(probe)
   const resumed = await startWatch(
     {
       pollMs: () => SHORT_POLL_MS,

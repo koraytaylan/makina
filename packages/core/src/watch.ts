@@ -108,7 +108,9 @@ async function beginWatch(
   }
   const name = runName(start.item)
   try {
-    await writeWatchRecord(start.root, start)
+    if (mode === "start") {
+      await writeWatchRecord(start.root, start)
+    }
   } catch (error) {
     await control.dispose()
     throw error
@@ -122,6 +124,7 @@ async function beginWatch(
   watchActivities().set(start.root, activity)
   noteActivity({ root: start.root, activity, log })
   const history = Object.entries(start.history ?? {})
+  const attempted = new Set(history.map(([slug]) => slug))
   const rounds = new Map<string, string>()
   for (const [slug, state] of history) {
     if (state !== null) {
@@ -143,7 +146,12 @@ async function beginWatch(
       runStopSource: "watch",
     },
     planPoll: {},
-    attempted: new Set(history.map(([slug]) => slug)),
+    attempted,
+    saveHistory: () =>
+      writeWatchRecord(start.root, {
+        ...start,
+        history: Object.fromEntries([...attempted].map((slug) => [slug, rounds.get(slug) ?? null])),
+      }),
     unstarted: new Map(history.map(([slug]) => [slug, undefined])),
     rounds,
     requestRetries: new Map(),
@@ -151,7 +159,7 @@ async function beginWatch(
     activity,
     config,
   }
-  ignoreRejection(lifetime.hold(runWatch(watch, start)))
+  ignoreRejection(lifetime.hold(runWatch(watch)))
   return true
 }
 
@@ -211,21 +219,19 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
  * out. A failure outside a step ends the watch as failed, never as an unload, so the record of a
  * watch that cannot run is not kept for the next load.
  */
-async function runWatch(watch: WatchSession, start: WatchStart): Promise<void> {
+async function runWatch(watch: WatchSession): Promise<void> {
   let end: WatchEnd
   try {
     end = await repeatSequentially(() => watchPass(watch))
-    // Save once, while the watch still owns its lock. A failed save turns the watch off.
-    if (end.kind === "unloaded" && watch.attempted.size > 0) {
-      const history = Object.fromEntries(
-        [...watch.attempted].map((slug) => [slug, watch.rounds.get(slug) ?? null]),
-      )
-      await writeWatchRecord(start.root, { ...start, history })
-    }
   } catch (error) {
     journalFailure("watch", error)
-    end = { kind: "failed", cause: errorMessage(error) }
-    watch.log(`${watch.name} ended on an unexpected failure: ${end.cause}`)
+    const cause = errorMessage(error)
+    watch.log(`${watch.name} ended on an unexpected failure: ${cause}`)
+    if (watch.mode.stop.aborted) {
+      end = { kind: "stopped" }
+    } else {
+      end = { kind: "failed", cause }
+    }
   }
   await finishWatch(watch, end)
 }
