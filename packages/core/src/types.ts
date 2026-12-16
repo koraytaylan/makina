@@ -245,8 +245,7 @@ export type GithubApiVersion = (typeof GITHUB_API_VERSIONS)[number]
  * line); a table sets exactly one.
  */
 export type ServiceToken<Source extends string = "keychain"> =
-  | { tokenEnv: string; tokenSource?: undefined }
-  | { tokenEnv?: undefined; tokenSource: Source }
+  { tokenEnv: string; tokenSource?: undefined } | { tokenEnv?: undefined; tokenSource: Source }
 
 /** How makina reaches GitHub. */
 export type GithubSettings = ServiceToken<"gh" | "keychain"> & {

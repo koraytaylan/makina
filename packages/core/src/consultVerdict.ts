@@ -5,8 +5,7 @@ import { statesAnotherVerdict } from "./verdictStated.ts"
 
 /** An architect's one-shot answer on a developer's failed attempt: a path a developer can take, or none. */
 type ConsultVerdict =
-  | { verdict: "VIABLE"; direction: string }
-  | { verdict: "BLOCKED"; reason: string }
+  { verdict: "VIABLE"; direction: string } | { verdict: "BLOCKED"; reason: string }
 
 /** The reply's text key a verdict carries, and no other key. */
 function verdictTextKey(verdict: "VIABLE" | "BLOCKED"): "direction" | "reason" {

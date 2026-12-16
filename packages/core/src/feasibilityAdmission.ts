@@ -66,8 +66,7 @@ interface AdmissionOptions {
  * run", or the saved checkpoint (if any) the witness proof continues from.
  */
 type AdmissionPrecheck =
-  | Exclude<AdmissionOutcome, { kind: "ready" }>
-  | { kind: "proceed"; saved: Checkpoint | undefined }
+  Exclude<AdmissionOutcome, { kind: "ready" }> | { kind: "proceed"; saved: Checkpoint | undefined }
 
 /**
  * The repository checks every run needs before anything else, a feedback round's included: a system

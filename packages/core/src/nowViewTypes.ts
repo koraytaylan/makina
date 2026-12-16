@@ -22,14 +22,7 @@ type NowState = NowBlockState | "watching" | "auto" | "idle"
  * item owns runs `plan, approve`.
  */
 type NowStep =
-  | "plan"
-  | "read"
-  | "approve"
-  | "implement"
-  | "gates"
-  | "in review"
-  | "closed"
-  | "landed"
+  "plan" | "read" | "approve" | "implement" | "gates" | "in review" | "closed" | "landed"
 
 /** The steps of a piece of work, the index of the current one and its tone. */
 interface NowRail {
@@ -70,16 +63,7 @@ interface NowSubject {
 }
 
 type NowActionKind =
-  | "approve"
-  | "start"
-  | "resume"
-  | "stop"
-  | "retry"
-  | "item"
-  | "check"
-  | "repair"
-  | "log"
-  | "plans"
+  "approve" | "start" | "resume" | "stop" | "retry" | "item" | "check" | "repair" | "log" | "plans"
 
 /** One action, as data: `actionCommand` in `nowAction.ts` says the command it runs, or that it opens a view. */
 interface NowAction {

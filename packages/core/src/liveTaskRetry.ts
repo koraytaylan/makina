@@ -14,11 +14,7 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
  * it was, with the refusal a person reads.
  */
 type LiveTaskRetryOutcome =
-  | "retried"
-  | "unknown-task"
-  | "not-failed"
-  | "not-live"
-  | { refused: string }
+  "retried" | "unknown-task" | "not-failed" | "not-live" | { refused: string }
 
 /** How a live task pool takes one failed task back. */
 type LiveTaskRetry = (taskId: string) => Promise<LiveTaskRetryOutcome>

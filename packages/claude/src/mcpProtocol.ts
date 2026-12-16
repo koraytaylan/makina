@@ -76,8 +76,7 @@ interface McpRouter {
 
 /** Outcome of one dispatched request: a result, or a JSON-RPC error. */
 type DispatchOutcome =
-  | { readonly result: unknown }
-  | { readonly code: number; readonly message: string }
+  { readonly result: unknown } | { readonly code: number; readonly message: string }
 
 /** One request the server is serving: its abort handle, and whether the client cancelled it. */
 interface InFlightRequest {

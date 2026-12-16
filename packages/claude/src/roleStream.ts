@@ -58,11 +58,7 @@ interface RoleIgnoredLine {
 }
 
 type RoleStreamLine =
-  | RoleInitLine
-  | RoleResultLine
-  | RoleControlLine
-  | RoleEventLine
-  | RoleIgnoredLine
+  RoleInitLine | RoleResultLine | RoleControlLine | RoleEventLine | RoleIgnoredLine
 
 /**
  * Parses one stream line. Throws when the line is not a typed JSON object or a recognised record is

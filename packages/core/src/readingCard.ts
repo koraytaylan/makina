@@ -26,8 +26,7 @@ const STARTING_STAGE = "starting"
 
 /** What a reading card is told: a phase of the reading, or what one reader did. */
 type ReadingInput =
-  | { readonly kind: "phase"; readonly phase: ItemReadingPhase | undefined }
-  | ItemReaderEvent
+  { readonly kind: "phase"; readonly phase: ItemReadingPhase | undefined } | ItemReaderEvent
 
 /** The id of the card of the reading of the item `key`. */
 function readingCardId(key: string): string {

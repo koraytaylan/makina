@@ -47,8 +47,7 @@ import { UnrestoredCheckoutError } from "./unrestoredCheckoutError.ts"
  * discarded with the reason.
  */
 type CorrectionOutcome =
-  | { corrected: true; head: string; report: string }
-  | { corrected: false; reason: string }
+  { corrected: true; head: string; report: string } | { corrected: false; reason: string }
 
 /** What one user of the engine supplies: its words, its packets and its notes. */
 interface CorrectionUse {

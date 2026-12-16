@@ -21,12 +21,7 @@ const ROLE_SESSION_HEADER = "x-makina-session"
 
 /** JSON value that may cross the bridge. */
 type BridgeJson =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly BridgeJson[]
-  | { readonly [key: string]: BridgeJson }
+  null | boolean | number | string | readonly BridgeJson[] | { readonly [key: string]: BridgeJson }
 
 /** One queued host request as the engine server pushes it to the attached mod. */
 interface HostRequest {
