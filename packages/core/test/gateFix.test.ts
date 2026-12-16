@@ -152,6 +152,34 @@ test("a gate that failed by changing the checkout is never fixed", async () => {
   expect(started(log)).toEqual(["mutating"])
 })
 
+test("a failing gate that changes a passed gate's ignored input blocks its approved fix", async () => {
+  const root = await checkout()
+  const log: string[] = []
+  const { results, fixes } = await runGatesApplyingFixes(
+    [
+      {
+        name: "first",
+        setup: [{ name: "prepare", command: "mkdir out && cp input out/dep" }],
+        command: "cat out/dep",
+        inputs: ["out/dep"],
+      },
+      { ...STYLE, command: "echo changed > out/dep; echo rejected; exit 1" },
+    ],
+    root,
+    (message) => log.push(message),
+    { rejectCheckoutChanges: true },
+  )
+  expect(results[0]?.violation).toBe(true)
+  expect(results[0]?.output).toContain("original")
+  expect(results[0]?.output).toContain(
+    "Declared verification inputs changed during the gate sweep. Run 'first' again",
+  )
+  expect(results[1]?.passed).toBe(false)
+  expect(results[1]?.output).toContain("rejected")
+  expect(fixes).toEqual([])
+  expect(await readFile(join(root, "input"), "utf8")).toBe("original\n")
+})
+
 test("a timed-out gate is never fixed", async () => {
   const root = await checkout()
   const log: string[] = []

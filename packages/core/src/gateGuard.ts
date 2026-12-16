@@ -164,21 +164,21 @@ function preparationViolation(
   return undefined
 }
 
-/** Ignored files can be declared inputs. A later gate can change them without changing the checkout snapshot. */
+/** Even a failing command can change a passed gate's ignored inputs, which must block fixes. */
 async function verifySweepInputs(
   gates: readonly Gate[],
   results: GateResult[],
   worktree: string,
   { inputDigests, signal, onResult }: GateRunOptions,
 ): Promise<void> {
-  if (!inputDigests?.size || results.some((result) => !result.passed)) {
+  if (!inputDigests?.size) {
     return
   }
   const { read } = sweepInputReader(worktree, signal)
   await forEachSequentially(inputDigests, async ([index, digest]) => {
     const gate = gates[index]
     const result = results[index]
-    if (!(gate && result)) {
+    if (!(gate && result?.passed)) {
       return
     }
     let change = "Declared verification inputs changed during the gate sweep"

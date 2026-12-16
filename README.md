@@ -2236,8 +2236,9 @@ execution are never cached. Retries and resumes rerun only the
 proofs whose inputs changed. Before accepting a checked sweep that shares a
 checkout snapshot, makina verifies it again on disk. Makina also rechecks
 declared inputs, including ignored files and inputs of cached gates, before
-accepting the sweep and after a failed gate passes on its second run. If a
-later command changes an earlier gate's inputs, that earlier gate fails.
+accepting the sweep and after a failed gate passes on its second run. Even
+when a later command fails, makina rechecks the inputs of gates that passed.
+If the command changed them, the affected gates fail and no automatic fix runs.
 Preflight checks, witness constraint checks, replayed task gates and the
 second run of a failed plan gate skip the proof cache. Each command still runs.
 Fresh checks can share a checkout snapshot between commands when the preceding
