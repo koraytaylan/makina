@@ -23,33 +23,24 @@ import { startFactory } from "../src/factory.ts"
 import { planRecordDir } from "../src/planPaths.ts"
 import { admitBackgroundRun } from "../src/pluginAdmission.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
-import {
-  baseCheckpoint,
-  COMMIT_OID_LENGTH,
-  OWNERLESS_LOCK,
-  plantStaleOwnerlessLock,
-} from "./checkpointFixtures.ts"
+import { baseCheckpoint, OWNERLESS_LOCK, plantStaleOwnerlessLock } from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
-import { initTestRepository, scratchDirectories } from "./execution.ts"
-import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
+import {
+  DELIVERING,
+  inReview,
+  NEXT,
+  REVIEWED,
+  repository,
+  scratch,
+  URL,
+} from "./deliveryInFlightFixture.ts"
 import { linkedCheckout } from "./hostConfigurationFixture.ts"
 import { taskFixture } from "./planFixture.ts"
 import { dependencies } from "./pluginSelfRepairFixture.ts"
 import { required } from "./required.ts"
 import { within } from "./timing.ts"
 
-const scratch = scratchDirectories("makina-in-flight-")
-const DELIVERING = parsedLines(...githubLines("http://127.0.0.1:9"), ...deliveryLines())
 const LOCAL = parsedLines()
-const REVIEWED = "0001-reviewed"
-const NEXT = "0002-next"
-const URL = "https://github.com/acme/widgets/pull/3"
-
-async function repository(): Promise<string> {
-  const root = await scratch()
-  await initTestRepository(root)
-  return root
-}
 
 test("request delivery sees live runs and same-slug reviews across linked checkouts", async () => {
   const { root, checkout } = await linkedCheckout()
@@ -69,25 +60,6 @@ test("request delivery sees live runs and same-slug reviews across linked checko
 test("request delivery fails closed if it cannot list the repository's worktrees", async () => {
   expect(await inFlightRefusal(await scratch(), NEXT, DELIVERING)).toContain("could not tell")
 })
-
-/** Saves `slug`'s run in review, its request at {@link URL}. */
-async function inReview(root: string, slug: string): Promise<void> {
-  await saveCheckpoint(
-    root,
-    baseCheckpoint(root, {
-      slug,
-      phase: "review",
-      delivery: {
-        forge: "github",
-        number: 3,
-        url: URL,
-        branch: `plan/${slug}`,
-        head: "a".repeat(COMMIT_OID_LENGTH),
-        rounds: 0,
-      },
-    }),
-  )
-}
 
 test("with request delivery a plan is refused while another plan is in review, naming its request", async () => {
   const root = await repository()

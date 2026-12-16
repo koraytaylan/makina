@@ -2878,7 +2878,9 @@ A continuous watch waits and tries again on a later pass.
 
 **One plan in flight.** With request delivery a plan does not start or resume
 while another plan of the repository is starting, running or in review. This
-includes every worktree registered with Git. When two plans start together,
+includes every worktree registered with Git. Each start checks live locks
+again. For an unchanged checkpoint, makina can reuse the result of its
+previous review check. When two plans start together,
 the first to claim admission proceeds to preflight and the other is refused.
 The refusal names the plan, its checkout if different, and its request if
 open. If makina cannot verify another plan's run, admission or repair lock,
