@@ -45,9 +45,11 @@ test(
     let during: StoredWorkCard | undefined
     const run = plan(planner, {
       ask: async () => {
-        await pollUntil(async () => (await readWorkCards(root)).cards.length === 1, POLLS)
-        const { cards } = await readWorkCards(root)
-        during = cards.at(0)
+        await pollUntil(async () => {
+          const { cards } = await readWorkCards(root)
+          during = cards.at(0)
+          return cards.length === 1 && during?.stage === "deciding"
+        }, POLLS)
         return ["64-bit"]
       },
     })
