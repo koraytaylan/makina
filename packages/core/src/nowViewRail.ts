@@ -63,17 +63,17 @@ function railKindOf(owner: NowIntake | undefined, delivered = false): RailKind {
   return "item"
 }
 
-/** The step a rail ends on: an item's closes, a plan's lands. */
-function endStep(kind: RailKind): NowStep {
-  if (ITEM_RAILS.has(kind)) {
+/** The step a rail ends on: tracker closure when configured, landing otherwise. */
+function endStep(ctx: NowContext, kind: RailKind): NowStep {
+  if (ITEM_RAILS.has(kind) && !ctx.inputs.settings.skipsTrackerCompletion) {
     return "closed"
   }
   return "landed"
 }
 
 /**
- * The steps of a piece of work and the current one. An item's work reads first and ends closed; a
- * plan's own run ends landed; a proposal plans, then waits for approval. A request is made when the
+ * The steps of a piece of work and the current one. An item's work reads first; a proposal plans,
+ * then waits for approval. A request is made when the
  * settings deliver one, and a plan that already has one keeps the step either way.
  */
 function railOf(ctx: NowContext, kind: RailKind, current: NowStep, tone: NowTone): NowRail {
@@ -88,7 +88,7 @@ function railOf(ctx: NowContext, kind: RailKind, current: NowStep, tone: NowTone
     if (ctx.inputs.settings.delivers || DELIVERED_RAILS.has(kind)) {
       steps.push("in review")
     }
-    steps.push(endStep(kind))
+    steps.push(endStep(ctx, kind))
   }
   return { steps, current: Math.max(0, steps.indexOf(current)), tone }
 }

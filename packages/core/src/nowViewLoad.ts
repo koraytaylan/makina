@@ -27,6 +27,7 @@ import { repositoryIdentity } from "./stateHome.ts"
 import type { FactoryConfig } from "./types.ts"
 import { watchView } from "./watchView.ts"
 import { readWorkCards, type StoredWorkCard } from "./workCards.ts"
+import { sourceSkipsCompletion } from "./workSource.ts"
 
 /** What an approval's lock label joins the planning branches it approves with. */
 const APPROVAL_LABEL_SEPARATOR = ", "
@@ -77,16 +78,13 @@ async function guarded<Value>(
 
 /** The settings the view reads, or none when the settings cannot be loaded. */
 function settingsOf(config: FactoryConfig | undefined): NowSettings {
-  if (config === undefined) {
-    return { delivers: false, selection: "" }
-  }
+  const source = config?.source
   return {
-    delivers: config.delivery !== undefined,
-    selection: sourceSelection(config),
-    ...(config.source !== undefined && {
-      source: config.source.kind,
-      approves: config.source.approve,
-    }),
+    delivers: config?.delivery !== undefined,
+    selection: "",
+    ...(config !== undefined && { selection: sourceSelection(config) }),
+    ...(source !== undefined && { source: source.kind, approves: source.approve }),
+    ...(sourceSkipsCompletion(source) && { skipsTrackerCompletion: true }),
   }
 }
 

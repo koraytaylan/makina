@@ -2,7 +2,7 @@
  * `/makina-implement <item>` when the settings name a tracker as the source of work: the number (or
  * key) is a tracker item, not a plan, and the item is implemented end to end. makina reads it with
  * its sub-items, adds what each needs as a comment on it, approves its plan as the settings say,
- * implements the plan, delivers it as the settings say, and closes the item with its sub-items. It
+ * implements the plan, delivers it as the settings say, and applies any completion transition. It
  * is the watch scoped to that one item, so it shares the watch's exclusivity, stop control and
  * restart after a plugin reload, and ends once the item is complete, blocked, waiting for a person,
  * or left with work no plan can start; running the command again carries on from there, and reads
@@ -14,6 +14,7 @@ import { applyFactoryConfig, loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
+import { TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import { liveModes } from "./modeControl.ts"
 import { ITEM_TRACKER_FLAG } from "./nowAction.ts"
 import type { MakinaToolResult } from "./pluginContract.ts"
@@ -24,6 +25,7 @@ import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
 import { beginWatch, type WatchWorkflows, watchPorts } from "./watch.ts"
 import { itemRunName } from "./watchSession.ts"
+import { sourceSkipsCompletion } from "./workSource.ts"
 
 /** Positive base-10 issue number without leading zeros. */
 const POSITIVE_ISSUE_NUMBER = /^[1-9]\d*$/u
@@ -87,7 +89,14 @@ async function admitItem(
   }
   applyFactoryConfig(config)
   const record = await readIntakeRecord(root, tracker.target, item)
+  if (record?.state === "completed") {
+    return `item ${item} is already complete. ${TRACKER_STATE_UNCHANGED}`
+  }
   if (record?.state === "done") {
+    // Older Jira and Azure records used done even when they skipped the transition.
+    if (record.source === "jira" || record.source === "azure") {
+      return `item ${item} is already complete`
+    }
     return `item ${item} is already complete and closed`
   }
   if (record !== undefined) {
@@ -146,7 +155,11 @@ function deliveryText(config: FactoryConfig): string {
 function startedText(config: FactoryConfig, request: ItemRequest): string {
   const approval = approvalText(config)
   const delivery = deliveryText(config)
-  return `${itemRunName(request.item)} started: it reads the item with its sub-items and adds what each needs as a comment on it, ${approval}, ${delivery}, and closes the item with its sub-items when its plan is complete. /${STOP_COMMAND_NAME} ends it; /${IMPLEMENT_COMMAND_NAME} ${request.item} again carries on.`
+  let completion = "closes the item with its sub-items when its plan is complete"
+  if (sourceSkipsCompletion(config.source)) {
+    completion = "leaves the tracker state unchanged when its plan is complete"
+  }
+  return `${itemRunName(request.item)} started: it reads the item with its sub-items and adds what each needs as a comment on it, ${approval}, ${delivery}, and ${completion}. /${STOP_COMMAND_NAME} ends it; /${IMPLEMENT_COMMAND_NAME} ${request.item} again carries on.`
 }
 
 /**

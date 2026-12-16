@@ -13,8 +13,8 @@ import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "
 import { DIGEST_PATTERN } from "./sha256.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
-/** Where one taken item stands: `planning` while it is being read, then waiting for approval, approved, closed, or blocked. */
-type IntakeState = "planning" | "ready" | "approved" | "done" | "blocked"
+/** `completed` means implementation ended without a configured tracker transition. */
+type IntakeState = "planning" | "ready" | "approved" | "done" | "completed" | "blocked"
 
 /** A tracker intake reads items from. */
 type IntakeSourceKind = TrackerTarget["source"]
@@ -78,7 +78,14 @@ interface IntakeRecord extends TrackerTarget {
   noted?: string[]
 }
 
-const INTAKE_STATES: readonly IntakeState[] = ["planning", "ready", "approved", "done", "blocked"]
+const INTAKE_STATES: readonly IntakeState[] = [
+  "planning",
+  "ready",
+  "approved",
+  "done",
+  "completed",
+  "blocked",
+]
 const INTAKE_SOURCES: readonly IntakeSourceKind[] = ["github", "gitlab", "azure", "jira"]
 
 /** Longest title a record keeps, in UTF-16 code units. */
@@ -101,7 +108,6 @@ const MAX_INTAKE_POSTED_ID_CHARACTERS = 100
 /** Most reading-comment digests a record keeps; an older one is dropped. */
 const MAX_INTAKE_NOTED = 400
 
-/** The record field its issues name. */
 const RECORD = "intake record"
 
 /** Whether `branch` names a planning branch, as a record's branch must. */
@@ -234,6 +240,7 @@ const STATE_NEEDS: Readonly<Record<IntakeState, readonly (keyof IntakeRecord)[]>
   ready: ["branch"],
   approved: ["branch", "plans"],
   done: ["branch", "plans"],
+  completed: ["branch", "plans"],
   blocked: ["cause"],
 }
 

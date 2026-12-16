@@ -41,6 +41,7 @@ const ESCAPED_BACKTICK = "\\u0060"
 const ABSOLUTE_PATH = /(?<![\w.~:/-])\/[^\s/'"`]+\/[^\s'"`]*/gu
 /** What a local path outside the repository is posted as. */
 const LOCAL_PATH = "<local path>"
+const TRACKER_STATE_UNCHANGED = "The tracker state was left unchanged"
 
 /**
  * sha256 of what an item is read from: its title and body, and for an item with sub-items or a
@@ -234,5 +235,6 @@ export {
   postedRoleText,
   postedTitle,
   quotedDataLines,
+  TRACKER_STATE_UNCHANGED,
   toldText,
 }

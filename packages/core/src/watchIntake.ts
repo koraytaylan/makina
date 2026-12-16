@@ -8,7 +8,7 @@ import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
-import { itemKeyName, itemName } from "./intakeText.ts"
+import { itemKeyName, itemName, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import type { ResolvedTracker } from "./services.ts"
@@ -38,7 +38,7 @@ function waitFor(reason: string): Extract<PassStep, { kind: "wait" }> {
 }
 
 /** A step of intake that changed something. */
-type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" }>
+type ChangingStep = Extract<IntakeStep, { kind: "planned" | "blocked" | "closed" | "completed" }>
 
 /** A step of intake that waits: for an item's plan to complete, or for a person's approval. */
 type WaitingStep = Extract<IntakeStep, { kind: "in-progress" | "awaiting-approval" }>
@@ -57,12 +57,17 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
     case "idle":
       return {
         kind: "ended",
-        notice: `${name} found nothing to do: item ${key} is not an open item the settings select, or it is closed already.`,
+        notice: `${name} found nothing to do for item ${key} under the current tracker settings.`,
       }
     case "closed":
       return {
         kind: "ended",
         notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.`,
+      }
+    case "completed":
+      return {
+        kind: "ended",
+        notice: `${name} finished: every plan of it is complete. ${TRACKER_STATE_UNCHANGED}.`,
       }
     case "blocked":
       return {
@@ -94,6 +99,8 @@ function intakeDid(step: ChangingStep, name: string): string {
       return `read and approved ${name}`
     case "blocked":
       return `recorded ${name} as blocked`
+    case "completed":
+      return `completed ${name} without a tracker transition`
     default:
       return `closed ${name}`
   }

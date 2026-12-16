@@ -7,6 +7,7 @@ import {
   cardsOf,
   DESTINATION,
   inputs,
+  inReview,
   NOW,
   only,
   plan,
@@ -81,6 +82,36 @@ test("items between steps wait for the watch, with what happens to each", () => 
   expect(rows[0]?.actions).toEqual([
     { kind: "item", label: "continue", primary: false, item: "1", destination: DESTINATION },
   ])
+})
+
+test("completed implementation without a tracker transition only waits for its completion update", () => {
+  const view = nowView(
+    inputs({
+      intake: [record("ABC-7", { source: "jira", plans: ["0001-a"] })],
+      plans: COMPLETE,
+      settings: { delivers: false, selection: "Jira items", skipsTrackerCompletion: true },
+    }),
+    NOW,
+  )
+  expect(rowsOf(view, "for-watch")[0]?.note).toBe("completion update pending")
+})
+
+test("a tracker item without a completion transition shows landing after review", () => {
+  const item = nowView(
+    inputs({
+      plans: [inReview("0001-a")],
+      intake: [record("ABC-7", { source: "jira", plans: ["0001-a"] })],
+      watch: WATCH_ON,
+      settings: { delivers: true, selection: "Jira items", skipsTrackerCompletion: true },
+    }),
+    NOW,
+  )
+  const block = only(item)
+  expect(block.rail.steps).toEqual(["read", "approve", "implement", "gates", "in review", "landed"])
+  const review = section(block, "waiting")
+  expect(review?.kind === "rows" && review.rows[0]?.detail).toBe(
+    "once it is merged into main, the watch lands the plan",
+  )
 })
 
 test("the watch shows a refused close and the earliest retry instead of promising the next look", () => {

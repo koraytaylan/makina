@@ -1,4 +1,4 @@
-/** Close a completed intake item and keep the tracker's acknowledged progress across retries. */
+/** Finalize a completed intake item and keep the tracker's acknowledged progress across retries. */
 
 import { trackerBackoffMs } from "./backoff.ts"
 import { printableExcerpt } from "./excerpt.ts"
@@ -14,9 +14,10 @@ import {
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import { TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { findSequentially } from "./sequential.ts"
-import type { WorkItem } from "./workSource.ts"
+import { sourceSkipsCompletion, type WorkItem } from "./workSource.ts"
 
 /** A call of a close that the tracker refused: what was asked of it, and why it failed. */
 interface CloseFailure {
@@ -112,9 +113,8 @@ async function closeRefused(
 }
 
 /**
- * Close an item whose plans are complete: close the sub-items it was read with, comment, mark it
- * done, then save it done. A call the tracker refuses ends the step and leaves the item approved,
- * so the close continues from saved progress on retry; the refusal is noticed once.
+ * Finalize an item whose plans are complete: close its worked sub-items, comment, then apply any
+ * configured completion transition. A refusal leaves the item approved and retains retry progress.
  */
 async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<IntakeStep> {
   const item = recordItem(record)
@@ -124,18 +124,26 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
   }
   context.signal.throwIfAborted()
   const { posted, failure } = await postCompletion(context, progress)
-  const refused =
-    failure ??
-    (await closeCall(context, item, "mark it done", (signal) =>
-      context.source.mark(item, "done", signal),
-    ))
+  if (failure !== undefined) {
+    return await closeRefused(context, posted, failure)
+  }
+  const { closedPartCount: _parts, closeRetry: _retry, noticed: _noticed, ...completed } = posted
+  const name = nameOf(context, item)
+  const step = { item, plans: record.plans ?? [] }
+  if (sourceSkipsCompletion(context.config.source)) {
+    await saveIntakeRecord(context.root, { ...completed, state: "completed" })
+    await tell(context, `Intake: ${name} is implemented. ${TRACKER_STATE_UNCHANGED}.`)
+    return { kind: "completed", ...step }
+  }
+  const refused = await closeCall(context, item, "mark it done", (signal) =>
+    context.source.mark(item, "done", signal),
+  )
   if (refused !== undefined) {
     return await closeRefused(context, posted, refused)
   }
-  const { closedPartCount: _parts, closeRetry: _retry, noticed: _noticed, ...closed } = posted
-  await saveIntakeRecord(context.root, { ...closed, state: "done" })
-  await tell(context, `Intake: ${nameOf(context, item)} is complete and closed.`)
-  return { kind: "closed", item, plans: record.plans ?? [] }
+  await saveIntakeRecord(context.root, { ...completed, state: "done" })
+  await tell(context, `Intake: ${name} is complete and closed.`)
+  return { kind: "closed", ...step }
 }
 
 export { closeItem }

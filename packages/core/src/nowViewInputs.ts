@@ -52,6 +52,8 @@ interface NowSettings {
   readonly source?: IntakeSourceKind
   /** The `[source]` table's `approve`; absent with no tracker. */
   readonly approves?: ApprovalMode
+  /** Completing the plan leaves the tracker state unchanged. */
+  readonly skipsTrackerCompletion?: boolean
 }
 
 /** Everything the view reads. */

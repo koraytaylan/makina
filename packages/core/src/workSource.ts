@@ -107,6 +107,11 @@ interface WorkItem {
 /** What the tracker is told about an item: work began, or the work is merged or landed. */
 type ItemMark = "started" | "done"
 
+/** Jira and Azure apply a completion transition only when the source names one. */
+function sourceSkipsCompletion(source: SourceSettings | undefined): boolean {
+  return (source?.kind === "jira" || source?.kind === "azure") && source.done === undefined
+}
+
 /** Options controlling how much detail {@link WorkSource.items} fetches for each item. */
 interface WorkItemsOptions {
   /** Restrict selection to this key at the tracker, even beyond the queue's page cap. */
@@ -157,4 +162,4 @@ export type {
   WorkItemsOptions,
   WorkSource,
 }
-export { SERVICE_LABELS, trackerDestination, trackerTarget }
+export { SERVICE_LABELS, sourceSkipsCompletion, trackerDestination, trackerTarget }

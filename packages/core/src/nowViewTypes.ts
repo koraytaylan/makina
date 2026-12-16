@@ -18,8 +18,8 @@ type NowState = NowBlockState | "watching" | "auto" | "idle"
 
 /**
  * A step of a rail. Work read from a tracker item runs `read, approve, implement, gates, [in review],
- * closed`; the run of a plan no item owns `implement, gates, [in review], landed`; a planning or a
- * proposal no item owns `plan, approve`.
+ * closed or landed`; a plan's own run starts at `implement` and ends at `landed`; a proposal no
+ * item owns runs `plan, approve`.
  */
 type NowStep =
   | "plan"

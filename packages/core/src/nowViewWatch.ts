@@ -55,6 +55,9 @@ function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
     const complete = plans.every(
       (slug) => ctx.inputs.plans.find((plan) => plan.slug === slug)?.execution === "complete",
     )
+    if (complete && ctx.inputs.settings.skipsTrackerCompletion) {
+      return "completion update pending"
+    }
     if (complete) {
       return UNCLOSED_NOTE
     }

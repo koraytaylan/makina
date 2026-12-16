@@ -13,7 +13,7 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
-import { closeFailureText, closeRetryTime } from "./intakeText.ts"
+import { closeFailureText, closeRetryTime, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import {
   isLegacyScopedWatch,
   readWatchRecord,
@@ -147,6 +147,9 @@ async function reviewLine(getPlans: () => Promise<readonly DashboardPlan[]>): Pr
 function stateWords(state: IntakeStatusEntry["state"]): string {
   if (state === "planning") {
     return "being read"
+  }
+  if (state === "completed") {
+    return `complete. ${TRACKER_STATE_UNCHANGED}`
   }
   return state
 }

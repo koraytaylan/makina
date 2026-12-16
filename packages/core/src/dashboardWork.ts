@@ -74,6 +74,7 @@ const STATE_RANK: Readonly<Record<WorkState, number>> = {
   approved: 3,
   available: 4,
   done: 5,
+  completed: 5,
 }
 
 /** The intake records of the source, or why they could not be read. */

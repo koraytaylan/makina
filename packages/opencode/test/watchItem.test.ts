@@ -151,7 +151,7 @@ test("a run scoped to an item that intake finds nothing for ends instead of poll
     ITEM_SCOPE,
   )
   expect(await ending(probe)).toContain(
-    "is not an open item the settings select, or it is closed already.",
+    `found nothing to do for item ${ITEM.key} under the current tracker settings.`,
   )
   const reads = probe.intakes.length
   await new Promise((resolve) => setTimeout(resolve, HOLD_MS))
