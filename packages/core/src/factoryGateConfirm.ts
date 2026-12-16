@@ -76,7 +76,7 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       }
     }
     deps.log(`gate '${gate.name}': failed; running it once more to confirm the failure`)
-    notices.post(`Final plan gates: '${gate.name}' failed; running it once more to confirm.`, {
+    notices.post(`Plan gates: '${gate.name}' failed; running it once more to confirm.`, {
       stage: "gate",
     })
     const [again] = (await runGates([gate], integrationWorktree, deps.log, {

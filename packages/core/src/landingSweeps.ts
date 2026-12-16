@@ -1,5 +1,5 @@
 /**
- * The plan tier judged after landings while a run's tasks still run. A landing that breaks the
+ * Repository invariants checked after landings while other tasks still run. A landing that breaks the
  * combined plan tree is corrected then, by the gates' approved fixes and the in-run correction,
  * so later tasks fork from a tree that passes and nothing is left to fail in layers at the end.
  * The sweeps run in the landing chain, one for every landing that arrived since the last began,
@@ -12,7 +12,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, LandingSerializer, PlanContract } from "./factoryTypes.ts"
-import { finalSweepChecks } from "./planChecks.ts"
+import { landingChecks } from "./planChecks.ts"
 import { LANDING_SWEEP, runPlanTier } from "./planTierSweep.ts"
 import { formatDuration } from "./progress.ts"
 import { roleMilestone } from "./sessionActivity.ts"
@@ -44,7 +44,8 @@ interface LandingSweeps {
  */
 function createLandingSweeps(deps: FactoryDeps, run: LandingSweepRun): LandingSweeps {
   let queued = false
-  let ended = false
+  let ended =
+    deps.config.planGateSeconds === 0 || !deps.config.gates.some((gate) => gate.afterLanding)
   let last: Promise<void> = Promise.resolve()
   const sweep = async (): Promise<void> => {
     queued = false
@@ -86,9 +87,6 @@ async function sweepLanding(deps: FactoryDeps, run: LandingSweepRun): Promise<bo
   const { checkpoint, contract, integrationWorktree } = run
   const limitMs = deps.config.planGateSeconds * MILLISECONDS_PER_SECOND
   const measured = checkpoint.planTierMs ?? 0
-  if (limitMs === 0) {
-    return false
-  }
   if (measured > limitMs) {
     deps.log(
       `plan gates after a landing: one sweep took ${formatDuration(measured)}, longer than the ${formatDuration(limitMs)} a landing is swept within; the plan tier runs once, after the last task`,
@@ -96,7 +94,7 @@ async function sweepLanding(deps: FactoryDeps, run: LandingSweepRun): Promise<bo
     return false
   }
   const { plan } = contract
-  const { gates, repeats } = finalSweepChecks(plan, deps.config)
+  const { gates, repeats } = landingChecks(plan, deps.config)
   if (gates.length === 0) {
     return false
   }

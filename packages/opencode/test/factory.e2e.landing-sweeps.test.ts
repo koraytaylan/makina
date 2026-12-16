@@ -24,15 +24,42 @@ const REQUIRED_FILE = "LICENSE-NOTICE"
 
 /** The plan-tier gate no task satisfies: the combined tree must hold {@link REQUIRED_FILE}. */
 const NOTICE_GATE = {
+  afterLanding: true as const,
   name: "notice",
   command: `test -s ${REQUIRED_FILE} || { echo no-notice; exit 1; }`,
 }
+
+test(
+  "a gate that needs a later task runs only at final acceptance and spends no early correction",
+  async () => {
+    let corrections = 0
+    const h = await harness(
+      "later-task",
+      "true",
+      {
+        develop: DEVELOP,
+        review: ACCEPT,
+        integrationFix: () => {
+          corrections += 1
+          return "The second task creates this file."
+        },
+      },
+      { secondTask: true },
+    )
+    h.config.gates.push({ name: "combined", command: "test -s src/mathops.ts" })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    expect(corrections).toBe(0)
+    expect(landingSweeps(h)).toBe(0)
+    expect(h.logs.filter((line) => line.includes("gate 'combined': started"))).toHaveLength(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 /** How a landing sweep announces itself. */
 const LANDING_SWEEP_START = "Plan gates after a landing: running"
 
 /** A sweep the fixture's plan tier cannot finish within one second. */
-const SLOW_GATE = { name: "slow", command: "sleep 1.2" }
+const SLOW_GATE = { afterLanding: true as const, name: "slow", command: "sleep 1.2" }
 
 /** The task whose setup a test makes fail. */
 const SECOND_TASK = "add-negate-function"
@@ -241,6 +268,7 @@ test(
       { develop: DEVELOP, review: ACCEPT },
       { fanout: true },
     )
+    h.config.gates.push({ name: "invariant", command: "git diff --check", afterLanding: true })
     const realSave = checkpointModule.saveCheckpoint
     let refused = false
     // The first sweep's own save, of the duration it measured, fails once.

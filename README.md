@@ -535,9 +535,12 @@ verdict, judged nothing: a fresh reviewer judges the same correction, up to
 three times. If makina cannot remove a discarded correction, or what its
 reviewer changed, from the plan checkout, the run fails there: the checkout is
 left as found and nothing more is committed in it. Only then does a
-failure fail the plan closed, with nothing merged to the base branch. The same
-sweep, fixes and correction also run after landings while the run's other tasks
-still run. The host counts the entire landing sweep against `caps.plan_gate_seconds`,
+failure fail the plan closed, with nothing merged to the base branch. For a repository invariant that must already pass on a
+partly implemented plan, set `after_landing = true` in its `[[gates]]` table.
+Only these gates run after intermediate landings, with the same fixes and
+correction budget. **Upgrading** from earlier versions, opt in any repository
+invariants you want checked early. Leave checks that need later tasks at
+their default. All plan gates still judge the completed tree. The host counts the entire landing sweep against `caps.plan_gate_seconds`,
 including fixes, failure confirmation, architect corrections, review and reruns.
 A sweep that exceeds the threshold finishes, then the host skips further
 intermediate sweeps and still runs the final gates. While sweeps continue,
@@ -1814,15 +1817,16 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
 | `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend, one given back each time the plan tier then passes on the corrected tree |
 | `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers, and on an architect standing by work the review rejected, before another fails it; an amendment that only adds toolchains is refunded |
-| `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; once a sweep exceeds this duration, the next sweep is the mandatory final one; `0` never sweeps a landing |
+| `caps.plan_gate_seconds` | `120` | the longest one whole sweep of opted-in gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; once a sweep exceeds this duration, the next sweep is the mandatory final one; `0` never sweeps a landing |
 | `caps.gate_confirm_seconds` | `60` | the longest a failed final plan gate may have run and still be run a second time to confirm the failure; a longer gate's first failure stands |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | the passes a repair may spend: its architect passes and its independent review passes are each capped at this many; main-chat planning's high-level integration review treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
 | `caps.review_rounds` | `5` | feedback rounds one delivered request may spend, answering what its reviewers asked for, before the run stops and waits for a person; at least `1` |
-| `[[gates]]` | none | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree once on the completed plan checkout, before landing |
+| `[[gates]]` | none | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the completed plan checkout, before landing |
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
+| `gates.after_landing` | `false` | additionally run this repository gate on the incomplete tree after task landings, subject to `caps.plan_gate_seconds`. Only valid for integration gates in factory.toml. |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `gates.fix` | absent | optional command that corrects what the gate checks, such as the formatter behind a formatter check; the host runs it itself when the gate fails (see [Gate fixes](#gate-fixes)) |
@@ -2167,8 +2171,9 @@ writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
 
-Gates without `scope = "task"` judge the combined plan tree once at the plan tier,
-after all tasks land on the plan branch; `scope = "task"` gates also serve
+Gates without `scope = "task"` judge the combined plan tree after all tasks
+land on the plan branch. Configured gates with `after_landing = true` also
+check intermediate landings. Task-scoped gates serve
 fresh-checkout task witnesses, so keep them focused, and they are the only
 gates a task is accepted against. Only a failure the task's base already has is
 excused, so planning must keep every task-scoped gate green after its own task

@@ -2,7 +2,7 @@
  * The plan tier on the plan checkout: one sweep of the repo-wide gates and the plan's own checks,
  * the host's approved fixes, the in-run correction of a gate whose own command failed, and the
  * sweep again on the corrected tree. The final plan gates run it before the plan lands, and the
- * run runs it after landings while a whole sweep stays short, so the plan tree is corrected when
+ * host checks opted-in invariants after landings while a sweep stays short, so the plan tree is corrected when
  * a landing breaks it rather than when the last task has landed.
  */
 

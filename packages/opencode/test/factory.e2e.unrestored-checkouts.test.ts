@@ -199,7 +199,7 @@ test(
       },
       { secondTask: true },
     )
-    h.config.gates.push(NOTICE_GATE)
+    h.config.gates.push({ ...NOTICE_GATE, afterLanding: true })
     h.config.gateCorrections = 1
     // The second task's setup reads the plan branch through the landing chain, which refuses it.
     await expect(runUnrestorable(h)).rejects.toThrow(
@@ -266,7 +266,7 @@ test(
       { independent: true },
     )
     h.config.concurrency = 2
-    h.config.gates.push(NOTICE_GATE)
+    h.config.gates.push({ ...NOTICE_GATE, afterLanding: true })
     h.config.gateCorrections = 1
     expect(await runUnrestorable(h)).toStartWith("stopped safely")
     expect(await everCommitted(h, PLAN_BRANCH)).not.toContain(STRAY_FILE)

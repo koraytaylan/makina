@@ -118,6 +118,12 @@ function finalSweepChecks(plan: Plan, config: FactoryConfig) {
   return sweepChecks(withSetup(planTierDeclarations(plan, config), plan.setupChecks))
 }
 
+/** Only configured invariants may spend corrections while later tasks are still pending. */
+function landingChecks(plan: Plan, config: FactoryConfig) {
+  const gates = config.gates.filter((gate) => gate.afterLanding)
+  return sweepChecks(withSetup(gates, plan.setupChecks))
+}
+
 /** Group only after resolving scope, setup and name conflicts. The first name owns the proof. */
 function sweepChecks(declarations: readonly Gate[]) {
   const first = new Map<string, string>()
@@ -231,15 +237,15 @@ function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gat
 
 /**
  * The part of a check two same-named declarations must share: everything except
- * setup, with an unscoped legacy gate read as the integration gate it runs as.
+ * setup and intermediate timing, with an unscoped legacy gate read as the integration gate it runs as.
  */
 function comparableCheck(gate: Gate): Gate {
-  return { ...gate, setup: undefined, scope: gate.scope ?? "integration" }
+  return { ...gate, setup: undefined, afterLanding: undefined, scope: gate.scope ?? "integration" }
 }
 
 /**
  * Add approved checks to a base set; a same-named check must be identical apart
- * from setup (an unscoped gate equals its integration-scoped twin), so no
+ * from setup and intermediate timing (an unscoped gate equals its integration-scoped twin), so no
  * declaration silently replaces another command; the approved declaration wins.
  * @param baseSource Names where the base set came from, for the conflict message.
  * @throws {Error} When an approved check conflicts with a base check of the same name.
@@ -291,6 +297,7 @@ export {
   architectTaskChecks,
   finalSweepChecks,
   integrationChecks,
+  landingChecks,
   parsePlanChecks,
   pendingTasks,
   planScopedChecks,

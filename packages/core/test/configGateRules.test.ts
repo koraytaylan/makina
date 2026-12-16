@@ -98,6 +98,20 @@ test("gate scopes and complete input closures are validated without guessing hea
   }
 })
 
+test("only configured integration gates can opt into intermediate landings", () => {
+  const gate = '[[gates]]\nname = "lint"\ncommand = "bun lint"\n'
+  expect(parseFactoryConfig(gate).gates[0]?.afterLanding).toBeUndefined()
+  expect(parseFactoryConfig(`${gate}after_landing = true`).gates[0]?.afterLanding).toBe(true)
+  expect(parseFactoryConfig(`${gate}after_landing = false`).gates).toEqual(
+    parseFactoryConfig(gate).gates,
+  )
+  for (const setting of ['after_landing = "true"', 'scope = "task"\nafter_landing = true']) {
+    expect(() => parseFactoryConfig(gate + setting)).toThrow(
+      "gates[0].after_landing must be a boolean on a plan gate",
+    )
+  }
+})
+
 test("fails closed on invalid TOML", () => {
   expect(() => parseFactoryConfig("not [ valid toml")).toThrow(invalidTomlRefusal)
 })

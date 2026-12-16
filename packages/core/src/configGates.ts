@@ -4,6 +4,7 @@ import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import type { FactoryConfig } from "./types.ts"
 
 const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms", "fix"] as const
+const CONFIGURED_GATE_KEYS = [...GATE_KEYS, "after_landing"]
 const FACTORY_GATE_LOCATION = "factory.toml: gates"
 
 /** Validate a shell gate before binding it to host-owned execution. */
@@ -16,7 +17,7 @@ function parseGate(
     throw new Error(`${where}[${index}] must be a table`)
   }
   if (where === FACTORY_GATE_LOCATION) {
-    refuseUnknownKeys(gate, `gates[${index}]`, GATE_KEYS, "[[gates]]")
+    refuseUnknownKeys(gate, `gates[${index}]`, CONFIGURED_GATE_KEYS, "[[gates]]")
   }
   const { name, command, timeout_ms: timeoutMs, scope, inputs, fix } = gate
   if (typeof name !== "string" || name.trim() === "") {
@@ -41,6 +42,7 @@ function parseGate(
     )
   }
   return {
+    ...landingTiming(gate, index, where),
     name,
     command,
     ...(timeoutMs !== undefined && { timeoutMs }),
@@ -48,6 +50,20 @@ function parseGate(
     ...(inputs !== undefined && { inputs: inputs as string[] }),
     ...(fix !== undefined && { fix }),
   }
+}
+
+function landingTiming(gate: Record<string, unknown>, index: number, where: string) {
+  const timing = gate.after_landing
+  if (timing === undefined) {
+    return {}
+  }
+  if (where !== FACTORY_GATE_LOCATION || gate.scope === "task" || typeof timing !== "boolean") {
+    throw new Error(`${where}[${index}].after_landing must be a boolean on a plan gate`)
+  }
+  if (timing) {
+    return { afterLanding: true as const }
+  }
+  return {}
 }
 
 /** A gate's fix is a shell command like the gate's own: non-empty, with no NUL byte. */

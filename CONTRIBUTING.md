@@ -1102,9 +1102,12 @@ reviewers must check these manually:
   the plan branch, and must pass before the plan lands. One command declared
   twice is one gate, whatever it is named. Charging the plan tier to every
   task is forbidden: it makes a plan's gate cost grow with its task count
-  instead of with the size of the repository. The plan tier does judge the plan
-  branch during a run, charged to no task: after a landing, in the landing
-  chain, one sweep serves every landing since the last sweep began, with the
+  instead of with the size of the repository. Every plan gate remains mandatory
+  on the completed tree. Only repository gates explicitly marked
+  `after_landing = true` also judge the unfinished plan branch, so a check
+  needing a later task cannot trigger a premature fix or spend a correction.
+  In the landing chain one sweep of those invariants serves every landing
+  since the last sweep began, with the
   gates' approved fixes and the in-run correction, so a landing that breaks the
   combined tree is corrected before later tasks fork from it. A landing is
   swept only while one whole sweep takes no longer than

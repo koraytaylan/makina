@@ -9,6 +9,7 @@ import {
   architectTaskChecks,
   finalSweepChecks,
   integrationChecks,
+  landingChecks,
   parsePlanChecks,
   planScopedChecks,
   preflightChecks,
@@ -131,18 +132,15 @@ const UNSCOPED_LINT_CONFIG = '[[gates]]\nname = "lint"\ncommand = "bun run check
 
 test("an approved plan check identical to an unscoped configured gate merges into its integration form", () => {
   const config = parseFactoryConfig(UNSCOPED_LINT_CONFIG)
-  const configured = config.gates.find((gate) => gate.name === "lint")
-  if (!configured || configured.scope !== undefined) {
-    throw new Error("the configured lint gate must be unscoped")
-  }
-  const checks = parsePlanChecks([{ ...configured }], "integration")
-  expect(integrationChecks({ ...plan, tasks: [], checks }, config)).toEqual([
-    { ...configured, scope: "integration" },
-  ])
-  const conflicting = parsePlanChecks(
-    [{ name: configured.name, command: "bun run test" }],
-    "integration",
-  )
+  const [configured] = config.gates
+  expect(configured.scope).toBeUndefined()
+  const checks = parsePlanChecks([configured], "integration")
+  expect(integrationChecks({ ...plan, tasks: [], checks }, config)).toEqual(checks)
+  const continuous = parseFactoryConfig(`${UNSCOPED_LINT_CONFIG}after_landing = true`)
+  const combined = { ...plan, checks: [...(checks ?? []), group] }
+  expect(landingChecks(combined, continuous).gates).toEqual(continuous.gates)
+  expect(finalSweepChecks(combined, continuous).gates).toEqual([...(checks ?? []), group])
+  const conflicting = parsePlanChecks([{ ...configured, command: "bun test" }], "integration")
   expect(() => integrationChecks({ ...plan, tasks: [], checks: conflicting }, config)).toThrow(
     `check '${configured.name}' conflicts with factory configuration`,
   )

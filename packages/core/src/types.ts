@@ -129,6 +129,8 @@ export interface Gate {
   command: string
   /** Unscoped legacy gates run at integration only; task gates must be explicitly lightweight. */
   scope?: "task" | "integration"
+  /** A repository invariant that also judges incomplete plan trees after task landings. */
+  afterLanding?: true
   /** Complete repo-relative input globs; enables content-addressed reuse when supplied. */
   inputs?: string[]
   /** Execution deadline in milliseconds; absent uses the host default. */
@@ -196,7 +198,7 @@ export interface FactoryConfig {
   taskAmendments: number
   /** The longest a failed final plan gate may have run, in seconds, and still be run again to confirm its failure. */
   gateConfirmSeconds: number
-  /** The longest one whole sweep of the plan tier may take, in seconds, and still run after landings during a run; zero never sweeps a landing. */
+  /** The longest one whole sweep of the opted-in gates may take, in seconds, and still run after landings during a run; zero never sweeps a landing. */
   planGateSeconds: number
   agentRetries: number
   /** Initial transient retry delay in milliseconds, doubled on each retry. */
