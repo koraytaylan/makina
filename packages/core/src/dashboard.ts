@@ -165,6 +165,8 @@ interface DashboardPlanPoll {
 /** A live reader with an open task tab still needs its packets after the run ends. */
 interface LivePlanRead {
   taskDetails?: ReadonlySet<string>
+  /** Text summaries keep packet-derived progress for landed runs. */
+  landedTaskCounts?: boolean
   schedule?: boolean
   detail?: DetailPoll
   poll?: DashboardPlanPoll
@@ -185,7 +187,7 @@ function planFileSelection(
   if (
     staged ||
     live.taskDetails?.has(slug) ||
-    (execution !== "not started" && execution !== "complete")
+    (execution !== "not started" && (execution !== "complete" || live.landedTaskCounts))
   ) {
     if (live.detail) {
       return "all"

@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { expect, spyOn, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { CHECKPOINT_FILE, runLockPath, slugDir } from "@makina/core/checkpoint.ts"
 import {
   CONFIG_COMMAND_NAME,
   PLAN_COMMAND_NAME,
@@ -8,6 +9,8 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "@makina/core/commandText.ts"
 import { loadFactoryConfig } from "@makina/core/config.ts"
+import { planDirPath, planStatusPath, taskPacketRelPath } from "@makina/core/planPaths.ts"
+import { editRunCheckpoint } from "@makina/core/test/dashboardFixtures.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pinHermeticGitIdentity } from "@makina/core/test/init.ts"
 import { BRIDGE_CALL_NAMES, BRIDGE_COMMAND_CALL, MAX_PAYLOAD_BYTES } from "../src/bridgeProtocol.ts"
@@ -33,6 +36,7 @@ import {
   textOf,
 } from "./claudeBridgeHarness.ts"
 import { coreHost, engineConfig } from "./claudeLifecycleFixtures.ts"
+import { startIntegratingRun } from "./claudeLiveRunFixture.ts"
 import { signal } from "./claudeMcpHarness.ts"
 
 pinHermeticGitIdentity()
@@ -191,4 +195,50 @@ test("a successful reply keeps its line breaks and shows control characters in p
     "  → /makina-implement 0001-plan",
     "0001-plan (a [0mb): Pending; run not started; progress 0/1 tasks",
   ])
+})
+
+test("the text summary skips idle packets and nested documents while counting live and landed tasks", async () => {
+  const root = await repository(scratch)
+  const live = "0001-live"
+  const landed = "0002-landed"
+  const idle = "0003-idle"
+  await startIntegratingRun(root, live)
+  await startIntegratingRun(root, landed)
+  await editRunCheckpoint(slugDir(root, landed), (checkpoint) => {
+    checkpoint.phase = "landed"
+  })
+  await rm(runLockPath(root, landed))
+  const idlePlan = planDirPath(root, idle)
+  const idlePacket = join(idlePlan, taskPacketRelPath("0101-widget"))
+  const notes = join(planDirPath(root, live), "notes")
+  const note = join(notes, "context.md")
+  await mkdir(notes)
+  await mkdir(dirname(idlePacket), { recursive: true })
+  await writeFile(planStatusPath(idlePlan), "# Plan 0003 — Idle\n- **Progress:** 0/1 tasks.\n")
+  await writeFile(idlePacket, "---\nid: widget\nstatus: todo\n---\n")
+  await writeFile(note, "# Extra context\n")
+  const reads = spyOn(await import("node:fs/promises"), "readFile")
+  try {
+    const reply = textOf(await runHostCommand({ projectDir: root }, SUMMARY_COMMAND_NAME, ""))
+    const paths = reads.mock.calls.map(([path]) => String(path))
+    expect(reply).toContain(`${live}; run running; progress 1/1 tasks`)
+    expect(reply).toContain(`${landed}: —; run complete; progress 1/1 tasks`)
+    expect(reply).toContain(`${idle} (Idle): —; run not started; progress 0/1 tasks`)
+    expect(paths).not.toContain(idlePacket)
+    expect(paths).not.toContain(note)
+  } finally {
+    reads.mockRestore()
+  }
+})
+
+test("the text summary names an unreadable checkpoint on the plan it belongs to", async () => {
+  const root = await repository(scratch)
+  const slug = "0001-broken"
+  await startIntegratingRun(root, slug)
+  await rm(runLockPath(root, slug))
+  await writeFile(join(slugDir(root, slug), CHECKPOINT_FILE), "malformed")
+  const reply = textOf(await runHostCommand({ projectDir: root }, SUMMARY_COMMAND_NAME, ""))
+  expect(reply).toContain(
+    `${slug}: —; run unreadable; progress —; unreadable state: the checkpoint is invalid`,
+  )
 })

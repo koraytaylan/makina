@@ -27,7 +27,7 @@ import {
   WATCH_COMMAND_TEXT,
 } from "@makina/core/commandText.ts"
 import { ConfigEditError } from "@makina/core/configEditValues.ts"
-import { loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { loadDashboardPlansIn } from "@makina/core/dashboard.ts"
 import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { asRefusal, errorMessage, isRefusal } from "@makina/core/errorMessage.ts"
@@ -189,7 +189,10 @@ async function runSummary(args: string, context: CommandContext): Promise<string
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
   const root = await cachedCheckoutRoot(context.projectDir)
-  const [plans, work] = await Promise.all([loadDashboardPlans(root), loadDashboardWork(root)])
+  const [plans, work] = await Promise.all([
+    loadDashboardPlansIn(root, undefined, { landedTaskCounts: true }),
+    loadDashboardWork(root),
+  ])
   const now = Date.now()
   const view = await loadNowView(root, {
     plans,

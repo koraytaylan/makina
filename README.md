@@ -1615,7 +1615,9 @@ The main model can still start the same work through the `plan`, `implement`,
 `repair` and `watch` tools, and it also has the `verify`, `validate_plan` and
 `config` tools; it calls each as `mcp__plugin_makina_makina__<name>`. The dashboard pane, progress band, settings
 panel and dialogs draw only in an interactive session: `claude -p` shows text
-only, and `/makina` then prints its text summary.
+only, and `/makina` then prints its text summary. The summary reads plan scope
+and status. It skips nested documents and idle task packets, and reads direct
+task packets for proposals and runs, including landed runs, to show progress.
 
 ### Recommended: bubblewrap
 
