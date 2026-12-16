@@ -10,7 +10,8 @@ import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { loadDashboardPlans } from "./dashboard.ts"
+import { loadDashboardPlans, readPlanCheckpoint } from "./dashboard.ts"
+import { observeRunState } from "./dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
@@ -260,17 +261,11 @@ async function lookAtRequest(
 async function followRequests(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
-  preloaded?: readonly DashboardPlan[],
+  initialPlans: readonly DashboardPlan[],
 ): Promise<
   | { readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }
   | Extract<PassStep, { kind: "halted" }>
 > {
-  let initialPlans: readonly DashboardPlan[]
-  if (preloaded === undefined) {
-    initialPlans = await readPlans(watch)
-  } else {
-    initialPlans = preloaded
-  }
   const followed = followedRequests(initialPlans)
   const reviews = dueRequests(watch, followed)
   if (reviews.length === 0) {
@@ -282,6 +277,19 @@ async function followRequests(
   }
   if (watch.control.signal.aborted) {
     return { held: [], plans: initialPlans }
+  }
+  // Only a wait may reuse the initial list. Refresh the blocker and its locks before
+  // waiting, and always scan again before admitting work after a request lookup.
+  const [only] = followed
+  if (watch.config.delivery && followed.length === 1 && only && !only.feedbackStopped) {
+    const { checkpoint } = await readPlanCheckpoint(watch.root, only.slug, false)
+    if (
+      checkpoint?.phase === "review" &&
+      deliveryState(checkpoint.delivery) === only.state &&
+      (await observeRunState(watch.root, only.slug, checkpoint)).state === "review"
+    ) {
+      return { held: followed, plans: initialPlans }
+    }
   }
   const plans = await readPlans(watch)
   const looked = new Set(reviews.map((plan) => plan.slug))

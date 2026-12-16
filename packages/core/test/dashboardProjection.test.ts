@@ -1,9 +1,11 @@
-import { afterEach, expect, mock, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runLockPath } from "../src/checkpoint.ts"
 import { loadDashboardPlans } from "../src/dashboard.ts"
 import { isTaskPacketPath, readPlanTasks } from "../src/dashboardTasks.ts"
-import { withDashboardState } from "./dashboardFixtures.ts"
+import { planDirPath, TASK_PACKETS_DIRECTORY } from "../src/planPaths.ts"
+import { editRunCheckpoint, useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-dashboard-")
@@ -213,4 +215,35 @@ test("the dashboard, footer and tree agree that a bare `tasks/.md` is a task pac
     expect(isTaskPacketPath("tasks/notes/nested.md")).toBe(false)
     expect(isTaskPacketPath("Tasks/a.md")).toBe(false)
     expect(plan?.files.map((file) => file.path)).toEqual(["tasks/.md", "tasks/notes/nested.md"])
+  }))
+
+test("a collapsed landed plan skips packet traversal until opened or live again", () =>
+  withDashboardState(scratch, "collapsed", async ({ root, stateBase }) => {
+    const dir = await useDashboardFixtures(root, stateBase)
+    const slug = "0001-add-widget"
+    const lock = runLockPath(root, slug)
+    await rm(lock)
+    await editRunCheckpoint(dir, (checkpoint) => {
+      checkpoint.phase = "landed"
+    })
+    const packetDirectory = join(planDirPath(root, slug), TASK_PACKETS_DIRECTORY)
+    const fs = await import("node:fs/promises")
+    const listings = spyOn(fs, "readdir")
+    const taskDetails = new Set<string>()
+    try {
+      const closed = await loadDashboardPlans(root, { previous: [], taskDetails })
+      expect(closed[1]).toMatchObject({ execution: "complete", tasks: [], title: "Add widget" })
+      expect(closed[0]?.tasks).toHaveLength(1)
+      expect(listings.mock.calls.some(([path]) => path === packetDirectory)).toBe(false)
+      taskDetails.add(slug)
+      const opened = await loadDashboardPlans(root, { previous: closed, taskDetails })
+      expect(opened[1]?.tasks[0]?.title).toBe("Build widget")
+      taskDetails.clear()
+      await writeFile(lock, "active\n")
+      const live = await loadDashboardPlans(root, { previous: opened, taskDetails })
+      expect(live[1]?.execution).toBe("running")
+      expect(live[1]?.tasks[0]?.title).toBe("Build widget")
+    } finally {
+      listings.mockRestore()
+    }
   }))

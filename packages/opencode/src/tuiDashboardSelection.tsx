@@ -56,7 +56,19 @@ function dashboardSelection(options: {
       return plans()[item.planIndex]?.tasks[item.taskIndex]
     }
   }
-  return { treeItems, activeItem, current, currentFile, currentTask }
+  const opened = createMemo(() => {
+    const owners = new Set(expanded())
+    return plans().filter((plan) => owners.has(planIdentity(plan)))
+  })
+  const visible = createMemo(() => {
+    const plan = current()
+    if (plan && !opened().includes(plan)) {
+      return [plan, ...opened()]
+    }
+    return opened()
+  })
+  const pending = createMemo(() => visible().find((plan) => plan.summaryOnly))
+  return { treeItems, activeItem, current, currentFile, currentTask, visible, pending }
 }
 
 function expandDashboardSelection(options: {

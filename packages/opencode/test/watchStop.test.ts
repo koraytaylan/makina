@@ -3,7 +3,7 @@
  * marker it writes under its own name unless the run already has one. A stop turns the watch off;
  * a plugin unload keeps it on for the next load and stops nothing the person did not stop.
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { acquireLock } from "@makina/core/checkpointLock.ts"
 import { requestStop, stopRequestReason } from "@makina/core/checkpointStop.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
@@ -161,16 +161,22 @@ test("a request in review is looked at on every pass and its unchanged answer sa
   expect(probe.sourceReads).toBeGreaterThan(0)
 })
 
-test("with request delivery, the watch waits for the merge of the open request before anything else", async () => {
+test("with request delivery, the watch waits on an unchanged review with one plan scan", async () => {
   await repository(DELIVERY_SETTINGS)
   await reviewRun()
+  const lists = spyOn(await import("@makina/core/dashboard.ts"), "loadDashboardPlans")
   const probe = await startWatch({ start: openRequest })
-  const wait = `Makina watch: waiting for the merge of ${URL} (${RESULT_SLUG}): with request delivery one plan is in flight at a time; it looks again every 60 s.`
-  expect(await pollUntil(() => probe.notices.includes(wait), WATCH_POLLS)).toBe(true)
-  expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
-  expect(probe.starts).toEqual([RESULT_SLUG])
-  expect(probe.sourceReads).toBe(0)
-  await stopWatch(probe)
+  try {
+    const wait = `Makina watch: waiting for the merge of ${URL} (${RESULT_SLUG}): with request delivery one plan is in flight at a time; it looks again every 60 s.`
+    expect(await pollUntil(() => probe.notices.includes(wait), WATCH_POLLS)).toBe(true)
+    expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
+    expect(probe.starts).toEqual([RESULT_SLUG])
+    expect(probe.sourceReads).toBe(0)
+    expect(lists).toHaveBeenCalledTimes(1)
+  } finally {
+    lists.mockRestore()
+    await stopWatch(probe)
+  }
 })
 
 test("with request delivery, another plan's live run is a wait that does not spend the plan's one attempt", async () => {
@@ -218,7 +224,7 @@ test("a run the watch started from a request look is its one attempt of the plan
 })
 
 test("a plan whose request the watch's own look found closed is left for a person and never delivered again", async () => {
-  await repository()
+  await repository(DELIVERY_SETTINGS)
   await reviewRun()
   const probe = await startWatch({
     // The look finds the request closed without a merge: it saves the run stopped, its record

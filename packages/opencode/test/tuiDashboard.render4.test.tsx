@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Checkpoint } from "@makina/core/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { taskPacketRelPath } from "@makina/core/planPaths.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { DEFAULT_BASE_BRANCH } from "@makina/core/types.ts"
 import {
@@ -200,6 +201,37 @@ test("a reload that inserts a plan above the selection keeps run targeting the s
   harness.run("run")
   await settle()
   expect(sent).toEqual([expect.objectContaining({ name: IMPLEMENT_COMMAND_NAME, text: SLUG })])
+})
+test("a historical packet loads on selection without a poll and stays fresh while expanded", async () => {
+  const plan = await fixture([packet("a", "Old", "done")])
+  const path = join(plan, taskPacketRelPath("0-packet"))
+  await addPlan([packet("z", "Zed")], "0002-zeta")
+  const fs = await import("node:fs/promises")
+  const reads = spyOn(fs, "readFile")
+  const harness = await renderDashboard()
+  expect(reads.mock.calls.some(([file]) => file === path)).toBe(false)
+  await writeFile(path, packet("a", "Revised", "done"))
+  harness.run("plan.next")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  await waitFrame("a: Revised")
+  await writeFile(path, packet("a", "Updated", "done"))
+  harness.tick()
+  await waitFrame("a: Updated", "a: Revised")
+})
+test("a failed detail load reports the error and keeps the selected plan until refresh", async () => {
+  await fixture([packet("a", "Ash")])
+  await addPlan([packet("z", "Zed")], "0002-zeta")
+  const harness = await renderDashboard()
+  const dashboard = await import("@makina/core/dashboard.ts")
+  spyOn(dashboard, "loadDashboardPlan").mockRejectedValueOnce(new Error("detail read failed"))
+  harness.run("plan.next")
+  expect(await waitFrame("refresh failed: detail read failed")).toContain(`Plan: ${SLUG}`)
+  harness.run("refresh")
+  await waitFrame(`Plan: ${SLUG}`, "refresh failed")
+  harness.run("tree.expand.right")
+  harness.run("plan.next")
+  await waitFrame("a: Ash")
 })
 test("a reload keeps an expanded plan's document row selected when rows shift", async () => {
   await fixture([packet("a", "Ash")])

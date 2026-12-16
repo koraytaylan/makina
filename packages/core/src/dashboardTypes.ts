@@ -75,6 +75,8 @@ interface DashboardPlan {
   scope: string
   tasks: DashboardTask[]
   files: DashboardFile[]
+  /** A collapsed dashboard entry whose packets and nested documents are deferred until selection. */
+  summaryOnly?: true
   /** True for any proposal that must be approved before it can run. */
   staged: boolean
   /** Pending batch's branch; approval remains an explicit command outside the dashboard. */

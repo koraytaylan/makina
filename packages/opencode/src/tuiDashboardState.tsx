@@ -1,4 +1,4 @@
-import { loadDashboardPlans } from "@makina/core/dashboard.ts"
+import { loadDashboardPlan, loadDashboardPlans } from "@makina/core/dashboard.ts"
 import { dashboardLabelLimit } from "@makina/core/dashboardLayout.ts"
 import { onTrackerRefresh } from "@makina/core/dashboardTracker.ts"
 import { relocateTreeSelection, treeSelectionKey } from "@makina/core/dashboardTree.ts"
@@ -7,7 +7,7 @@ import { loadDashboardWork } from "@makina/core/dashboardWork.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import type { SyntaxStyle } from "@opentui/core"
-import { batch, createEffect, onCleanup, onMount, untrack } from "solid-js"
+import { batch, createEffect, createResource, onCleanup, onMount, untrack } from "solid-js"
 import { orderedReload } from "./orderedReload.ts"
 import { takeDashboardFocus } from "./tuiDashboardFocus.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
@@ -32,6 +32,33 @@ import {
 } from "./tuiDashboardTheme.tsx"
 import type { DashboardTimelineNavigation } from "./tuiDashboardTimeline.tsx"
 
+interface DashboardReader {
+  props: MakinaDashboardProps
+  state: DashboardSignals
+  selection: DashboardSelection
+  timeline: DashboardTimelineNavigation
+}
+
+/** A newly selected summary needs only its own documents. Discard a late read on navigation or reload. */
+function loadVisibleDetails(options: DashboardReader): void {
+  const { state, selection, props } = options
+  const [detail] = createResource(selection.pending, (plan) =>
+    loadDashboardPlan(props.root, plan.slug),
+  )
+  createEffect(() => {
+    const plan = selection.pending()
+    if (detail.error) {
+      state.setError(errorMessage(detail.error))
+    } else if (plan && detail.state === "ready") {
+      const loaded = detail()
+      if (loaded && !loaded.staged && loaded.slug === plan.slug) {
+        const plans = state.plans().with(state.plans().indexOf(plan), loaded)
+        untrack(() => publishDashboardPlans({ ...options, plans }))
+      }
+    }
+  })
+}
+
 /**
  * Build the dashboard reload: every explicit reload runs (so one issued right
  * after a run or stop action observes that mutation), results publish in call
@@ -40,21 +67,22 @@ import type { DashboardTimelineNavigation } from "./tuiDashboardTimeline.tsx"
  * returned promise always fulfills: a load failure is published as the header
  * error through `state.setError`, so callers need no refresh-failure handling.
  */
-function dashboardReloader(options: {
-  props: MakinaDashboardProps
-  state: DashboardSignals
-  selection: DashboardSelection
-  timeline: DashboardTimelineNavigation
-}): DashboardReload {
+function dashboardReloader(options: DashboardReader): DashboardReload {
   const { props, state } = options
+  loadVisibleDetails(options)
+  let previous: DashboardPlan[] = []
   return orderedReload({
     // The work never rejects: a tracker that cannot be read is said inside it and the plans stay.
     load: () =>
       Promise.all([
-        loadDashboardPlans(props.root, { previous: state.plans() }),
+        loadDashboardPlans(props.root, {
+          previous,
+          taskDetails: new Set(options.selection.visible().map((plan) => plan.slug)),
+        }),
         loadDashboardWork(props.root, { background: true }),
       ]),
     publish: ([plans, work]) => {
+      previous = plans
       state.setWork(work)
       publishDashboardPlans({ ...options, plans })
       state.setError("")
@@ -72,13 +100,7 @@ function dashboardReloader(options: {
  * the run panel asked the dashboard to select (`./tuiDashboardFocus.ts`) is
  * selected instead, when this snapshot lists it.
  */
-function publishDashboardPlans(options: {
-  props: MakinaDashboardProps
-  plans: DashboardPlan[]
-  state: DashboardSignals
-  selection: DashboardSelection
-  timeline: DashboardTimelineNavigation
-}): void {
+function publishDashboardPlans(options: DashboardReader & { plans: DashboardPlan[] }): void {
   const { plans, state, selection, timeline } = options
   batch(() => {
     const asked = takeDashboardFocus(options.props.context, options.props.root)
@@ -89,7 +111,7 @@ function publishDashboardPlans(options: {
     const askedRow = items.findIndex(
       (item) => item.kind === "plan" && state.plans()[item.planIndex]?.slug === asked,
     )
-    if (asked !== undefined && askedRow >= 0) {
+    if (askedRow >= 0) {
       state.setSelected(askedRow)
       state.setTimelineFile(undefined)
       state.setTimelineSelected(0)
@@ -111,12 +133,9 @@ function publishDashboardPlans(options: {
   })
 }
 
-function dashboardActions(options: {
-  props: MakinaDashboardProps
-  state: DashboardSignals
-  selection: DashboardSelection
-  reload: DashboardReload
-}) {
+function dashboardActions(
+  options: Omit<DashboardReader, "timeline"> & { reload: DashboardReload },
+) {
   const { props, state, selection, reload } = options
   return {
     reload,

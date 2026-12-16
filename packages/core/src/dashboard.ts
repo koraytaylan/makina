@@ -179,7 +179,7 @@ function planFileSelection(
   if (live?.schedule) {
     return "summary"
   }
-  if (live === undefined || live.detail) {
+  if (live === undefined || (live.detail && !live.taskDetails)) {
     return "all"
   }
   if (
@@ -187,6 +187,9 @@ function planFileSelection(
     live.taskDetails?.has(slug) ||
     (execution !== "not started" && execution !== "complete")
   ) {
+    if (live.detail) {
+      return "all"
+    }
     return "summary-tasks"
   }
   return "summary"
@@ -205,13 +208,8 @@ async function readPlan(
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
 ): Promise<DashboardPlan> {
-  const { source, getRollupBoard, statusRecords } = options
-  const { checkpoint, checkpointError } = await readPlanCheckpoint(
-    root,
-    slug,
-    staged,
-    options.checkpoints,
-  )
+  const { source, getRollupBoard, statusRecords, checkpoints } = options
+  const { checkpoint, checkpointError } = await readPlanCheckpoint(root, slug, staged, checkpoints)
   const observed = await observedRunOf(root, slug, staged, checkpoint)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const selection = planFileSelection(options.live, slug, staged, execution)
@@ -246,6 +244,7 @@ async function readPlan(
     scope,
     tasks,
     files,
+    ...(options.live?.detail && selection === "summary" && { summaryOnly: true as const }),
     staged,
     // A planning-branch proposal is a batch: it awaits approval only once its authoring reached a reviewed head.
     ...(source && planningBatchFields(source)),
@@ -347,7 +346,7 @@ const PLAN_READ_LIMIT = 4
 /**
  * Load published plans, pending branch batches, and legacy drafts without authoring validation,
  * sharing a single roll-up board read and optional resolved `repository` identity. With `live`,
- * read only the documents the Now view and its open task tabs use. Each poll keeps the validated
+ * read only the documents the view and its open plans use. Each poll keeps the validated
  * checkpoint entries of its last scan, so traversing a long plan history cannot evict its own hits.
  */
 async function loadDashboardPlansIn(
@@ -407,10 +406,14 @@ const detailSnapshots = new WeakMap<
   DashboardPlanPoll & { readonly documents: DetailPoll["current"] }
 >()
 
-/** Schedulers need only status and scope and require a readable published plan list. */
+/**
+ * Schedulers need only status and scope and require a readable published plan list.
+ * A dashboard can restrict packet and document reads for idle published plans to its
+ * selected and expanded slugs. Proposals and runs still carry their full details.
+ */
 async function loadDashboardPlans(
   root: string,
-  read?: "schedule" | { previous: readonly DashboardPlan[] },
+  read?: "schedule" | { previous: readonly DashboardPlan[]; taskDetails?: ReadonlySet<string> },
   schedulePoll?: DashboardPlanPoll,
 ): Promise<DashboardPlan[]> {
   if (read === "schedule") {
@@ -422,7 +425,15 @@ async function loadDashboardPlans(
   const previous = detailSnapshots.get(read.previous)
   const detail: DetailPoll = { previous: previous?.documents, current: new Map() }
   const poll = { checkpoints: previous?.checkpoints, documents: detail.current }
-  const plans = await loadDashboardPlansIn(root, undefined, { detail, poll })
+  const plans = await loadDashboardPlansIn(root, undefined, {
+    detail,
+    poll,
+    taskDetails: read.taskDetails,
+  })
+  // Before the first navigation the dashboard selects the first row.
+  if (read.taskDetails?.size === 0 && plans[0]?.summaryOnly) {
+    plans[0] = await readPlan(root, plans[0].slug, false, { live: { detail } })
+  }
   detailSnapshots.set(plans, poll)
   return plans
 }
@@ -444,5 +455,6 @@ export {
   loadDashboardPlan,
   loadDashboardPlans,
   loadDashboardPlansIn,
+  readPlanCheckpoint,
   sameDashboardPlans,
 }
