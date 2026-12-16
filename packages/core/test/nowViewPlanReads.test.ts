@@ -1,8 +1,11 @@
-/** The live plan projection on a checkout whose historical records exceed the document cache. */
+/** Plan polling on checkouts whose historical records exceed the file caches. */
 import { expect, spyOn, test } from "bun:test"
-import { mkdir, utimes, writeFile } from "node:fs/promises"
+import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { loadDashboardPlan, loadDashboardPlans } from "../src/dashboard.ts"
+import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
+import { type DashboardPlanPoll, loadDashboardPlan, loadDashboardPlans } from "../src/dashboard.ts"
+import type { DashboardPlan } from "../src/dashboardTypes.ts"
+import { PRIVATE_FILE_MODE, writeFileAtomic } from "../src/fsPath.ts"
 import { autoImplementTargets } from "../src/modeRuns.ts"
 import { loadNowViewInputs } from "../src/nowViewLoad.ts"
 import { formatPlanNumber } from "../src/planNumbers.ts"
@@ -13,7 +16,8 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "../src/planPaths.ts"
 import { mapBounded } from "../src/sequential.ts"
-import { withDashboardState } from "./dashboardFixtures.ts"
+import { baseCheckpoint } from "./checkpointFixtures.ts"
+import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const fs = await import("node:fs/promises")
@@ -23,6 +27,7 @@ const PACKETS_PER_PLAN = 18
 const FIXTURE_WRITERS = 8
 const SETTLED = new Date(0)
 const SLUG = "0001-history"
+const CHECKPOINT_COUNT = 640
 
 async function writeHistory(root: string): Promise<void> {
   await mapBounded(
@@ -90,5 +95,112 @@ test("an unchanged live poll reads no Markdown on a 150-plan checkout and loads 
       expect((await loadDashboardPlan(root, SLUG))?.files).toHaveLength(PACKETS_PER_PLAN + 2)
     } finally {
       reads.mockRestore()
+    }
+  }))
+
+async function writeCheckpoints(root: string): Promise<void> {
+  await mapBounded(
+    Array.from(
+      { length: CHECKPOINT_COUNT },
+      (_, index) => `${formatPlanNumber(index + 1)}-history`,
+    ),
+    FIXTURE_WRITERS,
+    async (slug) => {
+      const planDir = planDirPath(root, slug)
+      const runDir = slugDir(root, slug)
+      await mkdir(planDir, { recursive: true })
+      await mkdir(runDir, { recursive: true })
+      const file = join(runDir, CHECKPOINT_FILE)
+      const checkpoint = baseCheckpoint(root, {
+        slug,
+        planDir,
+        planBranch: planBranchName(slug),
+        phase: "landed",
+      })
+      await writeFileAtomic(file, JSON.stringify(checkpoint), { mode: PRIVATE_FILE_MODE })
+      await utimes(file, SETTLED, SETTLED)
+    },
+  )
+}
+
+const checkpointPolls = {
+  detail: (root: string) => (previous: readonly DashboardPlan[]) =>
+    loadDashboardPlans(root, { previous }),
+  live: (root: string) => {
+    const planPoll: DashboardPlanPoll = {}
+    return async () => (await loadNowViewInputs(root, { work: undefined, planPoll })).plans
+  },
+}
+
+test.each(Object.entries(checkpointPolls))(
+  "%s polls reuse all 640 unchanged checkpoints and observe replacement, corruption and removal",
+  (_mode, makePoll) =>
+    withDashboardState(scratch, "checkpoints", async ({ root }) => {
+      await writeCheckpoints(root)
+      const poll = makePoll(root)
+      const reads = spyOn(fs, "readFile")
+      const checkpointReads = () =>
+        reads.mock.calls
+          .map(([file]) => String(file))
+          .filter((file) => file.endsWith(CHECKPOINT_FILE))
+      try {
+        const first = await poll([])
+        expect(first).toHaveLength(CHECKPOINT_COUNT)
+        expect(checkpointReads()).toHaveLength(CHECKPOINT_COUNT)
+        reads.mockClear()
+
+        const warm = await poll(first)
+        expect(checkpointReads()).toHaveLength(0)
+        expect(warm.find(({ slug }) => slug === SLUG)?.checkpoint).toBe(
+          first.find(({ slug }) => slug === SLUG)?.checkpoint,
+        )
+
+        const target = join(slugDir(root, SLUG), CHECKPOINT_FILE)
+        const old = await fs.readFile(target, "utf8")
+        await writeFileAtomic(target, old.replace('"landed"', '"failed"'), {
+          mode: PRIVATE_FILE_MODE,
+        })
+        await utimes(target, SETTLED, SETTLED)
+        reads.mockClear()
+        const changed = await poll(warm)
+        expect(checkpointReads()).toEqual([target])
+        expect(changed.find(({ slug }) => slug === SLUG)?.execution).toBe("failed")
+
+        await writeFileAtomic(target, "invalid checkpoint", { mode: PRIVATE_FILE_MODE })
+        reads.mockClear()
+        const corrupt = await poll(changed)
+        expect(checkpointReads()).toEqual([target])
+        expect(corrupt.find(({ slug }) => slug === SLUG)?.checkpointError).toBe(
+          "the checkpoint is invalid",
+        )
+        expect(await fs.readFile(target, "utf8")).toBe("invalid checkpoint")
+
+        await rm(target)
+        const removed = await poll(corrupt)
+        const plan = removed.find(({ slug }) => slug === SLUG)
+        expect(plan?.checkpoint).toBeUndefined()
+        expect(plan?.checkpointError).toBeUndefined()
+        expect(plan?.execution).toBe("not started")
+      } finally {
+        reads.mockRestore()
+      }
+    }),
+)
+
+test("a detail poll rereads a checkpoint with a future timestamp", () =>
+  withDashboardState(scratch, "recent-checkpoint", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    const file = join(runDir, CHECKPOINT_FILE)
+    const future = new Date("2100-01-01")
+    await utimes(file, future, future)
+    const checkpointModule = await import("../src/checkpoint.ts")
+    const loadSpy = spyOn(checkpointModule, "loadCheckpoint")
+    try {
+      const first = await loadDashboardPlans(root, { previous: [] })
+      const second = await loadDashboardPlans(root, { previous: first })
+      expect(second[1]?.checkpoint).toEqual(first[1]?.checkpoint)
+      expect(loadSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      loadSpy.mockRestore()
     }
   }))

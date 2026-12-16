@@ -40,6 +40,12 @@ interface CachedCheckpoint {
   readonly checkpoint: Checkpoint
 }
 
+/** Keep the cache for one snapshot read separate from any preceding or concurrent read. */
+interface CheckpointPoll {
+  readonly previous?: ReadonlyMap<string, CachedCheckpoint>
+  readonly current: Map<string, CachedCheckpoint>
+}
+
 function documentCache(): Map<string, CachedDocument> {
   return reloadSafeRegistry(DOCUMENT_CACHE_NAME, () => new Map<string, CachedDocument>())
 }
@@ -96,27 +102,15 @@ async function readDocument(
     }
   | undefined
 > {
-  let signature: string | undefined
-  let racyClean = false
-  try {
-    const st = await stat(path, { bigint: true })
-    if (st.isFile()) {
-      signature = statSignature(st)
-      racyClean =
-        Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
-      const cache = documentCache()
-      const cached = detail?.previous?.get(path) ?? cache.get(path)
-      if (cached !== undefined && cached.signature === signature && racyClean) {
-        rememberDocument(path, cached, detail)
-        return { content: cached.content }
-      }
-    }
-  } catch {
-    // Missing or inaccessible files fall through so `readFile` reports the exact failure semantics.
+  const signature = await cacheableSignature(path)
+  const cached = detail?.previous?.get(path) ?? documentCache().get(path)
+  if (cached !== undefined && cached.signature === signature) {
+    rememberDocument(path, cached, detail)
+    return { content: cached.content }
   }
   try {
     const content = await readFile(path, "utf8")
-    if (signature !== undefined && racyClean) {
+    if (signature !== undefined) {
       rememberDocument(path, { signature, content }, detail)
     }
     return { content }
@@ -222,31 +216,46 @@ async function readPlanFiles(
   return { files: files.flat(), ...(readError && { readError }) }
 }
 
-async function readCachedCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
-  const path = join(slugDir(root, slug), CHECKPOINT_FILE)
-  const cache = boundedTtlCache<CachedCheckpoint>(CHECKPOINT_CACHE_NAME, MAX_CACHED_CHECKPOINTS, 0)
-  let signature: string | undefined
-  let racyClean = false
+/** A fresh signature outside the racy timestamp window; the actual read reports file errors. */
+async function cacheableSignature(path: string): Promise<string | undefined> {
   try {
     const st = await stat(path, { bigint: true })
-    if (st.isFile()) {
-      signature = statSignature(st)
-      racyClean =
-        Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
-      const cached = cache.get(path)
-      if (cached !== undefined && cached.signature === signature && racyClean) {
-        return cached.checkpoint
-      }
+    if (
+      st.isFile() &&
+      Date.now() - Number(st.mtimeNs / NANOSECONDS_PER_MILLISECOND) >= RACY_CLEAN_WINDOW_MS
+    ) {
+      return statSignature(st)
     }
   } catch {
-    // Missing or inaccessible files fall through so `loadCheckpoint` reports exact semantics.
+    // A failed probe never authorizes a cache hit or replaces the loader's outcome.
+  }
+}
+
+async function readCachedCheckpoint(
+  root: string,
+  slug: string,
+  poll?: CheckpointPoll,
+): Promise<Checkpoint | undefined> {
+  const path = join(slugDir(root, slug), CHECKPOINT_FILE)
+  const cache = boundedTtlCache<CachedCheckpoint>(CHECKPOINT_CACHE_NAME, MAX_CACHED_CHECKPOINTS, 0)
+  const signature = await cacheableSignature(path)
+  const cached = poll?.previous?.get(path) ?? cache.get(path)
+  if (cached !== undefined && cached.signature === signature) {
+    poll?.current.set(path, cached)
+    return cached.checkpoint
   }
   const checkpoint = await loadCheckpoint(root, slug)
-  if (checkpoint !== undefined && signature !== undefined && racyClean) {
-    cache.set(path, { signature, checkpoint })
+  if (
+    checkpoint !== undefined &&
+    signature !== undefined &&
+    signature === (await cacheableSignature(path))
+  ) {
+    const entry = { signature, checkpoint }
+    cache.set(path, entry)
+    poll?.current.set(path, entry)
   }
   return checkpoint
 }
 
-export type { DetailPoll, PlanFileSelection }
+export type { CheckpointPoll, DetailPoll, PlanFileSelection }
 export { readCachedCheckpoint, readPlanFiles }

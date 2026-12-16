@@ -6,7 +6,7 @@ import { liveApprovals } from "./approvalControl.ts"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { loadFactoryConfig } from "./config.ts"
-import { loadDashboardPlansIn } from "./dashboard.ts"
+import { type DashboardPlanPoll, loadDashboardPlansIn } from "./dashboard.ts"
 import { executionMayBeLive } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type DashboardWork, loadDashboardWork } from "./dashboardWork.ts"
@@ -47,6 +47,8 @@ const RUN_READ_LIMIT = 4
  */
 interface NowViewSources {
   readonly plans?: readonly DashboardPlan[]
+  /** Checkpoint entries held by the caller across polls. */
+  readonly planPoll?: DashboardPlanPoll
   /** Plans whose open task detail tabs still need packets after their runs land. */
   readonly taskDetails?: ReadonlySet<string>
   readonly work?: DashboardWork | undefined
@@ -257,7 +259,10 @@ async function loadNowViewInputs(
   const plans =
     sources.plans ??
     (await guarded(failures, "the plans", [], async () =>
-      loadDashboardPlansIn(root, await repositoryOf(), { taskDetails: sources.taskDetails }),
+      loadDashboardPlansIn(root, await repositoryOf(), {
+        taskDetails: sources.taskDetails,
+        poll: sources.planPoll,
+      }),
     ))
   let tracker: Promise<ResolvedTracker> | undefined
   if (config?.source !== undefined) {
@@ -299,7 +304,6 @@ async function loadNowViewInputs(
   }
 }
 
-/** The Now view of the checkout at `root`. */
 async function loadNowView(root: string, sources: NowViewSources = {}): Promise<NowView> {
   const now = sources.now ?? Date.now()
   return nowView(await loadNowViewInputs(root, sources), now)

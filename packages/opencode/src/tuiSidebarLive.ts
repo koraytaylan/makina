@@ -7,6 +7,7 @@
 
 import { stat } from "node:fs/promises"
 import { isDeepStrictEqual } from "node:util"
+import type { DashboardPlanPoll } from "@makina/core/dashboard.ts"
 import { onTrackerRefresh } from "@makina/core/dashboardTracker.ts"
 import type { DashboardPlan, DashboardTask, RunStateLabel } from "@makina/core/dashboardTypes.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
@@ -267,10 +268,12 @@ function sameIdleSnapshot(left: LiveSnapshot, right: LiveSnapshot): boolean {
 async function liveSnapshot(
   root: string,
   detailTabs: readonly TaskDetailRef[],
+  planPoll: DashboardPlanPoll,
   logCache?: Map<string, CachedTaskLog>,
 ): Promise<LiveSnapshot> {
   const [inputs, logs] = await Promise.all([
     loadNowViewInputs(root, {
+      planPoll,
       workFreshMs: TRACKER_LOOK_FRESH_MS,
       backgroundTracker: true,
       ...(detailTabs.length > 0 && { taskDetails: new Set(detailTabs.map((ref) => ref.plan)) }),
@@ -312,10 +315,14 @@ function useLiveView(
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
   const [loaded, setLoaded] = createSignal(false)
+  let planPoll: DashboardPlanPoll = {}
   const logCache = new Map<string, CachedTaskLog>()
   const roots = createCachedRootResolver(context, sessionId)
   const reload = orderedReload({
-    load: async () => liveSnapshot(await roots.resolve(), detailTabs(), logCache),
+    load: () => {
+      const poll = planPoll
+      return roots.resolve().then((root) => liveSnapshot(root, detailTabs(), poll, logCache))
+    },
     publish: (next) => {
       batch(() => {
         const prev = snapshot()
@@ -355,6 +362,7 @@ function useLiveView(
   watchSessionSwitch(sessionId, () => {
     reload.invalidate()
     roots.reset()
+    planPoll = {}
     logCache.clear()
     batch(() => {
       setSnapshot(undefined)

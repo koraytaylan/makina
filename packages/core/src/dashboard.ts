@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
+  type CheckpointPoll,
   type DetailPoll,
   type PlanFileSelection,
   readCachedCheckpoint,
@@ -72,12 +73,13 @@ async function readPlanCheckpoint(
   root: string,
   slug: string,
   staged: boolean,
+  poll?: CheckpointPoll,
 ): Promise<{ checkpoint?: Checkpoint; checkpointError?: string }> {
   if (staged) {
     return {}
   }
   try {
-    return { checkpoint: await readCachedCheckpoint(root, slug) }
+    return { checkpoint: await readCachedCheckpoint(root, slug, poll) }
   } catch (error) {
     return { checkpointError: checkpointFailureText(error) }
   }
@@ -154,11 +156,17 @@ function planningBatchFields(source: {
   return { planningBranch: source.branch, ...saved, status: "Pending approval" }
 }
 
+/** The latest checkpoint entries kept by one polling reader. */
+interface DashboardPlanPoll {
+  checkpoints?: CheckpointPoll["current"]
+}
+
 /** A live reader with an open task tab still needs its packets after the run ends. */
 interface LivePlanRead {
   taskDetails?: ReadonlySet<string>
   schedule?: boolean
   detail?: DetailPoll
+  poll?: DashboardPlanPoll
 }
 
 function planFileSelection(
@@ -189,13 +197,19 @@ async function readPlan(
   staged: boolean,
   options: {
     live?: LivePlanRead
+    checkpoints?: CheckpointPoll
     source?: { directory: string; branch: string; readyOid?: string; savedAt?: number }
     getRollupBoard?: () => Promise<RollupBoard>
     statusRecords?: Map<string, Promise<PlanStatusRecord>>
   } = {},
 ): Promise<DashboardPlan> {
   const { source, getRollupBoard, statusRecords } = options
-  const { checkpoint, checkpointError } = await readPlanCheckpoint(root, slug, staged)
+  const { checkpoint, checkpointError } = await readPlanCheckpoint(
+    root,
+    slug,
+    staged,
+    options.checkpoints,
+  )
   const observed = await observedRunOf(root, slug, staged, checkpoint)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const selection = planFileSelection(options.live, slug, staged, execution)
@@ -330,13 +344,19 @@ const PLAN_READ_LIMIT = 4
 /**
  * Load published plans, pending branch batches, and legacy drafts without authoring validation,
  * sharing a single roll-up board read and optional resolved `repository` identity. With `live`,
- * read only the documents the Now view and its open task tabs use.
+ * read only the documents the Now view and its open task tabs use. Each poll keeps the validated
+ * checkpoint entries of its last scan, so traversing a long plan history cannot evict its own hits.
  */
 async function loadDashboardPlansIn(
   root: string,
   repository?: string,
   live?: LivePlanRead,
 ): Promise<DashboardPlan[]> {
+  const poll = live?.poll
+  const checkpoints: CheckpointPoll | undefined = poll && {
+    previous: poll.checkpoints,
+    current: new Map(),
+  }
   let rollupBoard: Promise<RollupBoard> | undefined
   const getRollupBoard = (): Promise<RollupBoard> => {
     rollupBoard ??= readRollupBoard(root)
@@ -350,7 +370,8 @@ async function loadDashboardPlansIn(
   ])
   const reads = [
     ...published.slugs.map(
-      (slug) => () => readPlan(root, slug, false, { live, getRollupBoard, statusRecords }),
+      (slug) => () =>
+        readPlan(root, slug, false, { live, checkpoints, getRollupBoard, statusRecords }),
     ),
     ...staged.slugs.map((slug) => () => readPlan(root, slug, true, { live })),
     ...planning.batches.flatMap((batch) =>
@@ -358,14 +379,20 @@ async function loadDashboardPlansIn(
     ),
   ]
   const plans = await mapBounded(reads, PLAN_READ_LIMIT, (read) => read())
+  if (poll && checkpoints) {
+    poll.checkpoints = checkpoints.current
+  }
   return [...plans, ...published.invalid, ...staged.invalid, ...planning.invalid].sort(
     (left, right) =>
       compareCodeUnits(right.slug, left.slug) || Number(left.staged) - Number(right.staged),
   )
 }
 
-// Drop packet and nested document contents with the snapshot that already displays them.
-const detailSnapshots = new WeakMap<readonly DashboardPlan[], DetailPoll["current"]>()
+// Drop details with the snapshot that already displays them.
+const detailSnapshots = new WeakMap<
+  readonly DashboardPlan[],
+  DashboardPlanPoll & { readonly documents: DetailPoll["current"] }
+>()
 
 /** Schedulers need only status and scope and require a readable published plan list. */
 async function loadDashboardPlans(
@@ -378,9 +405,11 @@ async function loadDashboardPlans(
   if (!read) {
     return loadDashboardPlansIn(root)
   }
-  const detail: DetailPoll = { previous: detailSnapshots.get(read.previous), current: new Map() }
-  const plans = await loadDashboardPlansIn(root, undefined, { detail })
-  detailSnapshots.set(plans, detail.current)
+  const previous = detailSnapshots.get(read.previous)
+  const detail: DetailPoll = { previous: previous?.documents, current: new Map() }
+  const poll = { checkpoints: previous?.checkpoints, documents: detail.current }
+  const plans = await loadDashboardPlansIn(root, undefined, { detail, poll })
+  detailSnapshots.set(plans, poll)
   return plans
 }
 
@@ -395,6 +424,7 @@ function sameDashboardPlans(
   return left.length === right.length && isDeepStrictEqual(left, right)
 }
 
+export type { DashboardPlanPoll }
 export {
   checkoutRoot,
   loadDashboardPlan,

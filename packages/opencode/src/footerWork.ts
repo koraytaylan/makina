@@ -6,6 +6,7 @@
  * items are handed over as none. A look that fails is no band and opens nothing, never an error.
  */
 
+import type { DashboardPlanPoll } from "@makina/core/dashboard.ts"
 import { loadNowView } from "@makina/core/nowViewLoad.ts"
 import type { NowView } from "@makina/core/nowViewTypes.ts"
 
@@ -20,13 +21,16 @@ interface WorkLook {
 /** A look at the Now view that waits {@link WORK_LOOK_INTERVAL_MS} between two reads; `"kept"` answers one skipped for that. */
 function workLook(now: () => number = Date.now): WorkLook {
   let last = Number.NEGATIVE_INFINITY
+  const planPoll: DashboardPlanPoll = {}
   return {
     look: async (root) => {
       if (now() - last < WORK_LOOK_INTERVAL_MS) {
         return "kept"
       }
       last = now()
-      return await loadNowView(root, { now: now(), work: undefined }).catch(() => undefined)
+      return await loadNowView(root, { now: now(), work: undefined, planPoll }).catch(
+        () => undefined,
+      )
     },
   }
 }

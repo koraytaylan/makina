@@ -92,15 +92,18 @@ test("before its first poll settles the run panel says it is loading, never that
   await waitForFrame(panel, [REST_MESSAGE, "waiting for work"])
 })
 
-test("the panel takes a look at the tracker minutes old, since it stays open and polls every two seconds", async () => {
-  captureSidebarPoll()
+test("the panel reuses its plan cache and accepts tracker data minutes old across polls", async () => {
+  const poll = captureSidebarPoll()
   const load = serveNowInputs().mockResolvedValue(watching("waiting for work"))
   const panel = await renderPanel()
   await waitForFrame(panel, REST_MESSAGE)
   expect(load.mock.calls[0]).toEqual([
     "repo",
-    { workFreshMs: TRACKER_LOOK_FRESH_MS, backgroundTracker: true },
+    { workFreshMs: TRACKER_LOOK_FRESH_MS, backgroundTracker: true, planPoll: expect.any(Object) },
   ])
+  poll.run()
+  expect(await pollUntil(() => load.mock.calls.length > 1, LOAD_WAIT)).toBe(true)
+  expect(load.mock.calls[1]?.[1]?.planPoll).toBe(load.mock.calls[0]?.[1]?.planPoll)
   expect(TRACKER_LOOK_FRESH_MS).toBeGreaterThanOrEqual(MINUTE_MS)
 })
 

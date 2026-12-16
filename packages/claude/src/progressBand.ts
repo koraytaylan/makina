@@ -12,7 +12,7 @@ import { nowView } from "@makina/core/nowView.ts"
 import { loadNowViewInputs } from "@makina/core/nowViewLoad.ts"
 import { type BandEnvelope, encodeBandModel } from "./bandModel.ts"
 import { cachedCheckoutRoot } from "./checkoutRootCache.ts"
-import { cutText } from "./paneNow.ts"
+import { cutText, panePlanPoll } from "./paneNow.ts"
 import { PANE_NOW_TEXT_CHARACTERS } from "./paneNowShapes.ts"
 import { recordRedrawPace, redrawPaceOf } from "./redrawPace.ts"
 import { boardStageRecord } from "./runBoard.ts"
@@ -23,6 +23,7 @@ import { boardStageRecord } from "./runBoard.ts"
  */
 async function nowBandEnvelope(root: string, now = Date.now()): Promise<BandEnvelope> {
   const inputs = await loadNowViewInputs(root, {
+    planPoll: panePlanPoll(),
     now,
     work: undefined,
     stageRecord: (slug) => boardStageRecord(slug, now),

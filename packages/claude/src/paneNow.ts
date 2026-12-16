@@ -7,6 +7,7 @@
  * the text of the whole piece, so the mod never refuses a view for one long line.
  */
 
+import type { DashboardPlanPoll } from "@makina/core/dashboard.ts"
 import type { DashboardPlan } from "@makina/core/dashboardTypes.ts"
 import { printableStart } from "@makina/core/excerpt.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
@@ -34,7 +35,6 @@ import { recordRedrawPace, redrawPaceOf } from "./redrawPace.ts"
 import { replyPageEnd } from "./replyPage.ts"
 import { boardAgentOf, boardStageRecord } from "./runBoard.ts"
 
-/** The registry name the latest fragments live under. */
 const PANE_NOW_REGISTRY_NAME = "claude-pane-now"
 
 /** The longest one fragment encodes to, which leaves a page's frame and the first fragment room in one reply. */
@@ -60,13 +60,11 @@ const TEXT_LIMITS = [
 /** The colon and blank a selection that is empty leaves at the end of the tracker's heading. */
 const TRAILING_COLON = /: $/u
 
-/** What the mod reads: the digest that names the fragments and the fragments. */
 interface PaneNowKept {
   digest: string
   fragments: readonly PaneNowFragment[]
 }
 
-/** The part of the head that does not depend on the fragments. */
 type HeadBody = Omit<PaneNowHead, "total" | "digest">
 
 /** Protocol and enum fields whose strings must never be truncated on the wire. */
@@ -253,12 +251,15 @@ function paneNowParts(
   return { head: { ...body, total: fragments.length, digest }, fragments }
 }
 
-/** The latest fragments; a fresh engine holds none. */
 function latestPaneNow(): PaneNowKept {
   return reloadSafeRegistry(
     PANE_NOW_REGISTRY_NAME,
     (): PaneNowKept => ({ digest: "0".repeat(PANE_DIGEST_CHARACTERS), fragments: [] }),
   )
+}
+
+function panePlanPoll(): DashboardPlanPoll {
+  return reloadSafeRegistry("claude-pane-plan-poll", () => ({}))
 }
 
 /** Keeps `parts` as the fragments the mod's page requests read, in place of the ones before. */
@@ -296,6 +297,7 @@ async function loadPaneNow(
   now = Date.now(),
 ): Promise<{ head: PaneNowHead; plans: readonly DashboardPlan[] }> {
   const inputs = await loadNowViewInputs(root, {
+    planPoll: panePlanPoll(),
     workFreshMs: TRACKER_LOOK_FRESH_MS,
     backgroundTracker: true,
     now,
@@ -308,4 +310,4 @@ async function loadPaneNow(
   return { head: parts.head, plans: inputs.plans }
 }
 
-export { cutText, loadPaneNow, paneNowParts, paneNowReply, queueOf, rememberPaneNow }
+export { cutText, loadPaneNow, paneNowParts, paneNowReply, panePlanPoll, queueOf, rememberPaneNow }
