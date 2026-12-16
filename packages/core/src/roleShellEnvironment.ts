@@ -80,6 +80,7 @@ function environmentFileContent(
 
 export {
   CLEAR_ENVIRONMENT_WORD,
+  ENVIRONMENT_FILE_DESCRIPTOR,
   ENVIRONMENT_LOADER,
   environmentArguments,
   environmentFileContent,

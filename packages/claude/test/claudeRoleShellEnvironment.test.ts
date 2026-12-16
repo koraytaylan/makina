@@ -7,7 +7,10 @@ import { implementingArchitectRules } from "@makina/core/factoryRoles.ts"
 import { PERMISSION_MODULUS, PRIVATE_FILE_MODE } from "@makina/core/fsPath.ts"
 import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "@makina/core/roleCheckoutOnly.ts"
 import { sandboxAvailable } from "@makina/core/roleConfinement.ts"
-import { environmentArguments } from "@makina/core/roleShellEnvironment.ts"
+import {
+  ENVIRONMENT_FILE_DESCRIPTOR,
+  environmentArguments,
+} from "@makina/core/roleShellEnvironment.ts"
 import { TMP_VARIABLE, withEnv } from "@makina/core/test/env.ts"
 import { bySandbox } from "@makina/core/test/sandboxMechanism.ts"
 import type { PermissionRule } from "@makina/core/types.ts"
@@ -161,10 +164,18 @@ describe.skipIf(!BUBBLEWRAP)("under bubblewrap", () => {
 
 describe.skipIf(!BUBBLEWRAP)("the environment file under bubblewrap", () => {
   test("the descriptor that carried the environment is closed before the shell runs", async () => {
-    const f = await fixture(PLAIN_RULES)
-    const verdict = await ask(f, "Bash", { command: "(: <&9) 2>/dev/null || echo closed" })
+    const base = await fixture(PLAIN_RULES)
+    // An empty TMPDIR disables the recorder, which reuses the descriptor number for its job lock.
+    const f = await withRoleVariables(base, PLAIN_RULES, {
+      [TMP_VARIABLE]: "",
+      [ROLE_MARK]: SECRET_VALUE,
+    })
+    const verdict = await ask(f, "Bash", {
+      command: `printf '%s\\n' "$${ROLE_MARK}"; (: <&${ENVIRONMENT_FILE_DESCRIPTOR}) 2>/dev/null || echo closed`,
+    })
+    expect(verdict.decision).toBe("allow")
     const run = await runCommand(String(verdict.input?.command), f.checkout)
-    expect(run).toMatchObject({ code: 0, stdout: "closed\n" })
+    expect(run).toMatchObject({ code: 0, stdout: `${SECRET_VALUE}\nclosed\n` })
   })
 
   test("the real hook program, sealed as a role process is, rewrites a Bash call that runs confined", async () => {

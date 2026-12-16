@@ -162,9 +162,8 @@ test("a Bash role not confined to its checkout runs confined, role state masked,
   const command = String(verdict.input?.command)
   expect(command.startsWith(bySandbox(`${BWRAP_PREFIX} `, `${SEATBELT_PROGRAM} -p `))).toBe(true)
   expect(command).toContain(bySandbox(`'--tmpfs' '${f.stateRoot}'`, `(subpath "${f.stateRoot}")`))
-  // Bubblewrap runs the shell itself. Seatbelt's loader is handed the command as a word, and macOS always names
-  // a TMPDIR, so there the command is the last, quoted word of its recording shell.
-  expect(command).toContain(bySandbox("-c 'make check'", "'\\''make check'\\''' 9< "))
+  // Both sandboxes pass the command as the final argument of the quoted job recorder.
+  expect(command).toContain(" '\\''make check'\\''' ")
 })
 
 test("Bash is refused for a role whose rules deny it, without any rewrite", async () => {
