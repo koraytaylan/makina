@@ -73,7 +73,7 @@ test(
       const delivered = await run()
       const head = await branchHead(h.root, BRANCH)
       expect(delivered).toStartWith(`delivered: plan ${SLUG} — 2/2 task(s) landed`)
-      expect(delivered).toEndWith("; it lands on main when the request is merged")
+      expect(delivered).toContain("; it lands on main when the request is merged\nRun timing")
       const fixture = { parent: "", root: h.root, remote: h.remote, base }
       expect(await remoteRef(fixture, `refs/heads/${BRANCH}`)).toBe(head)
       expect(h.github.pullRequest(1)).toMatchObject({ branch: BRANCH, base: "main", head })
