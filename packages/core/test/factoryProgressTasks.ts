@@ -1,12 +1,13 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { planBranchName, registeredTask } from "../src/checkpoint.ts"
+import { CHECKPOINT_FILE, planBranchName, registeredTask } from "../src/checkpoint.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { NO_ACCESS_MODE, READ_WRITE_MODE, RUNS_AS_ROOT } from "./execution.ts"
 import {
   CLOCK_TICK_MS,
   FIXTURE_BASE_OID,
+  OLD_LOCK_TIME,
   runModule,
   scratch,
   tasksModule,
@@ -15,6 +16,34 @@ import {
 } from "./factoryProgressFixtures.ts"
 
 export function registerIdentityMemoTests(): void {
+  test("a changing run leaves historical checkpoints and unchanged task packets cached", async () => {
+    const root = await scratch()
+    const current = "0002-current"
+    await Promise.all(
+      ["0001-history", current].map(async (slug, startedAt) => {
+        const dir = await writeProgressFixture(root, slug)
+        await writeCheckpoint(root, slug, { phase: "landed", startedAt })
+        await utimes(join(dir, CHECKPOINT_FILE), OLD_LOCK_TIME, OLD_LOCK_TIME)
+      }),
+    )
+    const reads = spyOn(await import("../src/checkpoint.ts"), "loadCheckpoint")
+    const packets = spyOn(tasksModule, "readPlanTasks")
+    try {
+      expect((await loadFactoryProgress(root, "session-1"))?.slug).toBe(current)
+      reads.mockClear()
+      await writeCheckpoint(root, current, { phase: "stopped", startedAt: 1 })
+      expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+        slug: current,
+        phase: "stopped",
+      })
+      expect(reads.mock.calls.map(([, slug]) => slug)).toEqual([current])
+      expect(packets).toHaveBeenCalledTimes(1)
+    } finally {
+      reads.mockRestore()
+      packets.mockRestore()
+    }
+  })
+
   test("a poll re-reads packets only when their identity changes, and re-reads a same-size rewrite", async () => {
     const root = await scratch()
     await writeProgressFixture(root, "0001-memo")
