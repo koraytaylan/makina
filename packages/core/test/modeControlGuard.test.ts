@@ -7,7 +7,9 @@ import { underLockGuard } from "../src/checkpointLock.ts"
 import {
   liveModes,
   type ModeTarget,
+  readWatchRecord,
   resumableWatch,
+  resumeWatchControl,
   startWatchControl,
   watchRecordPath,
   writeWatchRecord,
@@ -51,6 +53,16 @@ afterEach(() => {
 function heldWatchGuard(): string {
   return heldGuardText(atWorkOnLockText(watchFile("watch.lock")), watchGuard(), process.pid)
 }
+
+test("a stop marker left after startup reads the record still turns the watch off", async () => {
+  await writeWatchRecord(root, RECORD)
+  expect(await resumableWatch(root)).toEqual(RECORD)
+  await plantDeadWatch()
+  await writeFile(watchFile("watch.stop"), "1\n")
+  expect(await resumeWatchControl(RECORD, never(), POLLING)).toBeUndefined()
+  expect(await readWatchRecord(root)).toBeUndefined()
+  await expect(readdir(dirname(watchRecordPath(root)))).rejects.toThrow("ENOENT")
+})
 
 test(
   "looks racing over a dead watch's lock agree: every load resumes the watch, and no look lists it",

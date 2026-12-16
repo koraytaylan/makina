@@ -20,8 +20,8 @@ import {
   registeredWatchOf,
   removeWatchRecord,
   requestWatchStop,
+  underWatchGuard,
   unverifiedWatchText,
-  watchIsLive,
 } from "./modeControl.ts"
 import { commandArgument, watchCommandPrefixPattern } from "./patterns.ts"
 import type { MakinaCommand, MakinaToolResult } from "./pluginContract.ts"
@@ -174,17 +174,17 @@ function stopRequestedText(lockError: string | undefined): string {
 
 /**
  * Stop the watch. A watch whose lock cannot be verified is stopped in case it runs, and the answer
- * names the cause. With none running, a record that would resume it at the next load is removed,
- * so it does not resume; neither case is a failure.
+ * names the cause. With none running, remove the saved record while the repository's guard keeps
+ * a start from registering between the live check and the removal.
  */
-async function stopWatchCommand(root: string): Promise<MakinaToolResult> {
-  const registered = await registeredWatchOf(root)
+async function stopWatchCommand(root: string, repository: string): Promise<MakinaToolResult> {
+  const registered = await registeredWatchOf(root, repository)
   if (registered !== undefined) {
     try {
       await requestWatchStop(root)
       return { content: stopRequestedText(registered.lockError) }
     } catch (error) {
-      if (await watchIsLive(root)) {
+      if ((await registeredWatchOf(root, repository)) !== undefined) {
         return { content: `${WATCH_NAME} stop failed: ${errorMessage(error)}`, failed: true }
       }
     }
@@ -192,14 +192,14 @@ async function stopWatchCommand(root: string): Promise<MakinaToolResult> {
   let damaged: string | undefined
   let record: Awaited<ReturnType<typeof readWatchRecord>>
   try {
-    record = await readWatchRecord(root)
+    record = await readWatchRecord(root, repository)
   } catch (error) {
     damaged = errorMessage(error)
   }
   if (record === undefined && damaged === undefined) {
     return { content: "No watch is running for this repository." }
   }
-  await removeWatchRecord(root)
+  await removeWatchRecord(root, repository)
   if (damaged !== undefined) {
     return {
       content: `No watch is running for this repository; its damaged record was removed, so no watch resumes at the next plugin load (${damaged}).`,
@@ -227,7 +227,7 @@ async function watchCommand(
     return startWatchCommand(workflows, request)
   }
   if (action === "stop") {
-    return stopWatchCommand(request.root)
+    return underWatchGuard(request.root, (repository) => stopWatchCommand(request.root, repository))
   }
   if (action === "status") {
     return { content: await watchStatusText(request.root, request.sessionId) }

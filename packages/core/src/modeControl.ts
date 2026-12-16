@@ -6,6 +6,7 @@
  */
 import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import {
   type ControlKind,
   type ControlOptions,
@@ -159,14 +160,19 @@ async function opposingModeRefusal(
   return undefined
 }
 
-/** Acquire the control lock for `spec`, reaping one dead owner on `EEXIST` before refusing. */
+/** Register under the repository's mode guard, ruling out the opposing mode and reaping a dead owner. */
 async function registerExclusiveControl(
   spec: ExclusiveModeSpec,
   checkout: string,
   parent: AbortSignal,
-  options: ModeOptions & { readonly reaping: boolean; readonly repository: string },
+  options: ModeOptions & { readonly reaping?: false; readonly repository: string },
 ): Promise<ModeControl> {
-  const { kind, modeKey, token, busyText, repository } = specWithRepo(spec, options)
+  const { kind, modeKey, token, busyText } = spec
+  const { repository } = options
+  const conflicting = await opposingModeRefusal(modeKey, checkout, repository)
+  if (conflicting !== undefined) {
+    throw new Error(asRefusal(conflicting))
+  }
   const label = MODE_LABELS[modeKey]
   const refusalText = (lockError: string | undefined) =>
     unverifiedModeText(modeKey, lockError) ?? busyText
@@ -185,7 +191,7 @@ async function registerExclusiveControl(
     if (errorCode(error) !== FILE_EXISTS_CODE) {
       throw error
     }
-    if (!options.reaping) {
+    if (options.reaping === false) {
       throw new Error(asRefusal(refusalText(undefined)), { cause: error })
     }
     const [listed] = await liveControls(kind, checkout, repository)
@@ -196,40 +202,17 @@ async function registerExclusiveControl(
   }
 }
 
-function specWithRepo(
+/** Hold the repository's guard across a mode's registration or the removal of a dormant watch. */
+async function underModeGuard<T>(
   spec: ExclusiveModeSpec,
-  options: { readonly repository: string },
-): ExclusiveModeSpec & { readonly repository: string } {
-  return { ...spec, repository: options.repository }
-}
-
-/** Register one exclusive mode lock, reaping any dead owner on EEXIST and refusing a live/unverified holder. */
-async function startExclusiveControl(
-  spec: ExclusiveModeSpec,
-  checkout: string,
-  parent: AbortSignal,
-  options: ModeOptions = {},
-): Promise<ModeControl> {
+  repository: string,
+  step: () => Promise<T>,
+): Promise<T> {
   const { modeKey, busyText } = spec
-  const repository = await repositoryIdentity(checkout)
   const guard = modeGuardPath(repository)
   await mkdir(dirname(guard), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   try {
-    return await underLockGuard(
-      guard,
-      `${MODE_LABELS[modeKey]} mode startup is active`,
-      async () => {
-        const conflicting = await opposingModeRefusal(modeKey, checkout, repository)
-        if (conflicting !== undefined) {
-          throw new Error(asRefusal(conflicting))
-        }
-        return registerExclusiveControl(spec, checkout, parent, {
-          ...options,
-          reaping: true,
-          repository,
-        })
-      },
-    )
+    return await underLockGuard(guard, `${MODE_LABELS[modeKey]} mode startup is active`, step)
   } catch (error) {
     if (error instanceof LockHeldError) {
       const refusal = unverifiedModeText(modeKey, error.message) ?? busyText
@@ -240,12 +223,15 @@ async function startExclusiveControl(
 }
 
 /** Register the one auto mode of `checkout`'s repository, so a second auto mode is refused and a kill switch ends it. */
-function startAutoModeControl(
+async function startAutoModeControl(
   checkout: string,
   parent: AbortSignal,
   options: ModeOptions = {},
 ): Promise<ModeControl> {
-  return startExclusiveControl(AUTO_MODE_SPEC, checkout, parent, options)
+  const repository = await repositoryIdentity(checkout)
+  return underModeGuard(AUTO_MODE_SPEC, repository, () =>
+    registerExclusiveControl(AUTO_MODE_SPEC, checkout, parent, { ...options, repository }),
+  )
 }
 
 /** What every surface says of a registered watch whose lock could not be judged ({@link unverifiedModeText}). */
@@ -271,7 +257,33 @@ function startWatchControl(
   parent: AbortSignal,
   options: ModeOptions = {},
 ): Promise<ModeControl> {
-  return startExclusiveControl(WATCH_SPEC, checkout, parent, options)
+  return underWatchGuard(checkout, (repository) =>
+    registerExclusiveControl(WATCH_SPEC, checkout, parent, { ...options, repository }),
+  )
+}
+
+/** Serialize the watch's registration and the decisions that can remove its saved record. */
+async function underWatchGuard<T>(
+  checkout: string,
+  step: (repository: string) => Promise<T>,
+): Promise<T> {
+  const repository = await repositoryIdentity(checkout)
+  return underModeGuard(WATCH_SPEC, repository, () => step(repository))
+}
+
+/** Reserve the watch only while the record read before locating its conversation still agrees. */
+function resumeWatchControl(
+  start: WatchStart,
+  parent: AbortSignal,
+  options: ModeOptions,
+): Promise<ModeControl | undefined> {
+  return underWatchGuard(start.root, async (repository) => {
+    const current = await resumableWatchRecord(start.root, repository, true)
+    if (!isDeepStrictEqual(current, start)) {
+      return
+    }
+    return registerExclusiveControl(WATCH_SPEC, start.root, parent, { ...options, repository })
+  })
 }
 
 function liveModeAttempts(
@@ -471,13 +483,21 @@ async function removeWatchRecord(checkout: string, repository?: string): Promise
  * @throws {Error} When the watch's lock cannot be judged: a watch may be running, so none is
  * resumed, the record is kept and the cause is named.
  */
-async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
-  const repository = await repositoryIdentity(root)
+async function resumableWatchRecord(
+  root: string,
+  repository: string,
+  guarded: boolean,
+): Promise<WatchRecord | undefined> {
   const record = await readWatchRecord(root, repository)
   if (record === undefined || record.root !== root) {
     return undefined
   }
   const stopRequested = await pathPresent(controlStopPath(WATCH, repository, WATCH_TOKEN))
+  if (stopRequested && !guarded) {
+    return underModeGuard(WATCH_SPEC, repository, () =>
+      resumableWatchRecord(root, repository, true),
+    )
+  }
   const [listed] = await liveControls(WATCH, root, repository)
   if (listed?.lockError !== undefined) {
     throw new Error(registeredWatch(listed))
@@ -489,7 +509,16 @@ async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
     await removeWatchRecord(root, repository)
     return undefined
   }
-  return record
+  if (!guarded) {
+    return record
+  }
+  // A watch can finish unloading and save newer history right up until it releases its lock.
+  return readWatchRecord(root, repository)
+}
+
+async function resumableWatch(root: string): Promise<WatchRecord | undefined> {
+  const repository = await repositoryIdentity(root)
+  return resumableWatchRecord(root, repository, false)
 }
 
 export type { ModeTarget, WatchRecord, WatchScope, WatchStart }
@@ -508,8 +537,10 @@ export {
   requestModeStop,
   requestWatchStop,
   resumableWatch,
+  resumeWatchControl,
   startAutoModeControl,
   startWatchControl,
+  underWatchGuard,
   unverifiedWatchText,
   WATCH,
   WATCH_STOP_REASON,

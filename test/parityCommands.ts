@@ -42,6 +42,7 @@ import { makinaHost } from "@makina/opencode/test/pluginHooks.ts"
 import { admissionScenarios, autoModeListingScenarios } from "./parityAutoMode.ts"
 import type { Hosted } from "./parityHosts.ts"
 import { itemCommandScenarios } from "./parityItemCommands.ts"
+import { watchResumeScenarios } from "./parityWatchResume.ts"
 
 /** The one task of the parity plan. */
 const TASK = "add-math-functions"
@@ -230,6 +231,7 @@ function commandScenarios(
   )
   itemCommandScenarios(() => hostFor(hostName, true), toldBy)
   watchCommandScenario(hostName, hostFor)
+  watchResumeScenarios(() => hostFor(hostName, true))
   stopPlanCommandScenario(hostName, hostFor)
   approveCommandScenario(hostName, hostFor)
 }

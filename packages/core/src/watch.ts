@@ -9,8 +9,10 @@ import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { intakeStep } from "./intake.ts"
 import { journalFailure } from "./journal.ts"
+import type { ModeControl } from "./modeAttempts.ts"
 import {
   removeWatchRecord,
+  resumeWatchControl,
   startWatchControl,
   type WatchStart,
   writeWatchRecord,
@@ -68,9 +70,28 @@ function watchPorts(
   }
 }
 
+function registerWatch(
+  host: WatchHost,
+  start: WatchStart,
+  mode: "start" | "resume",
+): Promise<ModeControl | undefined> {
+  const { log, lifetime } = host
+  const name = runName(start.item)
+  const options = {
+    pollIntervalMs: host.ports.controlPollMs,
+    onCleanupFailure: (step: string, error: unknown) =>
+      log(`${name} could not ${step}: ${errorMessage(error)}`),
+  }
+  if (mode === "resume") {
+    return resumeWatchControl(start, lifetime.signal, options)
+  }
+  return startWatchControl(start.root, lifetime.signal, options)
+}
+
 /**
  * Register the watch of `start.root`'s repository, record that it is on, and run it detached for
- * the plugin's lifetime, reporting to `start.sessionId`.
+ * the plugin's lifetime, reporting to `start.sessionId`. A resume whose saved record is no longer
+ * current starts nothing and returns false.
  * @throws {Error} A refusal when a watch of the repository is already registered, or the failure
  * to register it or to write its record; nothing is left registered then.
  */
@@ -78,13 +99,14 @@ async function beginWatch(
   host: WatchHost,
   start: WatchStart,
   config: FactoryConfig,
-): Promise<void> {
+  mode: "start" | "resume" = "start",
+): Promise<boolean> {
   const { log, lifetime } = host
+  const control = await registerWatch(host, start, mode)
+  if (control === undefined) {
+    return false
+  }
   const name = runName(start.item)
-  const control = await startWatchControl(start.root, lifetime.signal, {
-    pollIntervalMs: host.ports.controlPollMs,
-    onCleanupFailure: (step, error) => log(`${name} could not ${step}: ${errorMessage(error)}`),
-  })
   try {
     await writeWatchRecord(start.root, start)
   } catch (error) {
@@ -130,6 +152,7 @@ async function beginWatch(
     config,
   }
   ignoreRejection(lifetime.hold(runWatch(watch, start)))
+  return true
 }
 
 /** How the watch ends now, or undefined while it goes on: a person's stop wins over an unload. */

@@ -3095,6 +3095,8 @@ reports an unchanged failure to the conversation once.
   already has a stop request. Landed work is preserved. A stopped watch stays
   off. With no watch running, `/makina-watch stop` turns off a watch that
   would have resumed at the next plugin load, or says that none is running.
+  Stopping while startup locates the conversation cancels that resume too.
+  If another watch replaced the saved record, startup leaves the replacement alone.
 - **Inspect:** `/makina-watch status` says whether the watch is on, since
   when and in which conversation, what it last did and what it does or waits
   for now, the plans in review with their requests, and the items taken from

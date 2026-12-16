@@ -2,8 +2,9 @@
  * The watch's restart: a plugin load that finds the record of a watch that is on, with no live
  * watch and no stop asked, resumes it in the conversation the record names, after the startup
  * auto-resume pass was started, so its first pass waits for the runs that pass adopts. Only the
- * instance loaded at that conversation's location resumes it. Nothing here fails the load: a
- * damaged record or a conversation that cannot be read is logged, and the record is kept.
+ * instance loaded at that conversation's location resumes it, and only while the saved record
+ * still agrees when the watch registers. Nothing here fails the load: a damaged record or a
+ * conversation that cannot be read is logged, and the record is kept.
  */
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig, parseFactoryConfig } from "./config.ts"
@@ -79,7 +80,7 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
       )
       return
     }
-    await beginWatch(
+    const started = await beginWatch(
       {
         log,
         lifetime: workflows.lifetime,
@@ -88,7 +89,11 @@ async function resumeWatchAtLoad(workflows: WatchWorkflows, directory: string): 
       },
       record,
       await startingSettings(root, log),
+      "resume",
     )
+    if (!started) {
+      return
+    }
     await say(
       { log, notify },
       `${runName(item)} resumed after a host plugin reload; it first waits for the runs this load resumes.`,
