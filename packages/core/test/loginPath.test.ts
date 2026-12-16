@@ -8,7 +8,7 @@ import { LOGIN_PATH_REGISTRY_KEY, loginShellPath, mergedSearchPath } from "../sr
 import { proofDigest } from "../src/proofDigest.ts"
 import { runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
-import { scratchDirectories, sh } from "./execution.ts"
+import { scratchDirectories } from "./execution.ts"
 import { journalOfType, testJournal } from "./journalFixture.ts"
 import { programStub } from "./programStub.ts"
 
@@ -76,14 +76,19 @@ const LOGIN_SHELL = "SHELL"
 
 test("the login-shell probe is journaled with its exit status and the number of variables it read, never with what they hold", async () => {
   const directory = await loginFixture()
-  const stub = await programStub(
-    "login-shell",
-    `exec /usr/bin/env -i PLAIN_NAME=${OPAQUE_VALUE} ${SEARCH_PATH}=${STUB_LOGIN_PATH} /bin/bash -c "$2"`,
+  // Only the framed entries count. A second shell's combined stdout and stderr can include profile noise.
+  const variables = [`PLAIN_NAME=${OPAQUE_VALUE}`, `${SEARCH_PATH}=${STUB_LOGIN_PATH}`]
+  const bin = await programStub(
+    "env",
+    `[ "$1" = -0 ] || exit 1
+printf '%s\\0' ${variables.map(shellQuote).join(" ")}`,
   )
-  const shell = join(stub, "login-shell")
-  const listed = await sh(directory, `${shellQuote(shell)} -ilc 'env -0'`)
-  const variables = listed.output.split("\0").filter((entry) => entry.includes("="))
-  expect(variables).toContain(`PLAIN_NAME=${OPAQUE_VALUE}`)
+  const shell = await fakeLoginShell(
+    directory,
+    `printf 'profile=noise\\0' >&2
+export PATH=${shellQuote(bin)}
+exec /bin/bash -c "$2"`,
+  )
   const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
     LOGIN_PATH_REGISTRY_KEY,
     () => ({}),
