@@ -219,9 +219,10 @@ export async function fixture(
   } else {
     checkout = await linkedCheckout(root)
   }
-  const stateRoot = await scratch()
+  // A glob over the parent must see only this fixture, even in a shared cache.
+  const stateRoot = join(await scratch(), "state")
   const stateDir = join(stateRoot, "role")
-  await mkdir(stateDir)
+  await mkdir(stateDir, { recursive: true })
   const confinement = await roleConfinement(checkout)
   const rulesPath = join(stateDir, RULES_FILE)
   const made: Fixture = { checkout, stateRoot, stateDir, rulesPath, digest: "", root, confinement }
