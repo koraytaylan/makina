@@ -86,8 +86,7 @@ const MAX_GATE_EVIDENCE_CHARACTERS = 3000
 /**
  * Judge the plan tier on the plan checkout until it passes or a failure stands. A gate whose own
  * command failed is corrected in the run and the whole tier judges the corrected tree from its
- * first gate; a correction the next sweep proves is not charged to the run's budget. The duration
- * of the first sweep is kept on the checkpoint, which decides whether later landings are swept.
+ * first gate; a correction the next sweep proves is not charged to the run's budget.
  * @returns The accepted plan head, or the failed sweep with why no correction stood.
  */
 function runPlanTier(
@@ -97,12 +96,8 @@ function runPlanTier(
   tier: PlanTier & { occasion: SweepOccasion },
 ): Promise<IntegrationOutcome | (FailedSweep & { uncorrected?: string })> {
   let corrected = false
-  return repeatSequentially(async (attempt) => {
+  return repeatSequentially(async () => {
     const sweep = await sweepPlanTier(deps, checkpoint, integrationWorktree, tier)
-    if (attempt === 0) {
-      checkpoint.planTierMs = sweep.cleanPassMs
-      await saveCheckpoint(deps.root, checkpoint)
-    }
     if (!("failures" in sweep)) {
       if (corrected) {
         // The correction is judged now: the tier passes on the tree it left.
@@ -165,13 +160,13 @@ async function sweepPlanTier(
   checkpoint: Checkpoint,
   integrationWorktree: string,
   tier: PlanTier & { occasion: SweepOccasion },
-): Promise<(IntegrationOutcome | FailedSweep) & { cleanPassMs: number }> {
+): Promise<IntegrationOutcome | FailedSweep> {
   const { gates, repeats, occasion } = tier
   const started = Date.now()
   reportTaskStage(deps, INTEGRATION_CARD, "gates")
   const rows = cardGateRows(runCardAgentSink(deps, INTEGRATION_CARD))
   const inputDigests = new Map<number, string>()
-  const { sweep, pass, cleanPassMs } = await runTierGates(deps, checkpoint, integrationWorktree, {
+  const { sweep, pass } = await runTierGates(deps, checkpoint, integrationWorktree, {
     ...tier,
     started,
     rows,
@@ -195,7 +190,7 @@ async function sweepPlanTier(
     await discardFixLeftovers(deps, checkpoint, integrationWorktree, pass)
   }
   if (failures.length > 0) {
-    return { failures, ran: results.length, cleanPassMs }
+    return { failures, ran: results.length }
   }
   await roleMilestone(
     deps.api,
@@ -205,7 +200,7 @@ async function sweepPlanTier(
   )
   const head = await revParse(integrationWorktree, "HEAD")
   deps.log(`${occasion.label} passed (${gates.length}/${gates.length}); ${occasion.next}.`)
-  return { ok: true, plan: deps.plan, head, cleanPassMs }
+  return { ok: true, plan: deps.plan, head }
 }
 
 /**
@@ -223,7 +218,7 @@ async function runTierGates(
     rows: CardGateRows | undefined
     inputDigests: Map<number, string>
   },
-): Promise<{ sweep: FixedSweep; pass: CheckoutState | undefined; cleanPassMs: number }> {
+): Promise<{ sweep: FixedSweep; pass: CheckoutState | undefined }> {
   const { gates, started, rows, repeats, occasion } = sweeping
   await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
   notices.post(
@@ -239,7 +234,6 @@ async function runTierGates(
   })
   const report = integrationGateReporter(deps, started, notices.post)
   let pass: CheckoutState | undefined
-  let passStarted = started
   try {
     const sweep = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
       signal: deps.signal,
@@ -254,7 +248,6 @@ async function runTierGates(
       rejectCheckoutChanges: true,
       continueAfterFailure: true,
       beforePass: async () => {
-        passStarted = Date.now()
         pass = await checkoutState(integrationWorktree, deps.signal)
         return pass.snapshot
       },
@@ -265,7 +258,7 @@ async function runTierGates(
       },
       settleFixes: (fixes) => commitGateFixes(deps, checkpoint, integrationWorktree, fixes),
     })
-    return { sweep, pass, cleanPassMs: Date.now() - passStarted }
+    return { sweep, pass }
   } finally {
     rows?.settle(deps.signal)
   }

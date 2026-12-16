@@ -6,6 +6,7 @@
  * and only while one whole sweep stays within `planGateSeconds` (zero turns them off): a longer
  * plan tier runs once, after the last task, so its cost never grows with the plan's task count.
  */
+import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
@@ -99,11 +100,15 @@ async function sweepLanding(deps: FactoryDeps, run: LandingSweepRun): Promise<bo
   if (gates.length === 0) {
     return false
   }
+  // Measure the whole time the tier holds the landing chain, including fixes and corrections.
+  const started = performance.now()
   const outcome = await runPlanTier({ ...deps, plan }, checkpoint, integrationWorktree, {
     gates,
     repeats,
     occasion: LANDING_SWEEP,
   })
+  checkpoint.planTierMs = Math.ceil(performance.now() - started)
+  await saveCheckpoint(deps.root, checkpoint)
   if (!("failures" in outcome)) {
     return true
   }

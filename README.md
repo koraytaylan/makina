@@ -537,7 +537,10 @@ reviewer changed, from the plan checkout, the run fails there: the checkout is
 left as found and nothing more is committed in it. Only then does a
 failure fail the plan closed, with nothing merged to the base branch. The same
 sweep, fixes and correction also run after landings while the run's other tasks
-still run, as long as one whole sweep stays within `caps.plan_gate_seconds`:
+still run. The host counts the entire landing sweep against `caps.plan_gate_seconds`,
+including fixes, failure confirmation, architect corrections, review and reruns.
+A sweep that exceeds the threshold finishes, then the host skips further
+intermediate sweeps and still runs the final gates. While sweeps continue,
 one sweep serves every landing since the last one began, so the plan branch is
 corrected when a landing breaks it and later tasks fork from a tree that
 passes. A failure a landing sweep leaves standing, or a sweep that itself fails,
@@ -1786,7 +1789,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
 | `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry; also the corrections of failing final plan gates one run may spend, one given back each time the plan tier then passes on the corrected tree |
 | `caps.task_amendments` | `3` | plan-amendment escalations one task may spend on architect-owned plan blockers, and on an architect standing by work the review rejected, before another fails it; an amendment that only adds toolchains is refunded |
-| `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; a slower plan tier is swept after the first landing only (which measures it) and then once after the last task; `0` never sweeps a landing |
+| `caps.plan_gate_seconds` | `120` | the longest one whole sweep of the plan-tier gates may take and still run after landings during a run, so a landing that breaks the combined tree is corrected when it lands; once a sweep exceeds this duration, the next sweep is the mandatory final one; `0` never sweeps a landing |
 | `caps.gate_confirm_seconds` | `60` | the longest a failed final plan gate may have run and still be run a second time to confirm the failure; a longer gate's first failure stands |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |

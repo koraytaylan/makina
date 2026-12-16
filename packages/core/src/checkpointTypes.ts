@@ -259,7 +259,7 @@ export interface Checkpoint {
    * returns the checkout to that head first.
    */
   planCorrection?: PlanCorrectionRecord
-  /** How long the plan tier's last first sweep took, in milliseconds; decides whether landings are swept. */
+  /** Elapsed milliseconds of the last whole landing sweep, used to decide whether to sweep again. */
   planTierMs?: number
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals

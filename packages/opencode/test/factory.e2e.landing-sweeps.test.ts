@@ -153,6 +153,29 @@ test(
 )
 
 test(
+  "the landing threshold includes the approved fix and the final gates keep that measurement",
+  async () => {
+    const h = await harness(
+      "landing-sweep-slow-fix",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      { fanout: true },
+    )
+    h.config.planGateSeconds = 1
+    h.config.gates.push({
+      ...NOTICE_GATE,
+      fix: `${SLOW_GATE.command} && echo notice > ${REQUIRED_FILE}`,
+    })
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    expect(landingSweeps(h)).toBe(1)
+    expect(logged(h.logs, "longer than the 1s a landing is swept within")).toBeGreaterThan(-1)
+    const oneSecondMs = 1000
+    expect((await loadCheckpoint(h.root, PLAN_SLUG))?.planTierMs).toBeGreaterThan(oneSecondMs)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a run whose task worker throws does not settle while a landing sweep it started still runs",
   async () => {
     const correcting = Promise.withResolvers<void>()
