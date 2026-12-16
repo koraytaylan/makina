@@ -1,6 +1,7 @@
 /** Feedback round packets: review notes reach the architect and the reviewer only as bounded, quoted data. */
 
 import { expect, test } from "bun:test"
+import { feedbackBatch, MAX_ANSWERED_IDS, MAX_FEEDBACK_NOTES } from "../src/feedbackBatch.ts"
 import type { ReviewNote } from "../src/forge.ts"
 import {
   FEEDBACK_REVIEW_LEAD,
@@ -86,4 +87,34 @@ test("an earlier discarded answer's reason reaches the next architect", () => {
   expect(first).not.toContain("An earlier answer was discarded")
   expect(second).toContain("An earlier answer was discarded")
   expect(second).toContain("review rejected: breaks callers")
+})
+
+test("a packet-limited batch continues at the same cursor without quoting an answered note twice", () => {
+  const notes = Array.from({ length: MANY_NOTES }, (_, index) => ({
+    ...note(`${index}${"x".repeat(MANY_NOTE_CHARACTERS)}`),
+    id: String(index),
+  }))
+  const read = { notes, changesRequested: true, cursor: notes.at(-1)?.at }
+  const first = feedbackBatch(read, undefined)
+  const second = feedbackBatch(read, first.cursor, first.answered)
+  expect(first.outstanding).toBe(second.notes.length)
+  expect(first.cursor).toBeUndefined()
+  expect(second.cursor).toBe(read.cursor)
+  expect([...first.notes, ...second.notes]).toEqual(notes)
+  for (const batch of [first, second]) {
+    expect(quotation(feedbackRoundPacket(input(batch.notes), undefined)).omitted).toBe(0)
+    expect(quotation(feedbackReviewPacket(input(batch.notes), "diff")).omitted).toBe(0)
+  }
+})
+
+test("a full answer history refuses another partial batch without changing the history", () => {
+  const answered = Array.from({ length: MAX_ANSWERED_IDS }, (_, i) => String(i))
+  const notes = Array.from({ length: MAX_FEEDBACK_NOTES + 1 }, (_, i) => ({
+    ...note("edit"),
+    id: `note:${i}`,
+  }))
+  expect(() =>
+    feedbackBatch({ notes, changesRequested: true, cursor: undefined }, undefined, answered),
+  ).toThrow("No round was started")
+  expect(answered).toHaveLength(MAX_ANSWERED_IDS)
 })

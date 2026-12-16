@@ -308,6 +308,7 @@ async function recordAnswered(
   delivery.head = head
   delivery.rounds += 1
   delivery.feedbackCursor = cursor
+  delivery.answered = delivery.round?.answered
   delivery.round = undefined
   if (fault !== undefined) {
     delivery.feedbackStopped = true

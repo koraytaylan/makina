@@ -46,6 +46,10 @@ test("a checkpoint in review keeps its delivery record across a save and a load"
 })
 
 test.each([
+  [
+    "an unfinished feedback batch",
+    { answered: ["review:3"], round: { kept: DELIVERY.head, answered: ["review:3", "comment:4"] } },
+  ],
   ["a destination digest", { destination: "b".repeat(SHA256_OID_LENGTH) }],
   ["a SHA-256 head", { head: "b".repeat(SHA256_OID_LENGTH) }],
   ["a feedback round under way", { round: { kept: "c".repeat(COMMIT_OID_LENGTH) } }],
@@ -112,6 +116,16 @@ test.each([
     "a closed mark that is neither true nor false",
     { ...DELIVERY, closed: "yes" },
     "delivery.closed is not true or false",
+  ],
+  [
+    "duplicate note IDs",
+    { ...DELIVERY, answered: ["review:1", "review:1"] },
+    "delivery.answered must be",
+  ],
+  [
+    "an empty round batch",
+    { ...DELIVERY, round: { kept: DELIVERY.head, answered: [] } },
+    "delivery.round.answered must be",
   ],
   ["an unparsable url", { ...DELIVERY, url: "not a url" }, "delivery.url is not a valid URL"],
   [

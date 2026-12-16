@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { errorMessage } from "../src/errorMessage.ts"
+import { MAX_FEEDBACK_NOTES } from "../src/feedbackBatch.ts"
 import { githubForge } from "../src/forgeGithub.ts"
-import { MAX_NOTE_CHARACTERS, MAX_NOTES } from "../src/forgeGithubFeedback.ts"
+import { MAX_NOTE_CHARACTERS } from "../src/forgeGithubFeedback.ts"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import type { FakeGithub } from "./fakeGithub.ts"
 import type { FakePerson } from "./fakeGithubPeople.ts"
@@ -192,18 +193,27 @@ test("notes are ordered by time, then id, and read across pages", async () => {
   }, SMALL_PAGE)
 })
 
-test("a note's body is cut to its cap and only the newest notes are kept", async () => {
+test("the next batch includes every note beyond the count limit", async () => {
   await withPull(async (github, number) => {
     const long = "x".repeat(MAX_NOTE_CHARACTERS + 1)
     github.addComment(number, { author: OWNER, body: long })
-    const bodies = Array.from({ length: MAX_NOTES }, (_unused, index) => `note ${index}`)
+    const bodies = Array.from({ length: MAX_FEEDBACK_NOTES }, (_unused, index) => `note ${index}`)
     for (const body of bodies) {
       github.addComment(number, { author: OWNER, body })
     }
-    const { notes } = await feedbackOf(github, number, undefined)
-    expect(notes.map((note) => note.body)).toEqual(bodies)
+    const first = await feedbackOf(github, number)
+    expect(first.notes).toHaveLength(MAX_FEEDBACK_NOTES)
+    expect(first.notes[0]?.body).toContain("characters omitted")
+    expect(first.cursor).toBeUndefined()
+    const next = await githubForge(github.connection, LIMITS).feedback(number, {
+      after: first.cursor,
+      own: [],
+      answered: first.answered,
+    })
+    expect([...first.notes.slice(1), ...next.notes].map((note) => note.body)).toEqual(bodies)
+    expect(next.answered).toBeUndefined()
     github.addComment(number, { author: OWNER, body: long, at: "2027-01-01T00:00:00Z" })
-    const newest = (await feedbackOf(github, number, undefined)).notes.at(-1)
+    const newest = (await feedbackOf(github, number, next.cursor)).notes.at(-1)
     expect(newest?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
     expect(newest?.body).toContain("characters omitted")
   })

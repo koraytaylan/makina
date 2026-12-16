@@ -1,5 +1,6 @@
 /** The delivery record a run in review keeps in its checkpoint, and its fail-closed validator. */
 
+import { MAX_ANSWERED_IDS } from "./feedbackBatch.ts"
 import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { urlInsecurity } from "./serviceUrl.ts"
@@ -20,6 +21,8 @@ interface DeliveryRecord {
   head: string
   /** Past the review feedback already handled; absent until some was read. */
   feedbackCursor?: string
+  /** Already answered notes while more remain at the same cursor. */
+  answered?: readonly string[]
   /** Feedback rounds this request has spent. */
   rounds: number
   /**
@@ -56,6 +59,7 @@ interface DeliveryRecord {
 interface FeedbackRoundRecord {
   /** The cursor of the feedback the round answers, which the delivery record takes once it is pushed. */
   cursor?: string
+  answered?: readonly string[]
   kept: string
   gated?: true
 }
@@ -100,6 +104,7 @@ const REQUIRED_FIELDS: readonly RequiredField[] = [
 const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
   "destination",
   "feedbackCursor",
+  "answered",
   "round",
   "posted",
   "closed",
@@ -107,7 +112,7 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
 ]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
-const ROUND_KEYS: ReadonlySet<string> = new Set(["cursor", "kept", "gated"])
+const ROUND_KEYS: ReadonlySet<string> = new Set(["answered", "cursor", "kept", "gated"])
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
   ...REQUIRED_FIELDS.map((field) => field.key),
@@ -159,7 +164,24 @@ function roundIssue(value: unknown): string | undefined {
   if (value.gated !== undefined && value.gated !== true) {
     return `${field}.gated is not true`
   }
-  return undefined
+  return answeredIssue(value.answered, field)
+}
+
+const MAX_FEEDBACK_ID_LENGTH = 80
+
+function answeredIssue(value: unknown, field: string): string | undefined {
+  if (
+    value !== undefined &&
+    !(
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.length <= MAX_ANSWERED_IDS &&
+      value.every((id) => nonEmptyString(id) && id.length <= MAX_FEEDBACK_ID_LENGTH) &&
+      new Set(value).size === value.length
+    )
+  ) {
+    return `${field}.answered must be a bounded list of distinct note IDs`
+  }
 }
 
 /** Why the ids of the posted notes are unsound, or undefined when they are sound or absent. */
@@ -230,7 +252,12 @@ function deliveryRecordIssue(value: unknown): string | undefined {
   if (value.feedbackStopped !== undefined && value.feedbackStopped !== true) {
     return `${DELIVERY_FIELD}.feedbackStopped is not true`
   }
-  return roundIssue(value.round) ?? postedIssue(value.posted) ?? urlIssue(String(value.url))
+  return (
+    answeredIssue(value.answered, DELIVERY_FIELD) ??
+    roundIssue(value.round) ??
+    postedIssue(value.posted) ??
+    urlIssue(String(value.url))
+  )
 }
 
 export type { DeliveryRecord, FeedbackRoundRecord }

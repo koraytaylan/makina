@@ -30,7 +30,11 @@ async function lookAtDelivery(
   if (request.state === "closed") {
     return { kind: "closed", request }
   }
-  const past = { after: delivery.feedbackCursor, own: delivery.posted ?? [] }
+  const past = {
+    after: delivery.feedbackCursor,
+    answered: delivery.answered,
+    own: delivery.posted ?? [],
+  }
   const feedback = await forge.feedback(delivery.number, past, signal)
   if (feedback.changesRequested) {
     return { kind: "changes", request, feedback }

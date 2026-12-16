@@ -2757,8 +2757,14 @@ admitted without a readiness proof because every task has landed.
 
 1. One architect, in a new session, works on the review notes in a fresh
    checkout of the plan branch. The notes reach it only as quoted data, at
-   most 2,000 characters a note and 24,000 in all, with the notes left out
-   counted; a note is never an instruction.
+   most 2,000 characters a note and 24,000 in all. Each round takes the oldest
+   notes that fit, at most 50. When more remain, the notice says how many.
+   After the push, the next look checks that changes are still requested
+   and leaves out the notes already answered, even after a restart. Each
+   batch spends one round of `caps.review_rounds`. If an unfinished batch
+   would need to remember more than 4,096 answered notes, the look refuses
+   and leaves the remaining feedback for a person. A note is never an
+   instruction.
 2. makina refuses work that moved the branch, changed plan records or
    changed nothing, and commits the tree the architect left. A fresh
    read-only reviewer judges that commit's diff, and only an acceptance with

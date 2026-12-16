@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
+import { MAX_FEEDBACK_NOTES } from "../src/feedbackBatch.ts"
 import { MAX_AUTHOR_LOOKUPS } from "../src/feedbackLookupCap.ts"
 import { gitlabForge } from "../src/forgeGitlab.ts"
-import { MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS } from "../src/gitlabFeedback.ts"
+import { MAX_NOTE_CHARACTERS } from "../src/gitlabFeedback.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { FORBIDDEN, rejectionOf } from "./httpServer.ts"
 
@@ -232,7 +233,7 @@ test("authors past the lookup cap are not looked up, and their notes are left fo
   })
 })
 
-test("at most the newest notes are kept, each body cut to its cap", async () => {
+test("the first batch keeps the oldest notes and leaves the rest for the next read", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
     const thread = gitlab.addDiscussion(iid, {
       author: ADA,
@@ -242,17 +243,18 @@ test("at most the newest notes are kept, each body cut to its cap", async () => 
     for (const index of Array.from({ length: MAX_FEEDBACK_NOTES }, (_, value) => value)) {
       gitlab.reply(iid, thread, { author: ADA, body: `Reply ${index}`, at: LATER })
     }
-    const { notes } = await forge.feedback(iid, { after: CURSOR, own: [] })
-    expect(notes).toHaveLength(MAX_FEEDBACK_NOTES)
-    expect(notes[0]?.body).toBe("Reply 0")
-    gitlab.reply(iid, thread, {
-      author: ADA,
-      body: "x".repeat(MAX_NOTE_CHARACTERS + 1),
-      at: "2026-03-02T00:00:00Z",
+    const first = await forge.feedback(iid, { after: CURSOR, own: [] })
+    expect(first.notes).toHaveLength(MAX_FEEDBACK_NOTES)
+    expect(first.notes[0]?.body).toContain("characters omitted")
+    expect(first.cursor).toBe(CURSOR)
+    const next = await forge.feedback(iid, {
+      after: first.cursor,
+      own: [],
+      answered: first.answered,
     })
-    const cut = (await forge.feedback(iid, { after: LATER, own: [] })).notes[0]?.body ?? ""
-    expect(cut.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
-    expect(cut).toContain("characters omitted")
+    expect(next.notes.map((note) => note.body)).toEqual([`Reply ${MAX_FEEDBACK_NOTES - 1}`])
+    expect(next.cursor).toBe(LATER)
+    expect(first.notes[0]?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
   })
 })
 

@@ -14,14 +14,13 @@ import {
 import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
+import { feedbackBatch } from "./feedbackBatch.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { utcTimestamp } from "./gitlabNotes.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 
 /** Cap on one note's text in the feedback. */
 const MAX_NOTE_CHARACTERS = 4000
-/** Cap on the notes one feedback read answers. */
-const MAX_FEEDBACK_NOTES = 50
 /** The type of a comment a person wrote; system and code change comments are never feedback. */
 const TEXT_COMMENT = "text"
 /** The statuses of a thread that waits on a resolution. */
@@ -250,14 +249,14 @@ function trustedReviewers(reviewers: readonly string[]): ReadonlySet<string> {
  * write to a repository, so only a person whose unique name `trusted` holds is believed, and with none
  * nothing is read at all. System and code change comments, deleted and blank ones, and the comments
  * `own` names, which the host posted itself, are never feedback. Changes are requested by a trusted
- * comment after the cursor in an unresolved (`active` or `pending`) thread. At most MAX_FEEDBACK_NOTES
- * notes are answered, the newest. The cursor covers every comment by a person read, trusted or not.
+ * comment after the cursor in an unresolved (`active` or `pending`) thread. At most one packet of
+ * notes are answered, oldest first. The cursor covers every comment by a person read, trusted or not.
  */
 async function azureFeedback(
   call: AzureCall<AzureRepositoryConnection>,
   trusted: ReadonlySet<string>,
   number: number,
-  { after, own }: FeedbackRead,
+  { after, own, answered }: FeedbackRead,
 ): Promise<ReviewFeedback> {
   const id = pullRequestId(number)
   const since = cursorTime(after)
@@ -273,14 +272,18 @@ async function azureFeedback(
     .filter((note) => !posted.has(note.id))
     .filter((note) => trusted.has(note.author.toLowerCase()))
     .sort(byTime)
-  return {
-    changesRequested: kept.some((note) => note.unresolved),
-    notes: kept.slice(-MAX_FEEDBACK_NOTES).map(reviewNote),
-    cursor: nextCursor(
-      read.map((note) => note.at),
-      after,
-    ),
-  }
+  return feedbackBatch(
+    {
+      changesRequested: kept.some((note) => note.unresolved),
+      notes: kept.map(reviewNote),
+      cursor: nextCursor(
+        read.map((note) => note.at),
+        after,
+      ),
+    },
+    after,
+    answered,
+  )
 }
 
-export { azureFeedback, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS, postedCommentId, trustedReviewers }
+export { azureFeedback, MAX_NOTE_CHARACTERS, postedCommentId, trustedReviewers }

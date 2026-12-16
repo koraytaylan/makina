@@ -3,6 +3,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { ACCESS_LEVEL_KEY, MEMBERSHIP_STATE_KEY } from "./externalKeys.ts"
+import { feedbackBatch } from "./feedbackBatch.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
@@ -15,8 +16,6 @@ import { mapBounded } from "./sequential.ts"
 
 /** Cap on one note's text in the feedback. */
 const MAX_NOTE_CHARACTERS = 4000
-/** Cap on the notes one feedback read answers. */
-const MAX_FEEDBACK_NOTES = 50
 /** GitLab's Developer access level, the lowest that may push to the project. */
 const DEVELOPER_ACCESS_LEVEL = 30
 /** The state of a member whose membership is in force. */
@@ -164,8 +163,8 @@ function nextCursor(times: readonly string[], after: string | undefined): string
  * The trusted feedback of the merge request `number` after `after`. A person is trusted as an active
  * project member, inherited memberships included, with at least Developer; system notes and the notes
  * `own` names, which the host posted itself, are never feedback. Changes are requested by a trusted
- * note after the cursor in an unresolved discussion. At most MAX_FEEDBACK_NOTES notes are answered,
- * the newest: older ones are dropped. The cursor covers every note by a person judged, trusted or
+ * note after the cursor in an unresolved discussion. At most one packet of notes are answered,
+ * oldest first. The cursor covers every note by a person judged, trusted or
  * not, and never one by a person not looked up; a request for changes and the notes of the people
  * looked up are answered wherever it stops, so what lies after it is read again by the next read.
  * @throws {Error} When more people wrote than may be looked up and the read can neither say whether
@@ -174,7 +173,7 @@ function nextCursor(times: readonly string[], after: string | undefined): string
 async function gitlabFeedback(
   call: GitlabCall,
   number: number,
-  { after, own }: FeedbackRead,
+  { after, own, answered }: FeedbackRead,
 ): Promise<ReviewFeedback> {
   const posted = new Set(own)
   const iid = requestIid(number)
@@ -197,11 +196,15 @@ async function gitlabFeedback(
   const judged = judgedTimes({ times, fresh: written, asked, since }, look)
   const trusted = await trustedAuthors(call, asked)
   const kept = fresh.filter(({ note }) => trusted.has(note.authorId))
-  return {
-    changesRequested: requestedByTrusted(requesting, trusted, look),
-    notes: kept.slice(-MAX_FEEDBACK_NOTES).map(({ note }) => reviewNote(note)),
-    cursor: nextCursor(judged, after),
-  }
+  return feedbackBatch(
+    {
+      changesRequested: requestedByTrusted(requesting, trusted, look),
+      notes: kept.map(({ note }) => reviewNote(note)),
+      cursor: nextCursor(judged, after),
+    },
+    after,
+    answered,
+  )
 }
 
-export { clearGitlabTrustedMembersCache, gitlabFeedback, MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS }
+export { clearGitlabTrustedMembersCache, gitlabFeedback, MAX_NOTE_CHARACTERS }

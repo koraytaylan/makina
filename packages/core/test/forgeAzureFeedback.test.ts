@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { MAX_FEEDBACK_NOTES, MAX_NOTE_CHARACTERS } from "../src/azureFeedback.ts"
+import { MAX_NOTE_CHARACTERS } from "../src/azureFeedback.ts"
+import { MAX_FEEDBACK_NOTES } from "../src/feedbackBatch.ts"
 import { azureForge } from "../src/forgeAzure.ts"
 import { FAKE_AZURE_LIMITS, type FakeAzureRepos, withFakeAzureRepos } from "./fakeAzureRepos.ts"
 import { jsonReply, rejectionOf } from "./httpServer.ts"
@@ -213,7 +214,7 @@ test("notes are oldest first, ties by id, with a thread's file, without its lead
   })
 })
 
-test("at most the newest notes are kept, each body cut to its cap", async () => {
+test("the first batch keeps the oldest notes and leaves the rest for the next read", async () => {
   await withFeedback(async (azure, forge, id) => {
     const thread = azure.addThread(id, {
       author: ADA,
@@ -223,9 +224,17 @@ test("at most the newest notes are kept, each body cut to its cap", async () => 
     for (const index of Array.from({ length: MAX_FEEDBACK_NOTES }, (_, value) => value)) {
       azure.reply(id, thread, { author: ADA, content: `Reply ${index}`, at: LATER })
     }
-    const { notes } = await forge.feedback(id, { after: CURSOR, own: [] })
-    expect(notes).toHaveLength(MAX_FEEDBACK_NOTES)
-    expect(notes[0]?.body).toBe("Reply 0")
+    const first = await forge.feedback(id, { after: CURSOR, own: [] })
+    expect(first.notes).toHaveLength(MAX_FEEDBACK_NOTES)
+    expect(first.notes[0]?.body).toContain("characters omitted")
+    expect(first.cursor).toBe(CURSOR)
+    const next = await forge.feedback(id, {
+      after: first.cursor,
+      own: [],
+      answered: first.answered,
+    })
+    expect(next.notes.map((note) => note.body)).toEqual([`Reply ${MAX_FEEDBACK_NOTES - 1}`])
+    expect(next.cursor).toBe(LATER)
     azure.reply(id, thread, {
       author: ADA,
       content: "x".repeat(MAX_NOTE_CHARACTERS + 1),

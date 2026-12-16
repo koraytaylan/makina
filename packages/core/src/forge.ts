@@ -50,9 +50,12 @@ interface ReviewNote {
 
 /** The trusted review feedback of one request after a cursor. */
 interface ReviewFeedback {
+  /** IDs to remember on a successful push while more notes remain at the original cursor. */
+  readonly answered?: readonly string[]
+  readonly outstanding?: number
   /** Whether a trusted reviewer asked for changes after the cursor; a comment alone never does. */
   readonly changesRequested: boolean
-  /** Every trusted note after the cursor, oldest first. */
+  /** Oldest outstanding trusted notes that fit both role packets. */
   readonly notes: readonly ReviewNote[]
   /**
    * The cursor that leaves out everything judged here: all that was read, or only what came before
@@ -63,6 +66,8 @@ interface ReviewFeedback {
 
 /** What one read of a request's feedback leaves out. */
 interface FeedbackRead {
+  /** Already answered in prior batches of this request, after the cursor. */
+  readonly answered?: readonly string[] | undefined
   /** The cursor of the feedback already handled; undefined reads from the request's beginning. */
   readonly after: string | undefined
   /**

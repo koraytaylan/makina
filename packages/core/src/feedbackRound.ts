@@ -113,6 +113,9 @@ async function answerChanges(
   }
   const count = nextRound(deps, checkpoint)
   delivery.round = { kept: delivery.head }
+  if (feedback.answered !== undefined) {
+    delivery.round.answered = feedback.answered
+  }
   if (feedback.cursor !== undefined) {
     delivery.round.cursor = feedback.cursor
   }
@@ -142,10 +145,14 @@ async function announceRound(
     total: 0,
     startedAt: Date.now(),
   })
+  let remaining = ""
+  if (feedback.outstanding !== undefined) {
+    remaining = ` A later look will check ${countOf(feedback.outstanding, "more note")}.`
+  }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Plan ${deps.plan.slug}: ${roundName(count)} answers ${countOf(feedback.notes.length, "note")} of review feedback on the ${requestName(checkpoint.delivery)}.`,
+    `Plan ${deps.plan.slug}: ${roundName(count)} answers ${countOf(feedback.notes.length, "note")} of review feedback on the ${requestName(checkpoint.delivery)}.${remaining}`,
     { stage: "review" },
   )
 }

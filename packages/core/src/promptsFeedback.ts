@@ -4,6 +4,7 @@
  * person's text, so it reaches both only as quoted data.
  */
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { boundedNotes } from "./feedbackBatch.ts"
 import type { ReviewNote } from "./forge.ts"
 import { quotedDataLines } from "./intakeText.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
@@ -12,15 +13,6 @@ import { planContext } from "./promptsInputs.ts"
 import { architectExecutionRules, reviewExecutionRules } from "./promptsRules.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Plan, ToolCalling } from "./types.ts"
-
-/** Longest note body the packets quote; a forge's own cap is larger. */
-const MAX_QUOTED_NOTE_CHARACTERS = 2000
-/** Longest author name the packets quote. */
-const MAX_QUOTED_AUTHOR_CHARACTERS = 100
-/** Longest file path of a line comment the packets quote. */
-const MAX_QUOTED_FILE_CHARACTERS = 300
-/** Longest quoted feedback, as JSON; the notes past it are counted, never quoted. */
-const MAX_QUOTED_FEEDBACK_CHARACTERS = 24_000
 
 /** How the feedback architect's packet opens. */
 const FEEDBACK_ROUND_LEAD = "You are the factory architect answering review feedback"
@@ -37,42 +29,6 @@ interface FeedbackPacketInput {
   /** The request as a person names it: `pull request <url>`. */
   request: string
   notes: readonly ReviewNote[]
-}
-
-/** One note as the packets quote it: its author, its file and line when it has them, and its body. */
-interface QuotedNote {
-  author: string
-  file?: string
-  line?: number
-  body: string
-}
-
-/** `note` as quoted, each field bounded. */
-function quotedNote(note: ReviewNote): QuotedNote {
-  const quoted: QuotedNote = {
-    author: excerpt(note.author, MAX_QUOTED_AUTHOR_CHARACTERS),
-    body: excerpt(note.body, MAX_QUOTED_NOTE_CHARACTERS),
-  }
-  if (note.file !== undefined) {
-    quoted.file = excerpt(note.file, MAX_QUOTED_FILE_CHARACTERS)
-  }
-  if (note.line !== undefined) {
-    quoted.line = note.line
-  }
-  return quoted
-}
-
-/**
- * The notes, oldest first, as many as fit {@link MAX_QUOTED_FEEDBACK_CHARACTERS}, and how many did
- * not fit.
- */
-function boundedNotes(notes: readonly ReviewNote[]): { notes: QuotedNote[]; omitted: number } {
-  let used = 0
-  const kept = notes.map(quotedNote).filter((note) => {
-    used += JSON.stringify(note).length
-    return used <= MAX_QUOTED_FEEDBACK_CHARACTERS
-  })
-  return { notes: kept, omitted: notes.length - kept.length }
 }
 
 /** The statement both packets make about the quoted feedback, and the quotation itself. */

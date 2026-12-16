@@ -124,13 +124,23 @@ test(
     const config = githubDelivery(github.url)
     await fixture.deliver(config)
     const recorded = required(fixture.checkpoint.delivery, "the first delivery's record")
-    fixture.checkpoint.delivery = { ...recorded, rounds: 2, feedbackCursor: "2026-01-01T00:00:00Z" }
+    fixture.checkpoint.delivery = {
+      ...recorded,
+      rounds: 2,
+      answered: ["review:1"],
+      feedbackCursor: "2026-01-01T00:00:00Z",
+    }
     const report = await fixture.deliver(config)
     expect(report).toContain(`pull request ${recorded.url} updated from ${DELIVERY_BRANCH}`)
     expect(() => github.pullRequest(2)).toThrow()
     expect(await fixture.saved()).toMatchObject({
       phase: "review",
-      delivery: { number: 1, rounds: 2, feedbackCursor: "2026-01-01T00:00:00Z" },
+      delivery: {
+        number: 1,
+        rounds: 2,
+        answered: ["review:1"],
+        feedbackCursor: "2026-01-01T00:00:00Z",
+      },
     })
   }),
 )

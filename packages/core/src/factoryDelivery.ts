@@ -162,6 +162,9 @@ function deliveryRecordOf(
   if (previous.feedbackCursor !== undefined) {
     record.feedbackCursor = previous.feedbackCursor
   }
+  if (previous.answered !== undefined) {
+    record.answered = previous.answered
+  }
   if (previous.posted !== undefined) {
     record.posted = previous.posted
   }

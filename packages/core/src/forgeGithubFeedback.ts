@@ -2,6 +2,7 @@
 import { compareCodeUnits } from "./compare.ts"
 import { excerpt } from "./excerpt.ts"
 import { CREATED_AT_KEY, PULL_REQUEST_REVIEW_ID_KEY, SUBMITTED_AT_KEY } from "./externalKeys.ts"
+import { feedbackBatch } from "./feedbackBatch.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { trustedAuthors } from "./forgeGithubTrust.ts"
@@ -19,8 +20,6 @@ import { chosenAuthor } from "./githubAuthor.ts"
 
 /** Cap on one note's body, in UTF-16 code units. */
 const MAX_NOTE_CHARACTERS = 4000
-/** Cap on the notes one feedback read returns; the newest are kept and older ones dropped. */
-const MAX_NOTES = 50
 /**
  * Guard against GitHub's 1-second timestamp truncation: open/no-change polls never advance their
  * cursor into the most recent 2 seconds, so another event posted in the same second is never skipped.
@@ -153,7 +152,7 @@ function byTimeThenId(left: Activity, right: Activity): number {
   )
 }
 
-/** The notes of `fresh` by a trusted author that say something, the newest MAX_NOTES of them, each body capped. */
+/** The notes of `fresh` by a trusted author that say something, each body capped. */
 function trustedNotes(
   fresh: readonly Activity[],
   trusted: ReadonlySet<string>,
@@ -161,7 +160,6 @@ function trustedNotes(
   return fresh
     .filter(({ note }) => trusted.has(note.author) && note.body.trim() !== "")
     .map(({ note }) => ({ ...note, body: excerpt(note.body, MAX_NOTE_CHARACTERS) }))
-    .slice(-MAX_NOTES)
 }
 
 /** The greatest of `times`, or `after` when none is newer. */
@@ -253,11 +251,8 @@ async function githubFeedback(
     const settledBefore = Date.now() - CURSOR_SETTLE_MS
     cursorTimes = judged.filter((time) => Date.parse(time) <= settledBefore)
   }
-  return {
-    changesRequested,
-    notes,
-    cursor: nextCursor(cursorTimes, after),
-  }
+  const cursor = nextCursor(cursorTimes, after)
+  return feedbackBatch({ changesRequested, notes, cursor }, after, past.answered)
 }
 
-export { commentNoteId, githubFeedback, MAX_NOTE_CHARACTERS, MAX_NOTES }
+export { commentNoteId, githubFeedback, MAX_NOTE_CHARACTERS }
