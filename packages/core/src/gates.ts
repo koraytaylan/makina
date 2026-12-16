@@ -12,6 +12,7 @@ import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { journalTiming } from "./journal.ts"
 import { noop } from "./noop.ts"
 import { sweepInputReader } from "./proofDigest.ts"
+import { recordRunWork } from "./runTiming.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
@@ -92,6 +93,7 @@ async function runGates(
   }
   options.onFinalSnapshot?.(snapshot)
   const reused = results.filter((result) => result.reused).length
+  recordRunWork({ reused })
   journalTiming("gate.sweep", worktree, started, { checked: results.length, reused })
   return results
 }

@@ -19,6 +19,7 @@ import {
 } from "./gitWorktree.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { finalSweepChecks } from "./planChecks.ts"
+import { runTimingNote } from "./runTiming.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
@@ -188,7 +189,7 @@ async function landCompletedPlan(
   } else {
     choice = ""
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, final plan gates passed, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, final plan gates passed, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${runTimingNote()}`
 }
 
 /**

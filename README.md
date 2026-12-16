@@ -2328,6 +2328,14 @@ These are plan totals for one pass. Reuse, retries and resumed work change
 how many commands run. For tracker work, the item reader is asked to choose
 the cheapest meaningful baseline because every task must pass it.
 
+Completion and delivery reports show elapsed milliseconds for this run after
+admission. Role turns include tools and retries. Gate command time, gate slot
+wait, checkout scans, declared input reads and proof lookups count completed
+operations in the run. Parallel and nested work overlaps, so the totals need
+not add up to elapsed time. The local journal records `run.timing` even on
+failure, including regular-file bytes in top-level checkout scans. A resume
+starts fresh totals.
+
 Whole-checkout proofs still read every relevant file, even on cache hits.
 A scan hashes up to 32 files at a time. If a declared input cannot be read,
 the host cancels the other hashes in that scan. Overlapping declared inputs

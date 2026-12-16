@@ -3,6 +3,7 @@ import { byteBounded, headAndTailLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
 import { journalEvent } from "./journal.ts"
 import { runShellWith } from "./runShell.ts"
+import { recordRunWork } from "./runTiming.ts"
 import type { Gate } from "./types.ts"
 
 /** Cancellation and the live output observer of one gate command. */
@@ -55,6 +56,7 @@ async function runGate(
       terminated: result.terminated,
       durationMs: Date.now() - started,
     }
+    recordRunWork({ commands: 1, commandMs: evidence.durationMs, waitMs })
     journalEvent("gate.command", {
       directory: worktree,
       gate: gate.name,

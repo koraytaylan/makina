@@ -78,6 +78,10 @@ test(
     const { report } = h
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
     expect(report).toContain("final plan gates passed")
+    expect(report).toContain("Run timing")
+    expect(report).toContain("role turns")
+    expect(report).toContain("checkout scans")
+    expect(report).toContain("gate slot wait")
     const taskOne = await Bun.file(
       join(h.root, "docs/plans/0001-add-math-module/tasks/0101-add-math-functions.md"),
     ).text()

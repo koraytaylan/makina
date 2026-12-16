@@ -31,6 +31,7 @@ import { journalFailure } from "./journal.ts"
 import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { type ReapResult, reapRunProcesses } from "./runProcessReap.ts"
+import { withRunTiming } from "./runTiming.ts"
 import { deliveryResumeRefusal } from "./services.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
@@ -71,7 +72,7 @@ async function executeStartedFactory(
           "local settings migration deferred until after landing: the base checkout has uncommitted changes",
         )
       }
-      return runLockedFactory(runDeps, saved)
+      return withRunTiming(deps.plan.slug, () => runLockedFactory(runDeps, saved))
     })(),
   )
   // Nothing the run started may outlive it: kill whatever still runs in its state directory before the lock

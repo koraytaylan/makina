@@ -27,6 +27,7 @@ import { gitOk, shortOid } from "./git.ts"
 import { fetchRemoteCommit, pushCommit } from "./gitRemote.ts"
 import { BRANCH_REF_PREFIX } from "./gitRepository.ts"
 import { planDeliveredText, planFollowers } from "./planFollowers.ts"
+import { runTimingNote } from "./runTiming.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
@@ -309,7 +310,7 @@ async function deliverCompletedPlan(
   reportTaskStage(deps, INTEGRATION_CARD, "done", { note: "in review" })
   await publishProgress(deps, deliveryActivity(startedAt, 1), "delivered activity")
   await announceDelivery(deps, `Plan ${plan.slug} delivered: ${published.delivered.request.url}.`)
-  return report
+  return report + runTimingNote()
 }
 
 export { DELIVERED_REPORT_PREFIX, deliverCompletedPlan }

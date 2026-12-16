@@ -5,6 +5,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { canonicalPathFromBase } from "./fsCanonicalPath.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { journalTiming } from "./journal.ts"
+import { recordRunWork } from "./runTiming.ts"
 import { forEachSequentially, mapBounded } from "./sequential.ts"
 import {
   hashRegularFile,
@@ -46,6 +47,7 @@ async function hashedInputs(
     { parent: signal },
   )
   signal?.throwIfAborted()
+  recordRunWork({ inputMs: performance.now() - started })
   journalTiming("proof.inputs", directory, started, { entries: hashed.length })
   return hashed
 }

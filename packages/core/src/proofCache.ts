@@ -13,6 +13,7 @@ import type { GateResult } from "./gateResult.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
+import { recordRunWork } from "./runTiming.ts"
 import { findSequentially, mapBounded } from "./sequential.ts"
 import { DIGEST_PATTERN, sha256Hex } from "./sha256.ts"
 import { makinaStateHome } from "./stateHome.ts"
@@ -110,6 +111,7 @@ function rememberProof(key: string, result: GateResult): void {
  */
 async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
   const { cache } = verificationRegistry()
+  const started = performance.now()
   // Keys are ordered strongest first, so the first hit wins.
   const hit = await findSequentially(keys, async (key) => {
     const cached = cache.get(key) ?? (await persistedProof(key))
@@ -118,6 +120,7 @@ async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
     }
     return { key, cached }
   })
+  recordRunWork({ lookupMs: performance.now() - started })
   if (!hit) {
     return undefined
   }

@@ -24,6 +24,7 @@ import { REDACTED } from "../src/journalRedaction.ts"
 import { MAX_JOURNAL_SEGMENT_BYTES, MAX_JOURNAL_SEGMENTS } from "../src/journalWriter.ts"
 import { noop } from "../src/noop.ts"
 import { runShell } from "../src/runShell.ts"
+import { withRunTiming } from "../src/runTiming.ts"
 import { repoKey } from "../src/stateHome.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -51,10 +52,19 @@ test("the journal separates checkout and input scans, gate waiting, execution an
   const check = { ...gate, command: "test -s in.txt" }
   const sweep = () => runGates([check], root, noop, { rejectCheckoutChanges: true })
   await withJournal(journal, async () => {
-    expect((await sweep())[0]?.passed).toBe(true)
-    expect((await sweep())[0]?.reused).toBe(true)
+    await Promise.all([
+      withRunTiming("busy", async () => {
+        expect((await sweep())[0]?.passed).toBe(true)
+        expect((await sweep())[0]?.reused).toBe(true)
+      }),
+      withRunTiming("failed", () => Promise.reject(new Error("interrupted"))).catch(noop),
+    ])
   })
   const entries = (type: string) => journalOfType(journal.directory, type)
+  expect(await entries("run.timing")).toMatchObject([
+    { plan: "failed", commands: 0, scans: 0, reused: 0 },
+    { plan: "busy", commands: 1, scans: expect.any(Number), reused: 1, wallMs: expect.any(Number) },
+  ])
   expect(await entries("gate.command")).toMatchObject([
     { gate: check.name, waitMs: expect.any(Number), ms: expect.any(Number) },
   ])

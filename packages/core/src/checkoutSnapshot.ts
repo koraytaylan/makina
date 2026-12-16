@@ -8,6 +8,7 @@ import { exitFailure } from "./gitProcess.ts"
 import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
 import { journalTiming } from "./journal.ts"
 import { inPathTree } from "./planPaths.ts"
+import { recordRunWork } from "./runTiming.ts"
 import { mapBounded } from "./sequential.ts"
 import {
   checkoutEntryReader,
@@ -155,15 +156,18 @@ async function frameSummarized(
   for (const { path } of entries) {
     paths.add(path)
   }
+  let bytes = 0
   await frameEntries(hash, directory, [...paths], {
     signal,
     visit: (path, entry) => {
+      bytes += entry.bytes ?? 0
       if (entry.kind === "directory" && trees.has(path)) {
         return frameTree(hash, join(directory, path), signal)
       }
     },
   })
-  journalTiming("checkout.snapshot", directory, started, { files: paths.size })
+  recordRunWork({ scans: 1, bytes, scanMs: performance.now() - started })
+  journalTiming("checkout.snapshot", directory, started, { files: paths.size, bytes })
 }
 
 /**

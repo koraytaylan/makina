@@ -1,3 +1,4 @@
+import { recordRunWork } from "./runTiming.ts"
 /** Prompt turns of role sessions: transient retries, outcome checks and compacted-report recovery. */
 
 import { appendDiagnostic } from "./diagnostics.ts"
@@ -68,10 +69,13 @@ function promptAndExtract(
   text: string,
   options: PromptOptions,
 ): Promise<string> {
-  return promptAttempt(freshTurn(api, sessionId, text, options)).catch((error: unknown) => {
-    journalFailure("role turn", error, { sessionId })
-    throw error
-  })
+  const started = performance.now()
+  return promptAttempt(freshTurn(api, sessionId, text, options))
+    .catch((error: unknown) => {
+      journalFailure("role turn", error, { sessionId })
+      throw error
+    })
+    .finally(() => recordRunWork({ turns: 1, roleMs: performance.now() - started }))
 }
 
 /** A not yet admitted turn with its own idempotent admission key. */
