@@ -6,8 +6,8 @@ import { StringDecoder } from "node:string_decoder"
 
 const MAX_OUTPUT_BYTES = 67_108_864
 /**
- * Output bytes kept in memory: a gate's evidence is its last lines, so older output is dropped
- * as it arrives (chunk-granular) while {@link MAX_OUTPUT_BYTES} still bounds the whole run.
+ * Output bytes kept in memory for gate evidence and failure fingerprints. Capture drops older
+ * chunks as output arrives, while {@link MAX_OUTPUT_BYTES} still bounds the whole run.
  */
 const RETAINED_OUTPUT_BYTES = 4_194_304
 /**

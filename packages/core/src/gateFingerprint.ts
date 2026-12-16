@@ -4,12 +4,9 @@ import { sha256Hex } from "./sha256.ts"
 
 /**
  * One gate execution: its published evidence plus `basis`, the host-internal text its
- * failure identity derives from: the gate header and the line-bounded but not
- * byte-bounded output tail (plus any violation the gate layer appended). A failure
- * fingerprint therefore never depends on where a byte cut fell or how many bytes it
- * omitted, both of which shift with the width of normalized timing text, and a
- * failure this layer adds is fingerprinted like the gate's own. `basis` is never
- * published or cached; only `result` is.
+ * failure identity derives from: the gate header and the runner's bounded capture,
+ * plus any violation the gate layer appended. Fingerprints use that text before
+ * the presentation limits omit lines or bytes. `basis` is never published or cached.
  */
 interface GateExecution {
   result: GateResult

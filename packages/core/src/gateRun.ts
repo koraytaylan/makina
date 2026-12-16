@@ -1,5 +1,5 @@
 import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
-import { byteBounded, headAndTailLines, lastLines } from "./gateResult.ts"
+import { byteBounded, headAndTailLines } from "./gateResult.ts"
 import { gateSlot } from "./gateSlots.ts"
 import { runShellWith } from "./runShell.ts"
 import type { Gate } from "./types.ts"
@@ -16,8 +16,8 @@ interface GateCommandOptions {
 }
 
 /**
- * Run one gate command, rendering byte-bounded evidence from the output's head and tail
- * lines and fingerprinting a failure from its tail lines before the byte bound applies.
+ * Run one gate command, fingerprinting failures from the runner's captured output
+ * before applying the line and byte limits of published evidence.
  * The command waits for one of the process-wide gate slots, so parallel agents
  * queue for the free slots instead of running every gate at once.
  * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
@@ -41,30 +41,13 @@ async function runGate(
     // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
     signal?.throwIfAborted()
     const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
-    const tail = lastLines(result.output)
+    const basis = [header, result.output].filter(Boolean).join("\n")
     const detail = byteBounded(headAndTailLines(result.output))
-    let basis: string
-    if (tail) {
-      basis = `${header}\n${tail}`
-    } else {
-      basis = header
-    }
-    let choice4: string
-    if (detail) {
-      choice4 = `${header}\n${detail}`
-    } else {
-      choice4 = header
-    }
-    let choice5: Partial<{ fingerprint: string }>
-    if (result.code === 0) {
-      choice5 = {}
-    } else {
-      choice5 = { fingerprint: failureFingerprint(basis) }
-    }
+    const passed = result.code === 0
     const evidence = {
-      passed: result.code === 0,
-      output: choice4,
-      ...choice5,
+      passed,
+      output: [header, detail].filter(Boolean).join("\n"),
+      ...(!passed && { fingerprint: failureFingerprint(basis) }),
       timedOut: result.timedOut,
       terminated: result.terminated,
       durationMs: Date.now() - started,

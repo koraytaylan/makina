@@ -7,8 +7,8 @@ const MAX_GATE_OUTPUT_LINES = 40
 const MAX_GATE_OUTPUT_BYTES = 65_536
 
 /**
- * Gate evidence: `output` keeps the raw diagnostics, while a failure's `fingerprint`
- * hashes them with timestamps and durations normalized, so identity ignores timing.
+ * Gate evidence: `output` shows bounded diagnostics, while a failure's `fingerprint`
+ * hashes the runner's capture with timestamps and durations normalized.
  */
 interface GateResult {
   passed: boolean
@@ -178,4 +178,4 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
 }
 
 export type { GateProgress, GateResult, GateRunOptions }
-export { byteBounded, gateBlocker, gateCommandFailed, headAndTailLines, lastLines }
+export { byteBounded, gateBlocker, gateCommandFailed, headAndTailLines }

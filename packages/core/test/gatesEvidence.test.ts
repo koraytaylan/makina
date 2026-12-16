@@ -112,6 +112,23 @@ test("failure fingerprints keep counts and file locations distinct", () => {
   expect(failureFingerprint("took 5ms")).toBe(failureFingerprint("took 17 ms"))
 })
 
+test.each([0, RETAINED_LINES])(
+  "a changed diagnostic at output index %i distinguishes failures with identical tails",
+  async (diagnosticIndex) => {
+    const root = await checkout()
+    const gate: Gate = { name: "suite", command: "cat report; exit 1" }
+    const runWith = async (diagnostic: string) => {
+      const lines = Array.from({ length: TOTAL_LINES }, () => "shared diagnostic")
+      lines[diagnosticIndex] = diagnostic
+      await writeFile(join(root, "report"), lines.join("\n"))
+      return runGates([gate], root, noop)
+    }
+    const first = await runWith("first assertion failed [12ms]")
+    const different = await runWith("other assertion failed [12ms]")
+    expect(different[0]?.fingerprint).not.toBe(first[0]?.fingerprint)
+  },
+)
+
 test.each([
   ["rewrites core.hooksPath", "git config core.hooksPath /x"],
   [
@@ -177,7 +194,7 @@ test("one enormous output line is bounded by bytes and keeps a stable fingerprin
   expect(first?.output.endsWith(`${EURO}tail`)).toBe(true)
   expect(first?.output).not.toContain("�")
   expect(first?.fingerprint).toBe(second?.fingerprint ?? "")
-  // Identity hashes the line-bounded output before the byte cut, never the truncated evidence.
+  // Identity hashes the runner's capture before the presentation cuts.
   expect(first?.fingerprint).toBe(
     failureFingerprint(
       `gate 'huge' (${command}) -> exit 1\n${"a".repeat(HUGE_LINE_BYTES)}${EURO}tail`,

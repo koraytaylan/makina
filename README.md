@@ -618,6 +618,10 @@ an identical gate failure after one corrective pass escalates the task to its
 architect (or spends a correction pass of an architect already implementing it);
 a correction that a stop or a lost session ended is no corrective pass;
 the plan's final gates still stop without waiving the required proof.
+To tell whether a failure repeated, makina compares the command's captured
+output before shortening it for display. Timestamps and elapsed times are
+normalized, so a change to an earlier assertion counts even when the last
+40 lines are identical.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;
