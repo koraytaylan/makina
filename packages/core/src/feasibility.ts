@@ -6,6 +6,7 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { PREFLIGHT_SCOPE, preflightAt } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
 import type { GateRunOptions } from "./gateResult.ts"
+import { holdGateSlotLimit } from "./gateSlots.ts"
 import { revParse } from "./gitRepository.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
@@ -44,6 +45,7 @@ async function verifyRepairFeasibility(
     return [waiting]
   }
   const config = await loadFactoryConfig(root)
+  using _proofLimit = holdGateSlotLimit(config.gateSlots)
   return await withCleanupEvidence(async (note) => {
     const outcome = await implementationAdmission(root, plan, config, {
       log: noop,

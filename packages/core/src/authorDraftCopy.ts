@@ -3,7 +3,9 @@ import { dirname, join } from "node:path"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLAN_SLUG_OFFSET, rewritePlanName } from "./authorPlanName.ts"
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
+import { loadFactoryConfig } from "./config.ts"
 import { matchDraftNames } from "./drafts.ts"
+import { holdGateSlotLimit } from "./gateSlots.ts"
 import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
@@ -96,6 +98,8 @@ async function verifyDraftPublication(
   progress?: (message: string) => void,
 ): Promise<PublicationProof> {
   const { root, name, draftPath, publishAs, rel: relPath } = publication
+  const config = await loadFactoryConfig(root)
+  using _proofLimit = holdGateSlotLimit(config.gateSlots)
   return await withApprovalCheckout(root, "HEAD", log, async (directory) => {
     const baseline = await revParse(directory, "HEAD")
     const dest = join(directory, relPath)

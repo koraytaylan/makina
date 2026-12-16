@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { parseFactoryConfig } from "@makina/core/config.ts"
+import { parseFactoryConfig, writeFactoryConfigText } from "@makina/core/config.ts"
 import { verifyRepairFeasibility } from "@makina/core/feasibility.ts"
 import { implementationAdmission } from "@makina/core/feasibilityAdmission.ts"
+import { gateSlot, gateSlots } from "@makina/core/gateSlots.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import {
@@ -100,6 +101,35 @@ test("a failed readiness proof is never remembered", async () => {
   const refusal = "Plan feasibility failed before implementation"
   await expect(admit(root)).rejects.toThrow(refusal)
   await expect(admit(root)).rejects.toThrow(refusal)
+})
+
+test("a repair proof queues at the configured limit and releases it after a failed preflight", async () => {
+  const { root } = await fixture("exit 1")
+  await writeFactoryConfigText(root, 'base_branch="main"\ngate_slots=1')
+  const held = await gateSlot()
+  let waited = false
+  try {
+    await expect(
+      verifyRepairFeasibility(root, SLUG, {
+        modelGrammar: OPENCODE_MODEL_GRAMMAR,
+        onProgress: (event) => {
+          if (event.kind === "wait") {
+            waited = true
+            held()
+          }
+        },
+      }),
+    ).rejects.toThrow("Plan feasibility failed before implementation")
+    expect(waited).toBe(true)
+  } finally {
+    held()
+  }
+  const next = await gateSlot()
+  try {
+    expect(gateSlots().saturated()).toBe(false)
+  } finally {
+    next()
+  }
 })
 
 test("a remembered proof answers only for every input it was recorded with", async () => {

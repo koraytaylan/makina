@@ -3,6 +3,7 @@ import { appendFile, chmod, mkdir, readdir, readFile, writeFile } from "node:fs/
 import { dirname, join } from "node:path"
 import { approvePlan } from "@makina/core/author.ts"
 import { APPROVE_COMMAND_NAME } from "@makina/core/commandText.ts"
+import { writeFactoryConfigText } from "@makina/core/config.ts"
 import { draftsDir, listDrafts } from "@makina/core/drafts.ts"
 import { gitOk, shortOid } from "@makina/core/git.ts"
 import { noop } from "@makina/core/noop.ts"
@@ -20,6 +21,22 @@ import {
 } from "./authorFixtures.ts"
 
 const { buildRepo, stagingFor, track } = registerAuthorFixtures()
+
+test("an invalid gate limit refuses a legacy proof before publishing the draft", async () => {
+  stagingFor()
+  const root = await buildRepo("legacy-gate-limit")
+  const name = "0004-add-math-functions"
+  await declarePreflight(await stageDraft(root, name), "git diff --check")
+  await writeFactoryConfigText(root, "gate_slots = 0")
+  const head = await gitOk(root, ["rev-parse", "HEAD"])
+  const status = await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])
+  await expect(approvePlan({ root, arg: name, log: noop })).rejects.toThrow(
+    "factory.toml: gate_slots must be an integer >= 1",
+  )
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
+  expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe(status)
+  expect(await listDrafts(root)).toEqual([name])
+})
 
 test(
   "a number shared by several staged drafts is refused before any write, while a full name still approves",

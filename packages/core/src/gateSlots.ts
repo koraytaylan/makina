@@ -6,7 +6,7 @@
  * its command and gives the slot back when the command ends, so parallel
  * agents queue for the free slots instead of racing to run every gate at once.
  * The pool is process-wide, so a plugin reload keeps it and every run in the
- * process shares it; the settings read most recently set its bound.
+ * process shares it. The smallest limit held by active work wins.
  */
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { PlanningPool } from "./planningPool.ts"
@@ -16,6 +16,7 @@ const DEFAULT_GATE_SLOTS = 2
 
 /** The registry key the process-wide gate slot pool lives under. */
 const GATE_SLOTS_REGISTRY = "factoryGateSlots"
+const GATE_LIMITS_REGISTRY = "factoryGateLimits"
 
 /** The process-wide pool of gate slots. */
 function gateSlots(): PlanningPool {
@@ -23,11 +24,28 @@ function gateSlots(): PlanningPool {
 }
 
 /**
- * Set the bound on concurrent gate executions. A lower bound never cancels a
- * gate that already holds a slot; it only keeps new gates waiting.
+ * Hold one run's or proof's limit until its scope ends, even across reloads.
+ * Equal limits have independent owners. Lowering the limit lets active gates
+ * finish, and lifting it wakes queued gates in order.
  */
-function applyGateSlotLimit(limit: number): void {
-  gateSlots().setLimit(limit)
+function holdGateSlotLimit(limit: number): Disposable {
+  const limits = reloadSafeRegistry(GATE_LIMITS_REGISTRY, () => new Map<symbol, number>())
+  const owner = Symbol("gate limit owner")
+  const update = (): void => {
+    if (limits.size === 0) {
+      gateSlots().setLimit(DEFAULT_GATE_SLOTS)
+    } else {
+      gateSlots().setLimit(Math.min(...limits.values()))
+    }
+  }
+  limits.set(owner, limit)
+  update()
+  return {
+    [Symbol.dispose]() {
+      limits.delete(owner)
+      update()
+    },
+  }
 }
 
 /**
@@ -47,4 +65,4 @@ async function gateSlot(
   return pool.acquire(signal ?? new AbortController().signal)
 }
 
-export { applyGateSlotLimit, DEFAULT_GATE_SLOTS, gateSlot, gateSlots }
+export { DEFAULT_GATE_SLOTS, gateSlot, gateSlots, holdGateSlotLimit }

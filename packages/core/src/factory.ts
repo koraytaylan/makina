@@ -25,6 +25,7 @@ import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { feedbackAdmission, isFeedbackRun } from "./feedbackAdmission.ts"
 import { PRIVATE_DIRECTORY_MODE } from "./fsPath.ts"
+import { holdGateSlotLimit } from "./gateSlots.ts"
 import { journalFailure } from "./journal.ts"
 import { settleAndTell } from "./leftCheckouts.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
@@ -74,6 +75,8 @@ async function executeStartedFactory(
   monitor: StopMonitor,
   release: () => Promise<void>,
 ): Promise<string> {
+  // Take over before admission releases its limit, through settlement of the background run.
+  using _runningLimit = holdGateSlotLimit(deps.config.gateSlots)
   const run = await settled(
     (async () => {
       // Loaded once under the lock: nothing before initializeCheckpoint writes it.
@@ -133,6 +136,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     return busyRefusal(await recordedAdmissionRefusal(deps, lock.refused))
   }
   const { release } = lock
+  using _admissionLimit = holdGateSlotLimit(deps.config.gateSlots)
   await reapRunLeftovers(deps)
   const sessions = new Set<string>()
   const monitor = startStopMonitor({

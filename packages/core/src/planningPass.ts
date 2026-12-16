@@ -6,6 +6,7 @@ import { planRecordPrefix } from "./executionContract.ts"
 import { EXECUTION_FIXTURE_DIRECTORY } from "./executionFields.ts"
 import { verifyPlanningExecution } from "./feasibility.ts"
 import { unlessMissing } from "./fsPath.ts"
+import { holdGateSlotLimit } from "./gateSlots.ts"
 import { ignoreRejection } from "./noop.ts"
 import { validatePlan } from "./plan.ts"
 import { safePlanningParents } from "./planningBranch.ts"
@@ -165,6 +166,7 @@ async function readinessFeedback(
   const { plan, validated, pass } = context
   let proof: string[]
   try {
+    using _proofLimit = holdGateSlotLimit(run.config.gateSlots)
     proof = await verifyPlanningExecution(
       run.record.directory,
       validated,

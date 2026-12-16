@@ -1183,10 +1183,15 @@ and an idle machine (a load average below 0.75 per processor over both one and f
 two workers back every 30 seconds, up to `concurrency`. The bound never cancels a task that already runs; it only
 keeps the next one waiting. The run logs every change. In the Now view,
 the next ready task shows the current limit, configured maximum and reason
-for the wait. The gates of
-the tasks, the plan gates and the verify tool
-share one process-wide bound (`gate_slots`), so parallel agents queue for the
-free slots instead of running every gate at once.
+for the wait.
+
+Task and plan gates, the verify tool and preparation commands share one
+process-wide limit (`gate_slots`). When runs or proofs overlap, the smallest
+active limit applies. A lower limit lets running commands finish and queues
+new ones. When the stricter work ends, waiting commands take the freed slots
+in order. Reading settings alone never changes the limit. Legacy draft
+approval reads the invoking checkout's settings before proving the draft,
+so invalid settings stop publication.
 
 ## Install
 
@@ -1753,7 +1758,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `base_branch` | `"develop"` | fork source and land target; `/makina-init` saves the branch it ran on here when that is not `develop` |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
 | `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed the host's concurrent subagent ceiling (20 by default, set by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in subagent mode), and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" above) |
-| `gate_slots` | `2` | gate executions allowed to run at the same time in the whole process; the gates of parallel tasks and integrations queue for the free slots instead of all running at once |
+| `gate_slots` | `2` | maximum simultaneous gate commands in this process while the run or proof is active. The smallest active limit wins |
 | `journal.max_megabytes` | `2048` | megabytes the repository's [journals](#the-journal) may take together before the longest untouched are removed |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |

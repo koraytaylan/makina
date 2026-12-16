@@ -3,7 +3,7 @@ import process from "node:process"
 import { END_CUT_MARK } from "../src/excerpt.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import type { GateProgress } from "../src/gateResult.ts"
-import { applyGateSlotLimit, gateSlot } from "../src/gateSlots.ts"
+import { gateSlot, holdGateSlotLimit } from "../src/gateSlots.ts"
 import {
   LIVE_OUTPUT_INTERVAL_MS,
   LIVE_OUTPUT_LINE_CHARACTERS,
@@ -77,8 +77,7 @@ test("a sweep reports each command as a start and its output as output events", 
 })
 
 test("a command queued behind every gate slot reports its wait before it waits", async () => {
-  // The bound is process-wide and the settings read last set it, so the test states the bound it fills.
-  applyGateSlotLimit(TWO_SLOTS)
+  using _limit = holdGateSlotLimit(TWO_SLOTS)
   const first = await gateSlot()
   const second = await gateSlot()
   let waited: string | undefined

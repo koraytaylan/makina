@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
+import { loadFactoryConfig } from "@makina/core/config.ts"
+import { gateSlot, gateSlots } from "@makina/core/gateSlots.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "@makina/core/taskRetry.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
@@ -24,6 +26,42 @@ import {
 
 registerFactoryE2eHooks()
 
+/** Check the pool at a point when this run has no gate executing. */
+async function oneGateFillsPool(): Promise<boolean> {
+  const release = await gateSlot()
+  try {
+    return gateSlots().saturated()
+  } finally {
+    release()
+  }
+}
+
+test("admission and the background run hold their gate limit through unrelated settings reads and release it on settlement", async () => {
+  const observed: boolean[] = []
+  const h = await harness(
+    "gate-limit",
+    "true",
+    {
+      develop: async (input) => {
+        await loadFactoryConfig(h.root)
+        observed.push(await oneGateFillsPool())
+        return DEVELOP(input)
+      },
+      review: ACCEPT,
+    },
+    {
+      modelExists: async () => {
+        observed.push(await oneGateFillsPool())
+        return true
+      },
+    },
+  )
+  h.config.gateSlots = 1
+  expect(await h.run()).toStartWith("completed:")
+  expect(observed).toEqual([true, true])
+  expect(await oneGateFillsPool()).toBe(false)
+})
+
 test("admission looks up each distinct role model once under the run signal, before the preflight refusal", async () => {
   // A witness without a Feasibility row passes the cheap structural checks but refuses in preflight.
   const { lookups, signals, options } = recordedLookups(MODELS_REVIEWER_ONLY)
@@ -40,8 +78,10 @@ test("admission looks up each distinct role model once under the run signal, bef
       },
     },
   )
+  h.config.gateSlots = 1
   const report = await h.run()
   expect(report).toStartWith("refused: ARCHITECTURE.md ## Feasibility must cover task")
+  expect(await oneGateFillsPool()).toBe(false)
   expect(preflightStarted(h.api)).toBe(true)
   // Admission resolved the models first; the readiness preflight did not look them up again.
   expect(lookups.toSorted((left, right) => left.localeCompare(right))).toEqual([

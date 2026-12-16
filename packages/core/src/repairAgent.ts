@@ -3,6 +3,7 @@
 import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { holdGateSlotLimit } from "./gateSlots.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
 import { bindRepairDriver, type RepairHostDeps, repairStartNotice } from "./repairBinding.ts"
 import { repairStageReport, reportedRepairDrive, reportRepairTerminal } from "./repairCard.ts"
@@ -152,6 +153,7 @@ class RepairAgents {
       throw new Error("refused: repair feedback is already being awaited")
     }
     run.busy = true
+    using _repairLimit = holdGateSlotLimit(run.config.gateSlots)
     let result: TaskDriveResult
     try {
       const { driver, turns } = bindRepairDriver(this.deps, run, { parentId, signal })

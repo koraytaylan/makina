@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import process from "node:process"
 import type { AgentReport } from "../src/cardAgents.ts"
 import { cardGateRows } from "../src/cardGateAgents.ts"
-import { applyGateSlotLimit, DEFAULT_GATE_SLOTS, gateSlot } from "../src/gateSlots.ts"
+import { gateSlot, holdGateSlotLimit } from "../src/gateSlots.ts"
 import { runGates } from "../src/gates.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -16,7 +16,7 @@ function statesOf(reports: readonly AgentReport[], name: string): string[] {
 }
 
 test("a gate waiting for a slot shows queued, then running with its command, then done", async () => {
-  applyGateSlotLimit(1)
+  using _limit = holdGateSlotLimit(1)
   const reports: AgentReport[] = []
   const rows = cardGateRows((agent) => reports.push(agent))
   const held = await gateSlot()
@@ -37,7 +37,6 @@ test("a gate waiting for a slot shows queued, then running with its command, the
     expect((await sweep).every((result) => result.passed)).toBe(true)
   } finally {
     held()
-    applyGateSlotLimit(DEFAULT_GATE_SLOTS)
   }
   expect(statesOf(reports, "lint")).toEqual(["queued", "running", "done"])
   expect(reports.every((row) => row.kind === "gate" && row.role === "lint")).toBe(true)

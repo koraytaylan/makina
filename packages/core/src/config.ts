@@ -19,7 +19,7 @@ import {
   writeFileAtomic,
   writeFileKeepingMode,
 } from "./fsPath.ts"
-import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
+import { DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { registerServiceSecrets } from "./serviceSecrets.ts"
 import { repositoryIdentity } from "./stateHome.ts"
@@ -56,18 +56,15 @@ async function readFactoryConfigText(root: string): Promise<string> {
   return (await readFactoryConfig(root)).text
 }
 
-/**
- * Apply process-wide settings from `config`: the gate concurrency limit and service secret env
- * names scrubbed from role and gate environments.
- */
+/** Register the service variables to scrub from role and gate environments. */
 function applyFactoryConfig(config: FactoryConfig): void {
-  applyGateSlotLimit(config.gateSlots)
   registerServiceSecrets(config)
 }
 
 /**
  * Read and parse the local factory settings; only a missing file uses defaults.
- * Applies process-wide bounds and secret scrubbing unless `options.apply` is `false`.
+ * Registers service variables unless `options.apply` is `false`. Reading
+ * settings never changes the gate limit held by active runs and proofs.
  * @throws {Error} A read failure other than a missing file, or invalid settings.
  */
 async function loadFactoryConfig(
@@ -103,8 +100,7 @@ const BYTES_PER_MEGABYTE = 1_048_576
 
 /**
  * The bytes the settings of `root` let its repository's journals take, from the main checkout's settings when `root`
- * has none, as a linked worktree has not. Only `[journal]` is read, so asking changes none of the process-wide bounds
- * that parsing the whole file sets. With no `root` the default applies.
+ * has none, as a linked worktree has not. Only `[journal]` is read. With no `root` the default applies.
  * @throws {Error} A read failure other than a missing file, or invalid TOML or `[journal]`.
  */
 async function loadJournalByteLimit(root: string | undefined): Promise<number> {

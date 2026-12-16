@@ -1,11 +1,18 @@
-import { afterEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { applyFactoryConfig, parseFactoryConfig } from "../src/config.ts"
+import {
+  applyFactoryConfig,
+  loadFactoryConfig,
+  parseFactoryConfig,
+  writeFactoryConfigText,
+} from "../src/config.ts"
 import { runGate } from "../src/gateRun.ts"
-import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "../src/gateSlots.ts"
+import { DEFAULT_GATE_SLOTS, gateSlot, gateSlots, holdGateSlotLimit } from "../src/gateSlots.ts"
+import { withoutServiceSecrets } from "../src/serviceSecrets.ts"
 import type { Gate } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
 
 /** The bound that lets one gate run at a time. */
 const ONE_SLOT = 1
@@ -29,13 +36,8 @@ function recordingGate(name: string, file: string, looks = SERIAL_LOOKS): Gate {
 
 const scratch = scratchDirectories("makina-gate-slots-")
 
-// The bound is process-wide, so a bound a test set would otherwise hold for every later test file of the process.
-afterEach(() => {
-  applyGateSlotLimit(DEFAULT_GATE_SLOTS)
-})
-
 test("gates beyond the bound wait for a free slot instead of running at once", async () => {
-  applyGateSlotLimit(ONE_SLOT)
+  using _limit = holdGateSlotLimit(ONE_SLOT)
   const directory = await scratch()
   const file = join(directory, "log")
   await Promise.all([
@@ -47,7 +49,7 @@ test("gates beyond the bound wait for a free slot instead of running at once", a
 })
 
 test("the bound lets exactly as many gates run at once as it allows", async () => {
-  applyGateSlotLimit(TWO_SLOTS)
+  using _limit = holdGateSlotLimit(TWO_SLOTS)
   const directory = await scratch()
   const file = join(directory, "log")
   await Promise.all([
@@ -58,16 +60,58 @@ test("the bound lets exactly as many gates run at once as it allows", async () =
   expect(lines).toEqual(["start", "start", "end", "end"])
 })
 
-test("the settings set the process-wide bound on gate executions", async () => {
-  applyFactoryConfig(parseFactoryConfig("gate_slots = 1\n"))
+test("reading another repository's settings registers its secrets without raising the active gate limit", async () => {
+  using _limit = holdGateSlotLimit(ONE_SLOT)
   const directory = await scratch()
-  const file = join(directory, "log")
-  await Promise.all([
-    runGate(recordingGate("first", file), directory, () => undefined),
-    runGate(recordingGate("second", file), directory, () => undefined),
-  ])
-  const lines = (await readFile(file, "utf8")).trim().split("\n")
-  expect(lines).toEqual(["start", "end", "start", "end"])
+  const secret = "MAKINA_GATE_LIMIT_TEST_TOKEN"
+  await writeFactoryConfigText(
+    directory,
+    `gate_slots = ${TWO_SLOTS}\n[github]\ntoken_env = "${secret}"`,
+  )
+  const release = await gateSlot()
+  try {
+    expect((await loadFactoryConfig(directory)).gateSlots).toBe(TWO_SLOTS)
+    expect(withoutServiceSecrets({ [secret]: "hidden" })).toEqual({})
+    expect(gateSlots().saturated()).toBe(true)
+  } finally {
+    release()
+  }
+})
+
+test("applying settings alone cannot throttle another repository's work", async () => {
+  using _limit = holdGateSlotLimit(TWO_SLOTS)
+  applyFactoryConfig(parseFactoryConfig("gate_slots = 1\n"))
+  const release = await gateSlot()
+  try {
+    expect(gateSlots().saturated()).toBe(false)
+  } finally {
+    release()
+  }
+})
+
+test("overlapping limits survive reload and a queued gate starts when the last stricter owner exits", async () => {
+  const reloaded = (await import(
+    `../src/gateSlots.ts?reload=${Date.now()}`
+  )) as typeof import("../src/gateSlots.ts")
+  const first = await gateSlot()
+  try {
+    using earlier = holdGateSlotLimit(ONE_SLOT)
+    using _later = reloaded.holdGateSlotLimit(DEFAULT_GATE_SLOTS + 1)
+    expect(reloaded.gateSlots().saturated()).toBe(true)
+    using strict = reloaded.holdGateSlotLimit(ONE_SLOT)
+    earlier[Symbol.dispose]()
+    expect(gateSlots().saturated()).toBe(true)
+    const queued = gateSlot()
+    strict[Symbol.dispose]()
+    const second = await within(queued, "the stricter limits to lift")
+    try {
+      expect(gateSlots().saturated()).toBe(false)
+    } finally {
+      second()
+    }
+  } finally {
+    first()
+  }
 })
 
 test("a bound that is not a positive integer is refused", () => {
@@ -77,7 +121,7 @@ test("a bound that is not a positive integer is refused", () => {
 })
 
 test("a gate that waits for a slot gives it up when the run is stopped", async () => {
-  applyGateSlotLimit(ONE_SLOT)
+  using _limit = holdGateSlotLimit(ONE_SLOT)
   const directory = await scratch()
   const file = join(directory, "log")
   const controller = new AbortController()
