@@ -347,7 +347,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(
     root,
-    watch.awaited,
+    undefined,
     { name: watch.name, log, notify, signal: control.signal },
     read,
   )

@@ -90,16 +90,17 @@ function plansForPass(read: () => Promise<DashboardPlan[]>): () => Promise<Dashb
 }
 
 /**
- * Wait for this process's startup auto-resume pass, then for one unvisited plan whose run or
+ * Wait for this process's startup auto-resume pass, then for one plan whose run or
  * automatic repair is under way, so a failed run the pass adopted is awaited through its
  * repair instead of being started a second time, refused, and reported unfinished while the
  * repair runs. Answers the plan and how its run ended, or undefined when nothing is under way.
+ * A previous visit prevents another start, but never hides a new run of the same plan.
  * The mode's signal ends either wait at once and answers undefined: the run was not started by the
  * mode, so it is left to settle on its own.
  */
 async function awaitUnderwayRun(
   root: string,
-  visited: Set<string>,
+  visited: Set<string> | undefined,
   mode: WaitingMode,
   read?: () => Promise<DashboardPlan[]>,
 ): Promise<{ readonly slug: string; readonly ending: RunEnding } | undefined> {
@@ -118,11 +119,11 @@ async function awaitUnderwayRun(
     return undefined
   }
   const plans = await read?.()
-  const run = (await underwayPlans(root, plans)).find((plan) => !visited.has(plan.slug))
+  const [run] = await underwayPlans(root, plans)
   if (run === undefined) {
     return undefined
   }
-  visited.add(run.slug)
+  visited?.add(run.slug)
   await say(`${mode.name}: ${run.slug} is already under way; waiting for it to settle.`)
   const ending = await untilAborted(run.ending, mode.signal)
   if (ending === undefined) {

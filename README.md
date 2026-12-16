@@ -2849,7 +2849,8 @@ Each pass reads the settings and the plans again, then does the first of these
 that applies:
 
 1. **Waits for a run already under way** that it did not start, such as a run
-   a plugin load resumed or one you started yourself.
+   a plugin load resumed or one you started yourself. It waits even if it
+   already waited for an earlier run of the same plan.
 2. **Looks at every plan in review**, oldest plan first, as
    `/makina-implement <plan>` does: a merged request is landed, a closed one
    stops its run, changes a reviewer requested start a feedback round, and

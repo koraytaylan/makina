@@ -2,6 +2,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { backgroundRunKey } from "../src/backgroundRun.ts"
 import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { parseFactoryConfig, writeFactoryConfigText } from "../src/config.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
@@ -9,11 +10,14 @@ import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.t
 import { intakeStep } from "../src/intake.ts"
 import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import { noop } from "../src/noop.ts"
+import type { RunEnding } from "../src/pluginContract.ts"
 import { startImplementationRun } from "../src/pluginImplementTool.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
+import { trackRunEnding } from "../src/supervisedRuns.ts"
 import { watchStep } from "../src/watchPass.ts"
 import type { WatchSession } from "../src/watchSession.ts"
 import { parsedLines } from "./configRefusal.ts"
+import { seedPermissionPlan } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
@@ -25,6 +29,7 @@ import {
   REPOSITORY,
   TOKEN,
 } from "./intakeFixture.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("makina-watch-pass-")
 const spies: Array<{ mockRestore: () => void }> = []
@@ -47,7 +52,6 @@ function watchSessionFixture(root: string): WatchSession {
     control: { signal: controller.signal } as WatchSession["control"],
     mode: {} as WatchSession["mode"],
     attempted: new Set(),
-    awaited: new Set(),
     rounds: new Map(),
     said: new Map(),
     activity: { sessionId: "watch-session", startedAt: 1, now: "" },
@@ -64,6 +68,28 @@ function watchSessionFixture(root: string): WatchSession {
     },
   }
 }
+
+test("the watch waits for a second manual run of the same plan before intake and counts the plan once", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await seedPermissionPlan(root)
+  const slug = "0001-partial"
+  const session = watchSessionFixture(root)
+  const source = spyOn(session.ports, "source")
+  const manual = (ending: RunEnding) => {
+    const run = Promise.withResolvers<RunEnding>()
+    trackRunEnding(backgroundRunKey(root, slug), run.promise)
+    spyOn(session.notify, "notice").mockImplementationOnce(() => {
+      run.resolve(ending)
+      return Promise.resolve()
+    })
+    return within(watchStep(session), "manual run").finally(() => run.resolve(ending))
+  }
+  expect(await manual("unfinished")).toEqual({ kind: "next" })
+  expect(await manual("halted")).toEqual({ kind: "halted", slug })
+  expect(source).not.toHaveBeenCalled()
+  expect([...session.attempted]).toEqual([slug])
+})
 
 test("idle watchStep pass loads dashboard plans only once across underway check, review check, and target selection", async () => {
   const root = await scratch()

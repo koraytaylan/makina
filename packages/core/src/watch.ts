@@ -122,7 +122,6 @@ async function beginWatch(
       runStopSource: "watch",
     },
     attempted: new Set(history.map(([slug]) => slug)),
-    awaited: new Set<string>(),
     rounds,
     said: new Map<string, string>(),
     activity,
