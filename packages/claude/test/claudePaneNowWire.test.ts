@@ -89,6 +89,23 @@ test("the head and fragments of every state encode, parse and assemble back to t
   }
 })
 
+test("a plan outside the automatic selection keeps its manual start through the pane wire", () => {
+  const view = viewOf(
+    inputs({
+      plans: [plan("0001-billing"), plan("0002-search")],
+      settings: { delivers: false, selection: "billing plans", planFilter: { title: "billing" } },
+    }),
+  )
+  const { head, fragments } = paneNowParts(view, NO_QUEUE, () => undefined)
+  const page = parsePaneNowPage(encodePaneNowPage({ digest: head.digest, start: 0, fragments }))
+  const manual = assemblePaneNow(head, page?.fragments ?? [])?.view.quiet.find(
+    ({ id }) => id === "manual-start",
+  )
+  expect(manual?.kind === "rows" && manual.rows[0]?.actions).toEqual([
+    { kind: "start", label: "start", primary: false, plan: "0002-search" },
+  ])
+})
+
 test("a view of eleven readers is read through its pages whole, each reply within the bound", async () => {
   const view = elevenReaders()
   const parts = paneNowParts(view, NO_QUEUE, () => undefined)

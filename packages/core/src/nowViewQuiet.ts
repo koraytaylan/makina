@@ -3,8 +3,9 @@
  * stopped, what waits on others, what is blocked and what is next. Each row names its plan, and its
  * item when it has one, so a press runs on the right work.
  */
-import { offeredForImplementation, proposalRepairTarget, runRefusal } from "./dashboardRun.ts"
+import { proposalRepairTarget, runRefusal } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
+import { offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { MAX_NEXT_ITEMS, NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import { requestName } from "./nowViewCards.ts"
 import type { NowContext, NowDraft } from "./nowViewContext.ts"
@@ -118,25 +119,48 @@ function blockedRows(ctx: NowContext, shown: ReadonlySet<string>): NowRow[] {
     )
 }
 
-/** What a person may start next: first the tracker's items nobody took, then approved plans not started; three in all, the rest counted. */
-function nextSection(ctx: NowContext, shown: ReadonlySet<string>): NowSection[] {
-  const plans = ctx.published
+function startRow(ctx: NowContext, plan: DashboardPlan): NowRow {
+  return planRow(ctx, plan, {
+    mark: "pending",
+    actions: [{ kind: "start", label: "start", primary: false, plan: plan.slug }],
+  })
+}
+
+/** With a scoped watch, only its own item's published plans are candidates. */
+function watchPlans(ctx: NowContext): ReadonlySet<string> | undefined {
+  const { watch, intake } = ctx.inputs
+  if ((watch.kind === "on" || watch.kind === "resumes") && watch.item !== undefined) {
+    return new Set(intake.find(({ key }) => key === watch.item)?.plans)
+  }
+  return undefined
+}
+
+/** The mode's candidates come before untaken tracker items. Fresh plans outside its selection can be started by name. */
+function nextSections(ctx: NowContext, shown: ReadonlySet<string>): NowSection[] {
+  const { auto, settings, watch } = ctx.inputs
+  const offered = offeredPlans(ctx.published)
+  const scheduled = scheduledPlans(offered, settings.planFilter, watchPlans(ctx))
+  const selected = new Set(scheduled.map(({ plan }) => plan.slug))
+  const activeMode = auto || watch.kind === "on" || watch.kind === "resumes"
+  const next = scheduled.flatMap(({ plan, resumed }) => {
+    if (resumed && activeMode) {
+      return [planRow(ctx, plan, { mark: "pending", note: "eligible to resume" })]
+    }
+    if (plan.execution === "not started" && !shown.has(plan.slug)) {
+      return [startRow(ctx, plan)]
+    }
+    return []
+  })
+  const manual = offered
     .filter(
       (plan) =>
-        !shown.has(plan.slug) && plan.execution === "not started" && offeredForImplementation(plan),
+        plan.execution === "not started" && !shown.has(plan.slug) && !selected.has(plan.slug),
     )
-    .map((plan) =>
-      planRow(ctx, plan, {
-        mark: "pending",
-        actions: [{ kind: "start", label: "start", primary: false, plan: plan.slug }],
-      }),
-    )
-  const offered = [...untakenRows(ctx), ...plans]
-  const [section] = rowsSection("next", offered.slice(0, MAX_NEXT_ITEMS))
-  if (section === undefined) {
-    return []
-  }
-  return [{ ...section, count: offered.length, more: Math.max(0, offered.length - MAX_NEXT_ITEMS) }]
+    .map((plan) => startRow(ctx, plan))
+  return [
+    ...rowsSection("next", [...next, ...untakenRows(ctx)], MAX_NEXT_ITEMS),
+    ...rowsSection("manual-start", manual),
+  ]
 }
 
 /** The blocks that need a person and did not fit as blocks, as rows with their first card's buttons. */
@@ -166,7 +190,7 @@ function alsoWaitingRows(drafts: readonly NowDraft[]): NowRow[] {
   })
 }
 
-/** Every quiet list, none of them holding a plan a block already shows. */
+/** Every quiet list. An eligible resume also has its own run details and actions elsewhere. */
 function quietSections(
   ctx: NowContext,
   shown: ReadonlySet<string>,
@@ -177,7 +201,7 @@ function quietSections(
     ...rowsSection("parked", parkedRows(ctx, shown)),
     ...rowsSection("planning", planningRows(ctx)),
     ...rowsSection("for-watch", forWatchRows(ctx)),
-    ...nextSection(ctx, shown),
+    ...nextSections(ctx, shown),
     ...rowsSection("waiting", waitingRows(ctx, shown)),
     ...rowsSection("blocked", blockedRows(ctx, shown)),
   ]

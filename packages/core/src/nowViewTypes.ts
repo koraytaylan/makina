@@ -189,6 +189,7 @@ type NowSectionId =
   | "blocked"
   | "for-watch"
   | "next"
+  | "manual-start"
 
 /** A list under a heading with its count. `count` includes what `more` says was cut. */
 type NowSection =

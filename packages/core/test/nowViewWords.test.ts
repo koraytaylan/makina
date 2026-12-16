@@ -145,7 +145,7 @@ test("a left-out sub-item reads with its title from the record, with the reason 
   ])
 })
 
-test("the quiet next list: tracker items nobody took first, then plans, three in all", () => {
+test("the quiet next list shows ready plans before untaken tracker items, three in all", () => {
   const items = ["201", "202"].map((key) => ({
     key,
     title: `Item ${key}`,
@@ -159,15 +159,15 @@ test("the quiet next list: tracker items nobody took first, then plans, three in
   const off = nowView(inputs(base), NOW)
   const next = section(off, "next")
   expect(next?.kind === "rows" && next.rows.map((row) => [row.label, row.note])).toEqual([
-    ["#201 Item 201", "start the watch to take it"],
-    ["#202 Item 202", "start the watch to take it"],
     ["Plan 0001-a", undefined],
+    ["Plan 0002-b", undefined],
+    ["#201 Item 201", "start the watch to take it"],
   ])
   expect(next?.kind === "rows" && [next.count, next.more]).toEqual([OFFERED, LEFT_OVER])
-  expect(next?.kind === "rows" && next.rows[2]?.actions.map((a) => a.kind)).toEqual(["start"])
+  expect(next?.kind === "rows" && next.rows[0]?.actions.map((a) => a.kind)).toEqual(["start"])
   const watching = nowView(inputs({ ...base, watch: { kind: "on" } }), NOW)
   const taken = section(watching, "next")
-  expect(taken?.kind === "rows" && taken.rows[0]?.note).toBe("taken at the next look")
+  expect(taken?.kind === "rows" && taken.rows[2]?.note).toBe("taken at the next look")
 })
 
 test("a planning batch no planning card covers is a quiet planning row", () => {

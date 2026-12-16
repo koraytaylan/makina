@@ -13,7 +13,7 @@ import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts
 import { captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { withFakeJira } from "./fakeJira.ts"
-import { NOW, plan, stage, task } from "./nowViewFixture.ts"
+import { labelsOf, NOW, plan, section, stage, task } from "./nowViewFixture.ts"
 import { jiraOptions } from "./sourceJiraFixture.ts"
 import { JIRA_SOURCE, jiraTable, writeSettings } from "./watchToolFixture.ts"
 import { sampleCard } from "./workCardFixture.ts"
@@ -84,6 +84,24 @@ test("settings that cannot be read are a line of failures, and the plans are sti
     expect(view.failures).toHaveLength(1)
     expect(view.failures[0]).toStartWith("the settings cannot be read")
     expect(view.counts.plans).toBe(2)
+  })
+})
+
+test("the configured plan title filter selects Up Next while other ready plans retain a manual start", async () => {
+  await withDashboardState(scratch, "plan-title", async ({ root }) => {
+    await writeSettings(root, "[source]", 'kind = "plans"', 'title = "bIlLiNg"')
+    const view = await loadNowView(root, {
+      now: NOW,
+      plans: [plan("0003-billing"), plan("0002-a", { title: "Billing export" }), plan("0001-a")],
+      work: undefined,
+    })
+    expect(view.failures).toEqual([])
+    expect(labelsOf(view, "next")).toEqual(["Billing export", "Plan 0003-billing"])
+    const manual = section(view, "manual-start")
+    expect(manual?.kind === "rows" && manual.rows[0]).toMatchObject({
+      plan: "0001-a",
+      actions: [{ kind: "start", label: "start", primary: false, plan: "0001-a" }],
+    })
   })
 })
 

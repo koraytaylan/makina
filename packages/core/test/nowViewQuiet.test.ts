@@ -1,8 +1,9 @@
 /** The quiet parts of the Now view: nothing running, the watch, the lists under the blocks, and the view as data. */
 import { expect, test } from "bun:test"
 import { nowView } from "../src/nowView.ts"
+import { MAX_NEXT_ITEMS } from "../src/nowViewBounds.ts"
 import { emptyNowView } from "../src/nowViewEmpty.ts"
-import { inputs, labelsOf, NOW, plan, record, section, task } from "./nowViewFixture.ts"
+import { failedPlan, inputs, labelsOf, NOW, plan, record, section, task } from "./nowViewFixture.ts"
 
 const LOOK_IN_MS = 42_000
 
@@ -87,6 +88,33 @@ test("a plan an item owns carries the item on its rows", () => {
   )
   const next = section(view, "next")
   expect(next?.kind === "rows" && next.rows[0]?.item).toBe("128")
+})
+
+test("Up Next keeps the oldest ready plans when the dashboard supplies the newest first", () => {
+  const plans = [plan("0004-d"), plan("0003-c"), plan("0002-b"), plan("0001-a")]
+  const view = nowView(inputs({ plans }), NOW)
+  expect(labelsOf(view, "next")).toEqual(["Plan 0001-a", "Plan 0002-b", "Plan 0003-c"])
+  expect(section(view, "next")).toMatchObject({ count: MAX_NEXT_ITEMS + 1, more: 1 })
+})
+
+test("a scoped watch lists its resumable plan before its fresh plan and leaves other starts to you", () => {
+  const resumed = failedPlan("0003-c")
+  const view = nowView(
+    inputs({
+      plans: [plan("0002-b"), resumed, plan("0001-a")],
+      intake: [record("128", { plans: ["0002-b", resumed.slug] })],
+      watch: { kind: "on", item: "128" },
+    }),
+    NOW,
+  )
+  expect(labelsOf(view, "next")).toEqual(["Plan 0003-c", "Plan 0002-b"])
+  const next = section(view, "next")
+  expect(next?.kind === "rows" && next.rows[0]).toMatchObject({
+    plan: resumed.slug,
+    note: "eligible to resume",
+    actions: [],
+  })
+  expect(labelsOf(view, "manual-start")).toEqual(["Plan 0001-a"])
 })
 
 test("the view is plain data: it survives a round trip through JSON", () => {

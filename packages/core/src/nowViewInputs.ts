@@ -4,7 +4,7 @@ import type { DashboardWork } from "./dashboardWork.ts"
 import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
 import type { FactoryActivity } from "./progress.ts"
 import type { StageRecord } from "./stageRecord.ts"
-import type { ApprovalMode } from "./types.ts"
+import type { ApprovalMode, PlanFilter } from "./types.ts"
 import type { WatchView } from "./watchView.ts"
 import type { StoredWorkCard } from "./workCards.ts"
 import type { TrackerDestination } from "./workSource.ts"
@@ -51,6 +51,7 @@ interface NowSettings {
   readonly delivers: boolean
   /** The work the settings select, in words (`sourceSelection`). */
   readonly selection: string
+  readonly planFilter?: PlanFilter
   readonly source?: IntakeSourceKind
   /** The `[source]` table's `approve`; absent with no tracker. */
   readonly approves?: ApprovalMode

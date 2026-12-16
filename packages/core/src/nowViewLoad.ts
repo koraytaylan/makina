@@ -83,6 +83,7 @@ function settingsOf(config: FactoryConfig | undefined): NowSettings {
     delivers: config?.delivery !== undefined,
     selection: "",
     ...(config !== undefined && { selection: sourceSelection(config) }),
+    ...(config?.planFilter !== undefined && { planFilter: config.planFilter }),
     ...(source !== undefined && { source: source.kind, approves: source.approve }),
     ...(sourceSkipsCompletion(source) && { skipsTrackerCompletion: true }),
   }

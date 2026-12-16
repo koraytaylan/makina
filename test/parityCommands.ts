@@ -253,10 +253,9 @@ async function confirmedItem(host: Hosted, first: FakeGithub, second: FakeGithub
   if (next?.kind !== "rows") {
     throw new Error("No next items")
   }
-  const steps = required(
-    actionSteps(required(next.rows[0]?.actions[0], "take it")),
-    "item confirmation",
-  )
+  const item = next.rows.find((row) => row.item === String(key))
+  const take = item?.actions.find((action) => action.kind === "item")
+  const steps = required(actionSteps(required(take, "take it")), "item confirmation")
   const choice = required(steps.choices[0], "confirmed command")
   await settings(second.url)
   const run = (args = choice.args) => toldBy(host, choice.name, args)

@@ -93,6 +93,7 @@ const SECTION_IDS: Readonly<Record<NowSectionId, true>> = {
   blocked: true,
   "for-watch": true,
   next: true,
+  "manual-start": true,
 }
 const WATCH_KINDS: Readonly<Record<NowWatch["kind"], true>> = {
   off: true,

@@ -4,18 +4,12 @@
  * and the stop a person asks of a mode, told apart from a plugin unload.
  */
 import { requestStop, type StopSource, stopRequested } from "./checkpointStop.ts"
-import { compareCodeUnits } from "./compare.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
-import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
-import {
-  closeSeen,
-  feedbackLeft,
-  feedbackLeftForPerson,
-  leftForPerson,
-} from "./deliverySettlement.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { leftReason, offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { ignoreRejection } from "./noop.ts"
 import { runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
@@ -60,49 +54,10 @@ interface ModeRun {
   readonly runStopSource?: StopSource
 }
 
-/**
- * The run states whose plan a mode resumes before it starts a plan with no run of its own: a
- * stopped, failed or interrupted run left work that a resume continues.
- */
-const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
-
 /** A plan a mode does not run, and why, in words that say what a person can do. */
 interface LeftPlan {
   readonly slug: string
   readonly reason: string
-}
-
-/** The plans the dashboard would offer among those `filter` selects, in plan-number order. */
-async function offeredPlans(
-  root: string,
-  filter: PlanFilter | undefined,
-  preloaded?: readonly DashboardPlan[],
-): Promise<DashboardPlan[]> {
-  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
-  return plans
-    .filter(offeredForImplementation)
-    .filter((plan) => planSelected(filter, plan))
-    .sort((left, right) => compareCodeUnits(left.slug, right.slug))
-}
-
-/**
- * Why a mode leaves the saved run of `plan` to a person, or undefined when it resumes it. A run
- * whose delivery record says its request's close was seen is delivered as a second request by a
- * resume, which only a person who names the plan asks for: the mode decides from the record alone,
- * here and again in its own start, which reads the record fresh ({@link planStart}). A record that
- * does not say so is resumed: the start's own look at the request, and the delivery after it, stop
- * on a close nobody was told of before anything is pushed or opened, and record it. A run that
- * keeps a feedback round is resumed too, since its resume answers the request it has.
- */
-function leftReason(plan: DashboardPlan): string | undefined {
-  const delivery = plan.checkpoint?.delivery
-  if (closeSeen(delivery)) {
-    return leftForPerson(plan.slug, delivery)
-  }
-  if (feedbackLeft(delivery)) {
-    return feedbackLeftForPerson(plan.slug, delivery)
-  }
-  return undefined
 }
 
 /**
@@ -111,21 +66,18 @@ function leftReason(plan: DashboardPlan): string | undefined {
  * plan the dashboard would not offer is never run: a proposal, a landed plan, a plan in review, a
  * live or stopping run, an unverified lock, a plan behind its dependencies and a plan whose own
  * record states it completed. Nor is a plan left for a person ({@link plansLeftForPerson}). With
- * `filter`, only the plans it selects are run.
+ * `filter` and `only`, among the plans they select.
  */
 async function autoImplementTargets(
   root: string,
   filter?: PlanFilter,
   preloaded?: readonly DashboardPlan[],
+  only?: ReadonlySet<string>,
 ): Promise<AutoTarget[]> {
-  const offered = (await offeredPlans(root, filter, preloaded)).filter(
-    (plan) => leftReason(plan) === undefined,
-  )
-  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution))
-  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution))
-  return [...resumed, ...fresh].map((plan) => ({
+  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
+  return scheduledPlans(offeredPlans(plans), filter, only).map(({ plan, resumed }) => ({
     slug: plan.slug,
-    resumed: RESUMED_EXECUTIONS.has(plan.execution),
+    resumed,
   }))
 }
 
@@ -140,10 +92,14 @@ async function plansLeftForPerson(
   only?: ReadonlySet<string>,
   preloaded?: readonly DashboardPlan[],
 ): Promise<LeftPlan[]> {
-  const offered = await offeredPlans(root, filter, preloaded)
-  return offered.flatMap((plan) => {
+  const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
+  return offeredPlans(plans).flatMap((plan) => {
     const reason = leftReason(plan)
-    if (reason === undefined || (only !== undefined && !only.has(plan.slug))) {
+    if (
+      reason === undefined ||
+      !planSelected(filter, plan) ||
+      (only !== undefined && !only.has(plan.slug))
+    ) {
       return []
     }
     return [{ slug: plan.slug, reason }]
@@ -199,9 +155,8 @@ async function nextTarget(
   } else {
     only = selector
   }
-  return (await autoImplementTargets(root, filter, preloaded)).find(
-    (candidate) =>
-      !attempted.has(candidate.slug) && (only === undefined || only.has(candidate.slug)),
+  return (await autoImplementTargets(root, filter, preloaded, only)).find(
+    (candidate) => !attempted.has(candidate.slug),
   )
 }
 

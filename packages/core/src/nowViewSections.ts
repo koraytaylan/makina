@@ -24,6 +24,7 @@ const SECTION_TITLES: Readonly<Record<NowSectionId, string>> = {
   blocked: "BLOCKED",
   "for-watch": "WAITING FOR THE WATCH",
   next: "UP NEXT",
+  "manual-start": "AVAILABLE TO START MANUALLY",
 }
 
 /** What a left-out row says when its record kept no reason. */
@@ -45,7 +46,11 @@ function cardsSection(id: NowSectionId, cards: readonly NowCard[]): NowSection[]
 }
 
 /** The section of `rows`, none when there are none; past the bound the rest are counted, not listed. */
-function rowsSection(id: NowSectionId, rows: readonly NowRow[]): NowSection[] {
+function rowsSection(
+  id: NowSectionId,
+  rows: readonly NowRow[],
+  limit = MAX_NOW_ROWS,
+): NowSection[] {
   if (rows.length === 0) {
     return []
   }
@@ -55,8 +60,8 @@ function rowsSection(id: NowSectionId, rows: readonly NowRow[]): NowSection[] {
       id,
       title: SECTION_TITLES[id],
       count: rows.length,
-      more: Math.max(0, rows.length - MAX_NOW_ROWS),
-      rows: rows.slice(0, MAX_NOW_ROWS),
+      more: Math.max(0, rows.length - limit),
+      rows: rows.slice(0, limit),
     },
   ]
 }
