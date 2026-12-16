@@ -145,6 +145,7 @@ test("a run request in flight lives in the reload-safe registry that every dashb
   expect(services.toasts).toEqual([])
   pending.resolve({ id: "run-session" })
   await settle()
+  expect(services.sent).toHaveLength(1)
 })
 test("a failed run request releases the admission guard at once", async () => {
   await fixture([packet("a", "Ash")])

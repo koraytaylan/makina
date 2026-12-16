@@ -5,6 +5,7 @@ import { errorMessage } from "@makina/core/errorMessage.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { reloadSafeRegistry } from "@makina/core/hostRegistry.ts"
 import { RUN_ADMISSION_GRACE_MS } from "@makina/core/nowAction.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
 import {
   READABLE_TOAST_DURATION_MS,
   RUN_ADMISSIONS_REGISTRY,
@@ -20,13 +21,7 @@ interface CheckpointIdentity {
   updatedAt: number
 }
 
-/**
- * A run request being admitted. `sessionId` is the session the command was
- * sent to (absent while the request itself is still in flight, which never
- * expires), `baseline` is the checkpoint the plan already had when the command
- * was sent (absent for a plan without one), and `expiresAt` ends the
- * deduplication window.
- */
+/** The request owns this entry until replaced. A session ID means delivery was attempted. */
 interface RunAdmission {
   sessionId?: string
   baseline?: CheckpointIdentity
@@ -84,16 +79,7 @@ interface DashboardRunRequest {
   reload: DashboardReload
 }
 
-/**
- * Request a run for `plan` unless it is refused (a proposal, a possibly live
- * run or a landed plan). Each checkout and slug admits one request at a time:
- * a press while a request is in flight, or within RUN_ADMISSION_GRACE_MS after
- * its command was sent and before the plan shows the run (live execution or a
- * new checkpoint naming the request's session), is reported but creates no
- * duplicate run session or model turn. A failed request releases the guard
- * at once; a press after the window expires reuses the recorded session when
- * the host still has it.
- */
+/** Hold a request across dashboard reloads until the run is observed or its finite grace expires. */
 async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
   const { props, plan } = options
   const key = JSON.stringify([props.root, plan.slug])
@@ -113,87 +99,101 @@ async function startDashboardRun(options: DashboardRunRequest): Promise<void> {
   }
   const pending = admissions.get(key)
   if (pending && Date.now() < pending.expiresAt) {
-    props.context.ui.toast.show({
-      title: "Makina run already requested",
-      message: `${plan.slug}: a run request is already being admitted; the dashboard updates when the run starts.`,
-      variant: "info",
-    })
+    let message = `${plan.slug}: a run request is already being admitted; the dashboard updates when the run starts.`
+    if (!Number.isFinite(pending.expiresAt)) {
+      // Older plugin versions recorded neither a deadline nor the session while awaiting the host.
+      pending.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
+      message = `${plan.slug}: an earlier dashboard requested this run. Check its session before trying again in two minutes.`
+    }
+    props.context.ui.toast.show({ title: "Makina run already requested", message, variant: "info" })
     return
   }
-  const baseline = checkpointIdentity(plan)
-  admissions.set(key, { expiresAt: Number.POSITIVE_INFINITY })
-  const sessionId = await requestDashboardRun(options, pending?.sessionId)
-  if (sessionId) {
-    admissions.set(key, {
-      sessionId,
-      baseline,
-      expiresAt: Date.now() + RUN_ADMISSION_GRACE_MS,
+  const request: RunAdmission = {
+    baseline: checkpointIdentity(plan),
+    expiresAt: Date.now() + HOST_REQUEST_TIMEOUT_MS,
+  }
+  admissions.set(key, request)
+  try {
+    const sessionId = await runSessionId(props, plan, pending?.sessionId)
+    if (sessionId && admissions.get(key) === request) {
+      await dispatchDashboardRun(options, sessionId, request)
+    }
+  } catch (cause) {
+    props.context.ui.toast.show({
+      title: "Could not start Makina run",
+      message: errorMessage(cause),
+      variant: "error",
+      duration: READABLE_TOAST_DURATION_MS,
     })
-  } else {
-    admissions.delete(key)
+  } finally {
+    if (!request.sessionId && admissions.get(key) === request) {
+      admissions.delete(key)
+    }
   }
 }
 
-/**
- * Send `/makina-implement` for `plan` and return the session it was sent to,
- * or undefined when no command was sent (no model, or the host refused). A
- * failure after the command was sent is reported without disowning the sent
- * request, so the admission guard stays in place.
- */
-async function requestDashboardRun(
-  options: DashboardRunRequest,
-  previousSessionId: string | undefined,
-): Promise<string | undefined> {
-  const { props, plan, reload } = options
-  let sent: string | undefined
+/** Record the target before dispatch: a missing reply cannot tell whether OpenCode queued the command. */
+async function dispatchDashboardRun(
+  { props, plan, reload }: DashboardRunRequest,
+  sessionId: string,
+  request: RunAdmission,
+): Promise<void> {
+  const { context } = props
+  let delivery: "queue" | "steer" = "steer"
+  let verb = "Sent"
+  if (context.data.session.status(sessionId) === "running") {
+    delivery = "queue"
+    verb = "Queued"
+  }
+  request.sessionId = sessionId
+  request.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
   try {
-    const sessionId = await runSessionId(props, plan, previousSessionId)
-    if (!sessionId) {
-      return undefined
-    }
-    let delivery: "queue" | "steer"
-    if (props.context.data.session.status(sessionId) === "running") {
-      delivery = "queue"
-    } else {
-      delivery = "steer"
-    }
-    await props.context.client.session.command({
-      [SESSION_ID_FIELD]: sessionId,
-      name: IMPLEMENT_COMMAND_NAME,
-      text: plan.slug,
-      delivery,
+    await boundedHostRequest(
+      (signal) =>
+        context.client.session.command(
+          {
+            [SESSION_ID_FIELD]: sessionId,
+            name: IMPLEMENT_COMMAND_NAME,
+            text: plan.slug,
+            delivery,
+          },
+          { signal },
+        ),
+      HOST_REQUEST_TIMEOUT_MS,
+      "command delivery timed out",
+    )
+  } catch (cause) {
+    context.ui.toast.show({
+      title: "Makina run delivery unconfirmed",
+      message: `${plan.slug}: ${errorMessage(cause)}. Check session ${sessionId} before trying again.`,
+      variant: "error",
+      duration: READABLE_TOAST_DURATION_MS,
     })
-    sent = sessionId
-    if (props.context.ui.tabs.enabled()) {
-      props.context.ui.tabs.focus(sessionId)
+    return
+  }
+  request.expiresAt = Date.now() + RUN_ADMISSION_GRACE_MS
+  try {
+    if (context.ui.tabs.enabled()) {
+      context.ui.tabs.focus(sessionId)
     }
-    let choice8: "Queued" | "Sent"
-    if (delivery === "queue") {
-      choice8 = "Queued"
-    } else {
-      choice8 = "Sent"
-    }
-    props.context.ui.toast.show({
+    context.ui.toast.show({
       title: "Makina run requested",
-      message: `${choice8} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the session says when the run starts or why it did not, and the dashboard updates as checkpoints change.`,
+      message: `${verb} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the session says when the run starts or why it did not, and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
-    await reload()
+    await boundedHostRequest(
+      () => reload(),
+      HOST_REQUEST_TIMEOUT_MS,
+      `${plan.slug}: dashboard refresh timed out`,
+    )
   } catch (cause) {
-    let choice9: "Makina run requested; follow-up UI failed" | "Could not start Makina run"
-    if (sent) {
-      choice9 = "Makina run requested; follow-up UI failed"
-    } else {
-      choice9 = "Could not start Makina run"
-    }
-    props.context.ui.toast.show({
-      title: choice9,
+    context.ui.toast.show({
+      title: "Makina run requested; follow-up UI failed",
       message: errorMessage(cause),
       variant: "error",
       duration: READABLE_TOAST_DURATION_MS,
     })
   }
-  return sent
 }
 
 /**
@@ -219,12 +219,20 @@ async function runSessionId(
     )
     return undefined
   }
-  const created = await props.context.client.session.create({
-    [PARENT_ID_KEY]: props.sessionID,
-    title: `[makina] run ${plan.slug}`,
-    location: { directory: props.root },
-    model,
-  })
+  const created = await boundedHostRequest(
+    (signal) =>
+      props.context.client.session.create(
+        {
+          [PARENT_ID_KEY]: props.sessionID,
+          title: `[makina] run ${plan.slug}`,
+          location: { directory: props.root },
+          model,
+        },
+        { signal },
+      ),
+    HOST_REQUEST_TIMEOUT_MS,
+    `${plan.slug}: creating the run session timed out. Press i to try again.`,
+  )
   return created.id
 }
 

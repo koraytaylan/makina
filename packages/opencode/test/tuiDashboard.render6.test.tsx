@@ -148,6 +148,7 @@ test("a fresh run creates a child session pinned to the selected model and steer
       location: { directory: root },
       model: { [PROVIDER_ID_KEY]: "provider", id: "model", variant: "high" },
     },
+    { signal: expect.any(AbortSignal) },
   ])
   expect(services.sent).toEqual([
     {
