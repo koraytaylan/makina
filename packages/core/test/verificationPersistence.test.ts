@@ -17,7 +17,12 @@ import { verificationRegistry } from "../src/verificationRegistry.ts"
 import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
-import { checkoutFixture, execution, fixture } from "./verificationFixtures.ts"
+import {
+  checkoutFixture,
+  execution,
+  fixture,
+  SHORT_PROOF_TIMEOUT_MS,
+} from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-proof-")
 
@@ -161,7 +166,7 @@ test("proofs read back from the state home stay within the in-memory bound, leas
     expect(cache.has(proofKey(`filler-${READ_BACK_OVERFLOW}`, true))).toBe(true)
   }))
 
-test("persisted proofs predating pipefail or complete input keys cannot authorize a gate", () =>
+test("persisted proofs predating the current proof key cannot authorize a gate", () =>
   withStateHome("makina-proof-state-", async () => {
     const h = await fixture(scratch)
     const { digest } = await reusableProof(h.gate, h.root)
@@ -169,7 +174,33 @@ test("persisted proofs predating pipefail or complete input keys cannot authoriz
     await storeProof(`unchecked:${digest}`, { passed: true, output: "obsolete" })
     await storeProof(`v2:checked:${digest}`, { passed: true, output: "obsolete" })
     await storeProof(`v3:checked:${digest}`, { passed: true, output: "obsolete" })
+    await storeProof(`v4:unchecked:${digest}`, { passed: true, output: "obsolete" })
     verificationRegistry().cache.clear()
     expect((await h.run())[0]?.reused).toBeUndefined()
     expect(await h.count()).toBe("x")
   }))
+
+test("proofs remain distinct by name, scope, command, input closure, correction, deadline and ordered setup", async () => {
+  const { root, gate } = await fixture(scratch)
+  const first = { name: "first", command: "echo first" }
+  const second = { name: "second", command: "echo second" }
+  const original = { ...gate, setup: [first, second] }
+  await verifiedGate(original, root, () =>
+    Promise.resolve(execution({ passed: true, output: "original proof" })),
+  )
+  expect((await reusableProof(original, root)).proof?.passed).toBe(true)
+  const variations: Partial<Gate>[] = [
+    { name: "alias" },
+    { scope: "integration" },
+    { command: "cat input" },
+    { inputs: ["input"] },
+    { fix: "echo correction" },
+    { timeoutMs: SHORT_PROOF_TIMEOUT_MS },
+    { setup: [second, first] },
+    { setup: [{ ...first, name: "renamed" }, second] },
+    { setup: [{ ...first, command: "echo changed" }, second] },
+  ]
+  await forEachSequentially(variations, async (variation) => {
+    expect((await reusableProof({ ...original, ...variation }, root)).proof).toBeUndefined()
+  })
+})

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { parseGate } from "./configGates.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { doneWhenProofIssues } from "./planDoneWhenProof.ts"
 import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 
@@ -172,14 +173,8 @@ function configuredTaskGates(config: FactoryConfig): Gate[] {
 }
 
 function sweepKey(gate: Gate): string {
-  return JSON.stringify([
-    gate.scope ?? "integration",
-    gate.command,
-    gate.inputs ?? [],
-    gate.setup ?? [],
-    gate.fix ?? "",
-    gate.timeoutMs ?? 0,
-  ])
+  // A sweep reports the aliases it groups; each retained proof still names its own gate.
+  return JSON.stringify({ ...gateExecutionIdentity(gate), name: undefined })
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {

@@ -28,7 +28,12 @@ async function preparedCheckout() {
 
 async function concurrentSweeps(
   { root, gate }: Awaited<ReturnType<typeof preparedCheckout>>,
-  options: { first?: GateRunOptions; second?: GateRunOptions; beforeWait?: Gate[] } = {},
+  options: {
+    first?: GateRunOptions
+    second?: GateRunOptions
+    beforeWait?: Gate[]
+    secondGate?: Gate
+  } = {},
 ) {
   const started = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
@@ -44,7 +49,7 @@ async function concurrentSweeps(
     },
   })
   await within(started.promise, "the first sweep to begin setup")
-  const second = runGates([...(options.beforeWait ?? []), gate], root, noop, {
+  const second = runGates([...(options.beforeWait ?? []), options.secondGate ?? gate], root, noop, {
     rejectCheckoutChanges: true,
     ...options.second,
     onProgress: (progress) => {
@@ -63,9 +68,12 @@ async function concurrentSweeps(
   return { first, second, release: released.resolve }
 }
 
-test("concurrent checked sweeps prepare and verify the same gate once", async () => {
+test("concurrent checked sweeps prepare and verify equivalent landing and final gates once", async () => {
   const fixture = await preparedCheckout()
-  const { first, second, release } = await concurrentSweeps(fixture)
+  fixture.gate.afterLanding = true
+  const { first, second, release } = await concurrentSweeps(fixture, {
+    secondGate: { ...fixture.gate, afterLanding: undefined, scope: "integration" },
+  })
   release()
   const [original, concurrent] = await within(Promise.all([first, second]), "both checked sweeps")
   const { root } = fixture

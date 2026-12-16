@@ -9,6 +9,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
+import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import type { GateResult } from "./gateResult.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
@@ -32,7 +33,7 @@ const PERSISTED_PROOF_LOW_WATER = 768
 /** Maximum concurrent `stat`/`rm` syscalls when pruning persisted proofs. */
 const PROOF_STAT_CONCURRENCY = 32
 
-/** Earlier versions could accept a pipeline whose producer failed. */
+/** Version 5 keys the gate's execution identity. Earlier versions serialized its declaration. */
 function proofKey(digest: string, checked: boolean, prefix = ""): string {
   let choice: "checked" | "unchecked"
   if (checked) {
@@ -40,15 +41,15 @@ function proofKey(digest: string, checked: boolean, prefix = ""): string {
   } else {
     choice = "unchecked"
   }
-  return `${prefix}v4:${choice}:${digest}`
+  return `${prefix}v5:${choice}:${digest}`
 }
 
-/** A negative lookup hint only. A candidate still needs the complete current proof key. */
+/** Index only role-requested evidence. A candidate still needs the complete current proof key. */
 function proofPrefix(gate: Gate, directory: string): string {
   if (!gate.requestOnly) {
     return ""
   }
-  return `${sha256Hex(JSON.stringify([directory, gate]))}.`
+  return `${sha256Hex(JSON.stringify([directory, gateExecutionIdentity(gate)]))}.`
 }
 
 /** Index request-only proofs by their filenames so eviction and restarts need no separate state. */

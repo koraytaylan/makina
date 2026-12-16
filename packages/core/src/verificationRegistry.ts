@@ -1,4 +1,5 @@
 /** Process-wide bound role catalogs, proof caches and in-flight verification. */
+import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import type { GateResult } from "./gateResult.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { gateEnvironment } from "./proofDigest.ts"
@@ -42,7 +43,14 @@ async function coordinatedPreparation(
   run: (waited?: { proof?: PreparedProof }) => Promise<PreparedProof>,
   { signal, onWait }: { signal?: AbortSignal; onWait: () => void | Promise<void> },
 ): Promise<GateResult> {
-  const key = sha256Hex(JSON.stringify([directory, gate, await gateEnvironment(directory)]))
+  const key = sha256Hex(
+    JSON.stringify([
+      directory,
+      gateExecutionIdentity(gate),
+      gate.requestOnly,
+      await gateEnvironment(directory),
+    ]),
+  )
   const pending = pendingPreparations()
   async function attempt(waited?: { proof?: PreparedProof }): Promise<GateResult> {
     signal?.throwIfAborted()

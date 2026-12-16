@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory, executionVariables } from "./execution.ts"
+import { gateExecutionIdentity } from "./gateFingerprint.ts"
 import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { hashedInputs } from "./proofInputs.ts"
@@ -60,7 +61,12 @@ async function checkoutDigestForSnapshot(
 ): Promise<string> {
   return createHash("sha256")
     .update(
-      JSON.stringify({ directory, gate, environment: await gateEnvironment(directory), snapshot }),
+      JSON.stringify({
+        directory,
+        gate: gateExecutionIdentity(gate),
+        environment: await gateEnvironment(directory),
+        snapshot,
+      }),
     )
     .digest("hex")
 }
@@ -135,7 +141,7 @@ async function digestEntries(
   const hash = createHash("sha256").update(
     JSON.stringify({
       directory,
-      gate,
+      gate: gateExecutionIdentity(gate),
       environment: await gateEnvironment(directory),
       declaredInputVersion: DECLARED_INPUT_VERSION,
     }),

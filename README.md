@@ -2359,7 +2359,10 @@ bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`
 requests (which run checked, like host sweeps), host verification, and reviews of
 the same checkout. Failures, cancellations, and runs whose inputs change during
-execution are never cached. Retries and resumes rerun only the
+execution are never cached. A check marked for intermediate landings can
+satisfy the same named final check when the inputs and execution settings
+match. An omitted scope means integration. Proofs saved before this change
+run again on first use. Retries and resumes rerun only the
 proofs whose inputs changed. Before accepting a checked sweep that shares a
 checkout snapshot, makina verifies it again on disk. If the checkout changed,
 the last gate's row in the Now view changes to failed. Makina also rechecks

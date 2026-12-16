@@ -1,6 +1,24 @@
-/** Gate execution records and the timing-independent fingerprint of a gate failure. */
+/** Gate execution records, reusable identities and timing-independent failure fingerprints. */
 import type { GateResult } from "./gateResult.ts"
 import { sha256Hex } from "./sha256.ts"
+import type { Gate } from "./types.ts"
+
+type GateExecutionIdentity = Omit<Gate, "afterLanding" | "requestOnly" | "setup"> & {
+  setup: GateExecutionIdentity[]
+}
+
+/** Scheduling is separate from the proof a named gate and its ordered setup can produce. */
+function gateExecutionIdentity(gate: Gate): GateExecutionIdentity {
+  return {
+    name: gate.name,
+    scope: gate.scope ?? "integration",
+    command: gate.command,
+    inputs: gate.inputs,
+    setup: gate.setup?.map(gateExecutionIdentity) ?? [],
+    fix: gate.fix,
+    timeoutMs: gate.timeoutMs,
+  }
+}
 
 /**
  * One gate execution: its published evidence plus `basis`, the host-internal text its
@@ -61,4 +79,4 @@ function failureFingerprint(output: string): string {
 }
 
 export type { GateExecution }
-export { failedExecution, failureFingerprint }
+export { failedExecution, failureFingerprint, gateExecutionIdentity }

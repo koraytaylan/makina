@@ -5,17 +5,24 @@ import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
-import { architectTaskChecks } from "../src/planChecks.ts"
+import {
+  architectTaskChecks,
+  finalSweepChecks,
+  landingChecks,
+  parsePlanChecks,
+} from "../src/planChecks.ts"
 import { recordedPlanTierProofs } from "../src/planTierProofs.ts"
 import { persistedProofDirectory } from "../src/proofCache.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
 import { verificationRegistry } from "../src/verificationRegistry.ts"
 import { withStateHome } from "./env.ts"
-import { removeFixtures } from "./execution.ts"
+import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { checkout, gatesDirectories } from "./gatesFixtures.ts"
 import { taskFixture } from "./planFixture.ts"
+import { checkoutFixture } from "./verificationFixtures.ts"
 
 afterEach(() => removeFixtures(gatesDirectories.splice(0)))
+const scratch = scratchDirectories("makina-plan-tier-proofs-")
 
 const task = taskFixture({
   file: "0101-proof",
@@ -49,6 +56,35 @@ function verifyByName(config: FactoryConfig, root: string, name: string) {
   return runGates(gates, root, noop, { rejectCheckoutChanges: true })
 }
 
+test.each([{ closure: "whole checkout" }, { closure: "declared inputs", inputs: ["input"] }])(
+  "a landing proof with $closure is reused by the same approved final gate",
+  async ({ inputs }) => {
+    const h = await checkoutFixture(scratch)
+    try {
+      const config = parseFactoryConfig(
+        `[[gates]]
+name = "${h.gate.name}"
+command = ${JSON.stringify(h.gate.command)}
+after_landing = true
+`,
+      )
+      if (inputs) {
+        config.gates[0].inputs = [...inputs]
+      }
+      const approved = { ...plan, checks: parsePlanChecks([{ ...h.gate, inputs }], "integration") }
+      const options = { rejectCheckoutChanges: true }
+      const first = await runGates(landingChecks(approved, config).gates, h.root, noop, options)
+      expect(first).toMatchObject([{ passed: true }])
+      const final = await runGates(finalSweepChecks(approved, config).gates, h.root, noop, options)
+      expect(final).toMatchObject([{ passed: true, reused: true }])
+      expect(final[0]?.output).toContain(`gate '${h.gate.name}'`)
+      expect(await h.count()).toBe(1)
+    } finally {
+      await h.cleanup()
+    }
+  },
+)
+
 test("a repo-wide gate a role proved through verify on this checkout is read back without running", async () => {
   const root = await checkout()
   const config = configWith("cat input # plan-tier proof read back")
@@ -58,6 +94,24 @@ test("a repo-wide gate a role proved through verify on this checkout is read bac
   expect(proofs).toHaveLength(1)
   expect(proofs[0]).toMatchObject({ passed: true, reused: true })
   expect(proofs[0]?.output).toContain("gate 'check'")
+})
+
+test("role-requested evidence survives a scheduling change, while ordinary proofs are omitted", async () => {
+  const root = await checkout()
+  const config = configWith("cat input # scheduled plan-tier proof")
+  const [gate] = config.gates
+  const checks = { rejectCheckoutChanges: true }
+  const scheduled = {
+    ...config,
+    gates: [{ ...gate, afterLanding: true as const, scope: "integration" as const }],
+  }
+  expect(await runGates([gate], root, noop, checks)).toMatchObject([{ passed: true }])
+  expect(await recordedPlanTierProofs({ plan, task, config: scheduled }, root)).toEqual([])
+  expect(await verifyByName(config, root, gate.name)).toMatchObject([{ passed: true }])
+  verificationRegistry().cache.clear()
+  expect(await recordedPlanTierProofs({ plan, task, config: scheduled }, root)).toMatchObject([
+    { passed: true, reused: true, output: expect.stringContaining(`gate '${gate.name}'`) },
+  ])
 })
 
 test("an unrequested plan check never reads the checkout, even beside a recorded proof", async () => {
