@@ -384,6 +384,7 @@ function captureOutput(
 }
 
 export {
+  DEFAULT_GATE_TIMEOUT_MS,
   executionPathVariables,
   GATE_TIMEOUT_RULE,
   isGateTimeout,

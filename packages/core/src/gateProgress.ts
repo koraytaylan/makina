@@ -55,21 +55,18 @@ function sweepReporter(
     step,
     command,
   })
+  const waiting = (
+    phase: GateProgress["phase"],
+    step: string,
+    command: string,
+    output = "waiting for a free gate slot",
+  ) => onProgress?.({ ...event(phase, step, command), kind: "wait", output })
   return {
     announce: (phase: GateProgress["phase"], step: string, command: string) =>
       onProgress?.({ ...event(phase, step, command), kind: "start" }),
-    // Report the reason as soon as the command queues.
-    waiting: (
-      phase: GateProgress["phase"],
-      step: string,
-      command: string,
-      output = "waiting for a free gate slot",
-    ) =>
-      onProgress?.({
-        ...event(phase, step, command),
-        kind: "wait",
-        output,
-      }),
+    waiting,
+    waitingForProof: () =>
+      waiting("gate", gate.name, gate.command, "waiting for verification of this gate"),
     // A command that holds its slot reports it runs, as a start event, without awaiting its observer.
     running: (phase: GateProgress["phase"], step: string, command: string) =>
       onRunning?.({ ...event(phase, step, command), kind: "start" }),

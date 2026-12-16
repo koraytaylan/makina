@@ -38,10 +38,14 @@ export interface SessionInfo {
 /** One transcript row, in the host-neutral form the core's context and token readers consume. */
 export type TranscriptMessage =
   | { readonly type: "user"; readonly id: string; readonly text: string }
+  /** A host tool's progress alone, never a reply or an admission. */
+  | { readonly type: "activity"; readonly id: string; readonly activity: string }
   | {
       readonly type: "assistant"
       readonly id: string
       readonly text: string
+      /** Opaque evidence of tool progress, kept separate from the assistant's words. */
+      readonly activity?: string
       readonly model?: string
       readonly finish?: string
       readonly error?: unknown

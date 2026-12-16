@@ -13,7 +13,7 @@ import {
 
 const scratch = scratchDirectories("makina-proof-")
 
-test("cancelled callers cannot accept cached evidence or cancel another caller's proof", async () => {
+test("a failed queue notice cannot prevent cancellation of one waiter or end the owner's proof", async () => {
   const h = await fixture(scratch)
   let complete: (result: { passed: boolean; output: string }) => void = () => undefined
   let started: () => void = () => undefined
@@ -28,12 +28,20 @@ test("cancelled callers cannot accept cached evidence or cancel another caller's
   })
   await within(active, "the first proof to start")
   const controller = new AbortController()
+  const queued = Promise.withResolvers<void>()
   const waiting = verifiedGate(
     h.gate,
     h.root,
     () => Promise.reject(new Error("must not execute")),
-    { signal: controller.signal },
+    {
+      signal: controller.signal,
+      onProofWait() {
+        queued.resolve()
+        throw new Error("notice unavailable")
+      },
+    },
   )
+  await within(queued.promise, "the shared proof wait")
   controller.abort(new Error("cancel waiting proof"))
   await expect(waiting).rejects.toThrow("cancel waiting proof")
   complete({ passed: true, output: "real proof" })

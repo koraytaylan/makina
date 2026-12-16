@@ -59,10 +59,17 @@ function gateSlot(signal?: AbortSignal, onWait?: () => Promise<void> | void): Pr
   const pool = gateSlots()
   const waiting = pool.saturated()
   const slot = pool.acquire(signal ?? new AbortController().signal)
-  if (waiting && onWait && !signal?.aborted) {
-    Promise.try(onWait).catch((error: unknown) => journalFailure("gate queue notice", error))
+  if (waiting && !signal?.aborted) {
+    reportGateWait(onWait)
   }
   return slot
 }
 
-export { DEFAULT_GATE_SLOTS, gateSlot, gateSlots, holdGateSlotLimit }
+/** A queue notice must never delay or reject the wait for a slot or a shared proof. */
+function reportGateWait(onWait?: () => Promise<void> | void): void {
+  if (onWait) {
+    Promise.try(onWait).catch((error: unknown) => journalFailure("gate queue notice", error))
+  }
+}
+
+export { DEFAULT_GATE_SLOTS, gateSlot, gateSlots, holdGateSlotLimit, reportGateWait }

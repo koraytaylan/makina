@@ -2,6 +2,10 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { selectedSessionModel } from "@makina/core/roleModels.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
+import { SessionStallError } from "@makina/core/sessionStallError.ts"
+import { HOST_REQUEST_TIMEOUT_MESSAGE, HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
+import { TransientError } from "@makina/core/transientError.ts"
+import { waitForTurn } from "@makina/core/turnObserveWait.ts"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { pluginSessions } from "../src/pluginSessions.ts"
@@ -13,6 +17,48 @@ afterEach(async () => {
 })
 
 const fixture = () => pluginSessionsFixture(cleanups)
+
+test.each(["assistant", "shell"])(
+  "changing %s tool output renews a busy turn until the output stops",
+  async (type) => {
+    const h = await fixture()
+    const updates = ["10%", "20%", "30%"]
+    const oldUpdates = [...updates, "40%"]
+    let reads = 0
+    spyOn(h.native.native, "context").mockImplementation(() => {
+      const earlier = {
+        id: "earlier",
+        type: "shell",
+        status: "running",
+        output: { output: oldUpdates[reads] ?? oldUpdates.at(-1) },
+      }
+      const output = updates[reads] ?? updates.at(-1)
+      reads += 1
+      const state = { status: "running", input: {}, metadata: { output } }
+      const content = [{ type: "tool", name: "shell", id: "call", state }]
+      if (type === "assistant") {
+        return Promise.resolve([earlier, { id: "row", type, content }]) as never
+      }
+      return Promise.resolve([
+        earlier,
+        { id: "row", type, status: "running", output: { output } },
+      ]) as never
+    })
+    const api = {
+      ...h.isolated.api,
+      activity: () => "1:busy",
+      wait: () => Promise.reject(new TransientError(HOST_REQUEST_TIMEOUT_MESSAGE)),
+    }
+    const stalled = waitForTurn(api, "role", HOST_REQUEST_TIMEOUT_MS, {
+      stallTimeoutMs: 0,
+      initialHostActivity: "1:busy",
+      excludedIds: new Set(["earlier"]),
+    })
+    await expect(stalled).rejects.toBeInstanceOf(SessionStallError)
+    await expect(stalled).rejects.toThrow("session turn stalled with no transcript activity")
+    expect(reads).toBe(updates.length + 1)
+  },
+)
 
 interface RegistryView {
   sessions: Map<string, { owner: symbol }>

@@ -13,7 +13,7 @@ import {
   NON_STRING_CHECK_NAME_ERROR,
   roleVerification,
 } from "./verification.ts"
-import type { VerificationPolicy } from "./verificationRegistry.ts"
+import { observeVerification, type VerificationPolicy } from "./verificationRegistry.ts"
 
 /** Shared diagnostic character budget for all failures in one tool reply. */
 const MAX_SWEEP_FAILURE_CHARACTERS = 6000
@@ -87,8 +87,13 @@ async function sweep(
   requested?: string,
 ): Promise<GateResult[] | { ok: false; error: string }> {
   try {
+    using observer = observeVerification(policy, signal)
     const results = await runGates(policy.gates, policy.directory, noop, {
       signal,
+      readOnlyObservers: true,
+      onProgress: observer.onProgress,
+      onRunning: observer.onRunning,
+      onResult: observer.onResult,
       rejectCheckoutChanges: true,
       continueAfterFailure: "command",
     })

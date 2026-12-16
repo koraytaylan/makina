@@ -15,6 +15,7 @@ import {
   DRAFT_NAME,
   FACTORY_INVOCATION,
   FAILING_PREFLIGHT,
+  MAIN_CHAT,
   OBJECTIVE,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
@@ -34,6 +35,7 @@ import { draftsDir, listDrafts } from "@makina/core/drafts.ts"
 import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { runFactory } from "@makina/core/factory.ts"
 import { isRecoverableRoleSession } from "@makina/core/factoryRoleSessions.ts"
+import { gateSlot, holdGateSlotLimit } from "@makina/core/gateSlots.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
@@ -42,14 +44,22 @@ import { noop } from "@makina/core/noop.ts"
 import { loadPlan } from "@makina/core/plan.ts"
 import { existingPlans } from "@makina/core/planNumbers.ts"
 import { planningCoordinator } from "@makina/core/planningPrompts.ts"
+import { selectedSessionModel } from "@makina/core/roleModels.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "@makina/core/sessionFailure.ts"
+import { HOST_REQUEST_TIMEOUT_MESSAGE, HOST_REQUEST_TIMEOUT_MS } from "@makina/core/sessions.ts"
 import { SessionTransportError } from "@makina/core/sessionTransportError.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { REPOSITORY, TOKEN, TOKEN_VARIABLE } from "@makina/core/test/factoryDeliveryFixture.ts"
 import { withFakeGithub } from "@makina/core/test/fakeGithub.ts"
 import { MATH_ARCHITECTURE } from "@makina/core/test/planFixture.ts"
+import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { writeSettings } from "@makina/core/test/watchToolFixture.ts"
+import { TransientError } from "@makina/core/transientError.ts"
+import { waitForTurn } from "@makina/core/turnObserveWait.ts"
+import { bindVerification, clearVerification } from "@makina/core/verification.ts"
+import { verificationActivity } from "@makina/core/verificationRegistry.ts"
+import { verifyToolDefinition } from "@makina/core/verifyTool.ts"
 import { registerFactoryE2eHooks } from "@makina/opencode/test/factoryE2eFixtures.ts"
 import { runApprove } from "@makina/opencode/tuiApprove.ts"
 import { commandScenarios, confirmedItem, retryScenarios } from "./parityCommands.ts"
@@ -277,8 +287,55 @@ function refusalScenarios(hostName: string): void {
   )
 }
 
-/** A role turn whose provider connection failed is recovered in a fresh session, on both hosts. */
+/** How each host handles a long verification wait and a lost provider connection. */
 function connectionScenarios(hostName: string): void {
+  test("a role waiting for a gate slot outlives repeated stall windows", async () => {
+    const { root, api } = await hostFor(hostName, true)
+    const { id } = await api.create({
+      title: "Developer",
+      parentId: MAIN_CHAT,
+      directory: root,
+      model: await selectedSessionModel(api, MAIN_CHAT),
+      rules: [],
+    })
+    using _limit = holdGateSlotLimit(1)
+    const release = await gateSlot()
+    const { signal } = new AbortController()
+    bindVerification(id, root, [{ name: "proof", command: "true" }])
+    const proof = verifyToolDefinition().execute(
+      { name: "proof" },
+      { [SESSION_ID_FIELD]: id, signal },
+    )
+    try {
+      expect(
+        await pollUntil(() => verificationActivity(id).phase === "queued", {
+          attempts: 500,
+          intervalMs: 10,
+        }),
+      ).toBe(true)
+      const slices = 4
+      let waits = 0
+      const wait = async () => {
+        waits += 1
+        if (waits < slices) {
+          throw new TransientError(HOST_REQUEST_TIMEOUT_MESSAGE)
+        }
+        release()
+        return (await proof).content
+      }
+      const turn = waitForTurn({ ...api, wait }, id, HOST_REQUEST_TIMEOUT_MS, {
+        stallTimeoutMs: 0,
+      })
+      expect(await within(turn, "the queued proof")).toContain('"passed":true')
+      expect(waits).toBe(slices)
+      expect(verificationActivity(id).phase).toBeUndefined()
+    } finally {
+      release()
+      clearVerification(id)
+      await within(proof, "verification cleanup")
+    }
+  })
+
   test(
     "a turn that lost its provider connection fails as a transport failure a fresh session recovers",
     async () => {

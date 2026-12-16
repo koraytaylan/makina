@@ -1,8 +1,9 @@
 /** Process-wide bound role catalogs, proof caches and in-flight verification. */
 import { gateExecutionIdentity } from "./gateFingerprint.ts"
-import type { GateResult } from "./gateResult.ts"
+import type { GateProgress, GateResult } from "./gateResult.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { gateEnvironment } from "./proofDigest.ts"
+import { DEFAULT_GATE_TIMEOUT_MS } from "./runShell.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Gate } from "./types.ts"
 
@@ -10,6 +11,65 @@ interface VerificationPolicy {
   directory: string
   gates: Gate[]
   allowShell: boolean
+  activity: {
+    revision: number
+    calls: Set<VerificationCall>
+  }
+}
+
+/** Each simultaneous tool call owns its own wait or command deadline. Reading it never extends it. */
+interface VerificationCall {
+  signal: AbortSignal
+  phase: "checking" | "queued" | "running"
+  until: number
+}
+
+function observeVerification({ activity }: VerificationPolicy, signal: AbortSignal) {
+  const call: VerificationCall = { signal, phase: "checking", until: 0 }
+  activity.calls.add(call)
+  const mark = (phase: VerificationCall["phase"], duration = 0) => {
+    call.phase = phase
+    call.until = Date.now() + duration
+    activity.revision += 1
+  }
+  return {
+    onProgress({ kind, gate }: GateProgress) {
+      if (kind === "wait") {
+        // A short command can queue behind a long one. Never spend its execution budget in line.
+        mark("queued", Math.max(DEFAULT_GATE_TIMEOUT_MS, gate.timeoutMs ?? 0))
+      } else if (kind === "start") {
+        mark("checking")
+      } else if (call.until > Date.now()) {
+        // Stream activity changes the token but never moves the command deadline.
+        activity.revision += 1
+      }
+    },
+    onRunning({ phase, gate, step }: GateProgress) {
+      let timeout = gate.timeoutMs
+      if (phase === "setup") {
+        timeout = gate.setup?.find((setup) => setup.name === step)?.timeoutMs
+      }
+      mark("running", timeout ?? DEFAULT_GATE_TIMEOUT_MS)
+    },
+    onResult: () => mark("checking"),
+    [Symbol.dispose]() {
+      activity.calls.delete(call)
+      activity.revision += 1
+    },
+  }
+}
+
+/** Current verification of this bound session only. A cancelled call no longer protects the turn. */
+function verificationActivity(sessionId: string) {
+  const activity = verificationRegistry().sessions.get(sessionId)?.activity
+  if (activity) {
+    for (const call of activity.calls) {
+      if (!call.signal.aborted && call.until > Date.now()) {
+        return { revision: activity.revision, phase: call.phase }
+      }
+    }
+  }
+  return { revision: activity?.revision ?? 0, phase: undefined }
 }
 
 interface VerificationRegistry {
@@ -109,4 +169,11 @@ async function waitForProof<T>(pending: Promise<T>, signal?: AbortSignal): Promi
 }
 
 export type { PreparedProof, VerificationPolicy }
-export { coordinatedPreparation, settledProof, verificationRegistry, waitForProof }
+export {
+  coordinatedPreparation,
+  observeVerification,
+  settledProof,
+  verificationActivity,
+  verificationRegistry,
+  waitForProof,
+}

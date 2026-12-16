@@ -6,8 +6,10 @@ import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
 import { SessionStallError } from "./sessionStallError.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MESSAGE, type SessionApi } from "./sessions.ts"
+import { sha256Hex } from "./sha256.ts"
 import { TransientError } from "./transientError.ts"
 import type { Message } from "./turnTranscript.ts"
+import { verificationActivity } from "./verificationRegistry.ts"
 
 /** Maximum zero-activity wall-clock duration before a stalled turn fails recoverably. */
 const DEFAULT_TURN_STALL_MS = 900_000
@@ -17,8 +19,13 @@ function transcriptActivityKey(
   excludedIds: ReadonlySet<string | undefined> = new Set(),
 ): string {
   const fresh = messages.filter((raw) => !excludedIds.has((raw as Message).id))
-  const last = fresh.at(-1) as Message | undefined
-  return `${fresh.length}:${last?.id ?? ""}:${JSON.stringify(last ?? null).length}`
+  const tools: string[] = []
+  for (const row of fresh) {
+    if ("activity" in row && row.activity) {
+      tools.push(row.activity)
+    }
+  }
+  return sha256Hex(JSON.stringify([fresh.length, fresh.at(-1), tools]))
 }
 
 async function readHostActivity(
@@ -54,6 +61,7 @@ interface WaitTurnState {
   lastActivityAt: number
   lastActivityKey: string | undefined
   lastHostActivity: string | undefined
+  verificationRevision: number
   needsKeySync?: boolean
 }
 
@@ -150,8 +158,14 @@ async function waitTurnSlice(
       options.timeoutMs,
       options.cancellation,
     )
-    if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
-      state.lastHostActivity = hostActivity
+    const verification = verificationActivity(sessionId)
+    if (
+      verification.phase ||
+      verification.revision !== state.verificationRevision ||
+      (hostActivity !== undefined && hostActivity !== state.lastHostActivity)
+    ) {
+      state.verificationRevision = verification.revision
+      state.lastHostActivity = hostActivity ?? state.lastHostActivity
       state.lastActivityAt = Date.now()
       state.needsKeySync = true
       return waitTurnSlice(api, sessionId, state, options)
@@ -189,6 +203,7 @@ function waitForTurn(
     lastActivityAt: Date.now(),
     lastActivityKey: initialActivityKey,
     lastHostActivity: initialHostActivity,
+    verificationRevision: verificationActivity(sessionId).revision,
   }
   return waitTurnSlice(api, sessionId, state, {
     timeoutMs,

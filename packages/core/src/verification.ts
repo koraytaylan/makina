@@ -20,6 +20,7 @@ function bindVerification(
   verificationRegistry().sessions.set(sessionId, {
     directory,
     allowShell,
+    activity: { revision: 0, calls: new Set() },
     gates: gates.map((gate) => structuredClone(gate)),
   })
 }
@@ -138,6 +139,8 @@ function roleVerification(sessionId: string, name?: string): VerificationPolicy 
   if (!policy) {
     throw new Error(UNBOUND_VERIFICATION_ERROR)
   }
+  // A role bound before a reload can predate activity tracking. All catalog subsets share that state.
+  policy.activity ??= { revision: 0, calls: new Set() }
   if (name === undefined) {
     return policy
   }

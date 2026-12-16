@@ -201,11 +201,7 @@ function coordinatedGate(
       })
       return { result, digest }
     },
-    {
-      signal,
-      onWait: () =>
-        reporter.waiting("gate", gate.name, gate.command, "waiting for verification of this gate"),
-    },
+    { signal, onWait: () => reporter.waitingForProof() },
   )
 }
 
@@ -260,6 +256,7 @@ async function preparedGate(
     bypassCache,
     onAfterSnapshot: onSnapshot,
     onDigest: options.onDigest,
+    onProofWait: reporter.waitingForProof,
   }
   if (setup.evidence.length > 0) {
     // Setup can change ignored inputs. Only its checked checkout snapshot survives.

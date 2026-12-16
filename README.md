@@ -3985,6 +3985,13 @@ overrides; Git commands have no fixed execution cutoff.
 Wait requests renew in bounded 30-second slices without interrupting the worker
 or resubmitting work. Activity checks use the same request deadline and honor
 stops. If a check times out, the host uses the transcript to judge progress.
+After 15 minutes without activity, an unchanged transcript can cause the host
+to interrupt and recover the role. OpenCode tool output and state changes count
+as activity. A steady busy indicator alone does not.
+For a role using `makina_verify`, the inactivity check allows a separate wait
+for a gate slot or shared proof of one hour or the gate's timeout, whichever is
+longer. A running command then has its own execution deadline, even when silent.
+Output never extends that deadline. Stops still interrupt the wait or command.
 Completion/extraction retries never resubmit already-admitted work, and admission
 retries reuse one idempotency key.
 Linked children are explicitly moved into and verified against their worktrees

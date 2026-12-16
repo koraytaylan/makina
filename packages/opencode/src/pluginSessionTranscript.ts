@@ -1,6 +1,7 @@
 import { journalSessionRecord } from "@makina/core/journal.ts"
 import { isPlainRecord } from "@makina/core/record.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "@makina/core/sessionShapes.ts"
+import { sha256Hex } from "@makina/core/sha256.ts"
 import type { TokenTotals } from "@makina/core/tokenUsage.ts"
 
 /** The turn outcomes a host idle row may report; any other outcome is not a turn result. */
@@ -94,6 +95,9 @@ function transcriptMessageOf(raw: unknown): TranscriptMessage | undefined {
   if (type === "assistant") {
     return assistantMessageOf(raw, id)
   }
+  if (type === "shell") {
+    return { type: "activity", id, activity: sha256Hex(JSON.stringify([raw.status, raw.output])) }
+  }
   if (type === "compaction") {
     return compactionMessageOf(raw, id)
   }
@@ -103,11 +107,28 @@ function transcriptMessageOf(raw: unknown): TranscriptMessage | undefined {
   return undefined
 }
 
+/** Keep changes to in-flight tool calls observable without copying their input or output into replies. */
+function toolActivity(content: unknown): string | undefined {
+  if (!Array.isArray(content)) {
+    return
+  }
+  const tools: unknown[] = []
+  for (const part of content) {
+    if (isPlainRecord(part) && part.type === "tool" && isPlainRecord(part.state)) {
+      tools.push([part.id, part.state])
+    }
+  }
+  if (tools.length > 0) {
+    return sha256Hex(JSON.stringify(tools))
+  }
+}
+
 function assistantMessageOf(raw: Record<string, unknown>, id: string): TranscriptMessage {
   return {
     type: "assistant",
     id,
     text: messageTextOf(raw),
+    activity: toolActivity(raw.content),
     finish: stringOrUndefined(raw.finish),
     error: raw.error || undefined,
     tokens: tokenTotalsOf(raw.tokens),

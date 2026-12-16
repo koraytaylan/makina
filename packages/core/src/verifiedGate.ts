@@ -2,6 +2,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import type { GateResult } from "./gateResult.ts"
+import { reportGateWait } from "./gateSlots.ts"
 import {
   acceptableKeys,
   cachedProof,
@@ -42,6 +43,7 @@ interface VerifiedGateOptions extends ProofOptions {
   /** Execute independently of cached and pending proofs, keeping all input checks. */
   bypassCache?: boolean
   onDigest?: (digest: string) => void
+  onProofWait?: () => Promise<void> | void
   precomputedDigest?: string
   onAfterSnapshot?: (snapshot: string) => void
 }
@@ -177,13 +179,14 @@ async function verifiedGate(
   const pending = state.pending.get(key)
   if (pending) {
     return (
-      (await adoptedFailure(key, pending, signal)) ?? verifiedGate(gate, directory, execute, proof)
+      (await adoptedFailure(key, pending, proof)) ?? verifiedGate(gate, directory, execute, proof)
     )
   }
   // Another mode's failure is judged by different rules, so it is never adopted; only
   // its success is reused, through the cache, when the mode is acceptable.
   const otherMode = state.pending.get(proofKey(digest, !checked, prefix))
   if (otherMode) {
+    reportGateWait(proof.onProofWait)
     await settledProof(otherMode, signal)
     return verifiedGate(gate, directory, execute, proof)
   }
@@ -299,8 +302,9 @@ function digestAfter(
 async function adoptedFailure(
   key: string,
   pending: Promise<GateResult>,
-  signal?: AbortSignal,
+  { signal, onProofWait }: VerifiedGateOptions,
 ): Promise<GateResult | undefined> {
+  reportGateWait(onProofWait)
   const state = verificationRegistry()
   let result: GateResult
   try {
