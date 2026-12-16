@@ -7,7 +7,6 @@ import { verifySweepInputs } from "./gateGuard.ts"
 import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { formatDuration } from "./progress.ts"
-import { mapSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 
 const MILLISECONDS_PER_SECOND = 1000
@@ -23,6 +22,29 @@ function confirmationNote(again: GateResult): string {
     return "Confirmation was inconclusive because setup failed before the gate could run."
   }
   return "Confirmation was inconclusive. The host could not verify this gate's first failure."
+}
+
+/** Keep the first verdict and its reason in place when the command exceeded the time budget. */
+function selectConfirmations(deps: FactoryDeps, gates: readonly Gate[], confirmed: GateResult[]) {
+  const limitMs = deps.config.gateConfirmSeconds * MILLISECONDS_PER_SECOND
+  return confirmed.flatMap((result, index) => {
+    const gate = gates[index]
+    if (gate === undefined || !gateCommandFailed(result)) {
+      return []
+    }
+    if ((result.durationMs ?? 0) > limitMs) {
+      deps.log(
+        `gate '${gate.name}': failed after ${formatDuration(result.durationMs ?? 0)}, longer than the ${formatDuration(limitMs)} a failed gate is run again within; its failure stands`,
+      )
+      confirmed[index] = {
+        ...result,
+        output: `${result.output}
+The host did not run this gate a second time: it ran longer than the ${formatDuration(limitMs)} a failed gate is confirmed within.`,
+      }
+      return []
+    }
+    return [{ gate, index, result }]
+  })
 }
 
 /**
@@ -56,58 +78,58 @@ async function confirmFailures(
   if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
     return { results, unstable }
   }
+  const confirmed = [...results]
+  const retry = selectConfirmations(deps, gates, confirmed)
+  if (retry.length === 0) {
+    return { results: confirmed, unstable }
+  }
   await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
-  let ranConfirmation = false
-  let violation = false
-  const confirmed = await mapSequentially(results, async (result, index) => {
-    const gate = gates[index]
-    if (violation || gate === undefined || !gateCommandFailed(result)) {
-      return result
-    }
-    const limitMs = deps.config.gateConfirmSeconds * MILLISECONDS_PER_SECOND
-    if ((result.durationMs ?? 0) > limitMs) {
-      deps.log(
-        `gate '${gate.name}': failed after ${formatDuration(result.durationMs ?? 0)}, longer than the ${formatDuration(limitMs)} a failed gate is run again within; its failure stands`,
-      )
-      return {
-        ...result,
-        output: `${result.output}
-The host did not run this gate a second time: it ran longer than the ${formatDuration(limitMs)} a failed gate is confirmed within.`,
-      }
-    }
-    deps.log(`gate '${gate.name}': failed; running it once more to confirm the failure`)
-    notices.post(`Plan gates: '${gate.name}' failed; running it once more to confirm.`, {
-      stage: "gate",
-    })
-    const [again] = (await runGates([gate], integrationWorktree, deps.log, {
+  // One fresh pass shares successful preparation only among these confirmations.
+  let announced = 0
+  const attempts = await runGates(
+    retry.map(({ gate }) => gate),
+    integrationWorktree,
+    deps.log,
+    {
       signal: deps.signal,
-      onProgress: rows?.progress,
+      onProgress: (progress) => {
+        if (progress.index !== announced) {
+          announced = progress.index
+          const { name } = progress.gate
+          deps.log(`gate '${name}': failed; running it once more to confirm the failure`)
+          notices.post(`Plan gates: '${name}' failed; running it once more to confirm.`, {
+            stage: "gate",
+          })
+        }
+        rows?.progress(progress)
+      },
       onRunning: rows?.running,
       onResult: rows?.result,
       readOnlyObservers: true,
       rejectCheckoutChanges: true,
       bypassCache: true,
-    })) as [GateResult]
-    ranConfirmation = true
-    violation = again.violation === true
+      continueAfterFailure: true,
+    },
+  )
+  // A violation ends the pass early. Leave every unattempted failure in place.
+  for (const [position, again] of attempts.entries()) {
+    const { gate, result, index } = retry[position]
     if (again.passed) {
       deps.log(
         `gate '${gate.name}': passed when run again on the same tree; its proof is not deterministic`,
       )
       unstable.push(gate.name)
     }
-    return {
+    confirmed[index] = {
       ...again,
       output: `${result.output}\nSecond attempt\n${again.output}\n${confirmationNote(again)}`,
     }
-  })
-  if (ranConfirmation) {
-    await verifySweepInputs(gates, confirmed, integrationWorktree, {
-      signal: deps.signal,
-      onResult: rows?.result,
-      inputDigests: checkout.inputDigests,
-    })
   }
+  await verifySweepInputs(gates, confirmed, integrationWorktree, {
+    signal: deps.signal,
+    onResult: rows?.result,
+    inputDigests: checkout.inputDigests,
+  })
   return { results: confirmed, unstable }
 }
 

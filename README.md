@@ -2369,6 +2369,8 @@ changes a passed gate’s inputs, even when that command fails, the affected
 gate fails and the host skips automatic fixes and architect corrections.
 Preflight checks, witness constraint checks, replayed task gates and the
 second run of a failed plan gate skip the proof cache. Each command still runs.
+The host confirms eligible failures in their original order in one fresh pass.
+Checks in that pass share successful setup, even when several checks failed.
 Fresh checks can share a checkout snapshot between commands when the preceding
 check verified the checkout was unchanged and observers are read-only.
 They validate declared inputs after setup, after the command and once more

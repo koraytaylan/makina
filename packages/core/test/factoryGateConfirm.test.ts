@@ -272,3 +272,28 @@ test("a passing sweep skips the confirmation checkout scan", async () => {
     reads.mockRestore()
   }
 })
+
+test("confirmation prepares shared setup once and preserves the original gate order", async () => {
+  const worktree = await checkout()
+  const checkoutInfo = { integrationWorktree: worktree, pass: await checkoutState(worktree) }
+  const setup = [{ name: "prepare", command: "mkdir -p out && echo prepared >> out/log" }]
+  const gates = [
+    { name: "first", command: "echo first >> out/log && false", setup },
+    { name: "passed", command: "echo passed >> out/log", setup },
+    { name: "second", command: "echo second >> out/log && test -f out/retry", setup },
+    { name: "third", command: "echo third >> out/log && test -f out/retry", setup },
+  ]
+  const deps = confirmationDeps(worktree)
+  const initial = await gatesModule.runGates(gates, worktree, deps.log, {
+    rejectCheckoutChanges: true,
+    continueAfterFailure: true,
+  })
+  expect(initial.map((result) => result.passed)).toEqual([false, true, false, false])
+  await writeFile(join(worktree, "out/retry"), "ready")
+  const confirmed = await confirmFailures(deps, gates, initial, checkoutInfo)
+  expect(confirmed.results.map((result) => result.passed)).toEqual([false, true, true, true])
+  expect(confirmed.unstable).toEqual(["second", "third"])
+  expect(await readFile(join(worktree, "out/log"), "utf8")).toBe(
+    "prepared\nfirst\npassed\nsecond\nthird\nprepared\nfirst\nsecond\nthird\n",
+  )
+})
