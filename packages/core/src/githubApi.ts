@@ -59,7 +59,7 @@ interface GithubApi {
     subject: string,
     signal: AbortSignal | undefined,
   ) => Promise<GithubListing>
-  /** Conditional-ETag variant of {@link list} for high-frequency single-page polls such as sub-issues. */
+  /** Conditional-ETag variant of {@link list} for repeated listings, validating each page separately. */
   readonly listCached?: (
     path: string,
     query: Readonly<Record<string, string>>,

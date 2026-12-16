@@ -17,6 +17,7 @@ import {
   truncatedListing,
 } from "./githubApi.ts"
 import { chosenAuthor } from "./githubAuthor.ts"
+import { mapBounded } from "./sequential.ts"
 
 /** Cap on one note's body, in UTF-16 code units. */
 const MAX_NOTE_CHARACTERS = 4000
@@ -223,25 +224,28 @@ async function githubFeedback(
     lineComments: `the review comments of pull request ${number}`,
     comments: `the comments of pull request ${number}`,
   }
-  const since = commentQuery(past)
-  const [reviews, lineComments, comments] = await Promise.all([
-    api.list(`/pulls/${number}/reviews`, {}, subjects.reviews, signal),
-    api.list(`/pulls/${number}/comments`, {}, subjects.lineComments, signal),
-    api.list(`/issues/${number}/comments`, since, subjects.comments, signal),
-  ])
-  const reviewRead = wholeListing(reviews, subjects.reviews)
+  const listings = [
+    { path: `/pulls/${number}/reviews`, query: {}, subject: subjects.reviews },
+    { path: `/pulls/${number}/comments`, query: {}, subject: subjects.lineComments },
+    { path: `/issues/${number}/comments`, query: commentQuery(past), subject: subjects.comments },
+  ]
+  const list = api.listCached ?? api.list
+  const [reviews, lineComments, comments] = await mapBounded(
+    listings,
+    listings.length,
+    async ({ path, query, subject }, _index, bound) =>
+      wholeListing(await list(path, query, subject, bound), subject),
+    { parent: signal },
+  )
+  const reviewRead = reviews
     .map((value) => reviewActivity(value, subjects.reviews))
     .filter((review) => review !== undefined)
     .sort(byTimeThenId)
   const submitted = new Map(reviewRead.map(({ note }) => [note.id, note.at]))
   const read = [
     ...reviewRead,
-    ...wholeListing(lineComments, subjects.lineComments).map((value) =>
-      reviewCommentActivity(value, subjects.lineComments, submitted),
-    ),
-    ...wholeListing(comments, subjects.comments).map((value) =>
-      commentActivity(value, subjects.comments),
-    ),
+    ...lineComments.map((value) => reviewCommentActivity(value, subjects.lineComments, submitted)),
+    ...comments.map((value) => commentActivity(value, subjects.comments)),
   ]
   const unread = unreadFeedback(after, past.boundary)
   const posted = new Set(past.own)

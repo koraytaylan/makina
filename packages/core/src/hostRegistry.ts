@@ -38,6 +38,7 @@ interface TtlCacheEntry<Value> {
 interface BoundedTtlCache<Value> {
   readonly get: (key: string, now?: number) => Value | undefined
   readonly set: (key: string, value: Value, now?: number) => void
+  readonly delete: (key: string) => void
   readonly clear: () => void
 }
 
@@ -78,6 +79,9 @@ function boundedTtlCache<Value>(
         }
       }
       cache.set(key, { value, cachedAt: now })
+    },
+    delete(key) {
+      entries().delete(key)
     },
     clear() {
       entries().clear()

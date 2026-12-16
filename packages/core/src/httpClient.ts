@@ -184,51 +184,20 @@ function servicePages(
   first: ServiceRequest,
   next: (reply: ServiceReply, request: ServiceRequest) => ServiceRequest | undefined,
   limits: HttpLimits = DEFAULT_HTTP_LIMITS,
+  readPage: typeof serviceRequest = serviceRequest,
 ): Promise<{ readonly pages: readonly ServiceReply[]; readonly truncated: boolean }> {
   const pages: ServiceReply[] = []
   const seen = new Set<string>()
   let request = first
   return repeatSequentially(async () => {
     seen.add(request.url)
-    const reply = await serviceRequest(request, limits)
+    const reply = await readPage(request, limits)
     pages.push(reply)
     const following = next(reply, request)
     if (following === undefined) {
       return { pages, truncated: false }
     }
     request = checkedFollowing(first, following, seen)
-    if (pages.length >= MAX_SERVICE_PAGES) {
-      return { pages, truncated: true }
-    }
-    return REPEAT
-  })
-}
-
-function serviceRemainingPages(
-  first: ServiceRequest,
-  firstReply: ServiceReply,
-  next: (reply: ServiceReply, request: ServiceRequest) => ServiceRequest | undefined,
-  limits: HttpLimits = DEFAULT_HTTP_LIMITS,
-): Promise<{ readonly pages: readonly ServiceReply[]; readonly truncated: boolean }> {
-  const pages: ServiceReply[] = [firstReply]
-  const seen = new Set<string>([first.url])
-  const following = next(firstReply, first)
-  if (following === undefined) {
-    return Promise.resolve({ pages, truncated: false })
-  }
-  let request = checkedFollowing(first, following, seen)
-  if (pages.length >= MAX_SERVICE_PAGES) {
-    return Promise.resolve({ pages, truncated: true })
-  }
-  return repeatSequentially(async () => {
-    seen.add(request.url)
-    const reply = await serviceRequest(request, limits)
-    pages.push(reply)
-    const nextFollowing = next(reply, request)
-    if (nextFollowing === undefined) {
-      return { pages, truncated: false }
-    }
-    request = checkedFollowing(first, nextFollowing, seen)
     if (pages.length >= MAX_SERVICE_PAGES) {
       return { pages, truncated: true }
     }
@@ -244,6 +213,5 @@ export {
   nextPageUrl,
   secureServiceUrl,
   servicePages,
-  serviceRemainingPages,
   serviceRequest,
 }

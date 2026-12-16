@@ -1,33 +1,34 @@
-/** Conditional GET (ETag) caching for single-page GitHub REST listings. */
+/** Conditional GET (ETag) caching for pages of GitHub REST listings. */
+import { LINK_HEADER } from "./externalKeys.ts"
 import { boundedTtlCache } from "./hostRegistry.ts"
 import { NOT_MODIFIED_STATUS } from "./httpAttempt.ts"
 import {
   type HttpLimits,
   MAX_SERVICE_PAGES,
+  nextPageUrl,
   type ServiceReply,
   type ServiceRequest,
-  serviceRemainingPages,
+  servicePages,
   serviceRequest,
 } from "./httpClient.ts"
+import { sha256Hex } from "./sha256.ts"
 
 /** Entries per listing page: GitHub's maximum `per_page`. */
 const GITHUB_PAGE_SIZE = 100
 /** Entries in a GitHub listing within the client's page cap. */
 const MAX_GITHUB_LISTING_ITEMS = MAX_SERVICE_PAGES * GITHUB_PAGE_SIZE
 
-/** Maximum cached conditional GET listings kept in memory. */
+/** Maximum cached conditional GET pages kept in memory. */
 const MAX_ETAG_LISTINGS = 512
 
 /** One cached listing page and its ETag. */
 interface CachedListing {
   readonly etag: string
   readonly items: readonly unknown[]
-  readonly truncated: boolean
+  readonly link: string | undefined
 }
 
-function listingEtagCache() {
-  return boundedTtlCache<CachedListing>("githubListingEtags", MAX_ETAG_LISTINGS, 0)
-}
+const cache = boundedTtlCache<CachedListing>("githubListingPageEtags", MAX_ETAG_LISTINGS, 0)
 
 /**
  * Fetch a GitHub listing with conditional `If-None-Match` validation when cached, reusing the
@@ -44,35 +45,47 @@ async function listWithEtag(
     ) => ServiceRequest | undefined
   },
 ): Promise<{ readonly items: readonly unknown[]; readonly truncated: boolean }> {
-  const cache = listingEtagCache()
-  const cached = cache.get(first.url)
-  let sent = first
-  if (cached !== undefined) {
-    sent = { ...first, headers: { ...first.headers, "If-None-Match": cached.etag } }
-  }
-  const firstReply = await serviceRequest(sent, limits)
-  if (firstReply.status === NOT_MODIFIED_STATUS && cached !== undefined) {
-    return { items: cached.items, truncated: cached.truncated }
-  }
-  const following = handlers.nextRequest(firstReply, first)
-  if (following === undefined) {
-    const pageItems = handlers.parsePage(firstReply.body)
-    const etag = firstReply.header("etag")
-    if (etag !== undefined) {
-      cache.set(first.url, { etag, items: pageItems, truncated: false })
-    }
-    return { items: pageItems, truncated: false }
-  }
-  const { pages, truncated } = await serviceRemainingPages(
+  const scope = sha256Hex(JSON.stringify(first.headers))
+  const { pages, truncated } = await servicePages(
     first,
-    firstReply,
     handlers.nextRequest,
     limits,
+    async (request) => {
+      const key = `${scope}\0${request.url}`
+      const cached = cache.get(key)
+      let sent = request
+      if (cached) {
+        sent = { ...request, headers: { ...request.headers, "If-None-Match": cached.etag } }
+      }
+      const reply = await serviceRequest(sent, limits)
+      let reused: CachedListing | undefined
+      if (reply.status === NOT_MODIFIED_STATUS) {
+        reused = cached
+      }
+      const items = reused?.items ?? handlers.parsePage(reply.body)
+      const link = reply.header(LINK_HEADER) ?? reused?.link
+      const page = {
+        ...reply,
+        body: items,
+        header: (name: string) => {
+          if (name === LINK_HEADER) {
+            return link
+          }
+          return reply.header(name)
+        },
+      }
+      const etag = reply.header("etag") ?? reused?.etag
+      // A full last page can acquire a next link without its body changing. Read it
+      // unconditionally next time, since a 304 may omit pagination headers entirely.
+      if (etag && (items.length < GITHUB_PAGE_SIZE || nextPageUrl(page) !== undefined)) {
+        cache.set(key, { etag, items, link })
+      } else {
+        cache.delete(key)
+      }
+      return page
+    },
   )
-  return {
-    items: pages.flatMap((page) => handlers.parsePage(page.body)),
-    truncated,
-  }
+  return { items: pages.flatMap((page) => page.body as readonly unknown[]), truncated }
 }
 
 export { GITHUB_PAGE_SIZE, listWithEtag, MAX_GITHUB_LISTING_ITEMS }

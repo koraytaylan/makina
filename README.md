@@ -2767,6 +2767,10 @@ feedback is by a person past the limit.
 `/makina-implement <slug>` then starts a feedback round: a background run,
 admitted without a readiness proof because every task has landed.
 
+On GitHub, each look checks every page of reviews and comments. When GitHub
+confirms a page is unchanged, makina reuses its contents. It reads a full last
+page again to find a new page even when the existing reviews have not changed.
+
 Each look remembers the event IDs it handled at the last timestamp. A later
 review or comment with that same timestamp can still be read, even after a
 restart. Older records with only a timestamp keep their previous meaning
