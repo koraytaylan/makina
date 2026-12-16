@@ -39,6 +39,7 @@ import {
 } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { underInstallGuard } from "./installGuard.ts"
+import { refreshLauncher, releaseSnapshot } from "./localLauncher.ts"
 import {
   pointEntriesAtSnapshot,
   pointedSnapshots,
@@ -91,7 +92,7 @@ async function buildSnapshot(
   try {
     await writeFileAtomic(join(staging, COMPLETE_MARKER), `${basename(staging)}\n`)
     await source.fill(staging, name)
-    const missing = await missingRuntimeFile(staging)
+    const missing = await missingRuntimeFile(staging, "all", name)
     if (missing !== undefined) {
       throw new Error(`Snapshot ${name} lacks a usable ${missing}. Nothing was installed.`)
     }
@@ -280,6 +281,9 @@ async function pinSnapshot(
       ],
       "snapshot install",
     )
+  }
+  if (releaseSnapshot(snapshot)) {
+    await refreshLauncher(paths, [snapshot])
   }
   if (settings !== undefined) {
     const keep = [snapshot, ...previous, ...settings]

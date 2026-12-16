@@ -115,7 +115,10 @@ export {
   CURRENT_CLAUDE_SNAPSHOT,
   CURRENT_SNAPSHOT,
   isSnapshotName,
+  MAX_CURRENT_SNAPSHOT_BYTES,
+  pointedDirectory,
   SNAPSHOT_COMMIT,
   SNAPSHOT_POINTERS,
+  SNAPSHOT_RELEASE,
   supersededSnapshotNotice,
 }

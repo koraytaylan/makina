@@ -12,9 +12,11 @@ import { BUN_GUARDED_COMMANDS, readCliManifest, requireSupportedBun } from "./cl
 import { defaultPaths, PACKAGE_ROOT } from "./deploy.ts"
 import { machineProbes } from "./doctor.ts"
 import { findProgram } from "./hosts.ts"
+import { releaseSnapshot } from "./localLauncher.ts"
 import { isRelease, releaseSource } from "./releaseSource.ts"
 import { readSecret } from "./secretInput.ts"
 import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
+import { markedSnapshot } from "./snapshotStore.ts"
 
 /** Asks `question` on the terminal and resolves to the line typed in answer. */
 async function askOnTerminal(question: string): Promise<string> {
@@ -45,6 +47,8 @@ async function machineContext(command?: string): Promise<CliContext> {
       return defaultPaths()
     },
     source: await packageSource(),
+    updateOutput: (text) => process.stdout.write(text),
+    installedRelease: releaseSnapshot(PACKAGE_ROOT) && (await markedSnapshot(PACKAGE_ROOT)),
     terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     ask: askOnTerminal,
     find: findProgram,

@@ -59,6 +59,7 @@ function defaultPaths(
 ): SnapshotPaths {
   return {
     repository,
+    launcher: join(homedir(), ".local", "bin", "makina"),
     snapshotHome: resolve(
       environment[MAKINA_SNAPSHOT_HOME_KEY] ||
         join(homedir(), ".local", "share", "makina", "plugin-snapshot"),

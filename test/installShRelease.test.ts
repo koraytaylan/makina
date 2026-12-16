@@ -2,20 +2,17 @@
  * `install.sh` and a release packed from a commit: the script installs the release's dependencies from the lockfile it
  * ships before it starts the release's own launcher, which then runs with Bun's auto-install off.
  */
+
 import { expect, test } from "bun:test"
 import { copyFile, mkdir, readFile, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { INSTALL_SCRIPT } from "@makina/cli/releaseSource.ts"
 import { writeFiles } from "@makina/cli/test/releaseFixtures.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { initTestRepository, sh } from "@makina/core/test/execution.ts"
-import {
-  buildReleaseAssets,
-  INSTALL_SCRIPT,
-  RELEASE_CHECKSUM,
-  RELEASE_TARBALL,
-} from "../scripts/releaseAssets.ts"
+import { buildReleaseAssets, RELEASE_CHECKSUM, RELEASE_TARBALL } from "../scripts/releaseAssets.ts"
 import { fixture, install, SCRIPT_TEST_MS, wanting } from "./installShHarness.ts"
 
 /** The dependency the packed fixture's core imports, shipped beside it so its install needs no registry. */

@@ -1,8 +1,10 @@
 /** The essential files checked before publishing or reusing a snapshot and by doctor. */
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { SNAPSHOT_RELEASE } from "@makina/core/deployedSnapshot.ts"
 import { lstatIfPresent } from "@makina/core/fsPath.ts"
 import { GUARD_PLUGIN_FOLDER, PLUGIN_MANIFEST } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
+import { INSTALL_SCRIPT } from "./releaseSource.ts"
 import { NODE_MODULES } from "./snapshotDependencies.ts"
 
 const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
@@ -23,8 +25,12 @@ const CLAUDE_RUNTIME = [
 async function missingRuntimeFile(
   directory: string,
   host: HostChoice = "all",
+  snapshotName = basename(directory),
 ): Promise<string | undefined> {
   const files = [join(NODE_MODULES, "@makina/core/package.json")]
+  if (SNAPSHOT_RELEASE.test(snapshotName)) {
+    files.push(INSTALL_SCRIPT, "packages/cli/src/main.ts")
+  }
   if (servesHost(host, "opencode")) {
     files.push(...ENTRY_MODULES.map((entry) => join(OPENCODE_PACKAGE, entry)))
   }

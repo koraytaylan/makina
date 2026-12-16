@@ -7,6 +7,7 @@ import { overriddenListWarning } from "./deploy.ts"
 import { chooseHost, type HostQuestionContext } from "./hostQuestion.ts"
 import { HOST_NAMES, HOST_PROGRAMS, type HostChoice, servesHost } from "./hosts.ts"
 import { installedHosts } from "./installedHosts.ts"
+import { updateRelease } from "./localLauncher.ts"
 import { installSnapshot } from "./snapshotInstall.ts"
 import type { SnapshotSource } from "./snapshotSource.ts"
 import type { SnapshotPaths } from "./snapshotStore.ts"
@@ -16,6 +17,8 @@ import { uninstallHosts } from "./uninstall.ts"
 interface InstallContext extends HostQuestionContext {
   readonly paths: SnapshotPaths
   readonly source: SnapshotSource
+  readonly installedRelease?: boolean
+  readonly updateOutput?: (text: string) => void
 }
 
 /** What a person starts after an install so the host loads makina. */
@@ -72,9 +75,19 @@ async function installTarget(
 async function installCommand(
   words: readonly string[],
   context: InstallContext,
+  update = false,
 ): Promise<string[]> {
   const { host, notes } = await installTarget(words, context)
   const { paths } = context
+  if (update || context.installedRelease) {
+    if (context.updateOutput) {
+      for (const note of notes) {
+        context.updateOutput(`${note}\n`)
+      }
+      return updateRelease(paths, host, context.updateOutput)
+    }
+    return [...notes, ...(await updateRelease(paths, host))]
+  }
   const claude = servesHost(host, "claude")
   let warning: string[] = []
   if (claude) {

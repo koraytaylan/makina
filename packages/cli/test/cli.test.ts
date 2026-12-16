@@ -67,6 +67,7 @@ test("help, its flag and no command at all list the commands; version and its fl
   expect(help.code).toBe(0)
   expect(help.stdout.join("\n")).toContain("makina install [claude|opencode|all]")
   expect(help.stdout.join("\n")).toContain("makina doctor")
+  expect(help.stdout.join("\n")).toContain("makina update [claude|opencode|all]")
   expect(await runCommandLine(["help"], cli)).toEqual(help)
   expect(await runCommandLine(["--help"], cli)).toEqual(help)
   const { version } = await readCliManifest()
@@ -197,13 +198,14 @@ test("install with no host where the Claude Code settings cannot be read is refu
   expect((await runCommandLine(["install", "opencode"], cli)).code).toBe(0)
 })
 
-test("an unsupported Bun refuses install, uninstall, and auth while doctor still runs", async () => {
+test("an unsupported Bun refuses install, update, uninstall, and auth while doctor still runs", async () => {
   const paths = await checkout(fixture)
   const { context: cli } = await context(paths, undefined)
   const oldBun = { ...cli, bunVersion: "1.0.0" }
   await forEachSequentially(
     [
       ["install", "opencode"],
+      ["update", "opencode"],
       ["uninstall", "opencode"],
       ["auth", "login", "github"],
     ],
@@ -219,13 +221,14 @@ test("an unsupported Bun refuses install, uninstall, and auth while doctor still
   expect(doc.stdout[0]).toContain("Platform:")
 })
 
-test("native Windows platform refuses install, uninstall, and auth while version/help still run", async () => {
+test("native Windows platform refuses install, update, uninstall, and auth while version/help still run", async () => {
   const paths = await checkout(fixture)
   const { context: cli } = await context(paths, undefined)
   const win = { ...cli, platform: "windows" as const }
   await forEachSequentially(
     [
       ["install", "opencode"],
+      ["update", "opencode"],
       ["uninstall", "opencode"],
       ["auth", "login", "github"],
     ],

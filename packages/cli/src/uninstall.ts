@@ -10,6 +10,7 @@ import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
 import { readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { underInstallGuard } from "./installGuard.ts"
+import { refreshLauncher } from "./localLauncher.ts"
 import { pointedSnapshots, removeEntries } from "./pluginEntries.ts"
 import {
   claudeNamedSnapshots,
@@ -77,6 +78,7 @@ async function removeInstalledHosts(
     openCodeEntries = await removeEntries(paths)
   }
   if (kept !== undefined) {
+    await refreshLauncher(paths, kept)
     await cleanupSnapshots(paths, kept)
   }
   return { openCodeEntries, claudeEntries: settings?.ours ?? [] }

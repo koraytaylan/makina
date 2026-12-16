@@ -50,7 +50,7 @@ function versionAtLeast(version: string, minimum: string): boolean {
 }
 
 /** Commands that require a supported Bun version before doing work; `doctor` inspects old versions itself. */
-const BUN_GUARDED_COMMANDS = new Set(["install", "uninstall", "auth"])
+const BUN_GUARDED_COMMANDS = new Set(["install", "update", "uninstall", "auth"])
 
 /** Refuses when `found` is older than `minimum`. */
 function requireSupportedBun(minimum: string, found: string = Bun.version): void {

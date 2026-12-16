@@ -63,11 +63,11 @@ instead.
 **2. Restart your host.** Start a new Claude Code session or restart OpenCode.
 A session that was already running keeps the makina it started with.
 
-**3. Check it.** Run the same script with `doctor`:
+**3. Check it.** Run the installed command. If your shell cannot find
+`makina`, run `export PATH="$HOME/.local/bin:$PATH"` first.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/koraytaylan/makina/develop/install.sh |
-  MAKINA_VERSION=develop sh -s -- doctor
+makina doctor
 ```
 
 Each line is marked `ok`, `note` or `fix`; fix every `fix` line (it says what
@@ -1270,8 +1270,32 @@ curl -fsSL $url | sh -s -- uninstall          # asks which; or name claude, open
 curl -fsSL $url | sh -s -- doctor
 ```
 
-It puts no `makina` program on your `PATH`: where a message says to run `makina
-<command>`, run that command through the script. It needs Bun, `curl` and `tar`.
+The installer links `~/.local/bin/makina` to the copy of `install.sh` in the
+installed release snapshot. Add `export PATH="$HOME/.local/bin:$PATH"` to
+your shell profile if needed. If another command owns that path, installation
+leaves it alone and prints a warning. You can still use the script above.
+Rerun it to restore a missing launcher or CLI entry.
+
+With Bun installed, these commands work offline from the local snapshot.
+
+```sh
+makina version             # CLI version and each host's snapshot
+makina --version           # just the CLI version
+makina doctor              # check the installation and current repository
+makina uninstall opencode  # or claude, or all
+```
+
+Removing one host keeps the command available for the other. If only a
+developer snapshot remains, cleanup retains the last release CLI. Removing
+the last host removes the managed link.
+
+Use `makina update` online to fetch the newest release on the installed
+channel. If the hosts use different channels, update them separately with
+`makina update claude` or `makina update opencode`. Set `MAKINA_VERSION`
+to select a specific release or switch channels. For a fork or mirror,
+set `MAKINA_REPOSITORY` again when updating.
+
+The download script needs Bun, `curl` and `tar`.
 It downloads the release's tarball into a temporary folder, refuses one that does
 not match the release's SHA-256 (which catches a damaged download, not a
 tampered release), installs the command line's dependencies in that folder from
@@ -1330,7 +1354,7 @@ uninstall, the command reports a warning and succeeds. The host changes
 stay in effect.
 
 `makina auth login|logout <github|gitlab|azure|jira> [--host <host>]` stores or
-removes a service's token in the system keychain (below). Bare `makina`, `makina help`, `makina version`, and `makina doctor` run even on an older Bun (while `install`, `uninstall`, and `auth` require the minimum Bun version and refuse native Windows, and `install.sh` installs release dependencies only for `install`), checking the platform, Bun, Git (2.39 or later), whether role shells can be sandboxed, which hosts are on `PATH`, and what makina installed for each and from where. Each line is marked `ok`, `note` or `fix`, and a host whose installed OpenCode snapshot (checking all entry modules, `index.ts` and `tui.ts`, and marking partial or mixed entries `fix`), or whose Claude Code plugin folders (including the paired `packages/claude-guard` plugin), no longer exist or are incomplete is marked `fix`, saying to install makina for it again (a live OpenCode entry of the developer deploy that points at a checkout that is gone is not checked, and is marked `ok`); it exits 0 only when no line is marked `fix`. `makina version` and `makina help` print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
+removes a service's token in the system keychain (below). Bare `makina`, `makina help`, `makina version`, and `makina doctor` run even on an older Bun (while `install`, `update`, `uninstall`, and `auth` require the minimum Bun version and refuse native Windows, and `install.sh` installs release dependencies only for `install`), checking the platform, Bun, Git (2.39 or later), whether role shells can be sandboxed, which hosts are on `PATH`, and what makina installed for each and from where. Each line is marked `ok`, `note` or `fix`, and a host whose installed OpenCode snapshot (checking all entry modules, `index.ts` and `tui.ts`, and marking partial or mixed entries `fix`), or whose Claude Code plugin folders (including the paired `packages/claude-guard` plugin), no longer exist or are incomplete is marked `fix`, saying to install makina for it again (a live OpenCode entry of the developer deploy that points at a checkout that is gone is not checked, and is marked `ok`); it exits 0 only when no line is marked `fix`. `makina version` and `makina help` print the version and the commands. `MAKINA_SNAPSHOT_HOME`,
 `MAKINA_PLUGIN_ENTRY_DIR` and `MAKINA_CLAUDE_SETTINGS` override the three
 locations.
 

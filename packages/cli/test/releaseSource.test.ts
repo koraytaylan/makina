@@ -1,21 +1,36 @@
 /** An install from an unpacked release: copied files, a name from its version and digest, and dependencies of its own. */
-import { expect, test } from "bun:test"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { basename, join } from "node:path"
-import { pathPresent } from "@makina/core/fsPath.ts"
+import { expect, spyOn, test } from "bun:test"
+import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
+import { lstatIfPresent, pathPresent } from "@makina/core/fsPath.ts"
+import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
+import { installedVersions, MAKINA_VERSION_KEY, updateRelease } from "../src/localLauncher.ts"
 import { pointerPath } from "../src/pluginEntries.ts"
-import { bunInstall, INSTALLED_MODULES_MARKER, releaseSource } from "../src/releaseSource.ts"
+import {
+  bunInstall,
+  INSTALL_SCRIPT,
+  INSTALLED_MODULES_MARKER,
+  releaseSource,
+} from "../src/releaseSource.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import { installSnapshot } from "../src/snapshotInstall.ts"
 import { COMPLETE_MARKER } from "../src/snapshotStore.ts"
+import { uninstallHosts } from "../src/uninstall.ts"
 import {
+  ageSnapshot,
+  checkout,
   deployLeftovers,
   pluginDirs,
   pluginEntries,
   writeSettings,
 } from "./pluginSnapshotFixtures.ts"
-import { recordingInstaller, unpackedRelease, WORKSPACE_MANIFEST_TEXT } from "./releaseFixtures.ts"
+import {
+  RELEASE_VERSION,
+  recordingInstaller,
+  unpackedRelease,
+  WORKSPACE_MANIFEST_TEXT,
+} from "./releaseFixtures.ts"
 
 /** How a release snapshot is named: the version, then sixteen hexadecimal digits of its digest. */
 const RELEASE_SNAPSHOT_NAME = /^1\.2\.3-[0-9a-f]{16}$/u
@@ -155,4 +170,122 @@ test("a missing runtime entry refuses a new release before either host changes",
   await expect(installSnapshot(paths, { source })).rejects.toThrow(`lacks a usable ${missing}`)
   expect(await deployLeftovers(paths)).toEqual([])
   expect(await pathPresent(paths.claudeSettings)).toBe(false)
+})
+
+async function localRelease() {
+  const base = await unpackedRelease(fixture)
+  const launcher = join(await fixture(), "makina")
+  const paths = { ...base, launcher, cleanupWarnings: [] as string[] }
+  const source = releaseSource(paths.repository, recordingInstaller().install)
+  return { paths, source, launcher }
+}
+
+test("a named update uses that host's channel, a mixed update needs a choice, and partial uninstall keeps a working link", async () => {
+  const { paths, source, launcher } = await localRelease()
+  await writeFile(join(paths.repository, INSTALL_SCRIPT), 'echo "$MAKINA_VERSION $*"\n')
+  const stable = await installSnapshot(paths, { host: "opencode", source })
+  await writeFile(
+    join(paths.repository, "package.json"),
+    JSON.stringify({ version: "1.3.0-dev.23" }),
+  )
+  const dev = await installSnapshot(paths, { host: "claude", source })
+  const before = await installedVersions(paths)
+  expect(before).toEqual([`Claude Code: ${basename(dev)}`, `OpenCode: ${basename(stable)}`])
+  const active = { ...paths, repository: dev }
+  await withEnv({ [MAKINA_VERSION_KEY]: undefined }, async () => {
+    expect(await updateRelease(active, "opencode")).toEqual(["latest install opencode"])
+    expect(await updateRelease(active, "claude")).toEqual(["develop install claude"])
+    await expect(updateRelease(active, "all")).rejects.toThrow(
+      "the hosts use different release channels",
+    )
+  })
+  await withEnv({ [MAKINA_VERSION_KEY]: "v1.2.0" }, async () => {
+    expect(await updateRelease(active, "all")).toEqual(["v1.2.0 install all"])
+  })
+  expect(await installedVersions(paths)).toEqual(before)
+  expect(await readlink(launcher)).toBe(join(dev, INSTALL_SCRIPT))
+  await uninstallHosts(paths, "claude")
+  expect(await readlink(launcher)).toBe(join(stable, INSTALL_SCRIPT))
+  expect(await installedVersions(paths)).toEqual([`OpenCode: ${basename(stable)}`])
+  await uninstallHosts(paths, "all")
+  expect(await lstatIfPresent(launcher)).toBeUndefined()
+})
+
+test("a failed update and a refused install both keep the working release link and host pointers", async () => {
+  const { paths, source, launcher } = await localRelease()
+  await writeFile(join(paths.repository, INSTALL_SCRIPT), 'echo "download refused"\nexit 1\n')
+  const installed = await installSnapshot(paths, { host: "opencode", source })
+  const before = await installedVersions(paths)
+  await expect(updateRelease({ ...paths, repository: installed }, "opencode")).rejects.toThrow(
+    "makina update failed. download refused",
+  )
+  await writeFile(join(paths.repository, INSTALL_SCRIPT), "exit 0")
+  await expect(
+    installSnapshot(
+      { ...paths, validatePlugin: () => Promise.resolve(["bad plugin"]) },
+      { source },
+    ),
+  ).rejects.toThrow("bad plugin")
+  expect(await readlink(launcher)).toBe(join(installed, INSTALL_SCRIPT))
+  expect(await installedVersions(paths)).toEqual(before)
+  expect(await pathPresent(paths.claudeSettings)).toBe(false)
+})
+
+test("release installs and uninstalls leave other files and links at the command's path alone", async () => {
+  const { paths, source, launcher } = await localRelease()
+  await writeFile(launcher, "unrelated")
+  await installSnapshot(paths, { host: "opencode", source })
+  expect(paths.cleanupWarnings.join("\n")).toContain("left it unchanged")
+  expect(await readFile(launcher, "utf8")).toBe("unrelated")
+  await rm(launcher)
+  await symlink(paths.repository, launcher)
+  paths.cleanupWarnings.length = 0
+  await uninstallHosts(paths, "all")
+  expect(paths.cleanupWarnings.join("\n")).toContain("left it unchanged")
+  expect(await readlink(launcher)).toBe(paths.repository)
+})
+
+test("a developer deploy retains the release command and its snapshot until the final uninstall", async () => {
+  const { paths, source, launcher } = await localRelease()
+  const release = await installSnapshot(paths, { host: "opencode", source })
+  const developer = { ...paths, repository: (await checkout(fixture)).repository }
+  await installSnapshot(developer, { host: "claude" })
+  await uninstallHosts(paths, "opencode")
+  expect(await readlink(launcher)).toBe(join(release, INSTALL_SCRIPT))
+  await ageSnapshot(release)
+  await installSnapshot(developer)
+  expect(await pathPresent(launcher)).toBe(true)
+  await uninstallHosts(paths, "all")
+  expect(await lstatIfPresent(launcher)).toBeUndefined()
+})
+
+test("missing maintenance files are restored on a reinstall of the same release", async () => {
+  const { paths, source, launcher } = await localRelease()
+  const snapshot = await installSnapshot(paths, { host: "opencode", source })
+  await rm(join(snapshot, INSTALL_SCRIPT))
+  await installSnapshot(paths, { host: "opencode", source })
+  expect(await pathPresent(launcher)).toBe(true)
+})
+
+test("a launcher replaced between the two checks keeps the intervening link and no temporary link", async () => {
+  const { paths, source, launcher } = await localRelease()
+  const first = await installSnapshot(paths, { host: "opencode", source })
+  await writeFile(join(paths.repository, INSTALL_SCRIPT), "exit 0")
+  const store = await import("../src/snapshotStore.ts")
+  const original = store.launcherLink
+  const replacement = basename(first).replace(RELEASE_VERSION, () => "1.2.4")
+  const change = spyOn(store, "launcherLink").mockImplementationOnce(async (path) => {
+    const before = await original(path)
+    await rm(launcher)
+    await symlink(join(paths.snapshotHome, replacement, INSTALL_SCRIPT), launcher)
+    return before
+  })
+  try {
+    await installSnapshot(paths, { host: "opencode", source })
+    expect(paths.cleanupWarnings.join("\n")).toContain(`${launcher} changed. Retry the install.`)
+    expect(await readlink(launcher)).toContain("1.2.4-")
+    expect(await readdir(dirname(launcher))).toEqual([basename(launcher)])
+  } finally {
+    change.mockRestore()
+  }
 })

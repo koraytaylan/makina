@@ -3,9 +3,11 @@
  * published there, and a run of the script on a machine of its own. Every run has a `node_modules` above its temporary
  * directory, which turns Bun's auto-install off, so nothing it runs can load a dependency the release did not install.
  */
+
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { INSTALL_SCRIPT } from "@makina/cli/releaseSource.ts"
 import { writeFiles } from "@makina/cli/test/releaseFixtures.ts"
 import { HOME_KEY, PATH_KEY, TMPDIR_KEY } from "@makina/core/externalKeys.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -14,7 +16,7 @@ import { hostEnvironment } from "@makina/core/hostEnvironment.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { initTestRepository, scratchDirectories, sh } from "@makina/core/test/execution.ts"
-import { INSTALL_SCRIPT, RELEASE_CHECKSUM, RELEASE_TARBALL } from "../scripts/releaseAssets.ts"
+import { RELEASE_CHECKSUM, RELEASE_TARBALL } from "../scripts/releaseAssets.ts"
 
 /** Fixture directories of the `install.sh` suites, each removed after the test that made it. */
 const fixture = scratchDirectories("makina-install-sh-")

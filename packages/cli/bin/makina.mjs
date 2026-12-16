@@ -18,7 +18,7 @@ const MINIMUM_RANGE = /^>=\s*(?<version>\d+(?:\.\d+)*)$/u
 /** Signals a person or a supervisor sends to stop makina, passed on to the command line. */
 const FORWARDED_SIGNALS = ["SIGTERM", "SIGHUP"]
 /** Commands that require the minimum Bun version from package.json; read-only inspection (doctor/help/version) runs on older Bun too. */
-const BUN_GUARDED_COMMANDS = new Set(["install", "uninstall", "auth"])
+const BUN_GUARDED_COMMANDS = new Set(["install", "update", "uninstall", "auth"])
 
 /** Writes `message` to standard error and exits with the failure status. */
 function refuse(message) {

@@ -2,8 +2,8 @@
  * The snapshot store a deploy keeps: where its snapshots and entries live, whether a snapshot is complete, which
  * snapshot a path names, and the prune that keeps the snapshots a host or a session may still load.
  */
-import { readdir, rm, utimes } from "node:fs/promises"
-import { basename, join, sep } from "node:path"
+import { readdir, readlink, rm, utimes } from "node:fs/promises"
+import { basename, dirname, join, sep } from "node:path"
 import { isSnapshotName, SNAPSHOT_COMMIT } from "@makina/core/deployedSnapshot.ts"
 import { appendDiagnostic } from "@makina/core/diagnostics.ts"
 import { errorMessage } from "@makina/core/errorMessage.ts"
@@ -50,6 +50,7 @@ interface SnapshotPaths {
   environmentPluginDirs?: string
   /** Reports the load errors of one plugin folder; Claude Code's own validator unless a test passes its own. */
   validatePlugin?: PluginValidator
+  launcher?: string
   cleanupWarnings?: string[]
 }
 
@@ -119,8 +120,21 @@ function snapshotCandidate(name: string): boolean {
   return suffix > STAGING_PREFIX.length && isSnapshotName(name.slice(STAGING_PREFIX.length, suffix))
 }
 
+/** Undefined means absent. A non-link returns its own path so it can never be claimed as a launcher. */
+async function launcherLink(path: string): Promise<string | undefined> {
+  const info = await lstatIfPresent(path)
+  if (!info) {
+    return undefined
+  }
+  if (info.isSymbolicLink()) {
+    return readlink(path)
+  }
+  return path
+}
+
 /** Only an expired directory whose own marker names it belongs to this prune. */
 async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Promise<void> {
+  const linked = paths.launcher && (await launcherLink(paths.launcher))
   const cutoff = Date.now() - RETAINED_SNAPSHOT_MS
   const entries = await unlessMissing(readdir(paths.snapshotHome, { withFileTypes: true }), [])
   await forEachSequentially(entries, async (entry) => {
@@ -128,7 +142,7 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
       return
     }
     const path = join(paths.snapshotHome, entry.name)
-    if (keep.includes(path)) {
+    if (keep.includes(path) || (linked && path === dirname(linked))) {
       return
     }
     const marker = join(path, COMPLETE_MARKER)
@@ -265,6 +279,7 @@ export {
   claudeNamedSnapshots,
   cleanupSnapshots,
   judgedPluginDirs,
+  launcherLink,
   makinaEntryJudge,
   markedSnapshot,
   pruneSnapshots,

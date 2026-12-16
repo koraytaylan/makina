@@ -5,6 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { INSTALL_SCRIPT } from "@makina/cli/releaseSource.ts"
 import { refusalOf } from "@makina/core/errorMessage.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { revParse } from "@makina/core/gitRepository.ts"
@@ -13,8 +14,6 @@ import { runShell } from "@makina/core/runShell.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { CLI_PACKAGE, PACKAGE_MANIFEST, packRelease, readManifest } from "./releasePack.ts"
 
-/** The script people run to install makina, at the root of the checkout. */
-const INSTALL_SCRIPT = "install.sh"
 /** The packed release, as the install script downloads it. */
 const RELEASE_TARBALL = "makina.tar.gz"
 /** The tarball's SHA-256 in hexadecimal, which the install script checks the download against. */
@@ -107,11 +106,4 @@ async function buildReleaseAssets(
 }
 
 export type { ReleaseRequest }
-export {
-  buildReleaseAssets,
-  INSTALL_SCRIPT,
-  RELEASE_CHECKSUM,
-  RELEASE_TAG,
-  RELEASE_TARBALL,
-  releaseIdentity,
-}
+export { buildReleaseAssets, RELEASE_CHECKSUM, RELEASE_TAG, RELEASE_TARBALL, releaseIdentity }

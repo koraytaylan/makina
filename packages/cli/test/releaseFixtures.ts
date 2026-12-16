@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { forEachSequentially } from "@makina/core/sequential.ts"
 import { PLUGIN_MANIFEST } from "../src/claudeSettings.ts"
+import { INSTALL_SCRIPT } from "../src/releaseSource.ts"
 import { NODE_MODULES } from "../src/snapshotDependencies.ts"
 import type { SnapshotPaths } from "../src/snapshotStore.ts"
 
@@ -29,6 +30,8 @@ const CLAUDE_FILES: Readonly<Record<string, string>> = {
 
 const RELEASE_FILES: Readonly<Record<string, string>> = {
   ...CLAUDE_FILES,
+  [INSTALL_SCRIPT]: "#!/bin/sh\n",
+  "packages/cli/src/main.ts": "export {}\n",
   "package.json": `${JSON.stringify({ name: "makina", version: RELEASE_VERSION })}\n`,
   "makina-workspace.json": WORKSPACE_MANIFEST_TEXT,
   "bunfig.toml": '[install]\nlinker = "hoisted"\n',
@@ -85,4 +88,11 @@ function recordingInstaller(): {
   }
 }
 
-export { CLAUDE_FILES, recordingInstaller, unpackedRelease, WORKSPACE_MANIFEST_TEXT, writeFiles }
+export {
+  CLAUDE_FILES,
+  RELEASE_VERSION,
+  recordingInstaller,
+  unpackedRelease,
+  WORKSPACE_MANIFEST_TEXT,
+  writeFiles,
+}

@@ -123,11 +123,35 @@ check_bun_version() {
   fi
 }
 
+# The local command is a link to the script inside a completed release snapshot.
+# Keep Bun away from a calling project's .env, bunfig and automatic dependency downloads.
+local_command() {
+  script=$(readlink "$0") || fail "could not locate the installed snapshot; run install.sh again."
+  snapshot=${script%/*}
+  name=${snapshot##*/}
+  marker=$snapshot/.makina-snapshot-complete
+  [ -f "$marker" ] && [ ! -L "$marker" ] && printf '%s\n' "$name" | cmp -s - "$marker" ||
+    fail "the snapshot at $snapshot has no matching completion marker; run install.sh again."
+  export MAKINA_SNAPSHOT_HOME="${snapshot%/*}"
+  if [ "${1:-}" = doctor ]; then
+    export MAKINA_DOCTOR_DIRECTORY="$PWD"
+  fi
+  cd /
+  exec bun --no-install "$snapshot/packages/cli/src/main.ts" "$@"
+}
+
 main() {
   case "$(uname -s 2>/dev/null || true)" in
     MINGW*|MSYS*|CYGWIN*) fail "makina does not run on Windows itself; install WSL 2 and run makina inside its Linux; nothing was changed." ;;
   esac
   require bun " (install it from https://bun.sh)"
+  if [ "${0##*/}" = makina ] && [ -L "$0" ]; then
+    local_command "$@"
+  fi
+  if [ "${1:-}" = update ]; then
+    shift
+    set -- install "$@"
+  fi
   require curl ""
   require tar ""
   [ $# -gt 0 ] || set -- install

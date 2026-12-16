@@ -8,7 +8,11 @@
 import { randomUUID } from "node:crypto"
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve } from "node:path"
-import { RELEASE_SERVED, RELEASE_WORKSPACE_MANIFEST } from "@makina/cli/releaseSource.ts"
+import {
+  INSTALL_SCRIPT,
+  RELEASE_SERVED,
+  RELEASE_WORKSPACE_MANIFEST,
+} from "@makina/cli/releaseSource.ts"
 import { refusalOf } from "@makina/core/errorMessage.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
@@ -31,12 +35,11 @@ const RELEASE_SOURCES = [
   PACKAGES,
   ".claude-plugin",
   "hooks",
+  INSTALL_SCRIPT,
   PACKAGE_MANIFEST,
   "bunfig.toml",
   RELEASE_TSCONFIG,
 ]
-/** Files whose cleanliness must hold before packing a commit release. */
-const CLEAN_CHECK_PATHS = [...RELEASE_SOURCES, "install.sh"]
 /** The lockfile, which Git ignores, so it is taken from the checkout as installed. */
 const LOCKFILE = "bun.lock"
 /** The packages' test folders: never part of a release. */
@@ -89,7 +92,7 @@ async function requireReleasable(checkout: string, target: string): Promise<void
     "--porcelain",
     "--untracked-files=all",
     "--",
-    ...CLEAN_CHECK_PATHS,
+    ...RELEASE_SOURCES,
   ])
   if (pending.trim() !== "") {
     throw new Error(

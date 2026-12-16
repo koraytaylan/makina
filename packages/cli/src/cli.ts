@@ -1,5 +1,5 @@
 /**
- * makina's command line: `install`, `uninstall`, `auth`, `doctor`, `version` and `help`. Each command answers with the lines
+ * makina's command line: `install`, `update`, `uninstall`, `auth`, `doctor`, `version` and `help`. Each command answers with the lines
  * it prints and its exit status; a refusal or failure is printed on standard error with status 1, and an unknown
  * command is refused with the help.
  */
@@ -10,6 +10,7 @@ import { type AuthContext, authCommand } from "./authCommand.ts"
 import { type CliManifest, requireSupportedBun } from "./cliManifest.ts"
 import { type DoctorProbes, runDoctor } from "./doctor.ts"
 import { type InstallContext, installCommand, uninstallCommand } from "./installCommand.ts"
+import { installedVersions } from "./localLauncher.ts"
 
 /** Everything a command needs: the install context, the doctor's probes, the command line's own manifest and the keychain login. */
 interface CliContext extends InstallContext {
@@ -37,6 +38,7 @@ function helpLines(manifest: CliManifest): string[] {
     "",
     "Usage:",
     "  makina install [claude|opencode|all]    install makina for Claude Code, OpenCode or both",
+    "  makina update [claude|opencode|all]     update from the installed release channel",
     "  makina uninstall [claude|opencode|all]  remove makina from Claude Code, OpenCode or both",
     "  makina auth login|logout <service>      store or remove a service's token in the keychain",
     "                                          (github, gitlab, azure or jira; --host <host> for another server)",
@@ -79,9 +81,10 @@ async function dispatch(
   context: CliContext,
 ): Promise<CliOutcome> {
   switch (command) {
+    case "update":
     case "install":
       requireMutatingHostAndBun(context)
-      return succeeded(await installCommand(words, context))
+      return succeeded(await installCommand(words, context, command === "update"))
     case "uninstall":
       requireMutatingHostAndBun(context)
       return succeeded(await uninstallCommand(words, context))
@@ -96,6 +99,10 @@ async function dispatch(
       return succeeded(report.lines)
     }
     case "version":
+      if (context.installedRelease) {
+        return succeeded([context.manifest.version, ...(await installedVersions(context.paths))])
+      }
+      return succeeded([context.manifest.version])
     case "--version":
       return succeeded([context.manifest.version])
     case undefined:

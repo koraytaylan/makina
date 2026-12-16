@@ -24,6 +24,7 @@ import type { SnapshotSource } from "./snapshotSource.ts"
  * snapshot gets back as its `package.json`, so the shipped lockfile matches it exactly.
  */
 const RELEASE_WORKSPACE_MANIFEST = "makina-workspace.json"
+const INSTALL_SCRIPT = "install.sh"
 /** A package's manifest, the release's own among them. */
 const PACKAGE_MANIFEST = "package.json"
 /**
@@ -33,6 +34,7 @@ const PACKAGE_MANIFEST = "package.json"
 const RELEASE_SERVED = [
   ".claude-plugin",
   "hooks",
+  INSTALL_SCRIPT,
   "packages",
   "bunfig.toml",
   "bun.lock",
@@ -220,6 +222,7 @@ function releaseSource(
 export type { DependencyInstaller }
 export {
   bunInstall,
+  INSTALL_SCRIPT,
   INSTALLED_MODULES_MARKER,
   isRelease,
   RELEASE_SERVED,

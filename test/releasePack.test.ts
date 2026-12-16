@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { releaseSource } from "@makina/cli/releaseSource.ts"
+import { INSTALL_SCRIPT, releaseSource } from "@makina/cli/releaseSource.ts"
 import { installSnapshot } from "@makina/cli/snapshotInstall.ts"
 import { pluginDirs, pluginEntries } from "@makina/cli/test/pluginSnapshotFixtures.ts"
 import { recordingInstaller, writeFiles } from "@makina/cli/test/releaseFixtures.ts"
@@ -19,7 +19,6 @@ import { sha256Hex } from "@makina/core/sha256.ts"
 import { initTestRepository, scratchDirectories, sh } from "@makina/core/test/execution.ts"
 import {
   buildReleaseAssets,
-  INSTALL_SCRIPT,
   RELEASE_CHECKSUM,
   RELEASE_TAG,
   RELEASE_TARBALL,
@@ -99,6 +98,7 @@ const PACKED_FILES = [
   "bun.lock",
   "bunfig.toml",
   "hooks/hooks.json",
+  INSTALL_SCRIPT,
   "makina-workspace.json",
   "package.json",
   "packages/claude-guard/.claude-plugin/plugin.json",
@@ -138,6 +138,7 @@ test("a release holds the served sources of the commit, the lockfile and its gen
     files: [
       ".claude-plugin",
       "hooks",
+      INSTALL_SCRIPT,
       "packages",
       "bunfig.toml",
       "bun.lock",
