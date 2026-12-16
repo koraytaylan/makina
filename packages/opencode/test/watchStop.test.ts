@@ -105,6 +105,7 @@ test("an unload with a run on writes no marker and keeps the watch on for the ne
   })
   const resumed = await startWatch({}, { history: saved?.history })
   expect(await pollUntil(() => resumed.waits > 0, WATCH_POLLS)).toBe(true)
+  expect(resumed.notices).toContainEqual(expect.stringContaining(`already tried ${RESULT_SLUG}`))
   await stopWatch(resumed)
   expect(resumed.starts).toEqual([])
   const fresh = await startWatch()

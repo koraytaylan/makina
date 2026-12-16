@@ -52,6 +52,7 @@ function watchSessionFixture(root: string): WatchSession {
     control: { signal: controller.signal } as WatchSession["control"],
     mode: {} as WatchSession["mode"],
     attempted: new Set(),
+    unstarted: new Map(),
     rounds: new Map(),
     said: new Map(),
     activity: { sessionId: "watch-session", startedAt: 1, now: "" },
@@ -292,6 +293,7 @@ test("watch retries after a competing run or admission takes the lock during sta
   expect(watch.attempted.has(slug)).toBe(false)
   expect(await watchStep(watch)).toEqual({ kind: "next" })
   expect(watch.attempted.has(slug)).toBe(true)
-  expect(await watchStep(watch)).toMatchObject({ kind: "wait" })
+  expect(watch.activity.last).toContain("could not start 0002-next")
+  expect(await watchStep(watch)).toMatchObject({ reason: expect.stringContaining("invalid plan") })
   expect(count()).toBe(competitors + 1)
 })

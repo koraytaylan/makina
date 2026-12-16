@@ -119,6 +119,8 @@ type WatchSession = WatchHost &
     readonly mode: ModeRun
     /** The plans it attempted; each is attempted once per watch. */
     readonly attempted: Set<string>
+    /** A refused start's bounded cause. Only the attempt itself survives a reload. */
+    readonly unstarted: Map<string, string | undefined>
     /**
      * Per plan in review, its delivery record as it was when the watch started a run from a look at
      * its request; while the record is unchanged, that run ended without answering the request.

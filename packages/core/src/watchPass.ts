@@ -14,6 +14,7 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
+import { printableStart } from "./excerpt.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
 import {
   nextTarget,
@@ -27,6 +28,7 @@ import { findSequentially, forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
 import { planSelected } from "./sourceFilter.ts"
+import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
@@ -342,13 +344,20 @@ async function runNextPlan(
   }
   doingNow(watch, `running ${target.slug}`)
   await say(watch, targetNotice(watch.name, target))
-  const { ending, waitReason } = await runModeTarget(watch.mode, target)
+  const { ending, waitReason, unstarted } = await runModeTarget(watch.mode, target)
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }
   }
   watch.attempted.add(target.slug)
-  didSomething(watch, `started ${target.slug}`)
-  didLast(watch, `ran ${target.slug}`)
+  if (unstarted === undefined) {
+    didSomething(watch, `ran ${target.slug}`)
+  } else {
+    watch.unstarted.set(
+      target.slug,
+      printableStart(refusalReason(unstarted), MAX_WATCH_STEP_CHARACTERS),
+    )
+    didSomething(watch, `could not start ${target.slug}`)
+  }
   return afterRun(target.slug, ending)
 }
 

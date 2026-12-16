@@ -5,6 +5,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { cp, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import type { IntakeStep } from "@makina/core/intakeTypes.ts"
 import { plansDirPath } from "@makina/core/planPaths.ts"
@@ -70,7 +71,12 @@ test("a refused start is reported once and never retried by the same watch", asy
   })
   // Several passes, each of which still offers the refused plan.
   expect(await pollUntil(() => probe.waits >= RETRY_PASSES, WATCH_POLLS)).toBe(true)
-  expect(probe.notices).toContain(IDLE_WAIT)
+  expect(probe.notices).not.toContain(IDLE_WAIT)
+  const status = await watchStatusText(root, WATCH_SESSION)
+  expect(status).toContain(`Last: could not start ${RESULT_SLUG}`)
+  expect(status).toContain("the plan is not ready")
+  expect(status).toContain(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`)
+  expect(await watchStatusText(root, WATCH_SESSION, "model")).not.toContain("the plan is not ready")
   expect(
     probe.notices.filter(
       (text) =>
@@ -79,6 +85,24 @@ test("a refused start is reported once and never retried by the same watch", asy
   ).toHaveLength(1)
   expect(probe.starts).toEqual([RESULT_SLUG])
   await stopWatch(probe)
+})
+
+test("a failed start stays actionable while its item waits for the plan", async () => {
+  await repository()
+  const probe = await startWatch({
+    start: () => Promise.reject(new Error("the base branch moved")),
+    source: () => Promise.resolve(fakeSource()),
+    intake: () => Promise.resolve({ kind: "in-progress", item: ITEM, plans: [RESULT_SLUG] }),
+  })
+  try {
+    expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
+    const status = await watchStatusText(root, WATCH_SESSION)
+    expect(status).toContain("the base branch moved")
+    expect(status).toContain(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`)
+    expect(probe.starts).toEqual([RESULT_SLUG])
+  } finally {
+    await stopWatch(probe)
+  }
 })
 
 test("a plan approved while the watch waits is implemented on the next pass", async () => {
@@ -157,9 +181,9 @@ test("a repeated wait is said once, and a changed reason is said again", async (
   await stopWatch(probe)
   const waits = probe.notices.filter((text) => text.includes("it looks again"))
   expect(waits).toEqual([
-    "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
+    expect.stringContaining(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`),
     'Makina watch: waiting for a person to approve planning/0002-widget, read from GitHub item 7 "Add a widget", with /makina-approve; it looks again every 60 s.',
-    "Makina watch: nothing to do: no plan is waiting and GitHub has no new item; it looks again every 60 s.",
+    expect.stringContaining(`/${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`),
   ])
 })
 

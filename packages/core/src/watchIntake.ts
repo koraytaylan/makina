@@ -33,7 +33,7 @@ type PassStep =
 const NEXT_PASS: PassStep = { kind: "next" }
 
 /** The wait of a step that names `reason`. */
-function waitFor(reason: string): PassStep {
+function waitFor(reason: string): Extract<PassStep, { kind: "wait" }> {
   return { kind: "wait", reason }
 }
 
@@ -129,13 +129,22 @@ function intakeOutcome(
     }
   }
   if (step.kind === "idle") {
-    return waitFor(
+    return (
       planWait(watch, plans) ??
-        `nothing to do: no plan is waiting and ${source.name} has no new item`,
+      waitFor(`nothing to do: no plan is waiting and ${source.name} has no new item`)
     )
   }
   const name = itemName(source.name, step.item)
   const keyedName = itemKeyName(source.name, step.item)
+  if (step.kind === "in-progress" && step.cause === undefined) {
+    const blocked = planWait(
+      watch,
+      plans.filter((plan) => step.plans.includes(plan.slug)),
+    )
+    if (blocked) {
+      return blocked
+    }
+  }
   if (step.kind === "in-progress" || step.kind === "awaiting-approval") {
     return { kind: "wait", reason: intakeWait(step, name), keyed: intakeWait(step, keyedName) }
   }
@@ -144,35 +153,62 @@ function intakeOutcome(
 }
 
 /** The dashboard lists newest first. Show one actionable blocker, oldest selected plan first. */
-function planWait(watch: WatchSession, plans: readonly DashboardPlan[]): string | undefined {
-  for (const plan of plans.toReversed()) {
-    if (plan.execution !== "complete" && planSelected(watch.config.planFilter, plan)) {
-      const reason = heldPlanReason(plan)
-      if (reason !== undefined) {
-        return printableStart(reason, MAX_WATCH_STEP_CHARACTERS)
+function planWait(
+  watch: WatchSession,
+  plans: readonly DashboardPlan[],
+): Extract<PassStep, { kind: "wait" }> | undefined {
+  const selected = plans.filter(
+    (plan) => plan.execution !== "complete" && planSelected(watch.config.planFilter, plan),
+  )
+  for (const plan of selected.reverse()) {
+    const reason = heldPlanReason(plan)
+    if (reason !== undefined) {
+      return waitFor(printableStart(reason, MAX_WATCH_STEP_CHARACTERS))
+    }
+    if (
+      plan.execution === "not started" &&
+      plan.status !== "completed" &&
+      watch.unstarted.has(plan.slug)
+    ) {
+      const cause = watch.unstarted.get(plan.slug)
+      const keyed = `The watch already tried ${plan.slug}. Run /${IMPLEMENT_COMMAND_NAME} ${plan.slug} to try again`
+      if (cause) {
+        return {
+          kind: "wait",
+          keyed,
+          reason: printableStart(`${keyed}. Last attempt: ${cause}`, MAX_WATCH_STEP_CHARACTERS),
+        }
       }
-      if (
-        plan.execution === "stopped" ||
-        plan.execution === "failed" ||
-        plan.execution === "interrupted"
-      ) {
-        return `${plan.slug} is ${plan.execution} and needs your decision. Run /${IMPLEMENT_COMMAND_NAME} ${plan.slug} to continue`
-      }
+      return waitFor(keyed)
+    }
+    if (
+      plan.execution === "stopped" ||
+      plan.execution === "failed" ||
+      plan.execution === "interrupted"
+    ) {
+      return waitFor(
+        `${plan.slug} is ${plan.execution} and needs your decision. Run /${IMPLEMENT_COMMAND_NAME} ${plan.slug} to continue`,
+      )
     }
   }
 }
 
-async function nothingWaitingReason(
+async function planSourceWait(
   watch: WatchSession,
   preloaded: readonly DashboardPlan[],
-): Promise<string> {
-  const reason = planWait(watch, preloaded) ?? "nothing to do: no plan is waiting to be implemented"
+): Promise<PassStep> {
+  const wait =
+    planWait(watch, preloaded) ?? waitFor("nothing to do: no plan is waiting to be implemented")
   const filter = watch.config.planFilter
   const leftOut = plansLeftOutText(filter, await plansLeftOut(watch.root, filter, preloaded))
   if (leftOut === undefined) {
-    return reason
+    return wait
   }
-  return `${reason}; ${leftOut}`
+  return {
+    ...wait,
+    reason: `${wait.reason}; ${leftOut}`,
+    ...(wait.keyed && { keyed: `${wait.keyed}; ${leftOut}` }),
+  }
 }
 
 /**
@@ -194,7 +230,7 @@ async function intakePass(
     return waitFor(`could not reach the work source: ${errorMessage(error)}`)
   }
   if (source === undefined) {
-    return waitFor(await nothingWaitingReason(watch, preloaded))
+    return await planSourceWait(watch, preloaded)
   }
   if (control.signal.aborted) {
     return NEXT_PASS

@@ -288,7 +288,7 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
 async function runModeTarget(
   mode: ModeRun,
   target: AutoTarget,
-): Promise<{ ending: RunEnding; waitReason?: string }> {
+): Promise<{ ending: RunEnding; waitReason?: string; unstarted?: string }> {
   try {
     const start = await mode.start(target.slug, mode.stop)
     if (start.waitReason !== undefined) {
@@ -301,12 +301,16 @@ async function runModeTarget(
         settlement,
         reportUnstarted(mode, target.slug, start.result.content),
       ])
+      if (ending === "unfinished") {
+        return { ending, unstarted: start.result.content }
+      }
       return { ending }
     }
     return { ending: await settlement }
   } catch (error) {
-    await reportUnstarted(mode, target.slug, errorMessage(error))
-    return { ending: "unfinished" }
+    const unstarted = errorMessage(error)
+    await reportUnstarted(mode, target.slug, unstarted)
+    return { ending: "unfinished", unstarted }
   }
 }
 
