@@ -236,8 +236,7 @@ async function controlDigest(commonDir: string): Promise<string> {
  * build directory under the shared build root `hostScratch`
  * ({@link sharedHostScratchRoot}), where concurrent host disposable checkouts
  * live. A removal is also exempt when the first read
- * already saw the registration stale, since concurrent host disposals prune
- * those.
+ * already saw the registration stale, since Git maintenance can prune it.
  */
 function sharedGitStateChanges(
   before: SharedGitState,

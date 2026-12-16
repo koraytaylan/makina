@@ -1127,7 +1127,10 @@ makina builds everything in checkouts of its own, so uncommitted changes in
 your checkout never hold it back. Approving a plan, starting or resuming a run,
 landing a finished plan, delivering it and following a merged request all work
 while you have edits, staged changes and untracked files there. makina never
-commits, stages, unstages, stashes or discards a change of yours.
+commits, stages, unstages, stashes or discards a change of yours. Cleanup removes only
+the worktree registration for the checkout makina owns. An unrelated missing
+worktree keeps its registration and staged changes. Recovery instructions for
+a missing planning or task checkout target that checkout alone.
 
 - Your checkout must be on the configured base branch.
 - The plan records under `docs/plans` must be committed in it. makina reads a

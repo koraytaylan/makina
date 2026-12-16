@@ -224,7 +224,7 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
     await registered.promise
     return { release: () => hold.resolve(), done }
   }
-  // Registered before the guard and disposed (with a prune of the stale entry) during it.
+  // Registered before the guard and disposed during it.
   const early = await hostDisposable()
   let late: Awaited<ReturnType<typeof hostDisposable>> | undefined
   const result = await guardedCheckout(
@@ -233,6 +233,9 @@ test("concurrent host disposable checkouts and prunes of stale registrations sta
     async () => {
       early.release()
       await early.done
+      expect(await gitOk(root, ["worktree", "list", "--porcelain"])).toContain(stale)
+      // Independent Git maintenance can still prune the missing registration.
+      await gitOk(root, ["worktree", "prune"])
       // Registered during the guard and still registered at its final read.
       late = await hostDisposable()
       return "quiet"

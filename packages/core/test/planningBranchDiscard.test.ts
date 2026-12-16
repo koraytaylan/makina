@@ -1,10 +1,11 @@
 /** Discarding a planning branch a caller made: the branch goes only while it points at the commit the caller made. */
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { lstatIfPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { branchExists, revParse } from "../src/gitRepository.ts"
+import { listWorktrees } from "../src/gitWorktree.ts"
 import { createPlanningBranch, discardPlanningBranch } from "../src/planningBranch.ts"
 import { PLANNING_RECORD_EXTENSION } from "../src/planningRecords.ts"
 import {
@@ -71,6 +72,27 @@ test(
     await expect(
       discardPlanningBranch(failure, root, record, { made: MADE, expectedOid: record.baseOid }),
     ).rejects.toBe(failure)
+    expect(await branchExists(root, record.branch)).toBe(false)
+  },
+  TEST_TIMEOUT_MS,
+)
+
+test(
+  "discarding a missing planning checkout leaves an unrelated missing checkout registered",
+  async () => {
+    const { root, record, head } = await committedBranch()
+    const personal = join(root, "personal")
+    await gitOk(root, ["worktree", "add", "-q", "--detach", personal])
+    await rm(personal, { recursive: true })
+    await rm(record.directory, { recursive: true })
+
+    const failure = new Error("the reading failed")
+    await expect(
+      discardPlanningBranch(failure, root, record, { made: MADE, expectedOid: head }),
+    ).rejects.toBe(failure)
+    const listing = await listWorktrees(root)
+    expect(listing).toContain(personal)
+    expect(listing).not.toContain(record.directory)
     expect(await branchExists(root, record.branch)).toBe(false)
   },
   TEST_TIMEOUT_MS,

@@ -8,11 +8,11 @@ import { assertOwnedBranchCheckout, branchLabel } from "./factoryContext.ts"
 import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { assertLandedTree, mergePlan } from "./factoryMerge.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
-import { pathPresent } from "./fsPath.ts"
 import { gitOk, shortOid } from "./git.ts"
 import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
 import {
   type CleanupStep,
+  removeRegisteredWorktree,
   runCleanupSteps,
   serializedWorktree,
   withDisposableScratchCheckout,
@@ -192,28 +192,18 @@ async function landCompletedPlan(
 }
 
 /**
- * The step that removes a plan's integration checkout. A checkout that is already gone is no
- * failure: a delivered plan's checkout is removed when its request opens, long before it lands.
+ * The step that removes a plan's integration checkout. A checkout that is already
+ * unregistered is no failure: delivery can remove it long before the plan lands.
  */
 function checkoutRemoval(root: string, integrationWorktree: string): CleanupStep {
   return [
     "integration checkout removal",
-    async () => {
-      if (await pathPresent(integrationWorktree)) {
-        await serializedWorktree(() =>
-          gitOk(root, ["worktree", "remove", "--force", integrationWorktree]),
-        )
-      }
-    },
+    () => serializedWorktree(() => removeRegisteredWorktree(root, integrationWorktree)),
   ]
 }
 
-/** The steps that follow a checkout's removal: stale worktree metadata, then its build output. */
-function afterCheckoutRemoval(root: string, integrationWorktree: string): CleanupStep[] {
-  return [
-    ["worktree prune", () => serializedWorktree(() => gitOk(root, ["worktree", "prune"]))],
-    ["integration build output cleanup", () => removeBuildDirectory(integrationWorktree)],
-  ]
+function integrationBuildCleanup(integrationWorktree: string): CleanupStep {
+  return ["integration build output cleanup", () => removeBuildDirectory(integrationWorktree)]
 }
 
 /** Logs one failed cleanup step; cleanup never throws. */
@@ -239,12 +229,12 @@ async function cleanUpLandedPlan(
 ): Promise<void> {
   const { root } = deps
   reportTaskStage(deps, INTEGRATION_CARD, "teardown")
-  // Branch deletion and worktree metadata pruning must follow the removal in order.
+  // A stale integration checkout registration can prevent Git from deleting the branch.
   const steps: CleanupStep[] = [checkoutRemoval(root, integrationWorktree)]
   if (!keepBranch) {
     steps.push(["plan branch deletion", () => gitOk(root, ["branch", "-D", planBranch])])
   }
-  steps.push(...afterCheckoutRemoval(root, integrationWorktree))
+  steps.push(integrationBuildCleanup(integrationWorktree))
   await runCleanupSteps(steps, logCleanupFailure(deps))
 }
 
@@ -258,7 +248,7 @@ async function removePlanCheckout(
 ): Promise<void> {
   const steps: CleanupStep[] = [
     checkoutRemoval(deps.root, integrationWorktree),
-    ...afterCheckoutRemoval(deps.root, integrationWorktree),
+    integrationBuildCleanup(integrationWorktree),
   ]
   await runCleanupSteps(steps, logCleanupFailure(deps))
 }

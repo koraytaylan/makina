@@ -1,10 +1,13 @@
 import { rm } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, refusalOf } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
+import { canonicalPath } from "./fsCanonicalPath.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
+import { BRANCH_REF_PREFIX } from "./gitRepository.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 
@@ -100,6 +103,34 @@ function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
   return worktreeQueue(work)
 }
 
+/** Match Git's exact path, allowing for resolved parent symlinks. */
+async function registeredWorktree(
+  root: string,
+  directory: string,
+): Promise<WorktreeRecord | undefined> {
+  const path = resolve(root, directory)
+  const canonical = join(await canonicalPath(dirname(path)), basename(path))
+  return parseWorktreeListing(await listWorktrees(root)).find(
+    (record) => record.path === path || record.path === canonical,
+  )
+}
+
+/**
+ * Within {@link serializedWorktree}, remove the registration at this exact path even
+ * if the checkout directory vanished. A failed branch checkout can require its
+ * claimed branch so a registration already at the path is left alone.
+ */
+async function removeRegisteredWorktree(
+  root: string,
+  directory: string,
+  branch?: string,
+): Promise<void> {
+  const worktree = await registeredWorktree(root, directory)
+  if (worktree && (branch === undefined || worktree.branch === `${BRANCH_REF_PREFIX}${branch}`)) {
+    await gitOk(root, ["worktree", "remove", "--force", worktree.path])
+  }
+}
+
 /** One named, independently failing cleanup step. */
 type CleanupStep = [string, () => Promise<unknown>]
 
@@ -110,7 +141,7 @@ type CleanupFailure = (step: string, error: unknown) => void
 interface DisposableWorktree {
   /** Commit-ish to check out detached. */
   ref: string
-  /** Unique path for the checkout; it is deleted on every exit. */
+  /** Unoccupied path for the checkout; it is deleted after each attempted add. */
   directory: string
   /** Receives each failed cleanup step; cleanup itself never throws. */
   onCleanupFailure?: CleanupFailure
@@ -120,10 +151,9 @@ interface DisposableWorktree {
  * Run `work` in a detached, host-owned disposable checkout. No checkout hook
  * runs, so none can provision dependencies and hide a missing approved setup
  * route. Registration and the cleanup run through
- * {@link serializedWorktree}; cleanup force-removes the worktree, deletes the
- * directory and prunes registration on every exit, including a failed add that
- * left a partial checkout or registration, and a failed step never replaces
- * the work's outcome.
+ * {@link serializedWorktree}; cleanup removes only this checkout's registration
+ * and directory, including any partial checkout left by a failed add. A failed
+ * step never replaces the work's outcome.
  */
 async function withDisposableWorktree<T>(
   root: string,
@@ -131,38 +161,50 @@ async function withDisposableWorktree<T>(
   work: (directory: string) => Promise<T>,
 ): Promise<T> {
   const { ref, directory, onCleanupFailure = noop } = checkout
-  let attached = false
+  const path = resolve(root, directory)
+  await serializedWorktree(async () => {
+    if (await lstatIfPresent(path)) {
+      throw new Error(refusalOf(`disposable checkout path already exists: ${path}`))
+    }
+    if (await registeredWorktree(root, path)) {
+      throw new Error(refusalOf(`disposable checkout path is already registered: ${path}`))
+    }
+    try {
+      await gitOk(root, ["worktree", "add", "--detach", path, ref])
+    } catch (error) {
+      await disposeWorktree(root, path, onCleanupFailure, false)
+      throw error
+    }
+  })
   try {
-    await serializedWorktree(() => gitOk(root, ["worktree", "add", "--detach", directory, ref]))
-    attached = true
     return await work(directory)
   } finally {
-    await serializedWorktree(() => disposeWorktree(root, { directory, attached }, onCleanupFailure))
+    await serializedWorktree(() => disposeWorktree(root, path, onCleanupFailure, true))
   }
 }
 
-/**
- * Remove an attached checkout, then delete the directory and prune in every
- * case: pruning drops the registration a failed add may have left behind once
- * its directory is gone.
- */
-async function disposeWorktree(
+/** Try directory cleanup even when Git cannot remove the disposable registration. */
+function disposeWorktree(
   root: string,
-  checkout: { directory: string; attached: boolean },
+  directory: string,
   onCleanupFailure: CleanupFailure,
+  attached: boolean,
 ): Promise<void> {
-  const { directory, attached } = checkout
-  const steps: CleanupStep[] = [
-    ["delete checkout", () => rm(directory, { recursive: true, force: true })],
-    ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
-  ]
-  if (attached) {
-    steps.unshift([
-      "remove worktree",
-      () => gitOk(root, ["worktree", "remove", "--force", directory]),
-    ])
+  // A successful add owns this absolute path. Report a missing registration as
+  // a cleanup failure. Only a failed add needs a lookup for a partial registration.
+  const remove = () => {
+    if (attached) {
+      return gitOk(root, ["worktree", "remove", "--force", directory])
+    }
+    return removeRegisteredWorktree(root, directory)
   }
-  await runCleanupSteps(steps, onCleanupFailure)
+  return runCleanupSteps(
+    [
+      ["remove worktree", remove],
+      ["delete checkout", () => rm(directory, { recursive: true, force: true })],
+    ],
+    onCleanupFailure,
+  )
 }
 
 /**
@@ -222,6 +264,8 @@ export {
   listWorktrees,
   parseWorktreeListing,
   parseWorktreeRecord,
+  registeredWorktree,
+  removeRegisteredWorktree,
   runCleanupSteps,
   serializedWorktree,
   WORKTREE_RECORD_SEPARATOR,

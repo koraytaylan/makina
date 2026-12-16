@@ -1,6 +1,6 @@
 /** The plan checkout of a run that rests in review: removed with its build output, its branch kept. */
 import { expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { CHECKPOINT_FILE, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { releaseCheckoutInReview, releaseDeliveredCheckout } from "../src/deliveryCheckout.ts"
@@ -211,4 +211,21 @@ test("a landing cleans up after a checkout that was removed at delivery, with no
   await cleanUpLandedPlan(run.deps, branch, plan.worktree)
   expect(logs).toEqual([])
   expect(await branchExists(plan.root, branch)).toBe(false)
+})
+
+test("a landing removes its missing integration checkout registration and keeps another missing registration", async () => {
+  const run = await inReview()
+  const { plan, branch, logs } = run
+  const personal = join(plan.parent, "personal")
+  await gitOk(plan.root, ["worktree", "add", "-q", "--detach", personal])
+  await rm(personal, { recursive: true })
+  await rm(plan.worktree, { recursive: true })
+
+  await cleanUpLandedPlan(run.deps, branch, plan.worktree)
+
+  const listing = await listedCheckouts(plan.root)
+  expect(listing).toContain(personal)
+  expect(listing).not.toContain(plan.worktree)
+  expect(await branchExists(plan.root, branch)).toBe(false)
+  expect(logs).toEqual([])
 })

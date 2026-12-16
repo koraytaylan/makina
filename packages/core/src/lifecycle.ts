@@ -34,7 +34,7 @@ interface IsolatedCheckoutOptions {
  * violation is reported under the caller's `scope` (such as "execution
  * witness" or "integration review"); when `work` itself fails, any violation
  * is appended to its error instead of replacing it. The checkout is
- * force-removed and pruned on every exit, and each failed cleanup step reaches
+ * force-removed on every exit, and each failed cleanup step reaches
  * `onCleanupFailure` (see {@link logCheckoutCleanup}) instead of replacing the
  * work's result or error.
  */

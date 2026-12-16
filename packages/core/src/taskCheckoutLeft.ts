@@ -9,10 +9,12 @@
  */
 import { saveCheckpoint, taskCheckout } from "./checkpoint.ts"
 import type { Checkpoint, LeftCheckoutRecord, TaskCheckpoint } from "./checkpointTypes.ts"
+import { shellQuote } from "./execution.ts"
 import type { FactoryDeps, TaskRunContext } from "./factoryTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { shortOid } from "./git.ts"
 import { branchExists, branchHead, checkoutAt } from "./gitRepository.ts"
+import { registeredWorktree } from "./gitWorktree.ts"
 import { mapSequentially } from "./sequential.ts"
 
 /** A task's owned checkout, with the mark its checkpoint keeps of it. */
@@ -80,11 +82,23 @@ function returnCommands(branch: string, head: string): string {
 
 /**
  * The commands, run from the repository root, that put a task branch whose checkout is gone back at
- * the commit its mark names, dropping what the branch holds past it. The prune first removes the
- * registration a deleted checkout leaves, which would keep Git from moving the branch it claims.
+ * the commit its mark names, dropping what the branch holds past it. Only a checkout still registered
+ * with Git needs removal before Git will move the branch it claims.
  */
-function returnBranchCommands(branch: string, head: string): string[] {
-  return ["git worktree prune", `git branch -f ${branch} ${head}`]
+function returnBranchCommands(branch: string, head: string, registered?: string): string[] {
+  const commands = [`git branch -f ${branch} ${head}`]
+  if (registered !== undefined) {
+    commands.unshift(`git worktree remove ${shellQuote(registered)}`)
+  }
+  return commands
+}
+
+async function currentRefusal(root: string, checkout: TaskCheckoutPath, left: LeftCheckoutRecord) {
+  if (await pathPresent(checkout.path)) {
+    return leftCheckoutRefusal(checkout, left)
+  }
+  const registered = await registeredWorktree(root, checkout.path)
+  return leftCheckoutRefusal(checkout, left, false, registered?.path)
 }
 
 /**
@@ -96,12 +110,13 @@ function leftCheckoutRefusal(
   checkout: TaskCheckoutPath,
   left: LeftCheckoutRecord,
   present = true,
+  registered?: string,
 ): string {
   const lead = `refused: the host left the checkout ${checkout.path} of ${checkout.branch} as it found it and commits nothing in it: ${left.reason}`
   const drop = `dropping whatever ${checkout.branch} holds past it`
   let returned = `return it to ${left.head}, ${drop} (in that checkout: ${returnCommands(checkout.branch, left.head)}) and run the plan again`
   if (!present) {
-    returned = `return ${checkout.branch} to ${left.head}, ${drop} (from the repository root: ${returnBranchCommands(checkout.branch, left.head).join(", then ")}) and run the plan again`
+    returned = `return ${checkout.branch} to ${left.head}, ${drop} (from the repository root: ${returnBranchCommands(checkout.branch, left.head, registered).join(", then ")}) and run the plan again`
   }
   if (left.session === undefined) {
     return `${lead}. Inspect what it holds, then ${returned} or retry the task; a clean checkout at that commit is used again`
@@ -172,7 +187,7 @@ async function leftCheckoutRetryRefusal(
     return undefined
   }
   const checkout = taskCheckout(root, checkpoint.slug, id)
-  return leftCheckoutRefusal(checkout, left, await pathPresent(checkout.path))
+  return await currentRefusal(root, checkout, left)
 }
 
 /**
@@ -220,7 +235,7 @@ async function markedCheckoutRefusal(
     return undefined
   }
   const checkout = taskCheckout(root, checkpoint.slug, marked[0])
-  return leftCheckoutRefusal(checkout, left, await pathPresent(checkout.path))
+  return await currentRefusal(root, checkout, left)
 }
 
 export type { ClearOptions, TaskCheckoutPath }

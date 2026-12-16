@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { planRecordsRefusal } from "./baseCheckout.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { shellQuote } from "./execution.ts"
 import { runExecutionChecks } from "./executionWitness.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { isAbsentPathError } from "./fsPath.ts"
@@ -19,8 +20,8 @@ import type { Plan } from "./types.ts"
 /**
  * Run approval or legacy-publication proofs in a host-owned disposable worktree of
  * `ref` that may commit. Checkout hooks are disabled so they cannot provision
- * dependencies and hide a missing approved setup route. Cleanup always force-removes
- * the worktree, deletes its directory, prunes registration and deletes its unique
+ * dependencies and hide a missing approved setup route. Cleanup removes the worktree,
+ * its registration and directory, and its unique
  * build directory; a cleanup failure is logged and never replaces the outcome.
  */
 async function withApprovalCheckout<T>(
@@ -82,7 +83,7 @@ async function canonicalPlanningCheckout(directory: string, branch: string): Pro
     }
     // A deleted worktree usually stays registered, so `git worktree add` alone is refused.
     throw new Error(
-      `planning checkout ${directory} for ${branch} is missing; restore it (git worktree prune, then git worktree add ${directory} ${branch}) before approval`,
+      `planning checkout ${directory} for ${branch} is missing; restore it (git worktree add --force ${shellQuote(directory)} ${shellQuote(branch)}) before approval`,
     )
   })
   return actual === join(realHome, inside)

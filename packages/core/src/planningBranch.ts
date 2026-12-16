@@ -2,11 +2,11 @@
 import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
-import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
+import { failAfterCleanup } from "./dispose.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { git, gitOk } from "./git.ts"
 import { BRANCH_REF_PREFIX, branchExists, revParse } from "./gitRepository.ts"
-import { serializedWorktree } from "./gitWorktree.ts"
+import { removeRegisteredWorktree, serializedWorktree } from "./gitWorktree.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { formatPlanNumber, parsePlanNumber } from "./planNumbers.ts"
 import { numberPlanBriefs, reservedPlanNames, validatePlanningSlug } from "./planningBriefs.ts"
@@ -158,10 +158,11 @@ async function planningBranchNames(root: string): Promise<Set<string>> {
  * reading saved, then rethrow `error`: nothing could list, approve or clean them up, and a retry
  * would otherwise take a suffixed name. Only a branch the caller claimed with
  * {@link claimPlanningBranch} reaches here, so a concurrent process's branch of the same name is
- * never a candidate. The worktree is removed only when `made.attached`, and the branch is deleted
- * only while it still points at `expectedOid` (an atomic compare-and-delete): the planning
- * baseline for a branch nothing was committed on, or the commit the caller made on it, so no
- * commit the caller did not make is lost. A failed step never skips a later one, and is thrown
+ * never a candidate. A failed add's registration is removed only if it belongs to the claimed
+ * branch. The branch is deleted only while it still points at `expectedOid` (an atomic
+ * compare-and-delete): the planning baseline for a branch nothing was committed on,
+ * or the commit the caller made on it, so no commit the caller did not make is lost.
+ * A failed step never skips a later one, and is thrown
  * beside `error` through {@link failAfterCleanup}, never in its place.
  * @param discard What the caller made, and the commit its branch must still point at.
  * @throws {unknown} Always: `error`, or both it and the cleanup failure aggregated.
@@ -174,12 +175,12 @@ async function discardPlanningBranch(
 ): Promise<never> {
   const { made, expectedOid } = discard
   const label = `planning branch ${record.branch}`
-  const worktreeSteps = [() => gitOk(root, ["worktree", "prune"])]
-  if (made.attached) {
-    worktreeSteps.unshift(() => gitOk(root, ["worktree", "remove", "--force", record.directory]))
+  let claimedBranch: string | undefined
+  if (!made.attached) {
+    claimedBranch = record.branch
   }
   const steps = [
-    () => serializedWorktree(() => disposeInOrder(worktreeSteps, label)),
+    () => serializedWorktree(() => removeRegisteredWorktree(root, record.directory, claimedBranch)),
     () => gitOk(root, ["update-ref", "-d", `${BRANCH_REF_PREFIX}${record.branch}`, expectedOid]),
   ]
   if (made.saved) {

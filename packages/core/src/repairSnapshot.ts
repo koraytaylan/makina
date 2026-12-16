@@ -49,8 +49,7 @@ async function repairSnapshot(root: string): Promise<string> {
     listWorktrees(root),
     sharedControlDigest(root),
   ])
-  // Host proofs prune stale registrations repository-wide, so only live ones are framed;
-  // deleting a live checkout still changes this listing because it becomes prunable.
+  // Deleting a live checkout changes this listing because it becomes prunable.
   const live = liveWorktreeListing(worktrees)
   for (const stream of [refs, live, control]) {
     frameRecord(hash, stream)
@@ -75,9 +74,8 @@ async function repairSnapshot(root: string): Promise<string> {
 }
 
 /**
- * The porcelain worktree listing without prunable records, which any
- * `git worktree prune` (including the host's own disposable-checkout cleanup)
- * may remove at any moment. A locked registration is never prunable and stays.
+ * The porcelain worktree listing without prunable records, which Git
+ * maintenance may remove. A locked registration is never prunable and stays.
  */
 function liveWorktreeListing(listing: string): string {
   return listing

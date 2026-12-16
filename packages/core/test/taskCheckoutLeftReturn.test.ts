@@ -144,7 +144,11 @@ test.each(REMOVALS)(
       ROOT_COMMANDS.exec(refused)?.groups?.commands,
       "the commands the refusal names",
     ).split(", then ")
-    expect(commands).toEqual(returnBranchCommands(TASK_BRANCH, h.head))
+    let registered: string | undefined
+    if (_removal === "deleting the directory") {
+      registered = h.taskPath
+    }
+    expect(commands).toEqual(returnBranchCommands(TASK_BRANCH, h.head, registered))
     await forEachSequentially(commands, async (command) => {
       expect(await sh(h.root, command)).toMatchObject({ code: 0 })
     })

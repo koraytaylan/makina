@@ -146,12 +146,11 @@ test(
     )
     await rm(record.directory, { recursive: true, force: true })
     await expect(approvePlanningBranch(root, record.branch)).rejects.toThrow(
-      `planning checkout ${record.directory} for ${record.branch} is missing; restore it (git worktree prune, then git worktree add ${record.directory} ${record.branch}) before approval`,
+      `planning checkout ${record.directory} for ${record.branch} is missing; restore it (git worktree add --force '${record.directory}' '${record.branch}') before approval`,
     )
     expect(await revParse(root, "HEAD")).toBe(record.baseOid)
     // The named restore steps succeed despite the stale registration and allow approval.
-    await gitOk(root, ["worktree", "prune"])
-    await gitOk(root, ["worktree", "add", "-q", record.directory, record.branch])
+    await gitOk(root, ["worktree", "add", "--force", "-q", record.directory, record.branch])
     expect(await approvePlanningBranch(root, record.branch)).toContain(
       "squash-merged 1 plan(s) into main",
     )
