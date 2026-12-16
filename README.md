@@ -2863,7 +2863,10 @@ while another plan of the repository is starting, running or in review. This
 includes every worktree registered with Git. When two plans start together,
 the first to claim admission proceeds to preflight and the other is refused.
 The refusal names the plan, its checkout if different, and its request if
-open. The next plan starts after that request is merged. Auto mode ends
+open. If makina cannot verify another plan's run, admission or repair lock,
+it names the plan and the cause, blocks the start and leaves the base
+unchanged. Check the named lock and its owning session before retrying.
+The next plan starts after an open request is merged. Auto mode ends
 after a delivery with one notice naming the
 request, starts nothing more while it is open, and `/makina-implement <slug>`
 looks at the request once it is merged. Local delivery keeps none of these

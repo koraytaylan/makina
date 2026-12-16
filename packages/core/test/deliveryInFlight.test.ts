@@ -1,6 +1,14 @@
 import { expect, spyOn, test } from "bun:test"
+import { readFile } from "node:fs/promises"
 import { drainBackgroundRuns } from "../src/backgroundRun.ts"
-import { factoryStateSlugs, loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
+import {
+  admissionLockPath,
+  factoryStateSlugs,
+  loadCheckpoint,
+  runLockPath,
+  saveCheckpoint,
+  selfRepairLockPath,
+} from "../src/checkpoint.ts"
 import {
   acquireAdmissionLock,
   acquireLock,
@@ -15,7 +23,12 @@ import { startFactory } from "../src/factory.ts"
 import { planRecordDir } from "../src/planPaths.ts"
 import { admitBackgroundRun } from "../src/pluginAdmission.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
-import { baseCheckpoint, COMMIT_OID_LENGTH } from "./checkpointFixtures.ts"
+import {
+  baseCheckpoint,
+  COMMIT_OID_LENGTH,
+  OWNERLESS_LOCK,
+  plantStaleOwnerlessLock,
+} from "./checkpointFixtures.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { deliveryLines, githubLines } from "./factoryDeliveryFixture.ts"
@@ -95,6 +108,25 @@ test("with request delivery a plan is refused while another plan's run holds its
     await release()
   }
 })
+
+test.each([
+  ["run", runLockPath],
+  ["repair", selfRepairLockPath],
+  ["admission", admissionLockPath],
+] as const)(
+  "an unverifiable %s lock blocks delivery and names the unknown owner",
+  async (_, path) => {
+    const root = await repository()
+    const lock = path(root, REVIEWED)
+    await plantStaleOwnerlessLock(lock)
+    const before = await factoryStateSlugs(root)
+    const refusal = await inFlightRefusal(root, NEXT, DELIVERING)
+    expect(refusal).toContain(`${REVIEWED}'s locks could not be verified`)
+    expect(refusal).toContain(`cannot determine owner of ${lock}`)
+    expect(await factoryStateSlugs(root)).toEqual(before)
+    expect(await readFile(lock, "utf8")).toBe(OWNERLESS_LOCK)
+  },
+)
 
 test("a plan's own review, a stopped run and a repository without runs refuse nothing", async () => {
   const root = await repository()

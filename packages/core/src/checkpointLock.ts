@@ -199,17 +199,36 @@ function admissionIsLive(root: string, slug: string): Promise<boolean> {
 }
 
 /**
- * Whether a stop can reach the plan: its run, its automatic repair or its admission is live.
- * A lock whose liveness cannot be decided may still belong to either, so it
- * counts as stoppable.
+ * The live work of a plan, with the outer repair and admission locks taking precedence over a
+ * run lock they may already hold.
+ * @throws {Error} If any lock's liveness cannot be determined.
  */
-async function runIsStoppable(root: string, slug: string): Promise<boolean> {
-  const live = await Promise.all([
-    runLockIsLive(root, slug).catch(() => true),
-    selfRepairIsLive(root, slug).catch(() => true),
-    admissionIsLive(root, slug).catch(() => true),
+async function runLockActivity(
+  root: string,
+  slug: string,
+): Promise<"repairing" | "starting" | "running" | undefined> {
+  const [repairing, starting, running] = await Promise.all([
+    selfRepairIsLive(root, slug),
+    admissionIsLive(root, slug),
+    runLockIsLive(root, slug),
   ])
-  return live.includes(true)
+  if (repairing) {
+    return "repairing"
+  }
+  if (starting) {
+    return "starting"
+  }
+  if (running) {
+    return "running"
+  }
+}
+
+/** Whether a stop can reach the plan, including when a lock's liveness cannot be determined. */
+function runIsStoppable(root: string, slug: string): Promise<boolean> {
+  return runLockActivity(root, slug).then(
+    (activity) => activity !== undefined,
+    () => true,
+  )
 }
 
 /** Whether a live process owns or an unreadable lock blocks the run or admission lock for `slug`. */
@@ -292,6 +311,7 @@ export {
   parseLockOwner,
   planGuardPath,
   runIsStoppable,
+  runLockActivity,
   runLockIsLive,
   selfRepairIsLive,
   underLockGuard,

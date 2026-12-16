@@ -5,7 +5,7 @@
  */
 import { type BaseFollow, followRemoteBase } from "./baseFollow.ts"
 import { factoryStateSlugs, saveCheckpoint } from "./checkpoint.ts"
-import { runIsStoppable } from "./checkpointLock.ts"
+import { runLockActivity } from "./checkpointLock.ts"
 import { countOf } from "./countText.ts"
 import {
   REQUEST_NOUNS,
@@ -15,7 +15,7 @@ import {
   staysInReview,
   stoppedSettlement,
 } from "./deliverySettlement.ts"
-import { errorMessage, refusalOf } from "./errorMessage.ts"
+import { errorMessage, refusalOf, shownCause } from "./errorMessage.ts"
 import { cleanUpLandedPlan } from "./factoryLanding.ts"
 import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -161,23 +161,26 @@ async function unheldMergeRefusal(
 }
 
 /**
- * The refusal naming another plan whose run, automatic repair or start is live (or cannot be told
- * not to be): it pinned the base when it started, and moving the base would strand it.
+ * The refusal naming another plan whose locks are unverified or whose live work could be
+ * stranded by moving the base.
  */
 async function liveRunRefusal(settlement: Settlement): Promise<string | undefined> {
   const { root, plan, config, toolCalling } = settlement.deps
   const others = (await factoryStateSlugs(root)).filter((slug) => slug !== plan.slug)
-  const live = await findSequentially(others, async (slug) => {
-    if (await runIsStoppable(root, slug)) {
-      return slug
+  const unchanged = `nothing changed, and ${staysInReview(plan.slug)}`
+  return findSequentially(others, async (slug) => {
+    try {
+      if ((await runLockActivity(root, slug)) !== undefined) {
+        return refusalOf(
+          `plan ${slug} has a live run, which pinned ${config.baseBranch} when it started; plan ${plan.slug} lands once that run has ended, when ${implementInvocation(toolCalling, plan.slug)} looks again; ${unchanged}`,
+        )
+      }
+    } catch (error) {
+      return refusalOf(
+        `plan ${slug}'s locks could not be verified (${shownCause(error)}); ${unchanged}`,
+      )
     }
   })
-  if (live === undefined) {
-    return undefined
-  }
-  return refusalOf(
-    `plan ${live} has a live run, which pinned ${config.baseBranch} when it started; plan ${plan.slug} lands once that run has ended, when ${implementInvocation(toolCalling, plan.slug)} looks again; nothing changed, and ${staysInReview(plan.slug)}`,
-  )
 }
 
 /** The verb a report says of `count` commits. */

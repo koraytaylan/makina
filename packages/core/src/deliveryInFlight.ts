@@ -5,8 +5,8 @@
  */
 import { realpath } from "node:fs/promises"
 import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
-import { admissionIsLive, runIsStoppable, selfRepairIsLive } from "./checkpointLock.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { runLockActivity } from "./checkpointLock.ts"
+import { errorMessage, refusalOf, shownCause } from "./errorMessage.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { mapBounded } from "./sequential.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -14,50 +14,35 @@ import type { FactoryConfig } from "./types.ts"
 /** What a refusal says the rule is. */
 const ONE_IN_FLIGHT = "with request delivery one plan is in flight at a time"
 
-/** Another plan that holds the place in flight: in review at `url`, repairing, admitting, or running. */
-type InFlight =
-  | { readonly kind: "review"; readonly slug: string; readonly url: string }
-  | { readonly kind: "repairing"; readonly slug: string }
-  | { readonly kind: "admitting"; readonly slug: string }
-  | { readonly kind: "running"; readonly slug: string }
-
 /** Limit concurrent filesystem probes across large worktree and checkpoint histories. */
 const STATE_READ_WIDTH = 8
 
-/** Whether `slug`'s run is in review or live under its run, self-repair, or admission lock. */
-async function inFlightOf(root: string, slug: string): Promise<InFlight | undefined> {
+/** A start's refusal while another plan holds, or may hold, the place in flight. */
+async function inFlightPlanRefusal(
+  root: string,
+  slug: string,
+  other: string,
+): Promise<string | undefined> {
+  let activity: Awaited<ReturnType<typeof runLockActivity>>
+  try {
+    activity = await runLockActivity(root, other)
+  } catch (error) {
+    return refusalOf(
+      `${other}'s locks could not be verified (${shownCause(error)}); ${ONE_IN_FLIGHT}, so ${slug} starts once the run states can be read`,
+    )
+  }
+  if (activity !== undefined) {
+    return refusalOf(
+      `${other} is ${activity}; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other} is delivered and its request is merged`,
+    )
+  }
   // A run publishes its review before releasing the lock. Read the checkpoint last.
-  if (!(await runIsStoppable(root, slug))) {
-    const checkpoint = await loadCheckpoint(root, slug)
-    if (checkpoint?.phase === "review" && checkpoint.delivery !== undefined) {
-      return { kind: "review", slug, url: checkpoint.delivery.url }
-    }
-    return undefined
+  const checkpoint = await loadCheckpoint(root, other)
+  if (checkpoint?.phase === "review" && checkpoint.delivery !== undefined) {
+    return refusalOf(
+      `${other} is in review at ${checkpoint.delivery.url}; ${ONE_IN_FLIGHT}, so ${slug} starts after that request is merged`,
+    )
   }
-  const [repairing, admitting] = await Promise.all([
-    selfRepairIsLive(root, slug).catch(() => false),
-    admissionIsLive(root, slug).catch(() => false),
-  ])
-  if (repairing) {
-    return { kind: "repairing", slug }
-  }
-  if (admitting) {
-    return { kind: "admitting", slug }
-  }
-  return { kind: "running", slug }
-}
-
-/** The refusal of `slug` while `other` holds the place in flight. */
-function inFlightText(slug: string, other: InFlight): string {
-  if (other.kind === "review") {
-    return `refused: ${other.slug} is in review at ${other.url}; ${ONE_IN_FLIGHT}, so ${slug} starts after that request is merged`
-  }
-  const activity = new Map<Exclude<InFlight["kind"], "review">, string>([
-    ["repairing", "repairing"],
-    ["admitting", "starting"],
-    ["running", "running"],
-  ]).get(other.kind)
-  return `refused: ${other.slug} is ${activity}; ${ONE_IN_FLIGHT}, so ${slug} starts after ${other.slug} is delivered and its request is merged`
 }
 
 /**
@@ -87,12 +72,8 @@ async function inFlightRefusal(
       plans.flat(),
       STATE_READ_WIDTH,
       async ({ checkout, candidate }) => {
-        const holder = await inFlightOf(checkout, candidate)
-        if (holder === undefined) {
-          return
-        }
-        const refusal = inFlightText(slug, holder)
-        if (checkout === current) {
+        const refusal = await inFlightPlanRefusal(checkout, slug, candidate)
+        if (refusal === undefined || checkout === current) {
           return refusal
         }
         return `${refusal} (other checkout: ${checkout})`
