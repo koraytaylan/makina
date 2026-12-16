@@ -6,7 +6,14 @@
  * carry. A bound that falls never cancels a task that already runs; it only
  * keeps the next one waiting.
  */
-import { decideConcurrency, type HostLoad, loadPressure, readHostLoad } from "./hostLoad.ts"
+import {
+  decideConcurrency,
+  type HostLoad,
+  loadPressure,
+  loadSummary,
+  readHostLoad,
+  waitingForMemory,
+} from "./hostLoad.ts"
 
 /** The bound on parallel work, as the task pool reads it. */
 interface ConcurrencyScaler {
@@ -49,11 +56,15 @@ function createLoadScaler(
       return
     }
     const next = decideConcurrency(current, load, bounds)
-    reason = loadPressure(load) ?? "recovering capacity"
+    const pressure = loadPressure(load)
+    reason = pressure ?? "recovering capacity"
+    if (!pressure && waitingForMemory(load) && current < bound) {
+      reason = "waiting for memory to recover"
+    }
     if (next === current) {
       return
     }
-    log(`machine load: task concurrency ${current} -> ${next}`)
+    log(`machine load: task concurrency ${current} -> ${next} (${loadSummary(load)})`)
     current = next
   }
   const target = (): number => {

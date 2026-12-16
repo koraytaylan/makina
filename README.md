@@ -1214,12 +1214,14 @@ never their existence, and approval is not gated on them.
 
 **Load and gate slots.** The tasks that run at once follow the machine's load,
 not only the configured `concurrency`. The run samples the machine's load
-average, its available memory and its used swap; a machine short of memory (less
-than 10% available, or 80% of the swap in use) or busy beyond 1.5 loads per
-processor halves the number of tasks that may start at once, never below one,
-and an idle machine (a load average below 0.75 per processor over both one and five minutes) gets
-two workers back every 30 seconds, up to `concurrency`. The bound never cancels a task that already runs; it only
-keeps the next one waiting. The run logs every change. In the Now view,
+average, available memory and swap usage every 30 seconds while scheduling.
+It halves the task limit when available memory falls below 10% or the one-minute
+load exceeds 1.5 per processor. The minimum is one task. When swap usage reaches
+80%, the memory threshold rises to 20% and growth waits for at least 25%
+available memory while swap usage stays high. An idle machine (one- and
+five-minute loads both below 0.75 per processor) gains two workers per sample
+up to `concurrency` when memory permits. Running tasks keep their slots.
+The log records the measurements behind each limit change. In the Now view,
 the next ready task shows the current limit, configured maximum and reason
 for the wait.
 

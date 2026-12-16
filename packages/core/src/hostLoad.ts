@@ -41,8 +41,10 @@ interface ConcurrencyBounds {
 
 /** Below this share of available memory the machine is short of memory. */
 const MEMORY_FLOOR = 0.1
-/** At or above this share of used swap the machine is short of memory. */
+/** Occupied swap can outlast pressure. Require low headroom too, with a margin before scaling up. */
 const SWAP_CEILING = 0.8
+const SWAP_MEMORY_FLOOR = 0.2
+const SWAP_MEMORY_RECOVERY = 0.25
 /** Above this load per processor the machine is busy. */
 const BUSY_LOAD = 1.5
 /** Below this load per processor the machine is idle and can take more work. */
@@ -225,7 +227,7 @@ function loadPressure(load: HostLoad): string | undefined {
   if (load.memoryAvailable < MEMORY_FLOOR) {
     return "low memory"
   }
-  if (load.swapUsed >= SWAP_CEILING) {
+  if (load.swapUsed >= SWAP_CEILING && load.memoryAvailable < SWAP_MEMORY_FLOOR) {
     return "high swap use"
   }
   if (load.load1 / load.cpuCount > BUSY_LOAD) {
@@ -233,13 +235,21 @@ function loadPressure(load: HostLoad): string | undefined {
   }
 }
 
+function waitingForMemory(load: HostLoad): boolean {
+  return load.swapUsed >= SWAP_CEILING && load.memoryAvailable < SWAP_MEMORY_RECOVERY
+}
+
+function loadSummary(load: HostLoad): string {
+  const memory = Math.round(load.memoryAvailable * PERCENT)
+  const swap = Math.round(load.swapUsed * PERCENT)
+  return `${memory}% memory available, ${swap}% swap used, load ${load.load1} on ${load.cpuCount} processors`
+}
+
 /**
  * The bound on parallel work a machine under `load` deserves.
  *
- * A machine short of memory (little of it available, or its swap nearly full)
- * or busy beyond the per-processor threshold halves the bound, never below the
- * least it must run; an idle machine gains workers again, never beyond the
- * most it may run. A machine that reads as neither keeps the bound it had.
+ * Low memory or high CPU load halves the bound. An idle machine gains workers
+ * once memory recovers. Both changes respect the configured limits.
  */
 function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBounds): number {
   const floor = Math.max(1, Math.min(bounds.min, bounds.max))
@@ -248,11 +258,21 @@ function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBo
   if (loadPressure(load)) {
     return Math.max(floor, Math.floor(current / 2))
   }
-  if (Math.max(load.load1, load.load5) / load.cpuCount < IDLE_LOAD) {
+  if (!waitingForMemory(load) && Math.max(load.load1, load.load5) / load.cpuCount < IDLE_LOAD) {
     return Math.min(ceiling, current + SCALE_STEP)
   }
   return current
 }
 
 export type { ConcurrencyBounds, HostLoad }
-export { decideConcurrency, loadPressure, macMemoryOf, parseMeminfo, readHostLoad }
+export {
+  decideConcurrency,
+  loadPressure,
+  loadSummary,
+  macMemoryOf,
+  parseMeminfo,
+  readHostLoad,
+  SWAP_MEMORY_FLOOR,
+  SWAP_MEMORY_RECOVERY,
+  waitingForMemory,
+}

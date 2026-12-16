@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
-import { decideConcurrency, type HostLoad } from "../src/hostLoad.ts"
+import {
+  decideConcurrency,
+  type HostLoad,
+  SWAP_MEMORY_FLOOR,
+  SWAP_MEMORY_RECOVERY,
+} from "../src/hostLoad.ts"
 import { createLoadScaler } from "../src/loadScaling.ts"
 import { nowView } from "../src/nowView.ts"
 import { claimOutcome, createTaskPool } from "../src/taskPool.ts"
@@ -76,7 +81,7 @@ test("a machine above the busy threshold per processor halves the bound", () => 
   expect(decideConcurrency(MAX_WORKERS, busy, { min: 1, max: MAX_WORKERS })).toBe(HALVED_WORKERS)
 })
 
-test("a machine short of memory halves the bound, and one with a full swap does too", () => {
+test("low memory halves the bound and high swap raises the memory threshold", () => {
   expect(
     decideConcurrency(MAX_WORKERS, machine({ memoryAvailable: 0.05 }), {
       min: 1,
@@ -84,8 +89,48 @@ test("a machine short of memory halves the bound, and one with a full swap does 
     }),
   ).toBe(HALVED_WORKERS)
   expect(
-    decideConcurrency(MAX_WORKERS, machine({ swapUsed: 0.9 }), { min: 1, max: MAX_WORKERS }),
+    decideConcurrency(MAX_WORKERS, machine({ swapUsed: 0.9, memoryAvailable: 0.15 }), {
+      min: 1,
+      max: MAX_WORKERS,
+    }),
   ).toBe(HALVED_WORKERS)
+})
+
+test("occupied swap alone cannot throttle an idle machine with available memory", () => {
+  const sample = machine({ memoryAvailable: 0.38, swapUsed: 0.91 })
+  let clock = 0
+  const scaler = createLoadScaler(
+    { concurrency: MAX_WORKERS },
+    () => undefined,
+    () => sample,
+    () => clock,
+  )
+  expect(scaler.target()).toBe(MAX_WORKERS)
+  clock += SAMPLE_INTERVAL_MS
+  expect(scaler.target()).toBe(MAX_WORKERS)
+  clock += SAMPLE_INTERVAL_MS
+  expect(scaler.target()).toBe(MAX_WORKERS)
+})
+
+test("after swap pressure, capacity holds until memory has recovered, then rises gradually", () => {
+  let clock = 0
+  const sample = machine({ memoryAvailable: 0.19, swapUsed: 0.8 })
+  const lines: string[] = []
+  const scaler = createLoadScaler(
+    { concurrency: MAX_WORKERS },
+    (line) => lines.push(line),
+    () => sample,
+    () => clock,
+  )
+  expect(scaler.target()).toBe(HALVED_WORKERS)
+  expect(lines[0]).toContain("19% memory available, 80% swap used")
+  sample.memoryAvailable = SWAP_MEMORY_FLOOR
+  clock += SAMPLE_INTERVAL_MS
+  expect(scaler.target()).toBe(HALVED_WORKERS)
+  expect(scaler.holdNote()).toContain("waiting for memory to recover")
+  sample.memoryAvailable = SWAP_MEMORY_RECOVERY
+  clock += SAMPLE_INTERVAL_MS
+  expect(scaler.target()).toBe(GAINED_BOUND)
 })
 
 test("the bound never falls below the least it must run", () => {
@@ -127,8 +172,8 @@ test("the scaler follows the machine's load and reports every change", () => {
   expect(scaler.target()).toBe(GAINED_BOUND)
   expect(scaler.holdNote()).toBe("task limit 6 of 8 · recovering capacity")
   expect(lines).toEqual([
-    "machine load: task concurrency 8 -> 4",
-    "machine load: task concurrency 4 -> 6",
+    "machine load: task concurrency 8 -> 4 (80% memory available, 0% swap used, load 32 on 8 processors)",
+    "machine load: task concurrency 4 -> 6 (80% memory available, 0% swap used, load 2 on 8 processors)",
   ])
 })
 
@@ -143,7 +188,9 @@ test("queue notices distinguish memory, swap and unreadable load", () => {
     return scaler.holdNote()
   }
   expect(note(machine({ memoryAvailable: 0 }))).toBe("task limit 4 of 8 · low memory")
-  expect(note(machine({ swapUsed: 1 }))).toBe("task limit 4 of 8 · high swap use")
+  expect(note(machine({ swapUsed: 1, memoryAvailable: 0.15 }))).toBe(
+    "task limit 4 of 8 · high swap use",
+  )
   expect(note()).toBe("task limit 8 of 8 · load unavailable")
 })
 
