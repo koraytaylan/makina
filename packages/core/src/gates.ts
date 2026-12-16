@@ -16,14 +16,12 @@ import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
 import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifiedGate.ts"
 
-/** An unknown observer may change even an ignored input between two hits. */
+/** A writable observer may change even an ignored input between two cache hits. */
 function lookupInputReader(
   worktree: string,
-  log: (message: string) => void,
-  options: GateRunOptions,
+  { rejectCheckoutChanges, bypassCache, signal }: GateRunOptions,
+  readOnly: boolean,
 ): ReturnType<typeof sweepInputReader> | undefined {
-  const { rejectCheckoutChanges, bypassCache, onProgress, onResult, signal } = options
-  const readOnly = options.readOnlyObservers ?? (!(onProgress || onResult) && log === noop)
   if (rejectCheckoutChanges && !bypassCache && readOnly) {
     return sweepInputReader(worktree, signal)
   }
@@ -44,7 +42,9 @@ async function runGates(
   const results: GateResult[] = []
   const inputDigests = options.inputDigests ?? new Map<number, string>()
   inputDigests.clear()
-  const lookupInputs = lookupInputReader(worktree, log, options)
+  const readOnly =
+    options.readOnlyObservers ?? (!(onProgress || onResult || onRunning) && log === noop)
+  const lookupInputs = lookupInputReader(worktree, options, readOnly)
   const prepared = new Set<string>()
   let snapshot: string | undefined
   onSnapshot(options.initialSnapshot)
@@ -65,7 +65,7 @@ async function runGates(
       rejectCheckoutChanges,
       bypassCache,
       reporter,
-      snapshot,
+      ...((!bypassCache || readOnly) && { snapshot }),
       onSnapshot,
       onDigest: (digest) => {
         if (rejectCheckoutChanges && gate.inputs) {
@@ -89,8 +89,7 @@ async function runGates(
   })
   lookupInputs?.clear()
   await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
-  // A cached gate never ran its own checkout guard. Verify the shared read once, after
-  // the last observer, even if every gate reused a proof.
+  // Verify the shared checkout baseline at acceptance, including when every gate reused a proof.
   if (snapshot !== undefined) {
     snapshot = await verifiedSweepSnapshot(worktree, snapshot, results, options)
   }
@@ -242,7 +241,7 @@ async function preparedGate(
     onAfterSnapshot: onSnapshot,
     onDigest: options.onDigest,
   }
-  if (!setup.ran && lookup.digest !== undefined) {
+  if (!setup.ran && (bypassCache || lookup.digest !== undefined)) {
     resultProof.precomputedDigest = lookup.digest
     resultProof.precomputedSnapshot = lookup.snapshot ?? snapshot
   }

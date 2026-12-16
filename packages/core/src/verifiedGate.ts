@@ -5,7 +5,6 @@ import type { GateResult } from "./gateResult.ts"
 import { acceptableKeys, cachedProof, proofKey, reusedProof, storeProof } from "./proofCache.ts"
 import {
   type CheckoutProofRead,
-  checkoutDigestForSnapshot,
   checkoutProofRead,
   type ProofRead,
   proofDigest,
@@ -37,7 +36,6 @@ interface VerifiedGateOptions extends ProofOptions {
   bypassCache?: boolean
   onDigest?: (digest: string) => void
   precomputedDigest?: string
-  precomputedSnapshot?: string
   onAfterSnapshot?: (snapshot: string) => void
 }
 
@@ -69,7 +67,7 @@ interface ProofLookup {
   proof?: GateResult
   /** Absent when the inputs could not be keyed yet. */
   digest?: string
-  /** The checkout snapshot of the read the digest was taken from, when the gate keys on its checkout. */
+  /** The checkout snapshot, when measured or supplied. */
   snapshot?: string
 }
 
@@ -94,13 +92,8 @@ async function reusableProof(
   try {
     if (gate.inputs && options.readInputs) {
       read = { digest: await options.readInputs(gate) }
-    } else if (!gate.inputs && precomputedSnapshot !== undefined) {
-      read = {
-        digest: await checkoutDigestForSnapshot(gate, directory, precomputedSnapshot),
-        snapshot: precomputedSnapshot,
-      }
     } else {
-      read = await proofRead(gate, directory, signal)
+      read = await proofRead(gate, directory, signal, precomputedSnapshot)
     }
   } catch {
     signal?.throwIfAborted()
@@ -199,7 +192,7 @@ async function verifiedGate(
   }
 }
 
-/** The caller's precomputed read when it has one, else a fresh {@link proofRead}. */
+/** Use the caller's digest when supplied, or read proof inputs with any known checkout snapshot. */
 async function proofReadOnce(
   gate: Gate,
   directory: string,
@@ -207,7 +200,7 @@ async function proofReadOnce(
   precomputed: { digest?: string; snapshot?: string },
 ): Promise<ProofRead> {
   if (precomputed.digest === undefined) {
-    return await proofRead(gate, directory, signal)
+    return await proofRead(gate, directory, signal, precomputed.snapshot)
   }
   return { digest: precomputed.digest, snapshot: precomputed.snapshot }
 }

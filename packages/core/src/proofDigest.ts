@@ -27,8 +27,8 @@ async function proofDigest(gate: Gate, directory: string, signal?: AbortSignal):
 }
 
 /**
- * A proof key's digest and, when the gate keys on its checkout, the checkout snapshot
- * (checkoutSnapshot.ts) of that same read, which a checked gate's guard can take as its own.
+ * A proof key's digest and any available checkout snapshot, which a checked gate's
+ * guard can take as its own.
  */
 interface ProofRead {
   readonly digest: string
@@ -40,10 +40,18 @@ interface CheckoutProofRead extends ProofRead {
   readonly snapshot: string
 }
 
-/** The {@link proofDigest} of a gate, with the checkout snapshot of the same read when it keys on its checkout. */
-async function proofRead(gate: Gate, directory: string, signal?: AbortSignal): Promise<ProofRead> {
+/** Read the gate's proof inputs, using the caller's checkout snapshot when it has one. */
+async function proofRead(
+  gate: Gate,
+  directory: string,
+  signal?: AbortSignal,
+  snapshot?: string,
+): Promise<ProofRead> {
   if (gate.inputs) {
-    return { digest: await inputDigest(gate, directory, signal) }
+    return { digest: await inputDigest(gate, directory, signal), snapshot }
+  }
+  if (snapshot !== undefined) {
+    return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
   }
   return await checkoutProofRead(gate, directory, signal)
 }
@@ -288,7 +296,6 @@ async function fileHash(
 
 export type { CheckoutProofRead, ProofRead }
 export {
-  checkoutDigestForSnapshot,
   checkoutProofRead,
   gateEnvironment,
   proofDigest,

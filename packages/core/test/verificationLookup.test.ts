@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { runGates } from "../src/gates.ts"
+import { prove } from "../src/lifecycleProof.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -73,3 +74,60 @@ test.each(["command", "setup", "callback"])(
     expect(results.at(-1)?.reused).toBeUndefined()
   },
 )
+
+test.each([false, true])(
+  "a fresh checked lifecycle sweep shares the baseline while rerunning every gate (declared inputs: %j)",
+  async (declared) => {
+    const { root } = await checkoutFixture(scratch)
+    await writeFile(join(root, ".gitignore"), "runs\nsetup-runs\n")
+    const names = ["first", "second", "third"]
+    const setup = [{ name: "prepare", command: "printf x >> setup-runs" }]
+    const gates = names.map((name) => ({
+      name,
+      command: `grep -q original input && echo ${name} >> runs`,
+      ...(declared && { inputs: ["input"] }),
+      setup,
+    }))
+    const checked = { rejectCheckoutChanges: true }
+    expect(await runGates(gates, root, noop, checked)).toMatchObject(
+      names.map(() => ({ passed: true })),
+    )
+    const reads = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
+    try {
+      const evidence = await prove(gates, root, noop, { ...checked, onProgress: noop })
+      expect(evidence).toHaveLength(gates.length)
+      expect(await readFile(join(root, "runs"), "utf8")).toBe(
+        `${[...names, ...names].join("\n")}\n`,
+      )
+      expect(await readFile(join(root, "setup-runs"), "utf8")).toBe("xx")
+      const setupReads = 2
+      const initialAndFinalReads = 2
+      expect(reads).toHaveBeenCalledTimes(setupReads + initialAndFinalReads + gates.length)
+    } finally {
+      reads.mockRestore()
+    }
+  },
+)
+
+test("a fresh checked sweep remeasures the checkout after an observer that can edit it", async () => {
+  const { root } = await checkoutFixture(scratch)
+  const input = join(root, "input")
+  const original = await readFile(input, "utf8")
+  const gates = [
+    { name: "first", command: "true" },
+    { name: "rewrite", command: "printf original > input" },
+    { name: "unneeded", command: "true" },
+  ]
+  const results = await runGates(gates, root, noop, {
+    bypassCache: true,
+    rejectCheckoutChanges: true,
+    onProgress: async ({ gate, kind }) => {
+      if (gate.name === "rewrite" && kind === "start") {
+        await writeFile(input, "observer edit\n")
+      }
+    },
+  })
+  expect(results).toMatchObject([{ passed: true }, { passed: false, violation: true }])
+  expect(results[1]?.output).toContain("gate 'rewrite' changed project files or Git state")
+  expect(await readFile(input, "utf8")).toBe(original)
+})

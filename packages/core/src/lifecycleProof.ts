@@ -30,7 +30,7 @@ interface ProveOptions {
   rejectCheckoutChanges?: boolean
   /** Prefix naming the failed sweep; defaults to {@link LIFECYCLE_PROOF_FAILURE}. */
   failure?: string
-  /** Told each gate as it starts, so a caller can report readiness progress. */
+  /** Reports each gate as it starts without changing proof inputs. */
   onProgress?: GateRunOptions["onProgress"]
 }
 
@@ -49,7 +49,11 @@ async function prove(
 ): Promise<string[]> {
   const { failure: prefix = LIFECYCLE_PROOF_FAILURE, ...gateOptions } = options
   // Lifecycle evidence must actually execute, never reuse a prior product proof.
-  const results = await runGates(gates, directory, log, { ...gateOptions, bypassCache: true })
+  const results = await runGates(gates, directory, log, {
+    ...gateOptions,
+    bypassCache: true,
+    readOnlyObservers: true,
+  })
   const failure = results.find((result) => !result.passed)
   if (failure) {
     throw new Error(`${prefix}:\n${failure.output}`)
