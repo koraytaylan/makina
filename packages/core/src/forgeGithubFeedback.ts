@@ -2,7 +2,7 @@
 import { compareCodeUnits } from "./compare.ts"
 import { excerpt } from "./excerpt.ts"
 import { CREATED_AT_KEY, PULL_REQUEST_REVIEW_ID_KEY, SUBMITTED_AT_KEY } from "./externalKeys.ts"
-import { feedbackBatch } from "./feedbackBatch.ts"
+import { feedbackBatch, unreadFeedback } from "./feedbackBatch.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { trustedAuthors } from "./forgeGithubTrust.ts"
@@ -125,7 +125,6 @@ function isAfter(at: string, after: string | undefined): boolean {
 function requestingAuthors(
   reviews: readonly Activity[],
   fresh: readonly Activity[],
-  after: string | undefined,
 ): ReadonlySet<string> {
   const standing = new Map<string, Activity>()
   for (const review of reviews) {
@@ -136,12 +135,13 @@ function requestingAuthors(
   const activeReviewers = [...standing.values()].filter(
     ({ state, note }) => state === CHANGES_REQUESTED_STATE && note.author !== "",
   )
+  const newReviews = new Set(fresh.map(({ note }) => note.id))
   const freshCommentAuthors = new Set(
     fresh.filter(({ note }) => note.body.trim() !== "").map(({ note }) => note.author),
   )
   return new Set(
     activeReviewers
-      .filter(({ note }) => isAfter(note.at, after) || freshCommentAuthors.has(note.author))
+      .filter(({ note }) => newReviews.has(note.id) || freshCommentAuthors.has(note.author))
       .map(({ note }) => note.author),
   )
 }
@@ -180,6 +180,21 @@ function wholeListing(listing: GithubListing, subject: string): readonly unknown
   return listing.items
 }
 
+const COMMENT_OVERLAP_MS = 1000
+
+/** Request the boundary second even on a server with an exclusive update-time filter. */
+function commentQuery({ after, boundary }: FeedbackRead): Record<string, string> {
+  if (after === undefined) {
+    return {}
+  }
+  if (boundary === undefined) {
+    return { since: after }
+  }
+  return {
+    since: new Date(Date.parse(after) - COMMENT_OVERLAP_MS).toISOString().replace(".000Z", "Z"),
+  }
+}
+
 /**
  * The trusted feedback of pull request `number` after `past.after`, without the comments `past.own`
  * names, which the host posted itself. A person is trusted when GitHub says they may write to the
@@ -208,10 +223,7 @@ async function githubFeedback(
     lineComments: `the review comments of pull request ${number}`,
     comments: `the comments of pull request ${number}`,
   }
-  let since: Record<string, string> = {}
-  if (after !== undefined) {
-    since = { since: after }
-  }
+  const since = commentQuery(past)
   const [reviews, lineComments, comments] = await Promise.all([
     api.list(`/pulls/${number}/reviews`, {}, subjects.reviews, signal),
     api.list(`/pulls/${number}/comments`, {}, subjects.lineComments, signal),
@@ -231,12 +243,13 @@ async function githubFeedback(
       commentActivity(value, subjects.comments),
     ),
   ]
+  const unread = unreadFeedback(after, past.boundary)
   const posted = new Set(past.own)
   const fresh = read
-    .filter(({ note }) => isAfter(note.at, after) && !posted.has(note.id))
+    .filter(({ note }) => unread(note.at, note.id) && !posted.has(note.id))
     .sort(byTimeThenId)
   const look = { forge: "GitHub", request: `pull request ${number}` } as const
-  const requesting = requestingAuthors(reviewRead, fresh, after)
+  const requesting = requestingAuthors(reviewRead, fresh)
   const chosen = fresh
     .filter(({ note }) => note.author !== "")
     .map(({ note }) => ({ author: note.author, at: note.at }))
@@ -252,7 +265,11 @@ async function githubFeedback(
     cursorTimes = judged.filter((time) => Date.parse(time) <= settledBefore)
   }
   const cursor = nextCursor(cursorTimes, after)
-  return feedbackBatch({ changesRequested, notes, cursor }, after, past.answered)
+  return feedbackBatch(
+    { changesRequested, notes, cursor },
+    past,
+    read.map(({ note }) => note),
+  )
 }
 
 export { commentNoteId, githubFeedback, MAX_NOTE_CHARACTERS }

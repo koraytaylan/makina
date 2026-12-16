@@ -118,6 +118,7 @@ async function answerChanges(
   }
   if (feedback.cursor !== undefined) {
     delivery.round.cursor = feedback.cursor
+    delivery.round.boundary = feedback.boundary
   }
   await saveActive(deps, checkpoint)
   await announceRound(deps, checkpoint, count, feedback)

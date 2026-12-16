@@ -14,7 +14,7 @@ import {
 import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import { feedbackBatch } from "./feedbackBatch.ts"
+import { feedbackBatch, unreadFeedback } from "./feedbackBatch.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { utcTimestamp } from "./gitlabNotes.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -256,10 +256,12 @@ async function azureFeedback(
   call: AzureCall<AzureRepositoryConnection>,
   trusted: ReadonlySet<string>,
   number: number,
-  { after, own, answered }: FeedbackRead,
+  past: FeedbackRead,
 ): Promise<ReviewFeedback> {
+  const { after, own } = past
   const id = pullRequestId(number)
   const since = cursorTime(after)
+  const unread = unreadFeedback(since, past.boundary)
   if (trusted.size === 0) {
     return { changesRequested: false, notes: [], cursor: after }
   }
@@ -268,7 +270,7 @@ async function azureFeedback(
   const read = parseThreads(pageEntries(reply, subject), subject)
   const posted = new Set(own)
   const kept = read
-    .filter((note) => since === undefined || compareCodeUnits(note.at, since) > 0)
+    .filter((note) => unread(note.at, note.id))
     .filter((note) => !posted.has(note.id))
     .filter((note) => trusted.has(note.author.toLowerCase()))
     .sort(byTime)
@@ -281,8 +283,8 @@ async function azureFeedback(
         after,
       ),
     },
-    after,
-    answered,
+    past,
+    read,
   )
 }
 

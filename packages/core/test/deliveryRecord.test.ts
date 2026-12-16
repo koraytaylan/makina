@@ -50,6 +50,18 @@ test.each([
     "an unfinished feedback batch",
     { answered: ["review:3"], round: { kept: DELIVERY.head, answered: ["review:3", "comment:4"] } },
   ],
+  [
+    "a cursor with IDs",
+    {
+      feedbackCursor: "2026-02-01T00:00:00Z",
+      boundary: ["review:3"],
+      round: {
+        kept: DELIVERY.head,
+        cursor: "2026-02-01T00:00:00Z",
+        boundary: ["review:3", "comment:4"],
+      },
+    },
+  ],
   ["a destination digest", { destination: "b".repeat(SHA256_OID_LENGTH) }],
   ["a SHA-256 head", { head: "b".repeat(SHA256_OID_LENGTH) }],
   ["a feedback round under way", { round: { kept: "c".repeat(COMMIT_OID_LENGTH) } }],
@@ -126,6 +138,19 @@ test.each([
     "an empty round batch",
     { ...DELIVERY, round: { kept: DELIVERY.head, answered: [] } },
     "delivery.round.answered must be",
+  ],
+  ["orphan boundary", { ...DELIVERY, boundary: ["review:1"] }, "delivery.boundary needs a cursor"],
+  [
+    "duplicate boundary",
+    {
+      ...DELIVERY,
+      round: {
+        kept: DELIVERY.head,
+        cursor: "2026-02-01T00:00:00Z",
+        boundary: ["review:1", "review:1"],
+      },
+    },
+    "delivery.round.boundary must be",
   ],
   ["an unparsable url", { ...DELIVERY, url: "not a url" }, "delivery.url is not a valid URL"],
   [

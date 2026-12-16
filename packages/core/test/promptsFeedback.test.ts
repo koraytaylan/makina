@@ -95,8 +95,12 @@ test("a packet-limited batch continues at the same cursor without quoting an ans
     id: String(index),
   }))
   const read = { notes, changesRequested: true, cursor: notes.at(-1)?.at }
-  const first = feedbackBatch(read, undefined)
-  const second = feedbackBatch(read, first.cursor, first.answered)
+  const first = feedbackBatch(read, { after: undefined, own: [] }, notes)
+  const second = feedbackBatch(
+    read,
+    { after: first.cursor, own: [], answered: first.answered },
+    notes,
+  )
   expect(first.outstanding).toBe(second.notes.length)
   expect(first.cursor).toBeUndefined()
   expect(second.cursor).toBe(read.cursor)
@@ -114,7 +118,24 @@ test("a full answer history refuses another partial batch without changing the h
     id: `note:${i}`,
   }))
   expect(() =>
-    feedbackBatch({ notes, changesRequested: true, cursor: undefined }, undefined, answered),
+    feedbackBatch(
+      { notes, changesRequested: true, cursor: undefined },
+      { after: undefined, own: [], answered },
+      notes,
+    ),
   ).toThrow("No round was started")
   expect(answered).toHaveLength(MAX_ANSWERED_IDS)
+})
+
+test("too many events at the same timestamp refuse progress without changing the cursor", () => {
+  const cursor = note("one").at
+  const events = Array.from({ length: MAX_ANSWERED_IDS + 1 }, (_, index) => ({
+    at: cursor,
+    id: String(index),
+  }))
+  const past = { after: undefined, own: [] }
+  expect(() => feedbackBatch({ notes: [], changesRequested: false, cursor }, past, events)).toThrow(
+    "events at one timestamp",
+  )
+  expect(past.after).toBeUndefined()
 })

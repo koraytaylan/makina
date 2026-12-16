@@ -3,7 +3,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { ACCESS_LEVEL_KEY, MEMBERSHIP_STATE_KEY } from "./externalKeys.ts"
-import { feedbackBatch } from "./feedbackBatch.ts"
+import { feedbackBatch, unreadFeedback } from "./feedbackBatch.ts"
 import { askedAuthors, judgedTimes, requestedByTrusted } from "./feedbackLookupCap.ts"
 import type { FeedbackRead, ReviewFeedback, ReviewNote } from "./forge.ts"
 import { type GitlabCall, gitlabGet, gitlabList, replyFailure, requestIid } from "./gitlabApi.ts"
@@ -173,18 +173,20 @@ function nextCursor(times: readonly string[], after: string | undefined): string
 async function gitlabFeedback(
   call: GitlabCall,
   number: number,
-  { after, own, answered }: FeedbackRead,
+  past: FeedbackRead,
 ): Promise<ReviewFeedback> {
+  const { after, own } = past
   const posted = new Set(own)
   const iid = requestIid(number)
   const since = cursorTime(after)
+  const unread = unreadFeedback(since, past.boundary)
   const subject = `the discussions of the merge request ${iid}`
   const path = `/merge_requests/${iid}/discussions`
   const discussions = parseDiscussions(await gitlabList(call, path, {}, subject), subject)
   const read = discussions.flatMap((discussion) => discussion.notes)
   const fresh = discussions
     .flatMap(({ notes, unresolved }) => notes.map((note) => ({ note, unresolved })))
-    .filter(({ note }) => since === undefined || compareCodeUnits(note.at, since) > 0)
+    .filter(({ note }) => unread(note.at, noteName(note.id)))
     .filter(({ note }) => !posted.has(noteName(note.id)))
     .sort(byTime)
   const look = { forge: "GitLab", request: `merge request ${iid}` } as const
@@ -202,8 +204,8 @@ async function gitlabFeedback(
       notes: kept.map(({ note }) => reviewNote(note)),
       cursor: nextCursor(judged, after),
     },
-    after,
-    answered,
+    past,
+    read.map((note) => ({ at: note.at, id: noteName(note.id) })),
   )
 }
 

@@ -42,6 +42,7 @@ test("an open pull request with no review asking for changes is open and keeps t
       kind: "open",
       request,
       cursor: "2026-02-01T00:00:00Z",
+      boundary: ["comment:1"],
     })
     github.addComment(number, {
       author: ANA,
@@ -165,5 +166,34 @@ test("an unknown GitLab merge request reaches the caller as the adapter's own er
       "look",
     )
     expect((missing as HttpRequestError).status).toBe(NOT_FOUND)
+  })
+})
+
+test("after a round, a new review and conversation comment at the same second appear once", async () => {
+  await withFakeGithub({ repository: "acme/widgets", token: TOKEN }, async (github) => {
+    github.pushBranch(BRANCH, HEAD)
+    const number = github.openPullRequest({ branch: BRANCH })
+    const forge = githubForge(github.connection, FAST_LIMITS)
+    const at = "2026-02-01T10:00:00Z"
+    const review = { author: ANA, state: "CHANGES_REQUESTED", at } as const
+    const delivery = record(number, "https://x.invalid/1", "github")
+    github.submitReview(number, { ...review, body: "First" })
+    const answered = async (expected: string[]) => {
+      const look = await lookAtDelivery(forge, delivery)
+      if (look.kind !== "changes") {
+        throw new Error("expected a feedback round")
+      }
+      expect(look.feedback.notes.map((note) => note.body)).toEqual(expected)
+      delivery.feedbackCursor = look.feedback.cursor
+      delivery.boundary = look.feedback.boundary
+    }
+    await answered(["First"])
+    github.submitReview(number, { ...review, body: "Second" })
+    github.addComment(number, { author: ANA, at, body: "Follow-up" })
+    await answered(["Follow-up", "Second"])
+    expect((await lookAtDelivery(forge, delivery)).kind).toBe("open")
+    expect(github.requests.some((request) => request.query.since === "2026-02-01T09:59:59Z")).toBe(
+      true,
+    )
   })
 })

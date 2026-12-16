@@ -96,20 +96,20 @@ test("changes are requested by an active or pending thread, never by a resolved 
   })
 })
 
-test("an active thread asks for changes only through a trusted comment after the cursor", async () => {
+test("an active thread asks for changes through a new trusted comment at the cursor time", async () => {
   await withFeedback(async (azure, forge, id) => {
     const thread = azure.addThread(id, { author: ADA, content: "Old", at: BEFORE })
     azure.reply(id, thread, { author: BOB, content: "Untrusted reply", at: AFTER })
-    expect(await forge.feedback(id, { after: CURSOR, own: [] })).toEqual({
-      changesRequested: false,
-      notes: [],
-      cursor: AFTER,
-    })
-    azure.reply(id, thread, { author: ADA, content: "Still wrong", at: LATER })
-    const feedback = await forge.feedback(id, { after: AFTER, own: [] })
+    const first = await forge.feedback(id, { after: CURSOR, own: [] })
+    expect(first.changesRequested).toBe(false)
+    expect(first.notes).toEqual([])
+    expect(first.cursor).toBe(AFTER)
+    azure.reply(id, thread, { author: ADA, content: "Still wrong", at: AFTER })
+    const past = { after: first.cursor, boundary: first.boundary, own: [] }
+    const feedback = await forge.feedback(id, past)
     expect(feedback.changesRequested).toBe(true)
     expect(feedback.notes.map((note) => note.body)).toEqual(["Still wrong"])
-    expect(feedback.cursor).toBe(LATER)
+    expect(feedback.cursor).toBe(AFTER)
   })
 })
 
@@ -228,21 +228,11 @@ test("the first batch keeps the oldest notes and leaves the rest for the next re
     expect(first.notes).toHaveLength(MAX_FEEDBACK_NOTES)
     expect(first.notes[0]?.body).toContain("characters omitted")
     expect(first.cursor).toBe(CURSOR)
-    const next = await forge.feedback(id, {
-      after: first.cursor,
-      own: [],
-      answered: first.answered,
-    })
+    const past = { after: first.cursor, own: [], answered: first.answered }
+    const next = await forge.feedback(id, past)
     expect(next.notes.map((note) => note.body)).toEqual([`Reply ${MAX_FEEDBACK_NOTES - 1}`])
     expect(next.cursor).toBe(LATER)
-    azure.reply(id, thread, {
-      author: ADA,
-      content: "x".repeat(MAX_NOTE_CHARACTERS + 1),
-      at: "2026-03-02T00:00:00Z",
-    })
-    const cut = (await forge.feedback(id, { after: LATER, own: [] })).notes[0]?.body ?? ""
-    expect(cut.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
-    expect(cut).toContain("characters omitted")
+    expect(first.notes[0]?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
   })
 })
 
@@ -295,6 +285,11 @@ test("threads with null status or isDeleted and bot comments without uniqueName 
       }
     })
     const feedback = await forge.feedback(id, { after: BEFORE, own: [] })
-    expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: LATER })
+    expect(feedback).toEqual({
+      changesRequested: false,
+      notes: [],
+      cursor: LATER,
+      boundary: ["10:1", "10:2"],
+    })
   })
 })

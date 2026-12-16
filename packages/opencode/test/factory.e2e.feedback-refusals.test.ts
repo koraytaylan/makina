@@ -25,6 +25,8 @@ import {
 
 registerFactoryE2eHooks()
 
+const REVIEW_ID = /^review:/u
+
 /** A delivered harness with changes requested; the delivered head and the cursor before the round. */
 async function changesRequested(h: FeedbackHarness): Promise<{ head: string; cursor?: string }> {
   await h.runWithToken()
@@ -175,7 +177,11 @@ test(
       const saved = await h.saved()
       expect(saved?.phase).toBe("stopped")
       expect(saved?.delivery).toMatchObject({ head: before.head, rounds: 0 })
-      expect(saved?.delivery?.round).toEqual({ cursor: expect.any(String), kept: accepted })
+      expect(saved?.delivery?.round).toEqual({
+        cursor: expect.any(String),
+        boundary: [expect.stringMatching(REVIEW_ID)],
+        kept: accepted,
+      })
       expect(h.postedComments()).toEqual([expect.stringContaining("could not be answered")])
       h.config.gates.pop()
       expect(await h.runWithToken(), h.logs.join("\n")).toContain(
@@ -183,7 +189,11 @@ test(
       )
       expect(h.roles.architects).toHaveLength(1)
       expect(await remoteHead(h)).toBe(accepted)
-      expect((await h.saved())?.delivery).toMatchObject({ head: accepted, rounds: 1 })
+      expect((await h.saved())?.delivery).toMatchObject({
+        head: accepted,
+        rounds: 1,
+        boundary: saved?.delivery?.round?.boundary,
+      })
     } finally {
       await h.github.stop()
     }

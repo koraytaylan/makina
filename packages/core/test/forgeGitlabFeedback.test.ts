@@ -72,6 +72,7 @@ test("a blocked member and a removed member are untrusted", async () => {
       changesRequested: false,
       notes: [],
       cursor: AFTER,
+      boundary: ["101", "102"],
     })
   })
 })
@@ -93,7 +94,7 @@ test("changes are requested by an unresolved resolvable discussion, never a comm
   })
 })
 
-test("an unresolved discussion asks for changes only through a trusted note after the cursor", async () => {
+test("an unresolved discussion asks for changes through a new trusted note at the cursor time", async () => {
   await withFeedback(async (gitlab, forge, iid) => {
     const thread = gitlab.addDiscussion(
       iid,
@@ -101,16 +102,16 @@ test("an unresolved discussion asks for changes only through a trusted note afte
       { resolvable: true },
     )
     gitlab.reply(iid, thread, { author: BOB, body: "Untrusted reply", at: AFTER })
-    expect(await forge.feedback(iid, { after: CURSOR, own: [] })).toEqual({
-      changesRequested: false,
-      notes: [],
-      cursor: AFTER,
-    })
-    gitlab.reply(iid, thread, { author: ADA, body: "Still wrong", at: LATER })
-    const feedback = await forge.feedback(iid, { after: AFTER, own: [] })
+    const first = await forge.feedback(iid, { after: CURSOR, own: [] })
+    expect(first.changesRequested).toBe(false)
+    expect(first.notes).toEqual([])
+    expect(first.cursor).toBe(AFTER)
+    gitlab.reply(iid, thread, { author: ADA, body: "Still wrong", at: AFTER })
+    const past = { after: first.cursor, boundary: first.boundary, own: [] }
+    const feedback = await forge.feedback(iid, past)
     expect(feedback.changesRequested).toBe(true)
     expect(feedback.notes.map((note) => note.body)).toEqual(["Still wrong"])
-    expect(feedback.cursor).toBe(LATER)
+    expect(feedback.cursor).toBe(AFTER)
   })
 })
 
@@ -125,7 +126,7 @@ test("system notes and the notes the host posted are never feedback, and system 
     )
     const own = String(gitlab.reply(iid, thread, { author: BOT, body: "Delivered", at: AFTER }))
     const feedback = await forge.feedback(iid, { after: CURSOR, own: [own] })
-    expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: AFTER })
+    expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: AFTER, boundary: [own] })
     expect(memberLookups(gitlab)).toEqual([])
     // Unnamed, the same note is a Developer's in an unresolved thread, so it would ask for changes.
     expect((await forge.feedback(iid, { after: CURSOR, own: [] })).changesRequested).toBe(true)
@@ -247,11 +248,8 @@ test("the first batch keeps the oldest notes and leaves the rest for the next re
     expect(first.notes).toHaveLength(MAX_FEEDBACK_NOTES)
     expect(first.notes[0]?.body).toContain("characters omitted")
     expect(first.cursor).toBe(CURSOR)
-    const next = await forge.feedback(iid, {
-      after: first.cursor,
-      own: [],
-      answered: first.answered,
-    })
+    const past = { after: first.cursor, own: [], answered: first.answered }
+    const next = await forge.feedback(iid, past)
     expect(next.notes.map((note) => note.body)).toEqual([`Reply ${MAX_FEEDBACK_NOTES - 1}`])
     expect(next.cursor).toBe(LATER)
     expect(first.notes[0]?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)

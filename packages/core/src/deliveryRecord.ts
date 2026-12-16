@@ -23,6 +23,7 @@ interface DeliveryRecord {
   feedbackCursor?: string
   /** Already answered notes while more remain at the same cursor. */
   answered?: readonly string[]
+  boundary?: readonly string[] | undefined
   /** Feedback rounds this request has spent. */
   rounds: number
   /**
@@ -60,6 +61,7 @@ interface FeedbackRoundRecord {
   /** The cursor of the feedback the round answers, which the delivery record takes once it is pushed. */
   cursor?: string
   answered?: readonly string[]
+  boundary?: readonly string[] | undefined
   kept: string
   gated?: true
 }
@@ -105,6 +107,7 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
   "destination",
   "feedbackCursor",
   "answered",
+  "boundary",
   "round",
   "posted",
   "closed",
@@ -112,7 +115,7 @@ const OPTIONAL_KEYS: readonly (keyof DeliveryRecord)[] = [
 ]
 
 /** The keys a {@link FeedbackRoundRecord} may hold. */
-const ROUND_KEYS: ReadonlySet<string> = new Set(["answered", "cursor", "kept", "gated"])
+const ROUND_KEYS: ReadonlySet<string> = new Set(["boundary", "answered", "cursor", "kept", "gated"])
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
   ...REQUIRED_FIELDS.map((field) => field.key),
@@ -164,12 +167,22 @@ function roundIssue(value: unknown): string | undefined {
   if (value.gated !== undefined && value.gated !== true) {
     return `${field}.gated is not true`
   }
-  return answeredIssue(value.answered, field)
+  return (
+    feedbackIdsIssue(value.answered, `${field}.answered`) ??
+    boundaryIssue(value.boundary, value.cursor, field)
+  )
 }
 
 const MAX_FEEDBACK_ID_LENGTH = 80
 
-function answeredIssue(value: unknown, field: string): string | undefined {
+function boundaryIssue(value: unknown, cursor: unknown, field: string): string | undefined {
+  if (value !== undefined && cursor === undefined) {
+    return `${field}.boundary needs a cursor`
+  }
+  return feedbackIdsIssue(value, `${field}.boundary`)
+}
+
+function feedbackIdsIssue(value: unknown, field: string): string | undefined {
   if (
     value !== undefined &&
     !(
@@ -180,7 +193,7 @@ function answeredIssue(value: unknown, field: string): string | undefined {
       new Set(value).size === value.length
     )
   ) {
-    return `${field}.answered must be a bounded list of distinct note IDs`
+    return `${field} must be a bounded list of distinct note IDs`
   }
 }
 
@@ -253,7 +266,8 @@ function deliveryRecordIssue(value: unknown): string | undefined {
     return `${DELIVERY_FIELD}.feedbackStopped is not true`
   }
   return (
-    answeredIssue(value.answered, DELIVERY_FIELD) ??
+    feedbackIdsIssue(value.answered, `${DELIVERY_FIELD}.answered`) ??
+    boundaryIssue(value.boundary, value.feedbackCursor, DELIVERY_FIELD) ??
     roundIssue(value.round) ??
     postedIssue(value.posted) ??
     urlIssue(String(value.url))

@@ -4,7 +4,6 @@
  * nothing, and changes requested are answered by a feedback round, which is a run.
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
-import { compareCodeUnits } from "./compare.ts"
 import { withoutRemoteUrls } from "./deliveryFaults.ts"
 import { type DeliveryLook, lookAtDelivery } from "./deliveryLook.ts"
 import { landMergedRequest } from "./deliveryMerged.ts"
@@ -94,6 +93,7 @@ async function advanceOpenCursor(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
   cursor: string,
+  boundary: readonly string[] | undefined,
 ): Promise<void> {
   if (deps.signal?.aborted) {
     return
@@ -109,14 +109,20 @@ async function advanceOpenCursor(
           current?.phase !== "review" ||
           !sameRequest(current.delivery, checkpoint.delivery) ||
           current.delivery.rounds !== checkpoint.delivery.rounds ||
-          (existingCursor !== undefined && compareCodeUnits(cursor, existingCursor) <= 0) ||
+          existingCursor !== checkpoint.delivery.feedbackCursor ||
+          JSON.stringify(current.delivery.boundary) !==
+            JSON.stringify(checkpoint.delivery.boundary) ||
           deps.signal?.aborted
         ) {
           return
         }
         current.delivery.feedbackCursor = cursor
+        current.delivery.boundary = boundary
+        current.delivery.answered = undefined
         await saveCheckpoint(deps.root, current)
         checkpoint.delivery.feedbackCursor = cursor
+        checkpoint.delivery.boundary = boundary
+        checkpoint.delivery.answered = undefined
       },
       { clearsLeftoverStop: false },
     )
@@ -139,8 +145,8 @@ async function settle(
 ): Promise<string> {
   const settlement = { deps, checkpoint, service, request: look.request }
   if (look.kind === "open") {
-    if (look.cursor !== undefined && look.cursor !== checkpoint.delivery.feedbackCursor) {
-      await advanceOpenCursor(deps, checkpoint, look.cursor)
+    if (look.cursor !== undefined) {
+      await advanceOpenCursor(deps, checkpoint, look.cursor, look.boundary)
     }
     return openReport(settlement, checkpoint)
   }

@@ -46,7 +46,12 @@ test("contributors, bots and deleted accounts are never notes", async () => {
     github.addComment(number, { author: null, body: "Ghost." })
     github.submitReview(number, { author: OWNER, state: "COMMENTED", body: "" })
     const feedback = await feedbackOf(github, number, undefined)
-    expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: feedback.cursor })
+    expect(feedback).toEqual({
+      changesRequested: false,
+      notes: [],
+      cursor: feedback.cursor,
+      boundary: ["review:4"],
+    })
     expect(feedback.cursor).toBeString()
   })
 })
@@ -212,10 +217,7 @@ test("the next batch includes every note beyond the count limit", async () => {
     })
     expect([...first.notes.slice(1), ...next.notes].map((note) => note.body)).toEqual(bodies)
     expect(next.answered).toBeUndefined()
-    github.addComment(number, { author: OWNER, body: long, at: "2027-01-01T00:00:00Z" })
-    const newest = (await feedbackOf(github, number, next.cursor)).notes.at(-1)
-    expect(newest?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
-    expect(newest?.body).toContain("characters omitted")
+    expect(first.notes[0]?.body.length).toBeLessThanOrEqual(MAX_NOTE_CHARACTERS)
   })
 })
 

@@ -2755,6 +2755,12 @@ feedback is by a person past the limit.
 `/makina-implement <slug>` then starts a feedback round: a background run,
 admitted without a readiness proof because every task has landed.
 
+Each look remembers the event IDs it handled at the last timestamp. A later
+review or comment with that same timestamp can still be read, even after a
+restart. Older records with only a timestamp keep their previous meaning
+and skip that entire timestamp. If more than 4,096 events share a timestamp,
+the look refuses to advance and leaves the feedback for a person.
+
 1. One architect, in a new session, works on the review notes in a fresh
    checkout of the plan branch. The notes reach it only as quoted data, at
    most 2,000 characters a note and 24,000 in all. Each round takes the oldest

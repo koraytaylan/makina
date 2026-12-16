@@ -49,7 +49,12 @@ test("a member or a collaborator who may only read the repository is no reviewer
       line: 1,
     })
     const untrusted = await feedbackOf(github, number)
-    expect(untrusted).toEqual({ changesRequested: false, notes: [], cursor: untrusted.cursor })
+    expect(untrusted).toEqual({
+      changesRequested: false,
+      notes: [],
+      cursor: untrusted.cursor,
+      boundary: ["review-comment:2"],
+    })
     expect(untrusted.cursor).toBeString()
     github.submitReview(number, { author: WRITER, state: "CHANGES_REQUESTED", body: "Split it." })
     github.addComment(number, { author: ADMIN, body: "Agreed." })
@@ -117,7 +122,12 @@ test("an account GitHub does not know is untrusted", async () => {
     () => jsonReply({ message: "Not Found" }, NOT_FOUND),
     feedbackFrom,
   )
-  expect(feedback).toEqual({ changesRequested: false, notes: [], cursor: AT })
+  expect(feedback).toEqual({
+    changesRequested: false,
+    notes: [],
+    cursor: AT,
+    boundary: ["review:1"],
+  })
 })
 
 test("a permission lookup that fails any other way fails the read, and one without a permission too", async () => {

@@ -50,6 +50,8 @@ interface ReviewNote {
 
 /** The trusted review feedback of one request after a cursor. */
 interface ReviewFeedback {
+  /** IDs judged at the cursor time, retained alongside it on disk. */
+  readonly boundary?: readonly string[] | undefined
   /** IDs to remember on a successful push while more notes remain at the original cursor. */
   readonly answered?: readonly string[]
   readonly outstanding?: number
@@ -66,6 +68,8 @@ interface ReviewFeedback {
 
 /** What one read of a request's feedback leaves out. */
 interface FeedbackRead {
+  /** IDs already seen at `after`. Legacy timestamps alone exclude the entire second. */
+  readonly boundary?: readonly string[] | undefined
   /** Already answered in prior batches of this request, after the cursor. */
   readonly answered?: readonly string[] | undefined
   /** The cursor of the feedback already handled; undefined reads from the request's beginning. */

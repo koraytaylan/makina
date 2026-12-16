@@ -161,6 +161,7 @@ function deliveryRecordOf(
   }
   if (previous.feedbackCursor !== undefined) {
     record.feedbackCursor = previous.feedbackCursor
+    record.boundary = previous.boundary
   }
   if (previous.answered !== undefined) {
     record.answered = previous.answered

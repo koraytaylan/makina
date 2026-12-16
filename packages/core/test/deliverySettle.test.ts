@@ -283,3 +283,18 @@ test("advancing an open request cursor keeps stop markers, never rewinds, and to
     }
   })
 })
+
+test("an open request remembers more event IDs when the cursor time stays the same", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    const comment = {
+      author: { login: "bot", permission: "read" },
+      at: "2026-02-01T00:00:00Z",
+    } as const
+    github.addComment(fixture.number, { ...comment, body: "First" })
+    await follow(fixture)
+    github.addComment(fixture.number, { ...comment, body: "Second" })
+    await follow(fixture)
+    expect((await savedRun(fixture))?.delivery?.boundary).toEqual(["comment:1", "comment:2"])
+  })
+})
