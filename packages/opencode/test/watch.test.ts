@@ -163,6 +163,41 @@ test("a repeated wait is said once, and a changed reason is said again", async (
   ])
 })
 
+test("a failed close yields the next intake pass to other work before retries take priority again", async () => {
+  await repository()
+  const cause = "private tracker text"
+  const refused: IntakeStep = {
+    kind: "in-progress",
+    item: ITEM,
+    plans: [SECOND_SLUG],
+    cause,
+  }
+  const steps: IntakeStep[] = [
+    refused,
+    { kind: "blocked", item: { ...ITEM, key: "8" }, cause: "already done" },
+  ]
+  const probe = await startWatch({
+    start: () => refusedStart("refused: not this time"),
+    source: () => Promise.resolve(fakeSource()),
+    pollMs: () => SHORT_POLL_MS,
+    intake: () => Promise.resolve(steps.shift() ?? refused),
+  })
+  try {
+    expect(await pollUntil(() => probe.intakes.length >= RETRY_PASSES, WATCH_POLLS)).toBe(true)
+    const model = await watchStatusText(root, WATCH_SESSION, "model")
+    expect(model).toContain("waiting to retry closing GitHub item 7")
+    expect(model).not.toContain(cause)
+    expect(model).not.toContain(ITEM.title)
+    expect(probe.intakes.slice(0, RETRY_PASSES).map((input) => input.retryClose)).toEqual([
+      "last",
+      "last",
+      "first",
+    ])
+  } finally {
+    await stopWatch(probe)
+  }
+})
+
 test("a status a model reads names a tracker item by its key, and a person's status adds its title", async () => {
   await repository()
   const steps: IntakeStep[] = [

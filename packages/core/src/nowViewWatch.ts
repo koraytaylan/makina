@@ -3,6 +3,7 @@
  * which only the watch's next look (or a person naming the item) takes further, and the open items
  * nobody took yet. Each row says what happens to its item and offers the action when one exists.
  */
+import { closeFailureText, closeRetryTime } from "./intakeText.ts"
 import { NOW_NOTE_CHARACTERS, NOW_TITLE_CHARACTERS } from "./nowViewBounds.ts"
 import type { NowContext } from "./nowViewContext.ts"
 import type { NowIntake } from "./nowViewInputs.ts"
@@ -37,6 +38,9 @@ function itemAction(
 /** Why the record of an item no step works on is waiting, or undefined while a step does work on it. */
 function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
   const { plans, state, branch } = record
+  if (record.closeRetry !== undefined) {
+    return oneLine(closeFailureText(record.closeRetry), NOW_NOTE_CHARACTERS)
+  }
   if (state === "planning" && !ctx.readings.has(record.key)) {
     return INTERRUPTED_NOTE
   }
@@ -61,9 +65,12 @@ function betweenSteps(ctx: NowContext, record: NowIntake): string | undefined {
 /** The detail and the action of an item between steps: the watch takes it, a person may, or it waits. */
 function betweenStepsHow(
   ctx: NowContext,
-  { key, destination }: NowIntake,
+  { key, destination, closeRetry }: NowIntake,
 ): { detail: string; actions: NowAction[] } {
   if (ctx.watchCovers(key)) {
+    if (closeRetry !== undefined) {
+      return { detail: closeRetryTime(closeRetry), actions: [] }
+    }
     return { detail: WATCH_TAKES, actions: [] }
   }
   if (ctx.itemCommandAllowed) {

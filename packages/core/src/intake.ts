@@ -3,7 +3,9 @@
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
+import { trackerBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
+import { printableExcerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { completionComment } from "./intakeComments.ts"
@@ -22,7 +24,11 @@ import {
   readIntakeRecord,
   saveIntakeRecord,
 } from "./intakeRecord.ts"
-import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
+import {
+  type IntakeRecord,
+  type IntakeSourceKind,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+} from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
 import { takeItem } from "./intakeTake.ts"
 import { itemDigest } from "./intakeText.ts"
@@ -50,7 +56,7 @@ function trackerSource(config: FactoryConfig): Extract<SourceSettings, { kind: I
   return source
 }
 
-/** The first approved item whose plans all agree with the same roll-up board that they are complete. */
+/** Check all plans against one board. First closes keep record order, then the oldest retry wins. */
 async function completedItem(
   { root, signal }: IntakeContext,
   approved: readonly IntakeRecord[],
@@ -67,10 +73,12 @@ async function completedItem(
     { parent: signal },
   )
   const completed = new Map(assessments)
-  return approved.find(
-    ({ plans }) =>
-      plans !== undefined && plans.length > 0 && plans.every((slug) => completed.get(slug)),
-  )
+  return approved
+    .toSorted((a, b) => (a.closeRetry?.at ?? 0) - (b.closeRetry?.at ?? 0))
+    .find(
+      ({ plans }) =>
+        plans !== undefined && plans.length > 0 && plans.every((slug) => completed.get(slug)),
+    )
 }
 
 /** A call of a close that the tracker refused: what was asked of it, and why it failed. */
@@ -144,11 +152,13 @@ async function closeRefused(
 ): Promise<IntakeStep> {
   const item = recordItem(record)
   const { what, cause } = failure
-  await noticeOnce(
-    context,
-    record,
-    `Intake: closing ${nameOf(context, item)} failed: could not ${what}: ${cause}`,
-  )
+  const failures = Math.min(Number.MAX_SAFE_INTEGER, (record.closeRetry?.failures ?? 0) + 1)
+  const reason = printableExcerpt(`could not ${what}: ${cause}`, MAX_INTAKE_CAUSE_CHARACTERS)
+  await noticeOnce(context, record, `Intake: closing ${nameOf(context, item)} failed: ${reason}`, {
+    failures,
+    at: Date.now() + trackerBackoffMs(failures),
+    cause: reason,
+  })
   return { kind: "in-progress", item, plans: record.plans ?? [], cause }
 }
 
@@ -172,7 +182,8 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
   if (refused !== undefined) {
     return await closeRefused(context, posted, refused)
   }
-  await saveIntakeRecord(context.root, { ...posted, state: "done" })
+  const { closeRetry: _retry, noticed: _noticed, ...closed } = posted
+  await saveIntakeRecord(context.root, { ...closed, state: "done" })
   await tell(context, `Intake: ${nameOf(context, item)} is complete and closed.`)
   return { kind: "closed", item, plans: record.plans ?? [] }
 }
@@ -220,13 +231,11 @@ async function stepRecords({ root, source, only }: IntakeContext): Promise<Intak
   return [record]
 }
 
-async function step(context: IntakeContext): Promise<IntakeStep> {
-  const records = await stepRecords(context)
-  const approved = records.filter((record) => record.state === "approved")
-  const finished = await completedItem(context, approved)
-  if (finished !== undefined) {
-    return await closeItem(context, finished)
-  }
+async function continueOrTake(
+  context: IntakeContext,
+  records: readonly IntakeRecord[],
+  waiting: IntakeRecord | undefined,
+): Promise<IntakeStep | undefined> {
   const ready = records.find((record) => record.state === "ready")
   if (ready !== undefined) {
     return (await retakeAuthored(context, ready)) ?? (await continueReady(context, ready))
@@ -235,22 +244,53 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
   if (planning !== undefined) {
     return await retakeInterrupted(context, planning)
   }
-  const [waiting] = approved
   if (waiting !== undefined && !context.skipInProgress) {
-    return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
+    return undefined
   }
   const includeParts = context.source.withParts === undefined
   const items = (
     await context.source.items(context.signal, { includeParts, only: context.only })
   ).filter((item) => context.only === undefined || item.key === context.only)
   const next = await nextItem(context, items, records)
-  if (next === undefined) {
-    if (waiting !== undefined) {
-      return { kind: "in-progress", item: recordItem(waiting), plans: waiting.plans ?? [] }
-    }
+  context.signal.throwIfAborted()
+  if (next !== undefined) {
+    return await takeItem(context, next.item, next.previous)
+  }
+  return undefined
+}
+
+/** A refused close never takes another item's turn. Only an explicit retry skips the delay. */
+async function step(context: IntakeContext): Promise<IntakeStep> {
+  const records = await stepRecords(context)
+  const approved = records.filter((record) => record.state === "approved")
+  const finished = await completedItem(context, approved)
+  context.signal.throwIfAborted()
+  const retry = finished?.closeRetry
+  let order = context.retryClose ?? "last"
+  if (context.retryClose === undefined && !context.skipInProgress) {
+    order = "now"
+  }
+  const due = retry === undefined || retry.at <= Date.now() || order === "now"
+  if (finished !== undefined && due && (retry === undefined || order !== "last")) {
+    return await closeItem(context, finished)
+  }
+  const waiting = finished ?? approved[0]
+  const work = await continueOrTake(context, records, waiting)
+  if (work !== undefined) {
+    return work
+  }
+  if (finished !== undefined && due) {
+    return await closeItem(context, finished)
+  }
+  if (waiting === undefined) {
     return { kind: "idle" }
   }
-  return await takeItem(context, next.item, next.previous)
+  return {
+    kind: "in-progress",
+    item: recordItem(waiting),
+    plans: waiting.plans ?? [],
+    ...(retry !== undefined && { cause: retry.cause }),
+  }
 }
 
 /**

@@ -29,10 +29,10 @@ function workHeaderNote(work?: DashboardWork): string {
   return `${work.service}: ${countOf(work.items.length + work.more, "item")}`
 }
 
-/** One item's bullet: its key and where makina has it, its title, and the cause of a blocked one. */
+/** One item's bullet: its key and where makina has it, its title, and the cause of a block or failed close. */
 function itemLine(item: DashboardWork["items"][number]): string {
   let line = `- **${plainMarkdown(item.key)}** · ${item.state} · ${plainMarkdown(item.title)}`
-  if (item.state === "blocked" && item.cause !== undefined) {
+  if (item.cause !== undefined) {
     line += ` — ${plainMarkdown(item.cause)}`
   }
   if (item.plans !== undefined) {

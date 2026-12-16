@@ -1,4 +1,5 @@
 /** Share one tracker request across dashboards. Interactive views can subscribe and keep drawing local work while it runs. */
+import { trackerBackoffMs } from "./backoff.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { journalFailure } from "./journal.ts"
@@ -9,11 +10,6 @@ import type { WorkItem } from "./workSource.ts"
 
 /** How long a look at the tracker is reused. */
 const WORK_FRESH_MS = 30_000
-
-/** Initial backoff after a failed look at the tracker, doubling up to {@link MAX_WORK_FAILED_FRESH_MS}. */
-const WORK_FAILED_FRESH_MS = 60_000
-const MAX_WORK_FAILED_FRESH_MS = 600_000
-const BACKOFF_MULTIPLIER = 2
 
 interface TrackerOptions {
   readonly now?: number
@@ -113,11 +109,7 @@ function trackerLook(
   if (known !== undefined) {
     let fresh = freshMs
     if (known.look.error !== undefined) {
-      const backoff = Math.min(
-        WORK_FAILED_FRESH_MS * BACKOFF_MULTIPLIER ** Math.max(0, known.failures - 1),
-        MAX_WORK_FAILED_FRESH_MS,
-      )
-      fresh = Math.max(freshMs, backoff)
+      fresh = Math.max(freshMs, trackerBackoffMs(known.failures))
     }
     if (now - known.at < fresh) {
       return Promise.resolve(known.look)
@@ -144,10 +136,4 @@ function trackerLook(
 }
 
 export type { TrackerLook, TrackerOptions }
-export {
-  MAX_WORK_FAILED_FRESH_MS,
-  onTrackerRefresh,
-  trackerLook,
-  WORK_FAILED_FRESH_MS,
-  WORK_FRESH_MS,
-}
+export { onTrackerRefresh, trackerLook, WORK_FRESH_MS }

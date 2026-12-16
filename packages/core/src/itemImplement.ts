@@ -175,6 +175,7 @@ async function startItemImplement(
         lifetime: workflows.lifetime,
         notify: notifier(workflows.api, sessionId),
         ports: watchPorts(workflows, { sessionId, root }),
+        retryClose: "now",
       },
       { sessionId, root, startedAt: Date.now(), item, tracker: tracker.target.tracker },
       config,

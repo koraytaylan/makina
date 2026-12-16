@@ -5,6 +5,7 @@
  * Every list is capped, and each part that cannot be read says so without hiding the others.
  * A status a model reads names each tracker item by its key alone, never by its title.
  */
+
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
@@ -12,6 +13,7 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
+import { closeFailureText, closeRetryTime } from "./intakeText.ts"
 import {
   isLegacyScopedWatch,
   readWatchRecord,
@@ -151,10 +153,14 @@ function stateWords(state: IntakeStatusEntry["state"]): string {
 
 /** One taken item of the intake line, as `reader` may read it. */
 function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
-  if (reader === "person") {
-    return `${entry.key} "${entry.title}": ${stateWords(entry.state)}`
+  let state = stateWords(entry.state)
+  if (entry.closeRetry !== undefined) {
+    state = `${closeFailureText(entry.closeRetry, reader)}, ${closeRetryTime(entry.closeRetry)}`
   }
-  return `${entry.key}: ${stateWords(entry.state)}`
+  if (reader === "person") {
+    return `${entry.key} "${entry.title}": ${state}`
+  }
+  return `${entry.key}: ${state}`
 }
 
 /** The intake records of the configured tracker, or nothing when the source is the plan records. */
@@ -167,7 +173,9 @@ async function intakeLine(
     return undefined
   }
   try {
-    const entries = (await intakeStatus(root, config)).map((entry) => intakeEntry(entry, reader))
+    const entries = (await intakeStatus(root, config))
+      .sort((a, b) => Number(b.closeRetry !== undefined) - Number(a.closeRetry !== undefined))
+      .map((entry) => intakeEntry(entry, reader))
     if (entries.length === 0) {
       return `Intake from ${config.source.kind}: no item taken yet.`
     }

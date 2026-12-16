@@ -5,16 +5,13 @@
  */
 
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test"
+import { MAX_TRACKER_RETRY_MS, TRACKER_RETRY_MS } from "../src/backoff.ts"
 import { loadFactoryConfig } from "../src/config.ts"
-import {
-  MAX_WORK_FAILED_FRESH_MS,
-  onTrackerRefresh,
-  WORK_FAILED_FRESH_MS,
-  WORK_FRESH_MS,
-} from "../src/dashboardTracker.ts"
+import { onTrackerRefresh, WORK_FRESH_MS } from "../src/dashboardTracker.ts"
 import { loadDashboardWork, MAX_WORK_ITEMS } from "../src/dashboardWork.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import type { IntakeRecord } from "../src/intakeRecordShape.ts"
+import { watchStatusText } from "../src/watchStatus.ts"
 import { trackerTarget } from "../src/workSource.ts"
 import { captureEnv, withEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -107,6 +104,23 @@ test("the tracker's items are listed with where makina has them, what wants a pe
   })
 })
 
+test("a pending close stays visible in the dashboard and watch status, with tracker text for people alone", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    await writeSettings(root, ...settingsFor(jiraTable(jira)))
+    const closeRetry = { at: START, failures: 1, cause: "transition denied" }
+    const pending = { plans: ["0001-nine"], closeRetry }
+    await saveIntakeRecord(root, record(jira.url, "ABC-9", "approved", pending))
+    const work = await withEnv(VARIABLES, () => loadDashboardWork(root, { now: START }))
+    expect(work?.items[0]?.cause).toBe("closing failed: transition denied")
+    const person = await watchStatusText(root, "session")
+    expect(person).toContain('ABC-9 "Taken ABC-9": closing failed: transition denied')
+    expect(person).toContain(new Date(START).toISOString())
+    const model = await watchStatusText(root, "session", "model")
+    expect(model).toContain("ABC-9: closing failed")
+    expect(model).not.toContain(closeRetry.cause)
+  })
+})
+
 test("interactive readers get local state and the previous list while a shared tracker look runs", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
     await writeSettings(root, ...settingsFor(jiraTable(jira)))
@@ -180,7 +194,7 @@ test("a look at the tracker is reused while it is fresh and made again after, an
       freshMs: WORK_FRESH_MS,
     })
     expect(secondFail?.error).toContain(JIRA_TOKEN_VARIABLE)
-    const thirdWait = Math.min(WORK_FAILED_FRESH_MS * 2, MAX_WORK_FAILED_FRESH_MS)
+    const thirdWait = Math.min(TRACKER_RETRY_MS * 2, MAX_TRACKER_RETRY_MS)
     const stillHeld = await withEnv(VARIABLES, () =>
       loadDashboardWork(other, { now: START + patient + thirdWait - 1, freshMs: WORK_FRESH_MS }),
     )

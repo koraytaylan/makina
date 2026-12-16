@@ -2906,8 +2906,8 @@ that applies:
    run or repair that takes the lock after the watch chooses a plan also
    leaves the plan eligible for a later pass.
 4. **Takes one step for the tracker**, when `[source]` names GitHub, GitLab, Azure DevOps or Jira:
-   it closes an item whose plan is complete, continues the item in
-   progress, or takes the next admitted item and reads it (see [How a tracker
+   it closes a completed item, continues an item in progress, or reads the
+   next eligible item (see [How a tracker
    item is read](#how-a-tracker-item-is-read)). A GitHub issue is
    taken and closed together with its open sub-issues (see [Factory config](#factory-config)). Work on
    the item starts once a person approves it with `/makina-approve`, or with no
@@ -3104,6 +3104,14 @@ asked of anyone.
    then the issue. A sub-issue that was left out stays open, and the comment
    on the issue names it: close it if it is not wanted, or rewrite it. Once
    its issue is closed, a sub-issue the source selects is an item of its own.
+
+   If the tracker refuses a close, the item stays approved. The watch gives
+   other work a turn and retries the close on a later pass. The first retry
+   waits at least one minute. Each further refusal doubles the delay up to
+   ten minutes. The delay survives a restart. The watch status and dashboard
+   show the failure, and a retry never repeats the completion comment.
+   When no mode is running, `/makina-implement <item>` retries that item
+   without waiting for its delay to expire.
 9. **A blocked item.** The watch reads a blocked item again once its title, its
    description or one of its sub-issues changes. Naming it with
    `/makina-implement <item>` has it read again as it is, unchanged or not, so

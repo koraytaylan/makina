@@ -14,6 +14,7 @@ import { queueOf } from "@makina/claude/paneNow.ts"
 import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "@makina/claude/roleHook.ts"
 import { RETIRED_ROLE_MESSAGE } from "@makina/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "@makina/claude/settingsPane.ts"
+import { workRows } from "@makina/claude/summaryWork.ts"
 import {
   ask,
   CONFINEMENT,
@@ -517,4 +518,13 @@ test("a pending tracker refresh appears in the OpenCode header and work page and
   expect(workMarkdown(work)).not.toContain("No open items")
   expect(queueOf(pending).head.note).toBe(work.refresh)
   expect(nowView(pending, NOW).hint).toContain(work.refresh)
+})
+
+test("OpenCode's work page and Claude's Queue tab and text summary show a refused close", () => {
+  const cause = "closing failed: transition denied"
+  const item = { key: "ABC-1", title: "Fix", url: "", state: "approved", cause } as const
+  const work = { service: "Jira", selection: "project = ABC", items: [item], more: 0 }
+  expect(workMarkdown(work)).toContain(cause)
+  expect(queueOf(inputs({ work })).items[0]?.cause).toBe(cause)
+  expect(workRows(work).join("\n")).toContain(cause)
 })

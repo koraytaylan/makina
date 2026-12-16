@@ -13,6 +13,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
+import { closeFailureText } from "./intakeText.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -32,7 +33,7 @@ interface DashboardWorkItem {
   readonly title: string
   readonly url: string
   readonly state: WorkState
-  /** Why a blocked item is blocked. */
+  /** Why the item is blocked or its close failed. */
   readonly cause?: string
   /** The plans an approved item was read into, as their slugs. */
   readonly plans?: readonly string[]
@@ -62,7 +63,7 @@ const MAX_WORK_ITEMS = 50
 /** The longest title the dashboard shows. */
 const MAX_WORK_TITLE_CHARACTERS = 120
 
-/** The longest an item's blocked cause the dashboard shows. */
+/** The longest an item's cause the dashboard shows. */
 const MAX_WORK_CAUSE_CHARACTERS = 200
 
 /** Where each state sorts: what wants a person first, what is finished last. */
@@ -111,7 +112,14 @@ function listedItem(
     return { ...listed, cause: excerpt(printableText(record.cause), MAX_WORK_CAUSE_CHARACTERS) }
   }
   if (record?.plans !== undefined && record.plans.length > 0) {
-    return { ...listed, plans: record.plans }
+    const retry = record.closeRetry
+    return {
+      ...listed,
+      plans: record.plans,
+      ...(retry !== undefined && {
+        cause: excerpt(closeFailureText(retry), MAX_WORK_CAUSE_CHARACTERS),
+      }),
+    }
   }
   return listed
 }

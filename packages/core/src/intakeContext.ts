@@ -206,20 +206,23 @@ async function commentedOnce(
 
 /**
  * Give a notice about `record` unless it is the one last given, and remember it in the record. The
- * notice is `text` within the bound a record keeps, so a long cause is still saved and said once.
+ * retry, when given, is saved even when the notice did not change. A long cause is bounded.
  */
 async function noticeOnce(
   context: IntakeContext,
   record: IntakeRecord,
   text: string,
+  closeRetry?: IntakeRecord["closeRetry"],
 ): Promise<IntakeRecord> {
   const notice = excerpt(text, MAX_INTAKE_CAUSE_CHARACTERS)
-  if (record.noticed === notice) {
+  if (record.noticed === notice && closeRetry === undefined) {
     return record
   }
-  const noticed = { ...record, noticed: notice }
+  const noticed = { ...record, noticed: notice, ...(closeRetry !== undefined && { closeRetry }) }
   await saveIntakeRecord(context.root, noticed)
-  await tell(context, notice)
+  if (record.noticed !== notice) {
+    await tell(context, notice)
+  }
   return noticed
 }
 

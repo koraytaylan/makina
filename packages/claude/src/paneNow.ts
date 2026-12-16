@@ -212,7 +212,7 @@ function queueOf(inputs: NowViewInputs): { head: PaneQueueHead; items: PaneQueue
       key: item.key,
       state: item.state,
       title: item.title,
-      ...(item.state === "blocked" && item.cause !== undefined && { cause: item.cause }),
+      ...(item.cause !== undefined && { cause: item.cause }),
       left: leftLines(inputs, item.key),
     })),
   }

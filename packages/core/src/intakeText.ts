@@ -4,7 +4,7 @@
  */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { excerpt, printableExcerpt, printableText } from "./excerpt.ts"
-import { MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
 import type { LeftOut } from "./itemReadingTypes.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -201,8 +201,25 @@ function awaitingNotice(name: string, branch: string, cause?: string): string {
   return `Intake: ${name} was read into ${branch}. Starting it was refused: ${cause}. It starts once that is resolved and the item is asked for again or the watch runs; it can also be approved with ${approve}.`
 }
 
+/** The tracker may echo untrusted text in its refusal. Only people see it. */
+function closeFailureText(
+  retry: NonNullable<IntakeRecord["closeRetry"]>,
+  reader: "person" | "model" = "person",
+): string {
+  if (reader === "model") {
+    return "closing failed"
+  }
+  return `closing failed: ${printableText(retry.cause)}`
+}
+
+function closeRetryTime(retry: NonNullable<IntakeRecord["closeRetry"]>): string {
+  return `retry from ${new Date(retry.at).toISOString()}`
+}
+
 export {
   awaitingNotice,
+  closeFailureText,
+  closeRetryTime,
   itemDigest,
   itemKeyName,
   itemName,

@@ -83,6 +83,15 @@ test("items between steps wait for the watch, with what happens to each", () => 
   ])
 })
 
+test("the watch shows a refused close and the earliest retry instead of promising the next look", () => {
+  const closeRetry = { at: NOW, failures: 1, cause: "transition denied" }
+  const intake = [record("3", { state: "approved", plans: ["0001-a"], closeRetry })]
+  const view = nowView(inputs({ intake, plans: COMPLETE, watch: WATCH_ON }), NOW)
+  const [row] = rowsOf(view, "for-watch")
+  expect(row?.note).toBe("closing failed: transition denied")
+  expect(row?.detail).toContain(new Date(NOW).toISOString())
+})
+
 test("the watch takes an item between steps at its next look, and auto mode leaves it to a stop", () => {
   const watched = rowsOf(
     nowView(inputs({ intake: BETWEEN, plans: COMPLETE, watch: WATCH_ON }), NOW),

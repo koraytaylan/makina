@@ -20,6 +20,8 @@ interface IntakeInputs {
   readonly only?: string
   /** Skip over already-approved items that wait on human/external completion to pick the next item (for continuous watch). */
   readonly skipInProgress?: boolean
+  /** Place due retries before or after other work. A person naming an item may retry it immediately. */
+  readonly retryClose?: "first" | "last" | "now"
 }
 
 /**

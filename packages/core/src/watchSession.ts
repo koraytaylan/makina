@@ -64,6 +64,8 @@ interface WatchHost {
   readonly lifetime: PluginLifetime
   readonly notify: Notifier
   readonly ports: WatchPorts
+  /** Only a new item command overrides the saved delay on its first pass. */
+  retryClose?: IntakeInputs["retryClose"]
 }
 
 /**

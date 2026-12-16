@@ -18,6 +18,7 @@ type IntakeStatusEntry = Pick<
   | "left"
   | "leftReasons"
   | "cause"
+  | "closeRetry"
 >
 
 /**
@@ -32,7 +33,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
   const { target } = await resolveTracker({ root, config }, config.source)
   const records = await listIntakeRecords(root, target)
   return records.map(
-    ({ source, key, url, title, state, branch, plans, left, leftReasons, cause }) => ({
+    ({ source, key, url, title, state, branch, plans, left, leftReasons, cause, closeRetry }) => ({
       source,
       key,
       url,
@@ -43,6 +44,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
       ...(left !== undefined && { left }),
       ...(leftReasons !== undefined && { leftReasons }),
       ...(cause !== undefined && { cause }),
+      ...(closeRetry !== undefined && { closeRetry }),
     }),
   )
 }

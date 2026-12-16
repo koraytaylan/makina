@@ -14,10 +14,10 @@ function workHeading(work?: DashboardWork): string {
   return paneText(`${work.service}: ${work.selection}`.replace(TRAILING_COLON, ""))
 }
 
-/** One item's row: its key, where makina has it and its title, with the cause of a blocked one. */
+/** One item's row: its key, where makina has it and its title, with the cause of a block or failed close. */
 function itemRow(item: DashboardWork["items"][number]): string {
   let note = ""
-  if (item.state === "blocked" && item.cause !== undefined) {
+  if (item.cause !== undefined) {
     note = ` (${item.cause})`
   }
   return paneText(`${item.key} · ${item.state} · ${item.title}${note}`)

@@ -3,7 +3,12 @@ import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { type LeftReason, leftReasonsIssue, leftReasonsRule } from "./intakeLeftReasons.ts"
 import { boundedList, boundedText, oneOf } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import {
+  hasExactKeys,
+  isNonNegativeSafeInteger,
+  isPlainRecord,
+  isPositiveSafeInteger,
+} from "./record.ts"
 import { DIGEST_PATTERN } from "./sha256.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
@@ -41,6 +46,8 @@ interface IntakeRecord extends TrackerTarget {
   leftReasons?: LeftReason[]
   /** Why a blocked item is blocked, bounded. */
   cause?: string
+  /** The last refused close and the earliest automatic retry, in milliseconds since the epoch. */
+  closeRetry?: { at: number; failures: number; cause: string }
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
   noticed?: string
   /**
@@ -130,8 +137,22 @@ interface FieldRule {
   readonly expected: string
 }
 
-const REFERENCE = `a non-empty string of at most ${MAX_INTAKE_REFERENCE_CHARACTERS} characters`
-const CAUSE = `a non-empty string of at most ${MAX_INTAKE_CAUSE_CHARACTERS} characters`
+const REFERENCE = {
+  valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
+  expected: `a non-empty string of at most ${MAX_INTAKE_REFERENCE_CHARACTERS} characters`,
+}
+const CAUSE = {
+  valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
+  expected: `a non-empty string of at most ${MAX_INTAKE_CAUSE_CHARACTERS} characters`,
+}
+const DIGEST = {
+  valid: (value: unknown) => typeof value === "string" && DIGEST_PATTERN.test(value),
+  expected: "a sha256 digest in hex",
+}
+const PARTS = {
+  valid: isPartList,
+  expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
+}
 
 const FIELD_RULES: readonly FieldRule[] = [
   {
@@ -140,36 +161,16 @@ const FIELD_RULES: readonly FieldRule[] = [
     valid: oneOf(INTAKE_SOURCES),
     expected: `one of ${INTAKE_SOURCES.join(", ")}`,
   },
-  {
-    key: "tracker",
-    required: true,
-    valid: (value) => typeof value === "string" && DIGEST_PATTERN.test(value),
-    expected: "a sha256 digest in hex",
-  },
-  {
-    key: "key",
-    required: true,
-    valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
-    expected: REFERENCE,
-  },
-  {
-    key: "url",
-    required: true,
-    valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
-    expected: REFERENCE,
-  },
+  { key: "tracker", required: true, ...DIGEST },
+  { key: "key", required: true, ...REFERENCE },
+  { key: "url", required: true, ...REFERENCE },
   {
     key: "title",
     required: true,
     valid: (value) => typeof value === "string" && value.length <= MAX_INTAKE_TITLE_CHARACTERS,
     expected: `a string of at most ${MAX_INTAKE_TITLE_CHARACTERS} characters`,
   },
-  {
-    key: "digest",
-    required: true,
-    valid: (value) => typeof value === "string" && DIGEST_PATTERN.test(value),
-    expected: "a sha256 digest in hex",
-  },
+  { key: "digest", required: true, ...DIGEST },
   {
     key: "state",
     required: true,
@@ -189,30 +190,22 @@ const FIELD_RULES: readonly FieldRule[] = [
     valid: isPlanList,
     expected: `a list of 1 to ${MAX_INTAKE_PLANS} plan names`,
   },
-  {
-    key: "parts",
-    required: false,
-    valid: isPartList,
-    expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
-  },
-  {
-    key: "left",
-    required: false,
-    valid: isPartList,
-    expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
-  },
+  { key: "parts", required: false, ...PARTS },
+  { key: "left", required: false, ...PARTS },
   { key: "leftReasons", required: false, ...leftReasonsRule },
+  { key: "cause", required: false, ...CAUSE },
+  { key: "noticed", required: false, ...CAUSE },
   {
-    key: "cause",
+    key: "closeRetry",
     required: false,
-    valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
-    expected: CAUSE,
-  },
-  {
-    key: "noticed",
-    required: false,
-    valid: boundedText(MAX_INTAKE_CAUSE_CHARACTERS),
-    expected: CAUSE,
+    valid: (value) =>
+      isPlainRecord(value) &&
+      hasExactKeys(value, ["at", "failures", "cause"]) &&
+      isPositiveSafeInteger(value.at) &&
+      Number.isFinite(new Date(value.at).getTime()) &&
+      isPositiveSafeInteger(value.failures) &&
+      CAUSE.valid(value.cause),
+    expected: "a retry time, positive failure count and bounded cause",
   },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
   { key: "read", required: false, valid: (value) => value === true, expected: "true" },
@@ -225,10 +218,7 @@ const FIELD_RULES: readonly FieldRule[] = [
   {
     key: "noted",
     required: false,
-    valid: boundedList(
-      MAX_INTAKE_NOTED,
-      (value) => typeof value === "string" && DIGEST_PATTERN.test(value),
-    ),
+    valid: boundedList(MAX_INTAKE_NOTED, DIGEST.valid),
     expected: `a list of at most ${MAX_INTAKE_NOTED} sha256 digests in hex`,
   },
 ]
@@ -282,6 +272,9 @@ function intakeRecordIssue(value: unknown): string | undefined {
     return reasons
   }
   const state = value.state as IntakeState
+  if (value.closeRetry !== undefined && state !== "approved") {
+    return `${RECORD} is ${state} but has a close retry`
+  }
   const missing = STATE_NEEDS[state].find((key) => value[key] === undefined)
   if (missing !== undefined) {
     return `${RECORD} is ${state} but has no ${missing}`

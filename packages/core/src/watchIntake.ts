@@ -100,11 +100,10 @@ function intakeWait(step: WaitingStep, name: string): string {
   if (step.kind === "awaiting-approval") {
     return `waiting for a person to approve ${step.branch}, read from ${name}, with /${APPROVE_COMMAND_NAME}`
   }
-  let cause = ""
   if (step.cause !== undefined) {
-    cause = `; closing it failed: ${step.cause}`
+    return `waiting to retry closing ${name}`
   }
-  return `waiting for the plans of ${name} (${step.plans.join(", ")}) to complete${cause}`
+  return `waiting for the plans of ${name} (${step.plans.join(", ")}) to complete`
 }
 
 /**
@@ -174,12 +173,13 @@ async function intakePass(
     return NEXT_PASS
   }
   doingNow(watch, `taking work from ${source.name}`)
-  let scope: Pick<IntakeInputs, "only" | "skipInProgress">
+  let scope: Pick<IntakeInputs, "only" | "skipInProgress" | "retryClose">
   if (watch.item === undefined) {
-    scope = { skipInProgress: true }
+    scope = { skipInProgress: true, retryClose: watch.retryClose ?? "last" }
   } else {
-    scope = { only: watch.item }
+    scope = { only: watch.item, retryClose: watch.retryClose ?? "first" }
   }
+  watch.retryClose = "first"
   try {
     const step = await ports.intake({
       root,
@@ -192,6 +192,9 @@ async function intakePass(
       signal: control.signal,
       ...scope,
     })
+    if (step.kind === "in-progress" && step.cause !== undefined) {
+      watch.retryClose = "last"
+    }
     return intakeOutcome(watch, source, step)
   } catch (error) {
     if (control.signal.aborted) {
