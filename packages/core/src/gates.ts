@@ -91,7 +91,7 @@ async function runGates(
   await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
   // Verify the shared checkout baseline at acceptance, including when every gate reused a proof.
   if (snapshot !== undefined) {
-    snapshot = await verifiedSweepSnapshot(worktree, snapshot, results, options)
+    snapshot = await verifiedSweepSnapshot(worktree, snapshot, { gates, results }, options)
   }
   options.onFinalSnapshot?.(snapshot)
   return results

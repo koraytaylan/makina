@@ -199,12 +199,12 @@ async function verifySweepInputs(
   })
 }
 
-/** Invalidate the final result when the checkout no longer matches the sweep’s first read. */
+/** Invalidate and report the final result when the checkout no longer matches the sweep’s first read. */
 async function verifiedSweepSnapshot(
   worktree: string,
   baseline: string,
-  results: GateResult[],
-  { signal, initialSnapshot }: GateRunOptions,
+  { gates, results }: { gates: readonly Gate[]; results: GateResult[] },
+  { signal, initialSnapshot, onResult }: GateRunOptions,
 ): Promise<string | undefined> {
   const last = results.at(-1)
   if (!(last && results.every((result) => result.passed))) {
@@ -218,10 +218,16 @@ async function verifiedSweepSnapshot(
   if (current === baseline) {
     return current
   }
-  results[results.length - 1] = failedExecution(
+  const failure = failedExecution(
     { result: last, basis: last.output },
     "The checkout changed during the gate sweep. Run the checks again on the current checkout.",
   ).result
+  const index = results.length - 1
+  results[index] = failure
+  const gate = gates[index]
+  if (gate) {
+    onResult?.(gate, failure)
+  }
   return undefined
 }
 

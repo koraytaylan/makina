@@ -2235,7 +2235,8 @@ requests (which run checked, like host sweeps), host verification, and reviews o
 the same checkout. Failures, cancellations, and runs whose inputs change during
 execution are never cached. Retries and resumes rerun only the
 proofs whose inputs changed. Before accepting a checked sweep that shares a
-checkout snapshot, makina verifies it again on disk. Makina also rechecks
+checkout snapshot, makina verifies it again on disk. If the checkout changed,
+the last gate's row in the Now view changes to failed. Makina also rechecks
 declared inputs, including ignored files and inputs of cached gates, before
 accepting the sweep and after a failed gate passes on its second run. Even
 when a later command fails, makina rechecks the inputs of gates that passed.

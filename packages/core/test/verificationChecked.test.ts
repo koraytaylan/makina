@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { writeSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { cardGateRows } from "../src/cardGateAgents.ts"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
@@ -245,7 +246,7 @@ test.each([
   },
 )
 
-test("a checkout edit between two cached checks invalidates the sweep and its final snapshot", async () => {
+test("a checkout edit between cached checks fails the last gate's row and invalidates the final snapshot", async () => {
   const { root } = await checkoutFixture(scratch)
   const gates = [
     { name: "first", command: "true" },
@@ -254,10 +255,14 @@ test("a checkout edit between two cached checks invalidates the sweep and its fi
   const checked = { rejectCheckoutChanges: true }
   expect((await runGates(gates, root, noop, checked)).every((result) => result.passed)).toBe(true)
   let finalSnapshot: string | undefined = "unreported"
+  const states = new Map<string, string>()
+  const rows = cardGateRows(({ id, state }) => states.set(id, state))
   const results = await runGates(gates, root, noop, {
     ...checked,
-    onProgress: async ({ gate, kind }) => {
-      if (gate.name === "second" && kind === "start") {
+    onResult: rows?.result,
+    onProgress: async (progress) => {
+      rows?.progress(progress)
+      if (progress.gate.name === "second" && progress.kind === "start") {
         await writeFile(join(root, "input"), "changed")
       }
     },
@@ -268,6 +273,8 @@ test("a checkout edit between two cached checks invalidates the sweep and its fi
   expect(results[0]?.reused).toBe(true)
   expect(results[1]).toMatchObject({ passed: false, violation: true })
   expect(results[1]?.output).toContain("checkout changed during the gate sweep")
+  expect(states.get("first")).toBe("done")
+  expect(states.get("second")).toBe("failed")
   expect(finalSnapshot).toBeUndefined()
   expect((await runGates(gates, root, noop, checked))[1]?.passed).toBe(false)
 })

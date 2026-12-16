@@ -62,7 +62,7 @@ interface GateRunOptions {
   readOnlyObservers?: boolean
   /** Awaited before the command it names runs, so the report precedes the work it describes. */
   onProgress?: (progress: GateProgress) => void | Promise<void>
-  /** Told each gate's own result as soon as it is known, before the next gate starts; display only. */
+  /** Reports each gate's result and any later invalidation of that result for display. */
   onResult?: (gate: Gate, result: GateResult) => void
   /** Told when a gate command holds its slot and is about to run, as a start event; display only. */
   onRunning?: (progress: GateProgress) => void
