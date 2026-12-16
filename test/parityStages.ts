@@ -133,10 +133,7 @@ function driveClaudeRoles(mod: FakeMod): () => Promise<void> {
   }
 }
 
-/** Drive a single-task plan through the named host's real session API and return its landing outcome. */
-async function runHostStageDrive(
-  hostName: string,
-): Promise<{ result: string; stages: string[]; root: string }> {
+async function runHostStageDrive(hostName: string) {
   const root = await buildRepo(`parity-real-stages-${hostName}`, "true", { single: true })
   const config = parseFactoryConfig(await Bun.file(join(root, ".makina", "factory.toml")).text())
   config.agentRetryBackoffMs = AGENT_RETRY_BACKOFF_MS
@@ -163,6 +160,12 @@ async function runHostStageDrive(
       })
   }
   try {
+    const probes = new Set<boolean>()
+    const { activity } = api
+    api.activity = (input, options) => {
+      probes.add(options?.signal !== undefined)
+      return activity?.call(api, input, options)
+    }
     const result = await runFactory({
       api,
       root,
@@ -178,7 +181,7 @@ async function runHostStageDrive(
         }
       },
     })
-    return { result, stages, root }
+    return { result, stages, root, probes }
   } finally {
     await cleanup()
   }
@@ -192,12 +195,12 @@ function toolCallingOf(hostName: string): ToolCalling {
   return createClaudeHost(engineConfig("/repo")).host.toolCalling ?? FACTORY_INVOCATION.toolCalling
 }
 
-/** Run a single-task plan through the host's real session API instead of the OpenCode harness. */
 function realSessionStageScenario(hostName: string): void {
   test(
-    "each host drives a single-task plan through its real session API and lands on main",
+    "each host observes turns with cancellable activity probes and lands on main",
     async () => {
-      const { result, stages, root } = await runHostStageDrive(hostName)
+      const { result, stages, root, probes } = await runHostStageDrive(hostName)
+      expect(probes).toEqual(new Set([true]))
       expect(result).toStartWith("completed:")
       expect(stages).toEqual(expect.arrayContaining(SCRIPTED_STAGES))
       expect(await Bun.file(join(root, "src", "mathmod.ts")).exists()).toBe(true)

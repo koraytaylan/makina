@@ -21,6 +21,10 @@ export function neutralView<T extends object>(native: T): SessionApi {
       if (typeof value === "function") {
         return value.bind(target)
       }
+      // The factory fake keeps notices in an array also named activity.
+      if (key === "activity") {
+        return
+      }
       return value
     },
     has(target, key) {

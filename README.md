@@ -3891,7 +3891,8 @@ role's is killed instead, as the factory steps above describe. Host-run gates ar
 bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`
 overrides; Git commands have no fixed execution cutoff.
 Wait requests renew in bounded 30-second slices without interrupting the worker
-or resubmitting work; other host requests remain bounded as well.
+or resubmitting work. Activity checks use the same request deadline and honor
+stops. If a check times out, the host uses the transcript to judge progress.
 Completion/extraction retries never resubmit already-admitted work, and admission
 retries reuse one idempotency key.
 Linked children are explicitly moved into and verified against their worktrees

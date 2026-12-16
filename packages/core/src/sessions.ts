@@ -102,11 +102,12 @@ interface SessionApi {
   /**
    * Optional monotonic host-observed activity token or timestamp for an in-flight turn
    * (tool executions, hook activity, model steps or stream bytes), independent of finalized
-   * transcript rows.
+   * transcript rows. An unavailable reading leaves observation to the transcript.
    */
-  activity?: (input: {
-    [SESSION_ID_FIELD]: string
-  }) => string | number | undefined | Promise<string | number | undefined>
+  activity?: (
+    input: { [SESSION_ID_FIELD]: string },
+    options?: { signal?: AbortSignal },
+  ) => string | number | undefined | Promise<string | number | undefined>
   /** Adapter-observed admission evidence, never a model claim or a host session API method. */
   ownsCompactedTurn?: (input: { [SESSION_ID_FIELD]: string; [PROMPT_ID_KEY]: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */

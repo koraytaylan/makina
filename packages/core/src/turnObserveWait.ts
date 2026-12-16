@@ -21,17 +21,31 @@ function transcriptActivityKey(
   return `${fresh.length}:${last?.id ?? ""}:${JSON.stringify(last ?? null).length}`
 }
 
-async function readHostActivity(api: SessionApi, sessionId: string): Promise<string | undefined> {
-  if (api.activity === undefined) {
+async function readHostActivity(
+  api: SessionApi,
+  sessionId: string,
+  timeoutMs: number,
+  cancellation?: AbortSignal,
+): Promise<string | undefined> {
+  const activity = api.activity?.bind(api)
+  if (activity === undefined) {
     return undefined
   }
   try {
-    const value = await api.activity({ [SESSION_ID_FIELD]: sessionId })
+    const value = await boundedHostRequest(
+      (signal) => Promise.resolve(activity({ [SESSION_ID_FIELD]: sessionId }, { signal })),
+      timeoutMs,
+      HOST_REQUEST_TIMEOUT_MESSAGE,
+      cancellation,
+    )
     if (value === undefined) {
       return undefined
     }
     return String(value)
-  } catch {
+  } catch (error) {
+    if (error instanceof SessionInterruptedError) {
+      throw error
+    }
     return undefined
   }
 }
@@ -69,7 +83,7 @@ async function syncTranscriptKey(
   }
 }
 
-async function probeTurnActivity(
+async function probeTranscriptActivity(
   api: SessionApi,
   sessionId: string,
   state: WaitTurnState,
@@ -80,13 +94,6 @@ async function probeTurnActivity(
     readonly excludedIds?: ReadonlySet<string | undefined>
   },
 ): Promise<void> {
-  const hostActivity = await readHostActivity(api, sessionId)
-  if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
-    state.lastHostActivity = hostActivity
-    state.lastActivityAt = Date.now()
-    state.needsKeySync = true
-    return
-  }
   let messages: readonly TranscriptMessage[]
   try {
     messages = await boundedHostRequest(
@@ -137,7 +144,12 @@ async function waitTurnSlice(
     if (!(error instanceof TransientError && error.message === HOST_REQUEST_TIMEOUT_MESSAGE)) {
       throw error
     }
-    const hostActivity = await readHostActivity(api, sessionId)
+    const hostActivity = await readHostActivity(
+      api,
+      sessionId,
+      options.timeoutMs,
+      options.cancellation,
+    )
     if (hostActivity !== undefined && hostActivity !== state.lastHostActivity) {
       state.lastHostActivity = hostActivity
       state.lastActivityAt = Date.now()
@@ -145,7 +157,7 @@ async function waitTurnSlice(
       return waitTurnSlice(api, sessionId, state, options)
     }
     if (Date.now() - state.lastActivityAt >= options.stallTimeoutMs) {
-      await probeTurnActivity(api, sessionId, state, options)
+      await probeTranscriptActivity(api, sessionId, state, options)
     } else if (state.needsKeySync) {
       await syncTranscriptKey(api, sessionId, state, options)
     }

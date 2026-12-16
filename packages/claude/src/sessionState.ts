@@ -45,6 +45,7 @@ export interface RoleDriver {
   /** Optional host-observed monotonic activity token or timestamp for an in-flight turn. */
   readonly activity?: (
     role: RoleSession,
+    signal?: AbortSignal,
   ) => string | number | undefined | Promise<string | number | undefined>
 }
 

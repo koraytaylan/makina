@@ -16,6 +16,7 @@ import {
   OUTPUT_TOKENS_KEY,
   PROMPT_ID_KEY,
 } from "@makina/core/externalKeys.ts"
+import { DIRECTORY_CODE } from "@makina/core/fsBoundedRead.ts"
 import { sha256Hex } from "@makina/core/sha256.ts"
 import { withEnv } from "@makina/core/test/env.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
@@ -274,4 +275,25 @@ test("api.activity reflects rules mtime touches and running background shell job
 
   await writeFile(join(jobDir, "state"), "exit 0\n")
   expect(await h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })).toMatch(IDLE_ACTIVITY_PATTERN)
+})
+
+test("api.activity honors cancellation before reading a role agent", async () => {
+  const h = await harness()
+  const sessionId = await agentRole(h)
+  await promptedAgent(h, sessionId)
+  const reason = new Error("activity probe was cancelled")
+  await expect(
+    h.api.activity?.({ [SESSION_ID_FIELD]: sessionId }, { signal: AbortSignal.abort(reason) }),
+  ).rejects.toBe(reason)
+})
+
+test("api.activity rejects an unreadable shell job state instead of reporting the role idle", async () => {
+  const h = await harness()
+  const workDir = await scratch()
+  const sessionId = await agentRole(h, undefined, undefined, join(workDir, "tmp"))
+  await promptedAgent(h, sessionId)
+  const state = join(workDir, SHELL_JOBS_DIRECTORY, "job-1", "state")
+  await mkdir(state, { recursive: true })
+  const activity = h.api.activity?.({ [SESSION_ID_FIELD]: sessionId })
+  await expect(activity).rejects.toHaveProperty("code", DIRECTORY_CODE)
 })

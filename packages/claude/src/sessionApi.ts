@@ -184,12 +184,14 @@ function contextSession(context: SessionContext, sessionId: string): TranscriptM
 function activitySession(
   context: SessionContext,
   sessionId: string,
+  signal?: AbortSignal,
 ): string | number | undefined | Promise<string | number | undefined> {
+  signal?.throwIfAborted()
   if (isMainSession(context, sessionId)) {
     return undefined
   }
   const role = ownedRole(context, sessionId)
-  return role.driver.activity?.(role)
+  return role.driver.activity?.(role, signal)
 }
 
 function interruptSessionApi(
@@ -242,7 +244,8 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
     wait: ({ sessionID }, options) =>
       attempt(() => waitSession(context, sessionID, options?.signal)),
     context: ({ sessionID }) => attempt(() => contextSession(context, sessionID)),
-    activity: ({ sessionID }) => attempt(() => activitySession(context, sessionID)),
+    activity: ({ sessionID }, options) =>
+      attempt(() => activitySession(context, sessionID, options?.signal)),
     synthetic: (input) => attempt(() => notifySession(context, input)),
     interrupt: ({ sessionID }, options) =>
       attempt(() => interruptSessionApi(context, sessionID, options?.signal)),

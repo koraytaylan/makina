@@ -149,10 +149,11 @@ async function readTurnMessages(
   if (state.admitted?.id !== undefined) {
     excludedIds.add(state.admitted.id)
   }
-  const initialHostActivity = await readHostActivity(api, sessionId)
+  const timeoutMs = options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS
+  const initialHostActivity = await readHostActivity(api, sessionId, timeoutMs, options.signal)
   await reportingWait(
     turnTick(context),
-    waitForTurn(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS, {
+    waitForTurn(api, sessionId, timeoutMs, {
       cancellation: options.signal,
       stallTimeoutMs: options.stallTimeoutMs,
       initialActivityKey: state.baselineActivityKey ?? `${state.previousIds.size}`,

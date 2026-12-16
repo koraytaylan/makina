@@ -5,8 +5,10 @@
  * nothing.
  */
 
-import { readdir, readFile, stat } from "node:fs/promises"
+import { opendir, stat } from "node:fs/promises"
 import { join } from "node:path"
+import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
+import { unlessMissing } from "@makina/core/fsPath.ts"
 import { ignoreRejection } from "@makina/core/noop.ts"
 import {
   type AgentState,
@@ -23,6 +25,9 @@ import type { RoleSession } from "./sessionState.ts"
 
 /** The agent statuses that say a turn is over, though a subagent ends `completed` and only a teammate idles. */
 const TURN_OVER_STATUSES: ReadonlySet<string> = new Set([...ENDED_AGENT_STATUSES, "idle"])
+
+/** The recorder writes one short status line, such as `exit 255`. */
+const SHELL_JOB_STATE_BYTES = 32
 
 /** Whether a listing shows that `agentId` runs no turn; an agent past the listing's bound is not judged. */
 function showsTurnOver(
@@ -89,25 +94,25 @@ function watchTurns(state: AgentState): void {
  * Host-observed activity token for a role agent's open turn: combines the agent's last turn transition,
  * the `rules.json` mtime touched by PreToolUse hooks, and any running background shell job.
  */
-async function agentActivity(role: RoleSession): Promise<string | undefined> {
+async function agentActivity(role: RoleSession, signal?: AbortSignal): Promise<string | undefined> {
   const { agent, environment } = role
   if (agent === undefined) {
     return undefined
   }
-  const rulesMtime = await stat(stateFiles(agent.stateDir).rules).then(
-    (info) => Math.trunc(info.mtimeMs),
-    () => 0,
-  )
-  const busy = await hasRunningShellJob(environment)
+  const rules = await unlessMissing(stat(stateFiles(agent.stateDir).rules))
+  signal?.throwIfAborted()
+  const busy = await hasRunningShellJob(environment, signal)
+  signal?.throwIfAborted()
   let state = "idle"
   if (busy) {
     state = "busy"
   }
-  return `${Math.max(agent.lastActivityAt, rulesMtime)}:${state}`
+  return `${Math.max(agent.lastActivityAt, Math.trunc(rules?.mtimeMs ?? 0))}:${state}`
 }
 
 async function hasRunningShellJob(
   environment: Readonly<Record<string, string>> | undefined,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   if (environment === undefined) {
     return false
@@ -116,15 +121,23 @@ async function hasRunningShellJob(
   if (jobs === undefined) {
     return false
   }
-  try {
-    const entries = await readdir(jobs)
-    const states = await Promise.all(
-      entries.map((entry) => readFile(join(jobs, entry, "state"), "utf8").catch(() => "")),
-    )
-    return states.some((state) => state.trim() === "running")
-  } catch {
+  const entries = await unlessMissing(opendir(jobs))
+  if (entries === undefined) {
     return false
   }
+  for await (const entry of entries) {
+    signal?.throwIfAborted()
+    if (entry.isDirectory()) {
+      const state = await readBoundedStateFile(
+        join(jobs, entry.name, "state"),
+        SHELL_JOB_STATE_BYTES,
+      )
+      if (state?.trim() === "running") {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 export { agentActivity, watchTurns }
