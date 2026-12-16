@@ -9,10 +9,25 @@ import {
 import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
+import { noop } from "./noop.ts"
+import { sweepInputReader } from "./proofDigest.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
 import { coordinatedPreparation, type PreparedProof } from "./verificationRegistry.ts"
 import { reusableProof, type VerifiedGateOptions, verifiedGate } from "./verifiedGate.ts"
+
+/** An unknown observer may change even an ignored input between two hits. */
+function lookupInputReader(
+  worktree: string,
+  log: (message: string) => void,
+  options: GateRunOptions,
+): ReturnType<typeof sweepInputReader> | undefined {
+  const { rejectCheckoutChanges, bypassCache, onProgress, onResult, signal } = options
+  const readOnly = options.readOnlyObservers ?? (!(onProgress || onResult) && log === noop)
+  if (rejectCheckoutChanges && !bypassCache && readOnly) {
+    return sweepInputReader(worktree, signal)
+  }
+}
 
 /**
  * Execute ordered gates until the first failure the caller cannot continue past.
@@ -29,6 +44,7 @@ async function runGates(
   const results: GateResult[] = []
   const inputDigests = options.inputDigests ?? new Map<number, string>()
   inputDigests.clear()
+  const lookupInputs = lookupInputReader(worktree, log, options)
   const prepared = new Set<string>()
   let snapshot: string | undefined
   onSnapshot(options.initialSnapshot)
@@ -44,6 +60,7 @@ async function runGates(
     await reporter.announce("gate", gate.name, gate.command)
     const result = await coordinatedGate(gate, worktree, log, {
       prepared,
+      lookupInputs,
       signal,
       rejectCheckoutChanges,
       bypassCache,
@@ -70,6 +87,7 @@ async function runGates(
     }
     return result
   })
+  lookupInputs?.clear()
   await verifySweepInputs(gates, results, worktree, { signal, inputDigests, onResult })
   // A cached gate never ran its own checkout guard. Verify the shared read once, after
   // the last observer, even if every gate reused a proof.
@@ -125,6 +143,7 @@ async function runSetupCommands(
 
 interface PreparedGateOptions {
   prepared: Set<string>
+  lookupInputs?: ReturnType<typeof sweepInputReader>
   signal?: AbortSignal
   rejectCheckoutChanges: boolean
   bypassCache: boolean
@@ -152,6 +171,7 @@ function coordinatedGate(
       let digest: string | undefined
       let { snapshot } = options
       if (waited) {
+        options.lookupInputs?.clear()
         snapshot = undefined
       }
       const result = await preparedGate(gate, worktree, log, {
@@ -191,12 +211,17 @@ async function preparedGate(
   const proof = { signal, checked: rejectCheckoutChanges, precomputedSnapshot: snapshot }
   let lookup: Awaited<ReturnType<typeof reusableProof>> = {}
   if (!bypassCache) {
-    lookup = await reusableProof(gate, worktree, proof)
+    lookup = await reusableProof(gate, worktree, {
+      ...proof,
+      readInputs: options.lookupInputs?.read,
+    })
     onSnapshot(lookup.snapshot)
     if (lookup.proof && lookup.digest !== undefined) {
       options.onDigest(lookup.digest)
       return lookup.proof
     }
+    // A miss may run setup, execute a command or wait for a concurrent proof.
+    options.lookupInputs?.clear()
     if (
       previous &&
       !previous.result.passed &&

@@ -58,6 +58,8 @@ interface GateProgress {
 /** Optional cancellation and observation for one ordered gate sweep. */
 interface GateRunOptions {
   signal?: AbortSignal
+  /** The logger and observers only report progress and never change verification inputs. */
+  readOnlyObservers?: boolean
   /** Awaited before the command it names runs, so the report precedes the work it describes. */
   onProgress?: (progress: GateProgress) => void | Promise<void>
   /** Told each gate's own result as soon as it is known, before the next gate starts; display only. */

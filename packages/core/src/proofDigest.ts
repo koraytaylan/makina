@@ -101,10 +101,10 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   return digestEntries(gate, directory, await hashedInputs(gate.inputs ?? [], directory, signal))
 }
 
-/** Only gates with identical patterns share a closure, and only during one uninterrupted final check. */
+/** Gates with identical patterns can share one read until a potential writer intervenes. */
 function sweepInputReader(directory: string, signal?: AbortSignal) {
   const closures = new Map<string, Awaited<ReturnType<typeof hashedInputs>>>()
-  return async (gate: Gate): Promise<string> => {
+  const read = async (gate: Gate): Promise<string> => {
     signal?.throwIfAborted()
     const patterns = gate.inputs ?? []
     const key = JSON.stringify(patterns)
@@ -115,6 +115,7 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     }
     return digestEntries(gate, directory, hashed)
   }
+  return { read, clear: () => closures.clear() }
 }
 
 async function digestEntries(

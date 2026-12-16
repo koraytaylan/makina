@@ -28,7 +28,7 @@ async function preparedCheckout() {
 
 async function concurrentSweeps(
   { root, gate }: Awaited<ReturnType<typeof preparedCheckout>>,
-  options: { first?: GateRunOptions; second?: GateRunOptions } = {},
+  options: { first?: GateRunOptions; second?: GateRunOptions; beforeWait?: Gate[] } = {},
 ) {
   const started = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
@@ -44,7 +44,7 @@ async function concurrentSweeps(
     },
   })
   await within(started.promise, "the first sweep to begin setup")
-  const second = runGates([gate], root, noop, {
+  const second = runGates([...(options.beforeWait ?? []), gate], root, noop, {
     rejectCheckoutChanges: true,
     ...options.second,
     onProgress: (progress) => {
@@ -79,9 +79,13 @@ test("a second checked sweep reads declared inputs again after the first proof p
   const fixture = await preparedCheckout()
   const { root, gate } = fixture
   gate.setup = [{ name: "prepare", command: "printf s >> out/setup-runs" }]
+  const beforeWait = [{ name: "earlier", command: "cat out/generated", inputs: gate.inputs }]
+  await runGates(beforeWait, root, noop, { rejectCheckoutChanges: true })
   const proofFinished = Promise.withResolvers<void>()
   const { first, second, release } = await concurrentSweeps(fixture, {
+    beforeWait,
     second: {
+      readOnlyObservers: true,
       onProgress: async ({ kind }) => {
         if (kind === "wait") {
           await within(proofFinished.promise, "the first sweep to pass")
@@ -96,7 +100,9 @@ test("a second checked sweep reads declared inputs again after the first proof p
   } finally {
     proofFinished.resolve()
   }
-  const [result] = await within(second, "the waiting sweep to check the edited input")
+  const [earlier, result] = await within(second, "the waiting sweep to check the edited input")
+  expect(earlier).toMatchObject({ passed: false, violation: true })
+  expect(earlier?.output).toContain("Declared verification inputs changed during the gate sweep")
   expect(await readFile(join(root, "out", "setup-runs"), "utf8")).toBe("ss")
   expect(await readFile(join(root, "out", "gate-runs"), "utf8")).toBe("gg")
   expect(result).toMatchObject({

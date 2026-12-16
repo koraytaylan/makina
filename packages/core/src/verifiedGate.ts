@@ -86,13 +86,15 @@ interface ProofLookup {
 async function reusableProof(
   gate: Gate,
   directory: string,
-  options: ProofOptions = {},
+  options: ProofOptions & { readInputs?: (gate: Gate) => Promise<string> } = {},
 ): Promise<ProofLookup> {
   const { signal, checked = false, precomputedSnapshot } = options
   signal?.throwIfAborted()
   let read: ProofRead
   try {
-    if (!gate.inputs && precomputedSnapshot !== undefined) {
+    if (gate.inputs && options.readInputs) {
+      read = { digest: await options.readInputs(gate) }
+    } else if (!gate.inputs && precomputedSnapshot !== undefined) {
       read = {
         digest: await checkoutDigestForSnapshot(gate, directory, precomputedSnapshot),
         snapshot: precomputedSnapshot,

@@ -268,6 +268,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   const { results } = await withGateRows(context, (observers) =>
     runGatesApplyingFixes(gates, worktree, context.deps.log, {
       signal: context.deps.taskSignal,
+      readOnlyObservers: true,
       rejectCheckoutChanges: true,
       onFinalSnapshot: (snapshot) => {
         afterSnapshot = snapshot

@@ -250,6 +250,7 @@ async function runTierGates(
   try {
     const sweep = await runGatesApplyingFixes(gates, integrationWorktree, deps.log, {
       signal: deps.signal,
+      readOnlyObservers: true,
       onProgress: (progress) => {
         rows?.progress(progress)
         return report(progress)

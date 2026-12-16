@@ -174,7 +174,7 @@ async function verifySweepInputs(
   if (!inputDigests?.size || results.some((result) => !result.passed)) {
     return
   }
-  const read = sweepInputReader(worktree, signal)
+  const { read } = sweepInputReader(worktree, signal)
   await forEachSequentially(inputDigests, async ([index, digest]) => {
     const gate = gates[index]
     const result = results[index]
