@@ -2270,6 +2270,12 @@ command = "bun run test"
 
 Omit `inputs` to check the whole checkout. A root entry such as `"."` or `"./"`
 is refused in both configured gates and plan checks.
+Directory inputs include every descendant, so `"src"`, `"src/"` and `"src/."`
+cover the same files. Makina resolves standalone `.` segments and repeated
+slashes before glob matching. A literal input may be absent, and a glob may
+have no matches. Creating a file they cover invalidates the previous pass. Makina
+rejects a literal path through a symlink even when its final entry is absent.
+Proofs with declared inputs saved before this change run again.
 Supply `inputs` for reproducible checks that depend on less than the whole
 checkout, listing their **complete** input closure, including test
 configuration, scripts, fixtures, manifests, lockfiles, and any ignored
