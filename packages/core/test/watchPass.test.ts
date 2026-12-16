@@ -51,6 +51,7 @@ function watchSessionFixture(root: string): WatchSession {
     name: "Makina watch",
     control: { signal: controller.signal } as WatchSession["control"],
     mode: {} as WatchSession["mode"],
+    planPoll: {},
     attempted: new Set(),
     unstarted: new Map(),
     rounds: new Map(),

@@ -4,6 +4,7 @@
  * already read is said again: each subject keeps the last text said about it.
  */
 import type { BackgroundControl } from "./backgroundControl.ts"
+import type { DashboardPlanPoll } from "./dashboard.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
@@ -117,6 +118,7 @@ type WatchSession = WatchHost &
     readonly control: BackgroundControl
     /** The plans it runs, under its name, stopped by a person's stop only. */
     readonly mode: ModeRun
+    readonly planPoll: DashboardPlanPoll
     /** The plans it attempted; each is attempted once per watch. */
     readonly attempted: Set<string>
     /** A refused start's bounded cause. Only the attempt itself survives a reload. */

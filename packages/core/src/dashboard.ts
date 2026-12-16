@@ -411,9 +411,10 @@ const detailSnapshots = new WeakMap<
 async function loadDashboardPlans(
   root: string,
   read?: "schedule" | { previous: readonly DashboardPlan[] },
+  schedulePoll?: DashboardPlanPoll,
 ): Promise<DashboardPlan[]> {
   if (read === "schedule") {
-    return loadDashboardPlansIn(root, undefined, { schedule: true })
+    return loadDashboardPlansIn(root, undefined, { schedule: true, poll: schedulePoll })
   }
   if (!read) {
     return loadDashboardPlansIn(root)

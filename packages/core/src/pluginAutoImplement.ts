@@ -17,7 +17,7 @@ import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
-import { loadDashboardPlans } from "./dashboard.ts"
+import { type DashboardPlanPoll, loadDashboardPlans } from "./dashboard.ts"
 import { offeredForImplementation } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
@@ -48,12 +48,17 @@ import type { PlanFilter } from "./types.ts"
 interface AutoModeInput {
   readonly sessionId: string
   readonly root: string
+  readonly planPoll?: DashboardPlanPoll
   /** The settings' plan filter: auto mode starts and resumes only the plans it selects. */
   readonly planFilter?: PlanFilter
 }
 
 /** Auto mode as the plans it runs see it, with the plan filter it chooses them by. */
-type AutoMode = ModeRun & Pick<AutoModeInput, "planFilter"> & { readonly visited: Set<string> }
+type AutoMode = ModeRun &
+  Pick<AutoModeInput, "planFilter"> & {
+    readonly visited: Set<string>
+    readonly planPoll: DashboardPlanPoll
+  }
 
 /** The run auto mode carries on from after a plugin reload: its plan, and how it settles. */
 interface PreviousRun {
@@ -71,9 +76,9 @@ const AUTO_MODE_TEXT =
 
 class AutoPlanReadError extends Error {}
 
-async function readAutoPlans(root: string): Promise<DashboardPlan[]> {
+async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<DashboardPlan[]> {
   try {
-    return await loadDashboardPlans(root, "schedule")
+    return await loadDashboardPlans(root, "schedule", poll)
   } catch (error) {
     throw new AutoPlanReadError(errorMessage(error), { cause: error })
   }
@@ -85,8 +90,8 @@ async function readAutoPlans(root: string): Promise<DashboardPlan[]> {
  * stayed blocked or is not merged yet is never reported as finished. A proposal is left out:
  * it awaits an approval, not an implementation.
  */
-async function unfinishedPlans(root: string): Promise<string[]> {
-  const plans = await readAutoPlans(root)
+async function unfinishedPlans({ root, planPoll }: AutoMode): Promise<string[]> {
+  const plans = await readAutoPlans(root, planPoll)
   return plans
     .filter((plan) => !plan.staged && plan.execution !== "complete")
     .filter(
@@ -146,13 +151,14 @@ async function startAutoImplement(
   const { control } = acquired
   let started = false
   try {
-    const plans = await readAutoPlans(input.root)
+    const planPoll: DashboardPlanPoll = {}
+    const plans = await readAutoPlans(input.root, planPoll)
     const targets = await autoImplementTargets(input.root, planFilter, plans)
     // A run under way in this process is waited for, so it is not "nothing to implement".
     if (targets.length === 0 && (await underwayPlans(input.root, plans)).length === 0) {
       return { content: await nothingStartedText(input.root, planFilter, plans), failed: true }
     }
-    startAutoModeInBackground(dependencies, { ...input, planFilter }, undefined, control)
+    startAutoModeInBackground(dependencies, { ...input, planFilter, planPoll }, undefined, control)
     started = true
     return { content: AUTO_MODE_TEXT, started: true }
   } catch (error) {
@@ -242,6 +248,7 @@ async function runAutoMode(
       start: planStart(dependencies, input, visited),
       stop: personStop(control.signal, lifetime.signal),
       planFilter: input.planFilter,
+      planPoll: input.planPoll ?? {},
     }
     await say(await autoModeEnding(mode, control.signal, previous))
   } finally {
@@ -278,7 +285,7 @@ async function autoModeEnding(
       }
     }
   }
-  return autoEndNotice(mode.log, mode.root, visited, end)
+  return autoEndNotice(mode, end)
 }
 
 /**
@@ -301,7 +308,7 @@ function runRemainingPlans(
     if (interruption) {
       return interruption
     }
-    const read = plansForPass(() => readAutoPlans(root))
+    const read = plansForPass(() => readAutoPlans(root, mode.planPoll))
     const underway = await awaitUnderwayRun(root, visited, { ...mode, signal: ended }, read)
     if (underway !== undefined) {
       return (await endAfter(log, root, underway)) ?? REPEAT
@@ -370,12 +377,8 @@ function autoUnreadableNotice(runs: number, cause: string): string {
  * `halted` names the plan whose repair the provider rejected permanently, which ended the mode
  * before the rest.
  */
-async function autoEndNotice(
-  log: Log,
-  root: string,
-  visited: ReadonlySet<string>,
-  end: AutoModeEnd,
-): Promise<string> {
+async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<string> {
+  const { log, root, visited } = mode
   const runs = visited.size
   if (end.kind === "interrupted") {
     return autoInterruptedNotice(runs, autoModeResumingPlan(log, root, visited))
@@ -389,7 +392,7 @@ async function autoEndNotice(
   if (end.kind === "delivered") {
     return autoDeliveredNotice(end, countOf(runs, "plan"))
   }
-  const remaining = await unfinishedPlans(root).then(
+  const remaining = await unfinishedPlans(mode).then(
     (plans) => ({ plans }),
     (error: unknown) => ({ cause: autoPlanReadFailure(log, error) }),
   )

@@ -200,6 +200,10 @@ async function writeCheckpoints(root: string): Promise<void> {
 }
 
 const checkpointPolls = {
+  schedule: (root: string) => {
+    const poll: DashboardPlanPoll = {}
+    return () => loadDashboardPlans(root, "schedule", poll)
+  },
   detail: (root: string) => (previous: readonly DashboardPlan[]) =>
     loadDashboardPlans(root, { previous }),
   live: (root: string) => {

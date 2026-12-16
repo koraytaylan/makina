@@ -84,8 +84,8 @@ async function named<T>(what: string, work: () => Promise<T>): Promise<T> {
 }
 
 /** The plans as the dashboard reads them now. */
-function readPlans(root: string): Promise<DashboardPlan[]> {
-  return named("read the plans", () => loadDashboardPlans(root, "schedule"))
+function readPlans({ root, planPoll }: WatchSession): Promise<DashboardPlan[]> {
+  return named("read the plans", () => loadDashboardPlans(root, "schedule", planPoll))
 }
 
 /** The plans in review among `plans`, oldest plan first. */
@@ -202,7 +202,7 @@ async function followRequests(
 > {
   let initialPlans: readonly DashboardPlan[]
   if (preloaded === undefined) {
-    initialPlans = await readPlans(watch.root)
+    initialPlans = await readPlans(watch)
   } else {
     initialPlans = preloaded
   }
@@ -214,7 +214,7 @@ async function followRequests(
   if (halt) {
     return halt
   }
-  const plans = await readPlans(watch.root)
+  const plans = await readPlans(watch)
   const looked = new Set(reviews.map((plan) => plan.slug))
   for (const plan of plans) {
     if (looked.has(plan.slug) && plan.execution === RUN_STATE_LABELS.stopped) {
@@ -371,7 +371,7 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return scoped
   }
   const { log, root, notify, attempted, control } = watch
-  const read = plansForPass(() => readPlans(root))
+  const read = plansForPass(() => readPlans(watch))
   doingNow(watch, "looking for a run under way")
   const underway = await awaitUnderwayRun(
     root,

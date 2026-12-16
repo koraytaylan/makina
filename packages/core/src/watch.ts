@@ -121,6 +121,7 @@ async function beginWatch(
       stop: personStop(control.signal, lifetime.signal),
       runStopSource: "watch",
     },
+    planPoll: {},
     attempted: new Set(history.map(([slug]) => slug)),
     unstarted: new Map(history.map(([slug]) => [slug, undefined])),
     rounds,
