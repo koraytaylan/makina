@@ -66,11 +66,16 @@ async function watch(
     delivery: "steer",
   } as never)
   // The running watch's own notices may arrive meanwhile; the command's answer is the other one.
-  const answer = api.notices
-    .slice(before)
-    .find(
-      (notice) => notice.sessionID === session && !String(notice.description).includes(WAIT_ENDING),
-    )
+  const answer = api.notices.slice(before).find((notice) => {
+    if (notice.sessionID !== session) {
+      return false
+    }
+    const text = String(notice.description)
+    if (argument === "status") {
+      return text.includes("\nPlans in review")
+    }
+    return !text.includes(WAIT_ENDING)
+  })
   return String(answer?.description)
 }
 
