@@ -45,11 +45,11 @@ test("a load bound that holds queued tasks back is announced once, then the queu
     checkpoint: { tasks: {} },
     serialized: (fn: () => Promise<unknown>) => fn(),
     contract: { plan: deps.plan },
-    scaler: { allows: () => false, target: () => 1 },
+    scaler: { allows: () => false, target: () => 1, holdNote: () => "low memory" },
   } as unknown as TaskPoolContext
   await within(runTaskWorkers(deps, context), "the held queue drains", HOLD_GUARD_MS)
   expect(holds).toEqual([[1, 0]])
-  expect(pool.holding).toBe(true)
+  expect(pool.holding).toBe("low memory")
 })
 
 test("a live retry whose retry budget is spent refuses before queuing or changing task status", async () => {
@@ -104,7 +104,7 @@ test("a live retry whose retry budget is spent refuses before queuing or changin
     },
     serialized: (fn: () => Promise<unknown>) => fn(),
     contract: { plan: deps.plan },
-    scaler: { allows: () => false, target: () => 1 },
+    scaler: { allows: () => false, target: () => 1, holdNote: () => "low memory" },
   } as unknown as TaskPoolContext
   await within(runTaskWorkers(deps, context), "live retry exhaustion", HOLD_GUARD_MS)
   expect(retryOutcome).toMatchObject({ kind: "refused" })
@@ -156,7 +156,7 @@ test("a queued failed task whose retry budget is spent restores failed status an
     },
     serialized: (fn: () => Promise<unknown>) => fn(),
     contract: { plan: deps.plan },
-    scaler: { allows: () => true, target: () => 1 },
+    scaler: { allows: () => true, target: () => 1, holdNote: () => "low memory" },
   } as unknown as TaskPoolContext
   await within(runTaskWorkers(deps, context), "queued retry exhaustion", HOLD_GUARD_MS)
   expect(pool.statuses.get(failed.id)).toBe("failed")

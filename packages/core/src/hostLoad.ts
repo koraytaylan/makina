@@ -45,7 +45,7 @@ const MEMORY_FLOOR = 0.1
 const SWAP_CEILING = 0.8
 /** Above this load per processor the machine is busy. */
 const BUSY_LOAD = 1.5
-/** Below this load the machine is idle and can take more work. */
+/** Below this load per processor the machine is idle and can take more work. */
 const IDLE_LOAD = 0.75
 /** How many workers an idle machine gains at a time. */
 const SCALE_STEP = 2
@@ -220,11 +220,24 @@ function readHostLoad(): HostLoad | undefined {
   }
 }
 
+/** The pressure responsible for a reduced task limit, when present. */
+function loadPressure(load: HostLoad): string | undefined {
+  if (load.memoryAvailable < MEMORY_FLOOR) {
+    return "low memory"
+  }
+  if (load.swapUsed >= SWAP_CEILING) {
+    return "high swap use"
+  }
+  if (load.load1 / load.cpuCount > BUSY_LOAD) {
+    return "high CPU load"
+  }
+}
+
 /**
  * The bound on parallel work a machine under `load` deserves.
  *
  * A machine short of memory (little of it available, or its swap nearly full)
- * or busy beyond one load per processor halves the bound, never below the
+ * or busy beyond the per-processor threshold halves the bound, never below the
  * least it must run; an idle machine gains workers again, never beyond the
  * most it may run. A machine that reads as neither keeps the bound it had.
  */
@@ -232,17 +245,14 @@ function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBo
   const floor = Math.max(1, Math.min(bounds.min, bounds.max))
   const ceiling = Math.max(floor, bounds.max)
   const current = Math.min(ceiling, Math.max(floor, target))
-  if (load.memoryAvailable < MEMORY_FLOOR || load.swapUsed >= SWAP_CEILING) {
+  if (loadPressure(load)) {
     return Math.max(floor, Math.floor(current / 2))
   }
-  if (load.load1 / load.cpuCount > BUSY_LOAD) {
-    return Math.max(floor, Math.floor(current / 2))
-  }
-  if (load.load1 < IDLE_LOAD && load.load5 < IDLE_LOAD) {
+  if (Math.max(load.load1, load.load5) / load.cpuCount < IDLE_LOAD) {
     return Math.min(ceiling, current + SCALE_STEP)
   }
   return current
 }
 
 export type { ConcurrencyBounds, HostLoad }
-export { decideConcurrency, macMemoryOf, parseMeminfo, readHostLoad }
+export { decideConcurrency, loadPressure, macMemoryOf, parseMeminfo, readHostLoad }

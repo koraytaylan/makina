@@ -104,7 +104,7 @@ function workingDraft(
   const step = runStep(plan)
   const cards = workingCards(scope, ctx)
   const working = new Set(cards.map((card) => card.task).filter((id) => id !== undefined))
-  let waiting = waitingRows(scope, working, true)
+  let waiting = waitingRows(scope, working, true, ctx.runs.get(plan.slug)?.record?.cards)
   if (step === "gates") {
     waiting = []
   }

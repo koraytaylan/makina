@@ -160,14 +160,16 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
       }
       if (outcome.kind === "bound") {
         // The bound is reached: wait for a task to finish or for the machine's load to change.
-        if (!pool.holding) {
-          pool.holding = true
-          await pool.onHold?.(pool.queue.length, pool.active)
+        const note = scaler.holdNote()
+        if (pool.holding !== note) {
+          pool.holding = note
+          reportTaskStage(deps, outcome.task.id, "queued", { note })
+          await pool.onHold?.(pool.queue.length, pool.active, note)
         }
         await waitForLoadWindow(pool)
         return REPEAT
       }
-      pool.holding = false
+      pool.holding = undefined
       const { task } = outcome
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1
@@ -251,7 +253,7 @@ type ClaimOutcome =
   /** A dependency-ready task the worker may claim. */
   | { kind: "claim"; task: Task }
   /** The machine's load keeps the pool at its bound, so the worker waits. */
-  | { kind: "bound" }
+  | { kind: "bound"; task: Task }
   /** No task is ready, so the worker waits for one to finish. */
   | { kind: "idle" }
 
@@ -272,7 +274,7 @@ function claimOutcome(
     return { kind: "idle" }
   }
   if (!scaler.allows(pool.active)) {
-    return { kind: "bound" }
+    return { kind: "bound", task }
   }
   return { kind: "claim", task }
 }

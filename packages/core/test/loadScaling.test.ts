@@ -2,8 +2,20 @@ import { expect, test } from "bun:test"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { decideConcurrency, type HostLoad } from "../src/hostLoad.ts"
 import { createLoadScaler } from "../src/loadScaling.ts"
+import { nowView } from "../src/nowView.ts"
 import { claimOutcome, createTaskPool } from "../src/taskPool.ts"
 import type { Plan, Task } from "../src/types.ts"
+import {
+  inputs,
+  NOW,
+  only,
+  run,
+  saved,
+  section,
+  stage,
+  plan as viewPlan,
+  task as viewTask,
+} from "./nowViewFixture.ts"
 import { taskFixture } from "./planFixture.ts"
 
 /** The processors of the machine the samples describe. */
@@ -59,7 +71,7 @@ function pool(tasks: Task[]) {
   return createTaskPool(plan, checkpoint)
 }
 
-test("a machine busy beyond one load per processor halves the bound", () => {
+test("a machine above the busy threshold per processor halves the bound", () => {
   const busy = machine({ load1: BUSY_LOAD, load5: BUSY_LOAD })
   expect(decideConcurrency(MAX_WORKERS, busy, { min: 1, max: MAX_WORKERS })).toBe(HALVED_WORKERS)
 })
@@ -104,15 +116,35 @@ test("the scaler follows the machine's load and reports every change", () => {
     () => clock,
   )
   expect(scaler.target()).toBe(BUSY_BOUND)
+  expect(scaler.holdNote()).toBe("task limit 4 of 8 · high CPU load")
   expect(scaler.allows(BUSY_BOUND - 1)).toBe(true)
   expect(scaler.allows(BUSY_BOUND)).toBe(false)
-  load = machine()
+  load = machine({ load1: 2, load5: PROCESSORS })
+  clock += SAMPLE_INTERVAL_MS
+  expect(scaler.target()).toBe(BUSY_BOUND)
+  load = machine({ load1: 2, load5: 2 })
   clock += SAMPLE_INTERVAL_MS
   expect(scaler.target()).toBe(GAINED_BOUND)
+  expect(scaler.holdNote()).toBe("task limit 6 of 8 · recovering capacity")
   expect(lines).toEqual([
     "machine load: task concurrency 8 -> 4",
     "machine load: task concurrency 4 -> 6",
   ])
+})
+
+test("queue notices distinguish memory, swap and unreadable load", () => {
+  const note = (load?: HostLoad) => {
+    const scaler = createLoadScaler(
+      { concurrency: CONFIGURED_WORKERS },
+      () => undefined,
+      () => load,
+    )
+    scaler.target()
+    return scaler.holdNote()
+  }
+  expect(note(machine({ memoryAvailable: 0 }))).toBe("task limit 4 of 8 · low memory")
+  expect(note(machine({ swapUsed: 1 }))).toBe("task limit 4 of 8 · high swap use")
+  expect(note()).toBe("task limit 8 of 8 · load unavailable")
 })
 
 test("a machine that cannot be read keeps the configured bound", () => {
@@ -139,6 +171,27 @@ test("the pool claims a ready task while the bound allows another", () => {
     throw new Error(`expected a claim, got ${outcome.kind}`)
   }
   expect(outcome.task.id).toBe("ready")
+})
+
+test("the next runnable task shows the active load limit and why it is waiting", () => {
+  const slug = "0001-a"
+  const note = "task limit 2 of 8 · low memory"
+  const view = nowView(
+    inputs({
+      plans: [
+        viewPlan(slug, {
+          execution: "running",
+          checkpoint: saved(slug, { phase: "running" }),
+          tasks: [viewTask("t1"), viewTask("t2", { dependsOn: ["t1"] })],
+        }),
+      ],
+      runs: [run(slug, { t1: stage("queued", { note }), t2: stage("queued", { note }) })],
+    }),
+    NOW,
+  )
+  const waiting = section(only(view), "up-next")
+  expect(waiting?.kind === "rows" && waiting.rows[0]?.note).toBe(note)
+  expect(waiting?.kind === "rows" && waiting.rows[1]?.note).not.toBe(note)
 })
 
 test("the pool waits while the machine's load keeps it at its bound", () => {

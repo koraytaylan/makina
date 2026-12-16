@@ -147,7 +147,12 @@ function taskRow(
 }
 
 /** The tasks not started and not at work, as rows; a live run says what each waits for, or that it waits for a slot. */
-function waitingRows(scope: TaskScope, working: ReadonlySet<string>, live: boolean): NowRow[] {
+function waitingRows(
+  scope: TaskScope,
+  working: ReadonlySet<string>,
+  live: boolean,
+  cards?: Readonly<Record<string, StageCard>>,
+): NowRow[] {
   return scope.facts
     .filter(
       (fact) =>
@@ -157,7 +162,11 @@ function waitingRows(scope: TaskScope, working: ReadonlySet<string>, live: boole
     .map((fact) => {
       let note = waitsOn(scope, fact)
       if (note === undefined && live) {
+        const card = cards?.[fact.task.id]
         note = "waits for a free slot"
+        if (card?.stage === "queued" && card.note) {
+          note = oneLine(card.note, NOW_NOTE_CHARACTERS)
+        }
       }
       return taskRow(scope, fact, { mark: "pending", note })
     })

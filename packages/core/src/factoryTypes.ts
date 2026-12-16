@@ -106,10 +106,10 @@ interface TaskPoolState {
   /** Workers still claiming tasks; one leaves in the same step that finds nothing left to claim. */
   workers: number
   wakeups: Array<() => void>
-  /** Told once when the load bound holds queued tasks back, so the run shows why nothing starts. */
-  onHold?: (queued: number, active: number) => Promise<void> | void
-  /** Whether the load bound is holding the queue now; `onHold` is told when it starts. */
-  holding?: boolean
+  /** Told when the load bound holds queued tasks back or changes, so the run shows why nothing starts. */
+  onHold?: (queued: number, active: number, note: string) => Promise<void> | void
+  /** Last reported load limit while the queue is held. */
+  holding?: string
 }
 
 /** Serialize host-owned plan-branch mutations behind one per-run landing chain. */

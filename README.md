@@ -1179,9 +1179,11 @@ not only the configured `concurrency`. The run samples the machine's load
 average, its available memory and its used swap; a machine short of memory (less
 than 10% available, or 80% of the swap in use) or busy beyond 1.5 loads per
 processor halves the number of tasks that may start at once, never below one,
-and an idle machine (a load average below 0.75 over one and five minutes) gets
+and an idle machine (a load average below 0.75 per processor over both one and five minutes) gets
 two workers back every 30 seconds, up to `concurrency`. The bound never cancels a task that already runs; it only
-keeps the next one waiting, and the run's log names every change. The gates of
+keeps the next one waiting. The run logs every change. In the Now view,
+the next ready task shows the current limit, configured maximum and reason
+for the wait. The gates of
 the tasks, the plan gates and the verify tool
 share one process-wide bound (`gate_slots`), so parallel agents queue for the
 free slots instead of running every gate at once.

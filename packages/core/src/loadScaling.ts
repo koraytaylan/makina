@@ -6,7 +6,7 @@
  * carry. A bound that falls never cancels a task that already runs; it only
  * keeps the next one waiting.
  */
-import { decideConcurrency, type HostLoad, readHostLoad } from "./hostLoad.ts"
+import { decideConcurrency, type HostLoad, loadPressure, readHostLoad } from "./hostLoad.ts"
 
 /** The bound on parallel work, as the task pool reads it. */
 interface ConcurrencyScaler {
@@ -14,6 +14,7 @@ interface ConcurrencyScaler {
   allows: (active: number) => boolean
   /** The bound on parallel tasks right now. */
   target: () => number
+  holdNote: () => string
 }
 
 /** How long a sampled load stays current before the machine is sampled again. */
@@ -37,15 +38,18 @@ function createLoadScaler(
   const bound = Math.max(MIN_CONCURRENCY, settings.concurrency)
   const bounds = { min: MIN_CONCURRENCY, max: bound }
   let current = bound
+  let reason = "configured limit"
   // Never sampled: the first bound is read from the machine before any task starts.
   let sampledAt = Number.NEGATIVE_INFINITY
   const refresh = (): void => {
     sampledAt = now()
     const load = sampler()
     if (load === undefined) {
+      reason = "load unavailable"
       return
     }
     const next = decideConcurrency(current, load, bounds)
+    reason = loadPressure(load) ?? "recovering capacity"
     if (next === current) {
       return
     }
@@ -61,6 +65,7 @@ function createLoadScaler(
   return {
     allows: (active: number) => active < target(),
     target,
+    holdNote: () => `task limit ${current} of ${bound} · ${reason}`,
   }
 }
 

@@ -210,11 +210,11 @@ async function runActiveFactory(
   )
   await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
-  pool.onHold = (queued, active) =>
+  pool.onHold = (queued, active, note) =>
     roleMilestone(
       activeDeps.api,
       activeDeps.invokingSessionID,
-      `Holding ${queued} queued task(s) while ${active} run: the machine's load bound is reached.`,
+      `Holding ${queued} queued task(s) while ${active} run. ${note}.`,
       { stage: "queue" },
     )
   const serialized = landingChain(checkpoint)
