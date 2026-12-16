@@ -130,30 +130,21 @@ async function advanceOpenCursor(
   }
 }
 
-/** Act on what the look found; see {@link followDelivery}. */
+/** An open request needs no run lock unless a full look advanced the feedback cursor. */
 async function settle(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
   service: DeliveryService,
-  look: DeliveryLook,
-): Promise<DeliveryFollowing> {
+  look: SettledLook,
+): Promise<string> {
   const settlement = { deps, checkpoint, service, request: look.request }
-  switch (look.kind) {
-    case "changes":
-      return { kind: "round" }
-    case "open":
-      if (look.cursor !== undefined && look.cursor !== checkpoint.delivery.feedbackCursor) {
-        await advanceOpenCursor(deps, checkpoint, look.cursor)
-      }
-      return { kind: "report", report: openReport(settlement, checkpoint) }
-    default:
-      return {
-        kind: "report",
-        report: await underRunLock(settlement, (current) =>
-          settleLookedRequest(settlement, look, current),
-        ),
-      }
+  if (look.kind === "open") {
+    if (look.cursor !== undefined && look.cursor !== checkpoint.delivery.feedbackCursor) {
+      await advanceOpenCursor(deps, checkpoint, look.cursor)
+    }
+    return openReport(settlement, checkpoint)
   }
+  return underRunLock(settlement, (current) => settleLookedRequest(settlement, look, current))
 }
 
 async function withRequestOperation<T, Result>(
@@ -169,7 +160,7 @@ async function withRequestOperation<T, Result>(
   const { read, act, report, existingService } = handlers
   const { delivery } = checkpoint
   if (deps.signal?.aborted) {
-    return report(stoppedSettlement(deps, delivery))
+    return report(stoppedSettlement(deps, delivery, checkpoint.phase))
   }
   let service: DeliveryService | undefined
   try {
@@ -178,7 +169,7 @@ async function withRequestOperation<T, Result>(
     return await act(service, result)
   } catch (error) {
     if (deps.signal?.aborted) {
-      return report(stoppedSettlement(deps, delivery))
+      return report(stoppedSettlement(deps, delivery, checkpoint.phase))
     }
     let cause = errorMessage(error)
     if (service !== undefined) {
@@ -188,7 +179,7 @@ async function withRequestOperation<T, Result>(
       })
     }
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
-    return report(lookFailure(deps.plan.slug, delivery, cause))
+    return report(lookFailure(checkpoint, cause))
   }
 }
 
@@ -242,11 +233,36 @@ function followDelivery(
   existingService?: DeliveryService,
 ): Promise<DeliveryFollowing> {
   return withRequestLook(deps, checkpoint, {
-    act: (service, look) => settle(deps, checkpoint, service, look),
+    act: async (service, look): Promise<DeliveryFollowing> => {
+      if (look.kind === "changes") {
+        return { kind: "round" }
+      }
+      return { kind: "report", report: await settle(deps, checkpoint, service, look) }
+    },
     report: (report) => ({ kind: "report", report }),
     existingService,
   })
 }
 
+/** Follow only a merge or closure when this watch cannot act on feedback. */
+function followRequestState(
+  deps: FactoryDeps,
+  checkpoint: ReviewCheckpoint,
+  existingService?: DeliveryService,
+): Promise<string> {
+  return withRequestRead(deps, checkpoint, {
+    act: (service, request) => settle(deps, checkpoint, service, { kind: request.state, request }),
+    report: (text) => text,
+    existingService,
+  })
+}
+
 export type { DeliveryFollowing }
-export { closeRequestRun, followDelivery, settleLookedRequest, withRequestLook, withRequestRead }
+export {
+  closeRequestRun,
+  followDelivery,
+  followRequestState,
+  settleLookedRequest,
+  withRequestLook,
+  withRequestRead,
+}

@@ -249,9 +249,13 @@ test("changes a reviewer asked for go on to a run, unless the look alone is aske
     })
     expect(await unchangedStart(fixture)).toEqual({ answered: undefined, unchanged: true })
     const before = await repositoryState(fixture.root)
+    const asked = github.requests.length
     expect(await startAnswer(fixture, { withoutRound: true })).toBe(
-      `nothing to run: plan ${fixture.slug} is in review; changes are requested on the pull request ${fixture.url}, and this look starts no feedback round for them: /makina-implement ${fixture.slug} runs it`,
+      `nothing to run: plan ${fixture.slug} is in review; pull request ${fixture.url} is open`,
     )
+    expect(github.requests.slice(asked).map(({ path }) => path)).toEqual([
+      `/repos/${REPOSITORY}/pulls/${fixture.number}`,
+    ])
     expect(await repositoryState(fixture.root)).toBe(before)
     expect((await savedRun(fixture))?.phase).toBe("review")
   })
@@ -284,19 +288,5 @@ test("an un-gated stopped round settles a merged request instead of resuming loc
     const report = await startAnswer(fixture)
     expect(report).toStartWith(`completed: plan ${fixture.slug} — pull request ${fixture.url}`)
     expect((await savedRun(fixture))?.phase).toBe("landed")
-  })
-})
-
-test("a mode look-only check on a feedback-stopped plan settles a merged request and skips open", async () => {
-  await withFakeGithub(GITHUB, async (github) => {
-    const fixture = await reviewFixture(github)
-    fixture.checkpoint.delivery.feedbackStopped = true
-    await stopRun(fixture)
-    const open = await unchangedStart(fixture, { byMode: true, withoutRound: true })
-    expect([open.unchanged, open.answered?.includes("a feedback round")]).toEqual([true, true])
-    const commit = await mergeOnForge(fixture, "merge")
-    github.merge(fixture.number, commit)
-    const merged = await startAnswer(fixture, { byMode: true, withoutRound: true })
-    expect(merged).toStartWith(`completed: plan ${fixture.slug} — pull request ${fixture.url}`)
   })
 })

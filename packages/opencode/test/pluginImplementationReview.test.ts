@@ -130,7 +130,7 @@ test("a mode's look alone at a plan in review with changes requested starts no f
     )
     expect(looked.result.started).toBeUndefined()
     expect(looked.result.content).toContain(
-      `nothing to run: plan ${RESULT_SLUG} is in review; changes are requested on the pull request ${url}, and this look starts no feedback round for them: /makina-implement ${RESULT_SLUG} runs it`,
+      `nothing to run: plan ${RESULT_SLUG} is in review; pull request ${url} is open`,
     )
     expect(await looked.settled).toBe("unfinished")
     expect(api.children).toEqual([])

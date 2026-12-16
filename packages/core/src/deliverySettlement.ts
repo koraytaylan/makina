@@ -90,19 +90,27 @@ function staysInReview(slug: string): string {
   return `plan ${slug} stays in review`
 }
 
-/**
- * The report of a look or settlement that failed before it changed the run: never a run outcome,
- * since the run rests in review and nothing about it needs repair.
- */
-function lookFailure(slug: string, delivery: DeliveryRecord, cause: string): string {
+function unchangedPhase(slug: string, phase: Checkpoint["phase"]): string {
+  if (phase === "stopped") {
+    return `plan ${slug} stays stopped`
+  }
+  return staysInReview(slug)
+}
+
+function lookFailure(checkpoint: ReviewCheckpoint, cause: string): string {
+  const { slug, delivery, phase } = checkpoint
   return refusalOf(
-    `could not look at ${requestName(delivery)}: ${refusalReason(cause)}; ${staysInReview(slug)}`,
+    `could not look at ${requestName(delivery)}: ${refusalReason(cause)}; ${unchangedPhase(slug, phase)}`,
   )
 }
 
 /** The report of a stop a person requested while a settlement waited. */
-function stoppedSettlement(deps: FactoryDeps, delivery: DeliveryRecord): string {
-  return `stopped safely before settling the ${requestName(delivery)}: ${stopCause(deps)}; nothing changed, and ${staysInReview(deps.plan.slug)}`
+function stoppedSettlement(
+  deps: FactoryDeps,
+  delivery: DeliveryRecord,
+  phase: Checkpoint["phase"] = "review",
+): string {
+  return `stopped safely before settling the ${requestName(delivery)}: ${stopCause(deps)}; nothing changed, and ${unchangedPhase(deps.plan.slug, phase)}`
 }
 
 /**

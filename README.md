@@ -2871,8 +2871,11 @@ limits.
 
 A plan whose run stopped after its delivery, such as a feedback round that
 could not be answered, is not in flight even while its request is open:
-another plan may start, and that request is not looked at again until you
-run the plan.
+another plan may start. When feedback stops without a gated answer waiting
+to be pushed, the watch still checks for a merge or closure. A merge can
+advance your local base and land the plan. A closure stops further checks.
+If the forge cannot be reached, the watch reports why and leaves the plan
+stopped. Only a named start can resume the feedback round.
 
 **Carried base commits are published.** When the run's base holds commits the
 remote's base branch does not have yet (commits made locally and never
@@ -2904,7 +2907,9 @@ that applies:
    `/makina-implement <plan>` does: a merged request is landed, a closed one
    stops its run, changes a reviewer requested start a feedback round, and
    an open one changes nothing. When `source.title` excludes a plan, the watch
-   still checks for a merge or closure but starts no feedback round for it. With
+   checks only for a merge or closure. It skips the feedback listings on
+   every such check, including for plans outside a named item's scope and
+   rounds the watch has already tried without an answer. With
    `[delivery] kind = "pull_request"` it then waits while a request is still
    open, so one plan is in flight at a time.
 3. **Implements the next plan** that is ready, resuming stopped, failed or

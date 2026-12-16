@@ -9,7 +9,12 @@
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { sameRequest } from "./deliveryRecord.ts"
-import { closeRequestRun, followDelivery, withRequestRead } from "./deliverySettle.ts"
+import {
+  closeRequestRun,
+  followDelivery,
+  followRequestState,
+  withRequestRead,
+} from "./deliverySettle.ts"
 import {
   closeSeen,
   feedbackLeft,
@@ -21,7 +26,6 @@ import {
 } from "./deliverySettlement.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { noop } from "./noop.ts"
-import { implementInvocation } from "./permissions.ts"
 import { type DeliveryService, deliveryResumeRefusal } from "./services.ts"
 
 /**
@@ -124,35 +128,36 @@ interface StoppedDeliveryAnswer {
 async function settleStoppedDelivery(
   deps: FactoryDeps,
   saved: Checkpoint | undefined,
+  stateOnly: boolean,
 ): Promise<StoppedDeliveryAnswer> {
   if (!isStoppedDelivery(saved)) {
     return { saved }
   }
   const stopped = saved
   const found = await withRequestRead<
-    { readonly state: "open" | "merged" | "closed"; readonly service: DeliveryService } | undefined
+    { readonly state: "open" | "merged" | "closed"; readonly service: DeliveryService } | string
   >(deps, stopped, {
     act: (service, request) => Promise.resolve({ state: request.state, service }),
-    report: () => undefined,
+    report: (text) => text,
   })
-  if (found?.state === "merged") {
+  if (typeof found === "string") {
+    if (stateOnly) {
+      return { saved, report: found }
+    }
+    return { saved }
+  }
+  if (found.state === "merged") {
     return { saved: await restStoppedRunInReview(deps, stopped), service: found.service }
   }
-  if (found?.state === "closed" && stopped.delivery.closed !== true) {
+  if (found.state === "closed" && stopped.delivery.closed !== true) {
     return { saved, report: await stopOnClosedRequest(deps, stopped) }
   }
   return { saved }
 }
 
-/** The answer of a look that found changes requested and was asked to start no round for them. */
-function roundNotStarted(deps: FactoryDeps, checkpoint: ReviewCheckpoint): string {
-  const { slug } = deps.plan
-  return `nothing to run: plan ${slug} is in review; changes are requested on the ${requestName(checkpoint.delivery)}, and this look starts no feedback round for them: ${implementInvocation(deps.toolCalling, slug)} runs it`
-}
-
 /** How one start of a delivered plan differs from a person's `/makina-implement <plan>`. */
 interface DeliveredStart {
-  /** The look alone is asked for: requested changes are reported and no feedback round starts. */
+  /** Check for a merge or closure without reading feedback or admitting a run. */
   readonly withoutRound?: boolean | undefined
   /** A mode starts the plan, auto mode or the watch, and no person who named it. */
   readonly byMode?: boolean | undefined
@@ -181,22 +186,11 @@ function leftByMode(
   return undefined
 }
 
-/**
- * Answer the start of a delivered plan before any admission. Resolves with the report that answers
- * the start without a run, or undefined when a run is to be admitted: the plan was never delivered,
- * its run is stopped and its request neither merged nor was closed unseen (an ordinary resume), or
- * a trusted reviewer asked for changes, which a feedback round answers. `start.withoutRound` asks
- * for the look alone: requested changes are then reported and no round starts. `start.byMode` says
- * a mode starts the plan: a run whose record says its request's close was seen is then answered as
- * left for a person, on the record read here and on the one read again once the look is over, so a
- * mode that chose the plan before another start recorded the close resumes nothing either.
- */
 async function modeStoppedAnswer(
   deps: FactoryDeps,
   start: DeliveredStart,
-  lookAtFeedbackStop: boolean,
 ): Promise<string | undefined> {
-  if (start.byMode !== true) {
+  if (!(start.byMode || start.withoutRound)) {
     return undefined
   }
   const current = await loadCheckpoint(deps.root, deps.plan.slug)
@@ -204,12 +198,22 @@ async function modeStoppedAnswer(
   if (after !== undefined) {
     return after
   }
-  if (lookAtFeedbackStop && current?.delivery !== undefined) {
-    return feedbackLeftForPerson(deps.plan.slug, current.delivery)
+  if (start.withoutRound) {
+    return `nothing to run: plan ${deps.plan.slug} is no longer in review`
   }
   return undefined
 }
 
+/**
+ * Answer the start of a delivered plan before any admission. Resolves with the report that answers
+ * the start without a run, or undefined when a run is to be admitted: the plan was never delivered,
+ * its run is stopped and its request neither merged nor was closed unseen (an ordinary resume), or
+ * a trusted reviewer asked for changes, which a feedback round answers. `start.withoutRound` asks
+ * only for settlement, even if the plan changed since selection. `start.byMode` says
+ * a mode starts the plan: a run whose record says its request's close was seen is then answered as
+ * left for a person, on the record read here and on the one read again once the look is over, so a
+ * mode that chose the plan before another start recorded the close resumes nothing either.
+ */
 async function answerDeliveredPlan(
   deps: FactoryDeps,
   start: DeliveredStart = {},
@@ -231,20 +235,24 @@ async function answerDeliveredPlan(
       return refusal
     }
   }
-  const { saved, report, service } = await settleStoppedDelivery(deps, loaded)
+  const { saved, report, service } = await settleStoppedDelivery(
+    deps,
+    loaded,
+    start.withoutRound === true,
+  )
   if (report !== undefined) {
     return report
   }
   if (saved?.phase !== "review" || saved.delivery === undefined) {
-    return modeStoppedAnswer(deps, start, lookAtFeedbackStop)
+    return modeStoppedAnswer(deps, start)
   }
   const checkpoint: ReviewCheckpoint = { ...saved, delivery: saved.delivery }
+  if (start.withoutRound) {
+    return followRequestState(deps, checkpoint, service)
+  }
   const following = await followDelivery(deps, checkpoint, service)
   if (following.kind === "report") {
     return following.report
-  }
-  if (start.withoutRound === true) {
-    return roundNotStarted(deps, checkpoint)
   }
   return undefined
 }

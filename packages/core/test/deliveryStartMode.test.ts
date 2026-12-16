@@ -6,11 +6,12 @@
 import { expect, test } from "bun:test"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
+import { CHECKPOINT_FILE, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { deliveryRecordIssue } from "../src/deliveryRecord.ts"
 import { feedbackLeftForPerson } from "../src/deliverySettlement.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { isFeedbackRun } from "../src/feedbackAdmission.ts"
+import { mergeOnForge } from "./deliveryFixtures.ts"
 import {
   REPOSITORY,
   type ReviewFixture,
@@ -123,5 +124,72 @@ test("a stopped feedback run that already committed a round correction is still 
       unchanged: true,
     })
     expect(github.requests.length).toBe(asked)
+  })
+})
+
+test("a watch reports a refused look at stopped feedback without changing the run", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    const token = "wrong-test-token"
+    const { answered, unchanged } = await unchangedStart(fixture, {
+      byMode: true,
+      withoutRound: true,
+      token,
+    })
+    expect(unchanged).toBe(true)
+    expect(answered).toStartWith(`refused: could not look at pull request ${fixture.url}: `)
+    expect(answered).toEndWith(`plan ${fixture.slug} stays stopped`)
+    expect(answered).not.toContain(token)
+  })
+})
+
+test("a state-only look with no remaining delivery cannot start an implementation", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    await saveCheckpoint(fixture.root, {
+      ...fixture.checkpoint,
+      delivery: undefined,
+      phase: "stopped",
+    })
+    const asked = github.requests.length
+    expect(await unchangedStart(fixture, { byMode: true, withoutRound: true })).toEqual({
+      answered: `nothing to run: plan ${fixture.slug} is no longer in review`,
+      unchanged: true,
+    })
+    expect(github.requests.length).toBe(asked)
+  })
+})
+
+test("stopping a watch look at a stopped request leaves it stopped and asks the forge nothing", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const controller = new AbortController()
+    const fixture = await reviewFixture(github, { signal: controller.signal })
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    const asked = github.requests.length
+    controller.abort(new Error("stop"))
+    const { answered, unchanged } = await unchangedStart(fixture, {
+      byMode: true,
+      withoutRound: true,
+    })
+    expect(unchanged).toBe(true)
+    expect(answered).toEndWith(`plan ${fixture.slug} stays stopped`)
+    expect(github.requests.length).toBe(asked)
+  })
+})
+
+test("a mode look-only check on a feedback-stopped plan settles a merged request and skips open", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const fixture = await reviewFixture(github)
+    fixture.checkpoint.delivery.feedbackStopped = true
+    await stopRun(fixture)
+    const open = await unchangedStart(fixture, { byMode: true, withoutRound: true })
+    expect([open.unchanged, open.answered?.includes("a feedback round")]).toEqual([true, true])
+    const commit = await mergeOnForge(fixture, "merge")
+    github.merge(fixture.number, commit)
+    const merged = await startAnswer(fixture, { byMode: true, withoutRound: true })
+    expect(merged).toStartWith(`completed: plan ${fixture.slug} — pull request ${fixture.url}`)
   })
 })
