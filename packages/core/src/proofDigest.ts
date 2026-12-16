@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
-import { join, resolve, sep } from "node:path"
+import { dirname, join, resolve, sep } from "node:path"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { buildDirectory, executionVariables } from "./execution.ts"
@@ -145,7 +145,7 @@ async function digestEntries(
 
 async function hashedInputs(patterns: string[], directory: string, signal?: AbortSignal) {
   const matches = await inputPaths(patterns, directory, signal)
-  const closure = await inputClosure([...matches], directory, signal)
+  const closure = await inputClosure(matches, directory, signal)
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
   const hashed = await mapBounded(ordered, INPUT_HASH_CONCURRENCY, async ([path, info]) => {
     signal?.throwIfAborted()
@@ -166,7 +166,7 @@ async function hashedInputs(patterns: string[], directory: string, signal?: Abor
  * descent, so nothing outside the checkout or behind a symlink is ever read.
  */
 async function inputClosure(
-  matches: string[],
+  matches: ReadonlySet<string>,
   directory: string,
   signal?: AbortSignal,
 ): Promise<Map<string, Stats>> {
@@ -192,18 +192,29 @@ async function inputClosure(
     }
     await forEachSequentially(subdirs, expandDirectory)
   }
-  const visit = async (path: string): Promise<void> => {
-    signal?.throwIfAborted()
-    if (closure.has(path)) {
-      return
+  // A matched directory already covers its descendants, independent of glob order.
+  const roots = [...matches].filter((path) => {
+    let parent = dirname(path)
+    while (parent !== "." && parent !== sep) {
+      if (matches.has(parent)) {
+        return false
+      }
+      parent = dirname(parent)
     }
-    const info = await checkedInput(path, { root, canonical })
+    return true
+  })
+  const entries = await mapBounded(
+    roots,
+    INPUT_HASH_CONCURRENCY,
+    async (path) => ({ path, info: await checkedInput(path, { root, canonical }) }),
+    { parent: signal },
+  )
+  await forEachSequentially(entries, async ({ path, info }) => {
     closure.set(path, info)
     if (info.isDirectory()) {
       await expandDirectory(path)
     }
-  }
-  await forEachSequentially(matches, visit)
+  })
   return closure
 }
 

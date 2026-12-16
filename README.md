@@ -2303,9 +2303,13 @@ proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
 To measure the difference, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
-It runs five checks over 2,000 tracked and 100 untracked files and reports
-cache hits, elapsed milliseconds and time spent running commands for each
-sweep. The first sweep of each kind starts cold.
+It runs five checks on both 2,000 and 20,000 tracked files plus 100 untracked
+files and reports cache hits, elapsed milliseconds and command time per sweep.
+The first sweep of each kind starts cold. It also times hashing `src/**` and
+looking up review evidence for a check no architect requested. Makina skips
+reading those inputs when neither the memory cache nor the stored proofs have
+a candidate for that check in that checkout. A candidate still needs a full
+match against the current inputs.
 
 Successful results are cached in a bounded in-memory cache and persisted in a
 bounded store under the state home (`proofs/`), so a plugin reload or restart

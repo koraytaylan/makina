@@ -14,8 +14,9 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 import { findSequentially, mapBounded } from "./sequential.ts"
-import { sha256Hex } from "./sha256.ts"
+import { DIGEST_PATTERN, sha256Hex } from "./sha256.ts"
 import { makinaStateHome } from "./stateHome.ts"
+import type { Gate } from "./types.ts"
 import { verificationRegistry } from "./verificationRegistry.ts"
 
 /** Bound on cached successful proofs; the least recently used proof is evicted first. */
@@ -31,22 +32,50 @@ const PERSISTED_PROOF_LOW_WATER = 768
 const PROOF_STAT_CONCURRENCY = 32
 
 /** Earlier versions could accept a pipeline whose producer failed. */
-function proofKey(digest: string, checked: boolean): string {
+function proofKey(digest: string, checked: boolean, prefix = ""): string {
   let choice: "checked" | "unchecked"
   if (checked) {
     choice = "checked"
   } else {
     choice = "unchecked"
   }
-  return `v4:${choice}:${digest}`
+  return `${prefix}v4:${choice}:${digest}`
+}
+
+/** A negative lookup hint only. A candidate still needs the complete current proof key. */
+function proofPrefix(gate: Gate, directory: string): string {
+  if (!gate.requestOnly) {
+    return ""
+  }
+  return `${sha256Hex(JSON.stringify([directory, gate]))}.`
+}
+
+/** Index request-only proofs by their filenames so eviction and restarts need no separate state. */
+async function recordedCandidates(gates: Gate[], directory: string): Promise<Gate[]> {
+  if (gates.length === 0) {
+    return []
+  }
+  let names: string[]
+  try {
+    names = await unlessMissing(readdir(persistedProofDirectory()), [])
+  } catch (error) {
+    appendDiagnostic(`proof listing unreadable: ${errorMessage(error)}`)
+    return gates
+  }
+  const prefixes = new Set<string>()
+  for (const name of [...names, ...verificationRegistry().cache.keys()]) {
+    const [prefix] = name.split(".", 1)
+    prefixes.add(`${prefix}.`)
+  }
+  return gates.filter((gate) => prefixes.has(proofPrefix(gate, directory)))
 }
 
 /** Cached proofs acceptable to a request, strongest first. */
-function acceptableKeys(digest: string, checked: boolean): string[] {
+function acceptableKeys(digest: string, checked: boolean, prefix = ""): string[] {
   if (checked) {
-    return [proofKey(digest, true)]
+    return [proofKey(digest, true, prefix)]
   }
-  return [proofKey(digest, true), proofKey(digest, false)]
+  return [proofKey(digest, true, prefix), proofKey(digest, false, prefix)]
 }
 
 /** Mark a cached proof as reused so evidence never presents it as a fresh execution. */
@@ -102,7 +131,12 @@ function persistedProofDirectory(): string {
 }
 
 function persistedProofPath(key: string): string {
-  return join(persistedProofDirectory(), `${sha256Hex(key)}.json`)
+  const [group] = key.split(".", 1)
+  let prefix = ""
+  if (group && DIGEST_PATTERN.test(group)) {
+    prefix = `${group}.`
+  }
+  return join(persistedProofDirectory(), `${prefix}${sha256Hex(key)}.json`)
 }
 
 /**
@@ -200,6 +234,8 @@ export {
   PERSISTED_PROOF_LOW_WATER,
   persistedProofDirectory,
   proofKey,
+  proofPrefix,
+  recordedCandidates,
   reusedProof,
   storeProof,
 }

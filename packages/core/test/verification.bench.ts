@@ -4,12 +4,16 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
+import { recordedPlanTierProofs } from "../src/planTierProofs.ts"
+import { proofDigest } from "../src/proofDigest.ts"
 import { mapBounded, mapSequentially } from "../src/sequential.ts"
-import type { Gate } from "../src/types.ts"
+import type { Gate, Plan } from "../src/types.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { taskFixture } from "./planFixture.ts"
 
 const scratch = scratchDirectories("makina-proof-benchmark-")
 const SMALL_CHECKOUT = 2000
@@ -60,6 +64,31 @@ async function measure(root: string, gates: Gate[], scope: string, tracked: numb
   )
 }
 
+async function measureEvidence(root: string, tracked: number) {
+  const task = taskFixture()
+  const gate = { name: "suite", command: "test -s src/0", inputs: ["src/**"] }
+  const plan: Plan = {
+    dir: root,
+    relPath: ".",
+    slug: "0001-benchmark",
+    status: "todo",
+    dependsOn: [],
+    architecture: "Benchmark",
+    scope: "Measure proofs",
+    tasks: [task],
+    checks: [gate],
+  }
+  const config = parseFactoryConfig("")
+  const start = performance.now()
+  const proofs = await recordedPlanTierProofs({ plan, task, config }, root)
+  const missingMs = performance.now() - start
+  const globStart = performance.now()
+  await proofDigest(gate, root)
+  const globMs = performance.now() - globStart
+  process.stdout.write(`${JSON.stringify({ tracked, missingMs, globMs })}\n`)
+  return proofs
+}
+
 test.each([SMALL_CHECKOUT, LARGE_CHECKOUT])(
   "measure cold and warm task gate sweeps on %i tracked files",
   async (tracked) => {
@@ -85,6 +114,7 @@ test.each([SMALL_CHECKOUT, LARGE_CHECKOUT])(
     ]
     expect(declared).toEqual(expected)
     expect(checkout).toEqual(expected)
+    expect(await measureEvidence(root, tracked)).toEqual([])
   },
   TIMEOUT_MS,
 )

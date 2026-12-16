@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -7,7 +7,10 @@ import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
 import { architectTaskChecks } from "../src/planChecks.ts"
 import { recordedPlanTierProofs } from "../src/planTierProofs.ts"
+import { persistedProofDirectory } from "../src/proofCache.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
+import { verificationRegistry } from "../src/verificationRegistry.ts"
+import { withStateHome } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { checkout, gatesDirectories } from "./gatesFixtures.ts"
 import { taskFixture } from "./planFixture.ts"
@@ -50,11 +53,49 @@ test("a repo-wide gate a role proved through verify on this checkout is read bac
   const root = await checkout()
   const config = configWith("cat input # plan-tier proof read back")
   expect(await verifyByName(config, root, "check")).toMatchObject([{ passed: true }])
+  verificationRegistry().cache.clear()
   const proofs = await recordedPlanTierProofs({ plan, task, config }, root)
   expect(proofs).toHaveLength(1)
   expect(proofs[0]).toMatchObject({ passed: true, reused: true })
   expect(proofs[0]?.output).toContain("gate 'check'")
 })
+
+test("an unrequested plan check never reads the checkout, even beside a recorded proof", async () => {
+  const root = await checkout()
+  const config = configWith("cat input")
+  config.gates.push({ name: "other", command: "cat input", inputs: ["input"] })
+  await verifyByName(config, root, "other")
+  const snapshot = spyOn(await import("../src/checkoutSnapshot.ts"), "checkoutSnapshot")
+  const hash = spyOn(await import("../src/snapshotEntries.ts"), "hashRegularFile")
+  try {
+    const proofs = await recordedPlanTierProofs({ plan, task, config }, root)
+    expect(proofs).toHaveLength(1)
+    expect(snapshot).not.toHaveBeenCalled()
+    expect(hash).toHaveBeenCalledTimes(1)
+    config.gates = [{ name: "absent", command: "cat input", inputs: ["input"] }]
+    expect(await recordedPlanTierProofs({ plan, task, config }, root)).toEqual([])
+    expect(hash).toHaveBeenCalledTimes(1)
+  } finally {
+    snapshot.mockRestore()
+    hash.mockRestore()
+  }
+})
+
+test("an unreadable disk index still finds an in-memory proof and rechecks overlapping inputs", () =>
+  withStateHome("makina-evidence-", async () => {
+    const root = await checkout()
+    await mkdir(join(root, "out"))
+    const file = join(root, "out", "dep")
+    await writeFile(file, "a")
+    await mkdir(join(persistedProofDirectory(), ".."), { recursive: true })
+    await writeFile(persistedProofDirectory(), "unavailable")
+    const config = configWith("cat out/dep")
+    config.gates[0].inputs = ["out/dep", "out", "out/**"]
+    await verifyByName(config, root, "check")
+    expect(await recordedPlanTierProofs({ plan, task, config }, root)).toHaveLength(1)
+    await writeFile(file, "b")
+    expect(await recordedPlanTierProofs({ plan, task, config }, root)).toEqual([])
+  }))
 
 test("no repo-wide proof is reported when none was recorded or the checkout changed since", async () => {
   const root = await checkout()

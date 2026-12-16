@@ -2,6 +2,7 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import type { GateResult } from "./gateResult.ts"
 import { acceptanceChecks, architectTaskChecks, planScopedChecks } from "./planChecks.ts"
+import { recordedCandidates } from "./proofCache.ts"
 import { sweepInputReader } from "./proofDigest.ts"
 import { mapSequentially } from "./sequential.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
@@ -23,9 +24,11 @@ async function recordedPlanTierProofs(
 ): Promise<GateResult[]> {
   const planTier = new Set(planScopedChecks(plan, config).map((gate) => gate.name))
   const accepted = new Set(acceptanceChecks(task, config).map((gate) => gate.name))
-  const gates = architectTaskChecks(plan, task, config).filter(
+  signal?.throwIfAborted()
+  const catalog = architectTaskChecks(plan, task, config).filter(
     (gate) => planTier.has(gate.name) && !accepted.has(gate.name),
   )
+  const gates = await recordedCandidates(catalog, worktree)
   let sharedSnapshot = precomputedSnapshot
   if (sharedSnapshot === undefined && gates.some((gate) => gate.inputs === undefined)) {
     signal?.throwIfAborted()

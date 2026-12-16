@@ -2,7 +2,14 @@
 import { errorMessage } from "./errorMessage.ts"
 import { failedExecution, failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import type { GateResult } from "./gateResult.ts"
-import { acceptableKeys, cachedProof, proofKey, reusedProof, storeProof } from "./proofCache.ts"
+import {
+  acceptableKeys,
+  cachedProof,
+  proofKey,
+  proofPrefix,
+  reusedProof,
+  storeProof,
+} from "./proofCache.ts"
 import {
   type CheckoutProofRead,
   checkoutProofRead,
@@ -100,7 +107,7 @@ async function reusableProof(
     return {}
   }
   const { digest, snapshot } = read
-  const cached = await cachedProof(acceptableKeys(digest, checked))
+  const cached = await cachedProof(acceptableKeys(digest, checked, proofPrefix(gate, directory)))
   if (cached) {
     return { proof: reusedProof(cached), digest, snapshot }
   }
@@ -159,12 +166,13 @@ async function verifiedGate(
   if (proof.bypassCache) {
     return run()
   }
-  const cached = await cachedProof(acceptableKeys(digest, checked))
+  const prefix = proofPrefix(gate, directory)
+  const cached = await cachedProof(acceptableKeys(digest, checked, prefix))
   if (cached) {
     return reusedProof(cached)
   }
   const state = verificationRegistry()
-  const key = proofKey(digest, checked)
+  const key = proofKey(digest, checked, prefix)
   // Callers wait for existing work, but never cancel another caller's proof.
   const pending = state.pending.get(key)
   if (pending) {
@@ -174,7 +182,7 @@ async function verifiedGate(
   }
   // Another mode's failure is judged by different rules, so it is never adopted; only
   // its success is reused, through the cache, when the mode is acceptable.
-  const otherMode = state.pending.get(proofKey(digest, !checked))
+  const otherMode = state.pending.get(proofKey(digest, !checked, prefix))
   if (otherMode) {
     await settledProof(otherMode, signal)
     return verifiedGate(gate, directory, execute, proof)
