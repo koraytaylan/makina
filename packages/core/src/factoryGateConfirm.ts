@@ -57,6 +57,7 @@ async function confirmFailures(
     return { results, unstable }
   }
   await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
+  let ranConfirmation = false
   let violation = false
   const confirmed = await mapSequentially(results, async (result, index) => {
     const gate = gates[index]
@@ -87,6 +88,7 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       rejectCheckoutChanges: true,
       bypassCache: true,
     })) as [GateResult]
+    ranConfirmation = true
     violation = again.violation === true
     if (again.passed) {
       deps.log(
@@ -99,7 +101,7 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       output: `${result.output}\nSecond attempt\n${again.output}\n${confirmationNote(again)}`,
     }
   })
-  if (unstable.length > 0) {
+  if (ranConfirmation) {
     await verifySweepInputs(gates, confirmed, integrationWorktree, {
       signal: deps.signal,
       onResult: rows?.result,

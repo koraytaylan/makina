@@ -2324,9 +2324,9 @@ proofs whose inputs changed. Before accepting a checked sweep that shares a
 checkout snapshot, makina verifies it again on disk. If the checkout changed,
 the last gate's row in the Now view changes to failed. Makina also rechecks
 declared inputs, including ignored files and inputs of cached gates, before
-accepting the sweep and after a failed gate passes on its second run. Even
-when a later command fails, makina rechecks the inputs of gates that passed.
-If the command changed them, the affected gates fail and no automatic fix runs.
+accepting the sweep and after rerunning failed gates. If a later command
+changes a passed gate’s inputs, even when that command fails, the affected
+gate fails and the host skips automatic fixes and architect corrections.
 Preflight checks, witness constraint checks, replayed task gates and the
 second run of a failed plan gate skip the proof cache. Each command still runs.
 Fresh checks can share a checkout snapshot between commands when the preceding

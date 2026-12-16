@@ -219,33 +219,37 @@ test("runArchitectScope wraps unconfirmed finishAfterTurn failures in Unrestored
   ).rejects.toBeInstanceOf(UnrestoredCheckoutError)
 })
 
-test("a passing confirmation cannot invalidate an earlier declared input", async () => {
-  const worktree = await checkout()
-  await mkdir(join(worktree, "out"))
-  await writeFile(join(worktree, "out", "dep"), "original")
-  const pass = await checkoutState(worktree)
-  const gates = [
-    { name: "first", command: "grep -q original out/dep", inputs: ["out/dep"] },
-    {
-      name: "second",
-      command:
-        "if test -f out/retry; then echo changed > out/dep; else touch out/retry; exit 1; fi",
-    },
-  ]
-  const inputDigests = new Map<number, string>()
-  const initial = await gatesModule.runGates(gates, worktree, () => undefined, {
-    rejectCheckoutChanges: true,
-    inputDigests,
-  })
-  expect(initial.map((result) => result.passed)).toEqual([true, false])
-  const deps = confirmationDeps(worktree)
-  const confirmed = await confirmFailures(deps, gates, initial, {
-    integrationWorktree: worktree,
-    pass,
-    inputDigests,
-  })
-  expect(confirmed.results[0]).toMatchObject({ passed: false, violation: true })
-})
+test.each(["true", "false"])(
+  "a confirmation ending in %s cannot invalidate an earlier declared input",
+  async (verdict) => {
+    const worktree = await checkout()
+    await mkdir(join(worktree, "out"))
+    await writeFile(join(worktree, "out", "dep"), "original")
+    const pass = await checkoutState(worktree)
+    const gates = [
+      { name: "first", command: "grep -q original out/dep", inputs: ["out/dep"] },
+      {
+        name: "second",
+        command: `if test -f out/retry; then echo changed > out/dep; ${verdict}; else touch out/retry; exit 1; fi`,
+      },
+    ]
+    const inputDigests = new Map<number, string>()
+    const initial = await gatesModule.runGates(gates, worktree, () => undefined, {
+      rejectCheckoutChanges: true,
+      inputDigests,
+    })
+    expect(initial.map((result) => result.passed)).toEqual([true, false])
+    const deps = confirmationDeps(worktree)
+    const confirmed = await confirmFailures(deps, gates, initial, {
+      integrationWorktree: worktree,
+      pass,
+      inputDigests,
+    })
+    expect(confirmed.results[0]).toMatchObject({ passed: false, violation: true })
+    expect(confirmed.results[0]?.output).toContain("Declared verification inputs changed")
+    expect(confirmed.results[1]?.passed).toBe(verdict === "true")
+  },
+)
 
 test("a passing sweep skips the confirmation checkout scan", async () => {
   const worktree = await checkout()
