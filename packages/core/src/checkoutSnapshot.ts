@@ -66,9 +66,13 @@ const UNTRACKED_SUMMARY_PREFIX = "? "
  * ignored: Git is never run in it, since it would run under configuration that repository holds. Every
  * stream and entry is length-framed.
  */
-async function checkoutSnapshot(directory: string, signal?: AbortSignal): Promise<string> {
+async function checkoutSnapshot(
+  directory: string,
+  signal?: AbortSignal,
+  stage = "checkout",
+): Promise<string> {
   const hash = createHash("sha256")
-  await frameRepository(hash, directory, signal)
+  await frameRepository(hash, directory, signal, stage)
   return hash.digest("hex")
 }
 
@@ -83,8 +87,9 @@ async function frameRepository(
   hash: HashSink,
   directory: string,
   signal?: AbortSignal,
+  stage = "repository",
 ): Promise<void> {
-  await frameSummarized(hash, directory, await summaryRecords(directory, signal), signal)
+  await frameSummarized(hash, directory, await summaryRecords(directory, signal, stage))
 }
 
 /**
@@ -107,7 +112,7 @@ async function frameRepositorySnapshot(hash: Hash, directory: string): Promise<s
 }
 
 /** A checkout's status summary and its whole-index entries, read once concurrently. */
-async function summaryRecords(directory: string, signal?: AbortSignal) {
+async function summaryRecords(directory: string, signal?: AbortSignal, stage = "state") {
   const started = performance.now()
   const { result, entries } = await gitStatusWithIndex(directory, [...SNAPSHOT_SUMMARY], {
     signal,
@@ -127,7 +132,7 @@ async function summaryRecords(directory: string, signal?: AbortSignal) {
           record.startsWith(SUMMARY_HEAD_PREFIX) ||
           record.startsWith(SUMMARY_BRANCH_PREFIX)),
     )
-  return { records, entries, started }
+  return { records, entries, started, signal, stage }
 }
 
 /**
@@ -139,8 +144,7 @@ async function summaryRecords(directory: string, signal?: AbortSignal) {
 async function frameSummarized(
   hash: HashSink,
   directory: string,
-  { records, entries, started }: Awaited<ReturnType<typeof summaryRecords>>,
-  signal?: AbortSignal,
+  { records, entries, started, signal, stage }: Awaited<ReturnType<typeof summaryRecords>>,
 ): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     throw new Error(`checkout has no HEAD commit: ${directory}`)
@@ -167,7 +171,7 @@ async function frameSummarized(
     },
   })
   recordRunWork({ scans: 1, bytes, scanMs: performance.now() - started })
-  journalTiming("checkout.snapshot", directory, started, { files: paths.size, bytes })
+  journalTiming("checkout.snapshot", directory, started, { files: paths.size, bytes, stage })
 }
 
 /**
@@ -267,17 +271,16 @@ interface CheckoutState {
 /** Read a checkout's HEAD, branch, cleanliness and content snapshot. */
 async function checkoutState(worktree: string, signal?: AbortSignal): Promise<CheckoutState> {
   const summary = await summaryRecords(worktree, signal)
-  const { records } = summary
   const hash = createHash("sha256")
-  await frameSummarized(hash, worktree, summary, signal)
-  const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
+  await frameSummarized(hash, worktree, summary)
+  const changes = summary.records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
   // A summary without any change is clean; changes outside `.makina` are dirty without re-running `statusClean`.
   const clean =
     changes.length === 0 ||
     (changes.some((record) => record.includes(MAKINA_DIR)) && (await statusClean(worktree)))
   return {
-    head: summaryHeader(records, SUMMARY_HEAD_PREFIX),
-    branch: summaryHeader(records, SUMMARY_BRANCH_PREFIX).replace(SUMMARY_DETACHED, ""),
+    head: summaryHeader(summary.records, SUMMARY_HEAD_PREFIX),
+    branch: summaryHeader(summary.records, SUMMARY_BRANCH_PREFIX).replace(SUMMARY_DETACHED, ""),
     clean,
     snapshot: hash.digest("hex"),
   }

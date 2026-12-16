@@ -31,6 +31,41 @@ test("an unreadable declared input cancels sibling hashes and keeps the gate fro
 })
 
 test.each([false, true])(
+  "two setup commands share checked boundaries and keep fresh post-command reads (declared: %j)",
+  async (declared) => {
+    const { root } = await checkoutFixture(scratch)
+    const checkout = await import("../src/checkoutSnapshot.ts")
+    const reads = spyOn(checkout, "checkoutSnapshot")
+    const gate = {
+      name: "verify",
+      command: "cat input",
+      ...(declared && { inputs: ["input"] }),
+      setup: [
+        { name: "first", command: "test -s input" },
+        { name: "second", command: "grep -q original input" },
+      ],
+    }
+    try {
+      const { results } = await runGatesApplyingFixes([gate], root, noop, {
+        rejectCheckoutChanges: true,
+        readOnlyObservers: true,
+        beforePass: () => checkout.checkoutSnapshot(root, undefined, "task baseline"),
+      })
+      expect(results).toMatchObject([{ passed: true }])
+      expect(reads.mock.calls.map((call) => call[2])).toEqual([
+        "task baseline",
+        "setup",
+        "setup",
+        "proof",
+        "acceptance",
+      ])
+    } finally {
+      reads.mockRestore()
+    }
+  },
+)
+
+test.each([false, true])(
   "a warm task sweep needs just the initial and final checkout reads (declared inputs: %j)",
   async (declared) => {
     const { root } = await checkoutFixture(scratch)
@@ -150,8 +185,8 @@ test.each([false, true])(
       )
       expect(await readFile(join(root, "setup-runs"), "utf8")).toBe("xx")
       const setupReads = 2
-      const initialAndFinalReads = 2
-      expect(reads).toHaveBeenCalledTimes(setupReads + initialAndFinalReads + gates.length)
+      const finalRead = 1
+      expect(reads).toHaveBeenCalledTimes(setupReads + finalRead + gates.length)
     } finally {
       reads.mockRestore()
     }

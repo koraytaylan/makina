@@ -81,7 +81,7 @@ async function checkoutProofRead(
   directory: string,
   signal?: AbortSignal,
 ): Promise<CheckoutProofRead> {
-  const snapshot = await checkoutSnapshot(directory, signal)
+  const snapshot = await checkoutSnapshot(directory, signal, "proof")
   return { digest: await checkoutDigestForSnapshot(gate, directory, snapshot), snapshot }
 }
 

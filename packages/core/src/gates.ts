@@ -63,6 +63,7 @@ async function runGates(
     await reporter.announce("gate", gate.name, gate.command)
     const result = await coordinatedGate(gate, worktree, log, {
       prepared,
+      readOnly: readOnly && rejectCheckoutChanges,
       lookupInputs,
       signal,
       rejectCheckoutChanges,
@@ -110,15 +111,18 @@ async function runSetupCommands(
   setupCommands: readonly Gate[],
   worktree: string,
   log: (message: string) => void,
-  options: { prepared: Set<string>; signal?: AbortSignal; reporter: SweepReporter },
+  options: PreparedGateOptions,
 ): Promise<{
   readonly failure?: GateResult
   readonly evidence: readonly string[]
-  readonly ran: boolean
+  readonly snapshot?: string
 }> {
   const { prepared, signal, reporter } = options
   const evidence: string[] = []
-  let ran = false
+  let snapshot: string | undefined
+  if (options.readOnly) {
+    ;({ snapshot } = options)
+  }
   const failure = await findSequentially(
     setupCommands,
     async (setup): Promise<GateResult | undefined> => {
@@ -127,14 +131,14 @@ async function runSetupCommands(
         return
       }
       signal?.throwIfAborted()
-      ran = true
       await reporter.announce("setup", setup.name, setup.command)
-      const before = await preparationState(worktree, signal)
+      const before = await preparationState(worktree, signal, snapshot)
       const execution = await runGate(setup, worktree, log, {
         signal,
         ...commandOptions(reporter, "setup", setup.name, setup.command),
       })
-      const violation = preparationViolation(before, await preparationState(worktree, signal))
+      const after = await preparationState(worktree, signal)
+      const violation = preparationViolation(before, after)
       if (violation) {
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
         return failedExecution(execution, message).result
@@ -142,14 +146,18 @@ async function runSetupCommands(
       if (!execution.result.passed) {
         return { ...execution.result, preparation: true }
       }
+      if (options.readOnly) {
+        snapshot = after.checkout
+      }
       prepared.add(key)
       evidence.push(execution.result.output)
     },
   )
-  return { failure, evidence, ran }
+  return { failure, evidence, snapshot }
 }
 
 interface PreparedGateOptions {
+  readOnly: boolean
   prepared: Set<string>
   lookupInputs?: ReturnType<typeof sweepInputReader>
   signal?: AbortSignal
@@ -239,7 +247,10 @@ async function preparedGate(
       return previous.result
     }
   }
-  const setup = await runSetupCommands(gate.setup ?? [], worktree, log, options)
+  const setup = await runSetupCommands(gate.setup ?? [], worktree, log, {
+    ...options,
+    snapshot: lookup.snapshot ?? snapshot,
+  })
   if (setup.failure) {
     return { ...setup.failure, preparation: true }
   }
@@ -250,13 +261,13 @@ async function preparedGate(
     onAfterSnapshot: onSnapshot,
     onDigest: options.onDigest,
   }
-  if (!setup.ran && (bypassCache || lookup.digest !== undefined)) {
+  if (setup.evidence.length > 0) {
+    // Setup can change ignored inputs. Only its checked checkout snapshot survives.
+    resultProof.precomputedSnapshot = setup.snapshot
+    await reporter.announce("gate", gate.name, gate.command)
+  } else if (bypassCache || lookup.digest !== undefined) {
     resultProof.precomputedDigest = lookup.digest
     resultProof.precomputedSnapshot = lookup.snapshot ?? snapshot
-  }
-  // A preparation command ran after the sweep announced the gate, so the gate is announced again.
-  if (setup.ran) {
-    await reporter.announce("gate", gate.name, gate.command)
   }
   const result = await runOrVerifyGate(gate, worktree, log, {
     gateOptions: { signal, ...commandOptions(reporter, "gate", gate.name, gate.command) },

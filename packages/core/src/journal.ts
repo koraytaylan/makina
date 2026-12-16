@@ -100,7 +100,7 @@ function journalTiming(
   type: string,
   directory: string,
   started: number,
-  counts: Readonly<Record<string, number>>,
+  counts: Readonly<Record<string, number | string>>,
 ): void {
   journalEvent(type, { directory, ...counts, ms: Math.round(performance.now() - started) })
 }

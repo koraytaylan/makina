@@ -131,9 +131,13 @@ interface PreparationState {
  * registrations are never attributed to setup; every other detached
  * registration added or removed by setup is reported.
  */
-async function preparationState(worktree: string, signal?: AbortSignal): Promise<PreparationState> {
+async function preparationState(
+  worktree: string,
+  signal?: AbortSignal,
+  baseline?: string,
+): Promise<PreparationState> {
   const [checkout, shared, guarded, hostScratch] = await Promise.all([
-    checkoutSnapshot(worktree, signal),
+    baseline ?? checkoutSnapshot(worktree, signal, "setup"),
     sharedGitState(worktree),
     realOrListedPath(worktree),
     sharedHostScratchRoot(),
@@ -215,7 +219,7 @@ async function verifiedSweepSnapshot(
   if (results.length === 1 && !last.reused && initialSnapshot === undefined) {
     return baseline
   }
-  const current = await checkoutSnapshot(worktree, signal)
+  const current = await checkoutSnapshot(worktree, signal, "acceptance")
   if (current === baseline) {
     return current
   }

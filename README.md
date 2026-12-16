@@ -2380,8 +2380,10 @@ proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.
 To measure the difference, run
 `bun test ./packages/core/test/verification.bench.ts` at the repository root.
-It runs five checks on both 2,000 and 20,000 tracked files plus 100 untracked
-files and reports cache hits, elapsed milliseconds and command time per sweep.
+It runs five checks on 2,000, 20,000 and 100,000 tracked files plus 100
+untracked files. It compares declared inputs, whole-checkout inputs and shared
+setup, reporting scan stages, cache hits, elapsed time and gate command time
+per sweep.
 The first sweep of each kind starts cold. It also times hashing `src/**` and
 looking up review evidence for a check no architect requested. Makina skips
 reading those inputs when neither the memory cache nor the stored proofs have
@@ -2410,7 +2412,10 @@ The host confirms eligible failures in their original order in one fresh pass.
 Checks in that pass share successful setup, even when several checks failed.
 Fresh checks can share a checkout snapshot between commands when the preceding
 check verified the checkout was unchanged and observers are read-only.
-They validate declared inputs after setup, after the command and once more
+Under the same conditions, each setup command starts from the preceding
+verified snapshot. Makina reads the checkout again after every setup command
+and checks shared Git state on both sides. Gates validate declared inputs
+after setup, after the command and once more
 before the sweep passes. Architect actions and the witness command
 itself may write files in their disposable checkout.
 
@@ -3578,7 +3583,8 @@ also appended to `~/.local/state/makina/diagnostics.log`.
 - task stages, each report about an agent at work in a task (a role session or
   a gate: queued, running, then how it ended), notices, saved checkpoints and
   role starts and ends;
-- elapsed milliseconds for checkout scans (`checkout.snapshot`), declared input
+- elapsed milliseconds and stage for checkout scans (`checkout.snapshot`),
+  elapsed milliseconds for declared input
   reads (`proof.inputs`) and gate sweeps (`gate.sweep`), including how many
   checks reused a proof. Each `gate.command` separates time waiting for a slot
   (`waitMs`) from command time (`ms`);
