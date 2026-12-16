@@ -2913,9 +2913,12 @@ it is not said again.
   read by a person (and omitting untrusted titles when read by a model). A watch whose lock cannot be verified is reported as one that may be running, with the cause.
 - **After a restart:** a host plugin reload ends the watch but keeps its
   record, and the next load resumes it in the same conversation. It first
-  waits for the runs that load resumes. The watch saves its attempts on
-  unload, so it skips plans already tried and keeps following an unanswered
-  request without starting the same feedback round again. A new watch
+  waits for the runs that load resumes. Both auto mode and the watch wait
+  for startup checks in this repository, including its linked worktrees.
+  Checks in other repositories run independently. If a repository cannot be
+  identified, both modes wait for the check to finish. The watch saves its
+  attempts on unload, so it skips plans already tried and keeps following
+  an unanswered request without repeating a feedback round. A new watch
   starts with no previous attempts. An abrupt process exit can lose attempts
   made since the last unload.
 - **Never on its own:** the watch never approves a plan unless

@@ -49,7 +49,7 @@ export function unloadFixtureRun(): void {
 export async function resumedOutcome(
   previous: Promise<string> | undefined,
 ): Promise<string | undefined> {
-  await within(autoResumePassesSettled(), "startup auto-resume", STEP_WAIT_MS)
+  await within(autoResumePassesSettled(root), "startup auto-resume", STEP_WAIT_MS)
   const candidate = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   if (candidate !== previous) {
     return candidate

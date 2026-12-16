@@ -223,6 +223,7 @@ function holdAutoResume(scope: AutoResumeScope, log: Log): void {
         autoResumeInterruptedRuns(scope).catch((error) =>
           log(`makina auto-resume failed: ${errorMessage(error)}`),
         ),
+        scope.directory,
       ),
     ),
   )

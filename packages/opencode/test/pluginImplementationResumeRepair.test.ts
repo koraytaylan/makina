@@ -56,7 +56,7 @@ async function loadAndSettle(
   setup: Parameters<typeof command>[3] = {},
 ): Promise<Awaited<ReturnType<typeof command>>> {
   const instance = await command(api, true, undefined, setup)
-  await autoResumePassesSettled()
+  await autoResumePassesSettled(root)
   return instance
 }
 

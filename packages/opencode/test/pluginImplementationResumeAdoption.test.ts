@@ -61,7 +61,7 @@ test("a run lock that cannot be read defers the resume, keeps its marker and tel
   // A directory where the lock file belongs fails its read with EISDIR, so its owner cannot be judged.
   await mkdir(runLockPath(root, RESULT_SLUG))
   await command(api, true, undefined, { setup: { autoResumeLockWait: TINY_LOCK_WAIT } })
-  await autoResumePassesSettled()
+  await autoResumePassesSettled(root)
   const notice = resumeNotice(api)
   expect(notice).toContain("auto-resume deferred because the run lock could not be read (EISDIR")
   // Nothing is known to hold such a lock and nothing releases it, so the notice names the lock to repair.

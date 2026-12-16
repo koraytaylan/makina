@@ -100,7 +100,7 @@ test("a repair that spent its budget stops the run for good, and no later load r
   expect(await stopRequestReason(root, RESULT_SLUG)).toContain("the automatic repair's own limit")
   await dispose()
   await command(api)
-  await within(autoResumePassesSettled(), "the startup auto-resume pass", STEP_WAIT_MS)
+  await within(autoResumePassesSettled(root), "the startup auto-resume pass", STEP_WAIT_MS)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
   expect(repairs).toBe(1)
 })

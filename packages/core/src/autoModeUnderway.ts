@@ -17,7 +17,7 @@ import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
 import type { Notifier } from "./sessionActivity.ts"
 import { planSelected } from "./sourceFilter.ts"
-import { autoResumePassesSettled, autoResumePassPending, runEnding } from "./supervisedRuns.ts"
+import { autoResumePassesSettled, runEnding } from "./supervisedRuns.ts"
 import type { PlanFilter } from "./types.ts"
 
 /** The refusal of a bare /makina-implement with no plan left to run. */
@@ -90,7 +90,7 @@ function plansForPass(read: () => Promise<DashboardPlan[]>): () => Promise<Dashb
 }
 
 /**
- * Wait for this process's startup auto-resume pass, then for one plan whose run or
+ * Wait for this repository's startup auto-resume passes, then for one plan whose run or
  * automatic repair is under way, so a failed run the pass adopted is awaited through its
  * repair instead of being started a second time, refused, and reported unfinished while the
  * repair runs. Answers the plan and how its run ended, or undefined when nothing is under way.
@@ -111,10 +111,14 @@ async function awaitUnderwayRun(
       .catch((error: unknown) =>
         log(`${mode.name} could not say "${text}": ${errorMessage(error)}`),
       )
-  if (autoResumePassPending()) {
-    await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
-    await untilAborted(autoResumePassesSettled(), mode.signal)
-  }
+  await untilAborted(
+    autoResumePassesSettled(root, async () => {
+      if (!mode.signal.aborted) {
+        await say(`${mode.name}: waiting for the check of interrupted runs to finish.`)
+      }
+    }),
+    mode.signal,
+  )
   if (mode.signal.aborted) {
     return undefined
   }

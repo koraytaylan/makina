@@ -4,7 +4,7 @@
  */
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import {
@@ -20,7 +20,8 @@ import type { Notifier } from "@makina/core/sessionActivity.ts"
 import { trackAutoResumePass, trackRunEnding } from "@makina/core/supervisedRuns.ts"
 import { useDashboardFixtures, withDashboardState } from "@makina/core/test/dashboardFixtures.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
-import { pollUntil, settled } from "@makina/core/test/timing.ts"
+import { linkedCheckout } from "@makina/core/test/hostConfigurationFixture.ts"
+import { pollUntil, settled, within } from "@makina/core/test/timing.ts"
 import {
   cleanUpCommandFixtures,
   IMPLEMENTATION_TEST_TIMEOUT_MS,
@@ -58,10 +59,67 @@ function autoMode(notify: Notifier) {
   }
 }
 
+test("a startup pass in a linked worktree holds its own repository and leaves another free", async () => {
+  await repository()
+  const linked = await linkedCheckout()
+  const pass = Promise.withResolvers<void>()
+  trackAutoResumePass(pass.promise, join(linked.checkout, "src"))
+  const own = recordingNotifier()
+  const other = recordingNotifier()
+  const held = awaitUnderwayRun(linked.root, new Set(), autoMode(own.notify))
+  try {
+    expect(await pollUntil(() => own.notices.length > 0, NOTICE_POLLS)).toBe(true)
+    const free = awaitUnderwayRun(root, new Set(), autoMode(other.notify))
+    expect(await within(free, "unrelated repository")).toBeUndefined()
+    expect(other.notices).toEqual([])
+    expect(await settled(held, HOLD_MS)).toBe(false)
+  } finally {
+    pass.resolve()
+    await within(held, "startup in a linked worktree")
+  }
+})
+
+test.each(["pass", "mode", "unscoped"])(
+  "selection waits for startup when repository identity is unknown (%s)",
+  async (unknown) => {
+    await repository()
+    const loop = join(root, "loop")
+    await symlink(loop, loop)
+    let directory: string | undefined = root
+    let selection = root
+    if (unknown === "pass") {
+      directory = loop
+    } else if (unknown === "mode") {
+      selection = loop
+    } else {
+      directory = undefined
+    }
+    const pass = Promise.withResolvers<void>()
+    trackAutoResumePass(pass.promise, directory)
+    const { notify, notices } = recordingNotifier()
+    let reads = 0
+    const waited = awaitUnderwayRun(selection, new Set(), autoMode(notify), () => {
+      reads += 1
+      return Promise.resolve([])
+    })
+    try {
+      expect(await pollUntil(() => notices.length > 0, NOTICE_POLLS)).toBe(true)
+      expect(notices).toEqual([
+        "Makina auto mode: waiting for the check of interrupted runs to finish.",
+      ])
+      expect(reads).toBe(0)
+    } finally {
+      pass.resolve()
+      await within(waited, "startup with unknown repository")
+    }
+    expect(reads).toBe(1)
+  },
+)
+
 test("auto mode waits for the startup pass, then for the repair it adopted, and visits that plan once", async () => {
   await repository()
   const pass = Promise.withResolvers<void>()
-  trackAutoResumePass(pass.promise)
+  trackAutoResumePass(pass.promise, root)
   const { notify, notices } = recordingNotifier()
   const visited = new Set<string>()
   const waited = awaitUnderwayRun(root, visited, autoMode(notify))
@@ -111,7 +169,7 @@ test("a halted run under way is answered as halted", async () => {
 test("a stopped mode ends its wait for the startup pass and for a run under way at once, leaving the run alone", async () => {
   await repository()
   const pass = Promise.withResolvers<void>()
-  trackAutoResumePass(pass.promise)
+  trackAutoResumePass(pass.promise, root)
   const { notify, notices } = recordingNotifier()
   const stop = new AbortController()
   const watch = { name: "Makina watch", log: () => undefined, notify, signal: stop.signal }
