@@ -22,7 +22,7 @@ import {
   subIssueCount,
 } from "./sourceGithubIssue.ts"
 import type { IssueFilter } from "./types.ts"
-import type { WorkItem, WorkItemPart } from "./workSource.ts"
+import { ItemRetrievalError, type WorkItem, type WorkItemPart } from "./workSource.ts"
 
 /** Sub-issues a refusal names before it counts the rest. */
 const MAX_NAMED_SUB_ISSUES = 5
@@ -114,14 +114,13 @@ function inconsistentListing(
   listing: SubIssueListing,
   total: number,
   subject: string,
-): HttpRequestError {
+): ItemRetrievalError {
   let cause = `GitHub reports ${total} sub-issues for ${subject} but listed ${listing.distinct} after a refresh.`
   if (listing.distinct !== listing.subIssues.length) {
     cause = `GitHub repeated sub-issues for ${subject} after a refresh (${listing.distinct} unique, ${listing.subIssues.length} listed, ${total} reported).`
   }
-  return new HttpRequestError(
+  return new ItemRetrievalError(
     "GitHub",
-    "malformed",
     `${cause} Check that the configured GitHub credential can see every sub-issue, then retry intake.`,
   )
 }

@@ -37,6 +37,7 @@ type NowIntake = Pick<
   | "leftReasons"
   | "cause"
   | "closeRetry"
+  | "partsRetry"
 > & {
   readonly destination: TrackerDestination
   /** When the record was last saved: how long a `ready` item has waited for approval. */

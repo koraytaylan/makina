@@ -13,7 +13,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
-import { closeFailureText } from "./intakeText.ts"
+import { closeFailureText, intakeRetryTime } from "./intakeText.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -33,7 +33,7 @@ interface DashboardWorkItem {
   readonly title: string
   readonly url: string
   readonly state: WorkState
-  /** Why the item is blocked or its close failed. */
+  /** Why the item is blocked, deferred or could not be closed. */
   readonly cause?: string
   /** The plans an approved item was read into, as their slugs. */
   readonly plans?: readonly string[]
@@ -70,6 +70,7 @@ const MAX_WORK_CAUSE_CHARACTERS = 200
 const STATE_RANK: Readonly<Record<WorkState, number>> = {
   ready: 0,
   blocked: 1,
+  deferred: 1,
   planning: 2,
   approved: 3,
   available: 4,
@@ -108,6 +109,17 @@ function listedItem(
     title: excerpt(printableText(item.title), MAX_WORK_TITLE_CHARACTERS),
     url: item.url,
     state: record?.state ?? "available",
+  }
+  if (record?.partsRetry !== undefined) {
+    const retry = record.partsRetry
+    return {
+      ...listed,
+      state: "deferred",
+      cause: excerpt(
+        `${intakeRetryTime(retry)}. ${printableText(retry.cause)}`,
+        MAX_WORK_CAUSE_CHARACTERS,
+      ),
+    }
   }
   if (record?.cause !== undefined && record.state === "blocked") {
     return { ...listed, cause: excerpt(printableText(record.cause), MAX_WORK_CAUSE_CHARACTERS) }

@@ -246,6 +246,19 @@ async function claimOnTracker(
   return claimed
 }
 
+/** A new record starts with no reading attempts, even when the first retrieval is deferred. */
+function itemRecord(context: IntakeContext, item: WorkItem): IntakeRecord {
+  return {
+    ...context.source.target,
+    key: item.key,
+    url: item.url,
+    title: printableStart(item.title, MAX_INTAKE_TITLE_CHARACTERS),
+    digest: itemDigest(item),
+    state: "planning",
+    attempts: 0,
+  }
+}
+
 /**
  * Take `item`: save its claim before anything else, tell the tracker, then read it. `previous` is
  * the record of an earlier attempt; its attempts count only while the item is unchanged and its
@@ -259,26 +272,15 @@ async function takeItem(
   item: WorkItem,
   previous?: IntakeRecord,
 ): Promise<IntakeStep> {
-  const digest = itemDigest(item)
-  let spent = 0
-  if (previous?.state === "planning" && previous.digest === digest) {
-    spent = previous.attempts
-  }
-  const claim: IntakeRecord = {
-    ...context.source.target,
-    key: item.key,
-    url: item.url,
-    title: printableStart(item.title, MAX_INTAKE_TITLE_CHARACTERS),
-    digest,
-    state: "planning",
-    attempts: spent,
-    ...carriedFrom(previous),
+  const claim = { ...itemRecord(context, item), ...carriedFrom(previous) }
+  if (previous?.state === "planning" && previous.digest === claim.digest) {
+    claim.attempts = previous.attempts
   }
   const refusal = item.refusal ?? itemQuotationRefusal(item)
   if (refusal !== undefined) {
     return await blockItem(context, claim, refusal)
   }
-  let record: IntakeRecord = { ...claim, attempts: spent + 1, ...openPartKeys(item) }
+  let record: IntakeRecord = { ...claim, attempts: claim.attempts + 1, ...openPartKeys(item) }
   await saveIntakeRecord(context.root, record)
   await tell(
     context,
@@ -290,4 +292,4 @@ async function takeItem(
   return await readClaimed(context, record, item)
 }
 
-export { MAX_READING_ATTEMPTS, takeItem }
+export { itemRecord, MAX_READING_ATTEMPTS, takeItem }

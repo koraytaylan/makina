@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto"
 import { printableStart } from "./excerpt.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { frameRecord } from "./snapshotEntries.ts"
 import type { SourceSettings } from "./types.ts"
 
@@ -112,6 +113,13 @@ function sourceSkipsCompletion(source: SourceSettings | undefined): boolean {
   return (source?.kind === "jira" || source?.kind === "azure") && source.done === undefined
 }
 
+/** The source confirmed inconsistent data for this item alone. Other requests can proceed. */
+class ItemRetrievalError extends HttpRequestError {
+  constructor(service: string, message: string) {
+    super(service, "malformed", message)
+  }
+}
+
 /** Options controlling how much detail {@link WorkSource.items} fetches for each item. */
 interface WorkItemsOptions {
   /** Restrict selection to this key at the tracker, even beyond the queue's page cap. */
@@ -162,4 +170,10 @@ export type {
   WorkItemsOptions,
   WorkSource,
 }
-export { SERVICE_LABELS, sourceSkipsCompletion, trackerDestination, trackerTarget }
+export {
+  ItemRetrievalError,
+  SERVICE_LABELS,
+  sourceSkipsCompletion,
+  trackerDestination,
+  trackerTarget,
+}

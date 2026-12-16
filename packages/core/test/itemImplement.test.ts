@@ -1,7 +1,9 @@
 /** `/makina-implement <item>` with a tracker as the source: which arguments name an item, and what refuses its start. */
+
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { intakeStep } from "../src/intake.ts"
 import { intakeDirectory, intakeFileName, saveIntakeRecord } from "../src/intakeRecord.ts"
 import { itemDigest } from "../src/intakeText.ts"
 import { itemKeyOf, startItemIfNamed } from "../src/itemImplement.ts"
@@ -13,6 +15,7 @@ import {
 } from "../src/modeControl.ts"
 import { PluginLifetime } from "../src/pluginLifetime.ts"
 import type { WatchWorkflows } from "../src/watch.ts"
+import { watchStatusText } from "../src/watchStatus.ts"
 import { withEnv } from "./env.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { admittedIssue, intakeConfig, intakeHarness, LABEL, TOKEN } from "./intakeFixture.ts"
@@ -191,3 +194,27 @@ test.each([
       expect(await readWatchRecord(harness.root)).toBeUndefined()
     }),
 )
+
+test("a deferred issue is not yet taken and must still pass the current selection", () =>
+  withFakeGithub(GITHUB, async (github) => {
+    const issue = admittedIssue(github, "Deferred")
+    github.issue(issue).reportedSubIssues = 1
+    const { root, inputs, record } = await intakeHarness(github)
+    await writeSettings(root, github)
+    expect((await intakeStep(inputs)).kind).toBe("deferred")
+    const saved = await record(issue)
+    const status = await watchStatusText(root, "s", "model")
+    expect(status).toContain(
+      `${issue}: deferred, retry from ${new Date(saved?.partsRetry?.at ?? 0).toISOString()}`,
+    )
+    expect(status).not.toContain("Deferred")
+    github.issue(issue).labels = []
+    const result = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+      startItemIfNamed(workflows(), { sessionId: "s", root, argument: String(issue) }),
+    )
+    expect(result?.failed).toBe(true)
+    expect(result?.content).toContain(`${issue} is not an open item of GitHub`)
+    expect(await readWatchRecord(root)).toBeUndefined()
+    expect(await record(issue)).toEqual(saved)
+    expect(github.comments(issue)).toEqual([])
+  }))

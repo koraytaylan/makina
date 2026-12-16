@@ -1,4 +1,5 @@
 /** What one intake step is given and what it comes to. */
+import type { IntakeRetry } from "./intakeRecordShape.ts"
 import type { ItemReadingOutcome, ItemReadingRequest } from "./itemReadingTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { WorkItem, WorkSource } from "./workSource.ts"
@@ -32,6 +33,7 @@ interface IntakeInputs {
  */
 type IntakeStep =
   | { readonly kind: "idle" }
+  | { readonly kind: "deferred"; readonly item: WorkItem; readonly retry: IntakeRetry }
   | {
       readonly kind: "planned"
       readonly item: WorkItem

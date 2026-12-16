@@ -4,7 +4,7 @@
  */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { excerpt, printableExcerpt, printableText } from "./excerpt.ts"
-import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import { type IntakeRetry, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
 import type { LeftOut } from "./itemReadingTypes.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -203,24 +203,21 @@ function awaitingNotice(name: string, branch: string, cause?: string): string {
 }
 
 /** The tracker may echo untrusted text in its refusal. Only people see it. */
-function closeFailureText(
-  retry: NonNullable<IntakeRecord["closeRetry"]>,
-  reader: "person" | "model" = "person",
-): string {
+function closeFailureText(retry: IntakeRetry, reader: "person" | "model" = "person"): string {
   if (reader === "model") {
     return "closing failed"
   }
   return `closing failed: ${printableText(retry.cause)}`
 }
 
-function closeRetryTime(retry: NonNullable<IntakeRecord["closeRetry"]>): string {
+function intakeRetryTime(retry: IntakeRetry): string {
   return `retry from ${new Date(retry.at).toISOString()}`
 }
 
 export {
   awaitingNotice,
   closeFailureText,
-  closeRetryTime,
+  intakeRetryTime,
   itemDigest,
   itemKeyName,
   itemName,

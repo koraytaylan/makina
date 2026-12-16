@@ -5,8 +5,9 @@ import {
   boundedList,
   boundedText,
   closeStateIssue,
-  isCloseRetry,
+  isIntakeRetry,
   oneOf,
+  partsRetryIssue,
 } from "./intakeRecordChecks.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { isNonNegativeSafeInteger, isPlainRecord, isPositiveSafeInteger } from "./record.ts"
@@ -14,12 +15,18 @@ import { DIGEST_PATTERN } from "./sha256.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
 /** `completed` means implementation ended without a configured tracker transition. */
-type IntakeState = "planning" | "ready" | "approved" | "done" | "completed" | "blocked"
+type IntakeState = "planning" | "ready" | "approved" | "done" | "completed" | "blocked" | "deferred"
 
 /** A tracker intake reads items from. */
 type IntakeSourceKind = TrackerTarget["source"]
 
-/** One taken item; every field is host-written, and the title is bounded and printable. */
+interface IntakeRetry {
+  at: number
+  failures: number
+  cause: string
+}
+
+/** An item taken or deferred before its claim; every field is host-written, and the title is bounded and printable. */
 interface IntakeRecord extends TrackerTarget {
   key: string
   url: string
@@ -50,7 +57,9 @@ interface IntakeRecord extends TrackerTarget {
   /** Why a blocked item is blocked, bounded. */
   cause?: string
   /** The last refused close and the earliest automatic retry, in milliseconds since the epoch. */
-  closeRetry?: { at: number; failures: number; cause: string }
+  closeRetry?: IntakeRetry
+  /** Retry fetching sub-items without spending a reading attempt or replacing an earlier block. */
+  partsRetry?: IntakeRetry
   /** The last notice given about this item's approval or its close, so an unchanged one is not repeated. */
   noticed?: string
   /**
@@ -78,14 +87,17 @@ interface IntakeRecord extends TrackerTarget {
   noted?: string[]
 }
 
-const INTAKE_STATES: readonly IntakeState[] = [
-  "planning",
-  "ready",
-  "approved",
-  "done",
-  "completed",
-  "blocked",
-]
+/** The fields each state needs beyond the required ones, so no state is recorded without its evidence. */
+const STATE_NEEDS: Readonly<Record<IntakeState, readonly (keyof IntakeRecord)[]>> = {
+  planning: [],
+  ready: ["branch"],
+  approved: ["branch", "plans"],
+  done: ["branch", "plans"],
+  completed: ["branch", "plans"],
+  blocked: ["cause"],
+  deferred: ["partsRetry"],
+}
+
 const INTAKE_SOURCES: readonly IntakeSourceKind[] = ["github", "gitlab", "azure", "jira"]
 
 /** Longest title a record keeps, in UTF-16 code units. */
@@ -163,13 +175,13 @@ const PARTS = {
   expected: `a list of 1 to ${MAX_INTAKE_PARTS} sub-item keys`,
 }
 
+const RETRY = {
+  valid: (value: unknown) => isIntakeRetry(value, CAUSE.valid),
+  expected: "a retry time, positive failure count and bounded cause",
+}
+
 const FIELD_RULES: readonly FieldRule[] = [
-  {
-    key: "source",
-    required: true,
-    valid: oneOf(INTAKE_SOURCES),
-    expected: `one of ${INTAKE_SOURCES.join(", ")}`,
-  },
+  { key: "source", required: true, ...oneOf(INTAKE_SOURCES) },
   { key: "tracker", required: true, ...DIGEST },
   { key: "key", required: true, ...REFERENCE },
   { key: "url", required: true, ...REFERENCE },
@@ -180,12 +192,7 @@ const FIELD_RULES: readonly FieldRule[] = [
     expected: `a string of at most ${MAX_INTAKE_TITLE_CHARACTERS} characters`,
   },
   { key: "digest", required: true, ...DIGEST },
-  {
-    key: "state",
-    required: true,
-    valid: oneOf(INTAKE_STATES),
-    expected: `one of ${INTAKE_STATES.join(", ")}`,
-  },
+  { key: "state", required: true, ...oneOf(Object.keys(STATE_NEEDS)) },
   {
     key: "attempts",
     required: true,
@@ -210,12 +217,8 @@ const FIELD_RULES: readonly FieldRule[] = [
   { key: "leftReasons", required: false, ...leftReasonsRule },
   { key: "cause", required: false, ...CAUSE },
   { key: "noticed", required: false, ...CAUSE },
-  {
-    key: "closeRetry",
-    required: false,
-    valid: (value) => isCloseRetry(value, CAUSE.valid),
-    expected: "a retry time, positive failure count and bounded cause",
-  },
+  { key: "closeRetry", required: false, ...RETRY },
+  { key: "partsRetry", required: false, ...RETRY },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
   { key: "read", required: false, valid: (value) => value === true, expected: "true" },
   {
@@ -233,16 +236,6 @@ const FIELD_RULES: readonly FieldRule[] = [
 ]
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set(FIELD_RULES.map((rule) => rule.key))
-
-/** The fields each state needs beyond the required ones, so no state is recorded without its evidence. */
-const STATE_NEEDS: Readonly<Record<IntakeState, readonly (keyof IntakeRecord)[]>> = {
-  planning: [],
-  ready: ["branch"],
-  approved: ["branch", "plans"],
-  done: ["branch", "plans"],
-  completed: ["branch", "plans"],
-  blocked: ["cause"],
-}
 
 function fieldIssue(record: Record<string, unknown>, rule: FieldRule): string | undefined {
   const value = record[rule.key]
@@ -282,9 +275,9 @@ function intakeRecordIssue(value: unknown): string | undefined {
     return reasons
   }
   const state = value.state as IntakeState
-  const closeIssue = closeStateIssue(value, state)
-  if (closeIssue !== undefined) {
-    return RECORD + closeIssue
+  const retryIssue = partsRetryIssue(value, state) ?? closeStateIssue(value, state)
+  if (retryIssue !== undefined) {
+    return RECORD + retryIssue
   }
   const missing = STATE_NEEDS[state].find((key) => value[key] === undefined)
   if (missing !== undefined) {
@@ -314,7 +307,7 @@ function withNoted(record: IntakeRecord, digest: string): IntakeRecord {
   return { ...record, noted: newestOf(record.noted, digest, MAX_INTAKE_NOTED) }
 }
 
-export type { IntakeRecord, IntakeSourceKind, IntakeState }
+export type { IntakeRecord, IntakeRetry, IntakeSourceKind, IntakeState }
 export {
   intakeRecordIssue,
   MAX_INTAKE_CAUSE_CHARACTERS,

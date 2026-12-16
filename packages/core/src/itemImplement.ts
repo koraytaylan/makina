@@ -99,7 +99,7 @@ async function admitItem(
     }
     return `item ${item} is already complete and closed`
   }
-  if (record !== undefined) {
+  if (record !== undefined && record.state !== "deferred") {
     return tracker
   }
   const adapter = await tracker.connect()

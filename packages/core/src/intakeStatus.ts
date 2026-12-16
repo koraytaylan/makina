@@ -5,7 +5,7 @@ import { resolveTracker } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import type { TrackerTarget } from "./workSource.ts"
 
-/** One taken item as a status display shows it. */
+/** One taken or deferred item as a status display shows it. */
 type IntakeStatusEntry = Pick<
   IntakeRecord,
   | "source"
@@ -19,11 +19,11 @@ type IntakeStatusEntry = Pick<
   | "leftReasons"
   | "cause"
   | "closeRetry"
+  | "partsRetry"
 >
 
 /**
- * Every item the configured source's intake has taken, in record order; none when the source is the
- * plan records.
+ * Every item taken or deferred for this tracker, in record order. Empty for plan records.
  * @throws {Error} Naming the first record that cannot be read or is invalid.
  */
 async function intakeStatus(root: string, config: FactoryConfig): Promise<IntakeStatusEntry[]> {
@@ -33,7 +33,20 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
   const { target } = await resolveTracker({ root, config }, config.source)
   const records = await listIntakeRecords(root, target)
   return records.map(
-    ({ source, key, url, title, state, branch, plans, left, leftReasons, cause, closeRetry }) => ({
+    ({
+      source,
+      key,
+      url,
+      title,
+      state,
+      branch,
+      plans,
+      left,
+      leftReasons,
+      cause,
+      closeRetry,
+      partsRetry,
+    }) => ({
       source,
       key,
       url,
@@ -44,6 +57,7 @@ async function intakeStatus(root: string, config: FactoryConfig): Promise<Intake
       ...(left !== undefined && { left }),
       ...(leftReasons !== undefined && { leftReasons }),
       ...(cause !== undefined && { cause }),
+      ...(partsRetry !== undefined && { partsRetry }),
       ...(closeRetry !== undefined && { closeRetry }),
     }),
   )

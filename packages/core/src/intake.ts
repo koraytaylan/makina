@@ -3,23 +3,35 @@
  * Each step does the first thing that applies and at most one: close a finished item, continue the
  * item in flight, wait for its plans, or take the next item.
  */
+import { trackerBackoffMs } from "./backoff.ts"
 import { asRefusal } from "./errorMessage.ts"
+import { printableExcerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { continueReady } from "./intakeApprove.ts"
 import { closeItem } from "./intakeClose.ts"
-import { type IntakeContext, recordItem } from "./intakeContext.ts"
-import { intakeDirectory, listIntakeRecords, readIntakeRecord } from "./intakeRecord.ts"
-import type { IntakeRecord, IntakeSourceKind } from "./intakeRecordShape.ts"
+import { type IntakeContext, nameOf, recordItem, tell } from "./intakeContext.ts"
+import {
+  intakeDirectory,
+  listIntakeRecords,
+  readIntakeRecord,
+  saveIntakeRecord,
+} from "./intakeRecord.ts"
+import {
+  type IntakeRecord,
+  type IntakeRetry,
+  type IntakeSourceKind,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+} from "./intakeRecordShape.ts"
 import { retakeAuthored, retakeInterrupted } from "./intakeRetake.ts"
-import { takeItem } from "./intakeTake.ts"
-import { itemDigest } from "./intakeText.ts"
+import { itemRecord, takeItem } from "./intakeTake.ts"
+import { intakeRetryTime, itemDigest } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
 import { findSequentially, mapBounded } from "./sequential.ts"
 import { assessPlanCompletion } from "./statusDependencies.ts"
 import { readRollupBoard } from "./statusRollup.ts"
 import type { FactoryConfig, SourceSettings } from "./types.ts"
-import type { WorkItem } from "./workSource.ts"
+import { ItemRetrievalError, type WorkItem } from "./workSource.ts"
 
 /** The intake directories a step runs for in this process, so two steps never take the same queue at once. */
 function activeSteps(): Set<string> {
@@ -62,6 +74,52 @@ async function completedItem(
     )
 }
 
+async function deferItem(
+  context: IntakeContext,
+  item: WorkItem,
+  previous: IntakeRecord | undefined,
+  error: ItemRetrievalError,
+): Promise<IntakeRetry> {
+  const failures = Math.min(Number.MAX_SAFE_INTEGER, (previous?.partsRetry?.failures ?? 0) + 1)
+  const cause = printableExcerpt(error.message, MAX_INTAKE_CAUSE_CHARACTERS)
+  const partsRetry = { failures, cause, at: Date.now() + trackerBackoffMs(failures) }
+  const record = previous ?? { ...itemRecord(context, item), state: "deferred" as const }
+  await saveIntakeRecord(context.root, { ...record, partsRetry })
+  if (previous?.partsRetry?.cause !== cause) {
+    await tell(
+      context,
+      `Intake: deferred ${nameOf(context, item)}, ${intakeRetryTime(partsRetry)}. ${cause}`,
+    )
+  }
+  return partsRetry
+}
+
+/** Only an item-specific retrieval error can yield its place to another candidate. */
+async function tryItem<T>(
+  context: IntakeContext,
+  item: WorkItem,
+  previous: IntakeRecord | undefined,
+  read: () => Promise<T>,
+): Promise<T | undefined> {
+  context.signal.throwIfAborted()
+  let retry = previous?.partsRetry
+  const explicit = context.only !== undefined && (context.retryClose ?? "now") === "now"
+  if (retry === undefined || retry.at <= Date.now() || explicit) {
+    try {
+      return await read()
+    } catch (error) {
+      context.signal.throwIfAborted()
+      if (!(error instanceof ItemRetrievalError)) {
+        throw error
+      }
+      retry = await deferItem(context, item, previous, error)
+    }
+  }
+  if (context.deferred === undefined || retry.at < context.deferred.retry.at) {
+    context.deferred = { kind: "deferred", item, retry }
+  }
+}
+
 /**
  * The first item the tracker lists that is not taken yet, or is blocked and has changed since. A
  * blocked item that a person named (`only`) is taken again as it is: what a reader asked about is
@@ -75,6 +133,7 @@ async function nextItem(
 ): Promise<{ item: WorkItem; previous?: IntakeRecord } | undefined> {
   const asked = context.only !== undefined
   const byKey = new Map(records.map((record) => [record.key, record]))
+  const seen = new Set<string>()
   const hydrate = (candidate: WorkItem): Promise<WorkItem> => {
     if (context.source.withParts === undefined) {
       return Promise.resolve(candidate)
@@ -82,13 +141,24 @@ async function nextItem(
     return context.source.withParts(candidate, context.signal)
   }
   const found = await findSequentially(items, async (candidate) => {
-    const previous = byKey.get(candidate.key)
-    if (previous !== undefined && previous.state !== "blocked") {
+    if (seen.has(candidate.key)) {
       return
     }
-    const hydrated = await hydrate(candidate)
-    if (previous === undefined || asked || previous.digest !== itemDigest(hydrated)) {
+    seen.add(candidate.key)
+    const previous = byKey.get(candidate.key)
+    if (previous !== undefined && previous.state !== "blocked" && previous.state !== "deferred") {
+      return
+    }
+    const hydrated = await tryItem(context, candidate, previous, () => hydrate(candidate))
+    if (hydrated === undefined) {
+      return
+    }
+    if (previous?.state !== "blocked" || asked || previous.digest !== itemDigest(hydrated)) {
       return { item: hydrated, previous }
+    }
+    if (previous.partsRetry !== undefined) {
+      const { partsRetry: _retry, ...blocked } = previous
+      await saveIntakeRecord(context.root, blocked)
     }
   })
   return found
@@ -110,13 +180,20 @@ async function continueOrTake(
   records: readonly IntakeRecord[],
   waiting: IntakeRecord | undefined,
 ): Promise<IntakeStep | undefined> {
-  const ready = records.find((record) => record.state === "ready")
-  if (ready !== undefined) {
-    return (await retakeAuthored(context, ready)) ?? (await continueReady(context, ready))
-  }
-  const planning = records.find((record) => record.state === "planning")
-  if (planning !== undefined) {
-    return await retakeInterrupted(context, planning)
+  const pending = [
+    ...records.filter((record) => record.state === "ready"),
+    ...records.filter((record) => record.state === "planning"),
+  ]
+  const continued = await findSequentially(pending, (record) =>
+    tryItem(context, recordItem(record), record, async () => {
+      if (record.state === "planning") {
+        return await retakeInterrupted(context, record)
+      }
+      return (await retakeAuthored(context, record)) ?? (await continueReady(context, record))
+    }),
+  )
+  if (continued !== undefined) {
+    return continued
   }
   if (waiting !== undefined && !context.skipInProgress) {
     return undefined
@@ -157,7 +234,7 @@ async function step(context: IntakeContext): Promise<IntakeStep> {
     return await closeItem(context, finished)
   }
   if (waiting === undefined) {
-    return { kind: "idle" }
+    return context.deferred ?? { kind: "idle" }
   }
   return {
     kind: "in-progress",

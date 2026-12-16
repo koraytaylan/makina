@@ -42,7 +42,7 @@ function relatedIssueJson(
     [REPOSITORY_URL_KEY]: repositoryAddress(site),
     [PARENT_ISSUE_URL_KEY]: issueAddress(site, issue.parent),
     [SUB_ISSUES_SUMMARY_KEY]: {
-      total: subIssues.length,
+      total: issue.reportedSubIssues ?? subIssues.length,
       completed: subIssues.filter((sub) => sub.state === "closed").length,
     },
   }

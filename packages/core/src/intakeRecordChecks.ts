@@ -6,8 +6,11 @@ function boundedText(limit: number): (value: unknown) => boolean {
   return (value) => typeof value === "string" && value !== "" && value.length <= limit
 }
 
-function oneOf(values: readonly string[]): (value: unknown) => boolean {
-  return (value) => typeof value === "string" && values.includes(value)
+function oneOf(values: readonly string[]) {
+  return {
+    valid: (value: unknown) => typeof value === "string" && values.includes(value),
+    expected: `one of ${values.join(", ")}`,
+  }
 }
 
 /** A list of at most `limit` entries that each satisfy `entry`; an empty list is a sound one. */
@@ -18,7 +21,7 @@ function boundedList(
   return (value) => Array.isArray(value) && value.length <= limit && value.every(entry)
 }
 
-function isCloseRetry(value: unknown, validCause: (cause: unknown) => boolean): boolean {
+function isIntakeRetry(value: unknown, validCause: (cause: unknown) => boolean): boolean {
   return (
     isPlainRecord(value) &&
     hasExactKeys(value, ["at", "failures", "cause"]) &&
@@ -27,6 +30,20 @@ function isCloseRetry(value: unknown, validCause: (cause: unknown) => boolean): 
     isPositiveSafeInteger(value.failures) &&
     validCause(value.cause)
   )
+}
+
+/** A retry can delay an initial look, a check for changes or an interrupted or legacy reading. */
+function partsRetryIssue(record: Record<string, unknown>, state: string): string | undefined {
+  if (
+    record.partsRetry === undefined ||
+    state === "deferred" ||
+    state === "blocked" ||
+    state === "planning" ||
+    (state === "ready" && record.read !== true)
+  ) {
+    return undefined
+  }
+  return ` is ${state} but has a sub-item retry`
 }
 
 /** Validate the consistency of close fields after their individual shapes have been checked. */
@@ -48,4 +65,4 @@ function closeStateIssue(record: Record<string, unknown>, state: string): string
   return undefined
 }
 
-export { boundedList, boundedText, closeStateIssue, isCloseRetry, oneOf }
+export { boundedList, boundedText, closeStateIssue, isIntakeRetry, oneOf, partsRetryIssue }

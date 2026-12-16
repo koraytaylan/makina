@@ -8,7 +8,7 @@ import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
-import { itemKeyName, itemName, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
+import { intakeRetryTime, itemKeyName, itemName, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import type { ResolvedTracker } from "./services.ts"
@@ -118,8 +118,8 @@ function intakeWait(step: WaitingStep, name: string): string {
 }
 
 /**
- * What an intake step means to the watch: idle, an item whose plans are not complete yet and an
- * approval that is awaited are waits; anything else changed something, so the next pass starts at
+ * What an intake step means to the watch: an idle queue, deferred item, unfinished plans and a
+ * pending approval are waits; anything else changed something, so the next pass starts at
  * once. Intake says each of its own steps itself. Each text is built twice: with the item's title
  * for a person, and with its key alone for a status a model reads.
  */
@@ -139,6 +139,11 @@ function intakeOutcome(
     return (
       planWait(watch, plans) ??
       waitFor(`nothing to do: no plan is waiting and ${source.name} has no new item`)
+    )
+  }
+  if (step.kind === "deferred") {
+    return waitFor(
+      `${itemKeyName(source.name, step.item)} deferred, ${intakeRetryTime(step.retry)}`,
     )
   }
   const name = itemName(source.name, step.item)

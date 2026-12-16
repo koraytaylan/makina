@@ -20,6 +20,8 @@ import type { WorkItem } from "./workSource.ts"
 interface IntakeContext extends IntakeInputs {
   /** `source.approve = "automatic"`: the item's own planning branch is approved in code. */
   readonly automatic: boolean
+  /** The earliest deferred item encountered this pass, if no independent work can start. */
+  deferred?: Extract<IntakeStep, { kind: "deferred" }>
 }
 
 /** The item a record names, for the tracker calls that need only its key, and for the step's result. */

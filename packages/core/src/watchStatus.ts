@@ -13,7 +13,7 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
-import { closeFailureText, closeRetryTime, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
+import { closeFailureText, intakeRetryTime, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import {
   isLegacyScopedWatch,
   readWatchRecord,
@@ -157,8 +157,11 @@ function stateWords(state: IntakeStatusEntry["state"]): string {
 /** One taken item of the intake line, as `reader` may read it. */
 function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
   let state = stateWords(entry.state)
+  if (entry.partsRetry !== undefined) {
+    state = `deferred, ${intakeRetryTime(entry.partsRetry)}`
+  }
   if (entry.closeRetry !== undefined) {
-    state = `${closeFailureText(entry.closeRetry, reader)}, ${closeRetryTime(entry.closeRetry)}`
+    state = `${closeFailureText(entry.closeRetry, reader)}, ${intakeRetryTime(entry.closeRetry)}`
   }
   if (reader === "person") {
     return `${entry.key} "${entry.title}": ${state}`
@@ -177,7 +180,11 @@ async function intakeLine(
   }
   try {
     const entries = (await intakeStatus(root, config))
-      .sort((a, b) => Number(b.closeRetry !== undefined) - Number(a.closeRetry !== undefined))
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.closeRetry ?? b.partsRetry)) -
+          Number(Boolean(a.closeRetry ?? a.partsRetry)),
+      )
       .map((entry) => intakeEntry(entry, reader))
     if (entries.length === 0) {
       return `Intake from ${config.source.kind}: no item taken yet.`

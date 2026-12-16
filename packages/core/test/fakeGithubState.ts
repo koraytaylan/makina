@@ -31,6 +31,8 @@ interface FakeIssue {
   stateReason: string | null
   /** The number of the issue this one is a sub-issue of; null for none. */
   parent: number | null
+  /** Override the summary when a credential can see only part of the listing. */
+  reportedSubIssues?: number
   readonly createdAt: string
   updatedAt: string
   /** Set on the issue entry of a pull request. */

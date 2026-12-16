@@ -7,7 +7,14 @@ import { pollUntil } from "@makina/core/test/timing.ts"
 import type { WatchPorts } from "@makina/core/watchSession.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import { cleanUpCommandFixtures, repository, root } from "./pluginImplementationHarness.ts"
-import { fakeSource, startWatch, stopWatch, WATCH_POLLS } from "./watchHarness.ts"
+import {
+  fakeSource,
+  ITEM,
+  startWatch,
+  stopWatch,
+  trackerSettings,
+  WATCH_POLLS,
+} from "./watchHarness.ts"
 
 afterEach(cleanUpCommandFixtures)
 
@@ -45,6 +52,31 @@ test("the watch names the approval command for a pending proposal", async () => 
     expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
     expect(probe.notices.at(-1)).toContain("pending approval: run /makina-approve")
     expect(probe.starts).toEqual([])
+  } finally {
+    await stopWatch(probe)
+  }
+})
+
+test("a scoped watch waits on a deferred item without exposing its title or starting another plan", async () => {
+  await repository()
+  await trackerSettings()
+  const source = fakeSource()
+  const retry = { at: Date.now(), failures: 1, cause: "sub-issue count mismatch" }
+  const probe = await startWatch(
+    {
+      source: () => Promise.resolve(source),
+      intake: () => Promise.resolve({ kind: "deferred" as const, item: ITEM, retry }),
+    },
+    { item: ITEM.key, tracker: source.target.tracker },
+  )
+  try {
+    expect(await pollUntil(() => probe.waits > 0, WATCH_POLLS)).toBe(true)
+    expect(probe.notices.at(-1)).toContain(
+      `GitHub item ${ITEM.key} deferred, retry from ${new Date(retry.at).toISOString()}`,
+    )
+    expect(probe.notices.at(-1)).not.toContain(ITEM.title)
+    expect(probe.starts).toEqual([])
+    expect(probe.outcomes).toEqual([])
   } finally {
     await stopWatch(probe)
   }
