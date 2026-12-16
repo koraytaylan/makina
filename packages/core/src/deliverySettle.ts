@@ -27,8 +27,14 @@ import type { ChangeRequest } from "./forge.ts"
 import { noop } from "./noop.ts"
 import { type DeliveryService, deliveryService } from "./services.ts"
 
+/** A failure delays the next watch lookup even though the caller still receives a normal report. */
+interface DeliveryReport {
+  readonly report: string
+  readonly lookFailed?: true
+}
+
 /** What following a request in review came to: a report, or changes a feedback round answers. */
-type DeliveryFollowing = { kind: "report"; report: string } | { kind: "round" }
+type DeliveryFollowing = DeliveryReport | { kind: "round" }
 
 /** A look that a settlement answers without a role: every answer but changes requested. */
 type SettledLook = Exclude<DeliveryLook, { kind: "changes" }>
@@ -159,14 +165,13 @@ async function withRequestOperation<T, Result>(
   handlers: {
     readonly read: (service: DeliveryService) => Promise<Result>
     readonly act: (service: DeliveryService, result: Result) => Promise<T>
-    readonly report: (text: string) => T
     readonly existingService?: DeliveryService | undefined
   },
-): Promise<T> {
-  const { read, act, report, existingService } = handlers
+): Promise<T | DeliveryReport> {
+  const { read, act, existingService } = handlers
   const { delivery } = checkpoint
   if (deps.signal?.aborted) {
-    return report(stoppedSettlement(deps, delivery, checkpoint.phase))
+    return { report: stoppedSettlement(deps, delivery, checkpoint.phase) }
   }
   let service: DeliveryService | undefined
   try {
@@ -175,7 +180,7 @@ async function withRequestOperation<T, Result>(
     return await act(service, result)
   } catch (error) {
     if (deps.signal?.aborted) {
-      return report(stoppedSettlement(deps, delivery, checkpoint.phase))
+      return { report: stoppedSettlement(deps, delivery, checkpoint.phase) }
     }
     let cause = errorMessage(error)
     if (service !== undefined) {
@@ -185,7 +190,7 @@ async function withRequestOperation<T, Result>(
       })
     }
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
-    return report(lookFailure(checkpoint, cause))
+    return { report: lookFailure(checkpoint, cause), lookFailed: true }
   }
 }
 
@@ -195,10 +200,9 @@ function withRequestRead<T>(
   checkpoint: ReviewCheckpoint,
   handlers: {
     readonly act: (service: DeliveryService, request: ChangeRequest) => Promise<T>
-    readonly report: (text: string) => T
     readonly existingService?: DeliveryService | undefined
   },
-): Promise<T> {
+): Promise<T | DeliveryReport> {
   return withRequestOperation(deps, checkpoint, {
     ...handlers,
     read: (service) => service.forge.readRequest(checkpoint.delivery.number, deps.signal),
@@ -207,19 +211,17 @@ function withRequestRead<T>(
 
 /**
  * Look at the request of the run in review that `checkpoint` holds and hand the forge and what it
- * found to `act`. A stop before or during the look, and a forge, network or Git fault while looking
- * or acting before the run changed, are given to `report` as the text a person reads: the run stays
- * in review, and no text or log line holds the remote's URL or a token.
+ * found to `act`. A stop or fault before the run changed returns a report and leaves it in review.
+ * Only a fault delays the next look. No text or log line holds the remote's URL or a token.
  */
 function withRequestLook<T>(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
   handlers: {
     readonly act: (service: DeliveryService, look: DeliveryLook) => Promise<T>
-    readonly report: (text: string) => T
     readonly existingService?: DeliveryService | undefined
   },
-): Promise<T> {
+): Promise<T | DeliveryReport> {
   return withRequestOperation(deps, checkpoint, {
     ...handlers,
     read: (service) => lookAtDelivery(service.forge, checkpoint.delivery, deps.signal),
@@ -243,9 +245,8 @@ function followDelivery(
       if (look.kind === "changes") {
         return { kind: "round" }
       }
-      return { kind: "report", report: await settle(deps, checkpoint, service, look) }
+      return { report: await settle(deps, checkpoint, service, look) }
     },
-    report: (report) => ({ kind: "report", report }),
     existingService,
   })
 }
@@ -255,15 +256,16 @@ function followRequestState(
   deps: FactoryDeps,
   checkpoint: ReviewCheckpoint,
   existingService?: DeliveryService,
-): Promise<string> {
+): Promise<DeliveryReport> {
   return withRequestRead(deps, checkpoint, {
-    act: (service, request) => settle(deps, checkpoint, service, { kind: request.state, request }),
-    report: (text) => text,
+    act: async (service, request) => ({
+      report: await settle(deps, checkpoint, service, { kind: request.state, request }),
+    }),
     existingService,
   })
 }
 
-export type { DeliveryFollowing }
+export type { DeliveryReport }
 export {
   closeRequestRun,
   followDelivery,

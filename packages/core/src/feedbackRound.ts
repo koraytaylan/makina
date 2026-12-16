@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { countOf } from "./countText.ts"
-import { settleLookedRequest, withRequestLook } from "./deliverySettle.ts"
+import { type DeliveryReport, settleLookedRequest, withRequestLook } from "./deliverySettle.ts"
 import {
   type ReviewCheckpoint,
   requestName,
@@ -159,7 +159,7 @@ async function announceRound(
 }
 
 /** What a look taken under the lock came to: a report, or the changes a round answers. */
-type LookTaken = { report: string } | { feedback: ReviewFeedback }
+type LookTaken = DeliveryReport | { feedback: ReviewFeedback }
 
 /**
  * Look at the request under the lock and settle there any answer but changes, which a round
@@ -175,7 +175,6 @@ function lookUnderLock(deps: FactoryDeps, checkpoint: ReviewCheckpoint): Promise
       const settlement = { deps, checkpoint, service, request: look.request }
       return { report: await settleLookedRequest(settlement, look, checkpoint) }
     },
-    report: (report) => ({ report }),
   })
 }
 

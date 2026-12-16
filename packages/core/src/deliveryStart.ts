@@ -11,6 +11,7 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { sameRequest } from "./deliveryRecord.ts"
 import {
   closeRequestRun,
+  type DeliveryReport,
   followDelivery,
   followRequestState,
   withRequestRead,
@@ -108,8 +109,6 @@ function stopOnClosedRequest(
 interface StoppedDeliveryAnswer {
   /** The run as it is saved now. */
   readonly saved: Checkpoint | undefined
-  /** The report that answers the start without a run, when the look stopped the run on a close. */
-  readonly report?: string
   /** Reused delivery service when the look restored the run to review, avoiding a second credential fetch. */
   readonly service?: DeliveryService
 }
@@ -121,28 +120,24 @@ interface StoppedDeliveryAnswer {
  * second time. A request closed meanwhile, which the record does not yet say was seen: the run is
  * stopped on that close and the start is answered with it, whoever started it, so nobody gets a
  * second request they were not told about; once the record says so, a start is the ordinary resume
- * that delivers the plan as a new request. Any other answer of the look, and a look that cannot be
- * taken, leave the run stopped for an ordinary resume, whose delivery meets the same forge and
- * stops there, before any push, on a merged request and on a close not yet seen.
+ * that delivers the plan as a new request. A failed state-only look returns its report so the
+ * watch can delay its retry. An ordinary resume checks the forge again before any push.
  */
 async function settleStoppedDelivery(
   deps: FactoryDeps,
   saved: Checkpoint | undefined,
   stateOnly: boolean,
-): Promise<StoppedDeliveryAnswer> {
+): Promise<StoppedDeliveryAnswer | DeliveryReport> {
   if (!isStoppedDelivery(saved)) {
     return { saved }
   }
   const stopped = saved
-  const found = await withRequestRead<
-    { readonly state: "open" | "merged" | "closed"; readonly service: DeliveryService } | string
-  >(deps, stopped, {
+  const found = await withRequestRead(deps, stopped, {
     act: (service, request) => Promise.resolve({ state: request.state, service }),
-    report: (text) => text,
   })
-  if (typeof found === "string") {
+  if ("report" in found) {
     if (stateOnly) {
-      return { saved, report: found }
+      return found
     }
     return { saved }
   }
@@ -150,7 +145,10 @@ async function settleStoppedDelivery(
     return { saved: await restStoppedRunInReview(deps, stopped), service: found.service }
   }
   if (found.state === "closed" && stopped.delivery.closed !== true) {
-    return { saved, report: await stopOnClosedRequest(deps, stopped) }
+    const report = await stopOnClosedRequest(deps, stopped)
+    if (report !== undefined) {
+      return { report }
+    }
   }
   return { saved }
 }
@@ -189,17 +187,17 @@ function leftByMode(
 async function modeStoppedAnswer(
   deps: FactoryDeps,
   start: DeliveredStart,
-): Promise<string | undefined> {
+): Promise<DeliveryReport | undefined> {
   if (!(start.byMode || start.withoutRound)) {
     return undefined
   }
   const current = await loadCheckpoint(deps.root, deps.plan.slug)
   const after = leftByMode(deps, start, current)
   if (after !== undefined) {
-    return after
+    return { report: after }
   }
   if (start.withoutRound) {
-    return `nothing to run: plan ${deps.plan.slug} is no longer in review`
+    return { report: `nothing to run: plan ${deps.plan.slug} is no longer in review` }
   }
   return undefined
 }
@@ -217,7 +215,7 @@ async function modeStoppedAnswer(
 async function answerDeliveredPlan(
   deps: FactoryDeps,
   start: DeliveredStart = {},
-): Promise<string | undefined> {
+): Promise<DeliveryReport | undefined> {
   const loaded = await loadCheckpoint(deps.root, deps.plan.slug)
   const lookAtFeedbackStop =
     start.withoutRound === true &&
@@ -226,23 +224,20 @@ async function answerDeliveredPlan(
   if (!lookAtFeedbackStop) {
     const left = leftByMode(deps, start, loaded)
     if (left !== undefined) {
-      return left
+      return { report: left }
     }
   }
   if (loaded?.phase === "stopped" && loaded.delivery !== undefined) {
     const refusal = await deliveryResumeRefusal(deps, loaded.delivery)
     if (refusal !== undefined) {
-      return refusal
+      return { report: refusal, lookFailed: true }
     }
   }
-  const { saved, report, service } = await settleStoppedDelivery(
-    deps,
-    loaded,
-    start.withoutRound === true,
-  )
-  if (report !== undefined) {
-    return report
+  const stopped = await settleStoppedDelivery(deps, loaded, start.withoutRound === true)
+  if ("report" in stopped) {
+    return stopped
   }
+  const { saved, service } = stopped
   if (saved?.phase !== "review" || saved.delivery === undefined) {
     return modeStoppedAnswer(deps, start)
   }
@@ -251,8 +246,8 @@ async function answerDeliveredPlan(
     return followRequestState(deps, checkpoint, service)
   }
   const following = await followDelivery(deps, checkpoint, service)
-  if (following.kind === "report") {
-    return following.report
+  if ("report" in following) {
+    return following
   }
   return undefined
 }

@@ -128,6 +128,11 @@ type WatchSession = WatchHost &
      * its request; while the record is unchanged, that run ended without answering the request.
      */
     readonly rounds: Map<string, string>
+    /** A failed look delays only that delivery, while its record and phase stay the same. */
+    readonly requestRetries: Map<
+      string,
+      { state: string; feedbackStopped?: true; failures: number; at: number }
+    >
     /** The last text said per subject. */
     readonly said: Map<string, string>
     readonly activity: WatchActivity

@@ -2,10 +2,10 @@
  * One pass of the watch. Each pass reads the settings and the plans fresh, then does the first
  * of these that applies: wait for a run under way it did not start; follow every request in review
  * and, with request delivery, wait while one is still open; run the next plan it has not attempted;
- * take work from the tracker. A pass that found nothing to do, or whose step failed, ends in a wait,
- * so no pass repeats the same thing without the poll delay between.
+ * take work from the tracker. A failed request lookup waits independently so other work can continue.
  */
 import { awaitUnderwayRun, plansForPass } from "./autoModeUnderway.ts"
+import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
@@ -122,12 +122,40 @@ function followedRequests(plans: readonly DashboardPlan[]): PlanInReview[] {
   return [...inReview(plans), ...feedbackStopped]
 }
 
+/** Keep failures only for requests still being followed in the same state. */
+function dueRequests(watch: WatchSession, reviews: PlanInReview[]): PlanInReview[] {
+  if (watch.requestRetries.size === 0) {
+    return reviews
+  }
+  const current = new Map(reviews.map((plan) => [plan.slug, plan]))
+  for (const [slug, retry] of watch.requestRetries) {
+    const plan = current.get(slug)
+    if (plan?.state !== retry.state || plan.feedbackStopped !== retry.feedbackStopped) {
+      watch.requestRetries.delete(slug)
+    }
+  }
+  const now = Date.now()
+  return reviews.filter(({ slug }) => (watch.requestRetries.get(slug)?.at ?? 0) <= now)
+}
+
+function delayRequest(watch: WatchSession, plan: PlanInReview): void {
+  const failures = (watch.requestRetries.get(plan.slug)?.failures ?? 0) + 1
+  const poll = watch.ports.pollMs(watch.config)
+  const delay = doublingBackoffMs(poll, failures, Math.max(poll, MAX_TRACKER_RETRY_MS))
+  watch.requestRetries.set(plan.slug, {
+    state: plan.state,
+    feedbackStopped: plan.feedbackStopped,
+    failures,
+    at: Date.now() + delay,
+  })
+}
+
 /**
  * Look at the request of one plan in review through `/makina-implement <plan>`'s own entry, and
  * wait for what it started. Its answer is said once while it does not change, so a request that
  * stays open is not reported on every pass. A look that started a run counts as the watch's one
  * attempt of the plan: a run that leaves the plan stopped or failed leaves it for a person, and the
- * watch never resumes it. The plan's request is still looked at on every pass while it is in review,
+ * watch never resumes it. The plan's request is still followed while it is in review,
  * but a run that left the delivery record as it was (a person stopped it, or it was refused) is not
  * started a second time: the watch then asks for the look alone, until the record changes. A run
  * scoped to one item asks for the look alone of every plan outside `own`, its item's plans: a
@@ -160,6 +188,11 @@ async function lookAtRequest(
   try {
     const start = await watch.ports.start(slug, watch.mode.stop, lookOnly)
     text = start.result.content
+    if (start.lookFailed) {
+      delayRequest(watch, plan)
+    } else {
+      watch.requestRetries.delete(slug)
+    }
     if (start.result.started === true) {
       watch.attempted.add(slug)
       watch.rounds.set(slug, plan.state)
@@ -179,6 +212,7 @@ async function lookAtRequest(
       return { kind: "halted", slug }
     }
   } catch (error) {
+    delayRequest(watch, plan)
     text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
   }
   didLast(watch, `looked at the request of ${slug}`)
@@ -206,9 +240,10 @@ async function followRequests(
   } else {
     initialPlans = preloaded
   }
-  const reviews = followedRequests(initialPlans)
+  const followed = followedRequests(initialPlans)
+  const reviews = dueRequests(watch, followed)
   if (reviews.length === 0) {
-    return { held: [], plans: initialPlans }
+    return { held: followed.filter((plan) => !plan.feedbackStopped), plans: initialPlans }
   }
   const halt = await findSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
   if (halt) {

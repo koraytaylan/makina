@@ -141,7 +141,7 @@ async function follow(fixture: ReviewFixture, token = TOKEN): Promise<string> {
   const following = await withEnv({ [TOKEN_VARIABLE]: token }, () =>
     followDelivery(fixture.deps, fixture.checkpoint),
   )
-  if (following.kind === "round") {
+  if (!("report" in following)) {
     return ROUND_ANSWER
   }
   return following.report
@@ -182,7 +182,10 @@ type Start = DeliveredStart & { token?: string; deps?: FactoryDeps }
 /** Answer the start of the fixture's plan with the forge token set. */
 function startAnswer(fixture: ReviewFixture, start: Start = {}): Promise<string | undefined> {
   const { token = TOKEN, deps = fixture.deps, ...how } = start
-  return withEnv({ [TOKEN_VARIABLE]: token }, () => answerDeliveredPlan(deps, how))
+  return withEnv(
+    { [TOKEN_VARIABLE]: token },
+    async () => (await answerDeliveredPlan(deps, how))?.report,
+  )
 }
 
 /** Answer a start that must change nothing: the answer, and whether the run and repository kept their state. */

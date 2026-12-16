@@ -125,6 +125,7 @@ async function beginWatch(
     attempted: new Set(history.map(([slug]) => slug)),
     unstarted: new Map(history.map(([slug]) => [slug, undefined])),
     rounds,
+    requestRetries: new Map(),
     said: new Map<string, string>(),
     activity,
     config,

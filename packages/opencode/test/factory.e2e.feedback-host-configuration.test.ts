@@ -60,8 +60,8 @@ async function olderDeliveredHead(
 }
 
 /** The start the implement tool makes of the fixture's plan before any run: the answer, or undefined. */
-function toolStart(h: FeedbackHarness): Promise<string | undefined> {
-  return withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () =>
+async function toolStart(h: FeedbackHarness): Promise<string | undefined> {
+  const answer = await withEnv({ [DELIVERY_TOKEN_VARIABLE]: DELIVERY_TOKEN }, () =>
     answerDeliveredPlan({
       api: neutralView(h.api),
       root: h.root,
@@ -72,6 +72,7 @@ function toolStart(h: FeedbackHarness): Promise<string | undefined> {
       log: (text) => h.logs.push(text),
     }),
   )
+  return answer?.report
 }
 
 /** The cause of the stop: worded for a request that holds host configuration, with no way to fix it in place. */

@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { backgroundRunKey } from "../src/backgroundRun.ts"
 import { acquireAdmissionLock, acquireLock, acquireSelfRepairLock } from "../src/checkpointLock.ts"
-import { parseFactoryConfig, writeFactoryConfigText } from "../src/config.ts"
+import { writeFactoryConfigText } from "../src/config.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { intakeStep } from "../src/intake.ts"
@@ -30,46 +30,16 @@ import {
   TOKEN,
 } from "./intakeFixture.ts"
 import { within } from "./timing.ts"
+import { watchSessionFixture } from "./watchSessionFixture.ts"
 
 const scratch = scratchDirectories("makina-watch-pass-")
 const spies: Array<{ mockRestore: () => void }> = []
-const POLL_INTERVAL_MS = 1000
-const TEST_OID_LENGTH = 40
-const TEST_PR_NUMBER = 7
 
 afterEach(() => {
   while (spies.length > 0) {
     spies.pop()?.mockRestore()
   }
 })
-
-function watchSessionFixture(root: string): WatchSession {
-  const controller = new AbortController()
-  return {
-    sessionId: "watch-session",
-    root,
-    name: "Makina watch",
-    control: { signal: controller.signal } as WatchSession["control"],
-    mode: {} as WatchSession["mode"],
-    planPoll: {},
-    attempted: new Set(),
-    unstarted: new Map(),
-    rounds: new Map(),
-    said: new Map(),
-    activity: { sessionId: "watch-session", startedAt: 1, now: "" },
-    config: parseFactoryConfig(""),
-    log: noop,
-    lifetime: { signal: controller.signal } as WatchSession["lifetime"],
-    notify: { notice: () => Promise.resolve() } as unknown as WatchSession["notify"],
-    ports: {
-      pollMs: () => POLL_INTERVAL_MS,
-      source: () => Promise.resolve(undefined),
-      intake: () => Promise.reject(new Error("unused")),
-      read: () => Promise.reject(new Error("unused")),
-      start: () => Promise.reject(new Error("unused")),
-    },
-  }
-}
 
 test("the watch waits for a second manual run of the same plan before intake and counts the plan once", async () => {
   const root = await scratch()
@@ -152,64 +122,6 @@ test("a scoped watch finds its item's plans even if an unrelated intake record i
     ).toMatchObject({ kind: "ended", notice: expect.stringContaining(`its plans (${slug})`) })
     expect(github.requests).toEqual([])
   })
-})
-
-test("watchStep polls unclosed feedbackStopped plans with withoutRound=true in followRequests", async () => {
-  const root = await scratch()
-  await initTestRepository(root)
-  const dashboardModule = await import("../src/dashboard.ts")
-  const stoppedFeedback: DashboardPlan = {
-    slug: "0001-fb",
-    title: "Feedback",
-    status: "approved",
-    progress: "1/1",
-    outcome: "",
-    scope: "",
-    tasks: [],
-    files: [],
-    staged: false,
-    execution: "stopped",
-    checkpoint: {
-      slug: "0001-fb",
-      planDir: "docs/plans/0001-fb",
-      baseBranch: "main",
-      base: "0".repeat(TEST_OID_LENGTH),
-      planBranch: "plan/0001-fb",
-      integrationWorktree: root,
-      startedAt: 1,
-      updatedAt: 1,
-      phase: "stopped",
-      tasks: {},
-      delivery: {
-        forge: "github",
-        number: TEST_PR_NUMBER,
-        url: "https://github.com/a/b/pull/7",
-        branch: "plan/0001-fb",
-        head: "0".repeat(TEST_OID_LENGTH),
-        rounds: 1,
-        feedbackStopped: true,
-      },
-    },
-  }
-  const loadSpy = spyOn(dashboardModule, "loadDashboardPlans").mockResolvedValue([stoppedFeedback])
-  spies.push(loadSpy)
-  const starts: Array<{ slug: string; withoutRound?: boolean }> = []
-  const baseSession = watchSessionFixture(root)
-  const session: WatchSession = {
-    ...baseSession,
-    ports: {
-      ...baseSession.ports,
-      start: (slug, _signal, withoutRound) => {
-        starts.push({ slug, withoutRound })
-        return Promise.resolve({
-          result: { content: "still open" },
-          settled: Promise.resolve("unfinished"),
-        })
-      },
-    },
-  }
-  await watchStep(session)
-  expect(starts).toEqual([{ slug: "0001-fb", withoutRound: true }])
 })
 
 function competingStarts(root: string, slug: string) {

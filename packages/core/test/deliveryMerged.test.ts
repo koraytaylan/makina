@@ -139,10 +139,10 @@ test("a merged request whose plan branch moved past the merged head lands the pl
     const stopReason = "this plan was delivered as pull request 1, which is merged"
     await saveCheckpoint(fixture.root, { ...fixture.checkpoint, phase: "stopped", stopReason })
     const commit = shortOid(await merged(fixture, "merge"))
-    const report = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
+    const answer = await withEnv({ [TOKEN_VARIABLE]: TOKEN }, () =>
       answerDeliveredPlan(fixture.deps),
     )
-    expect(report).toBe(
+    expect(answer?.report).toBe(
       `completed: plan ${fixture.slug} — pull request ${fixture.url} was merged as ${commit}; main is now at ${commit} (fast-forwarded); ${planBranch} is kept, because 1 commit on it was not part of the merged pull request`,
     )
     expect((await savedRun(fixture))?.phase).toBe("landed")
