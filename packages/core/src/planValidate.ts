@@ -36,19 +36,8 @@ interface PlanValidationOptions {
    * remain loadable and repairable.
    */
   authoring?: boolean
-}
-
-/** A plan document's text when the directory lists it, read with its issues; undefined when it is absent. */
-function optionalPlanDocument(
-  planDir: string,
-  entries: readonly string[],
-  name: string,
-  issues: string[],
-): Promise<string | undefined> {
-  if (!entries.includes(name)) {
-    return Promise.resolve(undefined)
-  }
-  return readPlanFile(planDir, name, issues)
+  /** Admission can distinguish a failed read from a defect in the author's text. */
+  onReadError?: (path: string, error: unknown) => void
 }
 
 /** The refusal for a plan whose depends_on names the plan itself. */
@@ -82,10 +71,12 @@ async function readPlanFile(
   planDir: string,
   name: string,
   issues: string[],
+  onReadError?: PlanValidationOptions["onReadError"],
 ): Promise<string | undefined> {
   try {
     return await readFile(join(planDir, name), "utf8")
   } catch (error) {
+    onReadError?.(name, error)
     issues.push(`${name} is unreadable (${errorCode(error)})`)
     return undefined
   }
@@ -96,36 +87,55 @@ async function readPlanFile(
  * is named by its errno (a missing plan is "not found"), while children keep
  * the generic wording so a missing child is never misnamed as the plan.
  */
-async function planLayoutIssues(planDir: string): Promise<string[]> {
+async function planLayoutIssues(
+  planDir: string,
+  onReadError?: PlanValidationOptions["onReadError"],
+): Promise<string[]> {
   const info = await lstat(planDir).catch((error: NodeJS.ErrnoException) => error)
   if (info instanceof Error) {
+    onReadError?.(planDir, info)
     return [planDirectoryIssue(planDir, info)]
   }
-  return entryLayoutIssues(planDir, info)
+  return entryLayoutIssues(planDir, info, onReadError)
 }
 
 /** Plans are copied and later restored by the host; links and special files cannot be trusted. */
-async function unsafeLayoutIssues(path: string): Promise<string[]> {
-  const info = await lstat(path).catch((error: unknown) => errorCode(error))
+async function unsafeLayoutIssues(
+  path: string,
+  onReadError?: PlanValidationOptions["onReadError"],
+): Promise<string[]> {
+  const info = await lstat(path).catch((error: unknown) => {
+    onReadError?.(path, error)
+    return errorCode(error)
+  })
   if (typeof info === "string") {
     return [`plan path is unavailable: ${path} (${info})`]
   }
-  return entryLayoutIssues(path, info)
+  return entryLayoutIssues(path, info, onReadError)
 }
 
 /** Refuse a link or special file and recurse into a directory's children. */
-async function entryLayoutIssues(path: string, info: Stats): Promise<string[]> {
+async function entryLayoutIssues(
+  path: string,
+  info: Stats,
+  onReadError?: PlanValidationOptions["onReadError"],
+): Promise<string[]> {
   if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) {
     return [`plan contains a symlink or special file: ${path}`]
   }
   if (!info.isDirectory()) {
     return []
   }
-  const children = await readdir(path).catch((error: unknown) => errorCode(error))
+  const children = await readdir(path).catch((error: unknown) => {
+    onReadError?.(path, error)
+    return errorCode(error)
+  })
   if (!Array.isArray(children)) {
     return [`plan directory at ${path} is unreadable (${children})`]
   }
-  return (await Promise.all(children.map((child) => unsafeLayoutIssues(join(path, child))))).flat()
+  return (
+    await Promise.all(children.map((child) => unsafeLayoutIssues(join(path, child), onReadError)))
+  ).flat()
 }
 
 function requiredDocumentIssues(entries: string[]): string[] {
@@ -152,13 +162,16 @@ function unresolvedPacketLinkIssues(planText: string, packetFiles: readonly stri
 async function loadPlanTasks(
   planDir: string,
   hasTaskDirectory: boolean,
-  authoring: boolean,
+  { authoring = true, onReadError }: PlanValidationOptions,
 ): Promise<{ tasks: Task[]; issues: string[]; files: string[] }> {
   if (!hasTaskDirectory) {
     return { tasks: [], issues: [], files: [] }
   }
   const taskDir = join(planDir, TASK_PACKETS_DIRECTORY)
-  const entries = await readdir(taskDir).catch((error: unknown) => errorCode(error))
+  const entries = await readdir(taskDir).catch((error: unknown) => {
+    onReadError?.(taskDir, error)
+    return errorCode(error)
+  })
   if (!Array.isArray(entries)) {
     return {
       tasks: [],
@@ -171,7 +184,7 @@ async function loadPlanTasks(
     // Code-unit order, never locale collation: plan.tasks drives scheduling and listings on every host.
     .sort()
   const results = await Promise.all(
-    files.map((name) => parseTask(join(taskDir, name), name, authoring)),
+    files.map((name) => parseTask(join(taskDir, name), name, authoring, onReadError)),
   )
   const tasks: Task[] = []
   let issues: string[]
@@ -197,9 +210,9 @@ async function loadPlanTasks(
 export type { PlanValidation, PlanValidationOptions }
 export {
   loadPlanTasks,
-  optionalPlanDocument,
   planDirectoryIssue,
   planLayoutIssues,
+  readPlanFile,
   requiredDocumentIssues,
   scopeDocument,
   selfDependencyIssues,

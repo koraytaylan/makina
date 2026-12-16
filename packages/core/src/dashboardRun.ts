@@ -264,6 +264,9 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   if (plan.execution === RUN_STATE_LABELS.review) {
     return { title: IN_REVIEW_TITLE, message: `${plan.slug} is ${inReviewNote(plan.checkpoint)}` }
   }
+  if (plan.readError !== undefined) {
+    return { title: "Plan unreadable", message: `${plan.slug} cannot start: ${plan.readError}` }
+  }
   if (plan.dependencyBlockers !== undefined) {
     return {
       title: DEPENDENCY_BLOCKED_TITLE,

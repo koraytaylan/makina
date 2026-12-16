@@ -3055,8 +3055,10 @@ that applies:
    the item starts once a person approves it with `/makina-approve`, or with no
    approval when `approve = "automatic"`.
 
-An unreadable checkpoint keeps its plan out of auto mode and the watch until
-the record can be read. The dashboard names the problem and withholds start,
+An unreadable checkpoint or plan document keeps its plan out of auto mode
+and the watch until the record can be read. A read failure during admission
+also leaves the attempt available. A readable but invalid plan still spends
+its attempt. The dashboard names the problem and withholds start,
 resume and retry actions. Stop remains available for a live run or an
 unverified lock. The watch checks again without spending the plan's attempt.
 

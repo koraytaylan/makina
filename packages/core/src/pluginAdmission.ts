@@ -8,7 +8,7 @@ import {
 import { LockHeldError } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { supersededSnapshotNotice } from "./deployedSnapshot.ts"
-import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { asRefusal, errorCode, errorMessage, plainFailureCause } from "./errorMessage.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
 import { busyRefusal, INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -168,6 +168,9 @@ async function announceSupersededSnapshot(
   }
 }
 
+/** A filesystem failure before admission leaves a mode's attempt available. */
+class PlanReadError extends Error {}
+
 /**
  * Load the approved plan and local factory settings for a fresh or resumed run;
  * the `/makina-implement` command runs the same read-only load as its pre-check.
@@ -187,7 +190,14 @@ async function loadRunTarget(
     const directory = await resolvePlanDir(root, planArg)
     const config = await loadFactoryConfig(root)
     await requirePublishedPlan(root, directory, "implementation")
-    const plan = await loadPlan(directory)
+    const plan = await loadPlan(directory, (path, error) => {
+      const code = errorCode(error)
+      if (code !== "EISDIR" && code !== "ENOTDIR") {
+        throw new PlanReadError(`could not read ${path} (${plainFailureCause(error)})`, {
+          cause: error,
+        })
+      }
+    })
     plan.relPath = await planRecordRelPath(root, plan)
     return { plan, config }
   } catch (error) {
@@ -195,4 +205,4 @@ async function loadRunTarget(
   }
 }
 
-export { admitBackgroundRun, loadRunTarget, runDependencies }
+export { admitBackgroundRun, loadRunTarget, PlanReadError, runDependencies }

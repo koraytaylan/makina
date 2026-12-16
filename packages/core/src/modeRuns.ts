@@ -11,7 +11,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { leftReason, offeredPlans, scheduledPlans } from "./modePlanQueue.ts"
 import { ignoreRejection } from "./noop.ts"
-import { runDependencies } from "./pluginAdmission.ts"
+import { PlanReadError, runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -264,6 +264,12 @@ async function runModeTarget(
     }
     return { ending: await settlement }
   } catch (error) {
+    if (error instanceof Error && error.cause instanceof PlanReadError) {
+      return {
+        ending: "unfinished",
+        waitReason: `${target.slug} cannot start: ${error.cause.message}`,
+      }
+    }
     const unstarted = errorMessage(error)
     await reportUnstarted(mode, target.slug, unstarted)
     return { ending: "unfinished", unstarted }

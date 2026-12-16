@@ -102,19 +102,18 @@ test(`/${SUMMARY_COMMAND_NAME} summarizes a running checkout with its live run, 
     expect(extra).toBeUndefined()
   }))
 
-test(`/${SUMMARY_COMMAND_NAME} warns about a plan document it cannot read and still summarizes the plan`, () =>
+test(`/${SUMMARY_COMMAND_NAME} summarizes an unreadable plan with a warning and no start command`, () =>
   withStateHome("claude-phase4-dashboard-unreadable-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)
     const planDocument = join(root, "docs", "plans", PLAN_SLUG, "PLAN.md")
     await chmod(planDocument, NO_ACCESS_MODE)
     try {
-      const [header, nothing, watch, row, start, plan, extra] = textOf(
+      const [header, nothing, watch, plan, extra] = textOf(
         await command(root, SUMMARY_COMMAND_NAME),
       ).split("\n")
       expect(header).toBe("idle; 1 plan.")
       expect([nothing, watch]).toEqual(IDLE_BLOCK_LINES)
-      expect([row, start]).toEqual(IDLE_QUEUE_LINES)
       expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
       expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")
       expect(plan).toContain("unreadable: could not read the plan files (permission denied)")

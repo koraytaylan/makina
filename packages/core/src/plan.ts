@@ -13,9 +13,9 @@ import { validateTaskGraph, validateTouchClaims } from "./planTaskGraph.ts"
 import type { PlanValidation, PlanValidationOptions } from "./planValidate.ts"
 import {
   loadPlanTasks,
-  optionalPlanDocument,
   planDirectoryIssue,
   planLayoutIssues,
+  readPlanFile,
   requiredDocumentIssues,
   scopeDocument,
   selfDependencyIssues,
@@ -35,12 +35,13 @@ async function validatePlan(
   options: PlanValidationOptions = {},
 ): Promise<PlanValidation> {
   const authoring = options.authoring ?? true
-  const unsafe = await planLayoutIssues(planDir)
+  const unsafe = await planLayoutIssues(planDir, options.onReadError)
   if (unsafe.length > 0) {
     return { issues: unsafe }
   }
   const entries = await readdir(planDir).catch((error: NodeJS.ErrnoException) => error)
   if (!Array.isArray(entries)) {
+    options.onReadError?.(planDir, entries)
     return { issues: [planDirectoryIssue(planDir, entries)] }
   }
   const issues: string[] = [...requiredDocumentIssues(entries)]
@@ -49,20 +50,20 @@ async function validatePlan(
       `plan has no ${TASK_PACKETS_DIRECTORY}/ directory — historical monolithic task-list plans are inert records, not executable inputs`,
     )
   }
-  const scope = await optionalPlanDocument(planDir, entries, PLAN_SCOPE_DOCUMENT, issues)
+  const document = (name: string) => {
+    if (entries.includes(name)) {
+      return readPlanFile(planDir, name, issues, options.onReadError)
+    }
+  }
+  const scope = await document(PLAN_SCOPE_DOCUMENT)
   const planDoc = scopeDocument(scope, authoring)
   issues.push(...planDoc.issues, ...selfDependencyIssues(planDoc.dependsOn, planDir))
-  const architectureText = await optionalPlanDocument(
-    planDir,
-    entries,
-    PLAN_ARCHITECTURE_DOCUMENT,
-    issues,
-  )
+  const architectureText = await document(PLAN_ARCHITECTURE_DOCUMENT)
   // An absent or unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
   if (architectureText !== undefined) {
     issues.push(...architectureIssues(architectureText))
   }
-  const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), authoring)
+  const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), options)
   issues.push(...taskLoad.issues)
   issues.push(...unresolvedPacketLinkIssues(scope ?? "", taskLoad.files))
   const { tasks } = taskLoad
@@ -107,9 +108,12 @@ function planToolchains(document: PlanDocument): Pick<Plan, "toolchains"> {
  * not publish (with the count of the remaining issues). Authoring-only
  * heuristics are skipped so older approved contracts stay loadable.
  */
-async function loadPlan(planDir: string): Promise<Plan> {
+async function loadPlan(
+  planDir: string,
+  onReadError?: PlanValidationOptions["onReadError"],
+): Promise<Plan> {
   // Reading/recovering an older contract must not require that it is already implementation-ready.
-  const { plan, issues } = await validatePlan(planDir, { authoring: false })
+  const { plan, issues } = await validatePlan(planDir, { authoring: false, onReadError })
   if (!plan) {
     let choice9: string
     if (issues.length > 1) {

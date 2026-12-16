@@ -6,6 +6,7 @@ import type { Frontmatter } from "./planFrontmatter.ts"
 import { frontmatterFailure, readFrontmatter } from "./planFrontmatter.ts"
 import { packetFilenameId } from "./planStatus.ts"
 import { validateTaskBody, validateTaskMetadata } from "./planTaskMetadata.ts"
+import type { PlanValidationOptions } from "./planValidate.ts"
 import { type Gate, isImplementationRole, type Plan, type Task } from "./types.ts"
 
 /** Every frontmatter key the task packet contract defines; anything else is an authoring typo. */
@@ -45,12 +46,18 @@ interface TaskResult {
   issues: string[]
 }
 
-async function parseTask(path: string, name: string, authoring: boolean): Promise<TaskResult> {
+async function parseTask(
+  path: string,
+  name: string,
+  authoring: boolean,
+  onReadError?: PlanValidationOptions["onReadError"],
+): Promise<TaskResult> {
   const where = (message: string) => `${name}: ${message}`
   let text: string
   try {
     text = await readFile(path, "utf8")
   } catch (error) {
+    onReadError?.(name, error)
     return { issues: [where(`task document is unreadable (${errorCode(error)})`)] }
   }
   let document: Frontmatter | undefined
