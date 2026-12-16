@@ -83,7 +83,7 @@ function announcedSteps(
       return
     }
     await deliverReport(deps, () => ({
-      text: `Queued ${progress.step}: ${progress.command} (waiting for a free gate slot).`,
+      text: `Queued ${progress.step}: ${progress.command} (${progress.output ?? "waiting to run"}).`,
       metadata: { stage: "wait", gate: progress.step },
     }))
   }

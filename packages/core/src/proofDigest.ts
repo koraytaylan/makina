@@ -289,6 +289,7 @@ export type { CheckoutProofRead, ProofRead }
 export {
   checkoutDigestForSnapshot,
   checkoutProofRead,
+  gateEnvironment,
   proofDigest,
   proofRead,
   sortedProcessEnvironment,

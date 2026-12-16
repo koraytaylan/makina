@@ -5,9 +5,10 @@
  * failure a deterministic command corrects.
  */
 import { failAfterCleanup } from "./dispose.ts"
+import { commandOptions, type SweepReporter, sweepReporter } from "./gateProgress.ts"
 import { type GateResult, type GateRunOptions, gateCommandFailed } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
-import { commandOptions, runGates, type SweepReporter, sweepReporter } from "./gates.ts"
+import { runGates } from "./gates.ts"
 import { revParse } from "./gitRepository.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { SHARED_CONTROL_CHANGE, sharedControlDigest } from "./sharedGitState.ts"

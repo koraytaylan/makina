@@ -2213,6 +2213,13 @@ inputs are refused because their targets may escape the declared closure.
 The environment key includes host session variables visible to the command and
 the merged login-shell `PATH`. Makina's fresh scratch directory does not prevent
 reuse.
+Concurrent checked requests for the same gate and environment in one
+checkout share setup and execution when caching is enabled. A waiting
+request rechecks its inputs before reusing a passing proof. Cancelling
+a waiter leaves the running verification alone. If the owner cancels,
+a waiting request can run the check itself. The Now view distinguishes
+waiting for another verification from waiting for a free gate slot.
+
 Successful results are cached in a bounded in-memory cache and persisted in a
 bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`

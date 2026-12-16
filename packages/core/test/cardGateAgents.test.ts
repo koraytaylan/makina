@@ -5,6 +5,7 @@ import type { AgentReport } from "../src/cardAgents.ts"
 import { cardGateRows } from "../src/cardGateAgents.ts"
 import { gateSlot, holdGateSlotLimit } from "../src/gateSlots.ts"
 import { runGates } from "../src/gates.ts"
+import { stageAgents } from "../src/nowViewAgents.ts"
 import { pollUntil } from "./timing.ts"
 
 const POLL_ATTEMPTS = 200
@@ -40,7 +41,7 @@ test("a gate waiting for a slot shows queued, then running with its command, the
   }
   expect(statesOf(reports, "lint")).toEqual(["queued", "running", "done"])
   expect(reports.every((row) => row.kind === "gate" && row.role === "lint")).toBe(true)
-  expect(reports.map((row) => row.note)).toEqual(["true", "true", "true"])
+  expect(reports.map((row) => row.note)).toEqual(["waiting for a free gate slot", "true", "true"])
 })
 
 test("a failing gate ends failed, and a sweep left open ends its rows stopped or failed", async () => {
@@ -78,6 +79,24 @@ test("a failing gate ends failed, and a sweep left open ends its rows stopped or
   left?.running(slowStart)
   left?.settle()
   expect(statesOf(reports, "slow")).toEqual(["running", "stopped", "running", "failed"])
+})
+
+test("a shared preparation wait keeps its reason in the Now view", () => {
+  const reports: AgentReport[] = []
+  const rows = cardGateRows((report) => reports.push(report))
+  const reason = "waiting for verification of this gate"
+  rows?.progress({
+    index: 1,
+    total: 1,
+    phase: "gate",
+    kind: "wait",
+    step: "lint",
+    command: "true",
+    gate: { name: "lint", command: "true" },
+    output: reason,
+  })
+  const card = { stage: "gate", at: Date.now(), agents: reports }
+  expect(stageAgents(card, Date.now()).agents[0]?.note).toBe(reason)
 })
 
 test("with no listener there are no rows", () => {

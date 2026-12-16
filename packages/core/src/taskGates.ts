@@ -405,14 +405,15 @@ async function showTaskGateStep(context: TaskRunContext, progress: GateProgress)
     return
   }
   if (progress.kind === "wait") {
+    const reason = progress.output ?? "waiting to run"
     reportTaskStage(deps, task.id, "gate", {
-      note: `queued, ${step} · waiting for a free gate slot`,
+      note: `queued, ${step} · ${reason}`,
       logKind: "queued",
     })
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Task ${task.id} queued ${step} (waiting for a free gate slot).`,
+      `Task ${task.id} queued ${step} (${reason}).`,
       { task: task.id, stage: "gate" },
     )
     return

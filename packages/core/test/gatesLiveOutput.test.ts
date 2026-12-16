@@ -2,14 +2,14 @@ import { expect, setSystemTime, test } from "bun:test"
 import process from "node:process"
 import { END_CUT_MARK } from "../src/excerpt.ts"
 import { runGatesApplyingFixes } from "../src/gateFix.ts"
-import type { GateProgress } from "../src/gateResult.ts"
-import { gateSlot, holdGateSlotLimit } from "../src/gateSlots.ts"
 import {
   LIVE_OUTPUT_INTERVAL_MS,
   LIVE_OUTPUT_LINE_CHARACTERS,
   liveOutputObserver,
-  runGates,
-} from "../src/gates.ts"
+} from "../src/gateProgress.ts"
+import type { GateProgress } from "../src/gateResult.ts"
+import { gateSlot, holdGateSlotLimit } from "../src/gateSlots.ts"
+import { runGates } from "../src/gates.ts"
 import { runShellWith } from "../src/runShell.ts"
 
 /** The bound the queueing test fills before a third command asks for a slot. */

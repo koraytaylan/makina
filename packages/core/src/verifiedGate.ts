@@ -12,7 +12,7 @@ import {
   proofRead,
 } from "./proofDigest.ts"
 import type { Gate } from "./types.ts"
-import { verificationRegistry } from "./verificationRegistry.ts"
+import { settledProof, verificationRegistry, waitForProof } from "./verificationRegistry.ts"
 
 /**
  * Proof cache options. `checked` marks a proof sweep that rejects any change to
@@ -317,40 +317,6 @@ async function adoptedFailure(
     return undefined
   }
   return result
-}
-
-/**
- * Wait until another caller's proof settles, whatever its outcome, without adopting it.
- * @throws When this caller's own `signal` aborts.
- */
-async function settledProof(pending: Promise<GateResult>, signal?: AbortSignal): Promise<void> {
-  try {
-    await waitForProof(pending, signal)
-  } catch (error) {
-    if (signal?.aborted) {
-      throw error
-    }
-  }
-}
-
-async function waitForProof(
-  pending: Promise<GateResult>,
-  signal?: AbortSignal,
-): Promise<GateResult> {
-  if (!signal) {
-    return pending
-  }
-  signal.throwIfAborted()
-  let cancel: () => void = () => undefined
-  const aborted = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(signal.reason)
-    signal.addEventListener("abort", cancel, { once: true })
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener("abort", cancel)
-  }
 }
 
 export type { ProofCheckout, VerifiedExecution, VerifiedGateOptions }

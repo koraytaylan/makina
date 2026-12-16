@@ -47,7 +47,7 @@ function boundedAgents(rows: readonly NowAgent[]): { agents: NowAgent[]; more: n
 function cardAgentRow(agent: CardAgent, now: number): NowAgent {
   let { note } = agent
   if (agent.kind === "gate" && agent.state === "queued") {
-    note = QUEUED_GATE_NOTE
+    note ??= QUEUED_GATE_NOTE
   }
   let clock: string | undefined
   if (agent.state === "running") {
