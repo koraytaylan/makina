@@ -126,13 +126,7 @@ function finalSweepChecks(
   const gates: Gate[] = []
   const repeats: { name: string; standsIn: string }[] = []
   for (const gate of withSetup(planTierDeclarations(plan, config), plan.setupChecks)) {
-    const key = JSON.stringify([
-      gate.command,
-      gate.inputs ?? [],
-      gate.setup ?? [],
-      gate.fix ?? "",
-      gate.timeoutMs ?? 0,
-    ])
+    const key = planTierKey(gate)
     const standsIn = first.get(key)
     if (standsIn === undefined) {
       first.set(key, gate.name)
@@ -174,37 +168,35 @@ function configuredTaskGates(config: FactoryConfig): Gate[] {
 }
 
 /**
- * Drop a plan-tier gate that repeats an earlier plan-tier gate exactly: the
- * same command with the same declared inputs, setup and fix proves the
- * same thing, so it is run once. Two declarations of one command under
- * different names are one gate, not two, and the first declaration keeps its
- * name. A task-scoped gate is never merged with a plan-tier gate: it judges one
- * task's work beside that task's own proof.
+ * Keep the first name for a plan-tier gate with the same command, declared
+ * inputs, setup, fix and deadline. Task-scoped gates remain separate because
+ * they judge one task's work beside that task's own proof.
  */
 function dedupePlanTier(gates: Gate[]): Gate[] {
   const seen = new Set<string>()
   const unique: Gate[] = []
   for (const gate of gates) {
-    const key = planTierKey(gate)
-    if (key === undefined) {
+    if (gate.scope === "task") {
       unique.push(gate)
-    } else if (!seen.has(key)) {
-      seen.add(key)
-      unique.push(gate)
+    } else {
+      const key = planTierKey(gate)
+      if (!seen.has(key)) {
+        seen.add(key)
+        unique.push(gate)
+      }
     }
   }
   return unique
 }
 
-/**
- * The identity of a plan-tier gate's proof, or undefined for a task-scoped
- * gate, which is never merged with a plan-tier gate.
- */
-function planTierKey(gate: Gate): string | undefined {
-  if (gate.scope === "task") {
-    return undefined
-  }
-  return JSON.stringify([gate.command, gate.inputs ?? [], gate.setup ?? [], gate.fix ?? ""])
+function planTierKey(gate: Gate): string {
+  return JSON.stringify([
+    gate.command,
+    gate.inputs ?? [],
+    gate.setup ?? [],
+    gate.fix ?? "",
+    gate.timeoutMs ?? 0,
+  ])
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {

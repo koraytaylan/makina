@@ -7,6 +7,7 @@ import { runGates } from "../src/gates.ts"
 import {
   acceptanceChecks,
   architectTaskChecks,
+  finalSweepChecks,
   integrationChecks,
   parsePlanChecks,
   planScopedChecks,
@@ -72,7 +73,7 @@ test("a plan check that conflicts with a same-named task check is refused", () =
   )
 })
 
-test("two declarations of one command are one gate, and a different input closure stays its own gate", () => {
+test("identical plan-tier declarations merge, and a different input closure stays its own gate", () => {
   const config = {
     ...parseFactoryConfig(""),
     gates: [{ name: "compile", command: "bun run compile" }],
@@ -98,6 +99,22 @@ test("integration runs combined-tree task proofs as well as required group comma
     group,
     { ...focused, name: "proof/focused" },
   ])
+})
+
+test("the architect catalog and final sweep retain plan-tier checks with distinct deadlines", () => {
+  const shortDeadline = 1000
+  const longDeadline = 2000
+  const short = { ...group, name: "short", timeoutMs: shortDeadline }
+  const long = { ...group, name: "long", timeoutMs: longDeadline }
+  const repeat = { ...long, name: "long-repeat" }
+  const config = { ...parseFactoryConfig(""), gates: [short] }
+  const approved = { ...plan, checks: [long, repeat] }
+
+  expect(finalSweepChecks(approved, config)).toEqual({
+    gates: [short, long],
+    repeats: [{ name: repeat.name, standsIn: long.name }],
+  })
+  expect(integrationChecks(approved, config)).toEqual([short, long])
 })
 
 test("integration packet proofs are cacheable only through an author-declared input closure", () => {

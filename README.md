@@ -2064,7 +2064,8 @@ interpreters.
 Architects are exempt from this restriction: task consultations, escalated
 takeovers may use shell diagnostics and heavy/full
 suites when the failure requires them, and `makina_verify` exposes all
-configured gates to them.
+configured gates to them. Plan-tier checks that differ only in their deadlines
+keep separate names in an architect's catalog.
 Architect sessions carry an all-tools allow rule and no Git denial. Implementing architects also deny delegation to a subagent, the host tools that reach past their own session (a session move, a scheduled prompt, a new worktree, a generated image, the terminal UI's terminal tools) and nested lifecycle runs (implement, plan, repair, repair feedback and watch); read-only consultation and repair reviewers deny the same, and edits. Every role
 writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
