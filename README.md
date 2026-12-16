@@ -2384,8 +2384,11 @@ touches or to scope the command so it cannot reach them.
   them in the task's diff and they land with it. A fix spends no gate
   correction and no retry. A fix that changes a file outside the task's
   `touches` is refused even if the command fails or is interrupted. The host
-  undoes the out-of-scope changes and verifies the cleanup. No
-  developer could keep or remove them, so the task goes straight to an
+  undoes the out-of-scope changes, including edits to files an architect
+  already changed. It restores staged and working versions separately and
+  keeps untracked files untracked. If cleanup cannot be verified, the host
+  leaves the checkout for recovery and commits nothing from it. After a
+  successful cleanup, the task goes straight to an
   architect with the refusal instead of spending developer corrections and
   retries. Scope a fix to what its gate checks.
 - On the final plan gates, the host commits the fix's edits on the plan branch

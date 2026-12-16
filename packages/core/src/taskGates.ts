@@ -1,4 +1,4 @@
-/** Task gate stage: the acceptance gate sweep, touch confinement and in-session gate corrections. */
+/** Task gate stage: the acceptance gate sweep and in-session gate corrections. */
 import { cardGateRows } from "./cardGateAgents.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
@@ -6,34 +6,28 @@ import { countOf } from "./countText.ts"
 import { gateMilestones, type PostGateMilestone } from "./factoryReporters.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
-import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
+import { type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
 import {
   type GateProgress,
   type GateResult,
   type GateRunOptions,
   gateBlocker,
 } from "./gateResult.ts"
-import { gitOk, LITERAL_PATHSPECS } from "./git.ts"
-import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
-import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
-import { hostConfigurationChanged, taskScopeRefusal } from "./hostConfigurationChanges.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
-import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { recordedPlanTierProofs } from "./planTierProofs.ts"
 import { gateCorrectionPacket } from "./prompts.ts"
-import { reviewBaseline } from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
+import { taskFixScope, taskScopeFailure } from "./taskGateScope.ts"
 import { implementationTurn } from "./taskImplementation.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import { assertOwnedTaskBranch, type TaskDriveState, taskProgress } from "./taskRunState.ts"
 import { announceHostStage, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import { implementationRole } from "./taskWorker.ts"
-import { unclaimedChanges } from "./touchClaims.ts"
 import type { Gate } from "./types.ts"
 
 /**
@@ -122,71 +116,6 @@ async function correctGatesInSession(
 }
 
 /**
- * Changes a role made outside its task's scope, against the review baseline plus the uncommitted
- * checkout: host configuration, whoever made it and whatever the touches claim, and a developer's
- * changes outside its task's exact touches. The plan record, Makina's own state and lockfiles are
- * host-protected and never count. Architect takeover is exempt from the touches only: an architect
- * owns the implementation it takes over, but never host configuration. A fix has no such exemption.
- */
-async function outOfScopeChanges(context: TaskRunContext, forFix = false): Promise<string[]> {
-  const { deps, checkpoint, task, worktree, tstate } = context
-  const { base } = await reviewBaseline(worktree, {
-    planBranch: checkpoint.planBranch,
-    planPath: deps.plan.relPath,
-  })
-  const configuration = await hostConfigurationChanged(worktree, base)
-  if (tstate.architectTakenOver && !forFix) {
-    return configuration
-  }
-  const changed = [
-    ...(await diffNameOnly(worktree, [base, "HEAD"])),
-    ...(await uncommittedPaths(worktree)),
-  ]
-  const unclaimed = unclaimedChanges(
-    changed,
-    task.touches,
-    (path) =>
-      inPathTree(path, deps.plan.relPath) || inPathTree(path, MAKINA_DIR) || isLockfile(path),
-  )
-  return [...new Set([...configuration, ...unclaimed])]
-}
-
-/**
- * Refuse fixes that changed files outside the task's touches, undoing exactly those changes: a
- * role may not edit there, so it could neither keep nor remove them, and a change no role owns
- * must not ride into review. The paths were unchanged before the fix, so they return to HEAD.
- * @returns The refusal naming the fixes and paths, or undefined when the fixes stayed in scope.
- */
-async function undoFixOutsideTouches(
-  context: TaskRunContext,
-  fix: AppliedFix,
-  outsideBefore: readonly string[],
-): Promise<string | undefined> {
-  const { worktree } = context
-  const known = new Set(outsideBefore)
-  const outside = (await outOfScopeChanges(context, true)).filter((path) => !known.has(path))
-  if (outside.length === 0) {
-    return undefined
-  }
-  const paths = ["--", ...outside]
-  await gitOk(worktree, [LITERAL_PATHSPECS, "reset", "-q", "HEAD", ...paths])
-  const tracked = await gitOk(worktree, [LITERAL_PATHSPECS, "ls-files", "-z", ...paths])
-  if (tracked !== "") {
-    const restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"]
-    await gitOk(worktree, [LITERAL_PATHSPECS, ...restore, ...tracked.split("\0").filter(Boolean)])
-  }
-  await gitOk(worktree, [LITERAL_PATHSPECS, "clean", "-f", "-q", ...paths])
-  const remaining = (await outOfScopeChanges(context, true)).filter((path) => !known.has(path))
-  if (remaining.length > 0) {
-    throw new Error(
-      `The fix for gate '${fix.gate}' left changes the host could not undo: ${remaining.join(", ")}`,
-    )
-  }
-  const names = `'${fix.gate}' (${fix.command})`
-  return `The approved fix of gate ${names} changed files outside this task's touches (${outside.join(", ")}), and the host undid those changes. A fix must rewrite only what its gate checks.`
-}
-
-/**
  * Run a task's gate sweep with each gate also shown as an agent row of the task's card: `sweep` is
  * given the observers that feed the rows and the card's notes, which only watch it. A sweep that
  * ends with a gate still queued or running ends that row too.
@@ -211,12 +140,6 @@ async function withGateRows(
   } finally {
     rows?.settle(context.deps.taskSignal)
   }
-}
-
-/** Build a failed gate result for out-of-scope edits, with a stable fingerprint for repeat detection. */
-function scopeRefusalResult(context: TaskRunContext, outside: readonly string[]): GateResult {
-  const output = taskScopeRefusal(context.worktree, outside, context.task.touches)
-  return { passed: false, output, fingerprint: failureFingerprint(output) }
 }
 
 /** Record gate output and milestone for a task gate sweep. */
@@ -250,10 +173,9 @@ async function checkTaskGates(context: TaskRunContext, gates: Gate[]) {
   await announceHostStage(deps, "gate", undefined, notices.post)
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
-  let outsideBefore = await outOfScopeChanges(context)
-  if (outsideBefore.length > 0) {
-    const results = [scopeRefusalResult(context, outsideBefore)]
-    return { results, planEvidence: "" }
+  const scopeFailure = await taskScopeFailure(context)
+  if (scopeFailure) {
+    return { results: [scopeFailure], planEvidence: "" }
   }
   let before = ""
   let afterSnapshot: string | undefined
@@ -271,10 +193,7 @@ async function checkTaskGates(context: TaskRunContext, gates: Gate[]) {
         afterSnapshot = undefined
         return before
       },
-      beforeFixes: async () => {
-        outsideBefore = await outOfScopeChanges(context, true)
-      },
-      checkFix: (fix) => undoFixOutsideTouches(context, fix, outsideBefore),
+      ...taskFixScope(context, gateHead),
     }),
   )
   const planEvidence = await settleTaskGateResults(context, results, {
@@ -298,9 +217,9 @@ async function settleTaskGateResults(
     await restorePlanRecord(worktree, context.deps.plan.relPath)
     throw new Error("Task gate changed the approved plan record; its proof is invalid")
   }
-  const outside = await outOfScopeChanges(context)
-  if (outside.length > 0) {
-    results.push(scopeRefusalResult(context, outside))
+  const scopeFailure = await taskScopeFailure(context)
+  if (scopeFailure) {
+    results.push(scopeFailure)
   }
   // Each executed gate already fails itself on a checkout change; this sweep-wide check only
   // catches a change no gate was charged with, so one cause never yields two failures.

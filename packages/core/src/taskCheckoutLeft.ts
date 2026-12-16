@@ -1,7 +1,7 @@
 /**
- * The mark of a task checkout the host left as it found it (`TaskCheckpoint.checkoutLeft`): a
- * read-only role changed the checkout and the host could not return it to the snapshot it had
- * vouched for, or the host could not confirm that role's session stopped. The mark is kept on the
+ * The mark of a task checkout the host left as it found it (`TaskCheckpoint.checkoutLeft`).
+ * The host could not verify cleanup after a read-only role or a gate fix, or could not confirm
+ * the role's session stopped. The mark is kept on the
  * task's checkpoint state, which the task's drive, a conflict replay and every later run share, so
  * nothing is committed in that checkout until it is proven clean at the commit the mark records: at
  * a locked start (a run's admission or a recovery), or at a person's retry of the task in its live

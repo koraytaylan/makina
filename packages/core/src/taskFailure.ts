@@ -88,10 +88,8 @@ function failureSummary(detail: string): string {
 const CHECKOUT_LEFT = "The host left the task checkout as it found it and committed nothing in it."
 
 /**
- * Whether the host leaves the task's checkout as found (a read-only role changed it and the host
- * could not return it to its snapshot, or the host could not confirm that role's session stopped),
- * logged with what is therefore not committed. The mark on the task's checkpoint state says so for
- * every context of the task.
+ * Whether the host leaves the task's checkout as found. The checkpoint mark applies to every
+ * context of the task. Log its reason and what the host therefore skips committing.
  */
 function leftAsFound(context: TaskRunContext, uncommitted: string): boolean {
   const { deps, task, tstate } = context

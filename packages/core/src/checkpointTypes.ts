@@ -132,9 +132,8 @@ export interface TaskCheckpoint {
    */
   reviewRound?: ReviewRoundVerdicts
   /**
-   * Set while the host leaves the task's checkout as it found it: a read-only role changed it and
-   * the host could not return it to its snapshot, or the host could not confirm that role's session
-   * stopped. Nothing is committed there while it is set, by this run or a later one, and only a
+   * Set when the host cannot verify cleanup after a read-only role or a gate fix, or cannot
+   * confirm the role's session stopped. Nothing is committed there while it is set, by this run or a later one, and only a
    * checkout proven clean at `head` clears it.
    */
   checkoutLeft?: LeftCheckoutRecord

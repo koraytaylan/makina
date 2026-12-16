@@ -189,16 +189,20 @@ async function contentIdentity(directory: string, excluded: string): Promise<str
   if (await statusClean(directory)) {
     return hashTreeEntries(directory, "HEAD", excluded)
   }
+  return hashTreeEntries(directory, await workingTree(directory, "HEAD"), excluded)
+}
+
+/** Write the working files and non-ignored untracked files to a tree using a private index seeded from `base`. */
+async function workingTree(directory: string, base: string): Promise<string> {
   const name = `makina-identity-${randomUUID()}`
   const indexFile = resolve(
     directory,
     (await gitOk(directory, ["rev-parse", "--git-path", name])).trim(),
   )
   try {
-    await gitOk(directory, ["read-tree", "HEAD"], { indexFile })
+    await gitOk(directory, ["read-tree", base], { indexFile })
     await stageAll(directory, indexFile)
-    const tree = (await gitOk(directory, ["write-tree"], { indexFile })).trim()
-    return await hashTreeEntries(directory, tree, excluded)
+    return (await gitOk(directory, ["write-tree"], { indexFile })).trim()
   } finally {
     await rm(indexFile, { force: true })
   }
@@ -344,4 +348,5 @@ export {
   restoreCheckout,
   SNAPSHOT_DIFF,
   sameCheckout,
+  workingTree,
 }
