@@ -2961,7 +2961,8 @@ its own item. For another item, the Now view shows which command to run
 after that watch ends.
 
 A run the provider rejects for good (for example an exhausted credit balance)
-ends the watch, as it ends auto mode. A failure of the watch itself ends it
+ends the watch, as it ends auto mode. This holds even when the chat cannot
+receive the final report. A failure of the watch itself ends it
 with the cause and turns it off.
 
 `/makina-stop-plan <plan>` stops only that run: the watch goes on. If the plan

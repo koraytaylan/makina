@@ -31,6 +31,7 @@ function repairRefusedAdmission(
   const { api, log } = deps
   const { relPath: planPath } = deps.plan
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
+  let ending: RunEnding = "unfinished"
   const repair = async (): Promise<RunEnding> => {
     try {
       const repaired = await repairFailedRun(deps, refusal, supervision, { prior: priorAttempts })
@@ -49,10 +50,11 @@ function repairRefusedAdmission(
         await notify.notice(selfRepairUnloadedNotice(planPath))
         return "unfinished"
       }
+      ending = repairStop(repaired).halted ?? "unfinished"
       await notify.report(
         `Makina factory report for ${planPath}:\n\n${refusal}\n\nAutomatic repair stopped: ${repaired.reason}`,
       )
-      return repairStop(repaired).halted ?? "unfinished"
+      return ending
     } finally {
       await releaseLocation()
     }
@@ -60,7 +62,7 @@ function repairRefusedAdmission(
   const held = supervision.lifetime.hold(
     repair().catch((error: unknown): RunEnding => {
       log(`makina admission repair of ${planPath} failed: ${errorMessage(error)}`)
-      return "unfinished"
+      return ending
     }),
   )
   trackRunEnding(backgroundRunKey(deps.root, deps.plan.slug), held)

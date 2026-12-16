@@ -31,8 +31,7 @@ import type { ToolCalling } from "./types.ts"
  * marker, a remaining reload budget and an auto-resumable checkpoint is not
  * final: the conversation gets one informational interruption notice keeping
  * the stop cause and progress, and the auto-resumed run delivers the final
- * report. A delivery failure goes to the plugin's no-op log sink, leaving no
- * trace because the host offers plugins no log API, and never escapes into the run.
+ * report. A delivery failure is logged and journaled without changing the run's ending.
  * While the run is unsettled the host may keep its invoking location loaded,
  * since a host may unload an idle instance location and this run with it; that
  * hold is released before the settlement is reported.
@@ -52,8 +51,10 @@ function deliverRunReport(
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
+  let ending: RunEnding = "unfinished"
   const settled = async (settlement: RunSettlement): Promise<RunEnding> => {
-    await releaseLocation()
+    const { stopped, halted } = repairStop(settlement.repair)
+    ending = halted ?? "unfinished"
     if (settlement.repair?.kind === "yielded") {
       return "unfinished"
     }
@@ -61,21 +62,21 @@ function deliverRunReport(
       await notify.outcome(selfRepairUnloadedNotice(planPath))
       return "unfinished"
     }
-    const { stopped, halted } = repairStop(settlement.repair)
     if ("error" in settlement) {
       journalFailure("run", settlement.error, { plan: planPath })
       await notify.report(
         `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}${journalPointer()}`,
       )
-      return halted ?? "unfinished"
+      return ending
     }
     const { attempts } = settlement
-    if (await awaitsAutoResume({ root, slug, attempts, log })) {
+    if (!halted && (await awaitsAutoResume({ root, slug, attempts, log }))) {
       await notify.outcome(
         autoResumePendingNotice(deps.toolCalling, planPath, slug, settlement.text),
       )
       return "unfinished"
     }
+    ending = halted ?? (await settledRunEnding(root, slug, log))
     await notify.report(
       `Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}${pointerAfter(stopped)}`,
     )
@@ -85,15 +86,15 @@ function deliverRunReport(
     if (attempts !== undefined && attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
       clearAutoResumeMarker(root, slug)
     }
-    return halted ?? (await settledRunEnding(root, slug, log))
+    return ending
   }
   const delivered = superviseRun(deps, outcome, supervision, priorAttempts)
+    .finally(releaseLocation)
     .then(settled)
-    .catch(async (error: unknown): Promise<RunEnding> => {
-      await releaseLocation()
+    .catch((error: unknown): RunEnding => {
       journalFailure("report delivery", error, { plan: planPath })
       log(`makina background report delivery failed: ${errorMessage(error)}`)
-      return "unfinished"
+      return ending
     })
   ignoreRejection(delivered)
   supervision.lifetime.hold(delivered)

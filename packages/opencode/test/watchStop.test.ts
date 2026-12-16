@@ -278,3 +278,18 @@ test("a run for a request that ended without answering it is not started again, 
   const notice = `Makina watch: the run it started for the request of ${RESULT_SLUG} ended without answering it, so the watch starts no other for it and only follows the request; /makina-implement ${RESULT_SLUG} runs the feedback round.`
   expect(probe.notices.filter((text) => text === notice)).toHaveLength(1)
 })
+
+test("a provider halt during feedback ends the watch before intake", async () => {
+  await repository()
+  await reviewRun()
+  const probe = await startWatch({ start: () => startedRun("feedback", Promise.resolve("halted")) })
+  try {
+    expect(await pollUntil(() => probe.outcomes.length > 0 || probe.waits > 0, WATCH_POLLS)).toBe(
+      true,
+    )
+    expect(probe.outcomes[0]).toContain("provider rejected")
+    expect(probe.sourceReads).toBe(0)
+  } finally {
+    await unloadWatch(probe)
+  }
+})

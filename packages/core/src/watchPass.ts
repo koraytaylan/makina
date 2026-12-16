@@ -23,7 +23,7 @@ import {
   targetNotice,
 } from "./modeRuns.ts"
 import type { RunEnding } from "./pluginContract.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { findSequentially, forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
 import { planSelected } from "./sourceFilter.ts"
@@ -135,7 +135,7 @@ async function lookAtRequest(
   watch: WatchSession,
   plan: PlanInReview,
   own: ReadonlySet<string> | undefined,
-): Promise<void> {
+): Promise<Extract<PassStep, { kind: "halted" }> | undefined> {
   if (watch.control.signal.aborted) {
     return
   }
@@ -164,10 +164,18 @@ async function lookAtRequest(
       watch.said.delete(roundSubject(slug))
       watch.said.delete(requestSubject(slug))
       didSomething(watch, `started a run for the request of ${slug}`)
-      await Promise.all([settleStopping(watch.mode, slug, start.settled), say(watch, text)])
+      const [ending] = await Promise.all([
+        settleStopping(watch.mode, slug, start.settled),
+        say(watch, text),
+      ])
+      if (ending === "halted") {
+        return { kind: "halted", slug }
+      }
       return
     }
-    await start.settled
+    if ((await start.settled) === "halted") {
+      return { kind: "halted", slug }
+    }
   } catch (error) {
     text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
   }
@@ -186,7 +194,10 @@ async function followRequests(
   watch: WatchSession,
   own: ReadonlySet<string> | undefined,
   preloaded?: readonly DashboardPlan[],
-): Promise<{ readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }> {
+): Promise<
+  | { readonly held: PlanInReview[]; readonly plans: readonly DashboardPlan[] }
+  | Extract<PassStep, { kind: "halted" }>
+> {
   let initialPlans: readonly DashboardPlan[]
   if (preloaded === undefined) {
     initialPlans = await readPlans(watch.root)
@@ -197,7 +208,10 @@ async function followRequests(
   if (reviews.length === 0) {
     return { held: [], plans: initialPlans }
   }
-  await forEachSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
+  const halt = await findSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
+  if (halt) {
+    return halt
+  }
   const plans = await readPlans(watch.root)
   const looked = new Set(reviews.map((plan) => plan.slug))
   for (const plan of plans) {
@@ -367,10 +381,14 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
   }
   const plans = await read()
   const own = await named("read the item's plans", () => itemPlans(watch, scoped))
+  const followed = await followRequests(watch, own, plans)
+  if ("kind" in followed) {
+    return followed
+  }
   const {
     held: [held],
     plans: latestPlans,
-  } = await followRequests(watch, own, plans)
+  } = followed
   if (control.signal.aborted) {
     return NEXT_PASS
   }
