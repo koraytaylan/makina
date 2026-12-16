@@ -26,11 +26,13 @@ import type { RunEnding } from "./pluginContract.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sha256Hex } from "./sha256.ts"
+import { planSelected } from "./sourceFilter.ts"
 import { intakePass, NEXT_PASS, type PassStep } from "./watchIntake.ts"
 import { didLast, didSomething, doingNow, say, sayOnce, type WatchSession } from "./watchSession.ts"
 
 /** A plan in review: its request's URL, when its checkpoint names it, and its delivery record's state. */
 interface PlanInReview {
+  readonly title: string
   readonly slug: string
   readonly url?: string
   /** What a run that answers the request changes: the request, its head, its rounds and its cursor. */
@@ -91,6 +93,7 @@ function inReview(plans: readonly DashboardPlan[]): PlanInReview[] {
     .sort((left, right) => compareCodeUnits(left.slug, right.slug))
     .map((plan) => ({
       slug: plan.slug,
+      title: plan.title,
       url: plan.checkpoint?.delivery?.url,
       state: deliveryState(plan.checkpoint?.delivery),
     }))
@@ -111,6 +114,7 @@ function followedRequests(plans: readonly DashboardPlan[]): PlanInReview[] {
       slug: plan.slug,
       url: plan.checkpoint?.delivery?.url,
       state: deliveryState(plan.checkpoint?.delivery),
+      title: plan.title,
       feedbackStopped: true as const,
     }))
   return [...inReview(plans), ...feedbackStopped]
@@ -146,7 +150,10 @@ async function lookAtRequest(
     )
   }
   const lookOnly =
-    plan.feedbackStopped === true || unanswered || (own !== undefined && !own.has(slug))
+    plan.feedbackStopped === true ||
+    unanswered ||
+    !planSelected(watch.config.planFilter, plan) ||
+    (own !== undefined && !own.has(slug))
   let text: string
   try {
     const start = await watch.ports.start(slug, watch.mode.stop, lookOnly)

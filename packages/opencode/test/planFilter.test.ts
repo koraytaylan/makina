@@ -21,6 +21,7 @@ import {
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
+import { deliveredRun, refusedStart, startWatch, stopWatch } from "./watchHarness.ts"
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -120,3 +121,28 @@ test("a bare implement whose settings cannot be read is refused and starts nothi
   expect(api.children).toEqual([])
   expect(api.reports).toEqual([])
 })
+
+test.each([
+  ["payroll", true],
+  ["RESULT", false],
+] as const)(
+  "the watch follows a request with filter %s and allows feedback only on selected plans",
+  async (title, lookOnly) => {
+    await repository(`${PASSING_PROOF_SETTINGS}[source]\nkind = "plans"\ntitle = "${title}"\n`)
+    await deliveredRun("review")
+    const looks: (boolean | undefined)[] = []
+    const probe = await startWatch({
+      start: (_slug, _signal, withoutRound) => {
+        looks.push(withoutRound)
+        return refusedStart("request still open")
+      },
+    })
+    try {
+      expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
+      expect(probe.starts).toEqual([FIRST_SLUG])
+      expect(looks).toEqual([lookOnly])
+    } finally {
+      await stopWatch(probe)
+    }
+  },
+)

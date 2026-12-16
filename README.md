@@ -2886,7 +2886,8 @@ that applies:
 2. **Looks at every plan in review**, oldest plan first, as
    `/makina-implement <plan>` does: a merged request is landed, a closed one
    stops its run, changes a reviewer requested start a feedback round, and
-   an open one changes nothing. With
+   an open one changes nothing. When `source.title` excludes a plan, the watch
+   still checks for a merge or closure but starts no feedback round for it. With
    `[delivery] kind = "pull_request"` it then waits while a request is still
    open, so one plan is in flight at a time.
 3. **Implements the next plan** that is ready, resuming stopped, failed or
