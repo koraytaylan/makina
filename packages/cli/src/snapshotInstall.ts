@@ -49,8 +49,8 @@ import { checkoutSource, type SnapshotSource } from "./snapshotSource.ts"
 import {
   COMPLETE_MARKER,
   claudeNamedSnapshots,
+  cleanupSnapshots,
   judgedPluginDirs,
-  pruneSnapshots,
   renewSnapshots,
   type SnapshotPaths,
   STAGING_PREFIX,
@@ -268,7 +268,7 @@ async function pinSnapshot(
   }
   if (settings !== undefined) {
     const keep = [snapshot, ...previous, ...settings]
-    await pruneSnapshots(paths, keep)
+    await cleanupSnapshots(paths, keep)
   }
   return snapshot
 }

@@ -109,7 +109,7 @@ async function runCommand(paths: SnapshotPaths, command: string | undefined): Pr
       `opencode-makina plugin entries and new Claude Code sessions now load ${paths.repository}`,
     )
   } else {
-    const snapshot = await installSnapshot(paths)
+    const snapshot = await installSnapshot({ ...paths, cleanupWarnings: warning })
     lines.push(`opencode-makina plugin entries and new Claude Code sessions now load ${snapshot}`)
     const pending = await gitOk(paths.repository, ["status", "--porcelain", "--", ...SERVED_PATHS])
     if (pending.trim() !== "") {

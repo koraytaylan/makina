@@ -1,5 +1,5 @@
 /** The command line: help, version, unknown commands, and the host an install or uninstall serves. */
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "@makina/core/externalKeys.ts"
@@ -12,7 +12,7 @@ import { readCliManifest } from "../src/cliManifest.ts"
 import type { DoctorProbes } from "../src/doctor.ts"
 import { pointerPath } from "../src/pluginEntries.ts"
 import { checkoutSource } from "../src/snapshotSource.ts"
-import type { SnapshotPaths } from "../src/snapshotStore.ts"
+import { COMPLETE_MARKER, type SnapshotPaths } from "../src/snapshotStore.ts"
 import {
   checkout,
   commitRevision,
@@ -237,4 +237,34 @@ test("native Windows platform refuses install, uninstall, and auth while version
   )
   expect(await deployLeftovers(paths)).toEqual([])
   expect((await runCommandLine(["version"], win)).code).toBe(0)
+})
+
+test("failed snapshot cleanup warns after a successful install or uninstall and keeps the new host state", async () => {
+  const paths = await checkout(fixture)
+  const { context: cli } = await context(paths, undefined)
+  const { length } = await revParse(paths.repository, "HEAD")
+  const leftover = join(paths.snapshotHome, "a".repeat(length))
+  await mkdir(leftover, { recursive: true })
+  const files = await import("@makina/core/fsPath.ts")
+  const original = files.lstatIfPresent
+  const probe = spyOn(files, "lstatIfPresent").mockImplementation((path) => {
+    if (path === join(leftover, COMPLETE_MARKER)) {
+      return Promise.reject(new Error("cleanup probe failed"))
+    }
+    return original(path)
+  })
+  try {
+    await forEachSequentially(["install", "uninstall"], async (command) => {
+      const result = await runCommandLine([command, "opencode"], cli)
+      expect(result.code).toBe(0)
+      expect(result.stdout.join("\n")).toContain(
+        `Could not clean up old snapshots in ${paths.snapshotHome} (cleanup probe failed)`,
+      )
+      expect(await pathPresent(pointerPath(paths))).toBe(command === "install")
+      expect(await pathPresent(join(paths.entryDir, "index.ts"))).toBe(command === "install")
+      expect(await pathPresent(leftover)).toBe(true)
+    })
+  } finally {
+    probe.mockRestore()
+  }
 })

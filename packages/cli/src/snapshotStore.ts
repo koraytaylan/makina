@@ -5,9 +5,17 @@
 import { readdir, rm, utimes } from "node:fs/promises"
 import { basename, join, sep } from "node:path"
 import { isSnapshotName, SNAPSHOT_COMMIT } from "@makina/core/deployedSnapshot.ts"
+import { appendDiagnostic } from "@makina/core/diagnostics.ts"
+import { errorMessage } from "@makina/core/errorMessage.ts"
 import { readBoundedStateFile } from "@makina/core/fsBoundedRead.ts"
 import { canonicalPath } from "@makina/core/fsCanonicalPath.ts"
-import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "@makina/core/fsPath.ts"
+import {
+  lstatIfPresent,
+  pathPresent,
+  unlessAbsent,
+  unlessMissing,
+  writeFileAtomic,
+} from "@makina/core/fsPath.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { relativeInside } from "@makina/core/planPaths.ts"
 import { forEachSequentially } from "@makina/core/sequential.ts"
@@ -41,6 +49,7 @@ interface SnapshotPaths {
   environmentPluginDirs?: string
   /** Reports the load errors of one plugin folder; Claude Code's own validator unless a test passes its own. */
   validatePlugin?: PluginValidator
+  cleanupWarnings?: string[]
 }
 
 /**
@@ -98,7 +107,7 @@ function snapshotCandidate(name: string): boolean {
 /** Only an expired directory whose own marker names it belongs to this prune. */
 async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Promise<void> {
   const cutoff = Date.now() - RETAINED_SNAPSHOT_MS
-  const entries = await readdir(paths.snapshotHome, { withFileTypes: true })
+  const entries = await unlessMissing(readdir(paths.snapshotHome, { withFileTypes: true }), [])
   await forEachSequentially(entries, async (entry) => {
     if (!(entry.isDirectory() && snapshotCandidate(entry.name))) {
       return
@@ -123,6 +132,20 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
     await rm(marker)
     await rm(path, { recursive: true, force: true })
   })
+}
+
+/** Once host entries have changed, cleanup can only warn about the completed update. */
+async function cleanupSnapshots(paths: SnapshotPaths, keep: readonly string[]): Promise<void> {
+  try {
+    await pruneSnapshots(paths, keep)
+  } catch (error) {
+    const warning = `Could not clean up old snapshots in ${paths.snapshotHome} (${errorMessage(error)}). The host changes remain in effect.`
+    if (paths.cleanupWarnings) {
+      paths.cleanupWarnings.push(warning)
+    } else {
+      appendDiagnostic(warning)
+    }
+  }
 }
 
 /** The real path of `path`, or `path` itself when it cannot be resolved (an unreadable directory on the way). */
@@ -226,6 +249,7 @@ export type { SnapshotPaths }
 export {
   COMPLETE_MARKER,
   claudeNamedSnapshots,
+  cleanupSnapshots,
   judgedPluginDirs,
   makinaEntryJudge,
   pruneSnapshots,

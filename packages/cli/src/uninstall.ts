@@ -4,18 +4,17 @@
  * deleted at once: a running session keeps loading the snapshot it started from, so each one this unnames is renewed
  * and left to the prune's retention like any snapshot no host names.
  */
-import { readdir, rm } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import { CURRENT_CLAUDE_SNAPSHOT } from "@makina/core/deployedSnapshot.ts"
-import { unlessMissing } from "@makina/core/fsPath.ts"
 import { readWritablePluginDirs, writePluginDirs } from "./claudeSettings.ts"
 import { type HostChoice, servesHost } from "./hosts.ts"
 import { underInstallGuard } from "./installGuard.ts"
 import { pointedSnapshots, removeEntries } from "./pluginEntries.ts"
 import {
   claudeNamedSnapshots,
+  cleanupSnapshots,
   judgedPluginDirs,
-  pruneSnapshots,
   renewSnapshots,
   type SnapshotPaths,
 } from "./snapshotStore.ts"
@@ -77,9 +76,8 @@ async function removeInstalledHosts(
   if (servesHost(host, "opencode")) {
     openCodeEntries = await removeEntries(paths)
   }
-  const home = await unlessMissing(readdir(paths.snapshotHome))
-  if (kept !== undefined && home !== undefined) {
-    await pruneSnapshots(paths, kept)
+  if (kept !== undefined) {
+    await cleanupSnapshots(paths, kept)
   }
   return { openCodeEntries, claudeEntries: settings?.ours ?? [] }
 }

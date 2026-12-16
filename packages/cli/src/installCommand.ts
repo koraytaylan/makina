@@ -80,7 +80,10 @@ async function installCommand(
   if (claude) {
     warning = await overriddenListWarning(paths)
   }
-  const snapshot = await installSnapshot(paths, { host, source: context.source })
+  const snapshot = await installSnapshot(
+    { ...paths, cleanupWarnings: warning },
+    { host, source: context.source },
+  )
   const lines = [...notes, `Installed makina in ${snapshot}.`]
   if (claude) {
     lines.push(
@@ -105,7 +108,8 @@ async function uninstallCommand(
 ): Promise<string[]> {
   const host = await chooseHost("uninstall", words, context)
   const { paths } = context
-  const removed = await uninstallHosts(paths, host)
+  const warnings: string[] = []
+  const removed = await uninstallHosts({ ...paths, cleanupWarnings: warnings }, host)
   const lines: string[] = []
   if (servesHost(host, "claude")) {
     lines.push(claudeUninstallLine(paths, removed.claudeEntries))
@@ -116,7 +120,7 @@ async function uninstallCommand(
   lines.push(
     `Installed snapshots stay in ${paths.snapshotHome} for two weeks, for sessions still running from them; a later install or uninstall removes them after that.`,
   )
-  return lines
+  return [...lines, ...warnings]
 }
 
 /** What an uninstall did to the Claude Code settings. */
