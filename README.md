@@ -391,7 +391,9 @@ a conflict resolution's are never consulted. A turn the provider's content filte
 blocked spends a developer retry like any other failure.
 On Claude Code a developer turn has no step limit. A failed check
 whose cause lies outside the developer's `touches` is not its to fix: it reports
-`COMPLETE`, and the host's gate sweep judges that failure against the task's base.
+`COMPLETE` and names the failure in its summary. Every task check must pass.
+If the host requests a correction outside the developer's touches, the
+developer reports `FAILED` so the host can escalate the blocker.
 Host gate failures, review rejections, implementation turns with no valid
 report and a turn the provider's content filter blocked (a fresh developer is a
 different request that may pass) share one task retry
@@ -1177,7 +1179,7 @@ processor halves the number of tasks that may start at once, never below one,
 and an idle machine (a load average below 0.75 over one and five minutes) gets
 two workers back every 30 seconds, up to `concurrency`. The bound never cancels a task that already runs; it only
 keeps the next one waiting, and the run's log names every change. The gates of
-the tasks, the baseline verdicts and the verify tool
+the tasks, the plan gates and the verify tool
 share one process-wide bound (`gate_slots`), so parallel agents queue for the
 free slots instead of running every gate at once.
 
@@ -2114,8 +2116,8 @@ by `makina_validate_plan` and by planning, refuses implementation with a refusal
 the automatic repair corrects, and makes the host discard a task's plan
 amendment that writes one.
 Workers finish related edits before checking, and task reviewers consume the actual
-host evidence instead of running another copy of a full suite; a shared gate failure
-the evidence marks pre-existing is not a task-review finding.
+host evidence instead of running another copy of a full suite. Review begins
+only after the task checks pass.
 
 New plans carry executable authority with their approval rather than relying on
 an unconfigured local gate catalog: each task frontmatter declares nonempty

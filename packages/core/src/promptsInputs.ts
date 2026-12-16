@@ -52,10 +52,8 @@ Read the records this task's packet depends on; they are authoritative contract,
 }
 
 /**
- * The role's makina_verify catalog. A developer answers only for its own files:
- * a failure it cannot reach from its touches is the host's to judge, because the
- * host's gate sweep runs only on a COMPLETE report, so a developer that stays to
- * fix such a failure never reaches the verdict that would excuse it.
+ * COMPLETE hands an out-of-scope failure to the host for acceptance checks.
+ * A correction that requires broader access must then be escalated.
  */
 export function checkCatalog(checks: Gate[], architect: boolean, toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
@@ -66,5 +64,5 @@ A check marked requestOnly judges the plan rather than this task; it runs only w
   }
   return `Every check this task is accepted against: ${usage}
 These are this task's own focused proofs. The plan's repo-wide gates judge the combined plan tree, not this worktree, so they are not part of your catalog and are not yours to run.
-Before reporting, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true once and fix every failure your own files cause (formatting, lints, tests) instead of predicting a tool's verdict. A check that fails for a cause outside your touches is not yours to fix, even when it is on this list: report COMPLETE, name it in summary, and leave failed empty. The host runs the same checks on your report, judges such a failure against this task's base, and returns any failure that is yours in this conversation.`
+Before reporting, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true once and fix every failure your own files cause (formatting, lints, tests) instead of predicting a tool's verdict. A check that fails for a cause outside your touches is not yours to fix, even when it is on this list: report COMPLETE, name it in summary, and leave failed empty. Every failed task check blocks acceptance. The host reruns the checks on your report. If it asks for a correction outside your touches, stop and report FAILED with the blocker.`
 }
