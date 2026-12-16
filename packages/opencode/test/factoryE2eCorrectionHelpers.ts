@@ -1,4 +1,5 @@
 /** What the plan gate correction suites share: a run whose plan tier fails on one gate, and what a correction left. */
+import { spyOn } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
@@ -20,6 +21,16 @@ const NOTICE_GATE = {
 /** The plan checkout of the fixture run. */
 function planCheckout(h: Harness): string {
   return integrationWorktreePath(h.root, PLAN_SLUG)
+}
+
+/** Commit a fixture change after the last task lands, before the host judges the plan checkout. */
+async function beforeFinalGates(change: () => Promise<void>) {
+  const gates = await import("@makina/core/factoryFinalGates.ts")
+  const { runFinalGates } = gates
+  return spyOn(gates, "runFinalGates").mockImplementationOnce(async (...args) => {
+    await change()
+    return runFinalGates(...args)
+  })
 }
 
 /** A run whose tasks land and whose plan tier then fails on `NOTICE_GATE`. */
@@ -57,6 +68,7 @@ async function spentCorrections(h: Harness): Promise<number> {
 
 export {
   addNotice,
+  beforeFinalGates,
   correctionSessions,
   failingPlanTier,
   NOTICE_GATE,

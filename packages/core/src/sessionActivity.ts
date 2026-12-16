@@ -184,13 +184,20 @@ function recordActivityWarning(api: SessionApi, parentId: string, error: unknown
 /** Publish visible progress into the existing turn, never as separate queued model turns. */
 async function roleMilestone(
   api: SessionApi,
-  parentId: string,
+  parent: string | { id: string; signal?: AbortSignal },
   text: string,
-  metadata: Record<string, string | number | boolean | null> = {},
+  metadata: SyntheticNotice["metadata"] = {},
 ): Promise<void> {
   const synthetic = api.synthetic?.bind(api)
   if (!synthetic) {
     return
+  }
+  let parentId: string
+  let signal: AbortSignal | undefined
+  if (typeof parent === "string") {
+    parentId = parent
+  } else {
+    ;({ id: parentId, signal } = parent)
   }
   // What one role session did belongs with the role's own parent, not the conversation's model.
   let sessionId = parentId
@@ -198,13 +205,12 @@ async function roleMilestone(
     sessionId = api.roleParent?.(parentId) ?? parentId
   }
   try {
-    await sendSyntheticNotice(
-      synthetic,
-      { sessionId, frame: ACTIVITY_FRAME, text, metadata },
-      HOST_REQUEST_TIMEOUT_MS,
-    )
+    const notice = { sessionId, frame: ACTIVITY_FRAME, text, metadata }
+    await sendSyntheticNotice(synthetic, notice, HOST_REQUEST_TIMEOUT_MS, signal)
   } catch (error) {
-    recordActivityWarning(api, parentId, error)
+    if (!signal?.aborted) {
+      recordActivityWarning(api, parentId, error)
+    }
   }
 }
 

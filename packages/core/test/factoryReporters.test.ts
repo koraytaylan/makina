@@ -1,12 +1,17 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import { integrationGateReporter } from "../src/factoryReporters.ts"
+import { gateMilestones, integrationGateReporter } from "../src/factoryReporters.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import type { GateProgress } from "../src/gateResult.ts"
+import { runGates } from "../src/gates.ts"
+import { noop } from "../src/noop.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
+import { repairProofReport } from "../src/repairCard.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
-import { scratchDirectories } from "./execution.ts"
+import { removeFixtures, scratchDirectories } from "./execution.ts"
+import { checkout, gatesDirectories } from "./gatesFixtures.ts"
+import { within } from "./timing.ts"
 
 /** The reporters' documented milestone interval. */
 const MILESTONE_INTERVAL_MS = 30_000
@@ -38,6 +43,7 @@ afterEach(() => {
   for (const restore of restores.splice(0)) {
     restore()
   }
+  return removeFixtures(gatesDirectories.splice(0))
 })
 
 const scratch = scratchDirectories("makina-reporters-")
@@ -103,17 +109,20 @@ function gate(index: number, name = `gate-${index}`): GateProgress {
   }
 }
 
-test("gate milestones post on the first report, after the interval and always on the final gate", async () => {
+test("a responsive chat sees the first gate, interval updates and the last gate", async () => {
   clock = START_MS
   const { deps, posts } = await fixture()
   const recorder = record()
-  const report = integrationGateReporter(deps, START_MS)
+  await using notices = gateMilestones(deps.api, PARENT_SESSION, deps.taskSignal)
+  const report = integrationGateReporter(deps, START_MS, notices.post)
 
   report(gate(1))
+  await Promise.all(recorder.pending)
   clock += JUST_INSIDE_INTERVAL_MS
   report(gate(2))
   clock += 1
   report(gate(INTERVAL_DUE_GATE))
+  await Promise.all(recorder.pending)
   clock += 1
   report(gate(GATE_TOTAL, "final"))
   await Promise.allSettled(recorder.pending)
@@ -148,6 +157,88 @@ test("gate milestones post on the first report, after the interval and always on
   })
 })
 
+test("a busy chat gets only the newest pending step, and a stop cancels both active and pending notices", async () => {
+  const { deps, posts } = await fixture()
+  const controller = new AbortController()
+  deps.taskSignal = controller.signal
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<void>()
+  const stalled = Promise.withResolvers<void>()
+  let request: AbortSignal | undefined
+  deps.api.synthetic = (input, options) => {
+    posts.push(input.description ?? "")
+    if (posts.length === 1) {
+      first.resolve()
+      return held.promise
+    }
+    request = options?.signal
+    second.resolve()
+    return stalled.promise
+  }
+  try {
+    await using notices = gateMilestones(deps.api, PARENT_SESSION, deps.taskSignal)
+    const report = integrationGateReporter(deps, START_MS, notices.post)
+    report(gate(1))
+    await within(first.promise, "first notice")
+    report({ ...gate(2), kind: "wait" })
+    report(gate(GATE_TOTAL))
+    await factoryActivity.clearRunActivity(deps)
+    expect(posts).toHaveLength(1)
+    held.resolve()
+    await within(second.promise, "newest notice")
+    report({ ...gate(GATE_TOTAL), kind: "wait" })
+    controller.abort()
+    expect(request?.aborted).toBe(true)
+  } finally {
+    held.resolve()
+    stalled.resolve()
+  }
+  expect(posts).toEqual([
+    expect.stringContaining("gate-1"),
+    expect.stringContaining(`gate-${GATE_TOTAL}`),
+  ])
+  expect(sessionActivity.takeActivityWarnings(deps.api, PARENT_SESSION)).toEqual([])
+})
+
+test("setup and a cache hit both reach the repair card while chat waits on the first notice", async () => {
+  const { deps, posts } = await fixture()
+  const root = await checkout()
+  const held = Promise.withResolvers<void>()
+  deps.api.synthetic = (input) => {
+    posts.push(input.description ?? "")
+    return held.promise
+  }
+  const shown: string[] = []
+  await using notices = gateMilestones(deps.api, PARENT_SESSION)
+  const proof = {
+    name: "lint",
+    command: "true",
+    inputs: ["input"],
+    setup: [{ name: "prepare", command: "true" }],
+  }
+  const run = runGates([proof, proof], root, noop, {
+    rejectCheckoutChanges: true,
+    readOnlyObservers: true,
+    onProgress: repairProofReport(notices.post, (_stage, note) => shown.push(note ?? "")),
+  })
+  try {
+    const results = await within(run, "setup, gate and cache lookup")
+    expect(results[0]).toMatchObject({ passed: true })
+    expect(results[1]).toMatchObject({ passed: true, reused: true })
+    expect(shown).toEqual([
+      "running lint: true",
+      "preparing prepare: true",
+      "running lint: true",
+      "running lint: true",
+    ])
+    expect(posts).toEqual(["Repair proof running lint: true"])
+  } finally {
+    held.resolve()
+    await within(run, "gate cleanup")
+  }
+})
+
 test("rejected activity writes and milestone deliveries never interrupt the reported work", async () => {
   clock = START_MS
   const { deps } = await fixture()
@@ -170,9 +261,12 @@ test("rejected activity writes and milestone deliveries never interrupt the repo
     () => milestone.mockRestore(),
   )
 
-  const gates = integrationGateReporter(deps, START_MS)
-  // The reporter awaits its writes and milestones, so it resolves once they have all failed.
-  await expect(gates(gate(1))).resolves.toBeUndefined()
+  {
+    await using notices = gateMilestones(deps.api, PARENT_SESSION, deps.taskSignal)
+    const gates = integrationGateReporter(deps, START_MS, notices.post)
+    gates(gate(1))
+    await Promise.resolve()
+  }
   const settled = await Promise.allSettled(rejections)
 
   expect(activity).toHaveBeenCalledTimes(1)

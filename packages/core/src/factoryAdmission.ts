@@ -3,7 +3,7 @@ import { inFlightRefusal } from "./deliveryInFlight.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { clearRunActivity, publishProgress } from "./factoryActivity.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
-import { preflightGateReporter } from "./factoryReporters.ts"
+import { gateMilestones, preflightGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import {
   type AdmissionOutcome,
@@ -73,9 +73,8 @@ async function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): Pro
  * `migrateLocalSettings`.
  */
 async function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
+  await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
+  notices.post(
     "Makina implementation: validating the plan, saved baseline, and approved execution witnesses before admission; this can take a few minutes.",
     { stage: "preflight" },
   )
@@ -96,7 +95,7 @@ async function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | u
           log,
           signal,
           modelGrammar: deps.api.modelGrammar,
-          onProgress: preflightGateReporter(deps, started),
+          onProgress: preflightGateReporter(deps, started, notices.post),
         }),
       (error) => !isFatalRunFault(error),
     )

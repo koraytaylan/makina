@@ -1,12 +1,13 @@
 /** The second run of a failed final plan gate: which failures are run again, and what a second run settles. */
+import type { CardGateRows } from "./cardGateAgents.ts"
 import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
+import { gateMilestones } from "./factoryReporters.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { verifySweepInputs } from "./gateGuard.ts"
 import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { formatDuration } from "./progress.ts"
 import { mapSequentially } from "./sequential.ts"
-import { roleMilestone } from "./sessionActivity.ts"
 import type { Gate } from "./types.ts"
 
 const MILLISECONDS_PER_SECOND = 1000
@@ -44,9 +45,10 @@ async function confirmFailures(
     integrationWorktree: string
     pass: CheckoutState | undefined
     inputDigests?: Map<number, string>
+    rows?: CardGateRows
   },
 ): Promise<{ results: GateResult[]; unstable: string[] }> {
-  const { integrationWorktree, pass } = checkout
+  const { integrationWorktree, pass, rows } = checkout
   const unstable: string[] = []
   if (!pass || results.some((result) => result.violation) || !results.some(gateCommandFailed)) {
     return { results, unstable }
@@ -54,6 +56,7 @@ async function confirmFailures(
   if (!sameCheckout(pass, await checkoutState(integrationWorktree, deps.signal))) {
     return { results, unstable }
   }
+  await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
   let violation = false
   const confirmed = await mapSequentially(results, async (result, index) => {
     const gate = gates[index]
@@ -72,14 +75,15 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
       }
     }
     deps.log(`gate '${gate.name}': failed; running it once more to confirm the failure`)
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Final plan gates: '${gate.name}' failed; running it once more to confirm.`,
-      { stage: "gate" },
-    )
+    notices.post(`Final plan gates: '${gate.name}' failed; running it once more to confirm.`, {
+      stage: "gate",
+    })
     const [again] = (await runGates([gate], integrationWorktree, deps.log, {
       signal: deps.signal,
+      onProgress: rows?.progress,
+      onRunning: rows?.running,
+      onResult: rows?.result,
+      readOnlyObservers: true,
       rejectCheckoutChanges: true,
       bypassCache: true,
     })) as [GateResult]
@@ -98,6 +102,7 @@ The host did not run this gate a second time: it ran longer than the ${formatDur
   if (unstable.length > 0) {
     await verifySweepInputs(gates, confirmed, integrationWorktree, {
       signal: deps.signal,
+      onResult: rows?.result,
       inputDigests: checkout.inputDigests,
     })
   }

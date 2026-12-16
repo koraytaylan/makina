@@ -5,6 +5,7 @@ import { deliverCompletedPlan } from "./factoryDelivery.ts"
 import { runFinalGates } from "./factoryFinalGates.ts"
 import { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan } from "./factoryLanding.ts"
 import { stoppedReport } from "./factoryReport.ts"
+import { gateMilestones } from "./factoryReporters.ts"
 import {
   FAILING_GATE_OUTPUT_HEADING,
   persistFailure,
@@ -18,7 +19,6 @@ import { hostConfigurationStopped } from "./hostConfigurationStop.ts"
 import { implementInvocation } from "./permissions.ts"
 import { PLAN_ROLLUP_RECORD, PLAN_SCOPE_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
-import { roleMilestone } from "./sessionActivity.ts"
 import { planStatusRecordFromText, recordPlanRun, writeStatusMarker } from "./status.ts"
 import { writeCompletionSummary } from "./statusCompletion.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "./statusRollup.ts"
@@ -163,13 +163,12 @@ async function stopBeforeIntegration(
   const { root, plan } = deps
   if (!(await runStopRequested(deps))) {
     checkpoint.phase = "integrating"
-    await saveCheckpoint(root, checkpoint)
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
+    await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
+    notices.post(
       `Plan ${plan.slug}: all runnable tasks are landed; starting the final plan gates before landing.`,
       { stage: "integrating" },
     )
+    await saveCheckpoint(root, checkpoint)
     deps.log("all runnable tasks landed; starting the final plan gates.")
     return undefined
   }

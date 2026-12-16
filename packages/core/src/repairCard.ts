@@ -2,6 +2,7 @@
 
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
+import type { PostGateMilestone } from "./factoryReporters.ts"
 import type { TaskCardEvent } from "./factoryTypes.ts"
 import type { GateProgress } from "./gateResult.ts"
 import type { RepairModels } from "./repairRoles.ts"
@@ -121,14 +122,13 @@ const PROOF_VERB: Readonly<Record<GateProgress["phase"], string>> = {
 
 /**
  * The report of one host continuation proof command as it starts: its step and exact command on
- * the repair card, and the same line in the main chat, awaited so the report precedes the command.
+ * the repair card immediately, with chat delivery independent of the proof.
  */
 function repairProofReport(
-  api: SessionApi,
-  parentId: string,
+  post: PostGateMilestone,
   report: RepairStageReport | undefined,
-): (progress: GateProgress) => Promise<void> {
-  return async (progress) => {
+): (progress: GateProgress) => void {
+  return (progress) => {
     const step = `${PROOF_VERB[progress.phase]} ${progress.step}: ${progress.command}`
     if (progress.kind === "output") {
       // A live line only refreshes the card; it posts no chat milestone and awaits nothing.
@@ -140,7 +140,7 @@ function repairProofReport(
       note = `queued, ${step} · ${progress.output ?? ""}`
     }
     report?.("proof", note)
-    await roleMilestone(api, parentId, `Repair proof ${note}`, {
+    post(`Repair proof ${note}`, {
       stage: "proof",
       gate: progress.gate.name,
       phase: progress.phase,

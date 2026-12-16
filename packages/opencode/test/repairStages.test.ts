@@ -35,6 +35,31 @@ function created(h: Awaited<ReturnType<typeof fixture>>) {
   }))
 }
 
+test("a stalled proof notice cannot hold repair verification open", async () => {
+  const h = await fixture()
+  const held = Promise.withResolvers<void>()
+  const requests: AbortSignal[] = []
+  h.synthetic.mockImplementation((input, options?: { signal?: AbortSignal }) => {
+    if (input.description?.startsWith("Repair proof ") && options?.signal) {
+      requests.push(options.signal)
+      return held.promise
+    }
+    return Promise.resolve()
+  })
+  const repairs = hostDrivenRepairs(h)
+  const proof = repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
+    signal: new AbortController().signal,
+  })
+  try {
+    expect(await within(proof, "repair proof while chat is stalled")).toContain("Repair verified")
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.aborted).toBe(true)
+  } finally {
+    held.resolve()
+    await within(proof, "repair cleanup")
+  }
+})
+
 test("a repair spawns only its two roles and parents them on the conversation", async () => {
   const h = await fixture()
   const repairs = hostDrivenRepairs(h)

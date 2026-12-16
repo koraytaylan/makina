@@ -18,7 +18,7 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { excerpt } from "./excerpt.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { confirmFailures } from "./factoryGateConfirm.ts"
-import { integrationGateReporter } from "./factoryReporters.ts"
+import { gateMilestones, integrationGateReporter } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
 import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
 import { type GateResult, gateCommandFailed } from "./gateResult.ts"
@@ -169,23 +169,10 @@ async function sweepPlanTier(
   const { gates, repeats, occasion } = tier
   const started = Date.now()
   reportTaskStage(deps, INTEGRATION_CARD, "gates")
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `${occasion.title}: running ${gates.length} approved gates${repeatNote(repeats.length)} on the combined plan tree${occasion.when}.`,
-    { stage: "gate" },
-  )
-  await publishProgress(deps, {
-    stage: "gates",
-    label: occasion.label,
-    completed: 0,
-    total: gates.length,
-    startedAt: started,
-  })
   const rows = cardGateRows(runCardAgentSink(deps, INTEGRATION_CARD))
   const inputDigests = new Map<number, string>()
   const { sweep, pass, cleanPassMs } = await runTierGates(deps, checkpoint, integrationWorktree, {
-    gates,
+    ...tier,
     started,
     rows,
     inputDigests,
@@ -194,14 +181,8 @@ async function sweepPlanTier(
     integrationWorktree,
     pass,
     inputDigests,
-  })
-  // A gate the second run changed the verdict of shows as that run left it.
-  results.forEach((result, index) => {
-    const gate = gates[index]
-    if (gate !== undefined && result.passed !== sweep.results[index]?.passed) {
-      rows?.result(gate, result)
-    }
-  })
+    rows,
+  }).finally(() => rows?.settle(deps.signal))
   const failures = results.flatMap((result, index) => {
     const gate = gates[index]
     if (result.passed || gate === undefined) {
@@ -218,7 +199,7 @@ async function sweepPlanTier(
   }
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     `${occasion.title} passed: ${gates.length}/${gates.length} in ${formatDuration(Date.now() - started)}; ${occasion.next}.${unstableNote(unstable)}`,
     { stage: "gate", passed: true },
   )
@@ -236,15 +217,27 @@ async function runTierGates(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
-  sweeping: {
-    gates: Gate[]
+  sweeping: PlanTier & {
+    occasion: SweepOccasion
     started: number
     rows: CardGateRows | undefined
     inputDigests: Map<number, string>
   },
 ): Promise<{ sweep: FixedSweep; pass: CheckoutState | undefined; cleanPassMs: number }> {
-  const { gates, started, rows } = sweeping
-  const report = integrationGateReporter(deps, started)
+  const { gates, started, rows, repeats, occasion } = sweeping
+  await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
+  notices.post(
+    `${occasion.title}: running ${gates.length} approved gates${repeatNote(repeats.length)} on the combined plan tree${occasion.when}.`,
+    { stage: "gate" },
+  )
+  await publishProgress(deps, {
+    stage: "gates",
+    label: occasion.label,
+    completed: 0,
+    total: gates.length,
+    startedAt: started,
+  })
+  const report = integrationGateReporter(deps, started, notices.post)
   let pass: CheckoutState | undefined
   let passStarted = started
   try {
@@ -253,7 +246,7 @@ async function runTierGates(
       readOnlyObservers: true,
       onProgress: (progress) => {
         rows?.progress(progress)
-        return report(progress)
+        report(progress)
       },
       inputDigests: sweeping.inputDigests,
       onResult: rows?.result,

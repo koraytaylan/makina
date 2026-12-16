@@ -1,6 +1,8 @@
 /** The host's stage drive: the loop that advances a task or a repair to its verified outcome, and the stage reports it keeps. */
+
 import type { AgentReport } from "./cardAgents.ts"
 import { errorMessage } from "./errorMessage.ts"
+import type { PostGateMilestone } from "./factoryReporters.ts"
 import type {
   FactoryDeps,
   TaskCardEvent,
@@ -145,13 +147,19 @@ async function announceHostStage(
   deps: FactoryDeps,
   stage: string,
   detail?: TaskStageDetail,
+  post?: PostGateMilestone,
 ): Promise<void> {
   const { drivenTask: task } = deps
   if (task === undefined) {
     return
   }
   reportTaskStage(deps, task, stage, detail)
-  await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task}: ${stage}.`, { task, stage })
+  const text = `Task ${task}: ${stage}.`
+  if (post) {
+    post(text, { task, stage })
+    return
+  }
+  await roleMilestone(deps.api, deps.invokingSessionID, text, { task, stage })
 }
 
 /**

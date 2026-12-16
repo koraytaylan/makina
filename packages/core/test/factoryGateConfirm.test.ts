@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { cardGateRows } from "../src/cardGateAgents.ts"
 import { checkoutState } from "../src/checkoutSnapshot.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
@@ -11,6 +12,7 @@ import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { UnrestoredCheckoutError } from "../src/unrestoredCheckoutError.ts"
 import { removeFixtures } from "./execution.ts"
 import { checkout, gatesDirectories, SHORT_GATE_TIMEOUT_MS } from "./gatesFixtures.ts"
+import { within } from "./timing.ts"
 
 const gatesModule = await import("../src/gates.ts")
 
@@ -27,6 +29,34 @@ function confirmationDeps(worktree: string): FactoryDeps {
     log: () => undefined,
   } as unknown as FactoryDeps
 }
+
+test("confirmation runs despite a stuck chat notice and cancels it before returning", async () => {
+  const worktree = await checkout()
+  const deps = confirmationDeps(worktree)
+  const held = Promise.withResolvers<void>()
+  const states: string[] = []
+  const rows = cardGateRows(({ state }) => states.push(state))
+  let request: AbortSignal | undefined
+  deps.api.synthetic = (_input, options) => {
+    request = options?.signal
+    return held.promise
+  }
+  const confirmation = confirmFailures(
+    deps,
+    [{ name: "lint", command: "true" }],
+    [{ passed: false, output: "first failure" }],
+    { integrationWorktree: worktree, pass: await checkoutState(worktree), rows },
+  )
+  try {
+    const result = await within(confirmation, "gate confirmation before the host replies")
+    expect(result.unstable).toEqual(["lint"])
+    expect(states).toEqual(["running", "done"])
+    expect(request?.aborted).toBe(true)
+  } finally {
+    held.resolve()
+    await within(confirmation, "confirmation cleanup")
+  }
+})
 
 test("a refused fix stands on an unchanged checkout even when another failure is confirmed", async () => {
   const worktree = await checkout()

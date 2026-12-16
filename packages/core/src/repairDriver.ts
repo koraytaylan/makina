@@ -5,6 +5,7 @@ import { settleAll } from "./dispose.ts"
 import { commitDraftRepair, markDraftReviewed } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
+import { gateMilestones } from "./factoryReporters.ts"
 import {
   finishTrackedSession,
   isRecoverableRoleSession,
@@ -288,6 +289,7 @@ class RepairDriver implements TaskDriver {
     await this.note("host continuation proof started")
     this.options.reportStage?.("proof", "host continuation proof")
     try {
+      await using notices = gateMilestones(this.api, this.options.parentId, signal)
       // A planning batch is proven as approval proves it; a published repair verifies every
       // required plan plus any extra reviewer target, each exactly once.
       executionEvidence = await verifyRepairTargets(
@@ -296,7 +298,7 @@ class RepairDriver implements TaskDriver {
         {
           signal,
           modelGrammar: this.api.modelGrammar,
-          onProgress: repairProofReport(this.api, this.options.parentId, this.options.reportStage),
+          onProgress: repairProofReport(notices.post, this.options.reportStage),
         },
       )
       await this.note("host continuation proof passed")

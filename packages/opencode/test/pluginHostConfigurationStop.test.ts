@@ -1,10 +1,11 @@
 /** A plan branch refused for host configuration stops the run for a person, and no automatic repair starts. */
-import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { integrationWorktreePath, loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { CommandSessions, REPAIR_ARCHITECT_TITLE, RESULT_SLUG } from "./commandSessions.ts"
+import { beforeFinalGates } from "./factoryE2eCorrectionHelpers.ts"
 import {
   cleanUpCommandFixtures,
   command,
@@ -13,9 +14,6 @@ import {
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
-
-/** What the host says when every task has landed and the final plan gates are about to start. */
-const FINAL_GATES_START = "starting the final plan gates before landing"
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -28,17 +26,13 @@ test("a plan branch refused for host configuration settles stopped and is never 
   api.onRepair = () => {
     repairs += 1
   }
-  const announce = api.synthetic.bind(api)
   let committed = false
-  const spy = spyOn(api, "synthetic").mockImplementation(async (input) => {
-    if (!committed && JSON.stringify(input).includes(FINAL_GATES_START)) {
-      committed = true
-      const checkout = integrationWorktreePath(root, RESULT_SLUG)
-      await writeFile(join(checkout, "opencode.json"), "{}\n")
-      await gitOk(checkout, ["add", "-A", "-f"])
-      await gitOk(checkout, ["commit", "-q", "-m", "test: host configuration on the plan branch"])
-    }
-    return announce(input)
+  const spy = await beforeFinalGates(async () => {
+    const checkout = integrationWorktreePath(root, RESULT_SLUG)
+    await writeFile(join(checkout, "opencode.json"), "{}\n")
+    await gitOk(checkout, ["add", "-A", "-f"])
+    await gitOk(checkout, ["commit", "-q", "-m", "test: host configuration on the plan branch"])
+    committed = true
   })
   let report: string
   try {

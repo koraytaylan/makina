@@ -4,12 +4,69 @@ import { join } from "node:path"
 import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { gitOk } from "@makina/core/git.ts"
 import { sh } from "@makina/core/test/execution.ts"
+import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
 import { lastBaseSubject, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
+
+test(
+  "stuck task and plan gate notices leave live rows and outcomes intact",
+  async () => {
+    const rows: string[] = []
+    const h = await harness(
+      "slow-gate-notices",
+      "true",
+      { develop: DEVELOP, review: ACCEPT },
+      {
+        onTaskStage: (event) => {
+          if ("agent" in event && event.agent.kind === "gate") {
+            rows.push(`${event.task} ${event.agent.state}`)
+          }
+        },
+      },
+    )
+    const held = Promise.withResolvers<void>()
+    const requests: AbortSignal[] = []
+    const outcomes: string[] = []
+    h.api.synthetic = (input, options?: { signal?: AbortSignal }) => {
+      const metadata = input.metadata as { stage?: string; passed?: boolean }
+      if (metadata.stage === "gate" && options?.signal) {
+        if (metadata.passed === undefined) {
+          requests.push(options.signal)
+          return held.promise
+        }
+        outcomes.push(String(input.description))
+      }
+      return Promise.resolve()
+    }
+    const run = h.run()
+    try {
+      expect(await within(run, "gate sweeps while chat is stalled", STEP_WAIT_MS)).toStartWith(
+        "completed:",
+      )
+      expect(requests).toHaveLength(2)
+      expect(requests.every((signal) => signal.aborted)).toBe(true)
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          "add-math-functions running",
+          "add-math-functions done",
+          "integration done",
+        ]),
+      )
+      expect(outcomes).toEqual([
+        expect.stringContaining("Task add-math-functions:"),
+        expect.stringContaining("Final plan gates passed"),
+      ])
+    } finally {
+      held.resolve()
+      await within(run, "factory cleanup", STEP_WAIT_MS)
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 /** Activity writes that reject, and the restore of the real writer. */
 interface ActivityFaults {

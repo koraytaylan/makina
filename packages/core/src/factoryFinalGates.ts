@@ -4,6 +4,7 @@ import { countOf } from "./countText.ts"
 import { refusalOf } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
+import { gateMilestones } from "./factoryReporters.ts"
 import type { FactoryDeps, IntegrationOutcome } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { branchHead, revParse } from "./gitRepository.ts"
@@ -46,9 +47,8 @@ async function checkFinalPlanRecord(
   checkpoint: Checkpoint,
   integrationWorktree: string,
 ): Promise<void> {
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
+  await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.signal)
+  notices.post(
     `Final plan gates: checking the plan record of ${deps.plan.slug} against the integration checkout.`,
     { stage: "gates" },
   )
@@ -127,7 +127,7 @@ async function landWithoutPlanTier(
 ): Promise<IntegrationOutcome> {
   await roleMilestone(
     deps.api,
-    deps.invokingSessionID,
+    { id: deps.invokingSessionID, signal: deps.signal },
     `Final plan gates: the plan declares no repo-wide gate; every task passed its own gates, so ${nextStep(deps)}.`,
     { stage: "gate", passed: true },
   )

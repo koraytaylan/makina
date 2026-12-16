@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { loadCheckpoint, planBranchName } from "@makina/core/checkpoint.ts"
@@ -7,15 +7,12 @@ import { gitOk, shortOid } from "@makina/core/git.ts"
 import { hostConfigurationAmong, MAX_NAMED_PATHS } from "@makina/core/hostConfigurationChanges.ts"
 import { sh } from "@makina/core/test/execution.ts"
 import { lastBaseSubject, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
-import { planCheckout } from "./factoryE2eCorrectionHelpers.ts"
+import { beforeFinalGates, planCheckout } from "./factoryE2eCorrectionHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks, roots } from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
-
-/** What the host says when every task has landed and the final plan gates are about to start. */
-const FINAL_GATES_START = "starting the final plan gates before landing"
 
 /** The person's own settings file, which the base branch holds before the run starts. */
 const PERSON_SETTINGS = "opencode.json"
@@ -25,8 +22,7 @@ const ADDED_SETTINGS = ".claude/settings.json"
 
 /**
  * A run whose base branch holds {@link PERSON_SETTINGS} and whose plan tier counts its runs in a file outside the
- * checkout. `atFinalGates` runs in the host's own notice that the final plan gates are about to start, after
- * the last task landed and before any gate.
+ * checkout. `atFinalGates` runs after the last task landed and before the final gates.
  */
 async function countingRun(
   name: string,
@@ -40,15 +36,7 @@ async function countingRun(
   await writeFile(join(h.root, PERSON_SETTINGS), '{"theme":"person"}\n')
   await gitOk(h.root, ["add", PERSON_SETTINGS])
   await gitOk(h.root, ["commit", "-q", "-m", "chore: the person configures OpenCode"])
-  const announce = h.api.synthetic.bind(h.api)
-  let done = false
-  const spy = spyOn(h.api, "synthetic").mockImplementation(async (input) => {
-    if (!done && JSON.stringify(input).includes(FINAL_GATES_START)) {
-      done = true
-      await atFinalGates(h)
-    }
-    return announce(input)
-  })
+  const spy = await beforeFinalGates(() => atFinalGates(h))
   return {
     h,
     gateRuns: () => readFile(marker, "utf8").catch(() => ""),

@@ -644,7 +644,11 @@ Restarts are bounded and checkpointed; a host that repeatedly deletes or
 silences the run's sessions still fails closed with that cause named. Long
 host-only phases report bounded synthetic milestones: baseline validation,
 final plan gate start/progress/pass/fail, so the
-conversation shows real work even while no review subagent exists yet. The TUI
+conversation shows real work even while no review subagent exists yet.
+Gate commands proceed while progress messages are in transit. Each sweep
+keeps the latest waiting update, cancels outstanding progress on exit and
+reports its outcome separately. The live view still shows each gate.
+The TUI
 footer reads a lightweight per-run activity snapshot and uses one progress bar:
 task completion until every task lands, then the final plan gates, with a live estimate of the remaining wall-clock time. Stage and
 scope names stay out of the footer; it shows `∞` instead of inventing a bound

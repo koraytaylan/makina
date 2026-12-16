@@ -3,7 +3,7 @@ import { cardGateRows } from "./cardGateAgents.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { countOf } from "./countText.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { gateMilestones, type PostGateMilestone } from "./factoryReporters.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { failureFingerprint } from "./gateFingerprint.ts"
 import { type AppliedFix, type FixedSweep, runGatesApplyingFixes } from "./gateFix.ts"
@@ -30,13 +30,8 @@ import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskDriveTypes.ts"
 import { implementationTurn } from "./taskImplementation.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
-import {
-  assertOwnedTaskBranch,
-  type TaskDriveState,
-  taskProgress,
-  taskStage,
-} from "./taskRunState.ts"
-import { reportTaskStage, runCardAgentSink } from "./taskStages.ts"
+import { assertOwnedTaskBranch, type TaskDriveState, taskProgress } from "./taskRunState.ts"
+import { announceHostStage, reportTaskStage, runCardAgentSink } from "./taskStages.ts"
 import { implementationRole } from "./taskWorker.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
 import type { Gate } from "./types.ts"
@@ -198,6 +193,7 @@ async function undoFixOutsideTouches(
  */
 async function withGateRows(
   context: TaskRunContext,
+  post: PostGateMilestone,
   sweep: (
     observers: Pick<GateRunOptions, "onProgress" | "onResult" | "onRunning">,
   ) => Promise<FixedSweep>,
@@ -207,7 +203,7 @@ async function withGateRows(
     return await sweep({
       onProgress: (progress) => {
         rows?.progress(progress)
-        return taskGateProgress(context, progress)
+        taskGateProgress(context, progress, post)
       },
       onResult: rows?.result,
       onRunning: rows?.running,
@@ -215,6 +211,26 @@ async function withGateRows(
   } finally {
     rows?.settle(context.deps.taskSignal)
   }
+}
+
+/** Build a failed gate result for out-of-scope edits, with a stable fingerprint for repeat detection. */
+function scopeRefusalResult(context: TaskRunContext, outside: readonly string[]): GateResult {
+  const output = taskScopeRefusal(context.worktree, outside, context.task.touches)
+  return { passed: false, output, fingerprint: failureFingerprint(output) }
+}
+
+/** Record gate output and milestone for a task gate sweep. */
+async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
+  const gates = acceptanceChecks(context.task, context.deps.config)
+  const { results, planEvidence } = await checkTaskGates(context, gates)
+  context.gatesOutput = `Checkout: ${context.worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
+  await roleMilestone(
+    context.deps.api,
+    { id: context.deps.invokingSessionID, signal: context.deps.taskSignal },
+    gateSweepSummary(context.task.id, gates, results),
+    { task: context.task.id, stage: "gate", passed: results.every((result) => result.passed) },
+  )
+  return results
 }
 
 /**
@@ -226,46 +242,22 @@ async function withGateRows(
  * fix is the one exception: the host applies it and the sweep starts again, so
  * its edits are judged by every gate and by the review like the task's own.
  */
-/** Build a failed gate result for out-of-scope edits, with a stable fingerprint for repeat detection. */
-function scopeRefusalResult(context: TaskRunContext, outside: readonly string[]): GateResult {
-  const output = taskScopeRefusal(context.worktree, outside, context.task.touches)
-  return { passed: false, output, fingerprint: failureFingerprint(output) }
-}
-
-/** Record gate output and milestone for a task gate sweep. */
-async function recordTaskGateSweep(
-  context: TaskRunContext,
-  gates: readonly Gate[],
-  results: readonly GateResult[],
-  planEvidence: string,
-): Promise<void> {
-  context.gatesOutput = `Checkout: ${context.worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${planEvidence}`
-  await roleMilestone(
-    context.deps.api,
-    context.deps.invokingSessionID,
-    gateSweepSummary(context.task.id, gates, results),
-    { task: context.task.id, stage: "gate", passed: results.every((result) => result.passed) },
-  )
-}
-
-async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
-  const { config } = context.deps
-  const { tstate, checkpoint, worktree } = context
+async function checkTaskGates(context: TaskRunContext, gates: Gate[]) {
+  const { tstate, checkpoint, worktree, deps } = context
+  await using notices = gateMilestones(deps.api, deps.invokingSessionID, deps.taskSignal)
   tstate.stage = "gate"
   await saveCheckpoint(context.deps.root, checkpoint)
-  await taskStage(context.deps, "gate")
+  await announceHostStage(deps, "gate", undefined, notices.post)
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
-  const gates = acceptanceChecks(context.task, config)
   let outsideBefore = await outOfScopeChanges(context)
   if (outsideBefore.length > 0) {
     const results = [scopeRefusalResult(context, outsideBefore)]
-    await recordTaskGateSweep(context, gates, results, "")
-    return results
+    return { results, planEvidence: "" }
   }
   let before = ""
   let afterSnapshot: string | undefined
-  const { results } = await withGateRows(context, (observers) =>
+  const { results } = await withGateRows(context, notices.post, (observers) =>
     runGatesApplyingFixes(gates, worktree, context.deps.log, {
       signal: context.deps.taskSignal,
       readOnlyObservers: true,
@@ -290,8 +282,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     before,
     afterSnapshot,
   })
-  await recordTaskGateSweep(context, gates, results, planEvidence)
-  return results
+  return { results, planEvidence }
 }
 
 async function settleTaskGateResults(
@@ -380,22 +371,12 @@ async function planTierEvidence(
   return `\nRepo-wide gates a role already proved on this exact checkout through verify (the host's recorded result for identical content, not a request):\n${proofs.map((proof) => proof.output).join("\n")}`
 }
 
-/**
- * Show one event of a task's gate sweep: its card note, and a chat milestone for every new command.
- * A gate's start keeps the milestone the chat has always had; a setup, fix or queued command names
- * its exact text; an output line only refreshes the card.
- */
-async function taskGateProgress(context: TaskRunContext, progress: GateProgress): Promise<void> {
-  try {
-    await showTaskGateStep(context, progress)
-  } catch (error) {
-    // A failed report is a diagnostic: the gate sweep it describes keeps running.
-    context.deps.log(`task ${context.task.id}: gate progress report failed: ${errorMessage(error)}`)
-  }
-}
-
-/** The card note and chat milestone of one gate step; see {@link taskGateProgress}. */
-async function showTaskGateStep(context: TaskRunContext, progress: GateProgress): Promise<void> {
+/** Show every command on the task card immediately. Output only refreshes the card. */
+function taskGateProgress(
+  context: TaskRunContext,
+  progress: GateProgress,
+  post: PostGateMilestone,
+): void {
   const { deps, task } = context
   const step = `${progress.step}: ${progress.command}`
   if (progress.kind === "output") {
@@ -411,34 +392,21 @@ async function showTaskGateStep(context: TaskRunContext, progress: GateProgress)
       note: `queued, ${step} · ${reason}`,
       logKind: "queued",
     })
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Task ${task.id} queued ${step} (${reason}).`,
-      { task: task.id, stage: "gate" },
-    )
+    post(`Task ${task.id} queued ${step} (${reason}).`, { task: task.id, stage: "gate" })
     return
   }
   if (progress.phase === "gate") {
     reportTaskStage(deps, task.id, "gate", { note: step })
-    await roleMilestone(
-      deps.api,
-      deps.invokingSessionID,
-      `Task ${task.id} gate ${progress.index}/${progress.total}: ${progress.gate.name}.`,
-      { stage: "gate" },
-    )
+    post(`Task ${task.id} gate ${progress.index}/${progress.total}: ${progress.gate.name}.`, {
+      stage: "gate",
+    })
     return
   }
   reportTaskStage(deps, task.id, "gate", { note: step })
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Task ${task.id} ${progress.phase} ${step}.`,
-    {
-      task: task.id,
-      stage: "gate",
-    },
-  )
+  post(`Task ${task.id} ${progress.phase} ${step}.`, {
+    task: task.id,
+    stage: "gate",
+  })
 }
 
 export { advanceTaskGates }
