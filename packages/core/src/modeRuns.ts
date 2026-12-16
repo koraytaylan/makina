@@ -5,7 +5,7 @@
  */
 import { requestStop, type StopSource, stopRequested } from "./checkpointStop.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
-import { offeredForImplementation } from "./dashboardRun.ts"
+import { unfinishedPlan } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -157,8 +157,7 @@ async function nextTarget(
 }
 
 /**
- * How many unfinished plans `filter` leaves out of what a mode would run now or once their
- * dependencies land; zero without a filter.
+ * How many unfinished published plans the filter excludes, including blocked work.
  */
 async function plansLeftOut(
   root: string,
@@ -169,11 +168,7 @@ async function plansLeftOut(
     return 0
   }
   const plans = preloaded ?? (await loadDashboardPlans(root, "schedule"))
-  return plans.filter(
-    (plan) =>
-      !(plan.staged || planSelected(filter, plan)) &&
-      (offeredForImplementation(plan) || plan.dependencyBlockers !== undefined),
-  ).length
+  return plans.filter((plan) => !planSelected(filter, plan) && unfinishedPlan(plan)).length
 }
 
 /**

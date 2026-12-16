@@ -3059,6 +3059,9 @@ that applies:
    the item starts once a person approves it with `/makina-approve`, or with no
    approval when `approve = "automatic"`.
 
+Auto mode lists unfinished plans that match its filter, including unreadable
+records and their causes. It counts excluded unfinished plans separately.
+
 An unreadable checkpoint or plan document keeps its plan out of auto mode
 and the watch until the record can be read. A read failure during admission
 also leaves the attempt available. A readable but invalid plan still spends

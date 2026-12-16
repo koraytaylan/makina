@@ -6,7 +6,6 @@
 import {
   awaitUnderwayRun,
   heldPlanReasons,
-  heldUnfinished,
   nothingToImplementText,
   plansForPass,
   underwayPlans,
@@ -18,7 +17,7 @@ import { compareCodeUnits } from "./compare.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { countOf } from "./countText.ts"
 import { type DashboardPlanPoll, loadDashboardPlans } from "./dashboard.ts"
-import { offeredForImplementation } from "./dashboardRun.ts"
+import { unfinishedPlan } from "./dashboardRun.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { type AutoModeEnd, autoDeliveredNotice, endAfter } from "./deliveredEnding.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -43,6 +42,7 @@ import { trailingPeriodPattern } from "./patterns.ts"
 import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
+import { planSelected } from "./sourceFilter.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
 import type { PlanFilter } from "./types.ts"
 
@@ -87,24 +87,21 @@ async function readAutoPlans(root: string, poll: DashboardPlanPoll): Promise<Das
   }
 }
 
-/**
- * The plans auto mode leaves unfinished: the ones it would run next, the ones a dependency
- * keeps from starting and the ones in review, whose request awaits its merge, so a plan that
- * stayed blocked or is not merged yet is never reported as finished. A proposal is left out:
- * it awaits an approval, not an implementation.
- */
-async function unfinishedPlans({ root, planPoll }: AutoMode): Promise<string[]> {
+/** Count excluded work separately, using the same snapshot and selection as the scheduler. */
+async function unfinishedPlans({ root, planPoll, planFilter }: AutoMode) {
   const plans = await readAutoPlans(root, planPoll)
-  return plans
-    .filter((plan) => !plan.staged && plan.execution !== "complete")
-    .filter(
-      (plan) =>
-        offeredForImplementation(plan) ||
-        plan.dependencyBlockers !== undefined ||
-        heldUnfinished(plan),
-    )
-    .map((plan) => plan.slug)
+  const selected = plans
+    .filter((plan) => unfinishedPlan(plan) && planSelected(planFilter, plan))
+    .map((plan) => {
+      const error = plan.checkpointError ?? plan.readError
+      if (error === undefined) {
+        return plan.slug
+      }
+      return `${plan.slug} (${error})`
+    })
     .sort(compareCodeUnits)
+  const excluded = plansLeftOutText(planFilter, await plansLeftOut(root, planFilter, plans))
+  return { selected, excluded }
 }
 
 /** Acquire auto mode's exclusive control or return a user-facing refusal result. */
@@ -376,15 +373,18 @@ function runRemainingPlans(
   })
 }
 
-/**
- * The notice of the end of auto mode: how many plans it ran, and the plans that are still
- * waiting, so a plan that failed or stayed blocked is never reported as finished.
- */
-function autoFinishedNotice(runs: number, remaining: readonly string[]): string {
-  if (remaining.length === 0) {
-    return `Makina auto mode finished: ${countOf(runs, "plan")} implemented; no unfinished plan is left.`
+function remainingText({
+  selected,
+  excluded,
+}: Awaited<ReturnType<typeof unfinishedPlans>>): string {
+  if (selected.length === 0) {
+    return excluded ?? "no unfinished plan is left"
   }
-  return `Makina auto mode finished: ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}.`
+  const pending = `these are still unfinished: ${selected.join(", ")}`
+  if (excluded === undefined) {
+    return pending
+  }
+  return `${pending}. Separately, ${excluded}`
 }
 
 function autoPlanReadFailure(log: Log, error: unknown): string {
@@ -426,13 +426,17 @@ async function autoEndNotice(mode: AutoMode, end: AutoModeEnd): Promise<string> 
     if ("cause" in remaining) {
       return autoUnreadableNotice(runs, remaining.cause)
     }
-    return autoFinishedNotice(runs, remaining.plans)
+    let outcome = "attempted"
+    if (remaining.plans.selected.length === 0) {
+      outcome = "implemented"
+    }
+    return `${AUTO_MODE_NAME} finished: ${countOf(runs, "plan")} ${outcome}; ${remainingText(remaining.plans)}.`
   }
   let summary: string
   if ("cause" in remaining) {
     summary = `the remaining plans could not be read: ${remaining.cause}`
   } else {
-    summary = `these are still unfinished: ${remaining.plans.join(", ")}`
+    summary = remainingText(remaining.plans)
   }
   return `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; ${summary}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
 }

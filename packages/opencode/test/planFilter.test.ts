@@ -3,7 +3,7 @@
  * title or slug contains its text, and a bare implement, the watch's wait and its status say how
  * many unfinished plans it leaves out.
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { cp, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { IMPLEMENT_COMMAND_NAME } from "@makina/core/commandText.ts"
@@ -11,6 +11,7 @@ import { SESSION_ID_FIELD } from "@makina/core/externalKeys.ts"
 import { commitAll } from "@makina/core/gitTree.ts"
 import { watchIsLive } from "@makina/core/modeControl.ts"
 import { autoImplementTargets, plansLeftOut } from "@makina/core/modeRuns.ts"
+import { plan } from "@makina/core/test/nowViewFixture.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { CommandSessions } from "./commandSessions.ts"
 import {
@@ -60,6 +61,50 @@ test("the modes' targets are the plans the filter selects, case ignored, and eve
   expect(await plansLeftOut(root, { title: "BILLING" })).toBe(1)
   expect(await plansLeftOut(root, undefined)).toBe(0)
 })
+
+test.each([
+  [
+    true,
+    "1 plan attempted; these are still unfinished: 0003-0001-result-unreadable (could not read the plan files (permission denied))",
+  ],
+  [false, "1 plan implemented"],
+] as const)(
+  "the final summary separates excluded work and reports selected read errors (%s)",
+  async (unreadable, expected) => {
+    await twoPlans("0001-result")
+    const api = new CommandSessions(() => root)
+    const { command: implement } = await command(api)
+    const dashboard = await import("@makina/core/dashboard.ts")
+    const load = dashboard.loadDashboardPlans
+    const cause = "could not read the plan files (permission denied)"
+    const missing = "0003-0001-result-unreadable"
+    const lists = spyOn(dashboard, "loadDashboardPlans").mockImplementation(async (...args) => {
+      const plans = await load(...args)
+      if (unreadable) {
+        plans.push(plan(missing, { readError: cause }))
+      }
+      return plans
+    })
+    try {
+      await implement.execute({
+        [SESSION_ID_FIELD]: "parent",
+        prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+        delivery: "steer",
+      } as never)
+      const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+      const text = String(finished.description)
+      expect(text).toContain(
+        'the plan filter source.title = "0001-result" leaves out 1 unfinished plan',
+      )
+      expect(text).not.toContain(SECOND_SLUG)
+      expect(text).toContain(expected)
+      expect(text).not.toContain("no unfinished plan")
+      expect(api.reports).toHaveLength(1)
+    } finally {
+      lists.mockRestore()
+    }
+  },
+)
 
 test("a bare implement whose filter selects no plan starts nothing and says how many it leaves out", async () => {
   await twoPlans("payroll")

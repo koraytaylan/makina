@@ -292,6 +292,21 @@ function offeredForImplementation(plan: DashboardPlan): boolean {
   )
 }
 
+/** Work the scheduler still owes or cannot verify, including plans held for a person. */
+function unfinishedPlan(plan: DashboardPlan): boolean {
+  return (
+    !plan.staged &&
+    plan.execution !== "complete" &&
+    (plan.readError !== undefined ||
+      plan.checkpointError !== undefined ||
+      plan.execution === "unreadable" ||
+      executionMayBeLive(plan.execution) ||
+      plan.execution === RUN_STATE_LABELS.review ||
+      plan.dependencyBlockers !== undefined ||
+      offeredForImplementation(plan))
+  )
+}
+
 /** A planning branch's name without its `plans/` prefix, as the repair reference spells it. */
 function branchSlug(branch: string | undefined): string {
   return (branch ?? "").slice(PLANNING_BRANCH_PREFIX.length)
@@ -332,4 +347,5 @@ export {
   runRefusal,
   taskCompletionCounts,
   taskElapsedMs,
+  unfinishedPlan,
 }

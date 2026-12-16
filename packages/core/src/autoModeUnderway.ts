@@ -12,7 +12,7 @@ import {
   offeredForImplementation,
   runRefusal,
 } from "./dashboardRun.ts"
-import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
+import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { Log, RunEnding } from "./pluginContract.ts"
 import type { Notifier } from "./sessionActivity.ts"
@@ -194,24 +194,11 @@ function underwayReason(plans: readonly DashboardPlan[]): string | undefined {
   }
 }
 
-/**
- * Whether a plan auto mode does not run is still unfinished: another makina session holds it live
- * (a run, repair, start or stop), its checkpoint is unreadable, or it is in review awaiting a merge.
- */
-function heldUnfinished(plan: DashboardPlan): boolean {
-  return (
-    executionMayBeLive(plan.execution) ||
-    plan.execution === RUN_STATE_LABELS.review ||
-    plan.execution === "unreadable"
-  )
-}
-
 export type { WaitingMode }
 export {
   awaitUnderwayRun,
   heldPlanReason,
   heldPlanReasons,
-  heldUnfinished,
   nothingToImplementText,
   plansForPass,
   underwayPlans,
