@@ -339,7 +339,7 @@ function runRemainingPlans(
       .catch((error: unknown) =>
         log(`${AUTO_MODE_NAME} could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    const { ending, waitReason } = await runModeTarget(mode, target)
+    const { ending, waitReason } = await runModeTarget(mode, target, ended)
     if (waitReason !== undefined) {
       return (
         autoInterruption(mode, ended) ?? { kind: "busy", slug: target.slug, reason: waitReason }

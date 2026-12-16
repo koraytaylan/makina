@@ -8,6 +8,8 @@ import { pollUntil, within } from "@makina/core/test/timing.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import { cleanUpCommandFixtures, repository, root } from "./pluginImplementationHarness.ts"
 import {
+  deliveredRun,
+  refusedStart,
   startWatch,
   stopWatch,
   unloadWatch,
@@ -59,4 +61,32 @@ test("an unload before admission leaves the watch's plan eligible after reload",
   } finally {
     await stopWatch(resumed)
   }
+})
+
+test("unload cancels a pending request lookup without stopping the plan or spending its attempt", async () => {
+  await repository()
+  await deliveredRun("review")
+  const looking = Promise.withResolvers<AbortSignal>()
+  const release = Promise.withResolvers<void>()
+  const probe = await startWatch({
+    start: async (_slug, signal) => {
+      looking.resolve(signal)
+      signal.addEventListener("abort", () => release.resolve(), { once: true })
+      await within(release.promise, "cancel request lookup")
+      return refusedStart("lookup cancelled")
+    },
+  })
+  try {
+    const signal = await within(looking.promise, "watch reaches request lookup")
+    probe.lifetime.end()
+    expect(signal.aborted).toBe(true)
+    await within(probe.lifetime.settled(), "watch unload")
+  } finally {
+    release.resolve()
+    await unloadWatch(probe)
+  }
+  expect(await stopRequestReason(root, RESULT_SLUG)).toBeUndefined()
+  expect((await loadCheckpoint(root, RESULT_SLUG))?.phase).toBe("review")
+  expect(required(await watchRecord(), "saved watch").history).toBeUndefined()
+  expect(probe.notices).not.toContain("lookup cancelled")
 })

@@ -288,9 +288,10 @@ function personStop(control: AbortSignal, parent: AbortSignal): AbortSignal {
 async function runModeTarget(
   mode: ModeRun,
   target: AutoTarget,
+  signal: AbortSignal,
 ): Promise<{ ending: RunEnding; waitReason?: string; unstarted?: string }> {
   try {
-    const start = await mode.start(target.slug, mode.stop)
+    const start = await mode.start(target.slug, signal)
     if (start.cancelled !== undefined || start.waitReason !== undefined) {
       return { ending: await start.settled, waitReason: start.waitReason ?? start.result.content }
     }

@@ -186,7 +186,7 @@ async function lookAtRequest(
     (own !== undefined && !own.has(slug))
   let text: string
   try {
-    const start = await watch.ports.start(slug, watch.mode.stop, lookOnly)
+    const start = await watch.ports.start(slug, watch.control.signal, lookOnly)
     text = start.result.content
     if (start.lookFailed) {
       delayRequest(watch, plan)
@@ -214,6 +214,9 @@ async function lookAtRequest(
   } catch (error) {
     delayRequest(watch, plan)
     text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
+  }
+  if (watch.control.signal.aborted) {
+    return
   }
   didLast(watch, `looked at the request of ${slug}`)
   await sayOnce(watch, requestSubject(slug), text)
@@ -248,6 +251,9 @@ async function followRequests(
   const halt = await findSequentially(reviews, (plan) => lookAtRequest(watch, plan, own))
   if (halt) {
     return halt
+  }
+  if (watch.control.signal.aborted) {
+    return { held: [], plans: initialPlans }
   }
   const plans = await readPlans(watch)
   const looked = new Set(reviews.map((plan) => plan.slug))
@@ -378,7 +384,11 @@ async function runNextPlan(
   }
   doingNow(watch, `running ${target.slug}`)
   await say(watch, targetNotice(watch.name, target))
-  const { ending, waitReason, unstarted } = await runModeTarget(watch.mode, target)
+  const { ending, waitReason, unstarted } = await runModeTarget(
+    watch.mode,
+    target,
+    watch.control.signal,
+  )
   if (waitReason !== undefined) {
     return { kind: "wait", reason: waitReason }
   }

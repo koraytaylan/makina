@@ -3006,7 +3006,8 @@ the delay. A plan in review still holds its place in request delivery.
   runs in another process is reported as on, showing its recorded activity when
   read by a person (and omitting untrusted titles when read by a model). A watch whose lock cannot be verified is reported as one that may be running, with the cause.
 - **After a restart:** a host plugin reload ends the watch but keeps its
-  record, and the next load resumes it in the same conversation. It first
+  record, and the next load resumes it in the same conversation. Reload
+  cancels outstanding request lookups without marking the plan stopped. It first
   waits for the runs that load resumes. Both auto mode and the watch wait
   for startup checks in this repository, including its linked worktrees.
   Checks in other repositories run independently. If a repository cannot be
