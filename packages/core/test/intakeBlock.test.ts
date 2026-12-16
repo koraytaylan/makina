@@ -5,6 +5,8 @@ import { RETAKEN_ON_CHANGE, TAKEN_COMMENT } from "../src/intakeComments.ts"
 import { saveIntakeRecord } from "../src/intakeRecord.ts"
 import { MAX_READING_ATTEMPTS } from "../src/intakeTake.ts"
 import { itemDigest } from "../src/intakeText.ts"
+import { itemReaderFrame } from "../src/itemQuotation.ts"
+import { MAX_ITEM_BODY_CHARACTERS } from "../src/workSource.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
 import { rejectionOf } from "./httpServer.ts"
 import { admittedIssue, intakeHarness, scriptedSource, TOKEN } from "./intakeFixture.ts"
@@ -240,5 +242,53 @@ test("an item whose record spent a reading attempt is not told it is taken again
     expect((await intakeStep({ ...harness.inputs, only: "1" })).kind).toBe("planned")
     expect(source.posted.map((posted) => posted.text)).not.toContain(TAKEN_COMMENT)
     expect(source.marks).toContain("1 started")
+  })
+})
+
+test("a blocked item retries for edits in omitted issue and open sub-issue text without changing reader excerpts", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const side = "x".repeat(MAX_ITEM_BODY_CHARACTERS)
+    const parent = admittedIssue(github, "Parent", `${side}a${side}`)
+    const child = github.addIssue({ title: "Child", parent, body: `${side}b${side}` })
+    const declined = { kind: "declined", cause: "Unclear" } as const
+    const { inputs, reader } = await intakeHarness(github, {
+      script: [declined, declined, declined],
+    })
+    expect((await intakeStep(inputs)).kind).toBe("blocked")
+    expect((await intakeStep(inputs)).kind).toBe("idle")
+    github.issue(parent).body = `${side}c${side}`
+    expect((await intakeStep(inputs)).kind).toBe("blocked")
+    expect((await intakeStep(inputs)).kind).toBe("idle")
+    github.issue(child).body = `${side}d${side}`
+    expect((await intakeStep(inputs)).kind).toBe("blocked")
+    expect((await intakeStep(inputs)).kind).toBe("idle")
+    const frames = reader.requests.map(({ item }) => itemReaderFrame(item).join("\n"))
+    const firstReadAndTwoRetries = 3
+    expect(frames).toHaveLength(firstReadAndTwoRetries)
+    expect(new Set(frames).size).toBe(1)
+  })
+})
+
+test("a block saved with only an excerpt is retried once to record the whole description", async () => {
+  await withFakeGithub(GITHUB, async (github) => {
+    const title = "Long"
+    const key = admittedIssue(github, title, "x".repeat(MAX_ITEM_BODY_CHARACTERS + 1))
+    const { root, inputs, record } = await intakeHarness(github, {
+      script: [{ kind: "declined", cause: "Unclear" }],
+    })
+    const [item] = await inputs.source.items()
+    await saveIntakeRecord(root, {
+      ...inputs.source.target,
+      key: String(key),
+      title,
+      url: item.url,
+      digest: itemDigest({ title, body: item.body }),
+      state: "blocked",
+      attempts: 1,
+      cause: "Unclear",
+    })
+    expect((await intakeStep(inputs)).kind).toBe("blocked")
+    expect((await record(key))?.digest).toBe(itemDigest(item))
+    expect((await intakeStep(inputs)).kind).toBe("idle")
   })
 })

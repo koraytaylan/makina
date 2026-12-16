@@ -1,5 +1,4 @@
 /** The GitLab work source: a project's open issues that its issue filter selects. */
-import { excerpt } from "./excerpt.ts"
 import {
   ASSIGNEE_USERNAME_KEY,
   ORDER_BY_KEY,
@@ -19,9 +18,8 @@ import { withoutQuickActions } from "./gitlabNotes.ts"
 import type { HttpLimits } from "./httpClient.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { type IssueFacts, issueSelected, labelQuery, queryableFilter } from "./sourceFilter.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "./sourceGithubIssue.ts"
 import type { IssueFilter } from "./types.ts"
-import { trackerTarget, type WorkItem, type WorkSource } from "./workSource.ts"
+import { trackerTarget, type WorkItem, type WorkSource, workItemBody } from "./workSource.ts"
 
 /** How every failure names the listing. */
 const LISTING = "the open issues the source's filter selects"
@@ -86,7 +84,7 @@ function listedIssue(value: unknown): { item: WorkItem; facts: IssueFacts } {
   const item = {
     key: String(iid),
     title,
-    body: excerpt(description ?? "", MAX_ITEM_BODY_CHARACTERS),
+    ...workItemBody(description ?? ""),
     url: replyText(value, WEB_URL_KEY, "an issue web address"),
   }
   const facts = {

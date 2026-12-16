@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test"
 import { MAX_SERVICE_PAGES } from "../src/httpClient.ts"
 import { HttpRequestError } from "../src/httpRequestError.ts"
+import { itemDigest } from "../src/intakeText.ts"
 import { MAX_ISSUE_KEY_LENGTH } from "../src/jiraApi.ts"
-import {
-  MAX_GET_JQL_LENGTH,
-  MAX_JIRA_BODY_CHARACTERS,
-  OLDEST_FIRST,
-  SEARCH_PAGE_SIZE,
-} from "../src/jiraSearch.ts"
+import { MAX_GET_JQL_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE } from "../src/jiraSearch.ts"
 import { jiraSource } from "../src/sourceJira.ts"
 import type { JiraDeployment } from "../src/types.ts"
+import { MAX_ITEM_BODY_CHARACTERS } from "../src/workSource.ts"
 import { type FakeJira, withFakeJira } from "./fakeJira.ts"
 import { FAST_LIMITS, NOT_FOUND, rejectionOf, UNAUTHORIZED } from "./httpServer.ts"
 import { EMAIL, JIRA_LIMITS, jiraOptions, quotedSecrets, TOKEN } from "./sourceJiraFixture.ts"
@@ -135,20 +132,20 @@ test.each(
 })
 
 test.each(DEPLOYMENTS)(
-  "%s: a description is the body; an absent one is empty, a long one is cut",
+  "%s: an absent description is empty and a long one is cut but counted whole for retries",
   async (deployment) => {
     await withFakeJira(jiraOptions(deployment), async (jira) => {
       jira.addIssue({ key: "ABC-1", summary: "No description", description: null })
       jira.addIssue({ key: "ABC-2", summary: "Plain", description: "Line one\n\n*bold* line two" })
-      jira.addIssue({
-        key: "ABC-3",
-        summary: "Long",
-        description: `start ${"x".repeat(MAX_JIRA_BODY_CHARACTERS)} end`,
-      })
-      const [absent, plain, long] = await listed(jira, "project = ABC")
+      const side = "x".repeat(MAX_ITEM_BODY_CHARACTERS)
+      jira.addIssue({ key: "ABC-3", summary: "Long", description: `start ${side}a${side} end` })
+      jira.addIssue({ key: "ABC-4", summary: "Long", description: `start ${side}b${side} end` })
+      const [absent, plain, long, changed] = await listed(jira, "project = ABC")
+      expect(long?.body).toBe(changed?.body)
+      expect(itemDigest(long)).not.toBe(itemDigest(changed))
       expect(absent?.body).toBe("")
       expect(plain?.body).toBe("Line one\n\n*bold* line two")
-      expect(long?.body.length).toBeLessThanOrEqual(MAX_JIRA_BODY_CHARACTERS)
+      expect(long?.body.length).toBeLessThanOrEqual(MAX_ITEM_BODY_CHARACTERS)
       expect(long?.body.startsWith("start x")).toBe(true)
       expect(long?.body.endsWith("x end")).toBe(true)
     })

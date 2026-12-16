@@ -5,8 +5,9 @@
  */
 
 import { createHash } from "node:crypto"
-import { printableStart } from "./excerpt.ts"
+import { excerpt, printableStart } from "./excerpt.ts"
 import { HttpRequestError } from "./httpRequestError.ts"
+import { sha256Hex } from "./sha256.ts"
 import { frameRecord } from "./snapshotEntries.ts"
 import type { SourceSettings } from "./types.ts"
 
@@ -57,17 +58,34 @@ function trackerTarget(
   return { source, tracker: hash.digest("hex") }
 }
 
+/** Cap on one tracker's description, in UTF-16 code units. */
+const MAX_ITEM_BODY_CHARACTERS = 20_000
+
+/** Only the bounded text reaches readers. The digest covers the entire description when cut. */
+interface WorkItemBody {
+  readonly body: string
+  readonly bodyDigest?: string
+}
+
+function workItemBody(text: string): WorkItemBody {
+  if (text.length <= MAX_ITEM_BODY_CHARACTERS) {
+    return { body: text }
+  }
+  return {
+    bodyDigest: sha256Hex(JSON.stringify(text)),
+    body: excerpt(text, MAX_ITEM_BODY_CHARACTERS),
+  }
+}
+
 /**
  * One sub-item of an item, such as a GitHub sub-issue: part of what its item asks for, read with it
  * as one task and closed with it. Its title, body and comments are untrusted text.
  */
-interface WorkItemPart {
+interface WorkItemPart extends WorkItemBody {
   /** The part's stable key in its tracker, as an item's is. */
   readonly key: string
   /** The part's own title. */
   readonly title: string
-  /** The description as plain text; empty for a part without one and for a closed part. */
-  readonly body: string
   readonly url: string
   /** Whether the part is still open: only an open part is work, and only it is closed with its item. */
   readonly open: boolean
@@ -84,12 +102,10 @@ interface WorkItemPart {
 }
 
 /** One admitted open item of a tracker. Its title, body and comments are untrusted text. */
-interface WorkItem {
+interface WorkItem extends WorkItemBody {
   /** The item's stable key in its tracker: an issue number or a ticket key such as `ABC-123`. */
   readonly key: string
   readonly title: string
-  /** The description as plain text; empty when the item has none. */
-  readonly body: string
   readonly url: string
   /** The item's sub-items, in the tracker's order; absent for an item without any. */
   readonly parts?: readonly WorkItemPart[]
@@ -166,14 +182,17 @@ export type {
   TrackerDestination,
   TrackerTarget,
   WorkItem,
+  WorkItemBody,
   WorkItemPart,
   WorkItemsOptions,
   WorkSource,
 }
 export {
   ItemRetrievalError,
+  MAX_ITEM_BODY_CHARACTERS,
   SERVICE_LABELS,
   sourceSkipsCompletion,
   trackerDestination,
   trackerTarget,
+  workItemBody,
 }

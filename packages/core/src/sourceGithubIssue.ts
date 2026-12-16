@@ -1,5 +1,4 @@
 /** One issue of a GitHub reply as the work source reads it: its text, what a filter reads and how it relates to other issues. */
-import { excerpt } from "./excerpt.ts"
 import {
   HTML_URL_KEY,
   PARENT_ISSUE_URL_KEY,
@@ -18,17 +17,14 @@ import {
 } from "./githubApi.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import type { IssueFacts } from "./sourceFilter.ts"
-
-/** Cap on one item's body, in UTF-16 code units. */
-const MAX_ITEM_BODY_CHARACTERS = 20_000
+import { type WorkItemBody, workItemBody } from "./workSource.ts"
 
 /** One issue a listing returned. Its title and body are untrusted text. */
 interface RepliedIssue {
   /** The issue number as a work item's key. */
   readonly key: string
   readonly title: string
-  /** The description, bounded; empty when the issue has none. */
-  readonly body: string
+  readonly description: WorkItemBody
   readonly url: string
   readonly facts: IssueFacts
   /** The API address GitHub gives the issue; undefined where the reply names none. */
@@ -100,7 +96,7 @@ function repliedIssue(value: unknown, subject: string): RepliedIssue | undefined
   return {
     key: String(number),
     title,
-    body: excerpt(body, MAX_ITEM_BODY_CHARACTERS),
+    description: workItemBody(body),
     url: replyString(record, HTML_URL_KEY, subject, "an issue web URL"),
     facts: {
       title,
@@ -148,4 +144,4 @@ async function issueReply(
 }
 
 export type { RepliedIssue }
-export { issueReply, MAX_ITEM_BODY_CHARACTERS, repliedIssue, repliedOpen }
+export { issueReply, repliedIssue, repliedOpen }

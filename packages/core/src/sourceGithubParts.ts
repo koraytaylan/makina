@@ -78,7 +78,7 @@ function partOf(sub: SubIssue): WorkItemPart {
   const { issue, open } = sub
   const { key, title, url } = issue
   if (open) {
-    return { key, title, body: issue.body, url, open }
+    return { key, title, ...issue.description, url, open }
   }
   return { key, title, body: "", url, open }
 }
@@ -125,8 +125,8 @@ function listedItem(
   listedIssues: WeakMap<WorkItem, RepliedIssue>,
   details: Pick<WorkItem, "parts" | "refusal"> = {},
 ): WorkItem {
-  const { key, title, body, url } = issue
-  const item = { key, title, body, url, ...details }
+  const { key, title, description, url } = issue
+  const item = { key, title, ...description, url, ...details }
   listedIssues.set(item, issue)
   return item
 }

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
+import { itemDigest } from "../src/intakeText.ts"
 import { htmlText } from "../src/sourceAzureItem.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
+import { MAX_ITEM_BODY_CHARACTERS } from "../src/workSource.ts"
 import { sourceOf, withAzure } from "./sourceAzureFixture.ts"
 
-const OVERLONG_FACTOR = 2
 const BLANK_LINE_RUN = 4
 
 test("the body is the description, the repro steps and the acceptance criteria as plain text", async () => {
@@ -29,15 +29,20 @@ test("the body is the description, the repro steps and the acceptance criteria a
   })
 })
 
-test("a long body is cut to the item's cap", async () => {
+test("a long description is bounded but an edit in the omitted middle changes its digest", async () => {
   await withAzure(async (azure) => {
-    azure.addWorkItem({
-      title: "Long",
-      tags: ["makina"],
-      description: `<p>${"y".repeat(MAX_ITEM_BODY_CHARACTERS * OVERLONG_FACTOR)}</p>`,
-    })
-    const [item] = await sourceOf(azure).items()
+    const side = "y".repeat(MAX_ITEM_BODY_CHARACTERS)
+    for (const middle of ["a", "b"]) {
+      azure.addWorkItem({
+        title: "Long",
+        tags: ["makina"],
+        description: `<p>${side}${middle}${side}</p>`,
+      })
+    }
+    const [item, changed] = await sourceOf(azure).items()
     expect(item?.body.length).toBeLessThanOrEqual(MAX_ITEM_BODY_CHARACTERS)
+    expect(item?.body).toBe(changed?.body)
+    expect(itemDigest(item)).not.toBe(itemDigest(changed))
   })
 })
 

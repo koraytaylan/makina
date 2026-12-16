@@ -8,7 +8,7 @@ import { type IntakeRetry, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordSha
 import type { LeftOut } from "./itemReadingTypes.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
-import type { WorkItem, WorkSource } from "./workSource.ts"
+import type { WorkItem, WorkItemBody, WorkSource } from "./workSource.ts"
 
 /** Longest excerpt of an item's body a reading quotes. */
 const MAX_OBJECTIVE_BODY_CHARACTERS = 8000
@@ -43,17 +43,27 @@ const ABSOLUTE_PATH = /(?<![\w.~:/-])\/[^\s/'"`]+\/[^\s'"`]*/gu
 const LOCAL_PATH = "<local path>"
 const TRACKER_STATE_UNCHANGED = "The tracker state was left unchanged"
 
-/**
- * sha256 of what an item is read from: its title and body, and for an item with sub-items or a
- * refusal those as well. Its comments are no part of it. JSON length-frames every field, so no two
- * items share a digest input.
- */
-function itemDigest(item: Pick<WorkItem, "title" | "body" | "parts" | "refusal">): string {
-  const parts = (item.parts ?? []).map((part) => [part.key, part.title, part.body, part.open])
-  if (parts.length === 0 && item.refusal === undefined) {
-    return sha256Hex(JSON.stringify([item.title, item.body]))
+/** Keep uncut bodies in the original format. A digest object cannot collide with literal text. */
+function digestBody({ body, bodyDigest }: WorkItemBody): string | { sha256: string } {
+  if (bodyDigest === undefined) {
+    return body
   }
-  return sha256Hex(JSON.stringify([item.title, item.body, parts, item.refusal ?? null]))
+  return { sha256: bodyDigest }
+}
+
+/** The whole title and description, sub-items and refusal determine retries. Comments never do. */
+function itemDigest(item: WorkItemBody & Pick<WorkItem, "title" | "parts" | "refusal">): string {
+  const parts = (item.parts ?? []).map((part) => [
+    part.key,
+    part.title,
+    digestBody(part),
+    part.open,
+  ])
+  const body = digestBody(item)
+  if (parts.length === 0 && item.refusal === undefined) {
+    return sha256Hex(JSON.stringify([item.title, body]))
+  }
+  return sha256Hex(JSON.stringify([item.title, body, parts, item.refusal ?? null]))
 }
 
 /**

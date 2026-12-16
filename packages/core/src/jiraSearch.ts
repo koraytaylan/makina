@@ -6,7 +6,6 @@
  * offset-paged `/rest/api/2/search` (`startAt`, `total`), which refuses such a query itself, and has no
  * enhanced search.
  */
-import { excerpt } from "./excerpt.ts"
 import {
   MAX_SERVICE_PAGES,
   type ServiceReply,
@@ -28,12 +27,10 @@ import {
 import { requireAcceptedQuery } from "./jiraQuery.ts"
 import { isNonNegativeSafeInteger } from "./record.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import type { WorkItem } from "./workSource.ts"
+import { type WorkItem, workItemBody } from "./workSource.ts"
 
 /** Issues asked for per page: the default page size of both searches, which each deployment serves whole. */
 const SEARCH_PAGE_SIZE = 50
-/** Cap on an issue's description as an item's body. */
-const MAX_JIRA_BODY_CHARACTERS = 20_000
 /** The only fields the listing reads; the key comes with every issue. */
 const SEARCH_FIELDS = "summary,description"
 /** The ordering a query without its own gets, so the oldest issue comes first. */
@@ -106,12 +103,12 @@ function datacenterNextPage(
   return { ...request, url: url.href }
 }
 
-/** The description as a body: empty when absent or null, cut to MAX_JIRA_BODY_CHARACTERS. */
+/** The description as a body: empty when absent or null. */
 function issueBody(description: unknown, field: string): string {
   if (description === undefined || description === null) {
     return ""
   }
-  return excerpt(textOf(description, SEARCH_OPERATION, field), MAX_JIRA_BODY_CHARACTERS)
+  return textOf(description, SEARCH_OPERATION, field)
 }
 
 /** The work item one listed issue is, or the failure naming the field it lacks. */
@@ -126,7 +123,7 @@ function issueItem(site: string, value: unknown, index: number): WorkItem {
   return {
     key,
     title: textOf(fields.summary, SEARCH_OPERATION, `${at}.fields.summary`),
-    body: issueBody(fields.description, `${at}.fields.description`),
+    ...workItemBody(issueBody(fields.description, `${at}.fields.description`)),
     url: `${site}/browse/${key}`,
   }
 }
@@ -270,10 +267,4 @@ async function searchIssues(
   return items.filter((item) => item.key === only)
 }
 
-export {
-  MAX_GET_JQL_LENGTH,
-  MAX_JIRA_BODY_CHARACTERS,
-  OLDEST_FIRST,
-  SEARCH_PAGE_SIZE,
-  searchIssues,
-}
+export { MAX_GET_JQL_LENGTH, OLDEST_FIRST, SEARCH_PAGE_SIZE, searchIssues }

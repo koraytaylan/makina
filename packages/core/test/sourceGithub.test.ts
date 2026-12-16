@@ -8,8 +8,7 @@ import {
   SUB_ISSUES_SUMMARY_KEY,
 } from "../src/externalKeys.ts"
 import { githubSource } from "../src/sourceGithub.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
-import type { WorkItem } from "../src/workSource.ts"
+import { MAX_ITEM_BODY_CHARACTERS, type WorkItem } from "../src/workSource.ts"
 import { type FakeGithub, withFakeGithub } from "./fakeGithub.ts"
 import { FAST_LIMITS, jsonReply, NOT_FOUND, rejectionOf, withService } from "./httpServer.ts"
 import { required } from "./required.ts"

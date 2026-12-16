@@ -7,11 +7,11 @@ import {
   STATE_EVENT_KEY,
   WEB_URL_KEY,
 } from "../src/externalKeys.ts"
+import { itemDigest } from "../src/intakeText.ts"
 import { mapSequentially } from "../src/sequential.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "../src/sourceGithubIssue.ts"
 import { gitlabSource } from "../src/sourceGitlab.ts"
 import type { IssueFilter } from "../src/types.ts"
-import type { WorkItem } from "../src/workSource.ts"
+import { MAX_ITEM_BODY_CHARACTERS, type WorkItem } from "../src/workSource.ts"
 import { FAKE_GITLAB_LIMITS, type FakeGitlab, withFakeGitlab } from "./fakeGitlab.ts"
 import { rejectionOf } from "./httpServer.ts"
 
@@ -51,9 +51,6 @@ const FIXED_QUERY = {
 function firstQuery(gitlab: FakeGitlab): Readonly<Record<string, string | undefined>> | undefined {
   return gitlab.requests[0]?.query
 }
-
-/** How many times longer than its cap a long description is. */
-const OVERLONG_FACTOR = 2
 
 test("items are the open labelled issues, oldest first, keyed by iid, across pages", async () => {
   await withGitlab(async (gitlab) => {
@@ -183,15 +180,16 @@ test("an item key that is not an issue number is refused and nothing is sent", a
   })
 })
 
-test("a long description is cut to the item's cap", async () => {
+test("a long description is bounded but an edit in the omitted middle changes its digest", async () => {
   await withGitlab(async (gitlab) => {
-    gitlab.addIssue({
-      title: "Long",
-      description: "y".repeat(MAX_ITEM_BODY_CHARACTERS * OVERLONG_FACTOR),
-      ...MAKINA,
-    })
-    const [item] = await sourceOf(gitlab).items()
+    const side = "y".repeat(MAX_ITEM_BODY_CHARACTERS)
+    for (const middle of ["a", "b"]) {
+      gitlab.addIssue({ title: "Long", description: `${side}${middle}${side}`, ...MAKINA })
+    }
+    const [item, changed] = await sourceOf(gitlab).items()
     expect(item?.body.length).toBeLessThanOrEqual(MAX_ITEM_BODY_CHARACTERS)
+    expect(item?.body).toBe(changed?.body)
+    expect(itemDigest(item)).not.toBe(itemDigest(changed))
   })
 })
 

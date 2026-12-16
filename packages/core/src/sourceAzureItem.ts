@@ -3,7 +3,6 @@
  * and what the issue filter reads. Also the HTML a comment is posted as.
  */
 import { replyFailure } from "./azureApi.ts"
-import { excerpt } from "./excerpt.ts"
 import {
   ACCEPTANCE_CRITERIA_KEY,
   REPRO_STEPS_KEY,
@@ -17,8 +16,7 @@ import {
 } from "./externalKeys.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import type { IssueFacts } from "./sourceFilter.ts"
-import { MAX_ITEM_BODY_CHARACTERS } from "./sourceGithubIssue.ts"
-import type { WorkItem } from "./workSource.ts"
+import { type WorkItem, workItemBody } from "./workSource.ts"
 
 /** How every failure names the listing. */
 const LISTING = "the work items the source's filter selects"
@@ -221,14 +219,14 @@ function section(
   return `${heading}\n${text}`
 }
 
-/** The description, the repro steps and the acceptance criteria of a work item as one bounded plain text. */
+/** The description, the repro steps and the acceptance criteria of a work item as one plain text. */
 function itemBody(fields: Record<string, unknown>): string {
   const parts = [
     section(fields, SYSTEM_DESCRIPTION_KEY, "a description"),
     section(fields, REPRO_STEPS_KEY, "repro steps", "Repro steps:"),
     section(fields, ACCEPTANCE_CRITERIA_KEY, "acceptance criteria", "Acceptance criteria:"),
   ]
-  return excerpt(parts.filter((part) => part !== "").join("\n\n"), MAX_ITEM_BODY_CHARACTERS)
+  return parts.filter((part) => part !== "").join("\n\n")
 }
 
 /**
@@ -252,7 +250,7 @@ function repliedWorkItem(value: unknown, address: string): RepliedWorkItem {
     item: {
       key: String(id),
       title,
-      body: itemBody(fields),
+      ...workItemBody(itemBody(fields)),
       url: `${address}/_workitems/edit/${id}`,
     },
     facts: {

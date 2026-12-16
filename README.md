@@ -1926,7 +1926,8 @@ number and title, nothing more. Nothing is planned or cut up; see
   100 sub-issues. A reader is shown 8,000 characters of the issue's own description
   and 20,000 of each sub-issue's, and the newest 30 comments of each issue, each
   cut to 4,000 characters; a longer text is cut in the middle, and the
-  text says how much was left out. A blocked
+  text says how much was left out. Edits to omitted description text
+  count as changes too. A blocked
   item is read again once its title, its description or one of its sub-issues
   changes, or when you name it with `/makina-implement <item>`; its comments
   are no part of that change.
@@ -3187,7 +3188,11 @@ asked of anyone.
    When no mode is running, `/makina-implement <item>` retries that item
    without waiting for its delay to expire.
 9. **A blocked item.** The watch reads a blocked item again once its title, its
-   description or one of its sub-issues changes. Naming it with
+   description or one of its sub-issues changes. It checks the full description,
+   including text omitted from the reader's excerpt. After an upgrade, a blocked
+   item with a description longer than 20,000 characters on it or an open
+   sub-issue may be read again once because older records covered only the
+   excerpt. Naming it with
    `/makina-implement <item>` has it read again as it is, unchanged or not, so
    a reader's question answered in a comment needs only the command again. A
    reading interrupted twice for one version of the item blocks it.
