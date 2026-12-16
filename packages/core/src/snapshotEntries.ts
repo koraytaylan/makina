@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
 import { BOUNDED_READ_FLAGS, readSizedBytes } from "./fsBoundedRead.ts"
 import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
-import { mapBounded } from "./sequential.ts"
+import { mapBounded, REPEAT, repeatSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536
@@ -50,14 +50,8 @@ type HashSink = Pick<Hash, "update">
 
 /** Feed one length-prefixed record so adjacent streams or files can never alias one another. */
 function frameRecord(hash: HashSink, value: string | Uint8Array): void {
-  let bytes: Uint8Array<ArrayBufferLike> | Buffer<ArrayBuffer>
-  if (typeof value === "string") {
-    bytes = Buffer.from(value)
-  } else {
-    bytes = value
-  }
-  hash.update(`${bytes.byteLength}:`)
-  hash.update(bytes)
+  hash.update(`${Buffer.byteLength(value)}:`)
+  hash.update(value)
 }
 
 /**
@@ -123,10 +117,30 @@ async function frameTree(hash: HashSink, directory: string, signal?: AbortSignal
     (path, _, childSignal) => snapshotEntry(directory, path, childSignal),
     { parent: signal },
   )
-  // Entries feed one running hash, so they are recorded strictly in sorted order.
-  for (const entry of measured) {
-    frameRecord(hash, JSON.stringify(entry))
-  }
+  await frameMeasuredEntries(hash, measured, undefined, signal)
+}
+
+type EntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
+
+/** Frame in sorted order without a promise per file. Pause only for an asynchronous visitor. */
+function frameMeasuredEntries(
+  hash: HashSink,
+  entries: readonly SnapshotEntry[],
+  visit?: EntryVisitor,
+  signal?: AbortSignal,
+): Promise<void> {
+  const remaining = entries.values()
+  return repeatSequentially<void>(() => {
+    for (const entry of remaining) {
+      signal?.throwIfAborted()
+      frameRecord(hash, JSON.stringify(entry))
+      const pending = visit?.(entry.path, entry)
+      if (pending !== undefined) {
+        return pending.then((): typeof REPEAT => REPEAT)
+      }
+    }
+    return Promise.resolve()
+  })
 }
 
 async function regularFileEntry(
@@ -192,15 +206,15 @@ async function hashRegularFile(
     ) {
       throw new RegularFileMismatchError(path, info)
     }
-    const hash = createHash("sha256")
     // Most tracked files fit in one chunk. Avoid allocating a stream for each of them.
     if (info.size < READ_CHUNK_BYTES) {
       const chunk = await readSizedBytes(handle, info.size, READ_CHUNK_BYTES)
       signal?.throwIfAborted()
       if (chunk.length <= READ_CHUNK_BYTES) {
-        return { info, bytes: chunk.length, digest: hash.update(chunk).digest() }
+        return { info, bytes: chunk.length, digest: Bun.CryptoHasher.hash("sha256", chunk) }
       }
     }
+    const hash = createHash("sha256")
     let bytes = 0
     const stream = handle.createReadStream({
       autoClose: false,
@@ -219,9 +233,10 @@ async function hashRegularFile(
   }
 }
 
-export type { HashSink, SnapshotEntry }
+export type { EntryVisitor, HashSink, SnapshotEntry }
 export {
   checkoutEntryReader,
+  frameMeasuredEntries,
   frameRecord,
   frameTree,
   hashRegularFile,

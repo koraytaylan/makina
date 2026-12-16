@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { runGates } from "../src/gates.ts"
 import { prove } from "../src/lifecycleProof.ts"
 import { noop } from "../src/noop.ts"
@@ -9,6 +10,34 @@ import { scratchDirectories } from "./execution.ts"
 import { checkoutFixture } from "./verificationFixtures.ts"
 
 const scratch = scratchDirectories("makina-lookup-")
+
+test.each([false, true])(
+  "a warm task sweep needs just the initial and final checkout reads (declared inputs: %j)",
+  async (declared) => {
+    const { root } = await checkoutFixture(scratch)
+    const gates = ["one", "two", "three", "four", "five"].map((name) => ({
+      name,
+      command: "cat input",
+      ...(declared && { inputs: ["input"] }),
+    }))
+    const checkout = await import("../src/checkoutSnapshot.ts")
+    const sweep = () =>
+      runGatesApplyingFixes(gates, root, noop, {
+        rejectCheckoutChanges: true,
+        readOnlyObservers: true,
+        beforePass: () => checkout.checkoutSnapshot(root),
+      })
+    await sweep()
+    const reads = spyOn(checkout, "checkoutSnapshot")
+    try {
+      const { results } = await sweep()
+      expect(results).toMatchObject(gates.map(() => ({ reused: true, passed: true })))
+      expect(reads).toHaveBeenCalledTimes(2)
+    } finally {
+      reads.mockRestore()
+    }
+  },
+)
 
 test.each([{}, { readOnlyObservers: true, onProgress: noop, onResult: noop }])(
   "a warm checked sweep hashes identical inputs once for lookup and once again for acceptance with observers %j",

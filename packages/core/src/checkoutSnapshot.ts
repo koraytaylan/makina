@@ -7,14 +7,15 @@ import { gitlinkPaths, type IndexEntry } from "./gitHostArguments.ts"
 import { exitFailure } from "./gitProcess.ts"
 import { MAKINA_DIR, statusClean, trackedWorktreePaths } from "./gitStatus.ts"
 import { inPathTree } from "./planPaths.ts"
-import { forEachSequentially, mapBounded } from "./sequential.ts"
+import { mapBounded } from "./sequential.ts"
 import {
   checkoutEntryReader,
+  type EntryVisitor,
+  frameMeasuredEntries,
   frameRecord,
   frameTree,
   type HashSink,
   SNAPSHOT_HASH_CONCURRENCY,
-  type SnapshotEntry,
 } from "./snapshotEntries.ts"
 
 /**
@@ -157,9 +158,9 @@ async function frameSummarized(
   }
   await frameEntries(hash, directory, [...paths], {
     signal,
-    visit: async (path, entry) => {
+    visit: (path, entry) => {
       if (entry.kind === "directory" && trees.has(path)) {
-        await frameTree(hash, join(directory, path), signal)
+        return frameTree(hash, join(directory, path), signal)
       }
     },
   })
@@ -203,9 +204,6 @@ async function contentIdentity(directory: string, excluded: string): Promise<str
   }
 }
 
-/** Called for one untracked entry after it is framed; a throw aborts the fingerprint. */
-type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
-
 /**
  * Frame the count of `directory`'s untracked, non-ignored paths and then each path's
  * entry record in sorted order, exactly as {@link checkoutSnapshot} records them at the
@@ -215,7 +213,7 @@ type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<voi
 async function frameUntrackedEntries(
   hash: HashSink,
   directory: string,
-  visit: UntrackedEntryVisitor,
+  visit: EntryVisitor,
 ): Promise<void> {
   await frameEntries(hash, directory, await untrackedPaths(directory), { visit })
 }
@@ -236,7 +234,7 @@ async function frameEntries(
   hash: HashSink,
   directory: string,
   paths: readonly string[],
-  { visit, signal }: { visit: UntrackedEntryVisitor; signal?: AbortSignal },
+  { visit, signal }: { visit: EntryVisitor; signal?: AbortSignal },
 ): Promise<void> {
   const sorted = [...paths].sort(compareCodeUnits)
   frameRecord(hash, String(sorted.length))
@@ -246,12 +244,7 @@ async function frameEntries(
     checkoutEntryReader(directory),
     { parent: signal },
   )
-  // Entries feed one running hash, so they are recorded strictly in sorted order.
-  await forEachSequentially(measured, async (entry) => {
-    signal?.throwIfAborted()
-    frameRecord(hash, JSON.stringify(entry))
-    await visit(entry.path, entry)
-  })
+  await frameMeasuredEntries(hash, measured, visit, signal)
 }
 
 /** Host-observed checkout identity that a read-only role or a gate sweep must leave untouched. */

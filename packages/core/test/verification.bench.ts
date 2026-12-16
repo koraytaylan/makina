@@ -3,7 +3,8 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { runGates } from "../src/gates.ts"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
+import { runGatesApplyingFixes } from "../src/gateFix.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
 import { mapBounded, mapSequentially } from "../src/sequential.ts"
@@ -11,7 +12,8 @@ import type { Gate } from "../src/types.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-proof-benchmark-")
-const TRACKED = 2000
+const SMALL_CHECKOUT = 2000
+const LARGE_CHECKOUT = 20_000
 const UNTRACKED = 100
 const SIZE = 1024
 const CHECKS = 5
@@ -30,29 +32,40 @@ async function populate(root: string, folder: string, count: number) {
   )
 }
 
-async function measure(root: string, gates: Gate[], scope: string) {
+async function measure(root: string, gates: Gate[], scope: string, tracked: number) {
   return await mapSequentially(
     Array.from({ length: WARM_RUNS + 1 }, (_, i) => i),
     async (iteration) => {
       const started = performance.now()
-      const results = await runGates(gates, root, noop, { rejectCheckoutChanges: true })
+      let baselineMs = 0
+      const { results } = await runGatesApplyingFixes(gates, root, noop, {
+        rejectCheckoutChanges: true,
+        readOnlyObservers: true,
+        beforePass: async () => {
+          const baseline = await checkoutSnapshot(root)
+          baselineMs = Math.round(performance.now() - started)
+          return baseline
+        },
+      })
       const wallMs = Math.round(performance.now() - started)
       const hits = results.filter((result) => result.reused).length
       const commandMs = results
         .filter((result) => !result.reused)
         .reduce((sum, result) => sum + (result.durationMs ?? 0), 0)
-      process.stdout.write(`${JSON.stringify({ scope, iteration, hits, wallMs, commandMs })}\n`)
+      process.stdout.write(
+        `${JSON.stringify({ tracked, scope, iteration, hits, wallMs, baselineMs, commandMs, hostMs: wallMs - commandMs })}\n`,
+      )
       return { hits, passed: results.filter((result) => result.passed).length }
     },
   )
 }
 
-test(
-  "measure cold and warm proof sweeps with complete and whole-checkout inputs",
-  async () => {
+test.each([SMALL_CHECKOUT, LARGE_CHECKOUT])(
+  "measure cold and warm task gate sweeps on %i tracked files",
+  async (tracked) => {
     const root = await scratch()
     await initTestRepository(root)
-    await populate(root, "src", TRACKED)
+    await populate(root, "src", tracked)
     await commitAll(root, "test: seed tracked files")
     await populate(root, "new", UNTRACKED)
     const gates = Array.from({ length: CHECKS }, (_, i) => ({
@@ -63,8 +76,9 @@ test(
       root,
       gates.map((gate, i) => ({ ...gate, inputs: [`src/${i}`] })),
       "declared",
+      tracked,
     )
-    const checkout = await measure(root, gates, "checkout")
+    const checkout = await measure(root, gates, "checkout", tracked)
     const expected = [
       { hits: 0, passed: CHECKS },
       ...Array.from({ length: WARM_RUNS }, () => ({ hits: CHECKS, passed: CHECKS })),

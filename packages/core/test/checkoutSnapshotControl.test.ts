@@ -11,11 +11,30 @@ import {
   sharedGitState,
   sharedGitStateChanges,
 } from "../src/sharedGitState.ts"
-import { frameRecord, snapshotEntry } from "../src/snapshotEntries.ts"
+import { frameMeasuredEntries, frameRecord, snapshotEntry } from "../src/snapshotEntries.ts"
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 import { required } from "./required.ts"
 
 const { repository, scratchDirectory } = registerCheckoutFixtures()
+
+test("snapshot framing preserves UTF-8 byte lengths and waits for each nested tree", async () => {
+  const hash = createHash("sha256")
+  const expected = createHash("sha256")
+  const entries = ["a", "ç", "d", "e"].map((path) => ({ path, kind: "directory" as const }))
+  for (const entry of entries) {
+    const bytes = Buffer.from(JSON.stringify(entry))
+    expected.update(`${bytes.length}:`).update(bytes)
+    if (entry.path !== "a") {
+      expected.update("2:").update(Buffer.from("00ff", "hex"))
+    }
+  }
+  await frameMeasuredEntries(hash, entries, (path) => {
+    if (path !== "a") {
+      return Promise.resolve().then(() => frameRecord(hash, Buffer.from("00ff", "hex")))
+    }
+  })
+  expect(hash.digest("hex")).toBe(expected.digest("hex"))
+})
 
 test("a snapshot ignores upstream movement but still identifies the checked-out branch", async () => {
   const root = await repository()
