@@ -59,7 +59,7 @@ test.each([false, true])(
 )
 
 test.each([{}, { readOnlyObservers: true, onProgress: noop, onResult: noop }])(
-  "a warm checked sweep hashes identical inputs once for lookup and once again for acceptance with observers %j",
+  "a warm checked sweep hashes identical and overlapping inputs once for lookup and once again for acceptance with observers %j",
   async (observers) => {
     const { root } = await checkoutFixture(scratch)
     const gates = ["first", "second", "third"].map((name) => ({
@@ -67,6 +67,7 @@ test.each([{}, { readOnlyObservers: true, onProgress: noop, onResult: noop }])(
       command: `echo ${name} && cat input`,
       inputs: ["input"],
     }))
+    gates.push({ name: "glob", command: "echo glob && cat input", inputs: ["inp*"] })
     const checked = { rejectCheckoutChanges: true }
     await runGates(gates, root, noop, checked)
     const hashes = spyOn(await import("../src/snapshotEntries.ts"), "hashRegularFile")

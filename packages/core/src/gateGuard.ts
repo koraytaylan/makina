@@ -174,7 +174,7 @@ async function verifySweepInputs(
   if (!inputDigests?.size) {
     return
   }
-  const { read } = sweepInputReader(worktree, signal)
+  const { read, clear } = sweepInputReader(worktree, signal)
   await forEachSequentially(inputDigests, async ([index, digest]) => {
     const gate = gates[index]
     const result = results[index]
@@ -195,6 +195,7 @@ async function verifySweepInputs(
       `${change}. Run '${gate.name}' again on the current inputs.`,
     ).result
     results[index] = failure
+    clear()
     onResult?.(gate, failure)
   })
 }

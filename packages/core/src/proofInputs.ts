@@ -19,7 +19,12 @@ const TRAILING_SEPARATOR = /\/$/u
 const TRAILING_DOT_SEGMENT = /\/\.\/*$/u
 
 /** Read the paths, modes and file hashes of a gate's declared input closure in digest order. */
-async function hashedInputs(patterns: string[], directory: string, signal?: AbortSignal) {
+async function hashedInputs(
+  patterns: string[],
+  directory: string,
+  signal?: AbortSignal,
+  files?: Map<string, Buffer>,
+) {
   const started = performance.now()
   const matches = await inputPaths(patterns, directory, signal)
   const closure = await inputClosure(matches, directory, signal)
@@ -30,7 +35,11 @@ async function hashedInputs(patterns: string[], directory: string, signal?: Abor
     async ([path, info], _, childSignal) => {
       let digest: Buffer | undefined
       if (info.isFile()) {
-        digest = await fileHash(resolve(directory, path), path, info, childSignal)
+        digest = files?.get(path)
+        if (!digest) {
+          digest = await fileHash(resolve(directory, path), path, info, childSignal)
+          files?.set(path, digest)
+        }
       }
       return { path, mode: info.mode, digest }
     },

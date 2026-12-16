@@ -2330,7 +2330,9 @@ the cheapest meaningful baseline because every task must pass it.
 
 Whole-checkout proofs still read every relevant file, even on cache hits.
 A scan hashes up to 32 files at a time. If a declared input cannot be read,
-the host cancels the other hashes in that scan.
+the host cancels the other hashes in that scan. Overlapping declared inputs
+share file hashes during read-only lookups. A possible write ends that reuse,
+and acceptance reads the files again.
 Makina collects untracked paths in the same Git status call, so an existing
 proof for a checkout with untracked directories may need one fresh run.
 Declare `inputs` only when they cover every input that can affect the check.

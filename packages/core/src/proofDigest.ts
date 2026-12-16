@@ -105,8 +105,9 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   return digestEntries(gate, directory, await hashedInputs(gate.inputs ?? [], directory, signal))
 }
 
-/** Gates with identical patterns can share one read until a potential writer intervenes. */
+/** Share expansions of identical patterns and hashes of overlapping paths until a possible write. */
 function sweepInputReader(directory: string, signal?: AbortSignal) {
+  const files = new Map<string, Buffer>()
   const closures = new Map<string, Awaited<ReturnType<typeof hashedInputs>>>()
   const read = async (gate: Gate): Promise<string> => {
     signal?.throwIfAborted()
@@ -114,12 +115,16 @@ function sweepInputReader(directory: string, signal?: AbortSignal) {
     const key = JSON.stringify(patterns)
     let hashed = closures.get(key)
     if (!hashed) {
-      hashed = await hashedInputs(patterns, directory, signal)
+      hashed = await hashedInputs(patterns, directory, signal, files)
       closures.set(key, hashed)
     }
     return digestEntries(gate, directory, hashed)
   }
-  return { read, clear: () => closures.clear() }
+  function clear(): void {
+    closures.clear()
+    files.clear()
+  }
+  return { read, clear }
 }
 
 async function digestEntries(
