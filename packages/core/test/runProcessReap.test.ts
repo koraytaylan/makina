@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { chmod, copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
@@ -107,6 +107,7 @@ describe.skipIf(!hasLinuxKernel(hostPlatform()))(
   "where /proc refuses a read of this user's process",
   () => {
     test("a sweep by variable that cannot read a process of this user reports itself as not done", async () => {
+      const fs: { readdir: (path: string) => Promise<string[]> } = await import("node:fs/promises")
       const scratch = await reapScratch()
       const sleep = join(scratch, "sleep")
       await copyFile("/bin/sleep", sleep)
@@ -120,19 +121,25 @@ describe.skipIf(!hasLinuxKernel(hostPlatform()))(
       })
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
       const logged: string[] = []
+      // The sweep names only the first unreadable process. Other processes on the runner can precede ours.
+      const listing = spyOn(fs, "readdir")
       try {
-        const pid = child.pid ?? 0
+        const { pid } = child
+        if (pid === undefined) {
+          throw new Error("execute-only sleep did not start")
+        }
+        listing.mockResolvedValueOnce([String(pid)])
         const result = await reapProcesses("scratch", { variable }, (line) => logged.push(line), -1)
-        expect(result.survivors).not.toContain(pid)
-        expect(
-          logged.some(
-            (line) =>
-              line.startsWith("process sweep of scratch could not finish: ") &&
-              line.includes(`process ${pid} could not be read: `),
+        expect(listing).toHaveBeenCalledWith("/proc")
+        expect(result).toEqual({ killed: 0, survivors: [] })
+        expect(logged).toEqual([
+          expect.stringContaining(
+            `process sweep of scratch could not finish: 1 process of this user could not be read, first process ${pid} could not be read: `,
           ),
-        ).toBe(true)
+        ])
         expect(() => process.kill(pid, 0)).not.toThrow()
       } finally {
+        listing.mockRestore()
         child.kill("SIGKILL")
         await exited
       }
