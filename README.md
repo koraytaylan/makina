@@ -2916,6 +2916,10 @@ that applies:
    the item starts once a person approves it with `/makina-approve`, or with no
    approval when `approve = "automatic"`.
 
+When no work can start, the watch names the oldest selected plan that needs
+attention and explains what it is waiting for, including a missing dependency,
+pending approval or a stopped run that needs a decision.
+
 A pass that finds nothing to do, or whose step fails, says why once and waits
 `[watch] poll_seconds` (default 60, from 15 to 3600) before it looks again. A
 tracker or forge that cannot be reached, settings that do not parse and plans

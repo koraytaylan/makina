@@ -194,6 +194,7 @@ function heldUnfinished(plan: DashboardPlan): boolean {
 export type { WaitingMode }
 export {
   awaitUnderwayRun,
+  heldPlanReason,
   heldPlanReasons,
   heldUnfinished,
   nothingToImplementText,

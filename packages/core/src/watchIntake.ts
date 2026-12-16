@@ -3,14 +3,18 @@
  * is nothing to do. Intake gets the watch's control signal, so a stop interrupts the reading of an
  * item at once and leaves the item for the next watch.
  */
+import { heldPlanReason } from "./autoModeUnderway.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { printableStart } from "./excerpt.ts"
 import { itemKeyName, itemName } from "./intakeText.ts"
 import type { IntakeInputs, IntakeStep } from "./intakeTypes.ts"
 import { plansLeftOut } from "./modeRuns.ts"
 import type { ResolvedTracker } from "./services.ts"
+import { planSelected } from "./sourceFilter.ts"
 import { plansLeftOutText } from "./sourceSelection.ts"
+import { MAX_WATCH_STEP_CHARACTERS } from "./watchActivityRecord.ts"
 import { didSomething, doingNow, say, type WatchSession } from "./watchSession.ts"
 import type { WorkSource } from "./workSource.ts"
 
@@ -112,7 +116,12 @@ function intakeWait(step: WaitingStep, name: string): string {
  * once. Intake says each of its own steps itself. Each text is built twice: with the item's title
  * for a person, and with its key alone for a status a model reads.
  */
-function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep): PassStep {
+function intakeOutcome(
+  watch: WatchSession,
+  source: WorkSource,
+  step: IntakeStep,
+  plans: readonly DashboardPlan[],
+): PassStep {
   if (watch.item !== undefined) {
     const ended = itemEnding(step, watch.name, watch.item)
     if (ended !== undefined) {
@@ -120,7 +129,10 @@ function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep
     }
   }
   if (step.kind === "idle") {
-    return waitFor(`nothing to do: no plan is waiting and ${source.name} has no new item`)
+    return waitFor(
+      planWait(watch, plans) ??
+        `nothing to do: no plan is waiting and ${source.name} has no new item`,
+    )
   }
   const name = itemName(source.name, step.item)
   const keyedName = itemKeyName(source.name, step.item)
@@ -131,15 +143,30 @@ function intakeOutcome(watch: WatchSession, source: WorkSource, step: IntakeStep
   return NEXT_PASS
 }
 
-/**
- * The wait of a watch whose source is the plan records and that found no plan to run, naming the
- * unfinished plans the plan filter leaves out, so a person never wonders why nothing runs.
- */
+/** The dashboard lists newest first. Show one actionable blocker, oldest selected plan first. */
+function planWait(watch: WatchSession, plans: readonly DashboardPlan[]): string | undefined {
+  for (const plan of plans.toReversed()) {
+    if (plan.execution !== "complete" && planSelected(watch.config.planFilter, plan)) {
+      const reason = heldPlanReason(plan)
+      if (reason !== undefined) {
+        return printableStart(reason, MAX_WATCH_STEP_CHARACTERS)
+      }
+      if (
+        plan.execution === "stopped" ||
+        plan.execution === "failed" ||
+        plan.execution === "interrupted"
+      ) {
+        return `${plan.slug} is ${plan.execution} and needs your decision. Run /${IMPLEMENT_COMMAND_NAME} ${plan.slug} to continue`
+      }
+    }
+  }
+}
+
 async function nothingWaitingReason(
   watch: WatchSession,
-  preloaded?: readonly DashboardPlan[],
+  preloaded: readonly DashboardPlan[],
 ): Promise<string> {
-  const reason = "nothing to do: no plan is waiting to be implemented"
+  const reason = planWait(watch, preloaded) ?? "nothing to do: no plan is waiting to be implemented"
   const filter = watch.config.planFilter
   const leftOut = plansLeftOutText(filter, await plansLeftOut(watch.root, filter, preloaded))
   if (leftOut === undefined) {
@@ -156,7 +183,7 @@ async function nothingWaitingReason(
  */
 async function intakePass(
   watch: WatchSession,
-  preloaded?: readonly DashboardPlan[],
+  preloaded: readonly DashboardPlan[],
   scopedTracker?: ResolvedTracker,
 ): Promise<PassStep> {
   const { config, root, sessionId, log, control, ports } = watch
@@ -195,7 +222,7 @@ async function intakePass(
     if (step.kind === "in-progress" && step.cause !== undefined) {
       watch.retryClose = "last"
     }
-    return intakeOutcome(watch, source, step)
+    return intakeOutcome(watch, source, step, preloaded)
   } catch (error) {
     if (control.signal.aborted) {
       return NEXT_PASS

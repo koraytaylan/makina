@@ -206,13 +206,13 @@ test("a run the watch started from a request look is its one attempt of the plan
     },
   })
   const idle =
-    "Makina watch: nothing to do: no plan is waiting to be implemented; it looks again every 60 s."
+    "Makina watch: 0001-result is stopped and needs your decision. Run /makina-implement 0001-result to continue; it looks again every 60 s."
   expect(await pollUntil(() => probe.notices.includes(idle), WATCH_POLLS)).toBe(true)
   expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
   // The stopped plan is offered for a resume, yet it stays for a person.
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(await stopWatch(probe)).toBe(
-    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: nothing to do: no plan is waiting to be implemented. /makina-watch starts it again.",
+    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: 0001-result is stopped and needs your decision. Run /makina-implement 0001-result to continue. /makina-watch starts it again.",
   )
 })
 
@@ -231,12 +231,12 @@ test("a plan whose request the watch's own look found closed is left for a perso
     },
   })
   const idle =
-    "Makina watch: nothing to do: no plan is waiting to be implemented; it looks again every 60 s."
+    "Makina watch: 0001-result is stopped and needs your decision. Run /makina-implement 0001-result to continue; it looks again every 60 s."
   expect(await pollUntil(() => probe.notices.includes(idle), WATCH_POLLS)).toBe(true)
   expect(await pollUntil(() => probe.waits === 1, WATCH_POLLS)).toBe(true)
   expect(probe.starts).toEqual([RESULT_SLUG])
   expect(await stopWatch(probe)).toBe(
-    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: nothing to do: no plan is waiting to be implemented. /makina-watch starts it again.",
+    "Makina watch stopped after 1 plan attempted; it will not resume. When stopped: 0001-result is stopped and needs your decision. Run /makina-implement 0001-result to continue. /makina-watch starts it again.",
   )
 })
 
