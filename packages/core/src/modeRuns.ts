@@ -16,6 +16,7 @@ import type { ImplementDependencies, Log, RunEnding } from "./pluginContract.ts"
 import { type ImplementationStart, startImplementationRun } from "./pluginImplementTool.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Notifier } from "./sessionActivity.ts"
+import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { planSelected } from "./sourceFilter.ts"
 import type { PlanFilter } from "./types.ts"
 
@@ -255,7 +256,7 @@ async function runModeTarget(
     if (start.result.started !== true) {
       const [ending] = await Promise.all([
         settlement,
-        reportUnstarted(mode, target.slug, start.result.content),
+        tellRefusal(mode, target.slug, start.result.content, signal),
       ])
       if (ending === "unfinished") {
         return { ending, unstarted: start.result.content }
@@ -271,7 +272,7 @@ async function runModeTarget(
       }
     }
     const unstarted = errorMessage(error)
-    await reportUnstarted(mode, target.slug, unstarted)
+    await tellRefusal(mode, target.slug, unstarted, signal)
     return { ending: "unfinished", unstarted }
   }
 }
@@ -318,15 +319,15 @@ async function stopStartedRun(mode: ModeRun, slug: string, source: StopSource): 
   }
 }
 
-/** Log and tell the conversation why the mode could not start a plan, so a refusal is never silent. */
-async function reportUnstarted(mode: ModeRun, slug: string, cause: string): Promise<void> {
-  const reason = `could not start ${slug}: ${cause}`
-  mode.log(`${mode.name} ${reason}`)
-  await mode.notify
-    .notice(`${mode.name} ${reason}`)
-    .catch((error: unknown) =>
-      mode.log(`${mode.name} could not report ${slug}'s refusal: ${errorMessage(error)}`),
-    )
+/** Log a refusal and tell the conversation while the mode is active. */
+function tellRefusal(mode: ModeRun, slug: string, cause: string, signal: AbortSignal) {
+  const reason = `${mode.name} could not start ${slug}: ${cause}`
+  mode.log(reason)
+  return mode.notify.notice(reason, signal).catch((error: unknown) => {
+    if (!(signal.aborted && error instanceof SessionInterruptedError)) {
+      mode.log(`${mode.name} could not report ${slug}'s refusal: ${errorMessage(error)}`)
+    }
+  })
 }
 
 /** The notice of the plan a mode runs next. */

@@ -14,6 +14,7 @@ import type { Log } from "./pluginContract.ts"
 import type { PluginLifetime } from "./pluginLifetime.ts"
 import type { ResolvedTracker } from "./services.ts"
 import type { Notifier } from "./sessionActivity.ts"
+import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import type { FactoryConfig } from "./types.ts"
 import { saveWatchActivity } from "./watchActivityRecord.ts"
 import type { WorkSource } from "./workSource.ts"
@@ -191,12 +192,18 @@ function didLast(
   noteActivity(watch)
 }
 
-/** Give the conversation one notice; a notice that cannot be delivered is logged, never fatal. */
-async function say(watch: Pick<WatchSession, "log" | "notify">, text: string): Promise<void> {
+/** Give the conversation one notice, cancellable once the watch has registered its control. */
+async function say(
+  watch: Pick<WatchSession, "log" | "notify"> & Partial<Pick<WatchSession, "control">>,
+  text: string,
+): Promise<void> {
+  const signal = watch.control?.signal
   try {
-    await watch.notify.notice(text)
+    await watch.notify.notice(text, signal)
   } catch (error) {
-    watch.log(`${WATCH_NAME} could not say "${text}": ${errorMessage(error)}`)
+    if (!(signal?.aborted && error instanceof SessionInterruptedError)) {
+      watch.log(`${WATCH_NAME} could not say "${text}": ${errorMessage(error)}`)
+    }
   }
 }
 

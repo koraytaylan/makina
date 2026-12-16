@@ -91,7 +91,7 @@ interface Notifier {
    * a model turn when the host supports synthetic messages; otherwise fall back
    * to a framed relay prompt so the notice is never lost.
    */
-  notice: (text: string) => Promise<void>
+  notice: (text: string, signal?: AbortSignal) => Promise<void>
   /** Display a milestone of background work as a notice marked {@link PROGRESS_METADATA_KEY}, which a host keeps in its conversation, not only as a transient toast. */
   progress: (text: string) => Promise<void>
   /** Display background work's final outcome as a notice marked {@link OUTCOME_METADATA_KEY}, for a host that keeps plain notices out of its conversation. */
@@ -109,36 +109,35 @@ function notifier(
   api: Pick<SessionApi, "prompt" | "synthetic">,
   sessionId: string,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
-  abortSignal?: AbortSignal,
+  parent?: AbortSignal,
 ): Notifier {
-  const report: Notifier["report"] = async (text, delivery = "steer") => {
-    await admitSessionPrompt(
+  const report = (text: string, delivery: PromptInput["delivery"] = "steer", signal = parent) =>
+    admitSessionPrompt(
       api,
-      {
-        [SESSION_ID_FIELD]: sessionId,
-        text: `${REPORT_FRAME}\n\n${text}`,
-        delivery,
-      },
+      { [SESSION_ID_FIELD]: sessionId, text: `${REPORT_FRAME}\n\n${text}`, delivery },
       timeoutMs,
-      abortSignal,
+      signal,
     )
-  }
-  const notice = async (text: string, metadata: SyntheticNotice["metadata"]): Promise<void> => {
+  const notice = async (
+    text: string,
+    metadata: SyntheticNotice["metadata"],
+    signal = parent,
+  ): Promise<void> => {
     const synthetic = api.synthetic?.bind(api)
     if (!synthetic) {
-      await report(text)
+      await report(text, undefined, signal)
       return
     }
     await sendSyntheticNotice(
       synthetic,
       { sessionId, frame: NOTICE_FRAME, text, metadata },
       timeoutMs,
-      abortSignal,
+      signal,
     )
   }
   return {
     report,
-    notice: (text) => notice(text, {}),
+    notice: (text, signal) => notice(text, {}, signal),
     progress: (text) => notice(text, { [PROGRESS_METADATA_KEY]: true }),
     outcome: (text) => notice(text, { [OUTCOME_METADATA_KEY]: true }),
   }

@@ -1,6 +1,7 @@
-/** A watch's startup on each host when its saved record changes during the conversation lookup. */
+/** Shared outcomes of starting and stopping a saved watch on both hosts. */
 import { expect, test } from "bun:test"
 import { MAIN_CHAT, PARITY_TEST_TIMEOUT_MS, PLAN_SLUG } from "@makina/claude/test/parityFixtures.ts"
+import { loadCheckpoint } from "@makina/core/checkpoint.ts"
 import { WATCH_STOP_ARGUMENT } from "@makina/core/commandText.ts"
 import {
   readWatchRecord,
@@ -11,6 +12,7 @@ import {
 import { noop } from "@makina/core/noop.ts"
 import { Planning } from "@makina/core/planning.ts"
 import { PluginLifetime } from "@makina/core/pluginLifetime.ts"
+import { OUTCOME_METADATA_KEY } from "@makina/core/sessionActivity.ts"
 import type { SessionApi } from "@makina/core/sessions.ts"
 import { supervisionOf } from "@makina/core/test/pluginSelfRepairFixture.ts"
 import { STEP_WAIT_MS, within } from "@makina/core/test/timing.ts"
@@ -31,10 +33,14 @@ function stalledLookup(host: Hosted) {
       return host.api.get(input, options)
     },
   }
+  return { looked: looked.promise, release: release.resolve, workflows: watchWorkflows(api) }
+}
+
+function watchWorkflows(api: SessionApi): WatchWorkflows {
   const lifetime = new PluginLifetime()
   const supervision = supervisionOf(lifetime, () => Promise.reject(new Error("unexpected repair")))
   const planning = new Planning(api, supervision.modelExists, noop, { toolCalling: "code-mode" })
-  const workflows: WatchWorkflows = {
+  return {
     ...supervision,
     api,
     log: noop,
@@ -43,7 +49,6 @@ function stalledLookup(host: Hosted) {
     onTaskStage: undefined,
     keepRunLocationLoaded: undefined,
   }
-  return { looked: looked.promise, release: release.resolve, workflows }
 }
 
 async function stopSavedWatch(workflows: WatchWorkflows, { root, sessionId }: WatchRecord) {
@@ -57,7 +62,60 @@ async function updateWatchHistory(_workflows: WatchWorkflows, record: WatchRecor
   return { expected: updated, notice: undefined }
 }
 
+function watchStopScenario(makeHost: () => Promise<Hosted>): void {
+  test(
+    "stopping the watch cancels a pending poll notice and still reports the final outcome",
+    async () => {
+      const host = await makeHost()
+      const { root } = host
+      const record = {
+        root,
+        sessionId: MAIN_CHAT,
+        startedAt: Date.now(),
+        history: { [PLAN_SLUG]: null },
+      }
+      await writeWatchRecord(root, record)
+      const pending = Promise.withResolvers<AbortSignal | undefined>()
+      const release = Promise.withResolvers<void>()
+      const outcomes: string[] = []
+      const workflows = watchWorkflows({
+        ...host.api,
+        synthetic: (input, options) => {
+          if (input.description?.includes("it looks again every")) {
+            pending.resolve(options?.signal)
+            return release.promise
+          }
+          if (input.metadata?.[OUTCOME_METADATA_KEY] === true && !options?.signal?.aborted) {
+            outcomes.push(input.description ?? "")
+          }
+          return host.api.synthetic?.(input, options) ?? Promise.resolve()
+        },
+      })
+      const { lifetime, planning } = workflows
+      try {
+        await within(resumeWatchAtLoad(workflows, root), "watch resume", STEP_WAIT_MS)
+        const signal = await within(pending.promise, "the watch's poll notice", STEP_WAIT_MS)
+        const { notice } = await stopSavedWatch(workflows, record)
+        expect(notice).toStartWith("Stop requested for the watch")
+        await within(lifetime.settled(), "watch stop while its poll notice is pending")
+        expect(signal?.aborted).toBe(true)
+        expect(outcomes).toEqual([expect.stringContaining("stopped after 1 plan attempted")])
+        expect(await readWatchRecord(root)).toBeUndefined()
+        expect(await watchIsLive(root)).toBe(false)
+        expect(await loadCheckpoint(root, PLAN_SLUG)).toBeUndefined()
+      } finally {
+        release.resolve()
+        lifetime.end()
+        await lifetime.settled()
+        await planning.dispose()
+      }
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 function watchResumeScenarios(makeHost: () => Promise<Hosted>): void {
+  watchStopScenario(makeHost)
   test.each([
     {
       change: "stopping a saved watch",

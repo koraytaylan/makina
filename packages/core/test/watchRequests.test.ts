@@ -185,7 +185,10 @@ test("a thrown request lookup delays only that request until its delivery change
   await watchStep(watch)
   await watchStep(watch)
   expect(looks).toEqual([first.slug, other.slug, other.slug])
-  expect(notices).toHaveBeenCalledWith(expect.stringContaining(`${first.slug}: forge unavailable`))
+  expect(notices).toHaveBeenCalledWith(
+    expect.stringContaining(`${first.slug}: forge unavailable`),
+    watch.control.signal,
+  )
   plans[0] = inReview(first.slug, {
     checkpoint: saved(first.slug, { phase: "review", delivery: { ...DELIVERY, rounds: 1 } }),
   })
