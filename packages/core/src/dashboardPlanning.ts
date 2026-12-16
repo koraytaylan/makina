@@ -2,6 +2,7 @@ import { readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
+import { cacheableSignature } from "./dashboardFiles.ts"
 import {
   invalidPlanningRecordPlan,
   UNREADABLE_PLANNING_DIRECTORY,
@@ -11,6 +12,7 @@ import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { branchExists, existingBranches, tryRepositoryRoot } from "./gitRepository.ts"
+import { type BoundedCacheScan, boundedCacheScan } from "./hostRegistry.ts"
 import {
   PLANNING_RECORD_EXTENSION,
   type PlanningRecordBase,
@@ -19,26 +21,37 @@ import {
   readPlanningRecord,
 } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
+import { PLAN_DOCUMENT_READ_LIMIT } from "./planPaths.ts"
+import { mapBounded } from "./sequential.ts"
 import { repositoryIdentity } from "./stateHome.ts"
+
+const APPROVED_RECORD_CACHE_NAME = "dashboard.approvedPlanningRecords"
+const MAX_CACHED_APPROVED_RECORDS = 2048
 
 type PendingPlanningBatch = PlanningRecord & { readonly savedAt?: number }
 
 /**
  * Read pending planning batches for display only. Unlike the strict planning
- * reader, each record fails in isolation, and approved records are dropped
- * before any Git probe so retained approvals cost nothing per poll. Every
- * checkout's planning directory is listed, so batches authored from linked
- * worktrees or saved under legacy per-checkout keys stay visible.
+ * reader, each record fails in isolation. Approved records skip Git probes,
+ * and only unchanged validated approvals can skip a file read. Every checkout's
+ * planning directory is listed, including those keyed by legacy worktrees.
  */
 async function readPendingPlanningRecords(
   root: string,
   repository?: string,
 ): Promise<{ batches: PendingPlanningBatch[]; invalid: DashboardPlan[] }> {
   const { bases, invalid } = await displayPlanningRecordBases(root, repository)
-  const listings = await Promise.all(bases.map((base) => readPendingPlanningBase(base)))
+  const listings = await mapBounded(bases, PLAN_DOCUMENT_READ_LIMIT, listPlanningBase)
+  const cache = boundedCacheScan<string>(APPROVED_RECORD_CACHE_NAME, MAX_CACHED_APPROVED_RECORDS)
+  const records = await mapBounded(
+    listings.flatMap(({ files }) => files),
+    PLAN_DOCUMENT_READ_LIMIT,
+    (file) => readDisplayPlanningRecord(file, cache),
+  )
+  cache.publish()
   const { batches, invalid: branchInvalid } = await resolvePendingBranches(
     root,
-    listings.flatMap((listing) => listing.candidates),
+    records.map(({ candidate }) => candidate).filter((candidate) => candidate !== undefined),
   )
   // Bases are distinct, so valid records cannot repeat (each names its own
   // directory), but unlistable bases share the stand-in slug and same-named
@@ -49,6 +62,7 @@ async function readPendingPlanningRecords(
     invalid: mergeInvalidRecordPlans([
       ...invalid,
       ...listings.flatMap((listing) => listing.invalid),
+      ...records.map((record) => record.invalid).filter((plan) => plan !== undefined),
       ...branchInvalid,
     ]),
   }
@@ -119,50 +133,33 @@ interface UnapprovedPlanningRecord {
   readonly batch: PendingPlanningBatch
 }
 
-/** One planning directory's unapproved record candidates; only a missing directory reads as empty. */
-async function readPendingPlanningBase({ base, repository }: PlanningRecordBase): Promise<{
-  candidates: UnapprovedPlanningRecord[]
+interface PlanningRecordFile extends PlanningRecordBase {
+  readonly file: string
+}
+
+/** List one planning directory; only a missing directory reads as empty. */
+async function listPlanningBase(location: PlanningRecordBase): Promise<{
+  files: PlanningRecordFile[]
   invalid: DashboardPlan[]
 }> {
   let entries: string[]
   try {
-    entries = await readdir(base)
+    entries = await readdir(location.base)
   } catch (error) {
-    let choice14: DashboardPlan[]
     if (isMissingFileError(error)) {
-      choice14 = []
-    } else {
-      choice14 = [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)]
+      return { files: [], invalid: [] }
     }
     return {
-      candidates: [],
-      invalid: choice14,
+      files: [],
+      invalid: [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
     }
   }
-  const results = await Promise.all(
-    entries
+  return {
+    files: entries
       .filter((entry) => entry.endsWith(PLANNING_RECORD_EXTENSION))
       .toSorted(compareCodeUnits)
-      .map((file) =>
-        readUnapprovedPlanningRecord(repository, base, file).then(
-          (candidate) => ({ candidate }),
-          (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
-        ),
-      ),
-  )
-  return {
-    candidates: results.flatMap((result) => {
-      if ("candidate" in result && result.candidate !== undefined) {
-        return [result.candidate]
-      }
-      return []
-    }),
-    invalid: results.flatMap((result) => {
-      if ("invalid" in result) {
-        return [invalidPlanningRecordPlan(result.invalid)]
-      }
-      return []
-    }),
+      .map((file) => ({ ...location, file })),
+    invalid: [],
   }
 }
 
@@ -185,17 +182,15 @@ async function resolvePendingBranches(
       invalid: [],
     }
   }
-  const checked = await Promise.all(
-    candidates.map(({ file, batch }) =>
-      branchExists(root, batch.branch).then(
-        (exists) => {
-          if (exists) {
-            return { batch }
-          }
-          return {}
-        },
-        (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
-      ),
+  const checked = await mapBounded(candidates, PLAN_DOCUMENT_READ_LIMIT, ({ file, batch }) =>
+    branchExists(root, batch.branch).then(
+      (exists) => {
+        if (exists) {
+          return { batch }
+        }
+        return {}
+      },
+      (error: unknown) => ({ invalid: { file, cause: planningRecordCause(file, error) } }),
     ),
   )
   return {
@@ -214,23 +209,31 @@ async function resolvePendingBranches(
   }
 }
 
-/**
- * An unapproved batch from the strict planning reader, or undefined once approved.
- */
-async function readUnapprovedPlanningRecord(
-  repository: string | undefined,
-  base: string,
-  file: string,
-): Promise<UnapprovedPlanningRecord | undefined> {
-  const batch = await readPlanningRecord(repository, base, file)
-  if (batch.approvedOid) {
-    return undefined
+/** Remember only an approval whose file stayed unchanged throughout strict validation. */
+async function readDisplayPlanningRecord(
+  { repository, base, file }: PlanningRecordFile,
+  cache: BoundedCacheScan<string>,
+): Promise<{ candidate?: UnapprovedPlanningRecord; invalid?: DashboardPlan }> {
+  const path = join(base, file)
+  const key = JSON.stringify([path, repository])
+  const signature = await cacheableSignature(path)
+  if (signature !== undefined && signature === cache.get(key)) {
+    cache.keep(key, signature)
+    return {}
   }
-  const info = await stat(join(base, file)).catch(() => undefined)
-  if (info === undefined) {
-    return { file, batch }
+  try {
+    const batch = await readPlanningRecord(repository, base, file)
+    if (batch.approvedOid) {
+      if (signature !== undefined && signature === (await cacheableSignature(path))) {
+        cache.keep(key, signature)
+      }
+      return {}
+    }
+    const info = await stat(path).catch(() => undefined)
+    return { candidate: { file, batch: { ...batch, ...(info && { savedAt: info.mtimeMs }) } } }
+  } catch (error) {
+    return { invalid: invalidPlanningRecordPlan({ file, cause: planningRecordCause(file, error) }) }
   }
-  return { file, batch: { ...batch, savedAt: info.mtimeMs } }
 }
 
 /**
