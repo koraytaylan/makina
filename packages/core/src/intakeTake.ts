@@ -119,9 +119,15 @@ function workedAndLeft(
   }
 }
 
+async function markStarted(context: IntakeContext, item: WorkItem): Promise<void> {
+  await toldTracker(context, item, "mark it started", (signal) =>
+    context.source.mark(item, "started", signal),
+  )
+}
+
 /**
- * Record the ready branch, post what the readers found, tell the conversation, then go on to
- * approval.
+ * A Jira transition can remove the ticket from the JQL required for a retry. Attempt it only
+ * when saving a new ready branch, after the record can resume directly at approval.
  */
 async function recordReady(
   context: IntakeContext,
@@ -138,6 +144,9 @@ async function recordReady(
     read: true,
   }
   await saveIntakeRecord(context.root, saved)
+  if (saved.source === "jira") {
+    await markStarted(context, item)
+  }
   const posted = await postFindings(context, saved, ready, item)
   const name = nameOf(context, record)
   await tell(
@@ -214,10 +223,8 @@ async function readClaimed(
 }
 
 /**
- * Tell the tracker the item was taken and mark it started; neither failure undoes the claim. The
- * item is told it was taken once: not when `previous` spent a reading attempt, since the item was
- * told when that attempt started, and not when the record notes the comment as posted. The tracker
- * is marked started either way.
+ * Post the claim once, skipping even an older record without a comment digest when it already
+ * spent a reading attempt. Jira's start transition waits for the ready branch.
  */
 async function claimOnTracker(
   context: IntakeContext,
@@ -233,9 +240,9 @@ async function claimOnTracker(
       text: TAKEN_COMMENT,
     })
   }
-  await toldTracker(context, item, "mark it started", (signal) =>
-    context.source.mark(item, "started", signal),
-  )
+  if (record.source !== "jira") {
+    await markStarted(context, item)
+  }
   return claimed
 }
 

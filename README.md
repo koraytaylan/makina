@@ -1820,7 +1820,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `source.milestone` | absent | `github` and `gitlab`: only issues whose milestone has exactly this title are taken; `azure`: only work items whose iteration path is exactly this, such as `Web\Sprint 1`, which TOML takes as `'Web\Sprint 1'` (a literal string) or with the backslash doubled |
 | `source.title` | absent | `github`, `gitlab` and `azure`: only items whose title contains this text, case ignored; it only narrows. `plans`: auto mode and `/makina-watch` start or resume only the plans whose title or slug contains this text, case ignored; `/makina-implement <plan>`, a plugin load's resume and a run already under way are not filtered |
 | `source.jql` | required for `jira` | `jira` only: the filter that admits an item; not empty. On Jira Cloud the query is checked by Jira itself before it is searched, so a misspelt field or a project the account cannot see is a refusal that quotes Jira's message, never an empty list (Data Center refuses such a search itself) |
-| `source.started`, `source.done` | absent | `jira`: the names of the transitions applied when work starts and when it lands; `azure`: the names of the Boards states a work item is moved to then, such as `Active` and `Closed`, which differ by process, so none is moved unless named; not empty |
+| `source.started`, `source.done` | absent | For `jira`, name the transitions for a plan ready for approval and for completed work. For `azure`, name the Boards states to use on intake and on landing, such as `Active` and `Closed`. Omit either setting to skip that change. Names must be nonempty. |
 | `[delivery]` | absent (a local landing) | how a finished plan is delivered |
 | `delivery.kind` | required in the table | `local` (the default, spelt out) or `pull_request` |
 | `delivery.forge` | read from the remote's host, for github.com, gitlab.com, dev.azure.com and `<organization>.visualstudio.com` | `pull_request` only: `github`, `gitlab` or `azure`, required when the remote is on a server you host; the matching service table must exist, and when no forge is named at least one of `[github]`, `[gitlab]` and `[azure]` must |
@@ -3261,7 +3261,11 @@ jql = "project = ABC AND labels = makina AND statusCategory != Done"
 
 Every issue the query returns is taken once, so the query should leave out
 what is done. With `started` and `done` set, makina also moves the issue
-through those transitions.
+through those transitions. It attempts `started` once after saving the ready
+plan, before approval. A refused or interrupted reading therefore leaves the
+ticket in its original status. Retries still require the ticket to match the
+JQL. If an earlier version moved it out of the query, restore its eligibility
+before asking for it again.
 
 For a Jira Data Center, a GitHub Enterprise Server or a GitLab you host, the
 tables differ only in what

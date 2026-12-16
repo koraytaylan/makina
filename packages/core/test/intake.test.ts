@@ -7,15 +7,19 @@ import { revParse } from "../src/gitRepository.ts"
 import { intakeStep } from "../src/intake.ts"
 import { TAKEN_COMMENT } from "../src/intakeComments.ts"
 import { intakeDirectory, readIntakeRecord } from "../src/intakeRecord.ts"
+import { OLDEST_FIRST } from "../src/jiraSearch.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
 import { jiraSource } from "../src/sourceJira.ts"
+import { sourceSelection } from "../src/sourceSelection.ts"
 import type { WorkSource } from "../src/workSource.ts"
 import { parsedLines } from "./configRefusal.ts"
 import { withFakeGithub } from "./fakeGithub.ts"
-import { withFakeJira } from "./fakeJira.ts"
+import { type FakeJira, withFakeJira } from "./fakeJira.ts"
+import { jsonReply, rejectionOf } from "./httpServer.ts"
 import { admittedIssue, intakeHarness, intakeSource, TOKEN } from "./intakeFixture.ts"
 import { registerPlanningBranchFixtures, TEST_TIMEOUT_MS } from "./planningBranchFixture.ts"
 import { JIRA_LIMITS, jiraOptions } from "./sourceJiraFixture.ts"
+import { within } from "./timing.ts"
 
 registerPlanningBranchFixtures()
 
@@ -132,38 +136,52 @@ test("an empty queue is idle and writes nothing", async () => {
   })
 })
 
-test("a Jira ticket is taken, commented and moved by its started transition", async () => {
+const JQL = 'project = ABC AND status = "To Do"'
+
+function jiraQueue(jira: FakeJira) {
+  const issue = jira.addIssue({
+    key: "ABC-7",
+    summary: "Add math",
+    transitions: [{ id: "21", name: "Start", to: "In Progress" }],
+  })
+  jira.replyWith(({ query }) => {
+    if (query.get("jql")?.includes(JQL) && issue.status !== "To Do") {
+      return jsonReply({ issues: [], isLast: true })
+    }
+  })
+  const config = parsedLines(
+    'base_branch = "main"',
+    "[jira]",
+    `site = "${jira.url}"`,
+    'deployment = "cloud"',
+    'email_env = "INTAKE_EMAIL"',
+    'token_env = "INTAKE_TOKEN"',
+    "[source]",
+    'kind = "jira"',
+    'approve = "manual"',
+    `jql = '${JQL}'`,
+    'started = "Start"',
+  )
+  const source = jiraSource(jira.connection, { jql: JQL, started: "Start" }, JIRA_LIMITS)
+  return { config, source, issue }
+}
+
+test("a declined Jira ticket is commented on and stays in the queue", async () => {
   await withFakeJira(jiraOptions("cloud"), async (jira) => {
-    jira.addIssue({
-      key: "ABC-7",
-      summary: "Add math",
-      transitions: [{ id: "21", name: "Start", to: "In Progress" }],
-    })
+    const { config, source, issue } = jiraQueue(jira)
     await withFakeGithub(GITHUB, async (github) => {
       const harness = await intakeHarness(github, {
-        source: jiraSource(
-          jira.connection,
-          { jql: "project = ABC", started: "Start" },
-          JIRA_LIMITS,
-        ),
+        source,
         script: [{ kind: "declined", cause: "nothing to change" }],
       })
-      const config = parsedLines(
-        'base_branch = "main"',
-        "[jira]",
-        `site = "${jira.url}"`,
-        'deployment = "cloud"',
-        'email_env = "INTAKE_EMAIL"',
-        'token_env = "INTAKE_TOKEN"',
-        "[source]",
-        'kind = "jira"',
-        'approve = "manual"',
-        'jql = "project = ABC"',
-      )
       const step = await intakeStep({ ...harness.inputs, config })
-      expect(step).toMatchObject({ kind: "blocked", item: { key: "ABC-7" } })
-      expect(jira.issue("ABC-7").status).toBe("In Progress")
-      expect(jira.issue("ABC-7").comments).toHaveLength(2)
+      expect(step).toMatchObject({
+        kind: "blocked",
+        item: { key: issue.key },
+        cause: "nothing to change",
+      })
+      expect(issue.status).toBe("To Do")
+      expect(issue.comments).toHaveLength(2)
       expect(await harness.record("ABC-7")).toMatchObject({
         state: "blocked",
       })
@@ -175,6 +193,70 @@ test("a Jira ticket is taken, commented and moved by its started transition", as
     })
   })
 })
+
+test("a Jira ticket moved out of the configured JQL by someone else is not read on retry", async () => {
+  await withFakeJira(jiraOptions("cloud"), async (jira) => {
+    const { config, source, issue } = jiraQueue(jira)
+    await withFakeGithub(GITHUB, async (github) => {
+      const harness = await intakeHarness(github, { source, script: [{ kind: "refused" }] })
+      const inputs = { ...harness.inputs, config }
+      await rejectionOf(intakeStep(inputs), "a refused start")
+      jira.setStatus(issue.key, "On Hold")
+      expect(await intakeStep(inputs)).toMatchObject({
+        kind: "blocked",
+        cause: `its reading was interrupted and it is no longer among the open ${sourceSelection(config)}`,
+      })
+      expect(harness.reader.requests).toEqual([])
+      expect(issue.status).toBe("On Hold")
+      expect(jira.calls().filter(({ path }) => path.endsWith("/transitions"))).toEqual([])
+    })
+  })
+})
+
+test.each([
+  ["refused", "refused: a reading is already active in this conversation", 0],
+  ["stopped", "watch stopped", 1],
+] as const)(
+  "a %s Jira reading can retry under the same JQL and moves the ticket once after saving ready",
+  async (kind, message, attempts) => {
+    await withFakeJira(jiraOptions("cloud"), async (jira) => {
+      const { config, source, issue } = jiraQueue(jira)
+      await withFakeGithub(GITHUB, async (github) => {
+        const harness = await intakeHarness(github, {
+          source,
+          script: [{ kind }, { kind: "ready", slug: "math-tools" }],
+        })
+        const marks: string[] = []
+        const inputs = {
+          ...harness.inputs,
+          config,
+          source: {
+            ...source,
+            mark: async (item, mark, signal) => {
+              marks.push(`${mark} while ${(await harness.record(item.key))?.state}`)
+              await source.mark(item, mark, signal)
+            },
+          } satisfies WorkSource,
+        }
+        const controller = new AbortController()
+        const first = intakeStep({ ...inputs, signal: controller.signal })
+        if (kind === "stopped") {
+          await within(harness.reader.started, "the Jira reading")
+          controller.abort(new Error("watch stopped"))
+        }
+        expect(await rejectionOf(first, kind)).toEqual(new Error(message))
+        expect(await harness.record(issue.key)).toMatchObject({ state: "planning", attempts })
+        expect((await intakeStep(inputs)).kind).toBe("awaiting-approval")
+        expect(jira.queries.at(-1)).toBe(`(${JQL}) AND key = "${issue.key}" ${OLDEST_FIRST}`)
+        expect((await intakeStep(inputs)).kind).toBe("awaiting-approval")
+        expect(issue.status).toBe("In Progress")
+        expect(marks).toEqual(["started while ready"])
+        expect(issue.comments.filter((text) => text === TAKEN_COMMENT)).toHaveLength(1)
+      })
+    })
+  },
+  TEST_TIMEOUT_MS,
+)
 
 test("skipInProgress skips over a waiting approved item to take the next item, falling back when none remains", async () => {
   await withFakeGithub(GITHUB, async (github) => {
