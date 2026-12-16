@@ -19,6 +19,8 @@ function needsHeadline(plan: DashboardPlan): string {
   switch (plan.execution) {
     case "failed":
       return "Failed"
+    case "unreadable":
+      return "Unreadable"
     case "lock unverified":
       return "Unverified"
     default:

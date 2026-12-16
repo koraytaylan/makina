@@ -275,6 +275,7 @@ function runDraft(ctx: NowContext, plan: DashboardPlan): NowDraft | undefined {
       return repairDraft(ctx, plan, owner)
     case "failed":
     case "interrupted":
+    case "unreadable":
     case "lock unverified":
       return needsDraft(ctx, plan, owner)
     case "stopped":

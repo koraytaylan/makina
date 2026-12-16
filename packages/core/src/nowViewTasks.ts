@@ -260,7 +260,7 @@ function failedRows(scope: TaskScope, named: string | undefined): NowRow[] {
         mark: "failed",
         detail,
         ...spent(fact),
-        actions: [retryAction(scope, fact)],
+        ...(scope.plan.checkpointError === undefined && { actions: [retryAction(scope, fact)] }),
       })
     })
 }

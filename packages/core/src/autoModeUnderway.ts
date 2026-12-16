@@ -185,10 +185,14 @@ function heldPlanReason(plan: DashboardPlan): string | undefined {
 
 /**
  * Whether a plan auto mode does not run is still unfinished: another makina session holds it live
- * (a run, repair, start or stop), or it is in review, its request awaiting a merge.
+ * (a run, repair, start or stop), its checkpoint is unreadable, or it is in review awaiting a merge.
  */
 function heldUnfinished(plan: DashboardPlan): boolean {
-  return executionMayBeLive(plan.execution) || plan.execution === RUN_STATE_LABELS.review
+  return (
+    executionMayBeLive(plan.execution) ||
+    plan.execution === RUN_STATE_LABELS.review ||
+    plan.execution === "unreadable"
+  )
 }
 
 export type { WaitingMode }

@@ -93,6 +93,8 @@ test("a stopping, landed, completed, proposed or unreadable plan, or a cut slug,
   expect(actionOf({ status: "completed" })).toBeUndefined()
   expect(actionOf({ staged: true, planningBranch: "plans/widget" })).toBeUndefined()
   expect(actionOf({ staged: true, invalidRecord: true, checkpointError: "bad" })).toBeUndefined()
+  expect(actionOf({ execution: "failed", checkpointError: "bad" })).toBeUndefined()
+  expect(actionOf({ execution: "running", checkpointError: "bad" })).toBe("stop")
   const long = "9".repeat(PANE_TEXT_CHARACTERS + 1)
   expect(actionOf({ slug: long })).toBeUndefined()
   expect(actionOf({ slug: long, execution: "running" })).toBeUndefined()
@@ -111,9 +113,12 @@ test("a start or resume is offered exactly where a bare implement offers the pla
     "complete",
     "in review",
     "lock unverified",
+    "unreadable",
   ]
   // Every label a run can show is judged here, so a state added later cannot be missed.
-  expect(new Set(executions)).toEqual(new Set([...Object.values(RUN_STATE_LABELS), "not started"]))
+  expect(new Set(executions)).toEqual(
+    new Set([...Object.values(RUN_STATE_LABELS), "not started", "unreadable"]),
+  )
   const variants: Partial<DashboardPlan>[] = [
     {},
     { status: "completed" },

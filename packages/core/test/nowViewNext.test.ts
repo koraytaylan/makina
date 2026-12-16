@@ -244,3 +244,17 @@ test("a plan still being written gets a row with the action that reviews it", ()
     { kind: "repair", label: "review it", primary: false, target: "planning:b/0001-a" },
   ])
 })
+
+test("an unreadable checkpoint explains the wait without offering resume or task retries", () => {
+  const unreadable = plan("0001-a", {
+    execution: "unreadable",
+    checkpointError: "the checkpoint is invalid",
+    tasks: [task("t1", { status: "failed" }), task("t2", { status: "failed" })],
+  })
+  const block = only(nowView(inputs({ plans: [unreadable] }), NOW))
+  expect(block.headline).toBe("Unreadable")
+  expect(block.sentence).toBe("0001-a cannot start: the checkpoint is invalid")
+  expect(cardsOf(block, "needs-you")[0]?.actions.map(({ kind }) => kind)).toEqual(["log"])
+  const failed = section(block, "failed")
+  expect(failed?.kind === "rows" && failed.rows[0]?.actions).toEqual([])
+})

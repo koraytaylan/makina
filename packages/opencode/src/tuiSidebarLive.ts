@@ -100,6 +100,7 @@ const RUN_EXECUTION_STATUS: Readonly<Record<RunStateLabel, DashboardTask["status
   starting: "in_progress",
   repairing: "in_progress",
   "lock unverified": "unknown",
+  unreadable: "unknown",
   "not started": "unknown",
   stopped: "unknown",
   interrupted: "unknown",

@@ -19,7 +19,13 @@ interface DashboardTaskRetry {
  * knows. The key binding enables itself from this, so a row that is not failed never runs one.
  */
 function retryableTask(plan: DashboardPlan | undefined, task: DashboardTask | undefined): boolean {
-  return task !== undefined && task.status === "failed" && task.gated !== true && plan !== undefined
+  return (
+    task !== undefined &&
+    task.status === "failed" &&
+    task.gated !== true &&
+    plan !== undefined &&
+    plan.checkpointError === undefined
+  )
 }
 
 /**

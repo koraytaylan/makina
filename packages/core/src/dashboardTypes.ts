@@ -62,8 +62,8 @@ const RUN_STATE_LABELS = {
   unverified: "lock unverified",
 } as const satisfies Record<RunState, string>
 
-/** Display label of a run state, or "not started" when no run has been observed. */
-type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started"
+/** A missing checkpoint means "not started" only when the host could verify its absence. */
+type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started" | "unreadable"
 
 /** Display snapshot combining plan documents, optional checkpoint state, and observed liveness. */
 interface DashboardPlan {

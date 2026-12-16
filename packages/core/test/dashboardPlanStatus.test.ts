@@ -261,7 +261,7 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
       const plans = await loadDashboardPlans(root)
       expect(plans).toHaveLength(2)
       expect(plans[0]?.execution).toBe("not started")
-      expect(plans[1]).toMatchObject({ execution: "failed", progress: "1/2 tasks" })
+      expect(plans[1]).toMatchObject({ execution: "unreadable", progress: "1/2 tasks" })
       expect(plans[1]?.checkpoint).toBeUndefined()
       expect(plans[1]?.checkpointError).toBe("the checkpoint is invalid")
       expect(plans[1]?.checkpointError).not.toStartWith("Error:")

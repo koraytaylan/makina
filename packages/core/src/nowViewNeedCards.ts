@@ -31,6 +31,7 @@ const INTERRUPTED_CAUSE = "the run ended before it finished; resume it to contin
 /** The title of a card for a run that waits for a person, by the run's state. */
 const NEEDS_TITLES: Readonly<Record<string, string>> = {
   failed: "Run failed",
+  unreadable: "Checkpoint unreadable",
   stopped: "Run stopped",
   interrupted: "Run interrupted",
   "lock unverified": "Run lock unverified",
@@ -152,7 +153,7 @@ function needsActions(plan: DashboardPlan, scope: TaskScope): NowAction[] {
   if (runRefusal(plan) === undefined) {
     actions.push({ kind: "resume", label: "resume", primary: true, plan: plan.slug })
   }
-  if (failed !== undefined) {
+  if (failed !== undefined && plan.checkpointError === undefined) {
     actions.push(retryAction(scope, failed))
   }
   actions.push({

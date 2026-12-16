@@ -69,6 +69,7 @@ const RUN_PLAN_STATES: Readonly<
   stopped: "stopped",
   "in review": "review",
   "lock unverified": "unknown",
+  unreadable: "unknown",
 }
 
 /** The state of a plan with no run: a proposal awaits approval once authored, else its own record says. */

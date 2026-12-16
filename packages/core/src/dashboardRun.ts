@@ -212,7 +212,7 @@ function planExecution(
   }
   if (!checkpoint && state === "interrupted") {
     if (checkpointError) {
-      return "failed"
+      return "unreadable"
     }
     return "not started"
   }
@@ -251,6 +251,12 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   }
   if (executionMayBeLive(plan.execution)) {
     return { message: `${plan.slug} is already running.` }
+  }
+  if (plan.checkpointError !== undefined || plan.execution === "unreadable") {
+    return {
+      title: "Checkpoint unreadable",
+      message: `${plan.slug} cannot start: ${truncateReason(plan.checkpointError ?? "the checkpoint cannot be read")}`,
+    }
   }
   if (plan.execution === "complete") {
     return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
