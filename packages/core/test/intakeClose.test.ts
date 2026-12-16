@@ -119,7 +119,18 @@ test("a close the tracker refused leaves the item approved, says each refusal on
     })
     expect(github.issue(issue).state).toBe("open")
     const retried = await intakeStep({ ...harness.inputs, source: intakeSource(github) })
-    expect(retried.kind).toBe("closed")
+    expect(retried).toMatchObject({
+      kind: "closed",
+      warning: expect.stringContaining("refused the completion comment"),
+    })
+    expect(await harness.record(issue)).toMatchObject({
+      state: "done",
+      completionDelivery: "refused",
+    })
+    expect(await intakeStatus(harness.root, harness.inputs.config)).toMatchObject([
+      { completionDelivery: "refused" },
+    ])
+    expect(harness.notices.at(-1)).toContain("refused the completion comment")
     expect(github.issue(issue).state).toBe("closed")
     expect(github.comments(issue)).toEqual([])
     expect(harness.notices.some((notice) => notice.includes(TOKEN))).toBe(false)
@@ -196,6 +207,7 @@ test("a close whose mark the tracker refuses posts the completion comment once a
     expect(await harness.record(issue)).toMatchObject({
       state: "approved",
       completionPosted: true,
+      completionDelivery: "acknowledged",
     })
     expect((await intakeStep({ ...harness.inputs, source: real })).kind).toBe("closed")
     expect(github.comments(issue)).toHaveLength(1)

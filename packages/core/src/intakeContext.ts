@@ -131,6 +131,7 @@ interface CommentRequest {
 
 /** What a comment's posting came to: the record, with the comment's id when the tracker gave one, and a refusal's cause. */
 interface PostedComment {
+  readonly error?: unknown
   readonly record: IntakeRecord
   readonly cause: string | undefined
 }
@@ -146,12 +147,17 @@ async function postComment(
   comment: Pick<CommentRequest, "target" | "text">,
   ask: (call: (signal: AbortSignal) => Promise<void>) => Promise<string | undefined>,
 ): Promise<PostedComment> {
-  const answer: { id?: string | undefined } = {}
+  const answer: { id?: string | undefined; error?: unknown } = {}
   const cause = await ask(async (signal) => {
-    answer.id = await context.source.comment(comment.target, comment.text, signal)
+    try {
+      answer.id = await context.source.comment(comment.target, comment.text, signal)
+    } catch (error) {
+      answer.error = error
+      throw error
+    }
   })
   if (cause !== undefined || answer.id === undefined) {
-    return { record, cause }
+    return { record, cause, error: answer.error }
   }
   const posted = withPostedId(record, answer.id)
   if (posted !== record) {

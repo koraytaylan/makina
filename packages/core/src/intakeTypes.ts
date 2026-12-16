@@ -48,8 +48,18 @@ type IntakeStep =
       readonly cause?: string
     }
   | { readonly kind: "blocked"; readonly item: WorkItem; readonly cause: string }
-  | { readonly kind: "closed"; readonly item: WorkItem; readonly plans: readonly string[] }
-  | { readonly kind: "completed"; readonly item: WorkItem; readonly plans: readonly string[] }
+  | {
+      readonly kind: "closed"
+      readonly warning?: string
+      readonly item: WorkItem
+      readonly plans: readonly string[]
+    }
+  | {
+      readonly kind: "completed"
+      readonly warning?: string
+      readonly item: WorkItem
+      readonly plans: readonly string[]
+    }
   | {
       readonly kind: "in-progress"
       readonly item: WorkItem

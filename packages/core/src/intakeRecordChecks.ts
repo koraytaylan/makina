@@ -69,6 +69,14 @@ function retryStateIssue(record: Record<string, unknown>, state: string): string
 
 /** Validate the consistency of close fields after their individual shapes have been checked. */
 function closeStateIssue(record: Record<string, unknown>, state: string): string | undefined {
+  if (record.completionDelivery !== undefined) {
+    if (record.completionPosted !== true) {
+      return " has a delivery outcome without a completion attempt"
+    }
+    if (!["approved", "done", "completed"].includes(state)) {
+      return ` is ${state} but has a delivery outcome`
+    }
+  }
   if (record.closeRetry !== undefined && state !== "approved") {
     return ` is ${state} but has a close retry`
   }
@@ -86,11 +94,39 @@ function closeStateIssue(record: Record<string, unknown>, state: string): string
   return undefined
 }
 
+/** One field: its key, whether it is required, its check and what a failed check says of the value. */
+interface FieldRule<Key extends string> {
+  readonly key: Key
+  readonly required: boolean
+  readonly valid: (value: unknown) => boolean
+  readonly expected: string
+}
+
+function fieldIssue(
+  record: Record<string, unknown>,
+  rule: FieldRule<string>,
+  name: string,
+): string | undefined {
+  const value = record[rule.key]
+  if (value === undefined) {
+    if (rule.required) {
+      return `${name}.${rule.key} is missing`
+    }
+    return undefined
+  }
+  if (!rule.valid(value)) {
+    return `${name}.${rule.key} is not ${rule.expected}`
+  }
+  return undefined
+}
+
+export type { FieldRule }
 export {
   boundedList,
   boundedText,
   closeStateIssue,
   cycleCheckRule,
+  fieldIssue,
   isIntakeRetry,
   oneOf,
   retryStateIssue,

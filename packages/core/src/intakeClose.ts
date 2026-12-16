@@ -2,6 +2,7 @@
 
 import { trackerBackoffMs } from "./backoff.ts"
 import { printableExcerpt } from "./excerpt.ts"
+import { HttpRequestError } from "./httpRequestError.ts"
 import { completionComment } from "./intakeComments.ts"
 import {
   askedComment,
@@ -14,10 +15,14 @@ import {
 } from "./intakeContext.ts"
 import { saveIntakeRecord } from "./intakeRecord.ts"
 import { type IntakeRecord, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
-import { TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
+import { completionWarning, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import type { IntakeStep } from "./intakeTypes.ts"
 import { findSequentially } from "./sequential.ts"
 import { sourceSkipsCompletion, type WorkItem } from "./workSource.ts"
+
+const HTTP_CLIENT_ERROR_MIN = 400
+const HTTP_SERVER_ERROR_MIN = 500
+const HTTP_REQUEST_TIMEOUT = 408
 
 /** A call of a close that the tracker refused: what was asked of it, and why it failed. */
 interface CloseFailure {
@@ -80,16 +85,37 @@ async function postCompletion(
   if (record.completionPosted === true) {
     return { posted: record, failure: undefined }
   }
-  const marked: IntakeRecord = { ...record, completionPosted: true }
+  const marked: IntakeRecord = {
+    ...record,
+    completionPosted: true,
+    completionDelivery: "unconfirmed",
+  }
   await saveIntakeRecord(context.root, marked)
   const what = "post that its plans are complete"
-  const { record: posted, cause } = await askedComment(context, marked, {
+  const {
+    record: attempted,
+    cause,
+    error,
+  } = await askedComment(context, marked, {
     target: recordItem(record),
     what,
     text: completionComment(record.plans ?? [], record.parts ?? [], record.left ?? []),
   })
+  let posted = attempted
   if (cause === undefined) {
+    posted = { ...attempted, completionDelivery: "acknowledged" }
+    await saveIntakeRecord(context.root, posted)
     return { posted, failure: undefined }
+  }
+  if (
+    error instanceof HttpRequestError &&
+    error.kind === "status" &&
+    error.status !== undefined &&
+    error.status >= HTTP_CLIENT_ERROR_MIN &&
+    error.status < HTTP_SERVER_ERROR_MIN &&
+    error.status !== HTTP_REQUEST_TIMEOUT
+  ) {
+    posted = { ...attempted, completionDelivery: "refused" }
   }
   return { posted, failure: { what, cause } }
 }
@@ -131,10 +157,11 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
   }
   const { closedPartCount: _parts, closeRetry: _retry, noticed: _noticed, ...completed } = posted
   const name = nameOf(context, item)
-  const step = { item, plans: record.plans ?? [] }
+  const warning = completionWarning(posted.completionDelivery)
+  const step = { item, plans: record.plans ?? [], ...(warning && { warning }) }
   if (sourceSkipsCompletion(context.config.source)) {
     await saveIntakeRecord(context.root, { ...completed, state: "completed" })
-    await tell(context, `Intake: ${name} is implemented. ${TRACKER_STATE_UNCHANGED}.`)
+    await tell(context, `Intake: ${name} is implemented. ${TRACKER_STATE_UNCHANGED}.${warning}`)
     return { kind: "completed", ...step }
   }
   const refused = await closeCall(context, item, "mark it done", (signal) =>
@@ -144,7 +171,7 @@ async function closeItem(context: IntakeContext, record: IntakeRecord): Promise<
     return await closeRefused(context, posted, refused)
   }
   await saveIntakeRecord(context.root, { ...completed, state: "done" })
-  await tell(context, `Intake: ${name} is complete and closed.`)
+  await tell(context, `Intake: ${name} is complete and closed.${warning}`)
   return { kind: "closed", ...step }
 }
 

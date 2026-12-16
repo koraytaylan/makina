@@ -6,6 +6,8 @@ import {
   boundedText,
   closeStateIssue,
   cycleCheckRule,
+  type FieldRule,
+  fieldIssue,
   isIntakeRetry,
   oneOf,
   retryStateIssue,
@@ -71,6 +73,7 @@ interface IntakeRecord extends TrackerTarget {
    * again never posts it twice. A record saved before the comment was tried has no such field.
    */
   completionPosted?: true
+  completionDelivery?: "unconfirmed" | "acknowledged" | "refused"
   /**
    * Set when a reading made the record ready, so its branch holds the plan the host wrote from the
    * item. A ready record without it is from a version that authored plans for an item, and its
@@ -154,14 +157,6 @@ function isPartList(value: unknown): boolean {
   )
 }
 
-/** One field: its key, whether it is required, its check and what a failed check says of the value. */
-interface FieldRule {
-  readonly key: keyof IntakeRecord
-  readonly required: boolean
-  readonly valid: (value: unknown) => boolean
-  readonly expected: string
-}
-
 const REFERENCE = {
   valid: boundedText(MAX_INTAKE_REFERENCE_CHARACTERS),
   expected: `a non-empty string of at most ${MAX_INTAKE_REFERENCE_CHARACTERS} characters`,
@@ -184,7 +179,7 @@ const RETRY = {
   expected: "a retry time, positive failure count and bounded cause",
 }
 
-const FIELD_RULES: readonly FieldRule[] = [
+const FIELD_RULES: readonly FieldRule<keyof IntakeRecord>[] = [
   { key: "source", required: true, ...oneOf(INTAKE_SOURCES) },
   { key: "tracker", required: true, ...DIGEST },
   { key: "key", required: true, ...REFERENCE },
@@ -225,6 +220,11 @@ const FIELD_RULES: readonly FieldRule[] = [
   { key: "closeRetry", required: false, ...RETRY },
   { key: "partsRetry", required: false, ...RETRY },
   { key: "cycleCheck", required: false, ...cycleCheckRule },
+  {
+    key: "completionDelivery",
+    required: false,
+    ...oneOf(["unconfirmed", "acknowledged", "refused"]),
+  },
   { key: "completionPosted", required: false, valid: (value) => value === true, expected: "true" },
   { key: "read", required: false, valid: (value) => value === true, expected: "true" },
   {
@@ -243,20 +243,6 @@ const FIELD_RULES: readonly FieldRule[] = [
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set(FIELD_RULES.map((rule) => rule.key))
 
-function fieldIssue(record: Record<string, unknown>, rule: FieldRule): string | undefined {
-  const value = record[rule.key]
-  if (value === undefined) {
-    if (rule.required) {
-      return `${RECORD}.${rule.key} is missing`
-    }
-    return undefined
-  }
-  if (!rule.valid(value)) {
-    return `${RECORD}.${rule.key} is not ${rule.expected}`
-  }
-  return undefined
-}
-
 /**
  * Why `value` is not a sound {@link IntakeRecord}, naming the field and what is wrong with it, or
  * undefined when it is one: every field typed and bounded, no unknown key, and the fields its state
@@ -270,7 +256,7 @@ function intakeRecordIssue(value: unknown): string | undefined {
   if (unknownKey !== undefined) {
     return `${RECORD} has the unknown key ${JSON.stringify(unknownKey)}`
   }
-  const issue = FIELD_RULES.map((rule) => fieldIssue(value, rule)).find(
+  const issue = FIELD_RULES.map((rule) => fieldIssue(value, rule, RECORD)).find(
     (found) => found !== undefined,
   )
   if (issue !== undefined) {

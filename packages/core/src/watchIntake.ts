@@ -62,12 +62,12 @@ function itemEnding(step: IntakeStep, name: string, key: string): PassStep | und
     case "closed":
       return {
         kind: "ended",
-        notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.`,
+        notice: `${name} finished: every plan of it is complete, and it is closed on the tracker.${step.warning ?? ""}`,
       }
     case "completed":
       return {
         kind: "ended",
-        notice: `${name} finished: every plan of it is complete. ${TRACKER_STATE_UNCHANGED}.`,
+        notice: `${name} finished: every plan of it is complete. ${TRACKER_STATE_UNCHANGED}.${step.warning ?? ""}`,
       }
     case "blocked":
       return {
@@ -100,9 +100,9 @@ function intakeDid(step: ChangingStep, name: string): string {
     case "blocked":
       return `recorded ${name} as blocked`
     case "completed":
-      return `completed ${name} without a tracker transition`
+      return `completed ${name} without a tracker transition${step.warning ?? ""}`
     default:
-      return `closed ${name}`
+      return `closed ${name}${step.warning ?? ""}`
   }
 }
 

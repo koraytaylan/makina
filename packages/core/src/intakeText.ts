@@ -4,7 +4,11 @@
  */
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { excerpt, printableExcerpt, printableText } from "./excerpt.ts"
-import { type IntakeRetry, MAX_INTAKE_CAUSE_CHARACTERS } from "./intakeRecordShape.ts"
+import {
+  type IntakeRecord,
+  type IntakeRetry,
+  MAX_INTAKE_CAUSE_CHARACTERS,
+} from "./intakeRecordShape.ts"
 import type { LeftOut } from "./itemReadingTypes.ts"
 import { redactUrlCredentials } from "./remoteRepository.ts"
 import { sha256Hex } from "./sha256.ts"
@@ -224,9 +228,21 @@ function intakeRetryTime(retry: IntakeRetry): string {
   return `retry from ${new Date(retry.at).toISOString()}`
 }
 
+/** Append only a known delivery problem. Older records have no delivery evidence. */
+function completionWarning(delivery: IntakeRecord["completionDelivery"]): string {
+  if (delivery === "refused") {
+    return " The tracker refused the completion comment. Post it manually if needed."
+  }
+  if (delivery === "unconfirmed") {
+    return " Delivery of the completion comment is unconfirmed. Check the tracker before posting manually."
+  }
+  return ""
+}
+
 export {
   awaitingNotice,
   closeFailureText,
+  completionWarning,
   intakeRetryTime,
   itemDigest,
   itemKeyName,

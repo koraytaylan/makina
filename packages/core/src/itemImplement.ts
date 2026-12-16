@@ -14,7 +14,7 @@ import { applyFactoryConfig, loadFactoryConfig } from "./config.ts"
 import { unverifiedModeText } from "./controlLockState.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
-import { TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
+import { completionWarning, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
 import { liveModes } from "./modeControl.ts"
 import { ITEM_TRACKER_FLAG } from "./nowAction.ts"
 import { decimalArgumentPattern } from "./patterns.ts"
@@ -114,15 +114,20 @@ async function admitItem(
   }
   applyFactoryConfig(config)
   const record = await readIntakeRecord(root, tracker.target, item)
+  const warning = completionWarning(record?.completionDelivery)
+  let suffix = ""
+  if (warning) {
+    suffix = `.${warning}`
+  }
   if (record?.state === "completed") {
-    return `item ${item} is already complete. ${TRACKER_STATE_UNCHANGED}`
+    return `item ${item} is already complete. ${TRACKER_STATE_UNCHANGED}${suffix}`
   }
   if (record?.state === "done") {
     // Older Jira and Azure records used done even when they skipped the transition.
     if (record.source === "jira" || record.source === "azure") {
-      return `item ${item} is already complete`
+      return `item ${item} is already complete${suffix}`
     }
-    return `item ${item} is already complete and closed`
+    return `item ${item} is already complete and closed${suffix}`
   }
   if (record !== undefined && record.state !== "deferred") {
     return tracker

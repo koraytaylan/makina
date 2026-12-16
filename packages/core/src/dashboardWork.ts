@@ -13,7 +13,7 @@ import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { excerpt, printableText } from "./excerpt.ts"
 import { listDashboardIntake } from "./intakeRecord.ts"
 import type { IntakeRecord, IntakeState } from "./intakeRecordShape.ts"
-import { closeFailureText, intakeRetryTime } from "./intakeText.ts"
+import { closeFailureText, completionWarning, intakeRetryTime } from "./intakeText.ts"
 import { type ResolvedTracker, resolveTracker } from "./services.ts"
 import { sourceSelection } from "./sourceSelection.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -130,9 +130,11 @@ function listedItem(
   }
   if (record?.plans !== undefined && record.plans.length > 0) {
     const { closeRetry } = record
+    const warning = completionWarning(record.completionDelivery).trim()
     return {
       ...listed,
       plans: record.plans,
+      ...(warning && { cause: warning }),
       ...(closeRetry !== undefined && {
         cause: excerpt(closeFailureText(closeRetry), MAX_WORK_CAUSE_CHARACTERS),
       }),

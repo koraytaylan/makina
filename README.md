@@ -3221,6 +3221,10 @@ asked of anyone.
    A retry resumes at the first close without a saved acknowledgement. Both
    progress and the delay survive a restart. The watch status and dashboard
    show the failure, and a retry never repeats the completion comment.
+   If the tracker refused that comment or delivery is unconfirmed, the
+   warning remains in status, the dashboard and the item command after
+   closure. Check the tracker before posting a missing comment yourself.
+   Older records do not distinguish attempts from acknowledged delivery.
    When no mode is running, `/makina-implement <item>` retries that item
    without waiting for its delay to expire.
 9. **A blocked item.** The watch reads a blocked item again once its title, its

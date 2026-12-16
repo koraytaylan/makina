@@ -13,7 +13,12 @@ import { loadDashboardPlans } from "./dashboard.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type IntakeStatusEntry, intakeStatus } from "./intakeStatus.ts"
-import { closeFailureText, intakeRetryTime, TRACKER_STATE_UNCHANGED } from "./intakeText.ts"
+import {
+  closeFailureText,
+  completionWarning,
+  intakeRetryTime,
+  TRACKER_STATE_UNCHANGED,
+} from "./intakeText.ts"
 import {
   isLegacyScopedWatch,
   readWatchRecord,
@@ -177,6 +182,7 @@ function intakeEntry(entry: IntakeStatusEntry, reader: StatusReader): string {
   if (entry.closeRetry !== undefined) {
     state = `${closeFailureText(entry.closeRetry, reader)}, ${intakeRetryTime(entry.closeRetry)}`
   }
+  state += completionWarning(entry.completionDelivery)
   if (reader === "person") {
     return `${entry.key} "${entry.title}": ${state}`
   }
