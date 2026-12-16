@@ -2333,6 +2333,13 @@ once a second. A carriage return replaces that line. For long lines the
 preview keeps the newest 160 characters, including a leading ellipsis.
 This display limit does not shorten the evidence saved for the gate.
 
+Makina runs gate, setup, witness and fix commands in Bash with `pipefail`.
+If `bun test | tee /dev/null` fails its tests, the pipeline fails even when
+`tee` succeeds. Handle expected failures explicitly with `||`. A nested
+shell or script controls its own exit status. Use `bash -o pipefail -c`
+for a nested Bash pipeline, or write the pipeline directly in the check.
+Proofs saved before this change run again.
+
 ### Gate fixes
 
 Developers and reviewers have no shell, so a failure that a command corrects

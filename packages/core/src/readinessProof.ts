@@ -16,7 +16,7 @@ import type { FactoryConfig, Plan } from "./types.ts"
 const MAX_READINESS_PROOFS = 64
 
 /** The registry key the remembered readiness proofs live under. */
-const READINESS_PROOFS_REGISTRY = "readinessProofs"
+const READINESS_PROOFS_REGISTRY = "readinessProofs.pipefail"
 
 /** Everything a readiness proof's result depends on. */
 interface ReadinessInputs {

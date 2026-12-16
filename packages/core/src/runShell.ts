@@ -280,7 +280,8 @@ function attachShellChild(
 }
 
 /**
- * Start Bash in its own process group. Inherited repository, index and pathspec
+ * Start Bash with pipefail so a successful output consumer cannot mask a failed check.
+ * Inherited repository, index and pathspec
  * overrides are removed, since they would redirect any Git the gate runs away from
  * `workdir`, beyond what checkout snapshots can observe. The variables the settings name for a
  * service's token or account are removed too, so no gate command can read them.
@@ -290,7 +291,7 @@ function spawnGate(
   command: string,
   variables: Record<string, string>,
 ): ChildProcessByStdio<null, Readable, Readable> {
-  return spawn(BASH_PROGRAM, ["-c", command], {
+  return spawn(BASH_PROGRAM, ["-o", "pipefail", "-c", command], {
     cwd: workdir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],

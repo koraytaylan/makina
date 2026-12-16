@@ -21,6 +21,18 @@ import {
 
 afterEach(() => removeFixtures(gatesDirectories.splice(0)))
 
+test("a failed pipeline stage is never cached as a pass unless the command handles it", async () => {
+  const root = await checkout()
+  const gate = { name: "tests", command: "false | tee /dev/null" }
+  const run = (command = gate.command) =>
+    runGates([{ ...gate, command }], root, noop, { rejectCheckoutChanges: true })
+  expect(await run()).toMatchObject([{ passed: false }])
+  expect(await run()).toMatchObject([{ passed: false }])
+  const [handled] = await run("false | cat || echo recovered")
+  expect(handled?.passed).toBe(true)
+  expect(handled?.output).toContain("recovered")
+})
+
 test("ordered gates stop at the first failure and expose timing diagnostics", async () => {
   const log: string[] = []
   const results = await runGates(

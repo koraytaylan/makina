@@ -161,13 +161,14 @@ test("proofs read back from the state home stay within the in-memory bound, leas
     expect(cache.has(proofKey(`filler-${READ_BACK_OVERFLOW}`, true))).toBe(true)
   }))
 
-test("persisted proofs from before complete environment keys or clean-file snapshots cannot authorize a gate", () =>
+test("persisted proofs predating pipefail or complete input keys cannot authorize a gate", () =>
   withStateHome("makina-proof-state-", async () => {
     const h = await fixture(scratch)
     const { digest } = await reusableProof(h.gate, h.root)
     expect(digest).toBeDefined()
     await storeProof(`unchecked:${digest}`, { passed: true, output: "obsolete" })
     await storeProof(`v2:checked:${digest}`, { passed: true, output: "obsolete" })
+    await storeProof(`v3:checked:${digest}`, { passed: true, output: "obsolete" })
     verificationRegistry().cache.clear()
     expect((await h.run())[0]?.reused).toBeUndefined()
     expect(await h.count()).toBe("x")
