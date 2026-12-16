@@ -315,6 +315,8 @@ test.each([
   ["packages/opencode/tui.ts", OPENCODE_LINE],
   ["packages/claude-guard/.claude-plugin/plugin.json", CLAUDE_LINE],
   ["packages/claude/src/register.ts", CLAUDE_LINE],
+  ["packages/claude/src/server.ts", CLAUDE_LINE],
+  ["packages/claude/src/attach.ts", CLAUDE_LINE],
   ["node_modules/@makina/core", OPENCODE_LINE],
 ] as const)(
   "doctor detects a missing %s despite the marker and reinstall repairs it",

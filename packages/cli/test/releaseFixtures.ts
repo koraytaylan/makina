@@ -19,6 +19,8 @@ const CLAUDE_FILES: Readonly<Record<string, string>> = {
   [PLUGIN_MANIFEST]: `${JSON.stringify({ name: "makina" })}\n`,
   "hooks/hooks.json": `${JSON.stringify({ modules: [] })}\n`,
   "packages/claude/src/register.ts": "export {}",
+  "packages/claude/src/server.ts": "export {}",
+  "packages/claude/src/attach.ts": "export {}",
   "packages/claude/src/relay.ts": "export {}",
   "packages/claude-guard/hooks/hooks.json": "{}",
   "packages/claude-guard/hooks/guardRegister.ts": "export {}",

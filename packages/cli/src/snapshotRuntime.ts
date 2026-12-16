@@ -12,6 +12,8 @@ const CLAUDE_RUNTIME = [
   "hooks/hooks.json",
   "packages/claude/src/register.ts",
   "packages/claude/src/relay.ts",
+  "packages/claude/src/server.ts",
+  "packages/claude/src/attach.ts",
   join(GUARD_PLUGIN_FOLDER, PLUGIN_MANIFEST),
   join(GUARD_PLUGIN_FOLDER, "hooks/hooks.json"),
   join(GUARD_PLUGIN_FOLDER, "hooks/guardRegister.ts"),
