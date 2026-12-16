@@ -4,7 +4,7 @@
  */
 
 import { expect, test } from "bun:test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import type { TaskStageEvent } from "@makina/core/factoryTypes.ts"
 import { pathPresent } from "@makina/core/fsPath.ts"
@@ -13,8 +13,10 @@ import { MAX_TASK_LOG_FILE_CHARACTERS } from "@makina/core/taskLog.ts"
 import {
   MAX_TASK_LOG_FILE_LINES,
   readTaskLog,
+  TASK_LOG_SEGMENT_LINES,
   taskLogPath,
   taskLogRecorder,
+  taskLogSegmentPath,
 } from "@makina/core/taskLogFile.ts"
 import { scratchDirectories } from "@makina/core/test/execution.ts"
 import { pollUntil, within } from "@makina/core/test/timing.ts"
@@ -38,7 +40,6 @@ const POLL_INTERVAL_MS = 5
 /** Polls for a refusal to be logged, at {@link POLL_INTERVAL_MS} each. */
 const REFUSAL_ATTEMPTS = 400
 
-/** A stage event of the fixture plan's task `widget` in `root`. */
 function event(root: string, fields: Partial<TaskStageEvent> = {}): TaskStageEvent {
   return { root, plan: PLAN, task: "widget", stage: "gate", at: FIRST_AT, ...fields }
 }
@@ -62,12 +63,12 @@ test("an absent task has no log to read", async () => {
   expect(await readTaskLog(root, PLAN, "widget")).toBeUndefined()
 })
 
-test("a recorder keeps every line of a task's events, oldest first, beyond a card's few", async () => {
+test("recorders share the submission order of one task's events", async () => {
   const root = await scratch()
   const logs: string[] = []
   const record = taskLogRecorder((message) => logs.push(message))
   record(event(root, { stage: "develop", note: "round 1 of 3" }))
-  record(
+  taskLogRecorder((message) => logs.push(message))(
     event(root, { stage: "gate", note: "lint · 3 errors", logKind: "output", at: FIRST_AT + 1 }),
   )
   record(
@@ -146,7 +147,7 @@ test("a hashed log an earlier version left is read, carried into the named file 
   expect(JSON.parse(await readFile(path, "utf8")).lines).toHaveLength(2)
 })
 
-test("a log keeps only its newest lines", async () => {
+test("a full log rolls its old history out of the tail and keeps exactly its newest lines", async () => {
   const root = await scratch()
   const path = taskLogPath(root, PLAN, "widget")
   const older = Array.from({ length: MAX_TASK_LOG_FILE_LINES }, (_, index) => ({
@@ -163,6 +164,91 @@ test("a log keeps only its newest lines", async () => {
   )
   expect(lines).toHaveLength(MAX_TASK_LOG_FILE_LINES)
   expect(lines[0]?.text).toBe("old 1")
+  expect((await readFile(path, "utf8")).includes(`old ${MAX_TASK_LOG_FILE_LINES - 1}`)).toBe(false)
+  const first = taskLogSegmentPath(path, 0)
+  const second = taskLogSegmentPath(path, 1)
+  const archived = await stat(second)
+  const reload = taskLogRecorder(() => undefined)
+  reload(event(root, { note: "after reload" }))
+  const reloaded = await within(
+    logWhen(root, "widget", (value) => value.at(-1)?.text === "gate · after reload"),
+    "the reloaded recorder to append to the retained history",
+  )
+  expect(reloaded).toHaveLength(MAX_TASK_LOG_FILE_LINES)
+  expect(reloaded[0]?.text).toBe("old 2")
+  expect(reloaded.at(-2)?.text).toBe("gate · newest")
+
+  for (let index = 2; index <= TASK_LOG_SEGMENT_LINES; index += 1) {
+    reload(event(root, { note: `added ${index}`, at: FIRST_AT - index }))
+  }
+  const rotated = await within(
+    logWhen(
+      root,
+      "widget",
+      (value) => value.at(-1)?.text === `gate · added ${TASK_LOG_SEGMENT_LINES}`,
+    ),
+    "enough additions to age out the first segment",
+  )
+  expect(rotated).toHaveLength(MAX_TASK_LOG_FILE_LINES)
+  expect(rotated[0]?.text).toBe(`old ${TASK_LOG_SEGMENT_LINES + 1}`)
+  expect((await stat(second)).ino).toBe(archived.ino)
+  const removed = await pollUntil(async () => !(await pathPresent(first)), {
+    attempts: REFUSAL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(removed).toBe(true)
+})
+
+test("rotation reuses a complete segment whose tail publication was interrupted", async () => {
+  const root = await scratch()
+  const path = taskLogPath(root, PLAN, "widget")
+  const record = taskLogRecorder(() => undefined)
+  for (let index = 0; index < TASK_LOG_SEGMENT_LINES; index += 1) {
+    record(event(root, { note: `line ${index}` }))
+  }
+  const previous = await within(
+    logWhen(root, "widget", (value) => value.length === TASK_LOG_SEGMENT_LINES),
+    "the tail to fill",
+  )
+  const segment = taskLogSegmentPath(path, 0)
+  await copyFile(path, segment)
+  const archived = await stat(segment)
+  expect(await readTaskLog(root, PLAN, "widget")).toEqual(previous)
+
+  taskLogRecorder(() => undefined)(event(root, { note: "resumed" }))
+  const reloaded = await within(
+    logWhen(root, "widget", (value) => value.at(-1)?.text === "gate · resumed"),
+    "rotation to resume",
+  )
+  expect(reloaded.slice(0, -1)).toEqual([...previous])
+  expect((await stat(segment)).ino).toBe(archived.ino)
+})
+
+test("rotation refuses a foreign file at the segment path and leaves the log intact", async () => {
+  const root = await scratch()
+  const path = taskLogPath(root, PLAN, "widget")
+  const segment = taskLogSegmentPath(path, 0)
+  const lines = Array.from({ length: TASK_LOG_SEGMENT_LINES }, () => ({
+    kind: "stage" as const,
+    text: "existing",
+    at: FIRST_AT,
+  }))
+  const original = JSON.stringify({ task: "widget", lines })
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, original)
+  await writeFile(segment, "keep")
+  const logs: string[] = []
+  taskLogRecorder((message) => logs.push(message))(event(root, { note: "refused" }))
+  expect(
+    await pollUntil(() => logs.length > 0, {
+      attempts: REFUSAL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  expect(logs[0]).toContain(`${segment} is not a task log this module wrote`)
+  expect(await readFile(path, "utf8")).toBe(original)
+  expect(await readFile(segment, "utf8")).toBe("keep")
+  expect(await readTaskLog(root, PLAN, "widget")).toEqual(lines)
 })
 
 test("a file that is not a task log is refused and never overwritten", async () => {
