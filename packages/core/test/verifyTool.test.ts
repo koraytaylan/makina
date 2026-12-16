@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
+import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gateResult.ts"
 import { gitOk } from "../src/git.ts"
 import type { ToolExecution } from "../src/pluginContract.ts"
+import type { Gate } from "../src/types.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { MAX_SWEEP_FAILURE_CHARACTERS, verifyToolDefinition } from "../src/verifyTool.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -44,6 +46,43 @@ test("all runs only what judges the role's work, one row each, with only a failu
     { name: "loud", passed: true },
     { name: "broken", passed: false, output: expect.stringContaining("the reason") },
   ])
+})
+
+test("all collects independent failures and subsequent passes within one output budget", async () => {
+  const flood = "seq 1 40000 | tr '\\n' ' '; exit 1"
+  bindVerification(SESSION, await committedRepository(), [
+    { name: "lint", command: flood },
+    { name: "tests", command: flood },
+    { name: "types", command: "true" },
+  ])
+  const rows = (await verify({ all: true })) as { name: string; passed: boolean; output?: string }[]
+  expect(rows).toEqual([
+    { name: "lint", passed: false, output: expect.stringContaining("characters omitted") },
+    { name: "tests", passed: false, output: expect.stringContaining("characters omitted") },
+    { name: "types", passed: true },
+  ])
+  expect(rows.map((row) => row.output).join("").length).toBeLessThanOrEqual(
+    MAX_SWEEP_FAILURE_CHARACTERS,
+  )
+})
+
+test("all names unrun checks after a setup failure, timeout or checkout violation", async () => {
+  const stopped = async (gate: Gate) => {
+    const root = await committedRepository()
+    bindVerification(SESSION, root, [gate, { name: "later", command: "touch unexpected" }])
+    expect(await verify({ all: true })).toEqual([
+      { name: gate.name, passed: false, output: expect.any(String) },
+      { name: "later", skipped: expect.stringContaining(gate.name) },
+    ])
+    expect(await Bun.file(join(root, "unexpected")).exists()).toBe(false)
+  }
+  await stopped({
+    name: "install",
+    command: "true",
+    setup: [{ name: "prepare", command: "exit 1" }],
+  })
+  await stopped({ name: "timeout", command: "sleep 30", timeoutMs: SHORT_GATE_TIMEOUT_MS })
+  await stopped({ name: "mutation", command: "touch stray" })
 })
 
 test("a request-only gate still runs by name and is listed", async () => {

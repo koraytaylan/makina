@@ -133,7 +133,7 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
   const id = await h.spawn(h.root, [
     { name: "focused", command: "printf actual-proof", scope: "task", inputs: ["source"] },
     { name: "plan-wide", command: "printf plan-wide-proof; exit 3", scope: "integration" },
-    { name: "after", command: "touch after-ran", scope: "integration" },
+    { name: "after", command: "printf after-proof; exit 1", scope: "integration" },
   ])
   await expect(h.hooks.shell(id, "true")).rejects.toThrow("cannot run raw shell")
   await expect(childLocation.shell(id, "bun run test")).rejects.toThrow("cannot run raw shell")
@@ -149,11 +149,11 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
   expect((await verify({})).content).not.toContain("heavy")
   expect((await verify({ name: "focused" })).content).toContain("actual-proof")
   expect((await verify({ name: "focused" })).content).toContain("Reused host proof")
-  // The catalog runs in order with all and stops at its first failure, as host sweeps do.
+  // A failed command leaves the next check eligible in an explicit all sweep.
   const results = JSON.parse(String((await verify({ all: true })).content)) as GateResult[]
-  expect(results.map((result) => result.passed)).toEqual([true, false])
+  expect(results.map((result) => result.passed)).toEqual([true, false, false])
   expect(results[1]?.output).toContain("plan-wide-proof")
-  await expect(access(join(h.root, "after-ran"))).rejects.toThrow("ENOENT")
+  expect(results.at(-1)?.output).toContain("after-proof")
   const refusal = async (input: unknown, sessionId = id) =>
     JSON.parse(String((await verify(input, sessionId)).content)) as unknown
   expect(await refusal({ name: "heavy" })).toEqual({

@@ -344,9 +344,12 @@ repo-wide gates belong to the plan instead: they judge the combined plan tree
 on the plan branch, once the plan is complete, and never run in one task's
 worktree.
 The developer sees its whole catalog through `makina_verify` and can run it in
-order with `all: true`; an `all` sweep answers one row per gate with only a
-failure's output, and an architect's sweeps only these same gates, its broader
-integration checks being marked `requestOnly` and run by name. When a developer
+order with `all: true`. This reports every applicable gate in one reply and
+continues after ordinary command failures. Failures share a 6,000-character
+diagnostic budget. A failed setup, timeout, termination or host violation stops
+the sweep and the remaining rows name the check that stopped it. Cancellation
+ends the call. An architect's broader integration checks are marked
+`requestOnly` and run by name. When a developer
 reports `COMPLETE`, the host runs the same sweep, and a failure goes back into the same developer conversation, which
 keeps everything it already read, for an in-place correction
 (`caps.gate_corrections`, default three) before it spends a fresh retry. A

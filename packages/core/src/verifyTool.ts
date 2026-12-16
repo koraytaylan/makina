@@ -1,5 +1,5 @@
 import { errorMessage } from "./errorMessage.ts"
-import { excerpt } from "./excerpt.ts"
+import { codePointPrefix, excerpt } from "./excerpt.ts"
 import { type GateResult, gateCommandFailed } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
@@ -14,7 +14,7 @@ import {
 } from "./verification.ts"
 import type { VerificationPolicy } from "./verificationRegistry.ts"
 
-/** Bound on one failed gate's output in an `all` sweep's reply; the failure's own excerpt keeps its head and tail. */
+/** Shared diagnostic character budget for all failures in one tool reply. */
 const MAX_SWEEP_FAILURE_CHARACTERS = 6000
 
 /**
@@ -88,6 +88,7 @@ async function sweep(
     const results = await runGates(policy.gates, policy.directory, noop, {
       signal,
       rejectCheckoutChanges: true,
+      continueAfterFailure: "command",
     })
     return results.map((result, index) => withFixNotice(result, policy.gates[index]))
   } catch (error) {
@@ -115,12 +116,21 @@ async function wholeSweep(policy: VerificationPolicy, signal: AbortSignal): Prom
   if (!Array.isArray(results)) {
     return results
   }
-  return results.map(({ passed, output, reused }, index) => {
-    const name = policy.gates[index]?.name
+  const failures = results.filter((result) => !result.passed).length
+  const limit = Math.floor(MAX_SWEEP_FAILURE_CHARACTERS / Math.max(1, failures))
+  return policy.gates.map(({ name }, index) => {
+    const result = results[index]
+    if (!result) {
+      return {
+        name,
+        skipped: `Verification stopped at '${policy.gates[results.length - 1]?.name}'.`,
+      }
+    }
+    const { passed, output, reused } = result
     if (passed) {
       return { name, passed, reused }
     }
-    return { name, passed, output: excerpt(output, MAX_SWEEP_FAILURE_CHARACTERS) }
+    return { name, passed, output: codePointPrefix(excerpt(output, limit), limit) }
   })
 }
 

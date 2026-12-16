@@ -7,7 +7,12 @@ import {
   verifiedSweepSnapshot,
   verifySweepInputs,
 } from "./gateGuard.ts"
-import type { GateProgress, GateResult, GateRunOptions } from "./gateResult.ts"
+import {
+  type GateProgress,
+  type GateResult,
+  type GateRunOptions,
+  gateCommandFailed,
+} from "./gateResult.ts"
 import { type GateCommandOptions, runGate } from "./gateRun.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
@@ -92,9 +97,8 @@ function sweepReporter(
 }
 
 /**
- * Execute ordered gates until the first failure, or with `continueAfterFailure` until the
- * first host-detected violation, so one sweep reports every failing gate; later gates
- * never accept a failed checkout either way.
+ * Execute ordered gates until the first failure the caller cannot continue past.
+ * A host violation always ends the sweep.
  */
 async function runGates(
   gates: Gate[],
@@ -139,7 +143,11 @@ async function runGates(
     }
     results.push(result)
     onResult?.(gate, result)
-    if (result.passed || (continueAfterFailure && !result.violation)) {
+    if (
+      result.passed ||
+      (continueAfterFailure === true && !result.violation) ||
+      (continueAfterFailure === "command" && gateCommandFailed(result))
+    ) {
       return
     }
     return result

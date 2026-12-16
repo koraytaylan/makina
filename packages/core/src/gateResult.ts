@@ -72,10 +72,10 @@ interface GateRunOptions {
    */
   rejectCheckoutChanges?: boolean
   /**
-   * Keep running after a failed gate, stopping only at a host-detected violation,
-   * whose changed checkout no later gate may judge.
+   * With true only a host violation stops the sweep. With "command" only
+   * ordinary command failures allow later gates to run.
    */
-  continueAfterFailure?: boolean
+  continueAfterFailure?: boolean | "command"
   /** Skip reading and storing cached host proofs; used by lifecycle/witness sweeps that must always execute. */
   bypassCache?: boolean
   /** Receives this pass's declared input digests by gate position for a later failure confirmation. */
