@@ -62,6 +62,14 @@ function since(startedAt: number): string {
   return new Date(startedAt).toISOString()
 }
 
+function nextLookLine(at: number | undefined): string {
+  const next = new Date(at ?? Number.NaN)
+  if (Number.isNaN(next.getTime())) {
+    return ""
+  }
+  return ` Next look: ${next.toISOString()}.`
+}
+
 /** What a watch in this process last did and does now, as `reader` may read it. */
 function activitySteps(
   activity: WatchActivity,
@@ -84,7 +92,7 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
   const activity = watchActivities().get(root)
   if (activity !== undefined) {
     const { last, now } = activitySteps(activity, reader)
-    return `${runName(activity.item)}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.`
+    return `${runName(activity.item)}: on since ${since(activity.startedAt)} in ${conversationOf(activity, asking)}. Last: ${last}. Now: ${now}.${nextLookLine(activity.nextLookAt)}`
   }
   const registered = await registeredWatchOf(root)
   const unverified = unverifiedWatchText(registered?.lockError)
@@ -106,7 +114,7 @@ async function stateLine(root: string, asking: string, reader: StatusReader): Pr
     if (reader === "person") {
       const persisted = await readWatchActivity(root, record?.startedAt).catch(() => undefined)
       if (persisted !== undefined) {
-        return `${runName(record?.item)}: on${where}, running in another process. Last: ${persisted.last ?? "nothing yet"}. Now: ${persisted.now}.`
+        return `${runName(record?.item)}: on${where}, running in another process. Last: ${persisted.last ?? "nothing yet"}. Now: ${persisted.now}.${nextLookLine(persisted.nextLookAt)}`
       }
     }
     return `${runName(record?.item)}: on${where}, running in another process, which alone knows what it is doing now.`

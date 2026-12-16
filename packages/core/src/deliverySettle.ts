@@ -30,7 +30,7 @@ import { type DeliveryService, deliveryService } from "./services.ts"
 /** A failure delays the next watch lookup even though the caller still receives a normal report. */
 interface DeliveryReport {
   readonly report: string
-  readonly lookFailed?: true
+  readonly lookFailed?: string
 }
 
 /** What following a request in review came to: a report, or changes a feedback round answers. */
@@ -190,7 +190,8 @@ async function withRequestOperation<T, Result>(
       })
     }
     deps.log(`${deps.plan.slug}: following ${requestName(delivery)} failed: ${cause}`)
-    return { report: lookFailure(checkpoint, cause), lookFailed: true }
+    const report = lookFailure(checkpoint, cause)
+    return { report, lookFailed: report }
   }
 }
 

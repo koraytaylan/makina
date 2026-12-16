@@ -4,6 +4,7 @@
  * and, with request delivery, wait while one is still open; run the next plan it has not attempted;
  * take work from the tracker. A failed request lookup waits independently so other work can continue.
  */
+
 import { awaitUnderwayRun, plansForPass } from "./autoModeUnderway.ts"
 import { doublingBackoffMs, MAX_TRACKER_RETRY_MS } from "./backoff.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
@@ -15,7 +16,9 @@ import { inFlightRefusal } from "./deliveryInFlight.ts"
 import type { DeliveryRecord } from "./deliveryRecord.ts"
 import { errorMessage, refusalReason } from "./errorMessage.ts"
 import { printableStart } from "./excerpt.ts"
+import { hostEnvironment } from "./hostEnvironment.ts"
 import { readIntakeRecord } from "./intakeRecord.ts"
+import { secretValues, withoutSecrets } from "./journalRedaction.ts"
 import {
   nextTarget,
   plansLeftForPerson,
@@ -43,6 +46,14 @@ interface PlanInReview {
   readonly feedbackStopped?: true
 }
 
+/** A wait for the request holding the one place in flight, with its own retry time. */
+interface RequestWait {
+  readonly kind: "wait"
+  readonly reason: string
+  readonly keyed: string
+  readonly retryAt: number
+}
+
 /** The subject of what the watch last said about the request of `slug`. */
 function requestSubject(slug: string): string {
   return `request ${slug}`
@@ -62,8 +73,10 @@ function leftSubject(slug: string): string {
 function deliveryState(delivery: DeliveryRecord | undefined): string {
   return sha256Hex(
     JSON.stringify([
+      delivery?.forge,
       delivery?.destination,
       delivery?.number,
+      delivery?.url,
       delivery?.head,
       delivery?.rounds,
       delivery?.feedbackCursor,
@@ -132,22 +145,33 @@ function dueRequests(watch: WatchSession, reviews: PlanInReview[]): PlanInReview
     const plan = current.get(slug)
     if (plan?.state !== retry.state || plan.feedbackStopped !== retry.feedbackStopped) {
       watch.requestRetries.delete(slug)
+      watch.said.delete(requestSubject(slug))
     }
   }
   const now = Date.now()
   return reviews.filter(({ slug }) => (watch.requestRetries.get(slug)?.at ?? 0) <= now)
 }
 
-function delayRequest(watch: WatchSession, plan: PlanInReview): void {
+async function delayRequest(watch: WatchSession, plan: PlanInReview, cause: string): Promise<void> {
+  if (watch.control.signal.aborted) {
+    return
+  }
   const failures = (watch.requestRetries.get(plan.slug)?.failures ?? 0) + 1
   const poll = watch.ports.pollMs(watch.config)
   const delay = doublingBackoffMs(poll, failures, Math.max(poll, MAX_TRACKER_RETRY_MS))
+  const reason = printableStart(
+    withoutSecrets(cause, secretValues(hostEnvironment(), [])),
+    MAX_WATCH_STEP_CHARACTERS,
+  )
   watch.requestRetries.set(plan.slug, {
     state: plan.state,
     feedbackStopped: plan.feedbackStopped,
     failures,
     at: Date.now() + delay,
+    reason,
   })
+  didLast(watch, reason, `could not look at the request of ${plan.slug}`)
+  await sayOnce(watch, requestSubject(plan.slug), `${watch.name}: ${reason}`)
 }
 
 /**
@@ -188,11 +212,11 @@ async function lookAtRequest(
   try {
     const start = await watch.ports.start(slug, watch.control.signal, lookOnly)
     text = start.result.content
-    if (start.lookFailed) {
-      delayRequest(watch, plan)
-    } else {
-      watch.requestRetries.delete(slug)
+    if (start.lookFailed !== undefined) {
+      await delayRequest(watch, plan, refusalReason(start.lookFailed))
+      return
     }
+    watch.requestRetries.delete(slug)
     if (start.result.started === true) {
       watch.attempted.add(slug)
       watch.rounds.set(slug, plan.state)
@@ -212,8 +236,12 @@ async function lookAtRequest(
       return { kind: "halted", slug }
     }
   } catch (error) {
-    delayRequest(watch, plan)
-    text = `${watch.name} could not look at the request of ${slug}: ${errorMessage(error)}`
+    await delayRequest(
+      watch,
+      plan,
+      `could not look at the request of ${slug}: ${errorMessage(error)}`,
+    )
+    return
   }
   if (watch.control.signal.aborted) {
     return
@@ -266,12 +294,25 @@ async function followRequests(
 }
 
 /** The wait of a watch whose delivered request holds the one place in flight. */
-function reviewWait(plan: PlanInReview): string {
+function reviewWait(watch: WatchSession, plan: PlanInReview): PassStep | RequestWait {
+  const retry = watch.requestRetries.get(plan.slug)
+  if (retry?.state === plan.state && retry.feedbackStopped === plan.feedbackStopped) {
+    const keyed = `could not look at the request of ${plan.slug}`
+    return {
+      kind: "wait",
+      reason: retry.reason,
+      keyed,
+      retryAt: retry.at,
+    }
+  }
   let request = "its request"
   if (plan.url !== undefined) {
     request = plan.url
   }
-  return `waiting for the merge of ${request} (${plan.slug}): with request delivery one plan is in flight at a time`
+  return {
+    kind: "wait",
+    reason: `waiting for the merge of ${request} (${plan.slug}): with request delivery one plan is in flight at a time`,
+  }
 }
 
 /** What a settled run means to the watch: a provider that halted it ends the watch, anything else goes on. */
@@ -406,7 +447,7 @@ async function runNextPlan(
 }
 
 /** Do the first step of a pass that applies. */
-async function passStep(watch: WatchSession): Promise<PassStep> {
+async function passStep(watch: WatchSession): Promise<PassStep | RequestWait> {
   const unreadable = await readSettings(watch)
   if (unreadable !== undefined) {
     return unreadable
@@ -446,13 +487,13 @@ async function passStep(watch: WatchSession): Promise<PassStep> {
     return NEXT_PASS
   }
   if (watch.config.delivery !== undefined && held !== undefined) {
-    return { kind: "wait", reason: reviewWait(held) }
+    return reviewWait(watch, held)
   }
   return (await runNextPlan(watch, own, latestPlans)) ?? intakePass(watch, latestPlans, scoped)
 }
 
 /** One pass's step; an error is a wait that names its cause. */
-function watchStep(watch: WatchSession): Promise<PassStep> {
+function watchStep(watch: WatchSession): Promise<PassStep | RequestWait> {
   return passStep(watch).catch(
     (error: unknown): PassStep => ({ kind: "wait", reason: errorMessage(error) }),
   )

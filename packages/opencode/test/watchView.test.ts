@@ -10,17 +10,21 @@ import { repositoryIdentity } from "@makina/core/stateHome.ts"
 import { plantUnverifiableWatch } from "@makina/core/test/modeControlFixtures.ts"
 import { pollUntil } from "@makina/core/test/timing.ts"
 import { readWatchActivity } from "@makina/core/watchActivityRecord.ts"
+import { watchStatusText } from "@makina/core/watchStatus.ts"
 import { type WatchView, watchView } from "@makina/core/watchView.ts"
 import { RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
   IMPLEMENTATION_TEST_TIMEOUT_MS,
+  PASSING_PROOF_SETTINGS,
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
 import {
+  deliveredRun,
   fakeSource,
   ITEM,
+  REQUEST_URL,
   STARTED_AT,
   said,
   startWatch,
@@ -38,6 +42,7 @@ afterEach(cleanUpCommandFixtures)
 const IDLE = "nothing to do: no plan is waiting to be implemented"
 /** A poll interval no test outlasts. */
 const LONG_POLL_MS = 600_000
+const DELIVERY_SETTINGS = `${PASSING_PROOF_SETTINGS}\n[github]\ntoken_env = "GITHUB_TOKEN"\n\n[delivery]\nkind = "pull_request"\nforge = "github"\n`
 
 /** Polls until the view of the watch is `on` with a step it does now (or the expected step). */
 function onView(expectedNow?: string): Promise<WatchView> {
@@ -65,6 +70,37 @@ test("a watch that waits is seen on, with its start, what it does, what it last 
   const { nextLookAt, last } = view as Extract<WatchView, { kind: "on" }>
   expect(last).toBe(`ran ${RESULT_SLUG}`)
   expect(nextLookAt).toBeGreaterThan(before + LONG_POLL_MS / 2)
+  await stopWatch(probe)
+})
+
+test("a failed request lookup shows its cause and retry time in the view and person status", async () => {
+  await repository(DELIVERY_SETTINGS)
+  await deliveredRun("review")
+  const cause = "the forge credentials were rejected"
+  const reason = `could not look at pull request ${REQUEST_URL}: ${cause}; plan ${RESULT_SLUG} stays in review`
+  const before = Date.now()
+  const probe = await startWatch({
+    start: () =>
+      Promise.resolve({
+        lookFailed: `refused: ${reason}`,
+        result: { content: "the framed refusal" },
+        settled: Promise.resolve("unfinished"),
+      }),
+  })
+  const view = await onView(reason)
+  expect(view.kind).toBe("on")
+  if (view.kind !== "on") {
+    throw new Error("the watch turned off")
+  }
+  expect(view.last).toBe(reason)
+  expect(view.nextLookAt).toBeGreaterThanOrEqual(before + LONG_POLL_MS)
+  const status = await watchStatusText(root, WATCH_SESSION)
+  expect(status).toContain(`Now: ${reason}.`)
+  expect(status).toContain(`Next look: ${new Date(view.nextLookAt ?? Number.NaN).toISOString()}.`)
+  const model = await watchStatusText(root, WATCH_SESSION, "model")
+  expect(model).toContain(`Now: could not look at the request of ${RESULT_SLUG}.`)
+  expect(model).not.toContain(cause)
+  expect(probe.notices).toEqual([`Makina watch: ${reason}`])
   await stopWatch(probe)
 })
 

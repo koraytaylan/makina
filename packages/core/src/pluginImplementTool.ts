@@ -114,8 +114,8 @@ interface ImplementationStart {
   readonly waitReason?: string
   /** Cancellation before admission leaves the plan eligible for another start. */
   readonly cancelled?: CancelCause
-  /** The delivery lookup failed before admission. The watch delays another look. */
-  readonly lookFailed?: true
+  /** The unframed reason a delivery lookup failed before admission, for the watch's retry. */
+  readonly lookFailed?: string
   readonly result: MakinaToolResult
   readonly settled: Promise<RunEnding>
 }
@@ -152,7 +152,7 @@ async function startImplementationRun(
     return {
       result: framed(answered.report),
       settled: SETTLED_WITHOUT_RUN,
-      ...(answered.lookFailed && { lookFailed: true }),
+      lookFailed: answered.lookFailed,
     }
   }
   // An automatic repair resumes the run itself; a second start would race it.

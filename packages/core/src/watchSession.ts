@@ -131,7 +131,7 @@ type WatchSession = WatchHost &
     /** A failed look delays only that delivery, while its record and phase stay the same. */
     readonly requestRetries: Map<
       string,
-      { state: string; feedbackStopped?: true; failures: number; at: number }
+      { state: string; feedbackStopped?: true; failures: number; at: number; reason: string }
     >
     /** The last text said per subject. */
     readonly said: Map<string, string>
@@ -176,9 +176,18 @@ function doingNow(
   noteActivity(watch)
 }
 
-/** Record the last thing the watch did, when it is no step that says its keyed form. */
-function didLast(watch: Pick<WatchSession, "root" | "activity" | "log">, last: string): void {
-  watch.activity.last = last
+/** Record the last thing the watch did, with a model-safe form if it carries untrusted text. */
+function didLast(
+  watch: Pick<WatchSession, "root" | "activity" | "log">,
+  last: string,
+  keyed?: string,
+): void {
+  const { activity } = watch
+  activity.last = last
+  activity.keyedLast = undefined
+  if (keyed !== undefined) {
+    activity.keyedLast = { said: last, keyed }
+  }
   noteActivity(watch)
 }
 
@@ -205,10 +214,8 @@ async function sayOnce(watch: WatchSession, subject: string, text: string): Prom
  * `keyed` is the same step with its tracker item named by key alone, where it names one by title.
  */
 function didSomething(watch: WatchSession, what: string, keyed = what): void {
-  watch.activity.last = what
-  watch.activity.keyedLast = { said: what, keyed }
   watch.said.delete(WAIT_SUBJECT)
-  noteActivity(watch)
+  didLast(watch, what, keyed)
 }
 
 export type { KeyedStep, WatchActivity, WatchHost, WatchPorts, WatchSession }

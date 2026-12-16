@@ -230,7 +230,7 @@ async function answerDeliveredPlan(
   if (loaded?.phase === "stopped" && loaded.delivery !== undefined) {
     const refusal = await deliveryResumeRefusal(deps, loaded.delivery)
     if (refusal !== undefined) {
-      return { report: refusal, lookFailed: true }
+      return { report: refusal, lookFailed: refusal }
     }
   }
   const stopped = await settleStoppedDelivery(deps, loaded, start.withoutRound === true)

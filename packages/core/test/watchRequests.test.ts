@@ -149,7 +149,7 @@ test.each([true, false])(
           { byMode: true, withoutRound },
         ),
       )
-      expect(answer.lookFailed).toBe(true)
+      expect(answer.lookFailed).toContain(`could not look at pull request ${fixture.url}`)
       expect(answer.result.content).toStartWith(
         `Makina factory report for ${fixture.deps.plan.relPath}`,
       )
@@ -211,27 +211,29 @@ test.each([MAX_TRACKER_RETRY_MS - POLL_INTERVAL_MS, MAX_TRACKER_RETRY_MS + POLL_
     const watch = watchSessionFixture(root)
     spyOn(watch.ports, "pollMs").mockReturnValue(poll)
     const looks = spyOn(watch.ports, "start").mockResolvedValue({
-      lookFailed: true,
+      lookFailed: "lookup failed",
       result: { content: "lookup failed" },
       settled: Promise.resolve("unfinished"),
     })
     const start = Date.now()
     const retry = start + poll
     const next = retry + Math.max(poll, MAX_TRACKER_RETRY_MS)
-    const heldAt = async (time: number) => {
+    const heldAt = async (time: number, retryAt: number) => {
       setSystemTime(time)
       expect(await watchStep(watch)).toMatchObject({
         kind: "wait",
-        reason: expect.stringContaining(`waiting for the merge of ${DELIVERY.url}`),
+        reason: expect.stringContaining("lookup failed"),
+        keyed: expect.stringContaining(`could not look at the request of ${review.slug}`),
+        retryAt,
       })
     }
-    await heldAt(start)
-    await heldAt(retry - 1)
+    await heldAt(start, retry)
+    await heldAt(retry - 1, retry)
     expect(looks).toHaveBeenCalledTimes(1)
-    await heldAt(retry)
-    await heldAt(next - 1)
+    await heldAt(retry, next)
+    await heldAt(next - 1, next)
     expect(looks).toHaveBeenCalledTimes(2)
-    await heldAt(next)
+    await heldAt(next, next + Math.max(poll, MAX_TRACKER_RETRY_MS))
     const totalLooks = 3
     expect(looks).toHaveBeenCalledTimes(totalLooks)
     expect(watch.attempted.size).toBe(0)

@@ -2996,7 +2996,10 @@ When a request lookup fails, the watch waits one poll interval before trying
 that request again, even if other work keeps it busy. Each further failure
 doubles the delay up to ten minutes or one poll interval, whichever is longer.
 A successful lookup, a change to the delivery record or a new watch resets
-the delay. A plan in review still holds its place in request delivery.
+the delay. A plan in review still holds its place in request delivery. While
+a failed lookup holds that place, `/makina-watch status` and the dashboard's
+Now view show the lookup's cause and when the watch will retry it. The watch
+reports an unchanged failure to the conversation once.
 
 - **Start:** `/makina-watch` answers one line that says where work comes
   from, how a finished plan is delivered and how often it looks. It is refused

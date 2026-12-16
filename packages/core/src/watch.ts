@@ -23,7 +23,6 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { workSourceOf } from "./services.ts"
 import type { FactoryConfig } from "./types.ts"
 import { removeWatchActivity } from "./watchActivityRecord.ts"
-import type { PassStep } from "./watchIntake.ts"
 import { watchStep } from "./watchPass.ts"
 import {
   doingNow,
@@ -168,11 +167,16 @@ async function watchPass(watch: WatchSession): Promise<WatchEnd | typeof REPEAT>
   if (ended !== undefined) {
     return ended
   }
-  const step: PassStep = await watchStep(watch)
+  const step = await watchStep(watch)
   if (step.kind === "halted" || step.kind === "ended") {
     return step
   }
-  if (step.kind === "wait") {
+  if ("retryAt" in step) {
+    const delay = Math.min(watch.ports.pollMs(watch.config), Math.max(0, step.retryAt - Date.now()))
+    watch.said.delete(WAIT_SUBJECT)
+    doingNow(watch, step.reason, { keyed: step.keyed, lookAt: step.retryAt })
+    await abortableDelay(delay, watch.control.signal)
+  } else if (step.kind === "wait") {
     await waitPoll(watch, step.reason, step.keyed)
   }
   return REPEAT
